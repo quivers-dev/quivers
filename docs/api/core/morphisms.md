@@ -1156,8 +1156,15 @@ A site has a log scale and a linear score over its active n-grams.
 A cavity reweights the reference language using the coefficients
 from all other incident sites. The factor multiplies its
 incoming cavities by joining on their shared tapes, and marginalizes
-the other variables. Local projection fits the resulting tilted
-distribution in the cavity-based n-gram family. The site then
+the other variables. A variable can occur on the input or output side
+of any factor. Projection aligns the remaining unary likelihood with
+the orientation of its cavity, preserving word weights and path occurrences.
+When the orientations differ, this rebuilds the unary topology's indexes
+once before the fit. The sparse product and moment budgets retain their
+existing units.
+An observed word restricts a reference language of either orientation.
+Local projection fits the resulting tilted distribution in the
+cavity-based n-gram family. The site then
 retains the fitted coefficients and a scale that matches the
 tilted mass under normalized cavities.
 
