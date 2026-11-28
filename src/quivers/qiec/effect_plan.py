@@ -141,8 +141,8 @@ class EffectExecutionStage:
         The original checked identity, preserved by lowering.
     stage : {"direct", "handler-discharge", "recursive-state", "reference", "source-handler", "program-plan"}
         `direct` has no local rewrite. Ordinary discharge uses `reference`
-        for a retained handler and names its obstacle. A target selecting
-        the unchanged source uses `source-handler` at original installations.
+        for a retained handler and names its obstacle. A target retaining
+        a source handler uses `source-handler` at its original installation.
         A direct caller can reach a computation at another stage.
         `program-plan` is the target's probabilistic statement plan.
     rewrite : DischargeRewrite or None
@@ -234,7 +234,7 @@ class EffectTargetReport:
         The report for the emitted backend's derivative. Emission and
         QIEC checks provide no evidence about that derivative.
     helper_projection : {"source", "discharged"} or None
-        The QIEC helper graph selected alongside a probabilistic program plan.
+        Whether the QIEC helper graph has any checked discharge rewrites.
     native_obstacle : str or None
         The named hypothesis blocking a requested comparison when its
         target stage does not emit a comparable scalar QIEC graph.
@@ -430,6 +430,7 @@ class EffectPlan:
         from quivers.transpile.ir import IRProgram
         from quivers.transpile.lower import pick_program
         from quivers.transpile.qiec_ir import (
+            _target_discharge,
             capabilities_for_target,
             project_for_target,
         )
@@ -531,15 +532,26 @@ class EffectPlan:
             detail = str(error)
         else:
             artifact_digest = sha256(artifact).hexdigest()
+            target_discharge = _target_discharge(
+                source, self.discharge, target, capabilities
+            )
             if program is not None:
                 projection = "program-plan"
-                helper_projection = (
-                    "source" if capabilities.supports("handle") else "discharged"
-                )
+                helper_projection = "source"
+                if not capabilities.supports("handle"):
+                    helper_projection = "discharged"
+                elif target_discharge is not None and target_plan.module is not None:
+                    emitted = {item.id.text for item in target_plan.module.computations}
+                    if any(
+                        str(companion) in emitted
+                        for rewrite in target_discharge.rewrites
+                        for companion in rewrite.companions
+                    ):
+                        helper_projection = "discharged"
                 stages = (EffectExecutionStage(self.computation, "program-plan"),)
                 if arguments is not None:
                     native_obstacle = "qiec:target-stage:program-jvp-unverified"
-            elif capabilities.supports("handle"):
+            elif target_discharge is None:
                 projection, selected = "source", source
                 reached, _ = _execution_reachability(source, self.computation)
                 stages = tuple(
@@ -551,8 +563,13 @@ class EffectPlan:
                     if item.id in reached
                 )
             else:
-                projection, selected = "discharged", self.discharge.module
-                stages = _ordinary_stages(source, self.discharge, self.computation)
+                projection, selected = "discharged", target_discharge.module
+                stages = _ordinary_stages(
+                    source,
+                    target_discharge,
+                    self.computation,
+                    retain_source_handlers=capabilities.supports("handle"),
+                )
             if selected is not None and arguments is not None and direction is not None:
                 native_jvp = _compare_jvp(
                     source, selected, self.computation, arguments, direction, fuel
@@ -833,7 +850,11 @@ def _law_report(
 
 
 def _ordinary_stages(
-    module: QiecModule, discharge: DischargedModule, computation: ComputationId
+    module: QiecModule,
+    discharge: DischargedModule,
+    computation: ComputationId,
+    *,
+    retain_source_handlers: bool = False,
 ) -> tuple[EffectExecutionStage, ...]:
     """Read the stages of the source computations reached after discharge.
 
@@ -845,6 +866,8 @@ def _ordinary_stages(
         Its actual discharged graph and the reasons for retained handlers.
     computation : ComputationId
         The checked root of this request.
+    retain_source_handlers : bool
+        The target may render original handlers outside the selected rewrites.
 
     Returns
     -------
@@ -862,6 +885,8 @@ def _ordinary_stages(
             stage = EffectExecutionStage(source.id, "reference", obstacle=obstacle)
         elif (rewrite := rewrites.get(source.id)) is not None:
             stage = EffectExecutionStage(source.id, rewrite.method, rewrite=rewrite)
+        elif retain_source_handlers and installed_handlers(source.body):
+            stage = EffectExecutionStage(source.id, "source-handler")
         else:
             stage = EffectExecutionStage(source.id, "direct")
         stages.append(stage)

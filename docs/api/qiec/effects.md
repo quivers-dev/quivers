@@ -323,16 +323,21 @@ assert shape.clauses[0].completions == ("resume",)
 
 `specialize_recursive_state` rewrites a named installation of a single
 nominal state handler into pure QIEC computations. The handler must be
-total and authored. Each operation must resume exactly once in tail
-position through ordinary closed prefixes. The specialization currently
-requires monomorphic declarations with no residual effects.
+total and authored. An operation clause can resume once in tail position
+after ordinary closed prefixes, or it can declare grade zero and return
+a final handler answer. The specialization requires monomorphic
+declarations with no residual effects.
 
 The specialized body passes the current state to each effectful callee.
-Each callee returns its result and the new state. A clause evaluates the
-reply and all updated state coordinates in the old state, in declaration
-order. Recursive calls reuse the same companion definitions, so the size
-of the rewritten module does not depend on how many calls a run takes.
-Only the original installation applies the handler's return action.
+A callee that completes returns its result and new state. A grade-zero
+clause returns the final answer through each pending specialized callee.
+This path discards the captured continuation, including any pending
+stateful work or ordinary value computation. The original installation
+applies the handler's return action once on normal completion. A
+resuming clause evaluates its reply and all updated state coordinates in
+the old state, in declaration order. Recursive calls reuse the same
+companion definitions, so the size of the rewritten module is independent
+of run depth.
 
 A case in a stateful body can match a closed monomorphic family without
 indices or static pattern arguments. The companion keeps the scrutinee
@@ -342,11 +347,13 @@ returns the original result paired with the outgoing state.
 Module-level discharge uses the specialization when it reaches a
 recursive handled call within this fragment. The original and specialized
 computations produce the same values under the checked contracts, and
-surviving effects in the caller keep their addresses. The specialization
-removes the handled requests and can take a different number of runtime
-steps. A target still needs support for the resulting products and
-recursive calls. A direct call to the specialization reports unsupported
-control or an exceeded construction limit.
+surviving effects in the caller keep their QIEC addresses. The
+specialization removes the handled requests and can take a different
+number of runtime steps. The Pyro target uses checked discharge for the
+recursive grade-zero fragment and renders other retained source handlers
+through the usual runtime. Other targets check the capabilities required
+by their selected graph. A direct call to the specialization reports
+unsupported control or an exceeded construction limit.
 
 ```python
 from quivers.dsl import Compiler, parse

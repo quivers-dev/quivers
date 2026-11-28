@@ -29,7 +29,13 @@ type _ObstacleKind = Literal[
 _PROJECTION_STAGES: dict[_TargetProjection, frozenset[_Stage]] = {
     "source": frozenset(("direct", "source-handler")),
     "discharged": frozenset(
-        ("direct", "handler-discharge", "recursive-state", "reference")
+        (
+            "direct",
+            "handler-discharge",
+            "recursive-state",
+            "reference",
+            "source-handler",
+        )
     ),
     "program-plan": frozenset(("program-plan",)),
 }
@@ -98,7 +104,8 @@ class EffectTargetEvidence(QiecModel):
     projection : str or None
         The observed source, discharged, or program-plan projection, if emitted.
     helper_projection : str or None
-        The separate helper projection for an emitted program plan.
+        The separate helper projection for an emitted program plan, including
+        checked discharge applied to individual helpers.
     stages : tuple of EffectStageRecord
         The emitted graph's source stage records in report order.
     artifact_digest : str or None

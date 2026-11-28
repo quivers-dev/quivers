@@ -2821,9 +2821,9 @@ def project_for_target(
 ) -> IRQiecModule:
     """Project a checked module as a target reads it.
 
-    A target that renders handlers gets the module as it is checked. A
-    target that renders none gets the module with its handlers discharged
-    and the obstacles of the computations that keep theirs.
+    A target that renders no handlers gets the discharged module. A
+    handler-capable target uses the checked source by default. Pyro uses
+    the checked tagged state projection for eligible abortable recursion.
 
     Parameters
     ----------
@@ -2841,16 +2841,77 @@ def project_for_target(
     IRQiecModule
         The projection.
     """
-    _refuse_outcome_projection(module, target)
     supported = capabilities or capabilities_for_target(target)
-    if supported.supports("handle"):
+    _refuse_outcome_projection(module, target)
+    selected = _target_discharge(module, discharged, target, supported)
+    if selected is None:
         return lower_qiec_ir(module)
-    return lower_qiec_ir(discharged.module).with_(
+    return lower_qiec_ir(selected.module).with_(
         obstacles=tuple(
             IRQiecObstacle(computation=item.computation, reason=item.reason)
-            for item in discharged.obstacles
+            for item in selected.obstacles
         )
     )
+
+
+def _target_discharge(
+    module: QiecModule,
+    discharged: DischargedModule,
+    target: str,
+    capabilities: QiecTargetCapabilities,
+) -> DischargedModule | None:
+    """Select the checked discharge rewrites actually rendered by a target."""
+    if not capabilities.supports("handle"):
+        return discharged
+    if target.removeprefix("qvr-") != "pyro" or not capabilities.supports("case"):
+        return None
+    abortable = {
+        handler.id
+        for handler in module.handlers
+        if any(clause.grade is e.ResumptionGrade.ZERO for clause in handler.clauses)
+    }
+    owners = {
+        computation.id
+        for computation in module.computations
+        if isinstance(computation.body, tm.Handle)
+        and computation.body.handler in abortable
+    }
+    rewrites = tuple(
+        rewrite
+        for rewrite in discharged.rewrites
+        if rewrite.method == "recursive-state" and rewrite.computation in owners
+    )
+    if not rewrites:
+        return None
+
+    replacements = {rewrite.computation for rewrite in rewrites}
+    companions = {identity for rewrite in rewrites for identity in rewrite.companions}
+    staged = {
+        item.id: item
+        for item in discharged.module.computations
+        if item.id in replacements or item.id in companions
+    }
+    families = {item.id for item in module.families}
+    constructors = {item.id for item in module.constructors}
+    selected = module.with_(
+        computations=(
+            *(staged.get(item.id, item) for item in module.computations),
+            *(item for identity, item in staged.items() if identity in companions),
+        ),
+        families=(
+            *module.families,
+            *(item for item in discharged.module.families if item.id not in families),
+        ),
+        constructors=(
+            *module.constructors,
+            *(
+                item
+                for item in discharged.module.constructors
+                if item.id not in constructors
+            ),
+        ),
+    )
+    return DischargedModule(module=selected, obstacles=(), rewrites=rewrites)
 
 
 def _is_deduction_origin(origin: SourceOrigin | IRQiecSourceOrigin) -> bool:

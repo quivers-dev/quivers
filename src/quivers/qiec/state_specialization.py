@@ -1,12 +1,14 @@
-"""Thread the state of one closed linear handler through recursive calls."""
+"""Specialize closed recursive state handlers with tail resume or abort."""
 
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
 from quivers.qiec._models import QiecModel
+from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effects import (
     EMPTY_ROW,
     ComputationType,
@@ -16,7 +18,14 @@ from quivers.qiec.effects import (
     ResumptionGrade,
 )
 from quivers.qiec.handler_carriers import _branches, _CarrierAnalysis, _handler_obstacle
-from quivers.qiec.identifiers import ComputationId, OperationId, SourceOrigin
+from quivers.qiec.identifiers import (
+    ComputationId,
+    ConstructorId,
+    FamilyId,
+    OperationId,
+    SourceOrigin,
+    StaticScopeId,
+)
 from quivers.qiec.module import (
     NamedComputation,
     QiecModule,
@@ -28,7 +37,10 @@ from quivers.qiec.terms import (
     Bind,
     Call,
     Case,
+    CaseBranch,
+    CaseMotive,
     Computation,
+    ConstructorValue,
     Handle,
     HandlerReturnAddress,
     If,
@@ -42,7 +54,7 @@ from quivers.qiec.terms import (
     Var,
     _RETURN_ADDRESS,
 )
-from quivers.qiec.types import TypeExpr, product_type
+from quivers.qiec.types import TypeApplication, TypeExpr, product_type
 
 
 class StateSpecializationUnsupported(ValueError):
@@ -141,14 +153,36 @@ class _Transition:
     parameters : tuple[Local, ...]
         Request binders followed by the old state binders, in order.
     body : Computation
-        The operation clause with one tail resumption on each path.
+        The operation clause, checked for one tail resumption or an abort.
     result : TypeExpr
-        The product of its reply and new state.
+        The operation's reply type.
+    aborts : bool
+        Whether the clause returns the installation's answer directly.
     """
 
     parameters: tuple[Local, ...]
     body: Computation
     result: TypeExpr
+    aborts: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _Outcome:
+    """The checked sum type for a normal local result or an installation exit.
+
+    Parameters
+    ----------
+    type : TypeApplication
+        The generated closed monomorphic family.
+    continued : ConstructorId
+        The constructor carrying the local result and all state coordinates.
+    aborted : ConstructorId
+        The constructor carrying the completed answer of the installation.
+    """
+
+    type: TypeApplication
+    continued: ConstructorId
+    aborted: ConstructorId
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,6 +309,15 @@ class _Specialization:
         self.names = {item.name for item in module.computations}
         self.identities = set(self.computations)
         self.operations: dict[OperationId, _Transition] = {}
+        self.has_abort = any(
+            clause.grade is ResumptionGrade.ZERO for clause in handler.clauses
+        )
+        self.outcomes: dict[TypeExpr, _Outcome] = {}
+        self.family_names = {family.name for family in module.families}
+        self.family_ids = {family.id for family in module.families}
+        self.constructor_ids = {item.id for item in module.constructors}
+        self.generated_families: list[FamilyDecl] = []
+        self.generated_constructors: list[ConstructorDecl] = []
         self.companions: dict[ComputationId, _Companion] = {}
         self.pending: deque[NamedComputation] = deque()
         self.generated: list[NamedComputation] = []
@@ -295,23 +338,220 @@ class _Specialization:
         self.terms += terms
         if self.terms > self.max_terms:
             raise StateSpecializationLimit(
-                f"state specialization exceeds its bound of {self.max_terms} computation terms"
+                f"state specialization exceeds its bound of {self.max_terms} constructed terms"
             )
 
-    def pair(self, result: TypeExpr) -> TypeExpr:
-        """The result paired with each coordinate of the new state.
+    def result_type(self, result: TypeExpr) -> TypeExpr:
+        """Pair a local answer with state and admit a tagged exit when needed.
 
         Parameters
         ----------
         result : TypeExpr
-            The original result type.
+            The ordinary local result type.
 
         Returns
         -------
         TypeExpr
-            The product with the result in position zero.
+            The result with state, or a closed sum of that result and an abort answer.
         """
+        if self.has_abort:
+            return self.outcome(result).type
         return product_type(result, *self.state_types)
+
+    def outcome(self, result: TypeExpr) -> _Outcome:
+        """Reuse the two checked constructors for one local result type.
+
+        Parameters
+        ----------
+        result : TypeExpr
+            The monomorphic type carried by a normal return.
+
+        Returns
+        -------
+        _Outcome
+            The registered family for this shape of local result.
+        """
+        if result in self.outcomes:
+            return self.outcomes[result]
+        self.spend(3)
+        ordinal = 0
+        while True:
+            identity = FamilyId.derive(
+                "recursive-state-outcome-v1",
+                self.owner.id,
+                self.handler.id,
+                len(self.outcomes),
+                ordinal,
+            )
+            name = f"__state_outcome_{identity.digest}"
+            continued = ConstructorId.derive(identity, "continued")
+            aborted = ConstructorId.derive(identity, "aborted")
+            if (
+                identity not in self.family_ids
+                and name not in self.family_names
+                and continued not in self.constructor_ids
+                and aborted not in self.constructor_ids
+            ):
+                break
+            ordinal += 1
+        family = FamilyDecl(
+            id=identity,
+            name=name,
+            parameters=(),
+            indices=(),
+            constructors=(continued, aborted),
+        )
+        state_fields = tuple(
+            FieldDef(name=f"state_{index}", type=type_)
+            for index, type_ in enumerate(self.state_types)
+        )
+        self.generated_families.append(family)
+        self.generated_constructors.extend(
+            (
+                ConstructorDecl(
+                    id=continued,
+                    family=identity,
+                    name=f"{name}_continued",
+                    telescope=(),
+                    fields=(FieldDef(name="value", type=result), *state_fields),
+                    result_indices=(),
+                ),
+                ConstructorDecl(
+                    id=aborted,
+                    family=identity,
+                    name=f"{name}_aborted",
+                    telescope=(),
+                    fields=(FieldDef(name="answer", type=self.handler.output_type),),
+                    result_indices=(),
+                ),
+            )
+        )
+        self.family_ids.add(identity)
+        self.family_names.add(name)
+        self.constructor_ids.update((continued, aborted))
+        outcome = _Outcome(
+            TypeApplication(constructor=family.type_constructor), continued, aborted
+        )
+        self.outcomes[result] = outcome
+        return outcome
+
+    def completed(
+        self, result: TypeExpr, value: Value, state: tuple[Value, ...]
+    ) -> Return:
+        """Return the local value paired with every outgoing state coordinate.
+
+        Parameters
+        ----------
+        result : TypeExpr
+            The original local result type.
+        value : Value
+            The original result expression.
+        state : tuple[Value, ...]
+            The new state expressions in declaration order.
+
+        Returns
+        -------
+        Return
+            A product return, or a tagged continued return for an abortable handler.
+        """
+        fields = (value, *state)
+        if self.has_abort:
+            outcome = self.outcome(result)
+            return Return(
+                value=ConstructorValue(
+                    constructor=outcome.continued,
+                    static_arguments=(),
+                    fields=fields,
+                    result_type=outcome.type,
+                )
+            )
+        return Return(
+            value=TupleValue(items=fields, result_type=self.result_type(result))
+        )
+
+    def aborted(self, result: TypeExpr, answer: Value) -> Return:
+        """Propagate the handler's final answer through the local result type.
+
+        Parameters
+        ----------
+        result : TypeExpr
+            The result type of the interrupted local computation.
+        answer : Value
+            The answer evaluated by the abort clause.
+
+        Returns
+        -------
+        Return
+            The abort constructor with that answer and no outgoing state.
+        """
+        outcome = self.outcome(result)
+        return Return(
+            value=ConstructorValue(
+                constructor=outcome.aborted,
+                static_arguments=(),
+                fields=(answer,),
+                result_type=outcome.type,
+            )
+        )
+
+    def case_outcome(
+        self,
+        outcome: Local,
+        result: TypeExpr,
+        output: TypeExpr,
+        names: _LocalNames,
+        success: Callable[[Value, tuple[Value, ...]], Computation],
+        abort: Callable[[Value], Computation],
+    ) -> Case:
+        """Consume a tagged result without evaluating the other continuation.
+
+        Parameters
+        ----------
+        outcome : Local
+            The already evaluated local outcome.
+        result : TypeExpr
+            The original local result type.
+        output : TypeExpr
+            The result of either continuation.
+        names : _LocalNames
+            The destination's fresh lexical names.
+        success, abort : Callable
+            The translations for normal completion and handler exit.
+
+        Returns
+        -------
+        Case
+            A checked exhaustive choice with one arm for each outcome.
+        """
+        self.spend(1)
+        ordinal = self.terms
+        shape = self.outcome(result)
+        value = names.fresh(result)
+        state = tuple(names.fresh(type_) for type_ in self.state_types)
+        answer = names.fresh(self.handler.output_type)
+        continued = CaseBranch(
+            constructor=shape.continued,
+            static_arguments=(),
+            fields=(value, *state),
+            body=success(Var(local=value), tuple(Var(local=item) for item in state)),
+            scope=StaticScopeId.derive(
+                self.owner.id, "state-outcome", ordinal, "continued"
+            ),
+        )
+        aborted = CaseBranch(
+            constructor=shape.aborted,
+            static_arguments=(),
+            fields=(answer,),
+            body=abort(Var(local=answer)),
+            scope=StaticScopeId.derive(
+                self.owner.id, "state-outcome", ordinal, "aborted"
+            ),
+        )
+        return Case(
+            scrutinee=Var(local=outcome),
+            motive=CaseMotive(indices=(), result_type=output),
+            branches=(continued, aborted),
+        )
 
     def split(self, local: Local, result: TypeExpr) -> tuple[Value, tuple[Value, ...]]:
         """Project the result and new state from one evaluated computation.
@@ -428,7 +668,7 @@ class _Specialization:
         term : Computation
             A recognized tail-position clause term.
         result : TypeExpr
-            The product of the reply and new state.
+            The original reply type of the operation.
 
         Returns
         -------
@@ -455,11 +695,7 @@ class _Specialization:
                 first=self.pure(term.first), then=self.transition(term.then, result)
             )
         if isinstance(term, Resume):
-            return Return(
-                value=TupleValue(
-                    items=(term.value, *term.arguments), result_type=result
-                )
-            )
+            return self.completed(result, term.value, term.arguments)
         raise StateSpecializationUnsupported(
             "an operation clause does not resume in tail position"
         )
@@ -470,7 +706,7 @@ class _Specialization:
         Raises
         ------
         StateSpecializationUnsupported
-            If a return or operation clause leaves the linear state fragment.
+            If a return or operation clause leaves the tail state and abort fragment.
         """
         if self.handler.return_clause is not None:
             obstacle = self.ordinary.ordinary(self.handler.return_clause.body)
@@ -482,19 +718,25 @@ class _Specialization:
                 raise StateSpecializationUnsupported(
                     f"operation {operation.name!r} requires an authored monomorphic clause"
                 )
-            if clause.grade is not ResumptionGrade.LINEAR:
+            if clause.grade not in (ResumptionGrade.LINEAR, ResumptionGrade.ZERO):
                 raise StateSpecializationUnsupported(
-                    f"operation {operation.name!r} must have linear grade"
+                    f"operation {operation.name!r} must have linear grade or zero grade"
                 )
+            aborts = clause.grade is ResumptionGrade.ZERO
             actions = self.ordinary.completions(clause.body)
-            if actions != frozenset(("resume",)):
+            if aborts and actions != frozenset(("abort",)):
+                raise StateSpecializationUnsupported(
+                    f"operation {operation.name!r} needs an ordinary abort clause"
+                )
+            if not aborts and actions != frozenset(("resume",)):
                 raise StateSpecializationUnsupported(
                     f"operation {operation.name!r} needs a tail resumption on every path"
                 )
             self.operations[operation.id] = _Transition(
                 (*clause.parameters, *self.handler.parameters),
                 clause.body,
-                self.pair(operation.result_type),
+                operation.result_type,
+                aborts,
             )
 
     def bind_arguments(
@@ -588,14 +830,29 @@ class _Specialization:
         """
         if isinstance(term, Return):
             self.spend(1)
-            return Return(
-                value=TupleValue(
-                    items=(term.value, *state), result_type=self.pair(result)
-                )
-            )
+            return self.completed(result, term.value, state)
         if isinstance(term, Bind):
+            if self.has_abort:
+                self.spend(4)
+                pair = names.fresh(self.result_type(term.binder.type))
+                return Bind(
+                    binder=pair,
+                    first=self.thread(term.first, state, term.binder.type, names),
+                    then=self.case_outcome(
+                        pair,
+                        term.binder.type,
+                        self.result_type(result),
+                        names,
+                        lambda value, updated: Bind(
+                            binder=term.binder,
+                            first=Return(value=value),
+                            then=self.thread(term.then, updated, result, names),
+                        ),
+                        lambda answer: self.aborted(result, answer),
+                    ),
+                )
             self.spend(3)
-            pair = names.fresh(self.pair(term.binder.type))
+            pair = names.fresh(self.result_type(term.binder.type))
             value, updated = self.split(pair, term.binder.type)
             return Bind(
                 binder=pair,
@@ -624,7 +881,7 @@ class _Specialization:
                 )
             self.spend(1)
             return term.with_(
-                motive=term.motive.with_(result_type=self.pair(result)),
+                motive=term.motive.with_(result_type=self.result_type(result)),
                 branches=tuple(
                     branch.with_(body=self.thread(branch.body, state, result, names))
                     for branch in term.branches
@@ -640,6 +897,19 @@ class _Specialization:
                     "a request reaches a different instance or requires static specialization"
                 )
             clause = self.operations[request.operation]
+            if clause.aborts:
+                self.spend(2)
+                answer = names.fresh(self.handler.output_type)
+                return Bind(
+                    binder=answer,
+                    first=self.inline(
+                        self.pure(clause.body),
+                        clause.parameters,
+                        (*request.arguments, *state),
+                        names,
+                    ),
+                    then=self.aborted(clause.result, Var(local=answer)),
+                )
             return self.inline(
                 self.transition(clause.body, clause.result),
                 clause.parameters,
@@ -690,12 +960,7 @@ class _Specialization:
             return Bind(
                 binder=value,
                 first=term,
-                then=Return(
-                    value=TupleValue(
-                        items=(Var(local=value), *state),
-                        result_type=self.pair(term.result_type),
-                    )
-                ),
+                then=self.completed(term.result_type, Var(local=value), state),
             )
         if term.effects != self.row:
             raise StateSpecializationUnsupported(
@@ -705,11 +970,41 @@ class _Specialization:
         companion = self.companions.get(target.id)
         if companion is None:
             companion = self.allocate(
-                "computation", target.id, self.pair(target.type.result)
+                "computation", target.id, self.result_type(target.type.result)
             )
             self.companions[target.id] = companion
             self.pending.append(target)
         return companion.call((*term.arguments, *state), term.origin)
+
+    def finish(
+        self, value: Value, state: tuple[Value, ...], names: _LocalNames
+    ) -> Computation:
+        """Apply the handler's return action at a normal installation exit.
+
+        Parameters
+        ----------
+        value : Value
+            The last value of the protected computation.
+        state : tuple[Value, ...]
+            The final state in declaration order.
+        names : _LocalNames
+            Fresh binders for the copied return clause.
+
+        Returns
+        -------
+        Computation
+            A single evaluation of the authored return, or the value itself.
+        """
+        final = self.handler.return_clause
+        if final is None:
+            self.spend(1)
+            return Return(value=value)
+        return self.inline(
+            self.pure(final.body),
+            (final.binder, *self.handler.parameters),
+            (value, *state),
+            names,
+        )
 
     def body(self) -> Computation:
         """Initialize state once, run the installation and apply its return once.
@@ -729,19 +1024,20 @@ class _Specialization:
             names,
         )
         self.spend(1)
-        pair = names.fresh(self.pair(result))
-        value, state = self.split(pair, result)
-        final = self.handler.return_clause
-        if final is None:
+        pair = names.fresh(self.result_type(result))
+        if self.has_abort:
             self.spend(1)
-            finish: Computation = Return(value=value)
-        else:
-            finish = self.inline(
-                self.pure(final.body),
-                (final.binder, *self.handler.parameters),
-                (value, *state),
+            finish: Computation = self.case_outcome(
+                pair,
+                result,
+                self.handler.output_type,
                 names,
+                lambda value, state: self.finish(value, state, names),
+                lambda answer: Return(value=answer),
             )
+        else:
+            value, state = self.split(pair, result)
+            finish = self.finish(value, state, names)
         root = Bind(binder=pair, first=root, then=finish)
         if _return_observes_address(self.handler):
             self.spend(2)
@@ -783,7 +1079,11 @@ class _Specialization:
             rewritten if item.id == self.owner.id else item
             for item in self.module.computations
         )
-        output = self.module.with_(computations=(*computations, *self.generated))
+        output = self.module.with_(
+            computations=(*computations, *self.generated),
+            families=(*self.module.families, *self.generated_families),
+            constructors=(*self.module.constructors, *self.generated_constructors),
+        )
         validate_module(output)
         return output
 
@@ -791,14 +1091,16 @@ class _Specialization:
 def specialize_recursive_state(
     module: QiecModule, computation: ComputationId, *, max_terms: int = 2048
 ) -> QiecModule:
-    """Eliminate one closed tail-linear state installation from a named body.
+    """Eliminate one closed state installation from a named recursive body.
 
     The selected computation must install a total authored handler on one
-    module-scoped nominal instance. Its clauses must be ordinary prefixes
-    followed by one tail resumption, with no introduced effects. Reached
-    stateful recursive calls use pure companions that return their result
-    and updated state. The selected boundary alone applies the authored
-    return action. A case in a stateful body can select an arm of a closed
+    module-scoped nominal instance. Grade-one clauses need one tail resume
+    after ordinary prefixes. Grade-zero clauses evaluate an ordinary abort
+    answer. The handler introduces no effects. Recursive companions return
+    their result and updated state on completion, and propagate an abort
+    answer through the captured call chain. The selected boundary applies
+    the authored return action on normal completion. A case in a stateful
+    body can select an arm of a closed
     monomorphic family without indices or static pattern arguments.
     Inlining the pure clauses preserves the number and order
     of calls that allocate runtime addresses. Evaluation agrees on returned
@@ -813,9 +1115,9 @@ def specialize_recursive_state(
         The named installation to replace. Its signature and identity stay
         the same, and other declarations are available for their original callers.
     max_terms : int
-        Positive bound on the number of constructed computation terms,
-        counting sequencings, branches, calls and returns. Source validation
-        and runtime recursion have their own costs.
+        Positive bound on constructed sequencings, cases, calls, returns
+        and generated outcome declarations. Source validation and runtime
+        recursion have their own costs.
 
     Returns
     -------
