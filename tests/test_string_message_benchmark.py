@@ -11,6 +11,7 @@ from quivers.core.relations import (
     regular_ep,
     regular_projection,
 )
+from tools import benchmark_string_message_scaling as scaling
 from tools import benchmark_string_messages as benchmark
 
 
@@ -106,3 +107,39 @@ def test_production_beam_counts_complete_passes_and_retains_the_oracle_support(
         torch.testing.assert_close(
             benchmark._beam(graph, 3).probabilities, _beam_oracle()
         )
+
+
+def test_scaling_oracle_detects_transposed_pair_context(monkeypatch):
+    scaling._verify_small()
+    fixture = scaling._fixture
+
+    def crossed(length, coupling):
+        return fixture(length, scaling._transpose(coupling))
+
+    monkeypatch.setattr(scaling, "_fixture", crossed)
+    with pytest.raises(AssertionError):
+        scaling._verify_small()
+
+
+def test_scaling_reports_actual_native_projection_and_refused_beam(monkeypatch):
+    model = scaling._fixture(2)
+    mass, _ = scaling._oracle(model.words)
+    graph = model.graph.bind(model.weights)
+    config = model.projection(0.025, 256)
+    projected = scaling._projected(model, config)
+    monkeypatch.setattr(scaling, "_MAX_ENTRIES", 24)
+    beam = scaling._beam(graph, model.words)
+    assert projected.status == beam.status == "converged"
+    assert beam.beam_cells == 24 and beam.beam_arc_examinations == 80
+    scaling._verify_native(model, mass, beam, projected, config)
+
+    monkeypatch.setattr(scaling, "_MAX_ENTRIES", 23)
+    refused = scaling._beam(graph, model.words)
+    assert refused.status == "resource_limit" and "max_entries" in refused.detail
+    assert refused.probabilities is refused.beam_arc_examinations is None
+    failed_config = model.projection(0.0, 0)
+    failed = scaling._projected(model, failed_config)
+    assert failed.status == "projection_failed" and failed.sweeps == 0
+    assert failed.probabilities is not None
+    assert failed.moments is not None and failed.moments > 0
+    scaling._verify_native(model, mass, refused, failed, failed_config)

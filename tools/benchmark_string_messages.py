@@ -198,9 +198,7 @@ def _beam(graph: StringFactorGraph, width: int) -> _Messages:
     )
 
 
-def _measure(
-    run: Callable[[], _Messages], repeats: int
-) -> tuple[_Messages, float, float]:
+def _measure[T](run: Callable[[], T], repeats: int) -> tuple[T, float, float]:
     result = run()
     samples = []
     for _ in range(repeats):
