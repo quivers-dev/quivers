@@ -264,6 +264,7 @@ nav:
     - Factor Analysis: examples/factor-analysis.md
     - Probabilistic PCA: examples/ppca.md
     - Latent Dirichlet Allocation: examples/lda.md
+    - Vowel Inventories: examples/vowel-inventory.md
     - "Item Response Theory (2PL)": examples/irt-2pl.md
     - Parametric Partial Pooling: examples/parametric-pooling.md
     - Probabilistic Matrix Factorization: examples/pmf.md
@@ -272,6 +273,7 @@ nav:
     - Gaussian Mixture Model: examples/mixture-model.md
     - Variational Autoencoder: examples/vae.md
     - "Hidden Markov Model (Discrete)": examples/hmm.md
+    - Finite-State Dirichlet Allocation: examples/finite-state-dirichlet-allocation.md
     - "Hidden Markov Model (Continuous)": examples/continuous-hmm.md
     - Linear-Gaussian SSM: examples/linear-gaussian-ssm.md
     - Deep Markov Model: examples/deep-markov.md
@@ -298,11 +300,16 @@ nav:
     - Schema-Bundled Chart Parser: examples/schema-chart-parser.md
     - A Noisy Deletion Channel: examples/noisy-deletion-channel.md
     - Name Phylogeny: examples/name-phylogeny.md
+    - Mention Phylogeny: examples/mention-phylogeny.md
     - A Contextual Edit Channel: examples/contextual-edit-channel.md
     - Contrastive Estimation: examples/contrastive-estimation.md
     - Minimum-Risk Annealing: examples/minimum-risk-annealing.md
+    - Variational Information Bottleneck for Parsing: examples/variational-parsing-bottleneck.md
+    - Language Modeling Difficulty: examples/language-difficulty.md
+    - Path-Dependent Particle Smoothing: examples/path-dependent-particle-smoothing.md
     - Term Autoencoder: examples/term-autoencoder.md
     - Latent Morphs and Phonology: examples/latent-morph-phonology.md
+    - Morphological Paradigm Reanalysis: examples/paradigm-reanalysis.md
   - API:
     - Overview: api/index.md
     - Core:

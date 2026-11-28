@@ -93,6 +93,7 @@ Execution by the reference evaluator and translation to a backend require differ
 - [Stochastic Volatility](stochastic-volatility.md): a coupled log-volatility path from a stationary start. The joint is checked, parameter recovery is not demonstrated.
 - [Linear-Gaussian State-Space Model](linear-gaussian-ssm.md): a scanned state path whose NUTS posterior matches the Rauch-Tung-Striebel smoother.
 - [Hidden Markov Model](hmm.md): a discrete chain summed out by the forward algorithm, checked against path enumeration and fitted by maximum likelihood.
+- [Finite-State Dirichlet Allocation](finite-state-dirichlet-allocation.md) fits separate document transition matrices under a shared prior.
 - [Continuous State-Space Model](continuous-hmm.md): a Gaussian Markov chain with state-dependent noise, whose posterior mode matches the smoother at linear-Gaussian weights.
 - [Deep Markov Model](deep-markov.md): network-parameterized transition and emission kernels threaded by a scan. The joint is checked, inference is not demonstrated.
 
@@ -118,12 +119,18 @@ Execution by the reference evaluator and translation to a backend require differ
 - [Schema-Bundled Chart Parser](schema-chart-parser.md): pattern-polymorphic rule schemas bundled into a differentiable CKY chart parser.
 - [A Noisy Deletion Channel](noisy-deletion-channel.md) infers an unbounded source length from the surviving symbols of a deletion channel.
 - [Name Phylogeny](name-phylogeny.md) fits a transducer by summing over directed trees of observed name types.
+- [Mention Phylogeny](mention-phylogeny.md) estimates entity clusters over mention tokens by sampling latent orders and copying histories.
 - [A Contextual Edit Channel](contextual-edit-channel.md) learns edit probabilities from the input context by summing the alignments of observed word pairs.
 - [Contrastive Estimation](contrastive-estimation.md) fits a latent string model by comparing an observed word with a finite edit neighborhood.
 - [Minimum-Risk Annealing](minimum-risk-annealing.md) fits a latent alignment model under a schedule of tempered expected-loss objectives.
+- [Variational Information Bottleneck for Parsing](variational-parsing-bottleneck.md) learns noisy token representations with a projective dependency parser and analytic Gaussian KL penalties.
+- [Language Modeling Difficulty](language-difficulty.md) estimates language and intent effects from partly aligned sentence surprisals.
+- [Path-Dependent Particle Smoothing](path-dependent-particle-smoothing.md) samples recurrent alignment paths with an observed-suffix proposal.
 - [Term Autoencoder](term-autoencoder.md): a signature, encoder, decoder, and loss compressing typed lambda terms.
 - [Multimodal Type-Logical Grammar](multimodal-tlg.md): the Lambek calculus with residuated diamond and box modalities and one controlled structural postulate.
 - [Custom Sequent Rules](custom-rules.md): an AB grammar with harmonic composition declared as sequents in the DSL.
 - [Quantifier Scope](quantifier-scope.md): surface and inverse readings from the continuation monad's two applicative orders.
 - [Montague NLI](montague-nli.md): Montague-style lambda-term logical forms plus a syllogistic entailment prover.
 - [Latent Morphs and Phonology](latent-morph-phonology.md) learns a phonological transducer from words with shared latent stems and suffixes.
+- [Collapsed Paradigm Reanalysis](paradigm-reanalysis.md) reassigns tokens to morphological lexeme tables and inflectional slots using finite-state spell-out scores.
+- [Vowel Inventories](vowel-inventory.md) fits a determinantal distribution over discrete subsets of vowels.

@@ -118,6 +118,7 @@ _EXPECTED_LOWER_REFUSAL: dict[str, str] = {
     "deep_markov": "scan:no-lowering",
     "gru_lm": "scan:no-lowering",
     "hmm": "scan:marginal:no-lowering",
+    "finite_state_dirichlet_allocation": "scan:marginal:no-lowering",
     "linear_gaussian_ssm": "scan:no-lowering",
     "lstm_lm": "scan:no-lowering",
     "ccg": "qiec:capability:search",

@@ -22,11 +22,10 @@ it. That is a description of the semantics; nothing here materializes
 every derivation except `ReferenceInterpretation`, which is an oracle
 for small systems and not an executor.
 
-Items are interned by `ItemTable`, so an item is built and hashed once.
-A presentation is validated once when it is built, and its indexes (rules
-by conclusion family, rules by premise family and position, the family
-dependency graph and its components) are built once on first use and
-shared by every later use.
+`ItemTable` reuses a single item for equal ground arguments. A presentation
+is checked at construction. Its indexes (rules by conclusion family, rules
+by premise family and position, the family dependency graph and its
+components) and resolved registry are cached on first use.
 """
 
 from __future__ import annotations
@@ -45,7 +44,6 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.core.laws import (
-    Citation,
     ClaimSubject,
     Law,
     LawClaim,
@@ -54,12 +52,10 @@ from quivers.core.laws import (
 from quivers.qiec.contracts import (
     WORD_RAM_EXPECTED_HASHING,
     Acyclic,
-    BestKnown,
     ComplexityBound,
     ComplexityClaim,
     ComplexityParameter,
     Phase,
-    ProvedOptimal,
     Unresolved,
     InterpretationId,
     LinearCyclic,
@@ -368,10 +364,11 @@ class Item(QiecModel):
 
 
 class ItemTable:
-    """Interns items, so an item is built and hashed once.
+    """Intern equal ground arguments as one item.
 
-    Interning costs the size of the arguments once per distinct item;
-    after that an item compares and hashes in constant time by identity.
+    Each lookup hashes the supplied ground arguments and may compare them
+    structurally. The returned item compares to itself by identity and saves
+    its own hash on first hashing.
     """
 
     def __init__(self) -> None:
@@ -590,7 +587,8 @@ def evaluate_index(term: IndexTerm, binding: Mapping[str, Ground]) -> Ground:
 def match_index(term: IndexTerm, value: Ground, binding: Binding) -> bool:
     """Extend a binding so that an index term equals a ground value.
 
-    The cost is the size of the term.
+    The work includes the pattern and any structural comparisons with
+    previously bound ground values.
 
     Parameters
     ----------
@@ -654,6 +652,29 @@ def match_index(term: IndexTerm, value: Ground, binding: Binding) -> bool:
     raise MatchError("unknown index term")
 
 
+def _index_nodes(term: IndexTerm) -> Iterator[IndexTerm]:
+    """Visit index term occurrences in left-to-right preorder.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        The root of the walk. Shapes are opaque to judgment matching.
+
+    Yields
+    ------
+    IndexTerm
+        Every occurrence, including variables inside an index sum.
+    """
+    pending = [term]
+    while pending:
+        node = pending.pop()
+        yield node
+        if isinstance(node, IndexConstructor):
+            pending.extend(reversed(node.arguments))
+        elif isinstance(node, IndexSum):
+            pending.extend(reversed(node.terms))
+
+
 def _variables(term: IndexTerm) -> Iterator[IndexVariable]:
     """The variables of an index term, with repeats.
 
@@ -667,13 +688,9 @@ def _variables(term: IndexTerm) -> Iterator[IndexVariable]:
     IndexVariable
         Each variable occurrence.
     """
-    if isinstance(term, IndexVariable):
-        yield term
-    elif isinstance(term, IndexConstructor):
-        for item in term.arguments:
-            yield from _variables(item)
-    elif isinstance(term, IndexSum):
-        yield from term.terms
+    for node in _index_nodes(term):
+        if isinstance(node, IndexVariable):
+            yield node
 
 
 def _constructors(term: IndexTerm) -> Iterator[IndexConstructor]:
@@ -689,38 +706,34 @@ def _constructors(term: IndexTerm) -> Iterator[IndexConstructor]:
     IndexConstructor
         Each application, outermost first.
     """
-    if isinstance(term, IndexConstructor):
-        yield term
-        for item in term.arguments:
-            yield from _constructors(item)
+    for node in _index_nodes(term):
+        if isinstance(node, IndexConstructor):
+            yield node
 
 
 def _bindable(term: IndexTerm, bound: set[str]) -> bool:
-    """Whether matching a term binds its variables deterministically.
+    """Check deterministic matching and collect bound variables in order.
 
     Parameters
     ----------
     term : IndexTerm
         The pattern.
     bound : set of str
-        The variables bound before it.
+        The variables bound before it, extended in place. On failure
+        the set may hold variables bound by earlier positions.
 
     Returns
     -------
     bool
         False when a sum, here or nested, has two summands unbound.
     """
-    if isinstance(term, IndexSum):
-        unbound = {item.name for item in term.terms if item.name not in bound}
-        repeated = [item.name for item in term.terms if item.name in unbound]
-        return len(unbound) <= 1 and len(repeated) == len(unbound)
-    if isinstance(term, IndexConstructor):
-        seen = set(bound)
-        for item in term.arguments:
-            if not _bindable(item, seen):
+    for node in _index_nodes(term):
+        if isinstance(node, IndexSum):
+            # Check summand occurrences before binding any of them.
+            if sum(item.name not in bound for item in node.terms) > 1:
                 return False
-            seen |= {variable.name for variable in _variables(item)}
-        return True
+        elif isinstance(node, IndexVariable):
+            bound.add(node.name)
     return True
 
 
@@ -817,11 +830,7 @@ def _term_size(term: IndexTerm) -> int:
     int
         Its nodes.
     """
-    if isinstance(term, IndexConstructor):
-        return 1 + sum(_term_size(item) for item in term.arguments)
-    if isinstance(term, IndexSum):
-        return 1 + len(term.terms)
-    return 1
+    return sum(1 for _ in _index_nodes(term))
 
 
 def _components(
@@ -1400,7 +1409,6 @@ def _validate_presentation(presentation: RulePresentation) -> None:
                         f"premise {position} of {rule.name!r} has a sum with two "
                         "unbound summands, so it does not match deterministically"
                     )
-                bound |= {variable.name for variable in _variables(argument)}
         check_judgment(rule.conclusion, f"the conclusion of {rule.name!r}")
         telescope = {binder.name for binder in rule.telescope}
         used = {
@@ -1613,106 +1621,96 @@ def _analyse(presentation: RulePresentation) -> PresentationAnalysis:
 # the cost of presentation work
 
 
-_READING = Citation(
-    reference="every symbol of the input is read, by an adversary argument",
-    locator="complexity claims, Q24",
+_BUILD_OPTIMALITY = Unresolved(
+    obligation="a matching bound for construction including QIEC validation"
+)
+_FOLD_OPTIMALITY = Unresolved(
+    obligation="matching bounds for the stated fold and tape costs"
 )
 
 PRESENTATION_WORK = ComplexityClaim(
-    query="presentation work: construction, matching, hashing, folding",
+    query="presentation construction with cold indexes and an unscoped closed fold",
     parameters=(
-        ComplexityParameter(name="P", meaning="index-term nodes over all judgments"),
-        ComplexityParameter(name="R", meaning="rules and axiom slots"),
-        ComplexityParameter(name="N", meaning="nodes of the derivation folded"),
+        ComplexityParameter(
+            name="P",
+            meaning=(
+                "words in presentation and lowered declarations by occurrence, "
+                "including families, premises, hypotheses, telescopes, "
+                "axiom and rule value fields, and index and type syntax"
+            ),
+        ),
+        ComplexityParameter(name="V", meaning="work of existing validation routines"),
+        ComplexityParameter(
+            name="W", meaning="storage of existing validation routines and registry"
+        ),
+        ComplexityParameter(name="N", meaning="nodes of the unscoped derivation"),
+        ComplexityParameter(
+            name="B", meaning="total binding entries across the visited nodes"
+        ),
     ),
     model=WORD_RAM_EXPECTED_HASHING,
     bounds=(
         ComplexityBound(
             phase=Phase.CONSTRUCTION,
             resource="time",
-            expression="P + R",
-            status=ProvedOptimal(
-                lower_bound="P + R",
-                model=WORD_RAM_EXPECTED_HASHING,
-                sources=(_READING,),
-            ),
+            expression="1 + P * log(1 + P) + V",
+            status=_BUILD_OPTIMALITY,
         ),
         ComplexityBound(
             phase=Phase.CONSTRUCTION,
             resource="space",
-            expression="P + R",
-            status=ProvedOptimal(
-                lower_bound="P + R",
-                model=WORD_RAM_EXPECTED_HASHING,
-                sources=(_READING,),
-            ),
+            expression="1 + P + W",
+            status=_BUILD_OPTIMALITY,
         ),
         ComplexityBound(
             phase=Phase.EXECUTION,
             resource="time",
-            expression="N",
-            status=ProvedOptimal(
-                lower_bound="N", model=WORD_RAM_EXPECTED_HASHING, sources=(_READING,)
-            ),
+            expression="N + B",
+            status=_FOLD_OPTIMALITY,
         ),
         ComplexityBound(
             phase=Phase.EXECUTION,
             resource="space",
-            expression="N",
-            status=BestKnown(sources=(_READING,)),
+            expression="N + B",
+            status=_FOLD_OPTIMALITY,
         ),
         ComplexityBound(
             phase=Phase.DIFFERENTIATION,
             resource="time",
-            expression="N",
-            status=BestKnown(
-                sources=(
-                    Citation(
-                        reference=(
-                            "Baur and Strassen 1983, The complexity of partial "
-                            "derivatives"
-                        ),
-                        locator="the cheap gradient theorem",
-                        doi="10.1016/0304-3975(83)90110-X",
-                    ),
-                )
-            ),
+            expression="N + B",
+            status=_FOLD_OPTIMALITY,
         ),
         ComplexityBound(
             phase=Phase.DIFFERENTIATION,
             resource="space",
-            expression="N",
-            status=Unresolved(
-                obligation=(
-                    "whether a fold can be differentiated in less than linear "
-                    "space without recomputation"
-                )
-            ),
+            expression="N + B",
+            status=_FOLD_OPTIMALITY,
         ),
         ComplexityBound(
             phase=Phase.REFIT,
             resource="time",
-            expression="N",
-            status=ProvedOptimal(
-                lower_bound="N", model=WORD_RAM_EXPECTED_HASHING, sources=(_READING,)
-            ),
+            expression="N + B",
+            status=_FOLD_OPTIMALITY,
         ),
         ComplexityBound(
             phase=Phase.REFIT,
             resource="space",
-            expression="N",
-            status=BestKnown(sources=(_READING,)),
+            expression="N + B",
+            status=_FOLD_OPTIMALITY,
         ),
     ),
     conditions=(
-        "a presentation is validated and indexed once, when it is built and on "
-        "first use, and never again per firing, fold or refit",
-        "matching a premise costs the size of its pattern",
-        "an interned item hashes in constant time",
-        "operations of the interpretation cost one unit",
+        "construction includes declaration lowering and the first use of the "
+        "registry and indexes; the built objects are reused",
+        "indices and names fit in words and hash-table operations take "
+        "expected time apart from structural key traversal",
+        "the fold runs on a supplied closed derivation without scoped premises",
+        "each rule and axiom operation does bounded scalar work, with bounded "
+        "first-order reverse work and tape per operation",
+        "a refit repeats this fold and its first reverse pass at fixed structure",
     ),
 )
-"""The cost of building, matching and folding a presentation."""
+"""The cost of building a presentation and folding one unscoped derivation."""
 
 
 # ---------------------------------------------------------------------------

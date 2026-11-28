@@ -66,3 +66,53 @@ def test_unsupported_raises(
     assert expected_kinds.issubset(set(exc_info.value.kinds)), (
         f"expected {expected_kinds}, got {exc_info.value.kinds}"
     )
+
+
+@pytest.mark.parametrize("target", ("stan", "pyro"))
+def test_authored_relation_declarations_have_registered_public_refusals(target):
+    module = parse("""object Letters : FinSet 1
+relation identity [algebra=markov, states=2]
+    input Letters
+    output Letters
+    initial 0 [weight=one]
+    arc 0 -> 1 [labels=(0, 0), weight=one]
+    final 1 [weight=one]
+relation_score score_pair : Real [operation=pair_weight, relation=identity]
+""")
+    with pytest.raises(UnsupportedConstruct) as error:
+        transpile(module, target=target)
+    assert tuple(error.value.kinds) == ("relation_decl", "relation_score_decl")
+    assert "weighted finite-state relation" in str(error.value)
+    assert "relation runtime provider" in str(error.value)
+
+
+@pytest.mark.parametrize("target", ("stan", "pyro"))
+def test_composed_transformed_and_graph_declarations_have_public_refusals(target):
+    module = parse("""object Letters : FinSet 1
+relation identity [algebra=markov, states=2]
+    input Letters
+    output Letters
+    initial 0 [weight=one]
+    arc 0 -> 1 [labels=(0, 0), weight=one]
+    final 1 [weight=one]
+relation twice = compose(identity, identity)
+relation reversed = invert(identity)
+string_graph channel
+    variable left : Letters
+    variable right : Letters
+    factor identity(left, right)
+string_graph_score score_graph : Real [operation=tree_partition, graph=channel]
+""")
+    with pytest.raises(UnsupportedConstruct) as error:
+        transpile(module, target=target)
+    assert tuple(error.value.kinds) == (
+        "relation_compose_decl",
+        "relation_decl",
+        "relation_transform_decl",
+        "string_graph_decl",
+        "string_graph_score_decl",
+    )
+    assert "finite-state composition that sums over the strings" in str(error.value)
+    assert "finite-state transformation" in str(error.value)
+    assert "graph of string-valued variables" in str(error.value)
+    assert "string-graph runtime provider" in str(error.value)

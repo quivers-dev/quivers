@@ -55,6 +55,7 @@ from quivers.qiec.terms import (
     Computation,
     ConstructorValue,
     DistributionValue,
+    DppLogProb,
     Gather,
     Handle,
     HandlerReturnAddress,
@@ -895,6 +896,14 @@ def _expression(
         return LetExprCall(
             func=value.operator,
             args=(_expression(value.value, cards, target, program, families=families),),
+        )
+    if isinstance(value, DppLogProb) and target == RUNTIME_TARGET:
+        return LetExprCall(
+            func="dpp_log_prob",
+            args=tuple(
+                _expression(argument, cards, target, program, families=families)
+                for argument in (value.features, value.membership)
+            ),
         )
     rowwise = _row_reduction(value)
     if rowwise is not None:

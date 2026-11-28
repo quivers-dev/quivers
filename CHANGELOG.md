@@ -9,7 +9,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Added
 
 - **Abortable recursive state handlers.** QIEC specializes a checked state-threading handler with tail resumes and aborts. Reached aborts propagate through pending recursive callers, and Pyro uses the checked stage for the admitted fragment.
-
+- **Variational information bottleneck for parsing.** A runnable QVR example trains a scalar Gaussian encoder, a projective decoder, and both Gaussian KL terms. It checks gradients against enumeration and finite differences.
+- **Language modeling difficulty.** A checked heteroscedastic mixed-effects example fits separate intent and language effects to positive observed surprisals in partially aligned text.
+- **Mention phylogeny.** A runnable example combines a differentiable edit channel with collapsed sampling of latent mention orders and draws a parent block conditional on each order.
+- **Discrete vowel inventory likelihoods.** QVR scores subsets with a finite Gram determinantal point process, distinguishes exact zero support from numerical refusal, and retains live gradients for positive likelihoods.
+- **Sequential particles for path-dependent scores.** Bounded fixed-step sampling retains original action histories, corrects for a lookahead proposal, and estimates unnormalized path mass and its target derivative. A checked example fits an observed-suffix proposal against an enumerated target.
+- **Fixed-topology finite-state Dirichlet allocation.** The gallery fits document-specific transition rows linked by a shared prior, using existing epsilon-free marginalized scans and independent value and gradient checks.
+- **Collapsed morphological paradigm reanalysis.** A checked example reassigns a token across latent lexeme tables and inflectional slots using bounded transducer likelihoods. It checks native draws, gradients, and the stationary law on a finite corpus.
+- **Finite feature frontiers for regular string EP.** A fixed-step fit can start from a declared subset, check the full proximal residual, and grow its candidate features under the same iteration and moment budgets.
 - **Checked normal-form CCG example.** Explicit history tags change proof support on a closed finite category inventory and preserve one derivation per admitted semantic recipe.
 - **Checked minimum-risk annealing example.** An authored QVR schedule reuses sparse path masses, entropies, and expected losses on equal-score path classes with the original live weights.
 - **Checked projective dependency trees.** A native square score query sums single-root projective trees and differentiates their log partition to obtain arc marginals.
@@ -134,6 +141,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Fixed
 
 - **Released grammar migrations.** Restore v0.65.0 through v0.70.0 as migration endpoints using their original parser snapshots and Panproto schemas.
+- **Regular string EP resource limits.** Bound moment evaluations across all attempted fits and prefix-group index storage per penalized fit. Native reports expose either exhaustion as a resource limit.
 - **Deferred authored resumptions.** The emitted Python runtime checks a linear clause's required resume at normal completion. An explicit target refusal protects a pending captured observer when forwarding can abandon its cleanup.
 - **Standalone Pyro imports.** Emitted stochastic artifacts bind their runtime dependencies. Deterministic wheel artifacts remain executable without Pyro installed.
 - **Closed effect rows after discharge.** A checked implementation can drop dead effects while retaining the original calling row and nominal computation identity.

@@ -175,6 +175,38 @@ def test_checked_regular_belief_reports_distinct_outer_inner_and_resource_limits
             assert scores.exp().tolist() == [0.5, 0.0, 0.5]
 
 
+def test_named_runtime_caps_retained_moments_and_prefix_groups_on_each_call():
+    _, module, request, parameters, owner = _fixture()
+    config = request.config.with_(penalty=3.0, max_sweeps=1, tolerance=None)
+    request = request.with_(config=config)
+    original_wire = dumps(request)
+    provider = RegularStringEPRuntimeProvider(
+        request, parameters, max_moment_evaluations=4, max_prefix_group_cells=4
+    )
+    for weight in (3.0, 5.0):
+        with torch.no_grad():
+            owner.fill_(log(weight))
+        status, _, sweeps, _, _, usable, scores, attempted = _run(
+            module, provider
+        ).value
+        assert status == "limit" and usable.item() and sweeps.item() == 1
+        assert attempted.item() == 1  # Stable report count covers only the final pass.
+        assert scores.exp().tolist() == [0.5, 0.0, 0.5]
+        assert not scores.requires_grad
+    assert dumps(request) == original_wire
+
+    for options, limit in (
+        ({"max_moment_evaluations": 3}, "max_moment_evaluations"),
+        ({"max_prefix_group_cells": 3}, "max_prefix_group_cells"),
+    ):
+        limited = RegularStringEPRuntimeProvider(request, parameters, **options)
+        status, reason, _, _, _, usable, scores, _ = _run(module, limited).value
+        assert status == "resource_limit" and limit in reason
+        assert not usable.item() and scores.isneginf().all()
+    with pytest.raises(ValueError, match="max_moment_evaluations"):
+        RegularStringEPRuntimeProvider(request, parameters, max_moment_evaluations=True)
+
+
 @pytest.mark.parametrize(
     ("slots", "distribution"),
     [
@@ -335,3 +367,40 @@ def test_regular_belief_refuses_same_shape_substitution_and_reports_foreign_targ
         item.computation == "belief" and request.handler_name in item.reason
         for item in report.obstacles
     )
+
+
+def test_native_regular_ep_can_select_checked_finite_projection_frontiers():
+    _, module, request, parameters, owner = _fixture()
+    policy = RegularStringEPPolicy(
+        config=request.config, projection_optimizer="fixed_lipschitz"
+    )
+    frontiers = (("word", ((0,),)),)
+    provider = RegularStringEPRuntimeProvider(
+        request, parameters, policy=policy, projection_frontiers=frontiers
+    )
+    for weight in (3.0, 5.0):
+        with torch.no_grad():
+            owner.fill_(log(weight))
+        status, _, _, _, _, available, scores, _ = _run(module, provider).value
+        assert status == "converged" and available.item()
+        assert scores.exp().tolist() == pytest.approx(
+            [1 / (weight + 1), 0.0, weight / (weight + 1)], abs=3e-12
+        )
+        assert not scores.requires_grad
+
+    result = policy.infer(request.graph, parameters, projection_frontiers=frontiers)
+    fit = result.updates[0].fit
+    assert fit.frontier_sizes == (1,) and fit.frontier_checks == 1
+    assert fit.restricted_moment_evaluations > 0
+
+    with pytest.raises(ValueError, match="fixed_lipschitz"):
+        RegularStringEPRuntimeProvider(
+            request, parameters, projection_frontiers=frontiers
+        )
+    with pytest.raises(ValueError, match="full candidate order"):
+        RegularStringEPRuntimeProvider(
+            request,
+            parameters,
+            policy=policy,
+            projection_frontiers=(("word", ((1,), (0,))),),
+        )

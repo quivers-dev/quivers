@@ -1,0 +1,21 @@
+object Intent : FinSet 4
+object Language : FinSet 3
+object Pair : FinSet 8
+object Surprisal : Real 1
+
+# Each row indexes an observed intent-language pair.
+program language_difficulty(intent : Tensor[Int]([Pair]), language : Tensor[Int]([Pair])) : Pair -> Surprisal
+    sample log_size : Intent <- Normal(loc=2.0, scale=1.0)
+    sample difficulty : Language <- Normal(loc=0.0, scale=0.5)
+    sample sigma <- HalfNormal(scale=0.6)
+    let row_log_size = log_size[intent]
+    let language_effect = difficulty[language]
+    let base_variance = pow(sigma, 2.0)
+    let log_excess = base_variance + log(-expm1(-base_variance))
+    let variance = softplus(log_excess - row_log_size)
+    let location = row_log_size + language_effect + 0.5 * (base_variance - variance)
+    let scale = sqrt(variance)
+    observe bits : Pair <- LogNormal(loc=location, scale=scale)
+    return bits
+
+export language_difficulty

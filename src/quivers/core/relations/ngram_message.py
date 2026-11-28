@@ -119,7 +119,9 @@ class NgramMessagePlan:
             )
         self._base = base
         self._features = features
-        self._topology, self._slots = _compile(topology, features, max_states, max_work)
+        self._topology, self._slots, self._construction_work = _compile(
+            topology, features, max_states, max_work
+        )
 
     @property
     def features(self) -> tuple[tuple[int, ...], ...]:
@@ -153,7 +155,7 @@ def _compile(
     features: tuple[_Feature, ...],
     max_states: int,
     max_work: int,
-) -> tuple[RelationTopology, tuple[_Slot, ...]]:
+) -> tuple[RelationTopology, tuple[_Slot, ...], int]:
     if len(topology.initial) > max_states:
         raise RelationLimitError("n-gram message exceeds max_states")
     remaining = max_work
@@ -207,7 +209,7 @@ def _compile(
         final=tuple(final),
         weight_names=tuple(f"feature-weight:{i}" for i in range(len(slots))),
     )
-    return compiled, tuple(slots)
+    return compiled, tuple(slots), max_work - remaining
 
 
 __all__ = ["NgramMessagePlan"]

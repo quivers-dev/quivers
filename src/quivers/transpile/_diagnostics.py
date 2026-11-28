@@ -221,6 +221,12 @@ _DECLARATION_KEYWORD: dict[str, str] = {
     "category_decl": "category",
     "rule_decl": "rule",
     "deduction_decl": "deduction",
+    "relation_decl": "relation",
+    "relation_compose_decl": "relation",
+    "relation_transform_decl": "relation",
+    "relation_score_decl": "relation_score",
+    "string_graph_decl": "string_graph",
+    "string_graph_score_decl": "string_graph_score",
     "signature_decl": "signature",
     "encoder_decl": "encoder",
     "decoder_decl": "decoder",
@@ -275,6 +281,29 @@ _DECLARATION_MEANING: dict[str, str] = {
         "lexicon and a semiring, whose meaning is a chart over the "
         "proofs the rules license"
     ),
+    "relation_decl": (
+        "declares a weighted finite-state relation with tapes, states, "
+        "and transition weights"
+    ),
+    "relation_compose_decl": (
+        "declares a finite-state composition that sums over the strings "
+        "shared by its operand relations"
+    ),
+    "relation_transform_decl": (
+        "declares a finite-state transformation of one or more relations"
+    ),
+    "relation_score_decl": (
+        "declares a checked call to a relation scoring operation, whose "
+        "fixed request and weights are supplied by a runtime provider"
+    ),
+    "string_graph_decl": (
+        "declares a graph of string-valued variables linked by "
+        "finite-state relation factors"
+    ),
+    "string_graph_score_decl": (
+        "declares a checked string-graph scoring operation, whose "
+        "fixed request and weights are supplied by a runtime provider"
+    ),
     "signature_decl": (
         "declares a term signature: the sorts, constructors and "
         "binders of an algebraic term language"
@@ -325,6 +354,12 @@ _DECLARATION_GAP: dict[str, str] = {
     "category_decl": "naming a category",
     "rule_decl": "an inference rule",
     "deduction_decl": ("a deductive system, a chart over proofs, or a lexicon"),
+    "relation_decl": "this weighted finite-state relation declaration",
+    "relation_compose_decl": "this finite-state relation composition",
+    "relation_transform_decl": "this finite-state relation transformation",
+    "relation_score_decl": "this relation score and its runtime provider",
+    "string_graph_decl": "this finite-state string factor graph",
+    "string_graph_score_decl": "this string-graph score and its runtime provider",
     "signature_decl": (
         "an algebraic term signature: sorts and constructors are not "
         "things its model block can declare"
@@ -381,6 +416,27 @@ _DECLARATION_REMEDY: dict[str, str] = {
         "A deductive system has no counterpart to emit. Run the "
         "deduction in quivers and transpile a `program` over its "
         "chart weights, or pass the parse in as observed data."
+    ),
+    "relation_decl": (
+        "Run the finite-state relation in Quivers through its native "
+        "relation scoring interface."
+    ),
+    "relation_compose_decl": (
+        "Run the composed relation in Quivers through its native "
+        "relation scoring interface."
+    ),
+    "relation_transform_decl": (
+        "Run the transformed relation in Quivers through its native "
+        "relation scoring interface."
+    ),
+    "relation_score_decl": (
+        "Run the checked score in Quivers with its relation runtime provider."
+    ),
+    "string_graph_decl": (
+        "Run the string factor graph in Quivers through its native scoring interface."
+    ),
+    "string_graph_score_decl": (
+        "Run the checked score in Quivers with its string-graph runtime provider."
     ),
     "signature_decl": (
         "A term signature has no counterpart to emit. Encode the "

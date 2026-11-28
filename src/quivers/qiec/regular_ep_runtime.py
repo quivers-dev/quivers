@@ -9,7 +9,11 @@ import torch
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.core.relations import RelationLimitError
-from quivers.core.relations.regular_projection import _RegularZeroMassError
+from quivers.core.relations.regular_ep import _FrontierSeeds, _validate_frontier_seeds
+from quivers.core.relations.regular_projection import (
+    _RegularZeroMassError,
+    _validate_projection_resources,
+)
 from quivers.qiec._models import QiecModel
 from quivers.qiec.builtins import compute_handler
 from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
@@ -152,11 +156,19 @@ class RegularStringEPRuntimeProvider:
         Optional optimizer and initialization policy wrapping the exact
         request configuration. None uses the ordinary unit initialization
         and adaptive backtracking.
+    max_moment_evaluations : int or None
+        Total moment evaluations allowed for each run.
+    max_prefix_group_cells : int or None
+        Maximum coefficient indices stored for one penalized fit.
+    projection_frontiers : tuple or None
+        Optional initial candidate subsets by variable for a policy
+        that selects the fixed Lipschitz step.
 
     Raises
     ------
     ValueError
-        If the supplied policy wraps a different solver configuration.
+        If the supplied policy wraps a different solver configuration
+        or a supplied resource limit or frontier is invalid.
     """
 
     name = "regular-string-ep"
@@ -167,9 +179,21 @@ class RegularStringEPRuntimeProvider:
         parameters: RelationWeightBindings,
         *,
         policy: RegularStringEPPolicy | None = None,
+        max_moment_evaluations: int | None = None,
+        max_prefix_group_cells: int | None = None,
+        projection_frontiers: _FrontierSeeds | None = None,
     ) -> None:
         if policy is not None and policy.config != request.config:
             raise ValueError("regular EP policy must wrap the exact request config")
+        _validate_projection_resources(max_moment_evaluations, max_prefix_group_cells)
+        _validate_frontier_seeds(
+            projection_frontiers,
+            dict(request.config.features),
+            policy.projection_optimizer if policy is not None else "backtracking",
+        )
+        self._projection_frontiers = projection_frontiers
+        self._max_moment_evaluations = max_moment_evaluations
+        self._max_prefix_group_cells = max_prefix_group_cells
         self._request = request
         self._parameters = parameters
         self._solver = request.config if policy is None else policy
@@ -202,7 +226,13 @@ class RegularStringEPRuntimeProvider:
             raise TypeError("a regular EP report takes a unit argument")
         request = self._request
         try:
-            result = self._solver.infer(request.graph, self._parameters)
+            result = self._solver.infer(
+                request.graph,
+                self._parameters,
+                max_moment_evaluations=self._max_moment_evaluations,
+                max_prefix_group_cells=self._max_prefix_group_cells,
+                projection_frontiers=self._projection_frontiers,
+            )
             belief = result.marginals[request.variable]
             with torch.no_grad():
                 scores = torch.stack(
