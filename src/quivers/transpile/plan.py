@@ -3189,6 +3189,35 @@ class Lower(dx.Mapping[Module, IRProgram]):
         QiecDiagnosticError
             If a QIEC declaration is rejected.
         """
+        plan, _ = self._forward_prepared(module, target=target, optimize=optimize)
+        return plan
+
+    def _forward_prepared(
+        self, module: Module, *, target: str, optimize: bool
+    ) -> tuple[IRProgram, _TargetPreparation]:
+        """Return the lowered IR and the checked preparation that owns it.
+
+        Parameters
+        ----------
+        module : Module
+            The parsed module with target composite expansions applied.
+        target : str
+            The target whose projection the preparation reads.
+        optimize : bool
+            Whether to derive the target's probabilistic statement plan.
+
+        Returns
+        -------
+        tuple[IRProgram, _TargetPreparation]
+            The plan and its canonical checked target preparation.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the input has no supported target elaboration.
+        QiecDiagnosticError
+            If a QIEC declaration is rejected.
+        """
         qiec_module = checked_module(
             module,
             target=target,
@@ -3204,25 +3233,27 @@ class Lower(dx.Mapping[Module, IRProgram]):
             isinstance(statement, ProgramDecl) for statement in module.statements
         ):
             qiec_ir = preparation.projection
-            return IRProgram(
+            plan = IRProgram(
                 name=qiec_ir.module, inputs=(), body=(), module=qiec_ir, cards={}
             )
+            return plan, preparation
         if qiec_module.gap:
             kind = qiec_module.gap.partition("; ")[0]
             raise UnsupportedConstruct(f"qvr-{target}", [kind])
         if not optimize:
             expanded = expand_composite_lets(module, target="stan")
             program = pick_program(expanded)
-            return IRProgram(
+            plan = IRProgram(
                 name=program.name,
                 inputs=(),
                 body=(),
                 module=preparation.projection,
                 cards={},
             )
+            return plan, preparation
         plan = preparation.checked_program_plan()
         assert plan is not None
-        return plan
+        return plan, preparation
 
 
 TARGET_NAME_SEPARATOR = "__"

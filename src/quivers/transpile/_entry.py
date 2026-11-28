@@ -19,7 +19,7 @@ from quivers.transpile._expand_composites import expand_composite_lets
 from quivers.transpile._pipeline import parser_registry
 from quivers.transpile._support import unsupported_for
 from quivers.transpile.ir import IRProgram
-from quivers.transpile.plan import Lower
+from quivers.transpile.plan import Lower, _TargetPreparation
 from quivers.transpile.renderers import (
     BUGSRenderer,
     ChurchRenderer,
@@ -97,6 +97,32 @@ def _prepare_target(module: Module, target: str) -> IRProgram:
     UnsupportedConstruct
         If the target or a required construct cannot be lowered.
     """
+    plan, _ = _prepare_target_with_qiec(module, target)
+    return plan
+
+
+def _prepare_target_with_qiec(
+    module: Module, target: str
+) -> tuple[IRProgram, _TargetPreparation]:
+    """Return the target IR and the canonical checked QIEC preparation.
+
+    Parameters
+    ----------
+    module : Module
+        The same parsed input passed to public transpilation.
+    target : str
+        The public backend key.
+
+    Returns
+    -------
+    tuple[IRProgram, _TargetPreparation]
+        The plan and its checked source and discharge in the target namespace.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the target or a required construct cannot be lowered.
+    """
     if target not in _RENDERERS:
         raise UnsupportedConstruct(
             target,
@@ -105,7 +131,7 @@ def _prepare_target(module: Module, target: str) -> IRProgram:
     _, _, support_tier = _RENDERERS[target]
     unsupported_for(f"qvr-{target}", module, allow=support_tier)
     expanded = expand_composite_lets(module, target=target)
-    return Lower().forward(expanded, target=target)
+    return Lower()._forward_prepared(expanded, target=target, optimize=True)
 
 
 def _emit_target(ir: IRProgram, target: str) -> bytes:
