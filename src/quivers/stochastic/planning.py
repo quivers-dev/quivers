@@ -118,6 +118,7 @@ from quivers.qiec.contracts import (
     Rational,
     Recursion,
     RequestedEvidence,
+    ResourceBudget,
     Retention,
     Statistic,
     Support,
@@ -2290,6 +2291,10 @@ def plan(
             PlanRefusal.BUDGET_WITHOUT_EXECUTOR,
             "the generic linear cyclic executor does not enforce resource limits",
         )
+    if polynomial:
+        _refuse_budget_fields(
+            budget, ("states", "elements", "bytes", "seconds"), "Newton planning"
+        )
     recognizes = (
         span is not None
         and isinstance(query.observable, Support)
@@ -2406,17 +2411,11 @@ def _check_acyclic_budget(
     PlanRefused
         If the limits, query, executor, or failure policy cannot be metered.
     """
-    budget = accuracy.budget
-    unavailable = tuple(
-        field
-        for field in ("iterations", "states", "elements", "bytes", "seconds")
-        if getattr(budget, field) is not None
+    _refuse_budget_fields(
+        accuracy.budget,
+        ("iterations", "states", "elements", "bytes", "seconds"),
+        "acyclic planning",
     )
-    if unavailable:
-        raise PlanRefused(
-            PlanRefusal.BUDGET_WITHOUT_EXECUTOR,
-            f"acyclic planning does not enforce these limits: {', '.join(unavailable)}",
-        )
     if specialized or algebra is not REAL or not isinstance(query.observable, Weight):
         raise PlanRefused(
             PlanRefusal.BUDGET_WITHOUT_EXECUTOR,
@@ -2432,6 +2431,35 @@ def _check_acyclic_budget(
             PlanRefusal.BUDGET_WITHOUT_EXECUTOR,
             "scalar_work exhaustion refuses before a complete value or gradient exists; "
             "the return-unestablished policy is unavailable",
+        )
+
+
+def _refuse_budget_fields(
+    budget: ResourceBudget, unsupported: tuple[str, ...], algorithm: str
+) -> None:
+    """Require the selected executor to account for every requested limit.
+
+    Parameters
+    ----------
+    budget : ResourceBudget
+        The requested limits.
+    unsupported : tuple of str
+        Fields this executor cannot enforce or check.
+    algorithm : str
+        The executor's name in the refusal.
+
+    Raises
+    ------
+    PlanRefused
+        If the budget requests any of the unsupported limits.
+    """
+    unavailable = tuple(
+        field for field in unsupported if getattr(budget, field) is not None
+    )
+    if unavailable:
+        raise PlanRefused(
+            PlanRefusal.BUDGET_WITHOUT_EXECUTOR,
+            f"{algorithm} does not enforce these limits: {', '.join(unavailable)}",
         )
 
 

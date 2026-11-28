@@ -160,6 +160,14 @@ use algebra closure and require the default unlimited budget for both the generi
 executors. The generic executor can report work after closure, and its planning refusal for a
 requested limit occurs before the run.
 
+The Newton solver charges each attempted certified or floating Newton step before it starts.
+When this allowance runs out, the solver returns the last certified lower iterate and can still
+attempt to certify its error with an upper bound. This certificate work counts toward the
+solver's arithmetic report and leaves the iterate unchanged. The scalar work limit is checked at
+settlement against the reported forward sums and products. A completed solve can thus exceed
+that limit while still attaining its numerical accuracy. Newton planning refuses state, live
+element, byte, and time limits before execution.
+
 ## Variable elimination for weights
 
 `plan(..., executor="eliminate")` selects variable elimination for a `Weight` query with

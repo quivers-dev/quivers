@@ -18,6 +18,7 @@ from quivers.qiec.contracts import (
     AccuracyContract,
     Bounded,
     Certified,
+    ContractField,
     ContractNotMet,
     ControlReached,
     DerivativeSemantics,
@@ -47,6 +48,7 @@ from quivers.stochastic.forest import edge_weight, forest_folds
 from quivers.stochastic.planning import (
     NEWTON_ALGORITHM,
     SPAN_ALGORITHM,
+    Evaluation,
     PlanRefusal,
     PlanRefused,
     plan,
@@ -378,6 +380,106 @@ def test_nonlinear_plan_encloses_the_least_root_and_certifies_its_derivative(
     assert (
         float(held.report.stop.value.fraction) < 0.15 < abs(float(held.value.detach()))
     )
+
+
+def test_polynomial_planner_distinguishes_unsupported_limits_from_budget_stops(
+    cyclic_source,
+) -> None:
+    systems, _ = cyclic_source
+    presentation = systems["Branching"].presentation
+    weights = _logs(0.3, 0.4)
+    query, goal, axioms, inputs = _plan_inputs(presentation, weights)
+    contract = _accuracy(Certified(bound=Rational.of(1e-8)))
+
+    def select(budget: ResourceBudget):
+        return plan(
+            query,
+            presentation,
+            LOG_PROB,
+            MonotonePolynomial(),
+            contract.with_(budget=budget),
+            NoRetention(),
+        )
+
+    for field in ("states", "elements", "bytes", "seconds"):
+        limit = Rational.of(0) if field == "seconds" else 0
+        with pytest.raises(PlanRefused, match=rf"Newton planning.*{field}") as caught:
+            select(ResourceBudget(iterations=20, **{field: limit}))
+        assert caught.value.code is PlanRefusal.BUDGET_WITHOUT_EXECUTOR
+
+    with pytest.raises(ContractNotMet) as stopped:
+        select(ResourceBudget(iterations=0)).run(axioms, inputs, like=weights[0])
+    assert stopped.value.report.stop.tag == "budget-exhausted"
+    assert stopped.value.report.work[0].iterations == 0
+
+    with pytest.raises(ContractNotMet) as measured:
+        select(ResourceBudget(scalar_work=0)).run(axioms, inputs, like=weights[0])
+    assert measured.value.report.stop.tag == "completed"
+    assert measured.value.report.unmet == (ContractField.BUDGET,)
+    exact_work = measured.value.report.work[0].scalar_work
+    assert exact_work > 0
+    current = select(ResourceBudget(scalar_work=exact_work))
+    result = current.run(axioms, inputs, like=weights[0]).value(goal)
+    base, step = weights.exp().unbind()
+    root = 2.0 * base / (1.0 + (1.0 - 4.0 * base * step).sqrt())
+    torch.testing.assert_close(result, root.log(), atol=1e-8, rtol=0)
+
+
+@pytest.mark.parametrize("limit", (0, 1, 2))
+def test_polynomial_budget_returns_the_last_certified_lower_weight(
+    cyclic_source, limit: int
+) -> None:
+    systems, _ = cyclic_source
+    presentation = systems["Branching"].presentation
+    weights = _logs(0.3, 0.4)
+    query, goal, axioms, inputs = _plan_inputs(presentation, weights)
+    contract = _accuracy(Certified(bound=Rational.of(1e-8))).with_(
+        budget=ResourceBudget(iterations=limit),
+        on_failure=FailurePolicy.RETURN_UNESTABLISHED,
+    )
+    current = plan(
+        query, presentation, LOG_PROB, MonotonePolynomial(), contract, NoRetention()
+    )
+    result = current.settled(axioms, inputs, like=weights[0])
+    assert isinstance(result, Unestablished)
+    assert result.report.stop.tag == "budget-exhausted"
+    assert result.report.work[0].iterations == limit
+    assert ContractField.GUARANTEE in result.report.unmet
+    value = result.value
+    assert isinstance(value, Evaluation)
+    lower = value.lower[goal]
+    if limit == 0:
+        assert lower == 0
+        assert bool(torch.isneginf(value.value(goal)))
+    else:
+        assert 0 < lower < 0.35
+        torch.testing.assert_close(value.value(goal), weights.new_tensor(lower).log())
+
+
+def test_singular_first_polynomial_attempt_consumes_its_only_iteration(
+    cyclic_source,
+) -> None:
+    systems, _ = cyclic_source
+    presentation = systems["Linear"].presentation
+    weights = _logs(0.0, 1.0)
+    query, goal, axioms, inputs = _plan_inputs(presentation, weights)
+    contract = _accuracy(Certified(bound=Rational.of(1e-8))).with_(
+        budget=ResourceBudget(iterations=1),
+        on_failure=FailurePolicy.RETURN_UNESTABLISHED,
+    )
+    selected = plan(
+        query, presentation, LOG_PROB, MonotonePolynomial(), contract, NoRetention()
+    )
+    # x = x has least fixed point zero and a singular first Newton solve.
+    result = selected.settled(axioms, inputs, like=weights[0])
+    assert isinstance(result, Unestablished)
+    assert result.report.work[0].iterations == 1
+    assert ContractField.GUARANTEE in result.report.unmet
+    value = result.value
+    assert isinstance(value, Evaluation)
+    assert value.newton[0].iterations == 1
+    assert value.lower[goal] == 0
+    assert bool(torch.isneginf(value.value(goal)))
 
 
 def test_checked_lexical_proof_queries_require_a_finite_span_order() -> None:
