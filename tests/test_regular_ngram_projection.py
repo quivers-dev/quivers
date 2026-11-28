@@ -18,6 +18,7 @@ from quivers.core.relations import (
     RelationLimitError,
     RelationTopology,
     penalized_regular_ngram_projection,
+    regular_projection,
 )
 
 _TAPE = StringSet(alphabet=FinSet(name="Two", cardinality=2))
@@ -166,7 +167,8 @@ def test_backtracking_counts_rejected_sparse_moment_trials():
         topology, base._weights().new_tensor([0.0, log(7)]), algebra=LOG_PROB
     )
     exact_target = length * 7 / 8
-    for optimizer in ("backtracking", "fixed_lipschitz"):
+    options = _POLICY | dict(max_iterations=1)
+    for optimizer, expected in (("backtracking", 7), ("fixed_lipschitz", 3)):
         fit = penalized_regular_ngram_projection(
             base,
             model,
@@ -174,18 +176,27 @@ def test_backtracking_counts_rejected_sparse_moment_trials():
             penalty=0.0,
             tolerance=1e-10,
             optimizer=optimizer,
-            **(_POLICY | dict(max_iterations=1)),
+            max_moment_evaluations=expected,
+            **options,
         )
         assert fit.iterations == 1 and fit.target_moments.item() == pytest.approx(
             exact_target
         )
-        if optimizer == "backtracking":
-            assert fit.moment_evaluations == 7
-        else:
-            assert fit.moment_evaluations == 3
-            assert fit.coefficients.item() == pytest.approx(
-                (exact_target - length / 2) / 16
-            )
+        assert fit.moment_evaluations == expected
+        assert fit.coefficients.item() == pytest.approx(
+            (exact_target - length / 2) / 16
+        )
+
+    with pytest.raises(RelationLimitError, match="max_moment_evaluations"):
+        penalized_regular_ngram_projection(
+            base,
+            model,
+            ((0,),),
+            penalty=0.0,
+            tolerance=1e-10,
+            max_moment_evaluations=6,
+            **options,
+        )
 
 
 def test_penalty_selects_the_base_and_representation_changes_with_budget():
@@ -278,3 +289,47 @@ def test_representable_four_word_tilt_meets_a_tight_iteration_budget():
     assert fit.status == "converged"
     actual = torch.stack([fit.message.weight((word,)) for word in words]).softmax(0)
     torch.testing.assert_close(actual, scores[1:].softmax(0), atol=3e-8, rtol=3e-8)
+
+
+def test_prefix_group_limit_precedes_group_allocation_and_counts_root(monkeypatch):
+    base, _ = _language()
+    likelihood, _ = _language(1.2, -0.25)
+    options = _POLICY | dict(max_iterations=0)
+    calls = []
+    build = regular_projection._prefix_indices
+
+    def observed(features):
+        groups = build(features)
+        calls.append(sum(map(len, groups)))
+        return groups
+
+    monkeypatch.setattr(regular_projection, "_prefix_indices", observed)
+    # Each unigram contributes to the root and itself. Each bigram
+    # contributes to those two prefix groups and its own group.
+    cells = 2 * 2 + 4 * 3
+    with pytest.raises(RelationLimitError, match="max_prefix_group_cells"):
+        penalized_regular_ngram_projection(
+            base,
+            likelihood,
+            _FEATURES,
+            penalty=3.0,
+            max_prefix_group_cells=cells - 1,
+            **options,
+        )
+    assert calls == []
+    fit = penalized_regular_ngram_projection(
+        base,
+        likelihood,
+        _FEATURES,
+        penalty=3.0,
+        max_prefix_group_cells=cells,
+        **options,
+    )
+    assert fit.status == "converged" and fit.active_features == ()
+    assert calls == [cells]
+
+    unpenalized = penalized_regular_ngram_projection(
+        base, likelihood, _FEATURES, penalty=0.0, max_prefix_group_cells=0, **options
+    )
+    assert unpenalized.regularization.item() == 0.0
+    assert calls == [cells]

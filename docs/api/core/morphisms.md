@@ -1009,6 +1009,21 @@ states. The result also retains the target's log mass and the site
 scale that matches it. The fit uses a fixed weight snapshot and
 reports its numerical result without differentiating the optimizer.
 
+Every fit uses the full finite candidate vocabulary declared for that
+variable. The nonzero coefficients select the retained features and
+their automaton. The prefix-frontier policy in the original algorithm
+grows the set of coordinates considered during optimization. Here the
+caller supplies that set before the fit. [Cotterell and Eisner (2015), §6.1 and Figure 2](https://aclanthology.org/N15-1094/)
+
+For a positive penalty, a candidate gram $g$ contributes $|g|+1$
+coefficient indices to the prefix groups, including the empty prefix.
+The fit checks this sum against `max_prefix_group_cells` before building
+the group lists or their index tensors. A zero penalty allocates no
+prefix groups. For $r$ candidates, $G$ groups and $M$ total memberships,
+one proximal step takes $O(rG+M)$ work. The group index tensors store
+$M$ elements. The candidate feature vectors, trie construction,
+product queries and their temporary tensors have separate costs.
+
 ### Expectation propagation with regular messages
 
 `regular_string_ep` takes a typed string factor graph and a finite
@@ -1043,7 +1058,21 @@ for every site in factor, tape, and feature order. This sets the initial
 iterate and carries no convergence claim. The solver still measures the
 undamped defect at the last accepted iterate, including at a zero sweep
 budget. Total moment evaluations include every attempted local fit of
-this synchronous schedule.
+this synchronous schedule. `max_moment_evaluations` limits this same
+cumulative count. The solver checks the remaining budget before each
+target, base or trial evaluation, including trials in a fit that
+fails and every fit in the final diagnostic pass. Exceeding the cap
+raises a relation resource error. An admitted call returns the same
+iterate and diagnostics as a call with the cap omitted.
+
+Each moment evaluation runs the packed normalizer and its feature
+backward pass on the corresponding local product, whose construction
+has its own state and work limits. A projection reuses its moment
+plans across trials. A new tilted site can require a new product on a
+later sweep. The moment cap counts evaluations of these plans.
+The prefix-group cap counts index memberships per fit. The two caps
+cover different operations and leave the other sparse limits in effect.
+The memory benchmark below measures Python allocations.
 
 #### Two-variable comparison
 

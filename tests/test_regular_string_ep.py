@@ -18,6 +18,8 @@ from quivers.core.relations import (
     StringFactor,
     StringFactorGraph,
     StringVariable,
+    regular_ep,
+    regular_projection,
     regular_string_ep,
 )
 
@@ -155,4 +157,71 @@ def test_zero_sweeps_local_failure_and_budget_failure_are_distinct():
     with pytest.raises(RelationLimitError, match="max_states"):
         regular_string_ep(
             graph, bases, features, penalty=0.0, **(_BASE_POLICY | dict(max_states=1))
+        )
+
+
+def test_moment_budget_counts_the_final_diagnostic_pass(monkeypatch):
+    graph, bases, features, _ = _graph()
+    options = _BASE_POLICY | dict(max_sweeps=1, tolerance=None)
+    attempted = []
+    evaluate = regular_projection._MomentPlan.__call__
+
+    def observed(plan, coefficients):
+        attempted.append(1)
+        return evaluate(plan, coefficients)
+
+    monkeypatch.setattr(regular_projection._MomentPlan, "__call__", observed)
+    # Both features are indicators and the root penalty exceeds the norm
+    # of the target/base mean difference. Zero is optimal at every site.
+    # Thus there are two evaluations per site for four sites, twice.
+    expected = 2 * 4 * 2
+    result = regular_string_ep(
+        graph, bases, features, penalty=3.0, max_moment_evaluations=expected, **options
+    )
+    assert result.sweeps == 1
+    assert result.moment_evaluations == len(attempted) == expected
+
+    def require_refusal():
+        with pytest.raises(RelationLimitError, match="max_moment_evaluations"):
+            regular_string_ep(
+                graph,
+                bases,
+                features,
+                penalty=3.0,
+                max_moment_evaluations=expected - 1,
+                **options,
+            )
+        assert len(attempted) == expected - 1
+
+    attempted.clear()
+    require_refusal()
+
+    original = regular_ep._projection
+    fits = 0
+
+    def uncharged_final_pass(*args, **kwargs):
+        nonlocal fits
+        fits += 1
+        if fits > 4:
+            kwargs["max_moment_evaluations"] = None
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(regular_ep, "_projection", uncharged_final_pass)
+    attempted.clear()
+    with pytest.raises(pytest.fail.Exception, match="DID NOT RAISE"):
+        require_refusal()
+    assert len(attempted) == expected
+
+
+def test_first_failed_fit_is_still_subject_to_the_moment_budget():
+    graph, bases, features, _ = _graph()
+    options = _BASE_POLICY | dict(projection_max_iterations=0)
+    result = regular_string_ep(
+        graph, bases, features, penalty=0.0, max_moment_evaluations=2, **options
+    )
+    assert result.status == "projection_failed"
+    assert result.sweeps == 0 and result.moment_evaluations == 2
+    with pytest.raises(RelationLimitError, match="max_moment_evaluations"):
+        regular_string_ep(
+            graph, bases, features, penalty=0.0, max_moment_evaluations=1, **options
         )

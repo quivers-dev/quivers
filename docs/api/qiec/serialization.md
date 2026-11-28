@@ -1107,7 +1107,14 @@ torch.testing.assert_close(scores.exp(), torch.tensor([0.5, 0.0], dtype=torch.fl
 
 The regular report's final integer counts local fit attempts in the
 final pass. The Python result separately records moment evaluations
-across all attempted sweeps.
+across all attempted sweeps. A `RegularStringEPRuntimeProvider` can set
+`max_moment_evaluations` for each invocation and
+`max_prefix_group_cells` for each penalized local fit. The first cap
+counts target, base and trial moments throughout the schedule. The
+second bounds the stored feature memberships in the prefix groups.
+Exhaustion yields a `resource_limit` report with unavailable scores and
+a reason naming the cap. These runtime settings use the existing
+checked handler and portable request format.
 
 ## Checked finite-unrolled string EP
 

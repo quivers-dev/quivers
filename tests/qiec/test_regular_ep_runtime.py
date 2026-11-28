@@ -175,6 +175,38 @@ def test_checked_regular_belief_reports_distinct_outer_inner_and_resource_limits
             assert scores.exp().tolist() == [0.5, 0.0, 0.5]
 
 
+def test_named_runtime_caps_retained_moments_and_prefix_groups_on_each_call():
+    _, module, request, parameters, owner = _fixture()
+    config = request.config.with_(penalty=3.0, max_sweeps=1, tolerance=None)
+    request = request.with_(config=config)
+    original_wire = dumps(request)
+    provider = RegularStringEPRuntimeProvider(
+        request, parameters, max_moment_evaluations=4, max_prefix_group_cells=4
+    )
+    for weight in (3.0, 5.0):
+        with torch.no_grad():
+            owner.fill_(log(weight))
+        status, _, sweeps, _, _, usable, scores, attempted = _run(
+            module, provider
+        ).value
+        assert status == "limit" and usable.item() and sweeps.item() == 1
+        assert attempted.item() == 1  # Stable report count covers only the final pass.
+        assert scores.exp().tolist() == [0.5, 0.0, 0.5]
+        assert not scores.requires_grad
+    assert dumps(request) == original_wire
+
+    for options, limit in (
+        ({"max_moment_evaluations": 3}, "max_moment_evaluations"),
+        ({"max_prefix_group_cells": 3}, "max_prefix_group_cells"),
+    ):
+        limited = RegularStringEPRuntimeProvider(request, parameters, **options)
+        status, reason, _, _, _, usable, scores, _ = _run(module, limited).value
+        assert status == "resource_limit" and limit in reason
+        assert not usable.item() and scores.isneginf().all()
+    with pytest.raises(ValueError, match="max_moment_evaluations"):
+        RegularStringEPRuntimeProvider(request, parameters, max_moment_evaluations=True)
+
+
 @pytest.mark.parametrize(
     ("slots", "distribution"),
     [
