@@ -218,6 +218,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecTypeName,
     QiecUserIndexSort,
     QiecValue,
+    QiecWeightedTotal,
     QiecValueParameter,
 )
 from quivers.dsl.ast_nodes.structural import (
@@ -430,6 +431,7 @@ __all__ = [
     "QiecTypeName",
     "QiecUserIndexSort",
     "QiecValue",
+    "QiecWeightedTotal",
     "QiecValueParameter",
     "ReturnStep",
     "RuleDecl",

@@ -76,6 +76,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecTypeName,
     QiecUserIndexSort,
     QiecValue,
+    QiecWeightedTotal,
     QiecValueParameter,
 )
 from quivers.dsl.ast_nodes._shared import OptionEntry, OptionList, OptionName
@@ -1018,6 +1019,27 @@ def _walk_computation(t: _Tree, vid: str) -> QiecComputation:
             arguments=tuple(
                 _walk_value(t, child) for child in t.fields(vid, "arguments")
             ),
+            line=line,
+            col=col,
+        )
+    if kind == "qiec_weighted_total":
+        try:
+            count = int(_field_text(t, vid, "count"))
+        except ValueError as error:
+            raise ParseError("weighted total needs a bounded integer count") from error
+        return QiecWeightedTotal(
+            index=_field_text(t, vid, "head")[5:-1].strip(),
+            count=count,
+            weights=tuple(t.text(child) for child in t.fields(vid, "weights")),
+            weight_index=_field_text(t, vid, "weight_index"),
+            responses=tuple(
+                _walk_value(t, child) for child in t.fields(vid, "responses")
+            ),
+            response_index=_field_text(t, vid, "response_index"),
+            addition=_field_text(t, vid, "addition"),
+            action=_field_text(t, vid, "action"),
+            addition_col=t.line_col(_required_field(t, vid, "addition"))[1],
+            action_col=t.line_col(_required_field(t, vid, "action"))[1],
             line=line,
             col=col,
         )

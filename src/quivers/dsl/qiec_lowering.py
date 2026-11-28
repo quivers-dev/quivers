@@ -59,7 +59,7 @@ from quivers.qiec._packed_boolean_interpretation import (
 from quivers.qiec._proof_interpretation import bind_operands
 from quivers.qiec.checking import _plated_sample_type
 from quivers.qiec.programs import ProgramEntry
-from quivers.qiec.effects import render_row
+from quivers.qiec.effects import EMPTY_ROW, render_row
 from quivers.qiec.types import render_static
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.transpile._pure_calls import (
@@ -463,6 +463,7 @@ _ATOMIC_LET_EXPRESSIONS = (
     surface.LetExprString,
 )
 
+_WEIGHTED_TOTAL_LIMIT = 32
 _CONTEXTUAL_LIFTS = frozenset({"lift_first", "lift_second"})
 
 
@@ -1718,6 +1719,9 @@ class _Elaborator(
         # site literal or an integral literal standing for a real; the
         # kernel still checks the body against its declared type.
         self._expected_result: TypeExpr | None = None
+        self._weighted_totals: list[
+            tuple[surface.QiecWeightedTotal, tuple[ComputationId, ComputationId]]
+        ] = []
 
     def elaborate(self) -> QiecModule:
         """Run every pass and return the checked kernel module.
@@ -1781,6 +1785,7 @@ class _Elaborator(
         check_outcome_key_bodies(self, bodies)
         check_packed_boolean_bodies(self, bodies, boolean_operations)
         self._check_computed_rule_weight_bodies(bodies)
+        self._check_weighted_total_operators(bodies)
         return QiecModule(
             module=self.source.module_name,
             source_protocol=QVR_SOURCE_VERSION,
@@ -2262,23 +2267,33 @@ class _Elaborator(
                 # handler's introduced row; the context has to know all
                 # three before a bound ``resume`` can be typed.
                 self._expected_result = output_type
-                body = (
-                    None
-                    if clause.body is None
-                    else self._lower_computation(
-                        clause.body,
-                        clause_scope,
-                        self._bound(clause, scope_context, parameters).with_resumption(
-                            ResumptionType(
-                                result=resumed,
-                                answer=output_type,
-                                effects=introduced,
-                                parameters=handler_parameters,
-                            )
-                        ),
-                        (*base, "body"),
+                body = None
+                if clause.body is not None:
+                    context = self._bound(
+                        clause, scope_context, parameters
+                    ).with_resumption(
+                        ResumptionType(
+                            result=resumed,
+                            answer=output_type,
+                            effects=introduced,
+                            parameters=handler_parameters,
+                        )
                     )
-                )
+                    path = (*base, "body")
+                    if isinstance(clause.body, surface.QiecWeightedTotal):
+                        if clause.grade != ResumptionGrade.UNRESTRICTED.value:
+                            self._fail(
+                                clause.body,
+                                "weighted total requires resumes omega",
+                                code="qiec-weighted-total",
+                            )
+                        body = self._lower_weighted_total(
+                            clause.body, clause_scope, context, parameters, path
+                        )
+                    else:
+                        body = self._lower_computation(
+                            clause.body, clause_scope, context, path
+                        )
                 self._expected_result = None
                 clauses.append(
                     HandlerClauseDef(
@@ -2394,6 +2409,202 @@ class _Elaborator(
                 self._fail_kernel(
                     effect_nodes[effect.ref.name], error, fallback="qiec-kind"
                 )
+
+    def _lower_weighted_total(
+        self,
+        authored: surface.QiecWeightedTotal,
+        scope: Telescope,
+        context: CheckContext,
+        parameters: tuple[Local, ...],
+        path: tuple[str | int, ...],
+    ) -> Computation:
+        """Expand literal occurrences in the canonical ordered weighted form."""
+        from quivers.qiec.laws import FiniteLawUnsupported, _shape
+
+        code = "qiec-weighted-total"
+        if not 2 <= authored.count <= _WEIGHTED_TOTAL_LIMIT:
+            self._fail(
+                authored,
+                f"weighted total width must be between 2 and {_WEIGHTED_TOTAL_LIMIT}",
+                code=code,
+            )
+        if any(
+            authored.count != size
+            for size in (
+                len(parameters),
+                len(authored.weights),
+                len(authored.responses),
+            )
+        ):
+            self._fail(
+                authored,
+                "weighted total width must match both bundles and the operation arity",
+                code=code,
+            )
+        if authored.weights != tuple(parameter.name for parameter in parameters):
+            self._fail(
+                authored,
+                "weighted total needs the operation weights in declaration order",
+                code=code,
+            )
+        if (
+            authored.weight_index != authored.index
+            or authored.response_index != authored.index
+            or authored.index in authored.weights
+        ):
+            self._fail(
+                authored,
+                "both bundles must select the same fresh weighted total index",
+                code=code,
+            )
+
+        available = context.resumption
+        assert available is not None
+        if available.parameters or available.effects != EMPTY_ROW or scope:
+            self._fail(
+                authored,
+                "weighted total requires a monomorphic stateless clause with an empty introduced row",
+                code=code,
+            )
+        weight_type = parameters[0].type
+        answer_type = available.answer
+        if any(parameter.type != weight_type for parameter in parameters):
+            self._fail(
+                authored, "weighted total requires a single weight type", code=code
+            )
+        try:
+            for type_ in (weight_type, answer_type, available.result):
+                _shape(type_)
+        except FiniteLawUnsupported as error:
+            self._fail(authored, str(error), code=code)
+
+        def operator(
+            name: str, operands: tuple[TypeExpr, TypeExpr]
+        ) -> ComputationSignature:
+            signature = self.computation_signatures.get(name)
+            if (
+                signature is None
+                or signature.telescope
+                or signature.parameters != operands
+                or signature.result != answer_type
+                or signature.effects != EMPTY_ROW
+            ):
+                self._fail(
+                    authored,
+                    f"weighted total operator {name!r} needs its exact closed pure signature",
+                    code=code,
+                )
+            return signature
+
+        addition = operator(authored.addition, (answer_type, answer_type))
+        action = operator(authored.action, (weight_type, answer_type))
+        self._weighted_totals.append((authored, (addition.id, action.id)))
+
+        def is_literal(value: Value) -> bool:
+            return isinstance(value, LiteralValue) or (
+                isinstance(value, TupleValue)
+                and all(is_literal(item) for item in value.items)
+            )
+
+        def call(
+            signature: ComputationSignature,
+            left: Local,
+            right: Local,
+            role: str,
+            index: int,
+        ) -> Call:
+            return Call(
+                callee=signature.id,
+                name=signature.name,
+                static_arguments=(),
+                arguments=(Var(local=left), Var(local=right)),
+                result_type=answer_type,
+                effects=EMPTY_ROW,
+                origin=self._origin(authored, (*path, "total", role, index), "call"),
+            )
+
+        bindings: list[tuple[Local, Computation]] = []
+        branches: list[Local] = []
+        for position, response in enumerate(authored.responses):
+            origin_path = (*path, "total", "resume", position)
+            value = self._lower_value(
+                response,
+                scope,
+                context,
+                None,
+                (*origin_path, "value"),
+                available.result,
+            )
+            if (
+                not is_literal(value)
+                or self._value_type(value, context, response) != available.result
+            ):
+                self._fail(
+                    response,
+                    "weighted total responses must be closed literals of the operation result type",
+                    code=code,
+                )
+            branch = self._shared_local("total_resume", answer_type, context)
+            branches.append(branch)
+            bindings.append(
+                (
+                    branch,
+                    Resume(
+                        value=value,
+                        origin=self._origin(authored, origin_path, "resume"),
+                    ),
+                )
+            )
+        weighted: list[Local] = []
+        for position, (weight, branch) in enumerate(
+            zip(parameters, branches, strict=True)
+        ):
+            term = self._shared_local("total_weighted", answer_type, context)
+            weighted.append(term)
+            bindings.append((term, call(action, weight, branch, "action", position)))
+        subtotal = weighted[0]
+        for position, term in enumerate(weighted[1:-1], 1):
+            next_total = self._shared_local("total_sum", answer_type, context)
+            bindings.append(
+                (next_total, call(addition, subtotal, term, "sum", position))
+            )
+            subtotal = next_total
+        result: Computation = call(
+            addition, subtotal, weighted[-1], "sum", authored.count - 1
+        )
+        for local, first in reversed(bindings):
+            result = Bind(binder=local, first=first, then=result)
+        return result
+
+    def _check_weighted_total_operators(
+        self, bodies: tuple[NamedComputation, ...]
+    ) -> None:
+        """Verify transitive purity and acyclicity of the selected helpers."""
+        if not self._weighted_totals:
+            return
+        from quivers.qiec.finite_elimination import _require_pure_factors
+        from quivers.qiec.laws import FiniteLawUnsupported
+
+        owners = {body.id: body for body in bodies}
+        seen: set[tuple[ComputationId, ComputationId]] = set()
+        for authored, identities in self._weighted_totals:
+            if identities in seen:
+                continue
+            seen.add(identities)
+            if any(identity not in owners for identity in identities):
+                self._fail(
+                    authored,
+                    "weighted total operators need checked bodies",
+                    code="qiec-weighted-total",
+                )
+            try:
+                _require_pure_factors(
+                    tuple(owners[identity] for identity in identities),
+                    owners,
+                    require_acyclic=True,
+                )
+            except FiniteLawUnsupported as error:
+                self._fail(authored, str(error), code="qiec-weighted-total")
 
     def _register_handlers(self) -> None:
         """Register built handlers, after their bodies have been lowered.

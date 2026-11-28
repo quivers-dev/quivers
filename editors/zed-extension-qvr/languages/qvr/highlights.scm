@@ -109,6 +109,7 @@
   "not"
   "observe"
   "observed"
+  "of"
   "omega"
   "op"
   "operation"
@@ -155,6 +156,7 @@
   "union"
   "unknown"
   "update"
+  "using"
   "var_init"
   "variable"
   "vertex_kinds"
@@ -532,6 +534,11 @@
 
 ; Handler option openers are lexically fused with ``[`` to keep them
 ; disjoint from static type applications.
+(qiec_weighted_total ["of" "resume" "using"] @keyword)
+(qiec_weighted_total
+  head: (qiec_weighted_total_head) @keyword
+  addition: (identifier) @function
+  action: (identifier) @function)
 (qiec_handler_coverage_key) @keyword
 (qiec_handler_forwards_key) @keyword
 (qiec_handler_introduces_key) @keyword

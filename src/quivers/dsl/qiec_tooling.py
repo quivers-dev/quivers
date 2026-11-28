@@ -21,6 +21,7 @@ from quivers.dsl.ast_nodes import LetExprLambda, Module, ProgramDecl, Statement
 from quivers.dsl.ast_nodes.program_steps import CallStep, MarginalizeStep
 from quivers.dsl.ast_nodes.qiec import (
     QiecCallComputation,
+    QiecWeightedTotal,
     QiecComputationDecl,
     QiecInterpretationDecl,
     QiecRelationComposeDecl,
@@ -1121,6 +1122,22 @@ def _collect_calls(
     if isinstance(node, tuple):
         for item in node:
             _collect_calls(item, owner, out, computations, macros)
+        return
+    if isinstance(node, QiecWeightedTotal):
+        out.extend(
+            CallSite(
+                callee=name,
+                owner=owner,
+                line=node.line,
+                col=column,
+                static_arguments=(),
+                argument_count=2,
+            )
+            for name, column in (
+                (node.addition, node.addition_col),
+                (node.action, node.action_col),
+            )
+        )
         return
     if isinstance(node, QiecCallComputation):
         if node.callee not in computations and (lifted := _contextual_rule_call(node)):
