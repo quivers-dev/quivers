@@ -103,6 +103,10 @@ from quivers.inference.smc import (
     TemperedPotential,
     resample,
 )
+from quivers.inference.sequence_particles import (
+    SequenceParticleResult,
+    sequence_particle_filter,
+)
 from quivers.inference.predictive import Predictive, posterior_expectations
 from quivers.inference.units import UnitLogLikelihood
 from quivers.inference.dais import AutoDAIS
@@ -219,6 +223,8 @@ __all__ = [
     "TemperedPotential",
     "ResamplingScheme",
     "resample",
+    "SequenceParticleResult",
+    "sequence_particle_filter",
     "Objective",
     "ELBO",
     "IWAEBound",
