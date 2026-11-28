@@ -357,6 +357,7 @@
     "positive_parameter"
     "pow"
     "prod"
+    "projective_tree_partition"
     "real"
     "reciprocal"
     "relu"
