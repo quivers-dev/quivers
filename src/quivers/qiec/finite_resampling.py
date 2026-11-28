@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from itertools import product
 from random import Random
+from typing import Literal
 
 from quivers.qiec._finite_choices import _choose_position, _selector_probabilities
 from quivers.qiec.differentiation import (
@@ -79,8 +80,8 @@ class ResamplingOutcome:
     ancestry_score : Fraction
         The sum of the selected log probability derivatives across slots.
     estimate : ExactJvp
-        The resulting sampled objective and derivative estimate including
-        its ancestry contribution.
+        The sampled objective and its derivative estimate under the chosen
+        policy.
     """
 
     positions: tuple[int, ...]
@@ -135,7 +136,7 @@ class MultinomialResamplingPlan:
         Returns
         -------
         ResamplingOutcome
-            The sampled ordered positions and their raw objective estimate.
+            The sampled ordered positions and their score-corrected estimate.
         """
         random = Random(seed)
         count = len(self.ancestors)
@@ -144,6 +145,84 @@ class MultinomialResamplingPlan:
             position = _choose_position(self.selector_probabilities, random)
             index = index * count + position
         return self.outcomes[index]
+
+    def audit_estimator(
+        self, *, policy: Literal["score", "detached"] = "score"
+    ) -> ResamplingEstimatorAudit:
+        """Compute the selected estimator's finite mean and signed bias.
+
+        Parameters
+        ----------
+        policy : {"score", "detached"}
+            Include the ancestry score or retain only the checked objective's
+            derivative at fixed ancestry.
+
+        Returns
+        -------
+        ResamplingEstimatorAudit
+            The exact pointwise mean and bias over this plan's ordered law.
+
+        Raises
+        ------
+        ValueError
+            If the policy is unknown.
+        JvpLimit
+            If exact arithmetic exceeds the coefficient bound.
+        """
+        if type(policy) is not str or policy not in ("score", "detached"):
+            raise ValueError("resampling policy must be 'score' or 'detached'")
+        tangent = self.exact.tangent
+        if policy == "detached":
+            tangent = Fraction(0)
+            for outcome in self.outcomes:
+                tangent += outcome.probability.value * outcome.objective.tangent
+                _bound(tangent)
+        bias = tangent - self.exact.tangent
+        _bound(bias)
+        return ResamplingEstimatorAudit(
+            self, policy, ExactJvp(self.exact.value, tangent), bias
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ResamplingEstimatorAudit:
+    """A policy and its exact bias for one checked finite resampling plan.
+
+    Parameters
+    ----------
+    source : MultinomialResamplingPlan
+        The checked objective, directed inputs and ordered ancestry law.
+    policy : {"score", "detached"}
+        The derivative contribution to use for each sampled ancestry.
+    mean : ExactJvp
+        The expectation of the sampled value and derivative estimate.
+    signed_bias : Fraction
+        The mean derivative estimate minus the exact objective derivative
+        at the plan's parameter point and direction.
+    """
+
+    source: MultinomialResamplingPlan = field(repr=False)
+    policy: Literal["score", "detached"]
+    mean: ExactJvp
+    signed_bias: Fraction
+
+    def sample(self, *, seed: int | None = None) -> ResamplingOutcome:
+        """Sample the original ancestry law with the audited policy.
+
+        Parameters
+        ----------
+        seed : int or None
+            An optional seed for the original exact integer choices.
+
+        Returns
+        -------
+        ResamplingOutcome
+            The original positions, mass and score, with the audited estimate.
+        """
+        outcome = self.source.sample(seed=seed)
+        if self.policy == "detached":
+            return replace(outcome, estimate=outcome.objective)
+        return outcome
 
 
 def _ancestor_table(
@@ -334,6 +413,7 @@ def plan_multinomial_resampling(
 __all__ = [
     "MultinomialResamplingPlan",
     "ResamplingAncestor",
+    "ResamplingEstimatorAudit",
     "ResamplingOutcome",
     "ResamplingParticle",
     "plan_multinomial_resampling",
