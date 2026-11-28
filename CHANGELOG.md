@@ -143,6 +143,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Fixed
 
 - **Released grammar migrations.** Restore v0.65.0 through v0.70.0 as migration endpoints using their original parser snapshots and Panproto schemas.
+- **Indexed deduction work limits.** Acyclic scalar real weight plans enforce the requested arithmetic cap across forward evaluation and the explicit reverse sweep. Acyclic planning refuses resource limits it cannot enforce.
 - **Regular string EP resource limits.** Bound moment evaluations across all attempted fits and prefix-group index storage per penalized fit. Native reports expose either exhaustion as a resource limit.
 - **Singleton directed-tree gradients.** The empty tree now returns a differentiable unit with zero edge sensitivity.
 - **Deferred authored resumptions.** The emitted Python runtime checks a linear clause's required resume at normal completion. An explicit target refusal protects a pending captured observer when forwarding can abandon its cleanup.

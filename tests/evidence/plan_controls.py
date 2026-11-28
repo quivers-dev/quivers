@@ -139,8 +139,9 @@ def _attachment_plan(
         fixture.PRESENTATION,
         algebra,
         Acyclic(),
-        graphs.contract(recompute=recompute),
+        graphs.contract(),
         ParentCounts(),
+        backward="recompute" if recompute else None,
     )
 
 
@@ -288,8 +289,9 @@ def _graph_plan(
         presentation,
         algebra,
         Acyclic(),
-        graphs.contract(recompute=recompute),
+        graphs.contract(),
         NoRetention(),
+        backward="recompute" if recompute else None,
     )
 
 
