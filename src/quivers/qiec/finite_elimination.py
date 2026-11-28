@@ -1140,6 +1140,52 @@ def _factor_geometry(
     return axes, sizes
 
 
+def _checked_bag_area(
+    initial: int,
+    steps: tuple[FiniteEliminationStep, ...],
+    extents: Mapping[str, int],
+    max_cells: int,
+) -> int:
+    """Check largest logical area across inputs, bags and outputs.
+
+    Parameters
+    ----------
+    initial : int
+        The largest area of the initial factors and final output.
+    steps : tuple[FiniteEliminationStep, ...]
+        The chosen checked factor scopes and eliminated axes.
+    extents : Mapping[str, int]
+        The cardinality of each input axis.
+    max_cells : int
+        The maximum allowed area of any one table.
+
+    Returns
+    -------
+    int
+        The largest logical area, including tables kept after summation.
+
+    Raises
+    ------
+    FiniteLawLimit
+        If the largest logical area is greater than the cap.
+    """
+    largest = max(
+        (
+            initial,
+            *(
+                max(
+                    step.cells,
+                    prod(extents[axis] for axis in step.bag if axis != step.variable),
+                )
+                for step in steps
+            ),
+        )
+    )
+    if largest > max_cells:
+        raise FiniteLawLimit(f"finite bag needs {largest} cells, exceeding {max_cells}")
+    return largest
+
+
 def _eliminate_factors(
     module: QiecModule,
     algebra: FiniteAlgebra,
@@ -1225,20 +1271,7 @@ def _eliminate_factors(
     steps = _elimination_steps(
         scopes, output, axes, extents, tables.proof.noncommutative is None
     )
-    largest = max(
-        (
-            initial,
-            *(
-                max(
-                    step.cells,
-                    prod(extents[axis] for axis in step.bag if axis != step.variable),
-                )
-                for step in steps
-            ),
-        )
-    )
-    if largest > max_cells:
-        raise FiniteLawLimit(f"finite bag needs {largest} cells, exceeding {max_cells}")
+    largest = _checked_bag_area(initial, steps, extents, max_cells)
     indices = {value: index for value, index in zip(source.values, image, strict=True)}
     active = [
         _IndexedFactor(

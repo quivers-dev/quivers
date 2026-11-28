@@ -2,22 +2,31 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from hashlib import sha256
 from itertools import product
+from math import prod
 
 from quivers.qiec.effects import EMPTY_ROW
 from quivers.qiec.finite_elimination import (
     FiniteAlgebra,
     FiniteAlgebraLawError,
     FiniteAlgebraProof,
+    FiniteEliminationStep,
+    FiniteEliminationWork,
     FiniteFactor,
     FiniteSourceFactor,
     _algebra_check_count,
     _check_weighted_factor_handlers,
+    _checked_bag_area,
+    _contract,
+    _elimination_steps,
     _evaluate_finite,
     _factor_geometry,
+    _IndexedFactor,
     _OperationTable,
+    _replace_factors,
     _require_pure_factors,
     _Tables,
     _tables,
@@ -123,6 +132,36 @@ class FiniteWeightedAnswerResult:
     helper_calls: int
     actions: int
     additions: int
+
+
+@dataclass(frozen=True, slots=True)
+class FiniteAnswerEliminationResult:
+    """Elimination with one answer factor and checked commutative weights.
+
+    Parameters
+    ----------
+    factor : FiniteFactor
+        The resulting answer table in the requested axis order.
+    proof : FiniteAnswerModuleProof
+        The exhaustive proof for the actual scalar and answer operators.
+    steps : tuple[FiniteEliminationStep, ...]
+        The scheduled buckets, with positions in the current factor list.
+        The input order places the distinguished answer after the scalars.
+    largest : int
+        The largest logical table area, including inputs, bags and output.
+    scalar_work : FiniteEliminationWork
+        Scalar sums and products across all contractions.
+    answer_additions, actions : int
+        Answer additions and scalar actions across the mixed contractions.
+    """
+
+    factor: FiniteFactor
+    proof: FiniteAnswerModuleProof
+    steps: tuple[FiniteEliminationStep, ...]
+    largest: int
+    scalar_work: FiniteEliminationWork
+    answer_additions: int
+    actions: int
 
 
 def _prove_answer_operations(
@@ -282,7 +321,7 @@ def _answer_tables(
     signature: _WeightedOperations,
     max_checks: int,
     fuel: int,
-) -> tuple[FiniteAnswerModuleProof, _WeightedTables]:
+) -> tuple[FiniteAnswerModuleProof, _Tables, _WeightedTables]:
     """Prove and index both carriers' operators within the combined budget.
 
     Parameters
@@ -302,8 +341,8 @@ def _answer_tables(
 
     Returns
     -------
-    tuple[FiniteAnswerModuleProof, _WeightedTables]
-        Exact law evidence and the typed tables for suffix evaluation.
+    tuple[FiniteAnswerModuleProof, _Tables, _WeightedTables]
+        Exact law evidence and the typed scalar and answer tables.
 
     Raises
     ------
@@ -326,6 +365,8 @@ def _answer_tables(
         (
             owners[answer_module.scalar.addition],
             owners[answer_module.scalar.multiplication],
+            owners[signature.addition],
+            owners[signature.action],
         ),
         owners,
         require_acyclic=True,
@@ -384,14 +425,18 @@ def _answer_tables(
         ).hexdigest(),
         total_checks,
     )
-    return proof, _WeightedTables(
-        weight_shape,
-        answer_shape,
-        {value: i for i, value in enumerate(scalar.values)},
-        answer_indices,
-        answers,
-        add,
-        act,
+    return (
+        proof,
+        scalar,
+        _WeightedTables(
+            weight_shape,
+            answer_shape,
+            {value: i for i, value in enumerate(scalar.values)},
+            answer_indices,
+            answers,
+            add,
+            act,
+        ),
     )
 
 
@@ -491,7 +536,7 @@ def tabulate_ranked_weighted_answers(
             f"weighted answers need a bound of {qualifier}{bound} state cells, "
             f"exceeding {max_weighted_state_cells}"
         )
-    proof, tables = _answer_tables(
+    proof, _, tables = _answer_tables(
         module, owners, answer_module, signature, max_checks, fuel
     )
     values: list[FiniteValue] = []
@@ -516,9 +561,207 @@ def tabulate_ranked_weighted_answers(
     )
 
 
+def _contract_answer(
+    scalar: _Tables,
+    tables: _WeightedTables,
+    zero: int,
+    factors: tuple[_IndexedFactor, ...],
+    answer: _IndexedFactor,
+    output: tuple[str, ...],
+    summed: tuple[str, ...],
+    extents: Mapping[str, int],
+) -> tuple[_IndexedFactor, int]:
+    """Sum scalar products acting on the single answer in a mixed bucket.
+
+    Parameters
+    ----------
+    scalar : _Tables
+        The proved commutative scalar semiring.
+    tables : _WeightedTables
+        The proved left action and answer addition.
+    zero : int
+        The index of the checked answer zero.
+    factors : tuple[_IndexedFactor, ...]
+        The selected scalar factors in positional order.
+    answer : _IndexedFactor
+        The only answer factor in this bucket.
+    output : tuple[str, ...]
+        The axes retained by this operation.
+    summed : tuple[str, ...]
+        The axes removed by this operation.
+    extents : Mapping[str, int]
+        The exact sizes of all axes.
+
+    Returns
+    -------
+    tuple[_IndexedFactor, int]
+        The answer table and the number of visited assignments.
+    """
+    if any(extents[axis] == 0 for axis in output):
+        return _IndexedFactor(output, ()), 0
+    cells = []
+    assignments = 0
+    for selected in product(*(range(extents[axis]) for axis in output)):
+        coordinates = dict(zip(output, selected, strict=True))
+        total = zero
+        for assignment in product(*(range(extents[axis]) for axis in summed)):
+            coordinates.update(zip(summed, assignment, strict=True))
+            weight = scalar.one
+            for factor in factors:
+                weight = scalar.multiply[weight][factor.at(coordinates, extents)]
+            term = tables.act[weight][answer.at(coordinates, extents)]
+            total = tables.add[total][term]
+            assignments += 1
+        cells.append(total)
+    return _IndexedFactor(output, tuple(cells)), assignments
+
+
+def eliminate_finite_answer_module(
+    module: QiecModule,
+    answer_module: FiniteAnswerModule,
+    scalar_factors: tuple[FiniteFactor, ...],
+    answer_factor: FiniteFactor,
+    output: tuple[str, ...],
+    extents: Mapping[str, int],
+    *,
+    max_checks: int = 65_536,
+    max_cells: int = 65_536,
+    fuel: int = 65_536,
+) -> FiniteAnswerEliminationResult:
+    """Sum a scalar product acting on one distinguished finite answer.
+
+    Each assignment contributes its scalar factors' product acting on
+    its answer cell. The proof establishes scalar commutativity before
+    using possibly noncontiguous buckets. A bucket of scalars contracts
+    in the scalar algebra. A bucket containing the answer uses the left
+    action and answer sum, and retains a single answer factor. The last
+    axis of each table varies fastest.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked source containing the named operators.
+    answer_module : FiniteAnswerModule
+        The scalar and answer operations and their declared identities.
+    scalar_factors : tuple[FiniteFactor, ...]
+        Zero or more tables of scalar entries.
+    answer_factor : FiniteFactor
+        The distinguished table in the answer carrier.
+    output : tuple[str, ...]
+        The distinct retained axes in result order, possibly empty.
+    extents : Mapping[str, int]
+        Nonnegative cardinality of each axis occurring in the input tables.
+    max_checks : int
+        Bound on operator entries and comparisons in the finite proof.
+    max_cells : int
+        Bound on any one input, intermediate bag or table, or output.
+    fuel : int
+        The evaluation step limit for each checked operator call.
+
+    Returns
+    -------
+    FiniteAnswerEliminationResult
+        The exact answer table, proved laws, schedule and lookup counts.
+
+    Raises
+    ------
+    ValueError
+        If the axes, extents, cell counts or limits are invalid.
+    FiniteLawUnsupported
+        If a factor value fails its carrier check or scalar products
+        may depend on order.
+    FiniteLawLimit
+        If the finite proof, one table or an operator call exceeds its bound.
+    FiniteAlgebraLawError
+        If a required scalar or answer-module law fails.
+    """
+    _validate_limit("max_checks", max_checks)
+    _validate_limit("max_cells", max_cells)
+    _validate_limit("fuel", fuel)
+    factors = (*scalar_factors, answer_factor)
+    scopes = tuple(factor.axes for factor in factors)
+    axes, sizes = _factor_geometry(scopes, output, extents)
+    if any(
+        len(factor.cells) != size for factor, size in zip(factors, sizes, strict=True)
+    ):
+        raise ValueError("finite factor cells do not match their axis extents")
+    initial = max((*sizes, prod(extents[axis] for axis in output)))
+    if initial > max_cells:
+        raise FiniteLawLimit(
+            f"finite table needs {initial} cells, exceeding {max_cells}"
+        )
+    steps = _elimination_steps(scopes, output, axes, extents, permute=True)
+    largest = _checked_bag_area(initial, steps, extents, max_cells)
+    validate_module(module)
+    owners = {item.id: item for item in module.computations}
+    signature = _answer_signature(owners, answer_module)
+    proof, scalar, tables = _answer_tables(
+        module, owners, answer_module, signature, max_checks, fuel
+    )
+    if proof.scalar.noncommutative is not None:
+        raise FiniteLawUnsupported(
+            "finite answer elimination requires commutative scalar multiplication"
+        )
+    active = [
+        _IndexedFactor(
+            factor.axes,
+            tuple(
+                tables.weight_indices[_observed(tables.weight_shape, cell)]
+                for cell in factor.cells
+            ),
+        )
+        for factor in scalar_factors
+    ]
+    answer = _IndexedFactor(
+        answer_factor.axes,
+        tuple(
+            tables.answer_indices[_observed(tables.answer_shape, cell)]
+            for cell in answer_factor.cells
+        ),
+    )
+    active.append(answer)
+    zero = tables.answer_indices[_observed(tables.answer_shape, answer_module.zero)]
+    scalar_additions = scalar_products = answer_terms = 0
+    for step in steps:
+        selected = tuple(active[index] for index in step.positions)
+        kept = tuple(axis for axis in step.bag if axis != step.variable)
+        if any(factor is answer for factor in selected):
+            weights = tuple(factor for factor in selected if factor is not answer)
+            answer, assignments = _contract_answer(
+                scalar, tables, zero, weights, answer, kept, (step.variable,), extents
+            )
+            result = answer
+            scalar_products += len(weights) * assignments
+            answer_terms += assignments
+        else:
+            result, work = _contract(scalar, selected, kept, (step.variable,), extents)
+            scalar_additions += work.additions
+            scalar_products += work.multiplications
+        _replace_factors(active, step.positions, result)
+    weights = tuple(factor for factor in active if factor is not answer)
+    result, assignments = _contract_answer(
+        scalar, tables, zero, weights, answer, output, (), extents
+    )
+    scalar_products += len(weights) * assignments
+    answer_terms += assignments
+    return FiniteAnswerEliminationResult(
+        FiniteFactor(
+            output, tuple(tables.answer_values[index] for index in result.cells)
+        ),
+        proof,
+        steps,
+        largest,
+        FiniteEliminationWork(scalar_additions, scalar_products),
+        answer_terms,
+        answer_terms,
+    )
+
+
 __all__ = [
+    "FiniteAnswerEliminationResult",
     "FiniteAnswerModule",
     "FiniteAnswerModuleProof",
     "FiniteWeightedAnswerResult",
+    "eliminate_finite_answer_module",
     "tabulate_ranked_weighted_answers",
 ]
