@@ -175,8 +175,9 @@ class DischargeObstacle(QiecModel):
         rewriting past the size bounds, and ``"address"`` when a surviving
         operation can open a runtime shot inside one being discharged or a
         residual effectful call needs its original clause scope.
-        ``"resumption-grade"`` means an authored clause path can finish
-        or resume outside the declared usage checked by the reference machine.
+        ``"resumption-grade"`` means discharge cannot preserve a clause's
+        usage check, including when several shots can reach the same
+        unspent one-shot token.
     reason
         The obstacle as a clause naming the handler and the clause, to
         follow "the computation".
@@ -411,7 +412,7 @@ class _ClauseFrame(_Frame):
     outside_resumptions
         The shot path outside the captured continuation.
     next_shot
-        The number of preceding invocations for a linear or addressed
+        The number of preceding invocations for a one-shot or addressed
         multi-shot clause. It also gives the next ordinal for a shot.
     clause_path
         The active clause ancestry in the clause body.
@@ -1545,6 +1546,19 @@ class _Discharger:
                 answering = cast(_HandlerFrame, stack[position])
                 clause = answering.handler.clause(request.operation)
                 assert clause is not None
+                captured = stack[: position + 1]
+                if clause.grade is ResumptionGrade.UNRESTRICTED and any(
+                    isinstance(frame, _ClauseFrame)
+                    and frame.grade in (ResumptionGrade.AFFINE, ResumptionGrade.LINEAR)
+                    and frame.next_shot == 0
+                    for frame in captured
+                ):
+                    raise _Undischarged(
+                        "resumption-grade",
+                        f"captures a pending one-shot clause under the multi-shot "
+                        f"handler `{answering.handler.name}`, whose shots can share its resumption",
+                        request.origin.origin,
+                    )
                 if self.track_shots:
                     clause_path = (
                         *clause_path,
@@ -1563,7 +1577,6 @@ class _Discharger:
                         )
                 bound, environment, state = self.clause(request, answering, clause)
                 made.extend(bound)
-                captured = stack[: position + 1]
                 # Unwinding the captured frames ends at their outermost
                 # path boundary. Frames outside the handler remain live.
                 outside_resumptions = resumptions
@@ -1850,17 +1863,17 @@ class _Discharger:
         Raises
         ------
         _Undischarged
-            If the current path would invoke a linear resumption again.
+            If the current path would invoke a one-shot resumption again.
         """
         position = next(
             i for i, item in enumerate(stack) if isinstance(item, _ClauseFrame)
         )
         frame = cast(_ClauseFrame, stack[position])
-        linear = frame.grade is ResumptionGrade.LINEAR
-        if linear and frame.next_shot:
+        one_shot = frame.grade in (ResumptionGrade.AFFINE, ResumptionGrade.LINEAR)
+        if one_shot and frame.next_shot:
             raise _Undischarged(
                 "resumption-grade",
-                "can invoke a grade-1 resumption more than once",
+                f"can invoke a grade-{frame.grade.value} resumption more than once",
                 term.origin,
             )
         handler = cast(_HandlerFrame, frame.captured[-1])
@@ -1883,7 +1896,7 @@ class _Discharger:
         if multiple:
             shot_path = (*shot_path, frame.next_shot)
         if beyond is stack:
-            if linear or multiple:
+            if one_shot or multiple:
                 # The enclosing clause keeps the count after this invocation.
                 # Sibling alternatives retain the count they were given.
                 beyond = (

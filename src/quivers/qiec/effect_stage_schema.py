@@ -23,8 +23,15 @@ type _Stage = Literal[
 type _HelperProjection = Literal["source", "discharged"]
 type _TargetProjection = Literal["source", "discharged", "program-plan"]
 type _ObstacleKind = Literal[
-    "foreign", "forwarding", "recursion", "case", "growth", "address"
+    "foreign",
+    "forwarding",
+    "recursion",
+    "case",
+    "growth",
+    "address",
+    "resumption-grade",
 ]
+
 
 _PROJECTION_STAGES: dict[_TargetProjection, frozenset[_Stage]] = {
     "source": frozenset(("direct", "source-handler")),
