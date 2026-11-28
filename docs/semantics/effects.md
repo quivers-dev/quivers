@@ -378,6 +378,26 @@ and give the same address sequence by induction along the execution. The referen
 handles cases where an external unrestricted clause can reenter a live resumption after another
 shot has changed its counter.
 
+
+The use check is an observation of a reached clause. A linear clause
+that returns normally must invoke its resumption exactly once. A nested
+abort can skip that invocation, so the symbolic interpreter retains
+reference execution when a path can complete with the wrong count.
+A multi-shot capture can also copy an active affine or linear clause
+whose token has yet to be invoked. The copies share the reference
+machine’s count. The discharger retains that check instead of treating
+each copy as an independent token.
+
+An active unrestricted token also has a shared shot counter. If a
+copied token can be invoked again in a computation with surviving
+effects, the discharger retains the reference counter and its request
+addresses. A copied postlude that never invokes the token can still
+discharge. The reference machine also checks a provider’s copy
+permission for a directly typed `Sampleable[A]` value. When a
+multi-shot capture may need that value in its owned scope, symbolic
+discharge leaves the permission check in the reference computation.
+Values beyond the delimiting handler are outside that capture.
+
 Discharge terminates. A callee is entered only when it is not being entered already, so a body unrolls to a
 finite tree of returns, requests, and conditionals. A deep handler is the fold of §6 over that tree: it
 replaces each request by its clause, with the folded subtrees in place of the resumptions, and the fold of a
