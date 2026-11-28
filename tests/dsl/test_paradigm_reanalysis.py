@@ -1,5 +1,6 @@
 """Exhaustive collapsed joints and transition oracles for bounded paradigms."""
 
+from collections import Counter
 from fractions import Fraction
 from itertools import product
 import math
@@ -7,6 +8,10 @@ from pathlib import Path
 
 import pytest
 import torch
+
+from docs.examples.helpers import paradigm_reanalysis as gallery
+import quivers.core.relations as relation_core
+from quivers.core.relations.conditional import ConditionalStringQuery
 
 from quivers.continuous.tensor_backend import TensorBackend
 from quivers.dsl import Compiler, parse
@@ -241,6 +246,21 @@ def test_every_positive_collapsed_state_has_a_stationary_qvr_coordinate_kernel(
                 )
                 after, logits, predictive, selected = _switch(result)
                 assert selected == fresh and after == _placed(state, held, fresh)
+                snapshot = gallery.ParadigmAssignments(WORDS, *state)
+                cached, next_snapshot = snapshot.step(
+                    module,
+                    providers,
+                    held=held,
+                    placement=fresh,
+                    table_concentration=float(params[1]),
+                    seat_concentration=float(params[2]),
+                )
+                cached_logits, cached_predictive, cached_ordinal = cached.value
+                assert int(cached_ordinal) == fresh
+                assert (next_snapshot.tables, next_snapshot.seats) == after
+                torch.testing.assert_close(cached_logits, logits)
+                torch.testing.assert_close(cached_predictive, predictive)
+                torch.testing.assert_close(cached.log_joint, result.log_joint)
                 update_cache[cache_key] = logits.exp(), predictive.exp()
             probabilities, spelling = update_cache[cache_key]
             old_mass = _joint(_without(WORDS, held), _removed(state, held), *params)
@@ -362,3 +382,195 @@ def test_reachable_relation_requests_keep_the_target_refusal():
     with pytest.raises(UnsupportedConstruct) as error:
         transpile(parse(SOURCE), target="pyro")
     assert tuple(error.value.kinds) == ("relation_decl", "relation_score_decl")
+
+
+def test_cached_reanalysis_preserves_live_oracles_and_reuses_structure(
+    _compiled, monkeypatch
+):
+    relations, module = _compiled
+    theta = torch.nn.Parameter(torch.tensor(0.5, dtype=torch.float64))
+    alpha = theta.new_tensor(1.3, requires_grad=True)
+    beta = theta.new_tensor(1.1, requires_grad=True)
+    params = (theta, alpha, beta)
+    providers = _providers(relations, theta)
+    snapshot = gallery.ParadigmAssignments(WORDS, (0, 1, 0), (0, 0, 0))
+
+    query_work = []
+    count_deltas = []
+    construct = relation_core._compile_paths
+    update = gallery._bump
+
+    def track_query(*args, **kwargs):
+        plan = construct(*args, **kwargs)
+        query_work.append(plan.work)
+        return plan
+
+    def track_update(counts, table, seat, word, delta):
+        count_deltas.append((table, seat, word, delta))
+        return update(counts, table, seat, word, delta)
+
+    monkeypatch.setattr(relation_core, "_compile_paths", track_query)
+    monkeypatch.setattr(gallery, "_bump", track_update)
+
+    for step, (held, placement) in enumerate(((1, 1), (0, 2), (2, 2), (1, 3))):
+        query_work.clear()
+        count_deltas.clear()
+        before = snapshot
+        state = before.tables, before.seats
+        result, snapshot = before.step(
+            module,
+            providers,
+            held=held,
+            table_concentration=alpha,
+            seat_concentration=beta,
+            placement=placement,
+        )
+        logits, predictive, ordinal = result.value
+        assert int(ordinal) == placement
+        assert (snapshot.tables, snapshot.seats) == _placed(state, held, placement)
+        assert count_deltas == [
+            (state[0][held], state[1][held], WORDS[held], -1),
+            (*divmod(placement, 2), WORDS[held], 1),
+        ]
+        assert len(query_work) == (8 if step == 0 else 0)
+        if step == 0:
+            assert sum(work.active_states for work in query_work) == 24
+            assert sum(work.active_arcs for work in query_work) == 17
+        spelling_calls = tuple(
+            str(event.detail["computation"])
+            for event in result.result.trace
+            if event.event == "call.entered"
+            and event.detail.get("computation")
+            in {
+                f"{inflection}_{lemma}{word}"
+                for inflection, lemma, word in product(
+                    ("present", "past"), range(2), range(2)
+                )
+            }
+        )
+        assert len(spelling_calls) == len(set(spelling_calls)) == 8
+        counts = Counter(zip(snapshot.tables, snapshot.seats, WORDS, strict=True))
+        for table, seat, word in product(range(3), range(2), range(2)):
+            assert snapshot._counts[table][seat][word] == counts[table, seat, word]
+        for table in {0, 1, 2} - {state[0][held], placement // 2}:
+            assert before._counts[table] is snapshot._counts[table]
+
+        masses = [
+            _joint(WORDS, (_canonical(tables), seats), *params)
+            for tables, seats in (_placed(state, held, cell) for cell in range(6))
+        ]
+        occupied = set(_without(state[0], held))
+        allowed = occupied | {_first_unused(state[0], held)}
+        normalizer = sum(
+            mass for cell, mass in enumerate(masses) if cell // 2 in allowed
+        )
+        retained_joint = _joint(_without(WORDS, held), _removed(state, held), *params)
+        expected_logits = torch.stack(
+            [
+                (masses[cell] / normalizer).log()
+                if cell // 2 in allowed
+                else logits.new_full((), -torch.inf)
+                for cell in range(6)
+            ]
+        )
+        torch.testing.assert_close(logits, expected_logits)
+        torch.testing.assert_close(predictive, (normalizer / retained_joint).log())
+        expected_joint = (masses[placement] / retained_joint).log()
+        torch.testing.assert_close(result.log_joint, expected_joint)
+        torch.testing.assert_close(
+            torch.autograd.grad(result.log_joint, params),
+            torch.autograd.grad(expected_joint, params),
+        )
+
+        with torch.no_grad():
+            theta.add_(0.25)
+            alpha.add_(0.125)
+            beta.add_(0.125)
+
+
+def test_rebuilding_output_plans_repeats_construction_on_identical_data(
+    _compiled, monkeypatch
+):
+    relations, module = _compiled
+    theta = torch.tensor(0.5, dtype=torch.float64)
+    initial = gallery.ParadigmAssignments(WORDS, (0, 1, 0), (0, 0, 0))
+    meta = dict(held=1, placement=1, table_concentration=1.3, seat_concentration=1.1)
+    work = []
+    construct = relation_core._compile_paths
+
+    def track_query(*args, **kwargs):
+        plan = construct(*args, **kwargs)
+        work.append(plan.work.candidate_arcs)
+        return plan
+
+    monkeypatch.setattr(relation_core, "_compile_paths", track_query)
+    original = _providers(relations, theta)
+    for expected_builds in (8, 0):
+        work.clear()
+        retained, _ = initial.step(module, original, **meta)
+        assert len(work) == expected_builds
+    monkeypatch.setattr(
+        ConditionalStringQuery,
+        "_fixed_log_prob",
+        lambda query, words: lambda: query.log_prob(words),
+    )
+    rebuilding = _providers(relations, theta)
+    for _ in range(2):
+        work.clear()
+        rebuilt, _ = initial.step(module, rebuilding, **meta)
+        assert len(work) == 8 and sum(work) == 17
+        torch.testing.assert_close(retained.log_joint, rebuilt.log_joint)
+
+
+def test_snapshot_refuses_missing_removal_and_detects_stale_counts(
+    _compiled, monkeypatch
+):
+    relations, module = _compiled
+    providers = _providers(relations, torch.tensor(0.5, dtype=torch.float64))
+    old = gallery.ParadigmAssignments(WORDS, (0, 1, 0), (0, 0, 0))
+    alphas = dict(table_concentration=1.3, seat_concentration=1.1)
+    impossible, unchanged = old.step(module, providers, held=1, placement=0, **alphas)
+    assert impossible.log_joint.isneginf() and unchanged is old
+
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(11)
+        sampled, sampled_state = old.step(module, providers, held=1, **alphas)
+    selected = int(sampled.value[2])
+    replayed, replay_state = old.step(
+        module, providers, held=1, placement=selected, **alphas
+    )
+    assert replay_state == sampled_state
+    torch.testing.assert_close(sampled.log_joint, replayed.log_joint)
+
+    _, current = old.step(module, providers, held=1, placement=1, **alphas)
+    res, _ = current.step(module, providers, held=0, placement=2, **alphas)
+    stale = old._held_out(1)
+    with monkeypatch.context() as mutant:
+        mutant.setattr(
+            gallery.ParadigmAssignments, "_held_out", lambda self, held: stale
+        )
+        wrong, _ = current.step(module, providers, held=0, placement=2, **alphas)
+    assert res.value[0][0].isfinite() and wrong.value[0][0].isfinite()
+    assert not torch.isclose(res.value[0][0], wrong.value[0][0])
+    assert res.value[0][1].isneginf() and wrong.value[0][1].isfinite()
+
+    original_counts = current._counts
+    with monkeypatch.context() as mutant:
+        mutant.setattr(
+            gallery.ParadigmAssignments, "_held_out", lambda self, held: self._counts
+        )
+        with pytest.raises(ExecutionFailure, match="finite strictly positive"):
+            current.step(module, providers, held=0, placement=2, **alphas)
+    assert current._counts is original_counts
+
+
+def test_snapshot_checks_retained_locks_after_removal(_compiled):
+    relations, module = _compiled
+    providers = _providers(relations, torch.tensor(0.5, dtype=torch.float64))
+    snapshot = gallery.ParadigmAssignments(WORDS, (0, 0, 1), (0, 0, 0))
+    alphas = dict(table_concentration=1.3, seat_concentration=1.1)
+    with pytest.raises(ExecutionFailure, match="finite strictly positive"):
+        snapshot.step(module, providers, held=2, placement=2, **alphas)
+    good, final = snapshot.step(module, providers, held=1, placement=3, **alphas)
+    assert good.log_joint.isfinite()
+    assert final.tables == (0, 1, 1) and final.seats == (0, 1, 0)

@@ -51,13 +51,20 @@ define spellings() : Tensor[Real]([2, 2, 2]) !{} =
 define placement_weights(channel : Tensor[Real]([2, 2, 2]), words : Tensor[Int]([3]), tables : Tensor[Int]([3]), seats : Tensor[Int]([3]), held : Int, table_concentration : Real, seat_concentration : Real) : Tensor[Real]([6]) !{} =
     let positions = [0, 1, 2]
     let bits = [0, 1]
+    let valid_indices = min(words) >= 0 && max(words) <= 1 && min(tables) >= 0 && max(tables) <= 2 && min(seats) >= 0 && max(seats) <= 1 && held >= 0 && held <= 2
+    let hist = map(positions, table -> map(bits, seat -> map(bits, word -> sum(map(positions, i -> int(i != held && tables[i] == table && seats[i] == seat && words[i] == word))))))
+    let next_word = words[select(held >= 0 && held <= 2, held, 0)]
+    let candidates <- retained_weights(channel, hist, next_word, valid_indices, table_concentration, seat_concentration)
+    return candidates
+
+define retained_weights(channel : Tensor[Real]([2, 2, 2]), hist : Tensor[Int]([3, 2, 2]), next_word : Int, valid_indices : Bool, table_concentration : Real, seat_concentration : Real) : Tensor[Real]([6]) !{} =
+    let positions = [0, 1, 2]
+    let bits = [0, 1]
     let joint_index = [0, 0, 1, 1, 2, 2]
     let slot_index = [0, 1, 0, 1, 0, 1]
     let minus_inf = log_probability(0.0)
     let lemma_log_prior = log([0.6, 0.4])
     let seat_log_prior = log([0.65, 0.35])
-    let valid_indices = min(words) >= 0 && max(words) <= 1 && min(tables) >= 0 && max(tables) <= 2 && min(seats) >= 0 && max(seats) <= 1 && held >= 0 && held <= 2
-    let hist = map(positions, table -> map(bits, seat -> map(bits, word -> sum(map(positions, i -> int(i != held && tables[i] == table && seats[i] == seat && words[i] == word))))))
     let seat_counts = map(positions, table -> map(bits, seat -> sum(hist[table, seat])))
     let table_counts = map(positions, table -> sum(seat_counts[table]))
     let lock_masks = map(positions, table -> map(bits, seat -> hist[table, seat, 0] == 0 || hist[table, seat, 1] == 0))
@@ -69,7 +76,6 @@ define placement_weights(channel : Tensor[Real]([2, 2, 2]), words : Tensor[Int](
     let check = positive_parameter(select(valid_indices && valid_locks && valid_evidence, 1.0, 0.0))
     let alpha = positive_parameter(table_concentration) * check
     let beta = positive_parameter(seat_concentration)
-    let next_word = words[held]
     let occupied = map(positions, table -> table_counts[table] > 0)
     let prior_empty = map(positions, table -> sum(map(positions, other -> int(other < table && not occupied[other]))))
     let available = map(positions, table -> occupied[table] || prior_empty[table] == 0)
@@ -102,3 +108,23 @@ program reassign(words : Tensor[Int]([Token]), tables : Tensor[Int]([Token]), se
     return (next_tables, next_seats, logits, spelling, placement)
 
 export reassign
+
+# The retained histogram and spelling define this conditional on their own.
+# The host snapshot owns their relation to the token assignment.
+program reassign_retained(hist : Tensor[Int]([3, 2, 2]), next_word : Int, table_concentration : Real, seat_concentration : Real) : Token -> Result
+    let positions = [0, 1, 2]
+    let bits = [0, 1]
+    let count_bounds = map(positions, table -> map(bits, seat -> int(min(hist[table, seat]) >= 0 && max(hist[table, seat]) <= 2)))
+    let retained_count = sum(map(positions, table -> sum(map(bits, seat -> sum(hist[table, seat])))))
+    let valid = min(map(positions, table -> min(count_bounds[table]))) == 1 && retained_count == 2 && next_word >= 0 && next_word <= 1
+    let channel <- spellings()
+    let candidates <- retained_weights(channel, hist, next_word, valid, table_concentration, seat_concentration)
+    let marginal = logsumexp(candidates)
+    let log_predictive = marginal - log(2.0 + table_concentration)
+    score spelling = log_predictive
+    let check_mass = positive_parameter(select(marginal > log_probability(0.0), 1.0, 0.0))
+    let logits = candidates - marginal * check_mass
+    sample placement <- Categorical(logits=logits)
+    return (logits, spelling, placement)
+
+export reassign_retained
