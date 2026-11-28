@@ -553,7 +553,7 @@ class EffectPlan:
         from quivers.transpile._api import UnsupportedConstruct
         from quivers.transpile._entry import (
             _emit_target,
-            _prepare_target,
+            _prepare_target_with_qiec,
             available_targets,
         )
         from quivers.transpile.ir import IRProgram
@@ -584,6 +584,7 @@ class EffectPlan:
         stages: tuple[EffectExecutionStage, ...] = ()
         native_jvp = None
         selected: QiecModule | None = None
+        program_preparation = None
         projection: _TargetProjection | None = None
         helper_projection: _HelperProjection | None = None
         native_obstacle = None
@@ -619,7 +620,9 @@ class EffectPlan:
                             f"qiec:target-stage:program-not-exported:{program.name}:{exported}"
                         ],
                     )
-                target_plan = _prepare_target(binding.parsed, target)
+                target_plan, program_preparation = _prepare_target_with_qiec(
+                    binding.parsed, target
+                )
                 if target_plan.name != program.name:
                     raise UnsupportedConstruct(
                         f"qvr-{target}",
@@ -661,9 +664,17 @@ class EffectPlan:
             detail = str(error)
         else:
             artifact_digest = sha256(artifact).hexdigest()
-            target_discharge = _target_discharge(
-                source, self.discharge, target, capabilities
-            )
+            if program_preparation is None:
+                target_discharge = _target_discharge(
+                    source, self.discharge, target, capabilities
+                )
+            else:
+                target_discharge = _target_discharge(
+                    program_preparation.module,
+                    program_preparation.discharged,
+                    target,
+                    capabilities,
+                )
             if program is not None:
                 projection = "program-plan"
                 helper_projection = "source"
