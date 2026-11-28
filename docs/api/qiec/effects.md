@@ -1914,6 +1914,16 @@ expectation. `check_jvp` continues to compare deterministic scalar
 JVPs. A successful target receipt describes emission and records
 external derivatives as unverified.
 
+The Pyro conformance test fixes the base Normal coordinate before the
+sampler applies location and scale. At the tested strict-side points,
+the emitted branch, return, and directional derivative agree with
+the checked source. The native trace includes the program call frames.
+The emitted trace identifies the draw relative to its helper. Pyro's
+ordinary replay holds the sampled value fixed and matches sites by
+name, so it can carry the address of a different same-named draw.
+At equality the emitted program takes its else branch. The checked
+fixed-noise action reports the boundary.
+
 <!-- python: run -->
 ```python
 from fractions import Fraction
