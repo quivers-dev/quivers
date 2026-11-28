@@ -503,7 +503,100 @@ end
     return script + '\nprintln("answer ", qiec_sense(qiec_handlers=handlers))\n'
 
 
-@pytest.mark.parametrize("target", ("church", "gen", "turing"))
+def _zero_observer_webppl(module, case):
+    tracked, touch = _zero_clause_ids(module, "tracked")
+    audit, mark = _zero_clause_ids(module, "observer")
+    script = f"""
+globalStore.live = [];
+globalStore.serial = 0;
+var makeTracked = function() {{
+  var owner = globalStore.serial + 1;
+  globalStore.serial = owner;
+  var release = function(event) {{
+    if (!_.includes(globalStore.live, owner)) {{ error("duplicate release"); }}
+    globalStore.live = _.without(globalStore.live, owner);
+    display(event + " " + owner);
+  }};
+  var touch = function(request, resume, context) {{
+    if (!_.includes(globalStore.live, owner)) {{ error("released resource touched"); }}
+    display("touch " + owner);
+    return resume(request["arguments"][0]);
+  }};
+  return {{
+    operations: _.zipObject([{touch}], [touch]),
+    duplicable_context: true,
+    fork_context: function(seed) {{ display("fork"); return makeTracked(); }},
+    on_enter: function() {{
+      globalStore.live = globalStore.live.concat([owner]);
+      display("enter " + owner);
+    }},
+    on_exit: function() {{ return release("exit"); }},
+    on_drop: function() {{ return release("drop"); }}
+  }};
+}};
+var prototype = Object.assign({{}}, makeTracked(), {{context_factory: makeTracked}});
+globalStore.serial = 0;
+var resources = _.zipObject([{tracked}], [prototype]);
+"""
+    if case in {"normal", "early"}:
+        invoke = """var active = _.includes(globalStore.live, 1);
+  display("observe " + active);
+  return resume(active ? 1 : -1);"""
+    elif case == "foreign-zero":
+        invoke = 'display("foreign invoked"); return 99;'
+    elif case == "foreign-chain":
+        invoke = """if (!_.includes(globalStore.live, 1)) { error("early resource release"); }
+  display("foreign before");
+  var result = resume(1);
+  display("foreign after");
+  return result;"""
+    else:
+        invoke = None
+    if invoke is not None:
+        script += f"""
+var observe = function(request, resume, context) {{ {invoke} }};
+var observed = Object.assign({{}}, resources,
+  _.zipObject([{audit}], [{{operations: _.zipObject([{mark}], [observe])}}]));
+"""
+    else:
+        script += "var observed = resources;\n"
+    if case == "foreign-chain":
+        later, advance = _zero_clause_ids(module, "advance")
+        script += f"""
+var advance = function(request, resume, context) {{
+  display("later invoked");
+  return resume(request["arguments"][0]);
+}};
+var handlers = Object.assign({{}}, observed,
+  _.zipObject([{later}], [{{operations: _.zipObject([{advance}], [advance])}}]));
+"""
+    else:
+        script += "var handlers = observed;\n"
+    return script + '\ndisplay("answer " + qiec_sense(null, {}, handlers, {}));\n'
+
+
+def _run_zero_webppl(tmp_path, parsed, module, case):
+    from tests.transpile._webppl import run_webppl
+
+    emitted = transpile(parsed, target="webppl").decode()
+    if case in {"early", "completion-only"}:
+        anchor = "var _qvr_qiec_complete_zero = function(comp, original, pending) {"
+        start = emitted.index(anchor)
+        end = emitted.index("var _qvr_qiec_finalize", start)
+        replacement = {
+            "early": "_qvr_qiec_drop_request(original, true); return comp;",
+            "completion-only": """return _qvr_qiec_bind(comp, function(value) {
+              _qvr_qiec_drop_request(original, true);
+              return _qvr_qiec_pure(value);
+            });""",
+        }[case]
+        emitted = emitted[:start] + anchor + replacement + "};\n" + emitted[end:]
+    path = tmp_path / "zero-grade.wppl"
+    path.write_text(emitted + _zero_observer_webppl(module, case), encoding="utf8")
+    return run_webppl(path, check=False)
+
+
+@pytest.mark.parametrize("target", ("church", "gen", "turing", "webppl"))
 @pytest.mark.parametrize(
     ("case", "expected", "events"),
     (
@@ -548,13 +641,21 @@ def test_plain_targets_preserve_exclusive_zero_grade_lifecycles(
             else f"{second} {first}"
             for first, second in native_events
         ] == events
-    tail = (
-        _zero_observer_scheme(module, case)
-        if target == "church"
-        else _zero_observer_julia(module, case)
-    )
-    completed = _run_plain_target(tmp_path, target, parsed, tail)
-    lines = completed.stdout.splitlines()
+    if target == "webppl":
+        completed = _run_zero_webppl(tmp_path, parsed, module, case)
+        # WebPPL's CLI prints runtime errors after the observed output and a blank line.
+        lines = completed.stdout.split("\n\n", 1)[0].splitlines()
+        if case == "foreign-chain":
+            # The source-language compiler has no catch construct.
+            events = ["enter 1", "foreign before", "drop 1"]
+    else:
+        tail = (
+            _zero_observer_scheme(module, case)
+            if target == "church"
+            else _zero_observer_julia(module, case)
+        )
+        completed = _run_plain_target(tmp_path, target, parsed, tail)
+        lines = completed.stdout.splitlines()
     if expected is None:
         assert completed.returncode != 0
         diagnosis = (
@@ -562,10 +663,45 @@ def test_plain_targets_preserve_exclusive_zero_grade_lifecycles(
             if case == "foreign-chain"
             else "pending authored grade-zero capture needs terminal ownership"
         )
-        assert diagnosis in completed.stderr
+        assert diagnosis in completed.stdout + completed.stderr
         assert lines == events
     else:
         assert completed.returncode == 0, completed.stderr
         assert lines[:-1] == events
         action, result = lines[-1].split()
         assert action == "answer" and float(result) == expected
+
+
+def test_webppl_terminal_cleanup_uses_ordered_stack_and_releases_capture(tmp_path):
+    from tests.transpile._webppl import run_webppl
+
+    source = _SOURCE.replace(_FOREIGN_OBSERVER, _ABORT)
+    path = tmp_path / "deep-terminal.wppl"
+    path.write_text(
+        transpile(parse(source), target="webppl").decode()
+        + """
+globalStore.drops = [];
+var ordinary = function(number) {
+  return _qvr_qiec_lifecycle_enter({on_drop: function() {
+    globalStore.drops = globalStore.drops.concat([number]);
+  }});
+};
+var token = function(entries) {
+  return _qvr_qiec_cell({pending_zero: {lifecycles: entries}, finalized: false});
+};
+var nest = function(remaining, inner) {
+  return remaining === 0 ? inner : nest(remaining - 1, token([inner]));
+};
+var bottom = token([ordinary(1)]);
+var root = nest(8192, bottom);
+_qvr_qiec_drop_request({lifecycles: [root]});
+var before = globalStore.drops;
+var request = {lifecycles: [root, ordinary(2), root, ordinary(3)]};
+_qvr_qiec_drop_request(request, true);
+_qvr_qiec_drop_request(request, true);
+display(JSON.stringify([before, globalStore.drops,
+  _qvr_qiec_cell_get(root).pending_zero, _qvr_qiec_cell_get(bottom).pending_zero]));
+""",
+        encoding="utf8",
+    )
+    assert json.loads(run_webppl(path).stdout) == [[], [1, 2, 3], None, None]
