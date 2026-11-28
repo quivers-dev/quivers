@@ -125,6 +125,8 @@ QIEC_SURFACE: frozenset[str] = frozenset(
         "indexed_family_decl",
         "effect_decl",
         "effect_instance_decl",
+        "effect_law_decl",
+        "handler_interchange_decl",
         "handler_decl",
         "computation_decl",
         "interpretation_decl",
@@ -132,9 +134,10 @@ QIEC_SURFACE: frozenset[str] = frozenset(
 )
 """QIEC declaration kinds admitted once the shared boundary has checked the module.
 
-These forms are first-class inputs to the structural IR and need no
-accompanying ``program_decl``; each renderer applies its capability policy
-after lowering, where a diagnostic can name the computation and feature.
+These forms need no accompanying ``program_decl``. Lowering checks the
+nominal declarations of laws and interchanges alongside the executable
+QIEC module. Each renderer applies its capability policy to the lowered
+computations.
 """
 
 STRUCTURAL_QIEC: frozenset[str] = frozenset(
