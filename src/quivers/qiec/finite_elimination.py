@@ -44,23 +44,28 @@ from quivers.qiec.module import (
     validate_module,
 )
 from quivers.qiec.numbers import host_value
+from quivers.qiec.primitives import primitive
 from quivers.qiec.serialization import dumps
 from quivers.qiec.terms import (
     Bind,
     Call,
     Computation,
     Handle,
+    If,
     LiteralValue,
+    Local,
     NewInstance,
     Perform,
+    PrimitiveApplication,
     Resume,
     Return,
     Value,
     Var,
 )
-from quivers.qiec.types import BOOL, TypeExpr
+from quivers.qiec.types import BOOL, INT, TypeExpr
 
 type _OperationTable = tuple[tuple[int, ...], ...]
+type _WeightedLayer = tuple[ComputationId, ComputationId, ComputationId]
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,7 +338,7 @@ class _Tables:
 
 @dataclass(frozen=True, slots=True)
 class _WeightedChain:
-    """The helpers of one checked straight-line finite-state factor.
+    """The helpers of one checked finite-state factor.
 
     Parameters
     ----------
@@ -341,17 +346,20 @@ class _WeightedChain:
         The pure initializer of the state for one outer input.
     state_shape : _Shape
         The finite shape of the one checked state type threaded through the chain.
-    layers : tuple[tuple[ComputationId, ComputationId, ComputationId], ...]
-        For each source layer, the ordered left weight, right weight, and
-        state update helpers.
+    layers : tuple[_WeightedLayer, ...]
+        The ordered weight and state update helpers for each written layer.
     terminal : ComputationId
         The pure final value from the outer input and the final state.
+    repetitions : int
+        One for a straight-line chain, or the proved starting rank for a
+        single repeated layer. The counted schedule stays implicit.
     """
 
     initial: ComputationId
     state_shape: _Shape
-    layers: tuple[tuple[ComputationId, ComputationId, ComputationId], ...]
+    layers: tuple[_WeightedLayer, ...]
     terminal: ComputationId
+    repetitions: int = 1
 
 
 def _law_witness(
@@ -1436,11 +1444,38 @@ def _check_weighted_request(
         )
 
 
+def _weighted_rank_operand(value: Value, name: str, rank: Local, constant: int) -> bool:
+    """Recognize an exact registered rank comparison or decrement.
+
+    Parameters
+    ----------
+    value : Value
+        The checked guard condition or the next call's rank operand.
+    name : str
+        The registered operation required at this position.
+    rank : Local
+        The callee's exact rank parameter.
+    constant : int
+        The required integer right operand.
+
+    Returns
+    -------
+    bool
+        Whether the checked primitive and both its operands match.
+    """
+    return (
+        isinstance(value, PrimitiveApplication)
+        and value.primitive == primitive(name).id
+        and value.arguments == (Var(local=rank), LiteralValue(type=INT, value=constant))
+    )
+
+
 def _check_weighted_chain(
     owner: NamedComputation,
     scope: Handle,
     clause: HandlerClauseDef,
     carrier: TypeExpr,
+    owners: Mapping[ComputationId, NamedComputation],
 ) -> _WeightedChain:
     """Check the exact operands establishing finite state sufficiency.
 
@@ -1454,11 +1489,13 @@ def _check_weighted_chain(
         Its already verified weighted operation.
     carrier : TypeExpr
         The type of the weights and final value.
+    owners : Mapping[ComputationId, NamedComputation]
+        The checked nominal computations, including a possible recursive callee.
 
     Returns
     -------
     _WeightedChain
-        Nominal helpers in the order of the authored layers.
+        Nominal helpers and their checked layer schedule.
 
     Raises
     ------
@@ -1515,10 +1552,36 @@ def _check_weighted_chain(
     state_type = initial.binder.type
     state_shape = _shape(state_type)
     initial_call = call(initial.first, fixed, state_type)
-    layers: list[tuple[ComputationId, ComputationId, ComputationId]] = []
-    state = initial.binder
-    following = initial.then
-    while isinstance(following, Bind):
+
+    def layer(
+        following: Computation,
+        fixed: tuple[Value, ...],
+        state: Local,
+        used: set[str],
+    ) -> tuple[_WeightedLayer, Local, Computation]:
+        """Check one binary layer in the current lexical scope.
+
+        Parameters
+        ----------
+        following : Computation
+            The remaining source region starting at its left weight.
+        fixed : tuple[Value, ...]
+            The unchanged outer arguments in order.
+        state : Local
+            The current state binder of the checked state type.
+        used : set[str]
+            The names already in scope. Layer binders extend this set.
+
+        Returns
+        -------
+        tuple[_WeightedLayer, Local, Computation]
+            The ordered helpers, the new state binder, and the remaining body.
+
+        Raises
+        ------
+        FiniteLawUnsupported
+            If the layer uses different operands or observes earlier history.
+        """
         bindings: list[Bind] = []
         for _ in range(4):
             if not isinstance(following, Bind) or following.binder.name in used:
@@ -1534,7 +1597,7 @@ def _check_weighted_chain(
         if request.arguments != (Var(local=left.binder), Var(local=right.binder)):
             raise FiniteLawUnsupported(message)
         args = (*fixed, Var(local=state))
-        layers.append(
+        return (
             (
                 call(
                     left.first, (*args, LiteralValue(type=BOOL, value=False)), carrier
@@ -1543,11 +1606,79 @@ def _check_weighted_chain(
                     right.first, (*args, LiteralValue(type=BOOL, value=True)), carrier
                 ),
                 call(update.first, (*args, Var(local=response.binder)), state_type),
-            )
+            ),
+            update.binder,
+            following,
         )
-        state = update.binder
+
+    state = initial.binder
+    following = initial.then
+    if isinstance(following, Call) and following.effects != EMPTY_ROW:
+        message = (
+            f"weighted source factor `{owner.name}` needs a guarded weighted tail "
+            "recursion with a nonnegative Int literal, the exact n <= 0 and n - 1 "
+            "operands, and the same typed state and outer arguments"
+        )
+        loop = owners[following.callee]
+        effects = loop.type.effects
+        if (
+            loop.telescope
+            or following.static_arguments
+            or effects.tail is not None
+            or len(effects.entries) != 1
+            or effects.lookup(scope.instance) is None
+            or following.effects != effects
+            or following.result_type != carrier
+            or loop.type.result != carrier
+            or tuple(parameter.type for parameter in loop.parameters)
+            != (INT, *(parameter.type for parameter in owner.parameters), state_type)
+            or len(following.arguments) != len(fixed) + 2
+            or following.arguments[1:] != (*fixed, Var(local=state))
+            or not isinstance(loop.body, If)
+        ):
+            raise FiniteLawUnsupported(message)
+        count = following.arguments[0]
+        rank, *forwarded, state = loop.parameters
+        if (
+            not isinstance(count, LiteralValue)
+            or count.type != INT
+            or type(count.value) is not int
+            or not 0 <= count.value <= (1 << 63) - 1
+            or not _weighted_rank_operand(loop.body.condition, "le_int", rank, 0)
+        ):
+            raise FiniteLawUnsupported(message)
+        fixed = tuple(Var(local=parameter) for parameter in forwarded)
+        terminal = call(loop.body.then, (*fixed, Var(local=state)), carrier)
+        helpers, next_state, tail = layer(
+            loop.body.otherwise,
+            fixed,
+            state,
+            {parameter.name for parameter in loop.parameters},
+        )
+        # Under n > 0 the one exact decrement stays in the nonnegative
+        # int64 range. This is the only rank-dependent operation in the layer.
+        if (
+            not isinstance(tail, Call)
+            or tail.callee != loop.id
+            or tail.static_arguments
+            or tail.effects != effects
+            or tail.result_type != carrier
+            or len(tail.arguments) != len(fixed) + 2
+            or tail.arguments[1:] != (*fixed, Var(local=next_state))
+            or not _weighted_rank_operand(tail.arguments[0], "sub_int", rank, 1)
+        ):
+            raise FiniteLawUnsupported(message)
+        return _WeightedChain(
+            initial_call, state_shape, (helpers,), terminal, repetitions=count.value
+        )
+
+    layers: list[_WeightedLayer] = []
+    while isinstance(following, Bind):
+        helpers, state, following = layer(following, fixed, state, used)
+        layers.append(helpers)
     if not layers:
         raise FiniteLawUnsupported(message)
+    _check_body(scope.computation)
     return _WeightedChain(
         initial_call,
         state_shape,
@@ -1615,10 +1746,17 @@ def _check_weighted_factor_handlers(
             _check_weighted_request(owner, scope, clause, body.first.request)
             _require_pure_factor_body(body.then, owner.name)
             installations.add(owner.id)
+            _check_body(body)
+            pure_dependencies.update(called_computations(body))
         else:
-            chains[owner.id] = _check_weighted_chain(owner, scope, clause, carrier)
-        _check_body(body)
-        pure_dependencies.update(called_computations(body))
+            chain = _check_weighted_chain(owner, scope, clause, carrier, owners)
+            chains[owner.id] = chain
+            # Only the extracted ordinary helpers are pure. A checked ranked
+            # callee owns the weighted request and its one decreasing edge.
+            pure_dependencies.update((chain.initial, chain.terminal))
+            pure_dependencies.update(
+                identity for layer in chain.layers for identity in layer
+            )
     if installations or chains:
         _require_pure_factors(
             tuple(owner for owner in owners.values() if owner.id in pure_dependencies),
@@ -1644,7 +1782,7 @@ def _weighted_chain_bound(chain: _WeightedChain, limit: int) -> tuple[int, bool]
         The sum of the per-layer upper bounds, including the terminal layer,
         and whether the sum is exact. A clipped sum still exceeds the limit.
     """
-    depth = len(chain.layers)
+    depth = len(chain.layers) * chain.repetitions
     limit_bits = limit.bit_length()
     max_bits = min(depth, limit_bits + 1)
     boolean_shape = _shape(BOOL)
@@ -1735,7 +1873,8 @@ def _weighted_chain_cell(
     rows: list[
         dict[FiniteValue, tuple[tuple[int, FiniteValue], tuple[int, FiniteValue]]]
     ] = []
-    for left, right, advance in chain.layers:
+    schedule = (layer for _ in range(chain.repetitions) for layer in chain.layers)
+    for left, right, advance in schedule:
         row = {}
         for state in reached:
             left_weight = indices[evaluate(left, (state, False), shape)]
@@ -1986,8 +2125,9 @@ def eliminate_finite_source(
         Allow a stateless authored binary weighted handler directly in a
         factor body. Each request resumes with false and then true.
         Each answer is multiplied by the corresponding operand on its
-        left before summing in that order. The continuation and algebra
-        operators must have acyclic pure finite call graphs.
+        left before summing in that order. A chain may repeat through a
+        guarded tail call with a fixed, decreasing integer rank. Ordinary
+        helpers and algebra operators must have acyclic pure finite call graphs.
     fuel : int
         The reference step limit for each source or operator evaluation.
 
