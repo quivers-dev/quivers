@@ -1,0 +1,120 @@
+define any_bit(a : Bool, b : Bool) : Bool !{} =
+    if a then
+        if b then
+            return false
+        else
+            return true
+    else
+        return b
+
+define all_bits(a : Bool, b : Bool) : Bool !{} =
+    if a then
+        return b
+    else
+        return false
+
+define add(a : (Bool * Bool * Bool * Bool), b : (Bool * Bool * Bool * Bool)) : (Bool * Bool * Bool * Bool) !{} =
+    let c0 <- any_bit(a[0], b[0])
+    let c1 <- any_bit(a[1], b[1])
+    let c2 <- any_bit(a[2], b[2])
+    let c3 <- any_bit(a[3], b[3])
+    return (c0, c1, c2, c3)
+
+define multiply(a : (Bool * Bool * Bool * Bool), b : (Bool * Bool * Bool * Bool)) : (Bool * Bool * Bool * Bool) !{} =
+    let left0 <- all_bits(a[0], b[0])
+    let right0 <- all_bits(a[1], b[2])
+    let c0 <- any_bit(left0, right0)
+    let left1 <- all_bits(a[0], b[1])
+    let right1 <- all_bits(a[1], b[3])
+    let c1 <- any_bit(left1, right1)
+    let left2 <- all_bits(a[2], b[0])
+    let right2 <- all_bits(a[3], b[2])
+    let c2 <- any_bit(left2, right2)
+    let left3 <- all_bits(a[2], b[1])
+    let right3 <- all_bits(a[3], b[3])
+    let c3 <- any_bit(left3, right3)
+    return (c0, c1, c2, c3)
+
+define plus(u : (Bool * Bool), v : (Bool * Bool)) : (Bool * Bool) !{} =
+    let a <- any_bit(u[0], v[0])
+    let b <- any_bit(u[1], v[1])
+    return (a, b)
+
+define hadamard(u : (Bool * Bool), v : (Bool * Bool)) : (Bool * Bool) !{} =
+    let a <- all_bits(u[0], v[0])
+    let b <- all_bits(u[1], v[1])
+    return (a, b)
+
+define act(w : (Bool * Bool * Bool * Bool), v : (Bool * Bool)) : (Bool * Bool) !{} =
+    let a0 <- all_bits(w[0], v[0])
+    let a1 <- all_bits(w[1], v[1])
+    let b0 <- all_bits(w[2], v[0])
+    let b1 <- all_bits(w[3], v[1])
+    let a <- any_bit(a0, a1)
+    let b <- any_bit(b0, b1)
+    return (a, b)
+
+effect WeightedModule
+    select3 : (Bool * Bool * Bool * Bool) * (Bool * Bool * Bool * Bool) * (Bool * Bool * Bool * Bool) -> (Bool * Bool)
+
+instance choice : WeightedModule
+
+handler fold for WeightedModule : (Bool * Bool) -> (Bool * Bool) [coverage=total, forwards=none, implementation=authored]
+    select3(w0 : (Bool * Bool * Bool * Bool), w1 : (Bool * Bool * Bool * Bool), w2 : (Bool * Bool * Bool * Bool)) resumes omega =>
+        let v0 <- resume((false, false))
+        let v1 <- resume((true, false))
+        let v2 <- resume((false, true))
+        let p0 <- act(w0, v0)
+        let p1 <- act(w1, v1)
+        let p2 <- act(w2, v2)
+        let prefix <- plus(p0, p1)
+        plus(prefix, p2)
+
+define initial(include : Bool) : Bool !{} =
+    return false
+
+define weight(include : Bool, seen : Bool, tag : (Bool * Bool)) : (Bool * Bool * Bool * Bool) !{} =
+    if tag[1] then
+        if include then
+            return (false, false, false, true)
+        else
+            return (false, false, false, false)
+    else
+        if tag[0] then
+            if seen then
+                return (false, false, true, false)
+            else
+                return (false, true, false, false)
+        else
+            return (true, false, false, true)
+
+define advance(include : Bool, seen : Bool, tag : (Bool * Bool)) : Bool !{} =
+    if seen then
+        return true
+    else
+        if tag[0] then
+            return true
+        else
+            return tag[1]
+
+define finish(include : Bool, seen : Bool) : (Bool * Bool) !{} =
+    if seen then
+        return (false, true)
+    else
+        return (true, false)
+
+define loop(n : Int, include : Bool, seen : Bool) : (Bool * Bool) !{choice} =
+    if n <= 0 then
+        finish(include, seen)
+    else
+        let w0 <- weight(include, seen, (false, false))
+        let w1 <- weight(include, seen, (true, false))
+        let w2 <- weight(include, seen, (false, true))
+        let tag <- perform choice.select3(w0, w1, w2)
+        let next_seen <- advance(include, seen, tag)
+        loop(n - 1, include, next_seen)
+
+define chain(include : Bool) : (Bool * Bool) !{} =
+    handle choice with fold in
+        let seen <- initial(include)
+        loop(6, include, seen)
