@@ -266,6 +266,11 @@ from quivers.qiec.finite_clipping import (
     FiniteClippedEstimatorAudit,
     audit_clipped_bernoulli_gradient,
 )
+from quivers.qiec.finite_estimator_moments import (
+    BernoulliEstimatorOutcome,
+    FiniteBernoulliEstimatorMoments,
+    audit_bernoulli_gradient_moments,
+)
 from quivers.qiec.finite_bernoulli_batch import (
     BernoulliBatchCotangent,
     BernoulliBatchLinearization,
@@ -1353,6 +1358,9 @@ __all__ += [
     "ClippedEstimatorOutcome",
     "FiniteClippedEstimatorAudit",
     "audit_clipped_bernoulli_gradient",
+    "BernoulliEstimatorOutcome",
+    "FiniteBernoulliEstimatorMoments",
+    "audit_bernoulli_gradient_moments",
 ]
 __all__ += [
     "BernoulliBatchCotangent",

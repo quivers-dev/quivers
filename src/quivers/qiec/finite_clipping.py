@@ -9,11 +9,11 @@ from quivers.qiec.bernoulli_estimators import (
     BernoulliGradientPlan,
     BernoulliGradientSample,
     BernoulliVisit,
-    _interpret,
     plan_bernoulli_gradient,
 )
 from quivers.qiec.contracts import SiteEstimator
-from quivers.qiec.differentiation import ExactJvp, JvpLimit, _bound, _fraction
+from quivers.qiec.differentiation import ExactJvp, _bound, _fraction
+from quivers.qiec.finite_estimator_moments import _estimator_outcomes
 from quivers.qiec.identifiers import ComputationId
 from quivers.qiec.laws import _validate_limit
 from quivers.qiec.module import QiecModule
@@ -102,20 +102,6 @@ class FiniteClippedEstimatorAudit:
         """
         estimate = self.source.sample(seed=seed)
         return replace(estimate, tangent=_clip(estimate.tangent, self.clip_limit))
-
-
-class _NeedEstimatorChoice(Exception):
-    """The next actual estimator choice lies beyond the supplied script.
-
-    Parameters
-    ----------
-    visit : BernoulliVisit
-        The stochastic estimator occurrence that needs its own Boolean.
-    """
-
-    def __init__(self, visit: BernoulliVisit) -> None:
-        super().__init__(visit.address)
-        self.visit = visit
 
 
 def _clip(tangent: Fraction, limit: Fraction) -> Fraction:
@@ -209,65 +195,22 @@ def audit_clipped_bernoulli_gradient(
         max_paths=max_paths,
         fuel=fuel,
     )
-    pending: list[tuple[tuple[bool, ...], Fraction]] = [((), Fraction(1))]
+    rows, _, mean = _estimator_outcomes(source, max_outcomes, audit="clipping audit")
     outcomes: list[ClippedEstimatorOutcome] = []
-    count = 1
-    mass = value = raw_tangent = clipped_tangent = Fraction(0)
-    while pending:
-        script, probability = pending.pop()
-        decisions: list[ClippedEstimatorDecision] = []
-
-        def choose(visit: BernoulliVisit) -> bool:
-            """Supply one scripted choice and retain its actual provenance.
-
-            Parameters
-            ----------
-            visit : BernoulliVisit
-                The reached stochastic policy occurrence.
-
-            Returns
-            -------
-            bool
-                The next scripted Boolean value.
-
-            Raises
-            ------
-            _NeedEstimatorChoice
-                If the reached occurrence extends the supplied script.
-            """
-            position = len(decisions)
-            if position == len(script):
-                raise _NeedEstimatorChoice(visit)
-            choice = script[position]
-            decisions.append(ClippedEstimatorDecision(visit, choice))
-            return choice
-
-        try:
-            estimate = _interpret(source.tree, choose)
-        except _NeedEstimatorChoice as choice:
-            count += 1
-            if count > max_outcomes:
-                raise JvpLimit(
-                    f"clipping audit exceeds {max_outcomes} complete estimator scripts"
-                ) from None
-            p = choice.visit.probability
-            yes, no = probability * p, probability * (1 - p)
-            _bound(yes, no)
-            pending.extend((((*script, True), yes), ((*script, False), no)))
-        else:
-            assert len(decisions) == len(script)
-            raw = ExactJvp(estimate.value, estimate.tangent)
-            capped = ExactJvp(estimate.value, _clip(estimate.tangent, cap))
-            outcomes.append(
-                ClippedEstimatorOutcome(tuple(decisions), probability, raw, capped)
-            )
-            mass += probability
-            value += probability * raw.value
-            raw_tangent += probability * raw.tangent
-            clipped_tangent += probability * capped.tangent
-            _bound(mass, value, raw_tangent, clipped_tangent)
-    assert mass == 1 and ExactJvp(value, raw_tangent) == source.exact
-    bias = clipped_tangent - source.exact.tangent
+    clipped_tangent = Fraction(0)
+    for row in rows:
+        decisions = tuple(
+            ClippedEstimatorDecision(choice.visit, choice.choice)
+            for choice in row.decisions
+        )
+        raw = row.estimate
+        capped = ExactJvp(raw.value, _clip(raw.tangent, cap))
+        outcomes.append(
+            ClippedEstimatorOutcome(decisions, row.probability, raw, capped)
+        )
+        clipped_tangent += row.probability * capped.tangent
+        _bound(clipped_tangent)
+    bias = clipped_tangent - mean.tangent
     _bound(bias)
     return FiniteClippedEstimatorAudit(
         module,
@@ -275,7 +218,7 @@ def audit_clipped_bernoulli_gradient(
         point,
         tangent,
         cap,
-        ExactJvp(value, clipped_tangent),
+        ExactJvp(mean.value, clipped_tangent),
         bias,
         tuple(outcomes),
     )

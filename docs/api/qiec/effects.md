@@ -1814,6 +1814,55 @@ assert law[1] == ExactJvp(Fraction(11, 64), Fraction(5, 8))
 
 ::: quivers.qiec.finite_metropolis
 
+## Moments of a finite gradient estimator
+
+`audit_bernoulli_gradient_moments` checks an authored scalar entry and
+enumerates the actual randomness of its `enumerate`, `score` and `measure`
+policies. Each atom records the source addresses and history prefixes of
+the requested draws and selectors, their choices in execution order, and
+the product of their conditional probabilities. A weak derivative visits
+both virtual branches. Each branch receives its own random inputs even
+when the same lexical site occurs in both branches.
+
+The audit verifies that the atom probabilities sum to one and that their
+mean agrees with the exhaustive source expectation and its directional
+derivative. It computes both population variances and the signed
+covariance at the supplied point and direction. The estimator replay
+count includes runs suspended at a new choice. The source replay count
+belongs to construction of the separate source tree.
+
+<!-- python: run -->
+```python
+from fractions import Fraction
+
+from quivers.dsl import Compiler, parse
+from quivers.qiec import Bind, Perform, SiteEstimator, audit_bernoulli_gradient_moments
+
+module = Compiler(parse("""
+instance random : Random
+
+define reward(p : Real) : Real !{random} =
+    let chosen <- perform random.sample[Bool](site("chosen"), Bernoulli(p))
+    if chosen then
+        return 1.0
+    else
+        return 0.0
+"""), module_name="gradient-moments").qiec_module
+assert module is not None
+entry = next(item for item in module.computations if item.name == "reward")
+assert isinstance(entry.body, Bind) and isinstance(entry.body.first, Perform)
+policy = SiteEstimator(site=entry.body.first.request.origin.static_site, estimator="score")
+audit = audit_bernoulli_gradient_moments(
+    module, entry.id, (Fraction(1, 4),), (1,), (policy,),
+)
+assert audit.mean.tangent == 1
+assert audit.value_variance == Fraction(3, 16)
+assert audit.tangent_variance == 3
+assert audit.covariance == Fraction(3, 4)
+```
+
+::: quivers.qiec.finite_estimator_moments
+
 ## Bias of finite gradient clipping
 
 `audit_clipped_bernoulli_gradient` checks a finite Bernoulli source
