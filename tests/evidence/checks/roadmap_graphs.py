@@ -1,21 +1,28 @@
-"""Four observations of one checked graph over a two-word support.
+"""Observations of checked string graphs over two-word supports.
 
 Each accepted word has one or two explicit alignments. The exact tree
 and finite beam cases differentiate the live factor. The regular EP cases
 exercise representable features and a detached checked result. The joint
 alignment MAP tests require agreement of the complete words and check an
-iteration-limited result separately.
+iteration-limited result separately. A checked MAP wrapper meters exact
+witnesses. A finite EP schedule differentiates its executed Newton steps.
 """
 
 from collections.abc import Callable
 from fractions import Fraction
 from functools import partial
+from math import log
 
 import torch
 
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
+    FiniteStringEPRequest,
+    FiniteStringEPRuntimeProvider,
     JointAlignmentMapConfig,
+    JointAlignmentMapFeatureBudgetConfig,
+    JointAlignmentMapRequest,
+    JointAlignmentMapRuntimeProvider,
     ParameterId,
     PrunedStringBPConfig,
     PrunedStringGraphRequest,
@@ -33,6 +40,8 @@ from quivers.qiec import (
     run_named,
 )
 from tests.evidence.checks._registry import Run
+from tests.qiec import test_alignment_map_runtime as map_fixture
+from tests.qiec import test_finite_ep_runtime as ep_fixture
 
 _MODULE = "evidence_graph_inference"
 _WORDS = ((0,), (1,))
@@ -295,11 +304,88 @@ def _frontier_with_wrong_optimizer() -> object:
     )
 
 
+def _budgeted_joint_map() -> None:
+    plain, owners = map_fixture._feature_fixture()
+    policy = JointAlignmentMapFeatureBudgetConfig(
+        solver=plain.solver, max_feature_work=22, max_feature_cells=133
+    )
+    serialized = dumps(plain.with_(solver=policy))
+    request = loads(serialized)
+    assert isinstance(request, JointAlignmentMapRequest)
+    assert dumps(request) == serialized and request.handler_name != plain.handler_name
+    report = map_fixture._run(
+        map_fixture._module(request), JointAlignmentMapRuntimeProvider(request, owners)
+    )
+    status, reason, present, words, lengths, ratios, certificate, gap, _ = report.value
+    assert report.result_type == request.result_type
+    scores, optimum, _ = map_fixture._oracle(owners)
+    assert scores[0] == optimum and scores[1] < optimum
+    assert status == "optimal" and not reason and present.item()
+    assert words.tolist() == [[-1, -1], [0, -1]] and lengths.tolist() == [0, 1]
+    assert map_fixture._read_ratios(ratios) == (optimum, optimum, 0, 0)
+    assert certificate.item() and not gap.item()
+
+    for field, cap in (("max_feature_work", 21), ("max_feature_cells", 132)):
+        limited = request.with_(solver=policy.with_(**{field: cap}))
+        limited_report = map_fixture._run(
+            map_fixture._module(limited),
+            JointAlignmentMapRuntimeProvider(limited, owners),
+        ).value
+        assert limited_report[0] == "resource_limit" and field in limited_report[1], (
+            f"the checked feature budget did not enforce {field}"
+        )
+        assert not limited_report[2].item()
+        assert map_fixture._read_ratios(limited_report[5]) == (None,) * 4
+        assert not limited_report[6].item() and not limited_report[7].item()
+
+
+def _map_without_feature_limits() -> object:
+    return JointAlignmentMapFeatureBudgetConfig(solver=_dual_config())
+
+
+def _finite_unrolled_ep() -> None:
+    original, parameters, owner = ep_fixture._fixture()
+    wire = dumps(original)
+    request = loads(wire)
+    assert isinstance(request, FiniteStringEPRequest)
+    assert dumps(request) == wire and request.gradient_policy == "finite_unrolled"
+    module = ep_fixture._module(request)
+    provider = FiniteStringEPRuntimeProvider(request, parameters)
+    # The oracle uses the exact two-arc tilt and an admitted one-Newton-step
+    # branch. The same plan must differentiate the updated original owner.
+    for mass in (0.75, 2 / 3):
+        with torch.no_grad():
+            owner.fill_(log(mass))
+        ep_fixture._check_report(ep_fixture._run(module, provider), request, owner)
+
+    for field, cap in (("max_site_fits", 2), ("max_feature_cells", 3)):
+        limited = request.with_(**{field: cap})
+        assert limited.handler_name == request.handler_name
+        report = ep_fixture._run(
+            module, FiniteStringEPRuntimeProvider(limited, parameters)
+        )
+        status, reason, sweeps, have_residual, _, available, scores, work = report.value
+        assert status == "resource_limit" and field in reason
+        assert sweeps.item() == 0 and work.tolist() == [0, 0, 0]
+        assert not have_residual.item() and not available.item()
+        assert scores.isneginf().all()
+
+
+def _finite_ep_wrong_warm_basis() -> object:
+    request, parameters, _ = ep_fixture._fixture()
+    invalid = request.with_(initial_sites=((0, "word", ((1,),), (0.2,)),))
+    return ep_fixture._run(
+        ep_fixture._module(invalid), FiniteStringEPRuntimeProvider(invalid, parameters)
+    )
+
+
 CASES: dict[tuple[str, str], Run] = {
     ("checked-string-tree", "Q20"): _tree_partition,
     ("checked-string-pruned", "Q20"): _pruned_beliefs,
     ("checked-string-joint-map", "Q21"): _joint_map,
+    ("checked-string-budgeted-map", "Q21"): _budgeted_joint_map,
     ("checked-string-regular-ep", "Q22"): _regular_ep,
+    ("checked-string-finite-ep", "Q22"): _finite_unrolled_ep,
     ("checked-string-regular-ep", "Q22-active"): partial(_regular_ep, frontier=True),
 }
 
@@ -307,6 +393,8 @@ REFUSALS: dict[tuple[str, str], Callable[[], object]] = {
     ("checked-string-tree", "Q20-work"): _tree_over_budget,
     ("checked-string-pruned", "Q20-word"): _beam_outside_alphabet,
     ("checked-string-joint-map", "Q21-iterations"): _dual_without_updates,
+    ("checked-string-budgeted-map", "Q21-settings"): _map_without_feature_limits,
+    ("checked-string-finite-ep", "Q22-basis"): _finite_ep_wrong_warm_basis,
     ("checked-string-regular-ep", "Q22-frontier"): _frontier_with_wrong_optimizer,
 }
 
@@ -314,6 +402,8 @@ QUESTIONS = {
     "Q20-work": "a string tree factor query exceeding its work budget",
     "Q20-word": "finite message support outside the nominal alphabet",
     "Q21-iterations": "a joint MAP request with no allowed iterations",
+    "Q21-settings": "a feature-budget MAP policy with neither limit declared",
+    "Q22-basis": "finite EP initialized with the wrong nominal affine basis",
     "Q22-active": "regular EP with a fixed-step optimizer and a declared frontier",
     "Q22-frontier": "a feature frontier with an incompatible projection optimizer",
 }
