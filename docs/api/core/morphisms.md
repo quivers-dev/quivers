@@ -1209,7 +1209,7 @@ bigrams as candidate features.
 
 | Method | Status | Mean TV error | Site features | Site states/arcs | Marginal states/arcs |
 | --- | --- | --- | --- | --- | --- |
-| Exact sparse tree | exact | 0.000000 | — | — | 452/480 |
+| Exact sparse tree | exact | 0.000000 | — | — | 260/192 |
 | Production beam 3 | converged (truncated) | 0.399886 | — | 24/20 | 8/6 |
 | Regular EP (0) | converged | 0.000000 | 24 | 28/24 | 14/12 |
 | Regular EP (0.025) | converged | 0.048646 | 12 | 24/22 | 14/12 |
@@ -1243,13 +1243,13 @@ retained incoming candidates and detects a wider beam substituted for it.
 
 | Method | Sweeps | Site fits | Moment evaluations | Beam input cells | Median ms | Peak Python KiB |
 | --- | --- | --- | --- | --- | --- | --- |
-| Exact sparse tree | — | — | — | — | 9.0 | 229.0 |
-| Production beam 3 | 2 | — | — | 120 | 4.4 | 30.5 |
-| Regular EP (0) | 4 | 20 | 1709 | — | 630.2 | 194.7 |
-| Regular EP (0.025) | 9 | 40 | 4139 | — | 2171.0 | 203.7 |
-| Regular EP (0.1) | 2 | 12 | 141 | — | 93.3 | 196.1 |
-| Regular EP (0.3) | 1 | 8 | 16 | — | 25.0 | 175.2 |
-| Regular EP (1) | 1 | 8 | 16 | — | 23.9 | 175.1 |
+| Exact sparse tree | — | — | — | — | 6.6 | 128.4 |
+| Production beam 3 | 2 | — | — | 120 | 6.0 | 30.5 |
+| Regular EP (0) | 4 | 20 | 1709 | — | 643.1 | 195.5 |
+| Regular EP (0.025) | 9 | 40 | 4139 | — | 2107.6 | 206.1 |
+| Regular EP (0.1) | 2 | 12 | 141 | — | 91.4 | 197.1 |
+| Regular EP (0.3) | 1 | 8 | 16 | — | 24.7 | 175.5 |
+| Regular EP (1) | 1 | 8 | 16 | — | 25.0 | 175.5 |
 
 Run `python tools/benchmark_string_messages.py --repeats 5` from the
 checkout. Times are medians of five calls after one warmup per row,
@@ -1261,6 +1261,10 @@ memory column measures peak allocations traced by Python's
 and omits native tensor and allocator storage. The smallest positive
 penalty halved the retained feature count in this graph and increased
 moment evaluations from 1,709 to 4,139.
+
+The errors measure posterior inference on this fixed length-two
+support. Scaling whole-graph inference to longer strings and measuring
+prediction on held-out data are separate benchmark settings.
 
 ### Posteriors on closed productive components
 
