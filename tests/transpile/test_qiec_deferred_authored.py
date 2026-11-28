@@ -1,5 +1,6 @@
 """Exercise emitted grade checks at actual authored clause completion."""
 
+import json
 from textwrap import indent
 
 import pytest
@@ -267,3 +268,76 @@ def test_closed_deferred_prefix_can_resume_with_owned_observer():
     events.clear()
     assert namespace["qiec_run"](4.0, qiec_handlers=emitted) == 1144
     assert events == ["enter", "operation", "exit"]
+
+
+@pytest.mark.parametrize(
+    ("grade", "clause", "answers"),
+    (("1", _RELAY, [1144, 1156]), ("0", _ABORT, [99, 99])),
+)
+def test_webppl_checks_authored_resumptions_when_the_clause_completes(
+    tmp_path, grade, clause, answers
+):
+    from tests.transpile._webppl import run_webppl
+
+    module, _ = _checked(grade, clause)
+    assert [_native(module, argument=argument) for argument in (4.0, 5.0)] == answers
+    source = _SOURCE.replace("GRADE", grade).replace(
+        "OUTER", indent(clause, "        ")
+    )
+    script = tmp_path / "authored-completion.wppl"
+    script.write_bytes(
+        transpile(parse(source), target="webppl")
+        + b"\ndisplay(JSON.stringify([qiec_run(4), qiec_run(5)]));\n"
+    )
+    assert json.loads(run_webppl(script).stdout) == answers
+
+
+def test_webppl_multishot_outer_clause_cannot_duplicate_the_linear_token(tmp_path):
+    from tests.transpile._webppl import run_webppl
+
+    module, _ = _checked("omega", _FORK)
+    with pytest.raises(ResumptionUsageError, match="invoked more than once"):
+        _native(module)
+    source = _SOURCE.replace("GRADE", "omega").replace(
+        "OUTER", indent(_FORK, "        ")
+    )
+    script = tmp_path / "authored-duplicate.wppl"
+    script.write_bytes(
+        transpile(parse(source), target="webppl") + b"\ndisplay(qiec_run(4));\n"
+    )
+    completed = run_webppl(script, check=False)
+    assert completed.returncode != 0
+    assert "QIEC resumption exceeds grade 1" in completed.stdout + completed.stderr
+
+
+def test_webppl_refuses_to_defer_a_live_owned_lifecycle(tmp_path):
+    from tests.transpile._webppl import run_webppl
+
+    module, _ = _checked("0", _ABORT, _WITH_RESOURCE)
+    tracked = _handler(module, "tracked")
+    (clause,) = tracked.clauses
+    source = _WITH_RESOURCE.replace("GRADE", "0").replace(
+        "OUTER", indent(_ABORT, "        ")
+    )
+    script = tmp_path / "authored-owned-resource.wppl"
+    script.write_bytes(
+        transpile(parse(source), target="webppl")
+        + (
+            "\nvar resourceOperations = _.zipObject("
+            f"[{json.dumps(str(clause.operation))}], [function(request, resume) {{ "
+            'display("resource operation"); return resume(request.arguments[0]); }]);\n'
+            "var resourceHandler = { operations: resourceOperations, "
+            'on_enter: function() { display("resource enter"); }, '
+            'on_drop: function() { display("resource drop"); } };\n'
+            f"var handlers = _.zipObject([{json.dumps(str(tracked.id))}], "
+            "[resourceHandler]);\n"
+            "display(qiec_run(4, null, {}, handlers, {}));\n"
+        ).encode()
+    )
+    completed = run_webppl(script, check=False)
+    assert completed.returncode != 0
+    assert "QIEC deferred linear clause captures an owned observer lifecycle" in (
+        completed.stdout + completed.stderr
+    )
+    assert completed.stdout.splitlines()[:2] == ["resource enter", "resource drop"]
+    assert "\nresource operation\n" not in completed.stdout

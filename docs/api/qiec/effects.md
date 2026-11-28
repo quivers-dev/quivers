@@ -669,7 +669,7 @@ plan before comparing the receipt. For a program, that plan needs the
 compiler's parsed source. Native JVP and law checks retain their own
 scopes. External derivatives remain unverified after successful emission.
 
-When an emitted Python runtime executes an authored grade-one clause,
+When an emitted Python or WebPPL runtime executes an authored grade-one clause,
 its usage check runs when the clause returns. Deferred calls and forwarded
 requests preserve that check in the clause's continuation. An enclosing
 abort can discard the check along with the pending clause. An enclosing

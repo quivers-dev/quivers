@@ -665,6 +665,17 @@ var _qvr_qiec_drop_request = function(request) {
   map(_qvr_qiec_lifecycle_drop, request.lifecycles || []);
   return null;
 };
+var _qvr_qiec_owns_observed_lifecycle = function(request) {
+  return any(function(lifecycle) {
+    var state = _qvr_qiec_cell_get(lifecycle);
+    var handler = state.handler;
+    return !state.finalized && (
+      handler.mutable_context || typeof handler.on_enter === "function" ||
+      typeof handler.on_exit === "function" || typeof handler.on_drop === "function" ||
+      typeof handler.fork_context === "function"
+    );
+  }, request.lifecycles || []);
+};
 var _qvr_qiec_finalize = function(comp, lifecycle) {
   var current = _qvr_qiec_force(_qvr_qiec_as_computation(comp));
   if (current.tag === "pure") {
@@ -693,8 +704,10 @@ var _qvr_qiec_handle = function(comp, instance, rawManifest, staticArguments0, c
   var handlerStaticEnvironment = _qvr_qiec_static_environment(rawManifest.telescope, staticArguments);
   var manifest = Object.assign({}, _qvr_qiec_specialize(rawManifest, handlerStaticEnvironment), { telescope: [] });
   var handlerId = manifest.id;
-  if (!_.has(handlers, handlerId) && !_.has(_qvr_qiec_authored, handlerId)) { error("missing QIEC handler attachment " + handlerId); }
-  var prototype = _.has(handlers, handlerId) ? handlers[handlerId] : _qvr_qiec_authored[handlerId];
+  var attached = _.has(handlers, handlerId);
+  var authored = !attached && _.has(_qvr_qiec_authored, handlerId);
+  if (!attached && !authored) { error("missing QIEC handler attachment " + handlerId); }
+  var prototype = authored ? _qvr_qiec_authored[handlerId] : handlers[handlerId];
   var handler = typeof prototype.context_factory === "function" ? apply(prototype.context_factory, []) : prototype;
   if (handler === prototype && prototype.mutable_context) { error("QIEC mutable handler requires context_factory"); }
   _qvr_qiec_validate_handler(handler, manifest);
@@ -769,14 +782,40 @@ var _qvr_qiec_handle = function(comp, instance, rawManifest, staticArguments0, c
       return resumed.tag === "pure" ? resumed.value : resumed;
     };
     var clauseLifecycle = _qvr_qiec_controller_lifecycle(controller);
-    var result = _qvr_qiec_invoke(clause, [seeded, resume, clauseContext]);
-    var used = _qvr_qiec_cell_get(uses);
-    if (grade === "1" && used !== 1) {
-      _qvr_qiec_drop_request(seeded);
-      _qvr_qiec_lifecycle_drop(clauseLifecycle);
-      error("QIEC linear clause must resume exactly once");
-    }
-    if (used === 0) { _qvr_qiec_drop_request(seeded); }
+    var checkUsage = function() {
+      var used = _qvr_qiec_cell_get(uses);
+      if (grade === "1" && used !== 1) {
+        _qvr_qiec_drop_request(seeded);
+        _qvr_qiec_lifecycle_drop(clauseLifecycle);
+        error("QIEC linear clause must resume exactly once");
+      }
+      if (used === 0) { _qvr_qiec_drop_request(seeded); }
+      return null;
+    };
+    var checkCompletion = function(result) {
+      if (authored && grade === "1" && _qvr_qiec_cell_get(uses) === 0) {
+        var pending = _qvr_qiec_force(_qvr_qiec_as_computation(result));
+        if (pending.tag === "effect" && _qvr_qiec_cell_get(uses) === 0) {
+          // A returned request suspends the clause. Its completion inherits
+          // the same usage cell even if an outer handler resumes it twice.
+          if (_qvr_qiec_owns_observed_lifecycle(seeded)) {
+            _qvr_qiec_drop_request(pending.request);
+            _qvr_qiec_drop_request(seeded);
+            _qvr_qiec_lifecycle_drop(clauseLifecycle);
+            error("QIEC deferred linear clause captures an owned observer lifecycle");
+          }
+          return _qvr_qiec_bind(pending, function(value) {
+            checkUsage();
+            return _qvr_qiec_pure(value);
+          });
+        }
+        checkUsage();
+        return pending;
+      }
+      checkUsage();
+      return result;
+    };
+    var result = checkCompletion(_qvr_qiec_invoke(clause, [seeded, resume, clauseContext]));
     return _qvr_qiec_finalize(_qvr_qiec_validate_computation(result, handler.output_validator, "handler output type"), clauseLifecycle);
   };
   var started = _qvr_qiec_with_ambient(controller, function() { return _qvr_qiec_force(apply(comp, [])); });
