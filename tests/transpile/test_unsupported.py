@@ -66,3 +66,21 @@ def test_unsupported_raises(
     assert expected_kinds.issubset(set(exc_info.value.kinds)), (
         f"expected {expected_kinds}, got {exc_info.value.kinds}"
     )
+
+
+@pytest.mark.parametrize("target", ("stan", "pyro"))
+def test_authored_relation_declarations_have_registered_public_refusals(target):
+    module = parse("""object Letters : FinSet 1
+relation identity [algebra=markov, states=2]
+    input Letters
+    output Letters
+    initial 0 [weight=one]
+    arc 0 -> 1 [labels=(0, 0), weight=one]
+    final 1 [weight=one]
+relation_score score_pair : Real [operation=pair_weight, relation=identity]
+""")
+    with pytest.raises(UnsupportedConstruct) as error:
+        transpile(module, target=target)
+    assert tuple(error.value.kinds) == ("relation_decl", "relation_score_decl")
+    assert "weighted finite-state relation" in str(error.value)
+    assert "relation runtime provider" in str(error.value)
