@@ -521,11 +521,12 @@ class QiecOperationDecl(dx.Model):
     col: int = 0
 
 
-type QiecResumptionGrade = Literal["0", "aff", "1", "omega"]
+type QiecResumptionGrade = Literal["0", "aff", "1", "omega", "interval"]
 """How many times an operation clause may resume its continuation.
 
 ``"0"`` never resumes, ``"aff"`` resumes at most once, ``"1"`` resumes
-exactly once, and ``"omega"`` resumes any number of times.
+exactly once, and ``"omega"`` resumes any number of times. The
+``"interval"`` form uses the clause's inclusive integer bounds.
 """
 
 
@@ -995,6 +996,7 @@ class QiecHandlerOperationClause(QiecHandlerClause):
 
     A `body` of None is a signature rather than an implementation, and is
     legal only where the declaration says `implementation=foreign`.
+    The interval grade carries its lower and upper endpoints in `bounds`.
     """
 
     operation: str
@@ -1004,7 +1006,15 @@ class QiecHandlerOperationClause(QiecHandlerClause):
     body: QiecComputation | None = None
     line: int = 0
     col: int = 0
+    bounds: tuple[int, ...] = ()
     kind: Literal["qiec_handler_operation_clause"] = "qiec_handler_operation_clause"
+
+    @dx.model_validator()
+    def _validate_bounds(self) -> None:
+        """Require two bounds for an interval and none for a legacy grade."""
+        expected = 2 if self.grade == "interval" else 0
+        if len(self.bounds) != expected:
+            raise ValueError("only the interval grade takes two bounds")
 
 
 # ---------------------------------------------------------------------------
