@@ -9,6 +9,7 @@ import torch
 
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
+    CoreRuntimeProvider,
     ExecutionFailure,
     ParameterId,
     QiecModule,
@@ -18,6 +19,8 @@ from quivers.qiec import (
     RegularStringEPRuntimeProvider,
     RuntimeConfiguration,
     StringFactorGraphSpec,
+    TreeStringGraphRequest,
+    TreeStringGraphRuntimeProvider,
     discharge_module,
     dumps,
     loads,
@@ -56,6 +59,33 @@ string_graph latent
 """
 
 
+def _compile_belief_source(source, request):
+    size = len(request.words)
+    result_type = (
+        "(String * String * Int * Bool * Real * Bool * "
+        f"Tensor[LogWeight]([{size}]) * Int)"
+    )
+    name = request.handler_name
+    authored = (
+        source
+        + f"""
+instance projection : Compute[Unit, {result_type}]
+handler {name} for Compute[Unit, {result_type}] : {result_type} -> {result_type} [coverage=total, forwards=none, implementation=foreign]
+    apply resumes 1
+
+define belief : {result_type} !{{}} =
+    handle projection with {name} in
+        let report <- perform projection.apply(unit)
+        return report
+"""
+    )
+    wire_module = loads(
+        dumps(Compiler(parse(authored), module_name=_MODULE).qiec_module)
+    )
+    assert isinstance(wire_module, QiecModule)
+    return wire_module
+
+
 def _fixture():
     compiler = Compiler(parse(_GRAPH), module_name=_MODULE)
     config = RegularStringEPConfig(
@@ -74,26 +104,7 @@ def _fixture():
         variable="word",
         words=((1,), (), (0,)),
     )
-    result_type = (
-        "(String * String * Int * Bool * Real * Bool * Tensor[LogWeight]([3]) * Int)"
-    )
-    name = request.handler_name
-    source = (
-        _GRAPH
-        + f"""
-instance projection : Compute[Unit, {result_type}]
-handler {name} for Compute[Unit, {result_type}] : {result_type} -> {result_type} [coverage=total, forwards=none, implementation=foreign]
-    apply resumes 1
-
-define belief : {result_type} !{{}} =
-    handle projection with {name} in
-        let report <- perform projection.apply(unit)
-        return report
-"""
-    )
-    module = Compiler(parse(source), module_name=_MODULE).qiec_module
-    wire_module = loads(dumps(module))
-    assert isinstance(wire_module, QiecModule)
+    wire_module = _compile_belief_source(_GRAPH, request)
     owner = torch.nn.Parameter(torch.tensor(log(3), dtype=torch.float64))
     parameters = {
         ParameterId.derive(_MODULE, "relation_weights", name): value
@@ -111,6 +122,150 @@ def _run(module, provider):
     return run_named(
         module, "belief", runtime=RuntimeConfiguration(providers=(provider,))
     )
+
+
+_PAIR_GRAPH = """object Segments : FinSet 2
+object Wrong : FinSet 2
+
+relation coupling [algebra=logprob, states=2]
+    {side} Segments
+    output Segments
+    initial 0 [weight=unit]
+    arc 0 -> 1 [labels=(0, 0), weight=same]
+    arc 0 -> 1 [labels=(0, 1), weight=unit]
+    arc 0 -> 1 [labels=(1, 0), weight=unit]
+    arc 0 -> 1 [labels=(1, 1), weight=same]
+    final 1 [weight=unit]
+
+relation left_prior [algebra=logprob, states=2]
+    output Segments
+    initial 0 [weight=unit]
+    arc 0 -> 1 [labels=(0), weight=two]
+    arc 0 -> 1 [labels=(1), weight=unit]
+    final 1 [weight=unit]
+
+relation right_prior [algebra=logprob, states=2]
+    output Segments
+    initial 0 [weight=unit]
+    arc 0 -> 1 [labels=(0), weight=unit]
+    arc 0 -> 1 [labels=(1), weight=three]
+    final 1 [weight=unit]
+
+relation reference [algebra=logprob, states=2]
+    {side} Segments
+    initial 0 [weight=unit]
+    arc 0 -> 1 [labels=(0), weight=unit]
+    arc 0 -> 1 [labels=(1), weight=unit]
+    final 1 [weight=unit]
+
+relation wrong [algebra=logprob, states=2]
+    input Wrong
+    initial 0 [weight=unit]
+    arc 0 -> 1 [labels=(0), weight=unit]
+    arc 0 -> 1 [labels=(1), weight=unit]
+    final 1 [weight=unit]
+
+string_graph latent
+    variable x : Segments
+    variable y : Segments{observation}
+    factor coupling(x, y)
+    factor left_prior(x)
+    factor right_prior(y)
+
+string_graph_score partition : LogWeight [operation=tree_partition, graph=latent]
+"""
+
+
+def _pair_oriented_fixture(observed, mixed):
+    source = _PAIR_GRAPH.format(
+        observation=" [observed=(1)]" if observed else "",
+        side="input" if mixed else "output",
+    )
+    compiler = Compiler(parse(source), module_name=_MODULE)
+    config = RegularStringEPConfig(
+        bases=tuple(
+            (name, compiler.relation_specs["reference"]) for name in ("x", "y")
+        ),
+        features=(("x", ((0,), (1,))), ("y", ((0,), (1,)))),
+        penalty=0.0,
+        max_sweeps=8,
+        max_states=160,
+        max_work=600,
+        tolerance=1e-7,
+        projection_tolerance=1e-9,
+    )
+    request = RegularStringEPRequest(
+        graph=compiler.string_graph_specs["latent"],
+        config=config,
+        variable="x",
+        words=((1,), (), (0,)),
+    )
+    assert request.graph.relations[0][1].input_tapes == int(mixed)
+    assert compiler.relation_specs["reference"].input_tapes == int(mixed)
+    return compiler, _compile_belief_source(source, request), request
+
+
+@pytest.mark.parametrize("observed", [False, True])
+def test_checked_regular_ep_uses_same_live_model_across_tape_orientations(observed):
+    owner = torch.nn.Parameter(torch.zeros((), dtype=torch.float64))
+    parameters = {
+        ParameterId.derive(_MODULE, "relation_weights", name): value
+        for name, value in (
+            ("same", owner),
+            ("unit", owner.new_zeros(())),
+            ("two", owner.new_tensor(log(2))),
+            ("three", owner.new_tensor(log(3))),
+        )
+    }
+    routes = []
+    for mixed in (False, True):
+        compiler, module, request = _pair_oriented_fixture(observed, mixed)
+        request = loads(dumps(request))
+        assert isinstance(request, RegularStringEPRequest)
+        if mixed:
+            with pytest.raises(dx.ValidationError, match="nominal tapes"):
+                request.with_(
+                    config=request.config.with_(
+                        bases=(
+                            ("x", compiler.relation_specs["wrong"]),
+                            request.config.bases[1],
+                        ),
+                    )
+                )
+        exact = TreeStringGraphRequest(
+            graph=request.graph, variable="x", max_states=160, max_work=600
+        )
+        partition_provider = TreeStringGraphRuntimeProvider.for_score(
+            "partition", exact, parameters
+        )
+        runtime = RuntimeConfiguration(
+            providers=(CoreRuntimeProvider(), partition_provider)
+        )
+        ep_provider = RegularStringEPRuntimeProvider(request, parameters)
+        routes.append((module, runtime, ep_provider))
+
+    for mass in (3, 5):
+        with torch.no_grad():
+            owner.fill_(log(mass))
+        # Enumerate the four unnormalized assignments in lexicographic order.
+        terms = (0 if observed else 2 * mass, 6, 0 if observed else 1, 3 * mass)
+        total = sum(terms)
+        expected = (sum(terms[2:]) / total, 0, sum(terms[:2]) / total)
+        probability_derivative = (terms[0] + terms[3]) / total
+        reports = []
+        for module, runtime, ep_provider in routes:
+            partition = run_named(module, "partition", runtime=runtime).value
+            assert partition.item() == pytest.approx(log(total), abs=1e-14)
+            derivative = torch.autograd.grad(partition, owner)[0]
+            assert derivative.item() == pytest.approx(probability_derivative, abs=1e-14)
+            report = _run(module, ep_provider).value
+            assert report[0] == "converged" and report[5].item()
+            assert report[6].exp().tolist() == pytest.approx(expected, abs=5e-8)
+            assert not report[6].requires_grad
+            reports.append(report)
+        assert reports[0][:2] == reports[1][:2]
+        for canonical, mixed in zip(reports[0][2:], reports[1][2:], strict=True):
+            torch.testing.assert_close(canonical, mixed, atol=0, rtol=0)
 
 
 def test_checked_regular_belief_matches_current_normalized_weights_and_nominal_word_order():

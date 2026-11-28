@@ -1,5 +1,6 @@
 """Exact finite word and site-scale checks for sparse regular EP."""
 
+from dataclasses import replace
 from itertools import product
 from math import log
 
@@ -18,6 +19,8 @@ from quivers.core.relations import (
     StringFactor,
     StringFactorGraph,
     StringVariable,
+    intersect,
+    invert,
     regular_ep,
     regular_projection,
     regular_string_ep,
@@ -100,6 +103,85 @@ def test_unpenalized_regular_ep_exact_on_representable_tree_fixture(observed):
         torch.testing.assert_close(
             score, raw[1].weight(((value,),)), atol=3e-8, rtol=3e-8
         )
+
+
+@pytest.mark.parametrize("observed", [None, (1,)])
+def test_regular_ep_mixed_orientation_preserves_sites_and_moment_budget(observed):
+    graph, bases, features, (pair, left, right) = _graph(observed)
+    mixed_pair = RationalRelation(
+        replace(pair.topology, input_tapes=1), pair.module(), algebra=LOG_PROB
+    )
+    mixed_graph = StringFactorGraph(
+        (StringVariable("x", _TAPE), StringVariable("y", _TAPE, observed)),
+        (
+            StringFactor(("x", "y"), mixed_pair),
+            StringFactor(("x",), left),
+            StringFactor(("y",), right),
+        ),
+    )
+    mixed_bases = bases | {"y": invert(bases["y"])}
+    with pytest.raises(TypeError, match="same tape orientation"):
+        intersect(bases["y"], mixed_bases["y"], max_states=160, max_work=600)
+
+    expected = regular_string_ep(graph, bases, features, penalty=0.0, **_BASE_POLICY)
+    calls = expected.moment_evaluations
+    assert expected.status == "converged" and calls > 1
+    actual = regular_string_ep(
+        mixed_graph,
+        mixed_bases,
+        features,
+        penalty=0.0,
+        max_moment_evaluations=calls,
+        **_BASE_POLICY,
+    )
+    assert actual.status == expected.status and actual.sweeps == expected.sweeps
+    assert actual.message_residual == expected.message_residual
+    assert actual.moment_evaluations == calls
+    assert actual.marginals["y"].relation.topology.input_tapes == 1
+    for found, wanted in zip(actual.sites, expected.sites, strict=True):
+        assert (found.factor, found.variable, found.features) == (
+            wanted.factor,
+            wanted.variable,
+            wanted.features,
+        )
+        torch.testing.assert_close(
+            found.coefficients, wanted.coefficients, atol=0, rtol=0
+        )
+        torch.testing.assert_close(found.log_scale, wanted.log_scale, atol=0, rtol=0)
+    for name in bases:
+        for word in ((0,), (1,)):
+            torch.testing.assert_close(
+                actual.marginals[name].log_prob(word),
+                expected.marginals[name].log_prob(word),
+                atol=0,
+                rtol=0,
+            )
+    with pytest.raises(RelationLimitError, match="max_moment_evaluations"):
+        regular_string_ep(
+            mixed_graph,
+            mixed_bases,
+            features,
+            penalty=0.0,
+            max_moment_evaluations=calls - 1,
+            **_BASE_POLICY,
+        )
+
+
+def test_unary_orientation_preserves_occurrences_and_live_weight_derivatives():
+    raw = _relation(1, (0.75, -0.125))
+    parameter = torch.nn.Parameter(raw._weights().clone())
+    source = RationalRelation(raw.topology, parameter, algebra=LOG_PROB)
+    oriented = invert(source)
+    assert oriented.module() is source.module()
+    assert oriented.topology == replace(source.topology, input_tapes=1)
+    query = oriented.query(((0,),), max_states=10, max_work=20)
+    for log_weight in (0.75, -1.0):
+        with torch.no_grad():
+            parameter[0] = log_weight
+        score = query.weight()
+        assert score.item() == log_weight
+        expected = parameter.new_tensor((1.0, 0.0, 2.0))
+        torch.testing.assert_close(torch.autograd.grad(score, parameter)[0], expected)
 
 
 def test_penalty_prunes_sites_and_agrees_with_explicit_finite_ep():
