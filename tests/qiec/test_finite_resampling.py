@@ -15,6 +15,8 @@ from quivers.qiec import (
     Perform,
     ResamplingParticle,
     SiteEstimator,
+    exact_jvp,
+    finite_metropolis_jvp,
     plan_bernoulli_importance,
     plan_multinomial_resampling,
 )
@@ -34,6 +36,9 @@ define objective(a : Real, b : Real, theta : Real) : Real !{} =
 
 define raw(value : Real) : Real !{} =
     return value
+
+define paired_reward(a : Real, b : Real, theta : Real) : Real !{} =
+    return a * b + theta
 
 define logged(value : Real) : Real !{} =
     return log(value)
@@ -157,6 +162,86 @@ def test_ordered_multinomial_objective_matches_an_independent_rational_oracle(mo
     )
 
 
+def test_metropolis_ancestry_policies_share_the_checked_sampling_law(
+    module, monkeypatch
+):
+    point = Fraction(1, 2)
+    half = _jvp(Fraction(1, 2), 0)
+    law = finite_metropolis_jvp(
+        (_jvp(1, 0), _jvp(0, 0)),
+        (_jvp(1, 0), exact_jvp(module, "raw", (point,), (1,))),
+        ((half, half), (half, half)),
+        steps=1,
+    )
+    # A proposal of state 1 occurs with probability 1/2 and is accepted
+    # with probability theta near this point. The rest stays at state 0.
+    assert law == (
+        _jvp(Fraction(3, 4), -Fraction(1, 2)),
+        _jvp(Fraction(1, 4), Fraction(1, 2)),
+    )
+    plan = plan_multinomial_resampling(
+        module,
+        "paired_reward",
+        tuple(ResamplingParticle(_jvp(i, 0), mass) for i, mass in enumerate(law)),
+        arguments=(point,),
+        direction=(1,),
+        max_outcomes=4,
+    )
+    scored = plan.audit_estimator()
+    detached = plan.audit_estimator(policy="detached")
+    assert scored.source is detached.source is plan
+    assert (scored.policy, detached.policy) == ("score", "detached")
+    assert plan.exact == scored.mean == _jvp(Fraction(9, 16), Fraction(5, 4))
+    assert scored.signed_bias == 0
+    assert detached.mean == _jvp(Fraction(9, 16), 1)
+    assert detached.signed_bias == -Fraction(1, 4)
+
+    one_slot = sum_tangent = fixed_tangent = Fraction(0)
+    p = (Fraction(3, 4), Fraction(1, 4))
+    dp = (-Fraction(1, 2), Fraction(1, 2))
+    for (a, b), outcome in zip(product((0, 1), repeat=2), plan.outcomes, strict=True):
+        mu = p[a] * p[b]
+        dmu = dp[a] * p[b] + p[a] * dp[b]
+        value = point + a * b
+        assert outcome.positions == (a, b)
+        assert outcome.probability == _jvp(mu, dmu)
+        assert outcome.objective == _jvp(value, 1)
+        assert outcome.ancestry_score == dmu / mu
+        assert outcome.estimate == _jvp(value, 1 + value * dmu / mu)
+
+        class Draw:
+            def __init__(self):
+                self.choices = iter((0 if a == 0 else 3, 0 if b == 0 else 3))
+
+            def randrange(self, stop):
+                assert stop == 4
+                return next(self.choices)
+
+        monkeypatch.setattr(
+            "quivers.qiec.finite_resampling.Random", lambda seed: Draw()
+        )
+        assert scored.sample(seed=13) is plan.sample(seed=13) is outcome
+        sample = detached.sample(seed=13)
+        assert sample.positions == outcome.positions
+        assert sample.probability == outcome.probability
+        assert sample.ancestry_score == outcome.ancestry_score
+        assert sample.estimate == sample.objective == outcome.objective
+        sum_tangent += mu * outcome.estimate.tangent
+        fixed_tangent += mu * sample.estimate.tangent
+        one_slot += mu + value * dp[a] * p[b]
+
+    assert sum_tangent == scored.mean.tangent
+    assert fixed_tangent == detached.mean.tangent
+    assert one_slot == Fraction(9, 8)
+    assert one_slot not in (sum_tangent, fixed_tangent)
+
+
+@pytest.mark.parametrize("policy", ("frozen", "", None, True))
+def test_resampling_refuses_malformed_estimator_policies(module, policy):
+    with pytest.raises(ValueError, match="resampling policy must be"):
+        _plan(module).audit_estimator(policy=policy)
+
+
 def test_integer_sampler_has_exact_independent_slot_mass(module, monkeypatch):
     plan = _plan(module)
     seen = {item.positions: 0 for item in plan.outcomes}
@@ -276,6 +361,10 @@ def test_one_position_and_a_rare_position_keep_exact_scores(module, monkeypatch)
     assert (only.draws, only.outcomes[0].positions) == (2, (0, 0))
     assert only.ancestors[0].score == 0
     assert only.sample(seed=17).estimate == only.exact
+    detached = only.audit_estimator(policy="detached")
+    assert detached.mean == only.exact
+    assert detached.signed_bias == 0
+    assert detached.sample(seed=17) == only.outcomes[0]
 
     tiny = Fraction(1, 2**220)
     rare = ResamplingParticle(_jvp(5, 0), _jvp(tiny, 1))
