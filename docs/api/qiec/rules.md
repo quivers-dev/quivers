@@ -305,10 +305,38 @@ exchange, weakening and contraction hold only when the structure declares them.
 
 ## Cost
 
-[`PRESENTATION_WORK`][quivers.qiec.rules.PRESENTATION_WORK] states the bounds: construction in
-time and space linear in the presentation, matching a premise in the size of its pattern, hashing an
-interned item in constant time, and folding a derivation in time and space linear in its nodes. A
-presentation is validated and indexed once and never again per firing, fold or refit.
+[`PRESENTATION_WORK`][quivers.qiec.rules.PRESENTATION_WORK] counts construction and an unscoped
+closed fold separately. Let $P$ count the words in the presentation and its lowered declarations
+by occurrence. A premise with an empty index tuple, each binder hypothesis, and each axiom value
+field contributes to $P$. Assume names and scalar indices fit in words and that hash-table
+lookups take expected time after accounting for structural keys. Pattern validation scans each
+constructor occurrence in argument order. The scan checks all summands of an index sum against
+the incoming binding before adding any new names from that sum. Lowering and indexing scan the
+declarations, and analysis also sorts the lists of shared variables. With $V$ for the time and
+$W$ for the storage of the existing model and QIEC validators and the resolved registry, the
+construction bound is $O(1+P\log(1+P)+V)$ time and $O(1+P+W)$ space. Construction checks the
+lowered declarations. First use resolves and caches the registry and indexes. Subsequent folds
+reuse them. Optimality of these bounds remains open.
+
+Matching reads the pattern and may compare a previously bound argument with a new ground term.
+If the pattern has $M$ nodes and those comparisons inspect $E$ ground nodes in total, matching
+takes expected $O(M+E)$ time. An interning lookup hashes the supplied ground arguments and can
+also compare them structurally. A returned item reuses its own cached hash after its first use
+as a key. Encoding expands the serialized fields by occurrence. For a wire representation of
+$S$ words, encoding uses $O(S)$ time and space with bounded-size JSON object wrappers. Decoding
+also runs the constructors' validators, including the presentation check.
+
+A fold of a supplied unscoped proof with $N$ nodes and $B$ total binding entries uses
+$O(N+B)$ traversal work and space, counting each premise occurrence once. This bound assumes
+bounded scalar rule and axiom operations. If their first-order reverse rules and saved values
+also use bounded work and space per occurrence, one forward and reverse pass takes $O(N+B)$
+work and space at each refit. A scoped fold additionally pays for ground hypotheses, context
+extension, and each application of a suspended premise. Renaming walks the supplied derivation.
+Substitution also walks each replacement that needs to shift under a binder, once per use that
+requires the shift. Its work depends on these visited occurrences, the total context entries
+compared or copied, and the sizes of the ground hypotheses and newly built records. A replacement
+that is inserted unchanged can share its object. A later fold or serialization still sees every
+occurrence.
 
 ## Extension points
 
