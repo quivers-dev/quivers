@@ -10,7 +10,7 @@ repository = "https://github.com/quivers-dev/quivers"
 repository = "https://github.com/quivers-dev/quivers"
 # Immutable commit containing the current QVR grammar. Update this pin whenever
 # grammar.js or its generated parser/query assets change.
-rev = "adf89762d30c6f5d84c2eb937d4d087bc7a54a22"
+rev = "e9a5a2cebf59a161fffe23fb421f210755adf922"
 path = "grammars/qvr"
 
 [language_servers.qvr-lsp]
