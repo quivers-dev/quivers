@@ -39,9 +39,18 @@ from torch import nn
 from torch.nn import functional as F
 
 from quivers import FinSet, StringSet
-from quivers.core import directed_tree
-from quivers.core.algebras import LOG_PROB
-from quivers.core.relations import Arc, Boundary, RationalRelation, RelationTopology
+from quivers.core.relations import ContextualEditChannel
+from quivers.dsl import Compiler, parse
+from quivers.qiec import (
+    AttachmentId,
+    ContextualEditRuntimeProvider,
+    CoreRuntimeProvider,
+    FixedContextualEditRequest,
+    RuntimeConfiguration,
+    dumps,
+    loads,
+    run_named,
+)
 
 names = ("ana", "ann", "an")
 counts = (7, 4, 2)
@@ -50,6 +59,7 @@ words = tuple(tuple(symbols[c] for c in name) for name in names)
 deletion, continuation = 0.23, 0.6
 alpha, mu = 1.0, 0.2
 nodes = range(1, len(words) + 1)
+pairs = tuple(permutations(nodes, 2))
 
 
 class MutationWeights(nn.Module):
@@ -57,54 +67,82 @@ class MutationWeights(nn.Module):
         super().__init__()
         self.theta = nn.Parameter(torch.tensor(-1.0, dtype=torch.float64))
 
-    def forward(self):
+    def forward(self, inputs):
+        width = 1 + max(map(len, inputs))
+        letters = torch.tensor(
+            [word + (0,) * (width - len(word)) for word in inputs],
+            device=self.theta.device,
+        )
         keep = log(1 - deletion)
+        same = keep + F.logsigmoid(self.theta)
+        change = keep + F.logsigmoid(-self.theta)
+        zero = self.theta.new_zeros(letters.shape)
+        # Delete, stop, two masked insertion actions, then emit 0 or 1.
         return torch.stack((
-            self.theta.new_tensor(log(deletion)),
-            keep + F.logsigmoid(self.theta),
-            keep + F.logsigmoid(-self.theta),
-            self.theta.new_zeros(()),
-        ))
+            zero + log(deletion), zero, zero, zero,
+            torch.where(letters == 0, same, change),
+            torch.where(letters == 1, same, change),
+        ), dim=-1).unsqueeze(2)
 
 
 weights = MutationWeights()
 tape = StringSet(alphabet=FinSet(name="NameAlphabet", cardinality=2))
-arcs = tuple(
-    Arc(0, 0, (c, output), slot)
-    for c in range(2)
-    for output, slot in ((None, 0), (c, 1), (1 - c, 2))
+channel = ContextualEditChannel(tape, tape, weights, max_insertions=0)
+owner = AttachmentId.derive("name_phylogeny", "mutation")
+request = FixedContextualEditRequest(
+    channel=owner,
+    input_alphabet=("NameAlphabet", 2),
+    output_alphabet=("NameAlphabet", 2),
+    inputs=tuple(words[x - 1] for x, _ in pairs),
+    outputs=tuple(words[y - 1] for _, y in pairs),
+    max_insertions=0,
+    max_states=256,
+    max_work=512,
 )
-boundary = (Boundary(0, 3),)
-topology = RelationTopology(
-    (tape, tape), 1, 1, arcs, boundary, boundary,
-    ("delete", "copy", "substitute", "unit"),
+handler = request.handler_name
+batch_type = "Tensor[LogWeight]([6])"
+source = f"""instance edits : Compute[Unit, {batch_type}]
+handler {handler} for Compute[Unit, {batch_type}] : {batch_type} -> {batch_type} [coverage=total, forwards=none, implementation=foreign]
+    apply resumes 1
+
+define alignment_scores : {batch_type} !{{}} =
+    handle edits with {handler} in
+        let scores <- perform edits.apply(unit)
+        return scores
+
+define likelihood(root_arcs : Tensor[Real]([3]), count_factors : Tensor[Real]([6]), mask : Tensor[Bool]([4, 4])) : LogWeight * Tensor[Real]([4, 4]) !{{}} =
+    let scores <- alignment_scores()
+    let root_row = [0.0, root_arcs[0], root_arcs[1], root_arcs[2]]
+    let ana_row = [0.0, 0.0, weight_value(scores[0]) + count_factors[0], weight_value(scores[1]) + count_factors[1]]
+    let ann_row = [0.0, weight_value(scores[2]) + count_factors[2], 0.0, weight_value(scores[3]) + count_factors[3]]
+    let an_row = [0.0, weight_value(scores[4]) + count_factors[4], weight_value(scores[5]) + count_factors[5], 0.0]
+    let arcs = [root_row, ana_row, ann_row, an_row]
+    let total = directed_tree_log_partition(arcs, 0, mask)
+    return (total, arcs)
+"""
+compiler = Compiler(parse(source), module_name="name_phylogeny")
+wire = dumps(compiler.qiec_module)
+module = loads(wire)
+assert dumps(module) == wire
+provider = ContextualEditRuntimeProvider(request, {owner: channel})
+runtime = RuntimeConfiguration(
+    selections=(), providers=(CoreRuntimeProvider(), provider)
 )
-channel = RationalRelation(topology, weights, algebra=LOG_PROB)
-plans = {
-    (x, y): channel.query((words[x - 1], words[y - 1]))
-    for x, y in product(nodes, repeat=2)
-    if x != y
-}
+root_arcs = weights.theta.new_tensor([
+    log(alpha * (1 - continuation)) + len(w) * log(continuation / 2) for w in words
+])
+count_factors = weights.theta.new_tensor([
+    log(mu * counts[x - 1] / (counts[y - 1] + 1)) for x, y in pairs
+])
+mask = ~torch.eye(len(words) + 1, dtype=torch.bool)
+mask[:, 0] = False
 
 
 def tree():
-    theta = weights.theta
-    absent = theta.new_tensor(-torch.inf)
-    root = tuple(
-        theta.new_tensor(log(alpha * (1 - continuation)) + len(w) * log(continuation / 2))
-        for w in words
-    )
-    rows = [torch.stack((absent, *root))]
-    for x in nodes:
-        row = [absent]
-        for y in nodes:
-            if x == y:
-                row.append(absent)
-            else:
-                log_count_factor = log(mu * counts[x - 1] / (counts[y - 1] + 1))
-                row.append(plans[x, y].weight() + log_count_factor)
-        rows.append(torch.stack(row))
-    return directed_tree(torch.stack(rows), root=0)
+    return run_named(
+        module, "likelihood", (root_arcs, count_factors, mask),
+        runtime=runtime, record_trace=False,
+    ).value
 
 
 def enumerate_trees():
@@ -158,11 +196,11 @@ def enumerate_trees():
 
 
 def check_enumeration():
-    distribution = tree()
-    actual = distribution.partition()
+    actual, scores = tree()
     expected, edge_probabilities = enumerate_trees()
     torch.testing.assert_close(actual, expected)
-    torch.testing.assert_close(distribution.edge_marginals(), edge_probabilities)
+    (marginals,) = torch.autograd.grad(actual, scores, retain_graph=True)
+    torch.testing.assert_close(marginals, edge_probabilities)
     (actual_sensitivity,) = torch.autograd.grad(actual, weights.theta)
     (expected_sensitivity,) = torch.autograd.grad(expected, weights.theta)
     torch.testing.assert_close(actual_sensitivity, expected_sensitivity)
@@ -173,15 +211,17 @@ before = check_enumeration()
 optimizer = torch.optim.SGD(weights.parameters(), lr=0.5)
 for _ in range(12):
     optimizer.zero_grad()
-    (-tree().partition()).backward()
+    total, _ = tree()
+    (-total).backward()
     optimizer.step()
 after = check_enumeration()
 assert after > before
 ```
 
-The root has index zero, and a matrix entry has its parent on the first
-axis and its child on the second. The exact tree partition sums the product
-of edge weights over root-connected trees. Its derivative with respect to
+The checked QVR computation fills the score matrix and sums the product
+of edge weights over root-connected trees. The root has index zero and
+may have several children. A matrix entry has its parent on the first
+axis and its child on the second. The derivative with respect to
 one edge log weight is that edge's posterior probability. The example
 checks the partition, every edge marginal, and the derivative of the
 shared mutation parameter by independent enumeration before and after
@@ -189,7 +229,10 @@ training. The corpus factor in the approximate likelihood is constant in
 $\theta$ for fixed $\alpha$ and $\mu$, so optimizing the log partition
 fits the transducer under this approximation.
 
-The fixed-word query plans are cached by ordered pair of names. Each
-likelihood evaluation recomputes each pair's score once and reuses it in
-the edge matrix. That lets derivatives reach the current transducer
-parameter on each update.
+The nominal attachment keeps one packed plan for the six ordered name
+pairs. Each invocation computes their conditional scores from the current
+mutation parameter and passes the scores to the tree query with their
+derivatives intact. The exact tree sum uses the paper's expected-count
+edge weights for this fixed corpus. The updates fit the single mutation
+parameter with the source and mutation coefficients fixed.
+See the [checked directed-tree query](../api/core/spanning.md#checked-directed-tree-query).

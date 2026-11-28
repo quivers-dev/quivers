@@ -111,9 +111,9 @@ requested items, beside the parent counts
 ## Gradients
 
 With autograd as the backward pass, the run is recorded on the autograd tape, which holds every
-product and sum: $P E$ elements beside the $V$ values. A contract with a memory budget selects the
-recomputing backward pass instead, which keeps only the values and the order in which they became
-final, and visits items in reverse.
+product and sum, using $P E$ elements beside the $V$ values. The indexed executor also accepts
+`plan(..., backward="recompute")`. This pass keeps the values and the order in which they became
+final and visits items in reverse.
 
 **Theorem.** Visiting items in the reverse of the order they became final, rebuilding each item's
 sum from the final values of its premises and propagating its cotangent through that sum alone,
@@ -130,6 +130,47 @@ its time is that of the forward pass, and its space is $O(V)$ beside the $P D$ e
 largest sum of one item. Neither pass drops a term because its value is zero at the current
 weights: support is decided by the instances, not by numbers, so a derivative at an exact zero is
 kept.
+
+### Scalar work limits
+
+An acyclic indexed `Weight` query with canonical `REAL` accepts `ResourceBudget(scalar_work=n)`
+for matching rank-zero `float32` or `float64` inputs and cotangent. The ordinary indexed forward
+pass charges one scalar addition after the first contribution to each item and one product for
+each factor after the first in a rule application. A term's product can start only after all its
+products fit. The total appears in `Evaluation.report().scalar_work`.
+
+`Plan.gradient` shares the same allowance across the forward and reverse passes. In real
+arithmetic each summand receives its conclusion's full cotangent. For an ordered product,
+the reverse pass replays the prefix products and propagates through the multiplication chain.
+At a multiplication $a b$ with cotangent $g$, it sends $g b$ to $a$ and $g a$ to $b$.
+Different uses of an item or parameter each add their contribution to the same coordinate.
+Consequently a currently zero weight does not remove its derivative. The meter charges replay,
+cotangent products, and cotangent additions before they execute. This produces a first-order
+gradient in the caller's floating dtype. Differentiating an externally constructed autograd
+graph from a `Plan.run` result is outside its allowance.
+
+Exhaustion raises `PlanRefused` with `budget-exhausted` before the next operation would exceed
+the cap. No partial result is defined, so planning refuses a scalar work limit under the
+`return-unestablished` policy. The scalar count excludes indexing, chart construction, and
+tensor allocation. Parent counts and requested evidence account for retained provenance, while
+workspace also includes values, indexes, and intermediate tensors. Acyclic planning refuses
+iteration, state, element, byte, and time limits and refuses scalar work limits on other carriers
+or executors. An explicit autograd request also refuses a scalar work limit. Linear cyclic plans
+use algebra closure and require the default unlimited budget for both the generic and span
+executors. The generic executor can report work after closure, and its planning refusal for a
+requested limit occurs before the run.
+
+The Newton solver charges each attempted certified or floating Newton step before it starts.
+When this allowance runs out, the solver returns the last certified lower iterate and can still
+attempt to certify its error with an upper bound. This certificate work counts toward the
+solver's arithmetic report and leaves the iterate unchanged. The scalar work limit is checked at
+settlement against the reported forward sums and products. A completed solve can thus exceed
+that limit while still attaining its numerical accuracy. Newton planning refuses state, live
+element, byte, and time limits before execution.
+
+Height-bounded packed forests take the height as a semantic limit on derivations and require
+the default compute budget. Proof listing has its own explicit proof and unfolded-node limits
+through `fold_derivations` and `fold_derivations_many`.
 
 ## Variable elimination for weights
 
@@ -353,6 +394,8 @@ is [`NEWTON_WORK`][quivers.stochastic.planning.NEWTON_WORK].
 | `open-premises` | a premise has hypotheses, which a chart of closed items does not derive |
 | `observable-without-executor` | the observable does not survive aggregation, such as a fold that does not commute with sums: for alternatives $-1$ and $1$ the square of the sum is $0$ and the sum of the squares $2$ |
 | `retention-without-executor` | the retention asks for more than parent counts |
+| `budget-without-executor` | the requested limit, operand layout, or failure policy is outside the metered executor's domain |
+| `budget-exhausted` | the next scalar arithmetic would exceed the declared allowance |
 | `algebra` | a best derivation is asked of an algebra in which no term attains an item's value |
 | `divergent` | a closure diverges, or a monotone polynomial component's least fixed point is certified infinite |
 | `cycle` | the inputs make the derived hypergraph cyclic, or the unary rules of a span plan have a cycle under the acyclic contract |

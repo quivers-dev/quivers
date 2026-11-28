@@ -510,6 +510,30 @@ class DppLogProb(QiecModel):
     tag: Literal["dpp_log_prob"] = "dpp_log_prob"
 
 
+class DirectedTreeLogPartition(QiecModel):
+    """The log total mass of directed spanning trees rooted at one node.
+
+    Parameters
+    ----------
+    scores
+        The square real edge-score tensor in parent-by-child order.
+    root
+        The integer node index.
+    mask
+        The equally shaped Boolean tensor of permitted edges.
+    origin
+        The application's source location.
+    tag
+        The serialization discriminator.
+    """
+
+    scores: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    root: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    mask: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    origin: SourceOrigin = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["directed_tree_log_partition"] = "directed_tree_log_partition"
+
+
 class Rowwise(QiecModel):
     """An operation along a tensor's last axis keeping its shape.
 
@@ -822,6 +846,7 @@ type Value = (
     | TableMap
     | Reduction
     | DppLogProb
+    | DirectedTreeLogPartition
     | Rowwise
     | CholeskyFactor
     | Comprehension
@@ -1249,6 +1274,7 @@ __all__ = [
     "Computation",
     "ConstructorValue",
     "DistributionValue",
+    "DirectedTreeLogPartition",
     "DppLogProb",
     "EvidenceValue",
     "Gather",

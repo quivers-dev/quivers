@@ -9,7 +9,7 @@ from itertools import product
 import pytest
 import torch
 
-from quivers.core.algebras import LOG_PROB, REAL, FreeSemimodule, RealAlgebra
+from quivers.core.algebras import LOG_PROB, MARKOV, REAL, FreeSemimodule, RealAlgebra
 from quivers.core.carriers import ExpectationSemiring
 from quivers.qiec.contracts import (
     InterpretationId,
@@ -18,6 +18,8 @@ from quivers.qiec.contracts import (
     ALGEBRA_OPERATIONS,
     Acyclic,
     BestKnown,
+    FailurePolicy,
+    LinearCyclic,
     NoRetention,
     OccurrenceId,
     ParentCounts,
@@ -25,6 +27,8 @@ from quivers.qiec.contracts import (
     Phase,
     PresentationId,
     ProvedOptimal,
+    Rational,
+    ResourceBudget,
     Retention,
     Support,
 )
@@ -59,7 +63,7 @@ def _plan(*, recompute: bool = False, retention: Retention | None = None) -> Pla
     Parameters
     ----------
     recompute : bool
-        Whether to set a memory budget.
+        Whether to select the recomputing backward pass.
     retention : Retention or None
         The provenance kept; none by default.
 
@@ -74,8 +78,9 @@ def _plan(*, recompute: bool = False, retention: Retention | None = None) -> Pla
         graphs.PRESENTATION,
         REAL,
         Acyclic(),
-        graphs.contract(recompute=recompute),
+        graphs.contract(),
         kept,
+        backward="recompute" if recompute else None,
     )
 
 
@@ -150,6 +155,184 @@ def test_record_cost_counts_the_tape_under_autograd() -> None:
         if bound.phase is Phase.EXECUTION and bound.resource == "space"
     )
     assert isinstance(execution.status, ProvedOptimal)
+
+
+def _bounded_plan(limit: int) -> Plan:
+    return plan(
+        graphs.query(),
+        graphs.PRESENTATION,
+        REAL,
+        Acyclic(),
+        graphs.contract().with_(budget=ResourceBudget(scalar_work=limit)),
+        NoRetention(),
+    )
+
+
+def test_indexed_scalar_work_budget_counts_actual_forward_sums_and_products() -> None:
+    edges = graphs.diamonds(2)
+    axioms = graphs.occurrences(edges)
+    weights: dict[OccurrenceId | ParameterId, torch.Tensor] = {
+        **graphs.edge_weights(edges, [1.0] * len(edges))
+    }
+    # Eight two-premise weighted steps and seven tripled results give
+    # 37 products. Each diamond contributes one binary alternative sum.
+    exact = _bounded_plan(39).run(axioms, weights, like=LIKE)
+    assert exact.value(graphs.node(6)).item() == 4
+    assert exact.report().scalar_products == 37
+    assert exact.report().scalar_sums == 2
+    for cap in (0, 38):
+        with pytest.raises(PlanRefused, match=rf"scalar_work limit {cap}") as caught:
+            _bounded_plan(cap).run(axioms, weights, like=LIKE)
+        assert caught.value.code is PlanRefusal.BUDGET_EXHAUSTED
+
+
+def test_zero_scalar_work_accepts_a_value_without_arithmetic() -> None:
+    [start] = graphs.occurrences([])
+    current = plan(
+        graphs.query(),
+        graphs.PRESENTATION.with_(rules=()),
+        REAL,
+        Acyclic(),
+        graphs.contract().with_(budget=ResourceBudget(scalar_work=0)),
+        NoRetention(),
+    )
+    answer = current.run([start], {start.occurrence: LIKE.new_tensor(0.5)}, like=LIKE)
+    assert answer.value(graphs.node(0)).item() == 0.5
+    assert answer.report().scalar_work == 0
+
+
+def test_scalar_work_budget_shares_forward_and_reverse_at_a_live_zero() -> None:
+    [start] = graphs.occurrences([])
+    key = graphs.TRIPLED.weight
+    assert isinstance(key, ParameterId)
+    goal = Item(family=graphs.TRIPLE, arguments=(0,))
+    # y = r*x^3, with r=0 and a live adjoint. No numeric support pruning.
+    weights = {start.occurrence: LIKE.new_tensor(0.5), key: LIKE.new_zeros(())}
+    # Three forward products. The reverse has two replay products, six
+    # product adjoints, two repeated-premise additions and two input additions.
+    current = _bounded_plan(15)
+    assert current.record.backward == "recompute"
+    assert current.run([start], weights, like=LIKE).value(goal).item() == 0
+    gradient = current.gradient(
+        [start], weights, goal, like=LIKE, adjoint=LIKE.new_tensor(2)
+    )
+    assert gradient[start.occurrence].item() == 0
+    assert gradient[key].item() == 0.25
+    with pytest.raises(PlanRefused, match="charged 14") as caught:
+        _bounded_plan(14).gradient([start], weights, goal, like=LIKE)
+    assert caught.value.code is PlanRefusal.BUDGET_EXHAUSTED
+    with pytest.raises(PlanRefused, match="scalar_work limit 0") as caught:
+        _bounded_plan(0).settled_gradient([start], weights, goal, like=LIKE)
+    assert caught.value.code is PlanRefusal.BUDGET_EXHAUSTED
+
+
+def test_metered_scalar_adjoint_preserves_a_shared_slot_and_rule_weight() -> None:
+    [start] = graphs.occurrences([])
+    key = graphs.TRIPLED.weight
+    assert isinstance(key, ParameterId)
+    presentation = graphs.PRESENTATION.with_(
+        axioms=(graphs.START.with_(weight=key), graphs.EDGE_SLOT)
+    )
+    current = plan(
+        graphs.query(),
+        presentation,
+        REAL,
+        Acyclic(),
+        graphs.contract().with_(budget=ResourceBudget(scalar_work=15)),
+        NoRetention(),
+    )
+    weights: dict[OccurrenceId | ParameterId, torch.Tensor] = {
+        key: LIKE.new_tensor(0.5)
+    }
+    goal = Item(family=graphs.TRIPLE, arguments=(0,))
+    # y = p^4 since all three premise occurrences and the rule use p.
+    assert current.run([start], weights, like=LIKE).value(goal).item() == 0.0625
+    assert current.gradient([start], weights, goal, like=LIKE)[key].item() == 0.5
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"budget": ResourceBudget(elements=0)}, "elements"),
+        ({"budget": ResourceBudget(bytes=0)}, "bytes"),
+        ({"budget": ResourceBudget(states=0)}, "states"),
+        ({"budget": ResourceBudget(seconds=Rational.of(0))}, "seconds"),
+        ({"budget": ResourceBudget(iterations=0)}, "iterations"),
+        (
+            {
+                "budget": ResourceBudget(scalar_work=15),
+                "on_failure": FailurePolicy.RETURN_UNESTABLISHED,
+            },
+            "return-unestablished",
+        ),
+    ],
+)
+def test_acyclic_planning_refuses_unavailable_budgets_before_execution(
+    options, message
+) -> None:
+    with pytest.raises(PlanRefused, match=message) as caught:
+        plan(
+            graphs.query(),
+            graphs.PRESENTATION,
+            REAL,
+            Acyclic(),
+            graphs.contract().with_(**options),
+            NoRetention(),
+        )
+    assert caught.value.code is PlanRefusal.BUDGET_WITHOUT_EXECUTOR
+
+
+def test_scalar_work_refuses_vector_operands_and_opaque_autograd() -> None:
+    [start] = graphs.occurrences([])
+    with pytest.raises(PlanRefused, match="scalar inputs") as caught:
+        _bounded_plan(3).run(
+            [start], {start.occurrence: LIKE.new_ones((2,))}, like=LIKE
+        )
+    assert caught.value.code is PlanRefusal.BUDGET_WITHOUT_EXECUTOR
+    with pytest.raises(PlanRefused, match="autograd is unmetered") as caught:
+        plan(
+            graphs.query(),
+            graphs.PRESENTATION,
+            REAL,
+            Acyclic(),
+            graphs.contract().with_(budget=ResourceBudget(scalar_work=3)),
+            NoRetention(),
+            backward="autograd",
+        )
+    assert caught.value.code is PlanRefusal.BUDGET_WITHOUT_EXECUTOR
+
+
+def test_generic_linear_cycle_refuses_unenforced_caps_before_closure() -> None:
+    query = graphs.query().with_(presentation=graphs.LEFT.id)
+    accuracy = graphs.contract()
+    exact = plan(query, graphs.LEFT, MARKOV, LinearCyclic(), accuracy, NoRetention())
+    edges = [(0, 1), (1, 0)]
+    axioms = graphs.occurrences(edges)
+    weights: dict[OccurrenceId | ParameterId, torch.Tensor] = {
+        **graphs.edge_weights(edges, [0.5, 0.5]),
+        axioms[0].occurrence: LIKE.new_tensor(0.75),
+    }
+    result = exact.run(axioms, weights, like=LIKE)
+    # S = 3/4, round-trip mass = 1/4, so the two geometric sums
+    # equal (3/4)/(1 - 1/4) and half that value.
+    assert result.value(graphs.node(0)).item() == 1
+    assert result.value(graphs.node(1)).item() == 0.5
+    assert result.report().scalar_work > 0
+    assert exact.span is None
+
+    for budget in (ResourceBudget(scalar_work=0), ResourceBudget(elements=0)):
+        with pytest.raises(
+            PlanRefused, match="generic linear cyclic executor"
+        ) as caught:
+            plan(
+                query,
+                graphs.LEFT,
+                MARKOV,
+                LinearCyclic(),
+                accuracy.with_(budget=budget),
+                NoRetention(),
+            )
+        assert caught.value.code is PlanRefusal.BUDGET_WITHOUT_EXECUTOR
 
 
 def test_parent_counts_are_admitted_and_reported() -> None:
@@ -424,7 +607,7 @@ def test_family_elimination_refuses_unsupported_contracts() -> None:
             presentation,
             REAL,
             Acyclic(),
-            graphs.contract(recompute=True),
+            graphs.contract().with_(budget=ResourceBudget(elements=10**9)),
             no_retention,
             executor="eliminate",
         )

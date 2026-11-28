@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
@@ -13,19 +13,22 @@ import torch
 
 from quivers.core.algebras import LOG_PROB
 from quivers.core.relations import _weight_snapshot
+from quivers.core.relations._alignment_features import (
+    _START,
+    _STOP,
+    _FeatureWork,
+    _expand,
+    _feature_counts,
+)
 from quivers.core.relations._ngram import _NgramAutomaton
 from quivers.core.relations.graph import StringFactorGraph
 from quivers.core.relations.queries import RelationLimitError, _validate_limits
-from quivers.core.relations.topology import RelationTopology, Words
-from quivers.core.relations.transforms import _reached
+from quivers.core.relations.topology import RelationTopology, Words, _reached
 
 type _Word = tuple[int, ...]
 type _Ngram = tuple[int, ...]
 type _Adjustments = tuple[Mapping[_Ngram, Fraction], ...]
 type _Configuration = tuple[tuple[int, ...], tuple[int, ...]]
-
-_START = -1
-_STOP = -2
 
 
 class _NgramScorer:
@@ -320,6 +323,7 @@ class _LocalAlignments:
         path: StringAlignment,
         observed: tuple[_Word | None, ...],
         adjustments: _Adjustments,
+        feature_work: _FeatureWork | None = None,
     ) -> None:
         """Check a claimed path score from original occurrences and word counts."""
         invalid = "alignment witness is not a valid original trace"
@@ -361,14 +365,11 @@ class _LocalAlignments:
         ):
             raise ArithmeticError(invalid)
         adjusted = base
+        work = _FeatureWork() if feature_work is None else feature_work
         for word, shifts in zip(words, adjustments, strict=True):
-            counts = {
-                length: _grams(word, length)
-                for length in {len(gram) for gram in shifts}
-            }
+            (counts,) = _feature_counts((word,), shifts.keys(), work, verifying=True)
             adjusted += sum(
-                (shift * counts[len(gram)][gram] for gram, shift in shifts.items()),
-                Fraction(0),
+                (shift * counts[gram] for gram, shift in shifts.items()), Fraction(0)
             )
         if path.base_score != base or path.adjusted_score != adjusted:
             raise ArithmeticError(
@@ -407,6 +408,9 @@ class StringAlignmentMapResult:
     local paths have not agreed. Only `optimal` carries the agreement
     certificate. Verification counts cover the independent bound checks
     and original trace examinations, separately from the search.
+    Feature counters distinguish ranked candidate windows, active
+    prefix probes, direct update counts and independent witness counts.
+    Peak feature cells give a charged bound on the associated buffers.
     """
 
     status: Literal["optimal", "infeasible", "gap", "limit"]
@@ -421,6 +425,11 @@ class StringAlignmentMapResult:
     gap_target_met: bool = False
     max_verification_states: int = 0
     verification_arc_examinations: int = 0
+    feature_window_examinations: int = 0
+    feature_prefix_probes: int = 0
+    feature_count_symbol_visits: int = 0
+    feature_verification_symbol_visits: int = 0
+    peak_feature_cells: int = 0
 
     @property
     def absolute_gap(self) -> Fraction | None:
@@ -445,35 +454,6 @@ def _relative_gap(lower: Fraction, upper: Fraction) -> Fraction | None:
     return (upper - lower) / abs(upper)
 
 
-def _grams(word: _Word, size: int) -> Counter[_Ngram]:
-    extended = (_START, *word, _STOP)
-    return Counter(extended[i : i + size] for i in range(len(extended) - size + 1))
-
-
-def _expand(
-    selected: tuple[_Word, ...],
-    active: set[_Ngram],
-    max_order: int,
-) -> _Ngram | None:
-    for size in range(1, min(max_order, max(map(len, selected)) + 2) + 1):
-        counts = tuple(_grams(word, size) for word in selected)
-        for gram in sorted(set().union(*(count.keys() for count in counts)) - active):
-            if any(count[gram] != counts[0][gram] for count in counts[1:]):
-                return gram
-    return None
-
-
-def _feature_counts(
-    words: tuple[_Word, ...], features: set[_Ngram]
-) -> tuple[dict[_Ngram, int], ...]:
-    orders = {len(gram) for gram in features}
-    result = []
-    for word in words:
-        counts = {size: _grams(word, size) for size in orders}
-        result.append({gram: counts[len(gram)][gram] for gram in features})
-    return tuple(result)
-
-
 @dataclass(slots=True)
 class _DualAlignmentRun:
     decoders: tuple[_LocalAlignments, ...]
@@ -484,6 +464,7 @@ class _DualAlignmentRun:
     work: int = 0
     max_verification_states: int = 0
     verification_work: int = 0
+    feature_work: _FeatureWork | None = None
 
     def decode(
         self,
@@ -535,7 +516,7 @@ class _DualAlignmentRun:
             self.decoders, self.scopes, adjustments, paths, strict=True
         ):
             local = tuple(words[name] for name in scope)
-            decoder.check_trace(path, local, shifts)
+            decoder.check_trace(path, local, shifts, self.feature_work)
             self.verification_work += len(path.arc_ids)
             if maximizing:
                 if (
@@ -573,6 +554,8 @@ class _AlignmentSettings:
     absolute_gap: Fraction | int | None
     relative_gap: Fraction | int | None
     step_schedule: Literal["harmonic", "constant"]
+    max_feature_work: int | None = None
+    max_feature_cells: int | None = None
 
     def __post_init__(self) -> None:
         if any(
@@ -601,6 +584,12 @@ class _AlignmentSettings:
                 "string alignment MAP requires explicit state and work limits"
             )
         _validate_limits(self.max_states, self.max_work)
+        for name, limit in (
+            ("max_feature_work", self.max_feature_work),
+            ("max_feature_cells", self.max_feature_cells),
+        ):
+            if limit is not None and (type(limit) is not int or limit < 0):
+                raise ValueError(f"{name} must be a nonnegative integer or None")
 
 
 def _alignment_inputs(
@@ -643,6 +632,8 @@ def dual_alignment_map(
     absolute_gap: Fraction | int | None = None,
     relative_gap: Fraction | int | None = None,
     step_schedule: Literal["harmonic", "constant"] = "harmonic",
+    max_feature_work: int | None = None,
+    max_feature_cells: int | None = None,
 ) -> StringAlignmentMapResult:
     """Maximize joint string and local alignment scores by dual decomposition.
 
@@ -685,6 +676,12 @@ def dual_alignment_map(
     step_schedule : Literal["harmonic", "constant"]
         Divide the step scale by the current iteration, or use it directly.
         Both schedules preserve the zero sum of each feature's multipliers.
+    max_feature_work : int or None
+        Cumulative cap on adaptive windows, active prefix probes and
+        direct count symbol visits, including witness verification.
+    max_feature_cells : int or None
+        Cap on charged storage for active feature symbols and the
+        temporary buffers for feature selection and direct word counts.
 
     Returns
     -------
@@ -702,7 +699,7 @@ def dual_alignment_map(
         If variables are isolated, the solver settings are invalid, or
         a factor has a productive positive cycle.
     RelationLimitError
-        If an exact local decoder exceeds a state or work budget.
+        If exact local decoding or feature processing exceeds a budget.
     """
     settings = _AlignmentSettings(
         max_iterations,
@@ -714,6 +711,8 @@ def dual_alignment_map(
         absolute_gap,
         relative_gap,
         step_schedule,
+        max_feature_work,
+        max_feature_cells,
     )
     decoders, scopes, observations = _alignment_inputs(graph)
     run = _DualAlignmentRun(decoders, scopes, max_states, max_work)
@@ -727,6 +726,8 @@ def _run_alignment_map(
     settings: _AlignmentSettings,
 ) -> tuple[StringAlignmentMapResult, tuple[StringAlignment, ...] | None]:
     scopes = run.scopes
+    feature_work = _FeatureWork(settings.max_feature_work, settings.max_feature_cells)
+    run.feature_work = feature_work
     absolute_gap, relative_gap = settings.absolute_gap, settings.relative_gap
     multipliers: _Multipliers = tuple(tuple({} for _ in scope) for scope in scopes)
     zero: _Multipliers = tuple(tuple({} for _ in scope) for scope in scopes)
@@ -816,11 +817,12 @@ def _run_alignment_map(
                 continue
             active = features[name]
             if n_features < settings.max_features:
-                gram = _expand(selected, active, settings.max_ngram_order)
+                gram = _expand(selected, active, settings.max_ngram_order, feature_work)
                 if gram is not None:
                     active.add(gram)
                     n_features += 1
-            counts = _feature_counts(selected, active)
+                    feature_work.retained_symbols += len(gram)
+            counts = _feature_counts(selected, active, feature_work)
             for gram in active:
                 average = Fraction(sum(row[gram] for row in counts), len(local))
                 for row, (_, shift) in zip(counts, local, strict=True):
@@ -847,6 +849,11 @@ def _run_alignment_map(
         gap_target_met,
         run.max_verification_states,
         run.verification_work,
+        feature_work.windows,
+        feature_work.prefix_probes,
+        feature_work.count_symbols,
+        feature_work.witness_symbols,
+        feature_work.peak_cells,
     )
     return result, primal_paths
 

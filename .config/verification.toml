@@ -108,7 +108,7 @@ jobs = 1
 name = "evidence grid"
 marker = "slow"
 tests = ["tests/evidence"]
-reads = ["tests/evidence/*"]
+reads = ["tests/evidence/*", "docs/examples/qiec/vowel-inventory.qvr"]
 jobs = 1
 
 [[gate]]

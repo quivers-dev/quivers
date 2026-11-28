@@ -207,6 +207,8 @@ def paired_dual_alignment_map(
     absolute_gap: Fraction | int | None = None,
     relative_gap: Fraction | int | None = None,
     step_schedule: Literal["harmonic", "constant"] = "harmonic",
+    max_feature_work: int | None = None,
+    max_feature_cells: int | None = None,
 ) -> PairedAlignmentMapResult:
     """Run exact local alignment MAP with a declared singleton/pair partition.
 
@@ -233,6 +235,9 @@ def paired_dual_alignment_map(
         Optional exact objective gap targets with the ordinary solver's meaning.
     step_schedule : Literal["harmonic", "constant"]
         The same centered update schedules as the ordinary solver.
+    max_feature_work, max_feature_cells : int or None
+        Cumulative feature work and charged storage limits for the
+        common dual search, as in the singleton solver.
 
     Returns
     -------
@@ -247,7 +252,8 @@ def paired_dual_alignment_map(
         A group or limit is invalid, a pair has a different number of shared
         tapes, or a factor has cyclic positive support.
     RelationLimitError
-        Either grouped construction or local decoding exceeds its budget.
+        Grouped construction, local decoding, or feature processing
+        exceeds its budget.
     """
     indices = _validate_groups(groups)
     if set(indices) != set(range(len(graph._factors))):
@@ -267,6 +273,8 @@ def paired_dual_alignment_map(
         absolute_gap,
         relative_gap,
         step_schedule,
+        max_feature_work,
+        max_feature_cells,
     )
     decoders, scopes, observations = _alignment_inputs(graph)
     grouped = []

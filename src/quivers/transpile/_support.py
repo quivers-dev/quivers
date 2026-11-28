@@ -124,7 +124,7 @@ def unsupported_for(target: str, module: Module, *, allow: frozenset[str]) -> No
         if kind not in effective_allow:
             bad.add(kind)
     if bad:
-        raise UnsupportedConstruct(target, sorted(bad))
+        raise UnsupportedConstruct(target, sorted(bad), module_has_program=has_program)
 
 
 def cast_kind(statement: Statement) -> str:

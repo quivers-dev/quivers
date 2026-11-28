@@ -337,6 +337,7 @@ from quivers.qiec.terms import (
     WeightSum,
     SegmentSum,
     KernelMatrix,
+    DirectedTreeLogPartition,
     DppLogProb,
     AffineMap,
     TableMap,
@@ -727,6 +728,7 @@ _NODE_CLASSES = (
     BooleanProofWeightRows,
     GroupingRecord,
     DppLogProb,
+    DirectedTreeLogPartition,
 )
 
 _IDS = {_class_tag(class_): class_ for class_ in _ID_CLASSES}

@@ -1042,7 +1042,9 @@ def _newton(
     steps = 0
     while True:
         if budget is not None and steps >= budget:
-            return lower, _estimate(terms, lower, count, 1), steps, True
+            return lower, lower.copy(), steps, True
+        steps += 1
+        count.iterations += 1
         lowest = _bound(terms, lower, count, upper=False)
         lower_jacobian = _jacobian(terms, lower, count, bound="lower")
         direction = _solve(
@@ -1084,8 +1086,6 @@ def _newton(
                 moved = True
                 lower = advanced
                 break
-        steps += 1
-        count.iterations += 1
         if not moved:
             return (
                 lower,
@@ -1139,8 +1139,8 @@ def _estimate(
     """
     point = list(start)
     for _ in range(limit):
-        following = _step(terms, point, count)
         count.iterations += 1
+        following = _step(terms, point, count)
         if following is None or following == point:
             break
         point = following

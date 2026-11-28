@@ -111,7 +111,19 @@ when it emits symbols on the shared tape or its current weight is zero.
 topology with the same epsilon filter. The result is a `RationalRelation` that can be
 used in a cascade, queried with bounded cyclic closure, or projected onto selected
 tapes. The limits cover reachable product and intermediate states, shared-label
-probes and constructed arc occurrences.
+probes and constructed arc occurrences. Once discovery finishes, a reverse pass
+from the reached final states finds the states that can finish. Every constructed
+arc has a source reachable from an initial state. Its target's ability to finish
+is thus equivalent to that arc belonging to an accepting path. The returned
+topology keeps these arcs and the initial and final marks of accepting paths.
+State IDs and the state extent retain their discovery values. Surviving arc
+records keep their relative order and, when recorded, their operand origins.
+Their ordinals in the returned arc table follow the retained order.
+
+This pass depends only on the topology. It retains a currently zero-weight
+arc on an accepting path, which may have a nonzero derivative in a linear
+carrier or become positive on a refit. It preserves the existing bijection
+between filtered product paths and pairs of source paths.
 
 Each composed relation retains its latest materialized topology and
 weight-slot mapping. Repeating the same two construction limits reuses
@@ -123,6 +135,17 @@ the right weight. The intermediate state has that one continuation, so expansion
 preserves each path and its weight. With cyclic composition the local star receives
 the two primitive factors as separate matrix entries, preserving the information
 needed to check convergence. Both operands' original parameter sources are live.
+
+For $P$ constructed states, $A$ constructed arcs, and $B$ boundary
+records, the reverse pass takes $O(P+A+B)$ additional time and
+$O(P+A)$ scratch space. Index construction and the retained arc-label
+storage scale with the surviving records and the number of tapes.
+The result retains the original weight-slot mapping. These are structure
+costs. Scorer work and its reverse tape depend on the attached weights.
+The product scaling test counts constructed arcs and retained records, and
+reports peak and post-construction Python allocations with the input
+machines already built. Tensor allocations and process memory have
+separate lifetimes.
 
 `invert` exchanges input and output tapes. `project` retains the supplied original
 tape positions in increasing order, summing over the words on erased tapes.
@@ -864,6 +887,44 @@ n-gram within the order and feature limits and update centered
 multipliers. It can return an uncertified feasible assignment and an
 upper bound at the iteration limit. Feature-count agreement alone
 does not establish a certificate.
+
+The selector ranks each order's n-grams using pairs of the preceding
+prefix rank and the new symbol. It includes the start and stop symbols
+in the same order as the word-counting rules. Sorting by the pair
+preserves lexicographic order because the preceding rank orders
+equal-length prefixes. Records also carry their original word and
+position. Within one rank, equal positive counts for all owners are
+equivalent to equal occurrences in every selected word. A missing
+owner has count zero. Already active n-grams follow the same rank
+transitions and exclude their matching complete ranks. The first
+eligible rank at the first eligible order gives the same choice as
+explicit count dictionaries. The selector materializes only that
+chosen n-gram.
+
+Let $N$ be the total length of the selected words including markers,
+$W_d$ the number of candidate windows at length $d$, and $A$ the
+total length of active n-grams. Per order the selector sorts $W_d$
+fixed-width records and assigns ranks in one pass. For $K$ visited
+orders, comparison work is $O(KN + \sum_d W_d\log(W_d+1)
++ A\log(N+1))$, with integer comparison costs depending on symbol
+and rank widths. Candidate selection uses $O(N+A)$ logical cells
+and makes no assumptions about hashing symbol sequences. A direct
+selector that slices each window would copy $\sum_d dW_d$ symbols
+and can hold $O(Nd)$ symbols at one order.
+
+The host solver's `max_feature_work` caps the cumulative candidate
+windows, active prefix probes, and symbols copied or looked up by
+the direct count routines. Sort comparisons are bounded as above.
+The direct counts use hash tables and remain independent of both
+the rank selector and the decoder's suffix automaton. They count
+active n-grams for multiplier updates and reconstruct n-gram scores
+for verified traces. At one order $d$, one word's count table can
+still store $O(dW_d)$ symbol slots. The `max_feature_cells` cap covers
+charged active feature symbols, rank records and direct count
+buffers before allocation. Reported peak cells describe these
+buffers. Local decoder states, suffix automata, rational bit sizes
+and Python allocator overhead have separate costs. A feature limit
+raises the relation resource error, including during verification.
 
 Before returning a bound, the solver checks the saved local witnesses
 under the multipliers that produced it. First it reconstructs each

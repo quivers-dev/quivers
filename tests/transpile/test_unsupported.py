@@ -69,8 +69,11 @@ def test_unsupported_raises(
 
 
 @pytest.mark.parametrize("target", ("stan", "pyro"))
-def test_authored_relation_declarations_have_registered_public_refusals(target):
-    module = parse("""object Letters : FinSet 1
+@pytest.mark.parametrize("with_program", (False, True))
+def test_authored_relation_declarations_have_registered_public_refusals(
+    target, with_program
+):
+    source = """object Letters : FinSet 1
 relation identity [algebra=markov, states=2]
     input Letters
     output Letters
@@ -78,12 +81,24 @@ relation identity [algebra=markov, states=2]
     arc 0 -> 1 [labels=(0, 0), weight=one]
     final 1 [weight=one]
 relation_score score_pair : Real [operation=pair_weight, relation=identity]
-""")
+"""
+    if with_program:
+        source += """
+object Likelihood : Real 1
+program observed : Letters -> Likelihood
+    let mass <- score_pair()
+    score seen = log(mass)
+    return seen
+export observed
+"""
     with pytest.raises(UnsupportedConstruct) as error:
-        transpile(module, target=target)
+        transpile(parse(source), target=target)
     assert tuple(error.value.kinds) == ("relation_decl", "relation_score_decl")
-    assert "weighted finite-state relation" in str(error.value)
-    assert "relation runtime provider" in str(error.value)
+    assert error.value.module_has_program is with_program
+    message = str(error.value)
+    assert "weighted finite-state relation" in message
+    assert "relation runtime provider" in message
+    assert ("declares no `program`" in message) is (not with_program)
 
 
 @pytest.mark.parametrize("target", ("stan", "pyro"))

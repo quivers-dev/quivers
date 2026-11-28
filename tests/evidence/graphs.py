@@ -22,7 +22,6 @@ from quivers.qiec.contracts import (
     ParameterId,
     PresentationId,
     QuerySpec,
-    ResourceBudget,
     Target,
     Weight,
 )
@@ -252,13 +251,8 @@ def query() -> QuerySpec:
     )
 
 
-def contract(*, recompute: bool = False) -> AccuracyContract:
-    """An exact contract; a memory budget selects the recomputing backward pass.
-
-    Parameters
-    ----------
-    recompute : bool
-        Whether to set a memory budget.
+def contract() -> AccuracyContract:
+    """The reachability fixture's exact contract.
 
     Returns
     -------
@@ -268,7 +262,6 @@ def contract(*, recompute: bool = False) -> AccuracyContract:
     return AccuracyContract(
         numerics=Numerics(dtype="float64", domain="log"),
         target=Target(quantity="path weight", metric=AbsoluteLogError()),
-        budget=ResourceBudget(elements=10**9) if recompute else ResourceBudget(),
     )
 
 

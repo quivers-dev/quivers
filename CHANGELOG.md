@@ -8,10 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Bounded adaptive MAP feature search.** Incremental prefix ranks select exact distinguishing n-grams, with explicit work and storage limits for candidate search and independent word counts.
 - **Abortable recursive state handlers.** QIEC specializes a checked state-threading handler with tail resumes and aborts. Reached aborts propagate through pending recursive callers, and Pyro uses the checked stage for the admitted fragment.
 - **Variational information bottleneck for parsing.** A runnable QVR example trains a scalar Gaussian encoder, a projective decoder, and both Gaussian KL terms. It checks gradients against enumeration and finite differences.
 - **Language modeling difficulty.** A checked heteroscedastic mixed-effects example fits separate intent and language effects to positive observed surprisals in partially aligned text.
 - **Mention phylogeny.** A runnable example combines a differentiable edit channel with collapsed sampling of latent mention orders and draws a parent block conditional on each order.
+- **Checked directed-tree likelihoods.** QVR computes masked rooted spanning-tree log partitions with live arc marginals. The name-phylogeny example composes its packed edit channel and tree sum in a checked computation.
 - **Discrete vowel inventory likelihoods.** QVR scores subsets with a finite Gram determinantal point process, distinguishes exact zero support from numerical refusal, and retains live gradients for positive likelihoods.
 - **Sequential particles for path-dependent scores.** Bounded fixed-step sampling retains original action histories, corrects for a lookahead proposal, and estimates unnormalized path mass and its target derivative. A checked example fits an observed-suffix proposal against an enumerated target.
 - **Fixed-topology finite-state Dirichlet allocation.** The gallery fits document-specific transition rows linked by a shared prior, using existing epsilon-free marginalized scans and independent value and gradient checks.
@@ -140,8 +142,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- **Height-bounded forest budgets.** The planner refuses unsupported compute limits while preserving the declared derivation height and explicit proof-list limits.
+- **Polynomial deduction budgets.** Newton planning refuses state, element, byte, and wall time limits it cannot enforce. Exhausted iteration limits return the current lower iterate without an extra step, and measured scalar work is checked at settlement.
+- **Generic linear cyclic deduction budgets.** The closure planner refuses a requested resource limit before running the solver. Default unbudgeted closure is available under the existing algebraic contract.
 - **Released grammar migrations.** Restore v0.65.0 through v0.70.0 as migration endpoints using their original parser snapshots and Panproto schemas.
+- **Indexed deduction work limits.** Acyclic scalar real weight plans enforce the requested arithmetic cap across forward evaluation and the explicit reverse sweep. Acyclic planning refuses resource limits it cannot enforce.
 - **Regular string EP resource limits.** Bound moment evaluations across all attempted fits and prefix-group index storage per penalized fit. Native reports expose either exhaustion as a resource limit.
+- **Singleton directed-tree gradients.** The empty tree now returns a differentiable unit with zero edge sensitivity.
 - **Deferred authored resumptions.** The emitted Python runtime checks a linear clause's required resume at normal completion. An explicit target refusal protects a pending captured observer when forwarding can abandon its cleanup.
 - **Standalone Pyro imports.** Emitted stochastic artifacts bind their runtime dependencies. Deterministic wheel artifacts remain executable without Pyro installed.
 - **Closed effect rows after discharge.** A checked implementation can drop dead effects while retaining the original calling row and nominal computation identity.
@@ -149,6 +156,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Pruned string proposal-scale gradients.** Full, retained, and omitted candidate sums restore the reported raw scale after evaluating the local reduction in centered log space.
 - **Pruned string message normalization.** Center candidate weights before damping so a large common log offset preserves the normalized message and its convergence residual.
 - **String log-ratio overflow.** Conditional and exact tree queries report a precision error when normalizing a finite log score would overflow. Impossible words retain log zero.
+- **Sparse product materialization.** Composition and join remove structurally dead arcs after bounded discovery. Live arc origins and weight owners remain available for gradients and posterior statistics.
 - **Scalar parsing of computed tokens.** Ordinary QVR deduction can consume checked rank-one string tensors within lexical scopes, with live grammar weights.
 - **Finite n-gram EP near convergence.** Newton backtracking compares the centered objective change, preserving improvements smaller than one ulp of the absolute objective.
 - Checked handler addresses preserve unrestricted shot numbers through discharge and distinguish linear clause activations along distinct non-tail call paths. The discharger retains reference execution when it cannot preserve those addresses.

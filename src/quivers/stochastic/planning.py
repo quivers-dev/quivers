@@ -42,6 +42,7 @@ import torch
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.core.algebras import (
+    REAL,
     DivergentClosureError,
     OrderPreservingSemiring,
     RealEmbedding,
@@ -117,6 +118,7 @@ from quivers.qiec.contracts import (
     Rational,
     Recursion,
     RequestedEvidence,
+    ResourceBudget,
     Retention,
     Statistic,
     Support,
@@ -229,6 +231,8 @@ class PlanRefusal(str, Enum):
     NONLINEAR_CYCLE = "nonlinear-cycle"
     MIXED_SIDES = "mixed-sides"
     DIVERGENT = "divergent"
+    BUDGET_WITHOUT_EXECUTOR = "budget-without-executor"
+    BUDGET_EXHAUSTED = "budget-exhausted"
 
 
 class PlanRefused(ValueError):
@@ -246,6 +250,43 @@ class PlanRefused(ValueError):
         super().__init__(f"{code.value}: {reason}")
         self.code = code
         self.reason = reason
+
+
+@dataclass
+class _ScalarMeter:
+    """One scalar arithmetic allowance shared by the forward and reverse passes.
+
+    Parameters
+    ----------
+    limit : int
+        The maximum charged scalar additions and products.
+    spent : int
+        The operations already charged.
+    """
+
+    limit: int
+    spent: int = 0
+
+    def charge(self, operations: int) -> None:
+        """Reserve the operations of a sum or a product before executing them.
+
+        Parameters
+        ----------
+        operations : int
+            The number of scalar operations in the next step.
+
+        Raises
+        ------
+        PlanRefused
+            If the next operation or product would exceed the allowance.
+        """
+        if self.spent + operations > self.limit:
+            raise PlanRefused(
+                PlanRefusal.BUDGET_EXHAUSTED,
+                f"scalar_work limit {self.limit}: charged {self.spent}, "
+                f"next arithmetic requires {operations}",
+            )
+        self.spent += operations
 
 
 # ---------------------------------------------------------------------------
@@ -1714,8 +1755,9 @@ class Plan(ValueModel):
         ------
         PlanRefused
             If the derived hypergraph has a cycle, the recursion is
-            bounded, or the method is inexact and the contract may return
-            an unestablished value, which `settled` returns.
+            bounded, the scalar work allowance is exhausted, or the method
+            is inexact and the contract may return an unestablished value,
+            which `settled` returns.
         ContractNotMet
             If an inexact run does not meet a contract that refuses.
         """
@@ -1757,7 +1799,7 @@ class Plan(ValueModel):
         ------
         PlanRefused
             If the derived hypergraph has a cycle, or the recursion is
-            bounded.
+            bounded, or the scalar work allowance is exhausted.
         ContractNotMet
             If the run does not meet a contract that refuses.
         """
@@ -1826,9 +1868,10 @@ class Plan(ValueModel):
         Raises
         ------
         PlanRefused
-            If the derived hypergraph has a cycle, or the method is
-            inexact and the contract may return an unestablished value,
-            which `settled_gradient` returns.
+            If the derived hypergraph has a cycle, the scalar work
+            allowance is exhausted, or the method is inexact and the
+            contract may return an unestablished value, which
+            `settled_gradient` returns.
         KeyError
             If the goal is not derived.
         ContractNotMet
@@ -1873,7 +1916,8 @@ class Plan(ValueModel):
         Raises
         ------
         PlanRefused
-            If the derived hypergraph has a cycle.
+            If the derived hypergraph has a cycle or the scalar work
+            allowance is exhausted.
         KeyError
             If the goal is not derived.
         ContractNotMet
@@ -1903,8 +1947,11 @@ class Plan(ValueModel):
             return settle(self.record.accuracy, found, evaluation.accuracy)
         with torch.no_grad():
             detached = {key: value.detach() for key, value in inputs.items()}
-            evaluation = _evaluate(self, axioms, detached, like)
-        return _recompute(self, axioms, detached, evaluation, goal, like, adjoint)
+            meter = _scalar_meter(self, detached, like, adjoint)
+            evaluation = _evaluate(self, axioms, detached, like, meter=meter)
+        return _recompute(
+            self, axioms, detached, evaluation, goal, like, adjoint, meter=meter
+        )
 
     def best_derivation(
         self,
@@ -2024,6 +2071,7 @@ def plan(
     *,
     claims: Sequence[LawClaim] = (),
     executor: Literal["auto", "eliminate"] = "auto",
+    backward: Literal["autograd", "recompute"] | None = None,
 ) -> Plan:
     """Select and record an algorithm for a query.
 
@@ -2055,6 +2103,10 @@ def plan(
         The default selects among the chart, span and forest executors.
         ``"eliminate"`` requires the exact family-acyclic weight fragment
         and sums out rule variables before combining their conclusions.
+    backward : {"autograd", "recompute"} or None
+        Select the backward pass. The default is autograd except for the
+        metered acyclic scalar real weight plan, which uses recomputation.
+        Recomputation is available on the two-pass indexed executor.
 
     Returns
     -------
@@ -2080,7 +2132,16 @@ def plan(
         )
     if executor not in ("auto", "eliminate"):
         raise PlanRefused(PlanRefusal.INADMISSIBLE, f"unknown executor {executor!r}")
+    if backward not in (None, "autograd", "recompute"):
+        raise PlanRefused(
+            PlanRefusal.INADMISSIBLE, f"unknown backward pass {backward!r}"
+        )
     if executor == "eliminate":
+        if backward == "recompute":
+            raise PlanRefused(
+                PlanRefusal.INADMISSIBLE,
+                "variable elimination differentiates by autograd",
+            )
         return _plan_elimination(
             query, presentation, algebra, recursion, accuracy, retention, claims
         )
@@ -2202,18 +2263,42 @@ def plan(
             "product is established to commute; each run checks this"
         )
     budget = accuracy.budget
-    backward: Literal["autograd", "recompute"] = (
-        "recompute"
-        if (budget.elements is not None or budget.bytes is not None)
-        and not cyclic
-        and not polynomial
-        else "autograd"
+    backward_pass = "autograd" if backward is None else backward
+    if backward_pass == "recompute" and (kept or not isinstance(recursion, Acyclic)):
+        raise PlanRefused(
+            PlanRefusal.INADMISSIBLE,
+            "the recomputing backward pass requires an acyclic indexed plan",
+        )
+    span, declined = _span_form(
+        query, presentation, retention, recursion, backward_pass
     )
-    span, declined = _span_form(query, presentation, retention, recursion, backward)
+    if isinstance(recursion, Acyclic) and budget != UNLIMITED:
+        _check_acyclic_budget(
+            query, algebra, accuracy, kept or span is not None, backward
+        )
+        backward_pass = "recompute"
+        assumptions.append(
+            "the scalar real forward and its first-order reverse sweep charge each "
+            "sum and product before doing it; the reverse shares the forward allowance"
+        )
     if span is not None and cyclic and budget != UNLIMITED:
         raise PlanRefused(
             PlanRefusal.INADMISSIBLE,
             "the cyclic span executor does not enforce a general resource budget",
+        )
+    if cyclic and budget != UNLIMITED:
+        raise PlanRefused(
+            PlanRefusal.BUDGET_WITHOUT_EXECUTOR,
+            "the generic linear cyclic executor does not enforce resource limits",
+        )
+    if polynomial:
+        _refuse_budget_fields(
+            budget, ("states", "elements", "bytes", "seconds"), "Newton planning"
+        )
+    if bounded and budget != UNLIMITED:
+        raise PlanRefused(
+            PlanRefusal.BUDGET_WITHOUT_EXECUTOR,
+            "height-bounded forest construction does not enforce resource limits",
         )
     recognizes = (
         span is not None
@@ -2261,7 +2346,7 @@ def plan(
         if span is not None
         else CYCLIC_WORK
         if cyclic
-        else _complexity(kept, backward, retention)
+        else _complexity(kept, backward_pass, retention)
     )
     record = PlanRecord(
         query=query,
@@ -2298,10 +2383,89 @@ def plan(
                 reason="materializes every grounded instance of the rule bodies",
             ),
         ),
-        backward=backward,
+        backward=backward_pass,
         joins=rule_joins(presentation),
     )
     return Plan(record=record, presentation=presentation, algebra=algebra, span=span)
+
+
+def _check_acyclic_budget(
+    query: QuerySpec,
+    algebra: OrderPreservingSemiring,
+    accuracy: AccuracyContract,
+    specialized: bool,
+    backward: Literal["autograd", "recompute"] | None,
+) -> None:
+    """Accept only the limits the acyclic indexed executor can enforce.
+
+    Parameters
+    ----------
+    query : QuerySpec
+        The requested observable.
+    algebra : OrderPreservingSemiring
+        The requested weight algebra.
+    accuracy : AccuracyContract
+        The budget and its failure policy.
+    specialized : bool
+        Whether the plan would use a span or packed-forest executor.
+    backward : {"autograd", "recompute"} or None
+        The requested backward pass, when explicitly selected.
+
+    Raises
+    ------
+    PlanRefused
+        If the limits, query, executor, or failure policy cannot be metered.
+    """
+    _refuse_budget_fields(
+        accuracy.budget,
+        ("iterations", "states", "elements", "bytes", "seconds"),
+        "acyclic planning",
+    )
+    if specialized or algebra is not REAL or not isinstance(query.observable, Weight):
+        raise PlanRefused(
+            PlanRefusal.BUDGET_WITHOUT_EXECUTOR,
+            "scalar_work requires an acyclic indexed weight query over canonical Real",
+        )
+    if backward == "autograd":
+        raise PlanRefused(
+            PlanRefusal.BUDGET_WITHOUT_EXECUTOR,
+            "scalar_work requires a metered backward pass, and autograd is unmetered",
+        )
+    if accuracy.on_failure is not FailurePolicy.REFUSE:
+        raise PlanRefused(
+            PlanRefusal.BUDGET_WITHOUT_EXECUTOR,
+            "scalar_work exhaustion refuses before a complete value or gradient exists; "
+            "the return-unestablished policy is unavailable",
+        )
+
+
+def _refuse_budget_fields(
+    budget: ResourceBudget, unsupported: tuple[str, ...], algorithm: str
+) -> None:
+    """Require the selected executor to account for every requested limit.
+
+    Parameters
+    ----------
+    budget : ResourceBudget
+        The requested limits.
+    unsupported : tuple of str
+        Fields this executor cannot enforce or check.
+    algorithm : str
+        The executor's name in the refusal.
+
+    Raises
+    ------
+    PlanRefused
+        If the budget requests any of the unsupported limits.
+    """
+    unavailable = tuple(
+        field for field in unsupported if getattr(budget, field) is not None
+    )
+    if unavailable:
+        raise PlanRefused(
+            PlanRefusal.BUDGET_WITHOUT_EXECUTOR,
+            f"{algorithm} does not enforce these limits: {', '.join(unavailable)}",
+        )
 
 
 _ELIMINATION_ALGORITHM = "variable elimination in judgment-family order"
@@ -2530,7 +2694,7 @@ def _span_form(
     recursion : Recursion
         The recursion contract.
     backward : {"autograd", "recompute"}
-        The backward pass the accuracy contract asks for.
+        The selected backward pass.
 
     Returns
     -------
@@ -2548,7 +2712,7 @@ def _span_form(
     if not isinstance(recursion, (Acyclic, LinearCyclic)):
         return None, f"solves acyclic and unary cyclic systems, not {recursion.tag}"
     if backward != "autograd":
-        return None, "its gradient is by autograd, and the contract bounds memory"
+        return None, "its gradient is by autograd, and the plan requests recomputation"
     try:
         return span_grammar(presentation), ""
     except SpanRefused as refused:
@@ -2761,10 +2925,33 @@ def _occurrence_weight(
     torch.Tensor
         Its own weight, else its slot's parameter, else the unit.
     """
+    return _weight(plan, _occurrence_key(plan, occurrence, inputs), inputs, like)
+
+
+def _occurrence_key(
+    plan: Plan, occurrence: AxiomOccurrence, inputs: Mapping[InputId, torch.Tensor]
+) -> InputId | None:
+    """Resolve the occurrence weight before its slot's shared parameter.
+
+    Parameters
+    ----------
+    plan : Plan
+        The validated rule presentation.
+    occurrence : AxiomOccurrence
+        An occurrence from one of its axiom slots.
+    inputs : Mapping of InputId to torch.Tensor
+        The live weight bindings.
+
+    Returns
+    -------
+    InputId or None
+        The occurrence key when bound, or the key declared by its slot.
+    """
     if occurrence.occurrence in inputs:
-        return inputs[occurrence.occurrence]
+        return occurrence.occurrence
     slot = plan.presentation.constructors_by_id[occurrence.slot]
-    return _weight(plan, slot.weight, inputs, like)
+    assert isinstance(slot, AxiomSlot)
+    return slot.weight
 
 
 type Kept = dict[Item, list[ForestEdge]]
@@ -2936,7 +3123,76 @@ def _run(
         return _solve_monotone(plan, axioms, inputs, like)
     if isinstance(plan.record.recursion, LinearCyclic):
         return _solve_cyclic(plan, axioms, inputs, like)
-    return _evaluate(plan, axioms, inputs, like)
+    return _evaluate(
+        plan, axioms, inputs, like, meter=_scalar_meter(plan, inputs, like)
+    )
+
+
+def _scalar_meter(
+    plan: Plan,
+    inputs: Mapping[InputId, torch.Tensor],
+    like: torch.Tensor,
+    adjoint: torch.Tensor | None = None,
+) -> _ScalarMeter | None:
+    """Start the requested scalar meter after validating operand layout.
+
+    Parameters
+    ----------
+    plan : Plan
+        The plan, whose budget supplies the limit.
+    inputs : Mapping of InputId to torch.Tensor
+        The scalar weights.
+    like : torch.Tensor
+        The scalar operand template.
+    adjoint : torch.Tensor or None
+        The initial cotangent, if specified.
+
+    Returns
+    -------
+    _ScalarMeter or None
+        The run's allowance, when requested.
+
+    Raises
+    ------
+    PlanRefused
+        If an input would require nonscalar arithmetic or change dtype or device.
+    """
+    limit = plan.record.accuracy.budget.scalar_work
+    if limit is None:
+        return None
+
+    def scalar(value: torch.Tensor) -> bool:
+        """Check that a tensor has the template's scalar layout.
+
+        Parameters
+        ----------
+        value : torch.Tensor
+            The tensor to check.
+
+        Returns
+        -------
+        bool
+            Whether scalar arithmetic keeps the input dtype and device.
+        """
+        return (
+            value.ndim == 0
+            and value.layout == torch.strided
+            and value.device == like.device
+            and value.dtype == like.dtype
+        )
+
+    if (
+        like.dtype not in (torch.float32, torch.float64)
+        or not scalar(like)
+        or not all(scalar(value) for value in inputs.values())
+        or (adjoint is not None and not scalar(adjoint))
+    ):
+        raise PlanRefused(
+            PlanRefusal.BUDGET_WITHOUT_EXECUTOR,
+            "scalar_work requires float32 or float64 scalar inputs and cotangent with the "
+            "dtype and device of the scalar template",
+        )
+    return _ScalarMeter(limit)
 
 
 def _run_elimination(
@@ -3648,6 +3904,8 @@ def _evaluate(
     axioms: Sequence[AxiomOccurrence],
     inputs: Mapping[InputId, torch.Tensor],
     like: torch.Tensor,
+    *,
+    meter: _ScalarMeter | None = None,
 ) -> Evaluation:
     """Both passes.
 
@@ -3661,6 +3919,8 @@ def _evaluate(
         The input weights.
     like : torch.Tensor
         The dtype and device of units and zeros.
+    meter : _ScalarMeter or None
+        The shared scalar work allowance, when requested.
 
     Returns
     -------
@@ -3670,7 +3930,7 @@ def _evaluate(
     Raises
     ------
     PlanRefused
-        If an item lies on a cycle.
+        If an item lies on a cycle or an operation would exceed the allowance.
     """
     algebra = plan.algebra
     discovery = IndexedChart(plan.presentation)
@@ -3694,6 +3954,8 @@ def _evaluate(
         """
         current = sums.get(item)
         if current is not None:
+            if meter is not None:
+                meter.charge(1)
             operations["sums"] += 1
         sums[item] = _accumulate(algebra, current, term)
 
@@ -3726,6 +3988,8 @@ def _evaluate(
                         evaluate_index(a, binding) for a in rule.conclusion.arguments
                     ),
                 )
+                if meter is not None:
+                    meter.charge(len(premises))
                 operations["products"] += len(premises)
                 add(
                     conclusion,
@@ -3828,6 +4092,8 @@ def _recompute(
     goal: Item,
     like: torch.Tensor,
     adjoint: torch.Tensor | None,
+    *,
+    meter: _ScalarMeter | None = None,
 ) -> dict[InputId, torch.Tensor]:
     """The reverse sweep that recomputes each item's sum on its own.
 
@@ -3854,6 +4120,8 @@ def _recompute(
         The dtype and device of units and zeros.
     adjoint : torch.Tensor or None
         The cotangent of the goal's value; ones by default.
+    meter : _ScalarMeter or None
+        The forward allowance, which the explicit real reverse sweep continues.
 
     Returns
     -------
@@ -3875,6 +4143,20 @@ def _recompute(
             continue
         terms = _terms(plan, chart, item, leaves)
         if not terms:
+            continue
+        if meter is not None:
+            with torch.no_grad():
+                _reverse_real_terms(
+                    plan,
+                    terms,
+                    inputs,
+                    evaluation,
+                    like,
+                    cotangent,
+                    cotangents,
+                    gradients,
+                    meter,
+                )
             continue
         premise_leaves: dict[Item, torch.Tensor] = {}
         input_leaves: dict[InputId, torch.Tensor] = {}
@@ -3899,16 +4181,11 @@ def _recompute(
         pieces: list[torch.Tensor] = []
         for source, _, premises in terms:
             if isinstance(source, AxiomOccurrence):
-                slot = plan.presentation.constructors_by_id[source.slot]
-                key = (
-                    source.occurrence
-                    if source.occurrence in inputs
-                    else slot.weight
-                    if slot.weight in inputs
-                    else None
-                )
+                key = _occurrence_key(plan, source, inputs)
                 pieces.append(
-                    algebra.unit_like((), like) if key is None else leaf_of(key)
+                    leaf_of(key)
+                    if key is not None and key in inputs
+                    else algebra.unit_like((), like)
                 )
                 continue
             weight = (
@@ -3943,6 +4220,100 @@ def _recompute(
             if grad is not None:
                 gradients[key] = gradients[key] + grad
     return gradients
+
+
+def _reverse_real_terms(
+    plan: Plan,
+    terms: Sequence[tuple[Rule | AxiomOccurrence, dict[str, Ground], tuple[Item, ...]]],
+    inputs: Mapping[InputId, torch.Tensor],
+    evaluation: Evaluation,
+    like: torch.Tensor,
+    cotangent: torch.Tensor,
+    cotangents: dict[Item, torch.Tensor],
+    gradients: dict[InputId, torch.Tensor],
+    meter: _ScalarMeter,
+) -> None:
+    """Replay each ordered real product and propagate its metered cotangents.
+
+    Parameters
+    ----------
+    plan : Plan
+        The acyclic real indexed plan.
+    terms : Sequence of tuple
+        The grounded alternatives of the item being differentiated.
+    inputs : Mapping of InputId to torch.Tensor
+        The original weight bindings.
+    evaluation : Evaluation
+        The final forward values.
+    like : torch.Tensor
+        The scalar template for unit weights.
+    cotangent : torch.Tensor
+        The total cotangent of this item's value.
+    cotangents : dict of Item to torch.Tensor
+        The cotangent of each earlier item, accumulated in place.
+    gradients : dict of InputId to torch.Tensor
+        The input gradients, accumulated in place.
+    meter : _ScalarMeter
+        The allowance shared with the forward pass.
+    """
+
+    def credit_input(key: InputId | None, value: torch.Tensor) -> None:
+        """Add to a live input coordinate.
+
+        Parameters
+        ----------
+        key : InputId or None
+            The input owner, when specified.
+        value : torch.Tensor
+            The contribution to its derivative.
+        """
+        if key is not None and key in gradients:
+            meter.charge(1)
+            gradients[key] = gradients[key] + value
+
+    def credit_premise(item: Item, value: torch.Tensor) -> None:
+        """Add a positional contribution to a premise cotangent.
+
+        Parameters
+        ----------
+        item : Item
+            The premise whose cotangent receives the contribution.
+        value : torch.Tensor
+            The contribution from this position.
+        """
+        if item in cotangents:
+            meter.charge(1)
+            value = cotangents[item] + value
+        cotangents[item] = value
+
+    for source, _, premises in terms:
+        if isinstance(source, AxiomOccurrence):
+            credit_input(_occurrence_key(plan, source, inputs), cotangent)
+            continue
+        assert not isinstance(source.weight, ComputedRuleWeight)
+        if not premises:
+            credit_input(source.weight, cotangent)
+            continue
+
+        factors = [evaluation.value(premise) for premise in premises]
+        prefixes = [factors[0]]
+        for factor in factors[1:]:
+            meter.charge(1)
+            prefixes.append(prefixes[-1] * factor)
+
+        # The rule weight is the last factor. Its cotangent uses the
+        # whole premise product; the remaining cotangent goes left.
+        if source.weight is not None and source.weight in inputs:
+            meter.charge(1)
+            credit_input(source.weight, cotangent * prefixes[-1])
+        meter.charge(1)
+        current = cotangent * _weight(plan, source.weight, inputs, like)
+        for position in range(len(premises) - 1, 0, -1):
+            meter.charge(1)
+            credit_premise(premises[position], current * prefixes[position - 1])
+            meter.charge(1)
+            current = current * factors[position]
+        credit_premise(premises[0], current)
 
 
 def _witness(

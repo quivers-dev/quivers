@@ -21,6 +21,7 @@ import torch
 
 from quivers._positions import anywhere, demand
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers.core._directed_tree import directed_tree_log_partition
 from quivers.core._dpp import dpp_log_prob
 from quivers.core._projective import projective_tree_partition
 from quivers.qiec._models import QiecModel
@@ -333,6 +334,7 @@ def _eager_scale_weight(
 #: Higher-order collection forms are compiled specially because they consume
 #: source lambdas rather than evaluated values.
 EAGER_BUILTINS: Mapping[str, Callable] = {
+    "directed_tree_log_partition": directed_tree_log_partition,
     "dpp_log_prob": dpp_log_prob,
     "projective_tree_partition": projective_tree_partition,
     "relu": lambda a: _F.relu(a),
@@ -610,6 +612,7 @@ type QiecBuiltinForm = Literal[
     "host-only",
     "measure-query",
     "inventory-query",
+    "tree-query",
 ]
 
 
@@ -673,6 +676,8 @@ def _eager_arities(implementation: Callable | None) -> frozenset[int]:
 
 
 def _qiec_form(name: str) -> QiecBuiltinForm:
+    if name == "directed_tree_log_partition":
+        return "tree-query"
     if name == "dpp_log_prob":
         return "inventory-query"
     if name in _MEASURE_QUERIES:
@@ -695,6 +700,8 @@ def _qiec_form(name: str) -> QiecBuiltinForm:
 
 
 def _qiec_arities(name: str, form: QiecBuiltinForm) -> frozenset[int]:
+    if form == "tree-query":
+        return frozenset({3})
     if form == "inventory-query":
         return frozenset({2})
     if form == "measure-query":
@@ -716,6 +723,8 @@ def _qiec_arities(name: str, form: QiecBuiltinForm) -> frozenset[int]:
 
 
 def _shape_rule(name: str, form: QiecBuiltinForm) -> str:
+    if form == "tree-query":
+        return "masked-rooted-tree-to-log-weight"
     if form == "inventory-query":
         return "feature-matrix-and-membership-to-real"
     if name == "projective_tree_partition":

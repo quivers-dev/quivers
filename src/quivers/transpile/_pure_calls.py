@@ -55,6 +55,7 @@ from quivers.qiec.terms import (
     Computation,
     ConstructorValue,
     DistributionValue,
+    DirectedTreeLogPartition,
     DppLogProb,
     Gather,
     Handle,
@@ -896,6 +897,14 @@ def _expression(
         return LetExprCall(
             func=value.operator,
             args=(_expression(value.value, cards, target, program, families=families),),
+        )
+    if isinstance(value, DirectedTreeLogPartition) and target == RUNTIME_TARGET:
+        return LetExprCall(
+            func="directed_tree_log_partition",
+            args=tuple(
+                _expression(argument, cards, target, program, families=families)
+                for argument in (value.scores, value.root, value.mask)
+            ),
         )
     if isinstance(value, DppLogProb) and target == RUNTIME_TARGET:
         return LetExprCall(

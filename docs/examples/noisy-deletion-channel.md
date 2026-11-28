@@ -33,6 +33,7 @@ from quivers.qiec import (
     RelationWeightComplement,
     RuntimeConfiguration,
     run_named,
+    run_program,
 )
 
 source = """
@@ -65,6 +66,15 @@ define posterior_length() : Real !{} =
     let z <- evidence()
     let w <- mass()
     return w / z
+
+object Likelihood : Real 1
+
+program score_observation : UnaryAlphabet -> Likelihood
+    let log_evidence <- observation_log_prob()
+    score observed_word = log_evidence
+    return observed_word
+
+export score_observation
 """
 
 compiler = Compiler(parse(source), module_name="noisy-deletion")
@@ -90,11 +100,17 @@ for score, relation, words in (
     providers.append(FixedRelationRuntimeProvider.for_score(score, request, weights))
 runtime = RuntimeConfiguration(providers=tuple(providers))
 
-log_evidence = run_named(module, "observation_log_prob", runtime=runtime).value
+observation = run_program(
+    module, "score_observation", data={}, sites={}, providers=runtime.providers,
+)
+torch.testing.assert_close(observation.log_joint, observation.value)
+log_evidence = observation.log_joint
 posterior_at_three = run_named(module, "posterior_length", runtime=runtime).value
 (sensitivity,) = torch.autograd.grad(posterior_at_three, p)
+(score_gradient,) = torch.autograd.grad(log_evidence, p)
 
 assert torch.isclose(log_evidence.exp(), p.new_tensor(0.032))
+torch.testing.assert_close(score_gradient, p.new_tensor(5.6))
 assert torch.isfinite(sensitivity)
 ```
 
@@ -111,6 +127,6 @@ When the evidence is positive, $N-m$ under the posterior has a negative binomial
 with $m+1$ successes and success probability $1-p^2$. The code uses a
 three-state product topology and a query sized by the observed length.
 The source length is unbounded, and the source and channel
-contributions both reach the original parameter derivative. The checked
-runtime recomputes the complement from that same leaf after an optimizer
-update.
+contributions both reach the derivative of the checked joint with respect
+to the original parameter. The runtime recomputes the complement from
+that same leaf after an optimizer update.
