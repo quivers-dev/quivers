@@ -333,12 +333,14 @@ class _Tables:
 
 @dataclass(frozen=True, slots=True)
 class _WeightedChain:
-    """The helpers of one checked straight-line Boolean-state factor.
+    """The helpers of one checked straight-line finite-state factor.
 
     Parameters
     ----------
     initial : ComputationId
         The pure initializer of the state for one outer input.
+    state_shape : _Shape
+        The finite shape of the one checked state type threaded through the chain.
     layers : tuple[tuple[ComputationId, ComputationId, ComputationId], ...]
         For each source layer, the ordered left weight, right weight, and
         state update helpers.
@@ -347,6 +349,7 @@ class _WeightedChain:
     """
 
     initial: ComputationId
+    state_shape: _Shape
     layers: tuple[tuple[ComputationId, ComputationId, ComputationId], ...]
     terminal: ComputationId
 
@@ -1439,7 +1442,7 @@ def _check_weighted_chain(
     clause: HandlerClauseDef,
     carrier: TypeExpr,
 ) -> _WeightedChain:
-    """Check the exact operands establishing Boolean state sufficiency.
+    """Check the exact operands establishing finite state sufficiency.
 
     Parameters
     ----------
@@ -1463,7 +1466,7 @@ def _check_weighted_chain(
         If a layer can observe earlier history or has an unsupported shape.
     """
     message = (
-        f"weighted source factor `{owner.name}` needs a fixed Boolean-state chain "
+        f"weighted source factor `{owner.name}` needs a fixed finite-state chain "
         "using only its original inputs, current state, and current response"
     )
 
@@ -1509,7 +1512,9 @@ def _check_weighted_chain(
     if initial.binder.name in used:
         raise FiniteLawUnsupported(message)
     used.add(initial.binder.name)
-    initial_call = call(initial.first, fixed, BOOL)
+    state_type = initial.binder.type
+    state_shape = _shape(state_type)
+    initial_call = call(initial.first, fixed, state_type)
     layers: list[tuple[ComputationId, ComputationId, ComputationId]] = []
     state = initial.binder
     following = initial.then
@@ -1522,7 +1527,7 @@ def _check_weighted_chain(
             bindings.append(following)
             following = following.then
         left, right, response, update = bindings
-        if not isinstance(response.first, Perform):
+        if not isinstance(response.first, Perform) or update.binder.type != state_type:
             raise FiniteLawUnsupported(message)
         request = response.first.request
         _check_weighted_request(owner, scope, clause, request)
@@ -1537,7 +1542,7 @@ def _check_weighted_chain(
                 call(
                     right.first, (*args, LiteralValue(type=BOOL, value=True)), carrier
                 ),
-                call(update.first, (*args, Var(local=response.binder)), BOOL),
+                call(update.first, (*args, Var(local=response.binder)), state_type),
             )
         )
         state = update.binder
@@ -1545,6 +1550,7 @@ def _check_weighted_chain(
         raise FiniteLawUnsupported(message)
     return _WeightedChain(
         initial_call,
+        state_shape,
         tuple(layers),
         call(following, (*fixed, Var(local=state)), carrier),
     )
@@ -1622,6 +1628,42 @@ def _check_weighted_factor_handlers(
     return installations, chains
 
 
+def _weighted_chain_bound(chain: _WeightedChain, limit: int) -> tuple[int, bool]:
+    """Bound reached layer-state pairs without materializing the state domain.
+
+    Parameters
+    ----------
+    chain : _WeightedChain
+        The checked binary chain over Boolean, unit, or finite product states.
+    limit : int
+        The total state-cell budget across all factor occurrences and points.
+
+    Returns
+    -------
+    tuple[int, bool]
+        The sum of the per-layer upper bounds, including the terminal layer,
+        and whether the sum is exact. A clipped sum still exceeds the limit.
+    """
+    depth = len(chain.layers)
+    limit_bits = limit.bit_length()
+    max_bits = min(depth, limit_bits + 1)
+    boolean_shape = _shape(BOOL)
+    bits = 0
+    pending = [iter((chain.state_shape,))]
+    while pending and bits < max_bits:
+        shape = next(pending[-1], None)
+        if shape is None:
+            pending.pop()
+        elif isinstance(shape, tuple):
+            pending.append(iter(shape))
+        elif shape is boolean_shape:
+            bits += 1
+    if bits > limit_bits:
+        return limit + 1, False
+    # The frontier doubles through layer `bits` and then stays at 2**bits.
+    return ((depth - bits + 2) << bits) - 1, True
+
+
 def _weighted_chain_cell(
     module: QiecModule,
     owners: Mapping[ComputationId, NamedComputation],
@@ -1663,7 +1705,7 @@ def _weighted_chain_cell(
     FiniteLawLimit
         If a helper exhausts its fuel.
     """
-    state_shape = _shape(BOOL)
+    state_shape = chain.state_shape
 
     def evaluate(
         identity: ComputationId, arguments: tuple[FiniteValue, ...], result: _Shape
@@ -1934,7 +1976,7 @@ def eliminate_finite_source(
     max_source_cells : int
         Maximum total number of top-level source factor evaluations.
     max_weighted_state_cells : int
-        Maximum total upper bound of layer and Boolean state pairs across
+        Maximum total upper bound of layer and finite state pairs across
         weighted chain factor cells, including their terminal states.
     discharge_linear_handlers : bool
         Allow checked grade-one handlers with closed ordinary prefixes
@@ -2011,14 +2053,21 @@ def eliminate_finite_source(
         weighted_installations, chains = _check_weighted_factor_handlers(
             roots, owners, registry.handlers, algebra, carrier
         )
-    weighted_bound = sum(
-        size * (1 + 2 * len(chains[owner.id].layers))
-        for owner, size in zip(roots, sizes, strict=True)
-        if owner.id in chains
-    )
+    chain_bounds = {
+        identity: _weighted_chain_bound(chain, max_weighted_state_cells)
+        for identity, chain in chains.items()
+    }
+    weighted_bound = 0
+    exact_bound = True
+    for owner, size in zip(roots, sizes, strict=True):
+        if owner.id in chain_bounds:
+            per_point, exact = chain_bounds[owner.id]
+            weighted_bound += size * per_point
+            exact_bound = exact_bound and exact
     if weighted_bound > max_weighted_state_cells:
+        qualifier = "" if exact_bound else "at least "
         raise FiniteLawLimit(
-            f"weighted chains need a bound of {weighted_bound} state cells, "
+            f"weighted chains need a bound of {qualifier}{weighted_bound} state cells, "
             f"exceeding {max_weighted_state_cells}"
         )
     evaluation_module, discharged = _discharge_factor_installations(
