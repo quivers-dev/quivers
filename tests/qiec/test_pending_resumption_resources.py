@@ -102,6 +102,75 @@ define single(law : Sampleable[Meaning]) : Real !{} =
         let choice <- nested()
         let term = construct word() as Meaning
         return choice + weight_value(log_prob(law, term))
+
+family ProductTag[A : Type] : Type
+    constructor marker : ProductTag[A]
+
+handler carried_product for Fan : Real -> Real with (bundle : (Real * Sampleable[Meaning])) [coverage=total]
+    choose(v : Real) resumes omega =>
+        let first <- resume(v)
+        let second <- resume(v + 1.0)
+        return first + second
+
+define product_hidden(bundle : (Real * Sampleable[Meaning])) : Real !{} =
+    handle fan with twice in
+        let choice <- nested()
+        let term = construct word() as Meaning
+        return choice + weight_value(log_prob(bundle[1], term))
+
+define product_direct(bundle : (Real * Sampleable[Meaning])) : Real !{} =
+    handle fan with twice in
+        let choice <- perform fan.choose(0.0)
+        let term = construct word() as Meaning
+        return choice + weight_value(log_prob(bundle[1], term))
+
+define product_installed(law : Sampleable[Meaning]) : Real !{} =
+    handle fan with carried_product((7.0, law)) in
+        nested()
+
+define product_nested(law : Sampleable[Meaning]) : Real !{} =
+    let pair = (true, law)
+    let bundle = (7.0, pair)
+    handle fan with twice in
+        let choice <- nested()
+        return choice + bundle[0]
+
+define product_borrowed(bundle : (Real * Sampleable[Meaning])) : Real !{} =
+    let total <- only_choice()
+    let term = construct word() as Meaning
+    return total + weight_value(log_prob(bundle[1], term))
+
+define product_dead(bundle : (Real * Sampleable[Meaning])) : Real !{} =
+    handle fan with twice in
+        let choice <- nested()
+        if false then
+            let term = construct word() as Meaning
+            return choice + weight_value(log_prob(bundle[1], term))
+        else
+            return choice + 8.0
+
+define product_unused(bundle : (Real * Sampleable[Meaning])) : Real !{} =
+    handle fan with twice in
+        let choice <- nested()
+        return choice + 8.0
+
+define product_single(bundle : (Real * Sampleable[Meaning])) : Real !{} =
+    handle fan with once in
+        let choice <- nested()
+        let term = construct word() as Meaning
+        return choice + weight_value(log_prob(bundle[1], term))
+
+define product_plain(bundle : (Real * Bool)) : Real !{} =
+    handle fan with twice in
+        let choice <- nested()
+        return choice + bundle[0]
+
+define product_phantom() : Real !{} =
+    let label = construct marker[Sampleable[Real]]() as ProductTag[Sampleable[Real]]
+    handle fan with twice in
+        let choice <- nested()
+        let kept = label
+        return choice + 8.0
 """
 
 
@@ -189,7 +258,10 @@ def test_unused_outer_and_single_shot_resources_are_admitted(
     )
 
 
-def _runtime_allow_copy(law):
+@pytest.fixture
+def _copy_allowed(_model):
+    _, law = _model
+
     class DuplicableLaw:
         name = "approved-law"
 
@@ -212,13 +284,12 @@ def _runtime_allow_copy(law):
     [("direct", 1 - 2 * log(2)), ("hidden", 1 - 2 * log(2)), ("installed", 1.0)],
 )
 def test_resource_with_a_copy_contract_keeps_both_independent_shots(
-    _model, name, expected
+    _model, _copy_allowed, name, expected
 ):
     module, law = _model
-    runtime = _runtime_allow_copy(law)
     selected = discharge_module(module)
     assert selected.obstacle(name) is not None
-    result = run_named(selected.module, name, (law,), runtime=runtime)
+    result = run_named(selected.module, name, (law,), runtime=_copy_allowed)
     assert float(result.value) == pytest.approx(expected)
     assert [
         event.detail["shot"]
@@ -227,13 +298,15 @@ def test_resource_with_a_copy_contract_keeps_both_independent_shots(
     ] == [0, 1]
 
 
-def test_repeated_suffix_rechecks_its_live_copy_permission(_model, monkeypatch):
-    module, opaque = _model
-    approved = FiniteSampleable(
-        element=opaque.element,
-        values=opaque.values,
-        log_weights=opaque.log_weights.clone(),
-        registry=opaque.registry,
+def test_repeated_suffix_rechecks_its_live_copy_permission(
+    _model, _copy_allowed, monkeypatch
+):
+    module, approved = _model
+    opaque = FiniteSampleable(
+        element=approved.element,
+        values=approved.values,
+        log_weights=approved.log_weights.clone(),
+        registry=approved.registry,
     )
     visited = []
     walk = Evaluator._pending_bind_reads
@@ -249,7 +322,7 @@ def test_repeated_suffix_rechecks_its_live_copy_permission(_model, monkeypatch):
             module,
             "repeated",
             (approved, opaque),
-            runtime=_runtime_allow_copy(approved),
+            runtime=_copy_allowed,
             observer=events.append,
         )
 
@@ -259,3 +332,84 @@ def test_repeated_suffix_rechecks_its_live_copy_permission(_model, monkeypatch):
     assert [
         event.detail["shot"] for event in events if event.event == "resumption.invoked"
     ] == [0, 1]
+
+
+@pytest.mark.parametrize(
+    ("name", "argument_is_product", "capture", "expected"),
+    [
+        ("product_direct", True, "local 'bundle'", 1 - 2 * log(2)),
+        ("product_hidden", True, "local 'bundle' in a pending bind", 1 - 2 * log(2)),
+        (
+            "product_installed",
+            False,
+            "parameter 'bundle' of handler 'carried_product'",
+            1.0,
+        ),
+        ("product_nested", False, "local 'bundle' in a pending bind", 15.0),
+    ],
+)
+def test_captured_products_preserve_leaf_copy_permission(
+    _model, _copy_allowed, name, argument_is_product, capture, expected
+):
+    module, law = _model
+    arguments = ((7.0, law),) if argument_is_product else (law,)
+    selected = discharge_module(module)
+    obstacle = selected.obstacle(name)
+    assert obstacle is not None and obstacle.kind == "resumption-grade"
+    assert f"runtime copy permission for captured {capture}" in obstacle.reason
+    original = next(item for item in module.computations if item.name == name)
+    retained = next(item for item in selected.module.computations if item.name == name)
+    assert retained is original
+
+    for owner in (module, selected.module):
+        events = []
+        with pytest.raises(ExecutionFailure, match="captures nonduplicable"):
+            run_named(owner, name, arguments, observer=events.append)
+        assert sum(event.event == "operation.requested" for event in events) == 1
+        assert all(event.event != "resumption.invoked" for event in events)
+
+        result = run_named(owner, name, arguments, runtime=_copy_allowed)
+        assert float(result.value) == pytest.approx(expected)
+        assert [
+            event.detail["shot"]
+            for event in result.trace
+            if event.event == "resumption.invoked"
+        ] == [0, 1]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected", "expected_shots"),
+    [
+        ("product_borrowed", 1 - log(2), [0, 1]),
+        ("product_dead", 17.0, [0, 1]),
+        ("product_unused", 17.0, [0, 1]),
+        ("product_single", -log(2), [0]),
+        ("product_plain", 15.0, [0, 1]),
+    ],
+)
+def test_product_scan_stays_within_the_existing_owned_live_scope(
+    _model, name, expected, expected_shots
+):
+    module, law = _model
+    arguments = ((7.0, False if name == "product_plain" else law),)
+    selected = discharge_module(module)
+    assert selected.obstacle(name) is None
+    result = run_named(module, name, arguments)
+    assert float(result.value) == pytest.approx(expected)
+    assert [
+        event.detail["shot"]
+        for event in result.trace
+        if event.event == "resumption.invoked"
+    ] == expected_shots
+    assert float(run_named(selected.module, name, arguments).value) == pytest.approx(
+        expected
+    )
+
+
+def test_a_nominal_type_argument_is_not_a_product_field(_model):
+    module, _ = _model
+    # ProductTag has Sampleable[Real] as a type parameter and no value fields.
+    selected = discharge_module(module)
+    assert selected.obstacle("product_phantom") is None
+    for owner in (module, selected.module):
+        assert float(run_named(owner, "product_phantom").value) == 17.0

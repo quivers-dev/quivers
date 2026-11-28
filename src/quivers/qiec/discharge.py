@@ -128,6 +128,7 @@ from quivers.qiec.types import (
     EffectVariable,
     IndexVariable,
     StaticArgument,
+    TypeApplication,
     TypeExpr,
     TypeVariable,
     product_type,
@@ -751,27 +752,46 @@ def _read(value: Value) -> frozenset[str]:
 
 
 def _opaque_sampleable(value: Value) -> bool:
-    """Identify direct opaque sampleable bindings among symbolic values.
+    """Identify symbolic values that may need sampleable copy permission.
 
     Parameters
     ----------
     value : Value
         A value from the symbolic environment or a handler's parameters.
-        Discharge binds a computed sampleable to a typed variable.
+        Discharge binds a computed value to a typed variable and may keep
+        a tuple construction with already bound components.
 
     Returns
     -------
     bool
-        Whether the atom has the nominal type `Sampleable[A]`, whose runtime
-        value can depend on a provider's explicit copy permission.
+        Whether the value has type `Sampleable[A]` directly or at a field
+        of a nominal product. The runtime checks each captured tuple
+        component for copy permission.
     """
     if isinstance(value, Var):
-        return sampled_element(value.local.type) is not None
-    return isinstance(value, AttachmentRef) and sampled_element(value.type) is not None
+        pending = [value.local.type]
+    elif isinstance(value, AttachmentRef):
+        pending = [value.type]
+    elif isinstance(value, TupleValue):
+        pending = [value.result_type]
+    else:
+        return False
+
+    while pending:
+        type_ = pending.pop()
+        if sampled_element(type_) is not None:
+            return True
+        if isinstance(type_, TypeApplication) and type_.constructor.name.startswith(
+            "Product"
+        ):
+            fields = cast(tuple[TypeExpr, ...], type_.arguments)
+            if type_.constructor.id == product_type(*fields).constructor.id:
+                pending.extend(fields)
+    return False
 
 
 def _pending_sampleable(frame: _BindFrame) -> str | None:
-    """Find a direct opaque resource that the bind can read after resuming.
+    """Find an opaque resource that the bind can read after resuming.
 
     Parameters
     ----------
@@ -781,7 +801,7 @@ def _pending_sampleable(frame: _BindFrame) -> str | None:
     Returns
     -------
     str or None
-        The name of a captured direct sampleable, if one can be read.
+        The name of a binding with a captured sampleable, if one can be read.
     """
     names = {
         name
@@ -808,7 +828,7 @@ def _pending_sampleable(frame: _BindFrame) -> str | None:
 
 
 def _opaque_capture(environment: _Environment, stack: tuple[_Frame, ...]) -> str | None:
-    """Find a direct captured sampleable whose copy permission is unresolved.
+    """Find a captured sampleable whose copy permission is unresolved.
 
     Parameters
     ----------
@@ -820,7 +840,7 @@ def _opaque_capture(environment: _Environment, stack: tuple[_Frame, ...]) -> str
     Returns
     -------
     str or None
-        The role and name of the first direct opaque sampleable found.
+        The role and binding name of the first opaque sampleable found.
     """
     for name, value in environment.items():
         if _opaque_sampleable(value):
