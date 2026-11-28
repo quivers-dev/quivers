@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Exact Real derivatives through finite resumption intervals.** The checked native fragment admits scalar Real values and selected pure arithmetic and comparison primitives.
+- **Portable emitted helper manifests.** A target receipt can include the canonical emitted QIEC definitions, their selected stages, and the owners of generated recursive companions.
+- **Finite Metropolis acceptance bias.** Audit the per-state directional bias from detaching acceptance in a checked finite-step Metropolis law with live initial and proposal derivatives.
 - **Portable effect claim receipts.** Recheck a target receipt against the full ordered set of requested effect laws and interchanges, with their original check limits. A changed claim invalidates the receipt even when it emits the same code.
 - **Finite resampling bias.** Audit the exact directional bias from detaching ancestor choices in a checked multinomial resampling plan. Both policies use the original ordered draw law.
 - **Checked finite resumption intervals.** An isolated authored QVR handler can declare finite minimum and maximum usage with `resumes [lower, upper]`. The native evaluator checks its token’s usage on retirement and before opening a shot.
