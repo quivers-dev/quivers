@@ -185,6 +185,14 @@ def tree_partition(
     zero = algebra.zero_like(tuple(weights.shape), weights)
     current = torch.where(allowed, weights, zero)
     total = algebra.unit_like(batch, weights)
+    if nodes == 1 and weights.requires_grad:
+        # The only edge is a self edge. Mask it before arithmetic so that
+        # the empty tree has a differentiable zero even at nonfinite scores.
+        score = weights[..., 0, 0]
+        masked = torch.where(
+            torch.zeros_like(score, dtype=torch.bool), score, torch.zeros_like(score)
+        )
+        return total + masked.square()
     remaining = torch.ones((*batch, nodes), dtype=torch.bool, device=weights.device)
     remaining[..., root] = False
     dead = torch.zeros(batch, dtype=torch.bool, device=weights.device)

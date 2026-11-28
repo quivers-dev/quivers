@@ -61,6 +61,23 @@ def test_batches_and_single_nodes() -> None:
     assert float(tree_partition(torch.zeros(3, 1, 1), 0).abs().sum()) == 0.0
 
 
+@pytest.mark.parametrize(("algebra", "unit"), ((LOG_PROB, 0.0), (MARKOV, 1.0)))
+def test_single_node_has_zero_marginals_and_second_derivatives(algebra, unit) -> None:
+    """A singleton's only edge is ignored even when its score is nonfinite."""
+    weights = torch.tensor(
+        [[[-math.inf]], [[math.inf]], [[math.nan]]],
+        dtype=torch.float64,
+        requires_grad=True,
+    )
+    mask = torch.tensor([[[True]], [[False]], [[True]]])
+    law = directed_tree(weights, root=0, mask=mask, algebra=algebra)
+    torch.testing.assert_close(law.partition(), weights.new_full((3,), unit))
+    marginals = law.edge_marginals()
+    torch.testing.assert_close(marginals, torch.zeros_like(weights))
+    (second,) = torch.autograd.grad(marginals.sum(), weights)
+    torch.testing.assert_close(second, torch.zeros_like(weights))
+
+
 def test_refusals() -> None:
     """Require a semifield with zero sums, a bad root, and a bad shape to be refused."""
     with pytest.raises(TypeError):
