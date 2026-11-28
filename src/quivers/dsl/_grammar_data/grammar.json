@@ -1656,8 +1656,17 @@
           "type": "FIELD",
           "name": "grade",
           "content": {
-            "type": "SYMBOL",
-            "name": "qiec_resumption_grade"
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "qiec_resumption_grade"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "qiec_resumption_interval"
+              }
+            ]
           }
         },
         {
@@ -1941,6 +1950,39 @@
         {
           "type": "STRING",
           "value": "omega"
+        }
+      ]
+    },
+    "qiec_resumption_interval": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "["
+        },
+        {
+          "type": "FIELD",
+          "name": "lower",
+          "content": {
+            "type": "SYMBOL",
+            "name": "integer"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": ","
+        },
+        {
+          "type": "FIELD",
+          "name": "upper",
+          "content": {
+            "type": "SYMBOL",
+            "name": "integer"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "]"
         }
       ]
     },
