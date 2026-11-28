@@ -1437,13 +1437,15 @@ assert weighted_table.result.factor.cells == (False, True, True, True)
 assert weighted_table.source_evaluations == 4
 ```
 
-### Weighted chains with a Boolean state
+### Weighted chains with a finite state
 
 The same weighted opt-in accepts a fixed sequence of requests when the
-source carries one Boolean state. A named pure initializer takes the
-factor inputs. At each layer, two named pure calls take those inputs,
-the current state, and `false` or `true` to form the weights. The request
-uses those exact weights on the installed instance. Its response is the
+source carries a state of type `Bool`, `Unit`, or a finite product of
+these types. A named pure initializer takes the factor inputs. Each
+transition returns that same checked state type. At each layer, two named
+pure calls take those inputs, the current state, and `false` or `true` to
+form the weights. The request uses those exact weights on the installed
+instance. Its response is the
 last argument to a named pure call that computes the next state from the
 same inputs and state. The terminal call sees the factor inputs and final
 state. Each helper has an acyclic pure finite call graph.
@@ -1457,12 +1459,14 @@ works for noncommutative products. Request addresses and individual shot
 visits remain observable in a source run. The projected table records
 the completed carrier value, including any formal tangent coefficients.
 
-Each factor cell has one initial state and at most two reached states
-per subsequent layer, including the terminal layer. The planner checks
-the sum of these upper bounds across factor cells against
-`max_weighted_state_cells` before evaluating cells. The result reports
-the states actually evaluated, the helper calls and the arithmetic in
-the suffix tables. The contraction reports its arithmetic separately.
+For a state type with $D$ inhabitants, layer $i$ reaches at most
+$\min(D,2^i)$ states, including the terminal layer at the chain's depth.
+The planner sums these bounds over all layers and factor cells against
+`max_weighted_state_cells` before evaluating helpers. The bound counts
+logical state cells. Storing and comparing a product key also takes work
+in its tuple payload. The result reports the number of states actually
+evaluated, the helper calls, and the arithmetic in the suffix tables.
+The contraction reports its arithmetic separately.
 
 <!-- python: run -->
 ```python
