@@ -145,10 +145,12 @@ def sequence_particle_filter(
     be one. The mean incremental weight contributes to the normalizer
     before each reset, including the final weighted population.
 
-    Both callbacks are deterministic given their arguments and the
-    fixed data and parameters for the run. The target's original
-    autodiff graph is live along the selected histories. The proposal
-    and lookahead are evaluated on detached candidate values. Ordered
+    The callbacks batch independent evaluations of each path prefix.
+    A row depends only on that path, the step, and the data and
+    parameters fixed for the run. Action positions identify the same
+    actions across population slots. The target's original autodiff
+    graph is live along the selected histories. The proposal and
+    lookahead are evaluated on detached candidate values. Ordered
     categorical draws and multinomial ancestry carry no gradient.
 
     Parameters

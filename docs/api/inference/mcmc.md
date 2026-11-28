@@ -77,7 +77,9 @@ steps retain those roles. This restriction does not change ordinary
 extends a fixed population through a fixed number of path positions.
 At a path prefix $a_{1:t-1}$, the target supplies a positive potential
 $\psi_t(a_{1:t})$ and a successor state for each structurally
-eligible action. The target and proposal have the same eligible
+eligible action. The batched callbacks evaluate each path prefix
+independently of the other particles and its position in the
+population. The target and proposal have the same eligible
 actions. Every eligible prefix extends to a complete path. Proposal
 logits may depend on all observations. The positive lookahead
 twists $C_t$ have $C_0=C_T=1$, with the terminal equality checked
