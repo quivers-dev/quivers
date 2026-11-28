@@ -588,6 +588,11 @@ Two rules referring to one condition share its body in the payload. The
 plan describes the built-in item, category, or form projection and states
 whether the positive rows share a common normalizer.
 
+A named-key query first computes the guarded item rows and then applies the
+pure key. The grouping plan starts at those rows. Its work and weight
+derivative cover the pushforward, with guard decisions recorded in the
+earlier chart event.
+
 With $D$ decisions, scalar guard execution adds $O(D(1+Q)+L)$ construction
 work, where $Q$ bounds the size of one guard body, including branch search
 and field bindings, and $L$ counts all argument occurrences. Terms add

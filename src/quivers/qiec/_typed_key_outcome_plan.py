@@ -332,8 +332,6 @@ def key_plan_trace(
     chart = descriptor.chart if isinstance(descriptor, DeductionProofs) else descriptor
     presentation = chart.presentation
     assert isinstance(presentation, RulePresentation)
-    if presentation.conditions:
-        return None
     proof_entry = None
     if isinstance(descriptor, DeductionProofs):
         proof_entry = next(
@@ -390,6 +388,10 @@ def key_plan_trace(
             "the mapper forwards its live weight and can distinguish proofs of the same item",
         )
     )
+    if presentation.conditions:
+        key_assumptions += (
+            "guard decisions belong to chart construction; this stage starts at supplied item rows",
+        )
     pooling = (
         Alternative(
             algorithm="individual proof enumeration before key application",
