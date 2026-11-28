@@ -7,7 +7,7 @@ spelling. The same spelling can occur in different slots or in paradigms of
 distinct lexemes. We condition on a fixed part of speech and start from a
 proposed assignment of tokens to lexemes and slots. [Dreyer and Eisner (2011), §§2, 6.9 and 7.1](https://www.cs.jhu.edu/~jason/papers/dreyer%2Beisner.emnlp11.pdf).
 
-## Reassign a token
+## Try it
 
 Two finite-state transducers define the present and past distributions.
 Both start from one of the lemma strings `t` and `k`, and can emit `ta`
