@@ -32,6 +32,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecEffectDecl,
     QiecEffectInstanceDecl,
     QiecEffectLawDecl,
+    QiecHandlerInterchangeDecl,
     QiecEffectRef,
     QiecEffectRequest,
     QiecEffectRow,
@@ -347,12 +348,12 @@ def _walk_qiec_statement(t: _Tree, vid: str):
 
 def _walk_effect_law(
     t: _Tree, vid: str, docs: tuple[str, ...], line: int, col: int
-) -> QiecEffectLawDecl:
-    """Read a finite law declaration using the shared option-block surface."""
+) -> QiecEffectLawDecl | QiecHandlerInterchangeDecl:
+    """Read a finite equation or interchange from the shared option block."""
     keys = ("instance", "operations", "left", "right", "handlers")
     options: dict[str, OptionEntry] = {}
     for entry in _walk_option_block(t, _required_field(t, vid, "options")):
-        if entry.key not in keys:
+        if entry.key not in (*keys, "interchange"):
             raise ParseError(
                 f"unexpected effect law option {entry.key!r} at line "
                 f"{entry.line}, col {entry.col}"
@@ -363,11 +364,6 @@ def _walk_effect_law(
                 f"{entry.line}, col {entry.col}"
             )
         options[entry.key] = entry
-    missing = tuple(key for key in keys if key not in options)
-    if missing:
-        raise ParseError(
-            f"missing effect law options {', '.join(missing)} at line {line}, col {col}"
-        )
 
     def name(key: str) -> str:
         """Read one identifier-valued law option."""
@@ -392,6 +388,33 @@ def _walk_effect_law(
         raise ParseError(
             f"effect law option {key!r} needs a nonempty distinct identifier list at "
             f"line {entry.line}, col {entry.col}"
+        )
+
+    if "interchange" in options:
+        if len(options) != 1:
+            raise ParseError(
+                f"an effect law interchange takes only its interchange option "
+                f"at line {line}, col {col}"
+            )
+        sides = names("interchange")
+        if len(sides) != 2:
+            raise ParseError(
+                f"an effect law interchange needs exactly two wrapper names "
+                f"at line {line}, col {col}"
+            )
+        return QiecHandlerInterchangeDecl(
+            name=_field_text(t, vid, "name"),
+            left=sides[0],
+            right=sides[1],
+            docs=docs,
+            line=line,
+            col=col,
+        )
+
+    missing = tuple(key for key in keys if key not in options)
+    if missing:
+        raise ParseError(
+            f"missing effect law options {', '.join(missing)} at line {line}, col {col}"
         )
 
     return QiecEffectLawDecl(

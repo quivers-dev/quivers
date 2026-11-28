@@ -111,11 +111,14 @@ class EffectInterchangeReport:
         The result of the finite comparison when it can be decided.
     reason : str or None
         The obstacle to deciding the interchange, if there is one.
+    name : str or None
+        The name of an interchange declared in source, if any.
     """
 
     statement: FiniteHandlerInterchange
     decision: FiniteLawDecision | None
     reason: str | None
+    name: str | None = None
 
     @property
     def status(self) -> _Status:

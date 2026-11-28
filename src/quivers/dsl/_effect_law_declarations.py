@@ -4,9 +4,15 @@ from __future__ import annotations
 
 from typing import NoReturn
 
-from quivers.dsl.ast_nodes import Module, QiecComputationDecl, QiecEffectLawDecl
+from quivers.dsl.ast_nodes import (
+    Module,
+    QiecComputationDecl,
+    QiecEffectLawDecl,
+    QiecHandlerInterchangeDecl,
+)
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.effect_law_schema import EffectEquation, EffectLawObligation
+from quivers.qiec.handler_interchange import FiniteHandlerInterchange
 from quivers.qiec.identifiers import EffectId
 from quivers.qiec.module import QiecModule
 
@@ -101,3 +107,51 @@ def _authored_effect_law_obligations(
                 )
             )
     return tuple(obligations)
+
+
+def _authored_effect_interchanges(
+    source: Module, module: QiecModule, file_path: str
+) -> tuple[tuple[str, FiniteHandlerInterchange], ...]:
+    """Resolve module-local interchange names to exact checked wrapper pairs."""
+    declarations = tuple(
+        item
+        for item in source.statements
+        if isinstance(item, QiecHandlerInterchangeDecl)
+    )
+    if not declarations:
+        return ()
+
+    def error(declaration: QiecHandlerInterchangeDecl, message: str) -> NoReturn:
+        """Locate a malformed claim at its authored declaration."""
+        raise QiecDiagnosticError(
+            f"effect law interchange `{declaration.name}` {message}",
+            code="qiec-effect-interchange",
+            file=file_path,
+            line=declaration.line,
+            column=declaration.col,
+        )
+
+    named_sides = {
+        item.name for item in source.statements if isinstance(item, QiecComputationDecl)
+    }
+    computations = {
+        item.name: item.id for item in module.computations if item.name in named_sides
+    }
+    used: set[str] = set()
+    statements: list[tuple[str, FiniteHandlerInterchange]] = []
+    for declaration in declarations:
+        if declaration.name in used:
+            error(declaration, "is already declared")
+        used.add(declaration.name)
+        left = computations.get(declaration.left)
+        right = computations.get(declaration.right)
+        if left is None:
+            error(declaration, f"names unknown wrapper `{declaration.left}`")
+        if right is None:
+            error(declaration, f"names unknown wrapper `{declaration.right}`")
+        if left == right:
+            error(declaration, "needs two distinct wrappers")
+        statements.append(
+            (declaration.name, FiniteHandlerInterchange(left=left, right=right))
+        )
+    return tuple(statements)

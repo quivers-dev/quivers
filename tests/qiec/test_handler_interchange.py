@@ -7,6 +7,10 @@ import pytest
 
 from quivers.dsl import Compiler, parse
 from quivers.dsl import loads as load_source
+from quivers.dsl.ast_nodes import QiecEffectLawDecl, QiecHandlerInterchangeDecl
+from quivers.dsl.emit import module_to_source
+from quivers.dsl.parser import ParseError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import FiniteHandlerInterchange, check_finite_handler_interchange
 from quivers.qiec.execution import run_named
 from quivers.qiec.laws import FiniteLawLimit, FiniteLawUnsupported
@@ -113,3 +117,153 @@ def test_compiler_plan_keeps_each_interchange_status_and_refusal():
         "refuted",
         "unresolved",
     )
+
+
+_AUTHORED = """effect_law independent_cells [interchange=[cells_lr, cells_rl]]
+effect_law state_choice [interchange=[state_first, choice_first]]
+"""
+_LEGACY_LAW = """
+define write_read(new : Bool) : Bool !{left_cell} =
+    perform left_cell.put(new)
+    perform left_cell.get()
+
+define write_return(new : Bool) : Bool !{left_cell} =
+    perform left_cell.put(new)
+    return new
+
+effect_law read_after_write [instance=left_cell, operations=[put, get], left=write_read, right=write_return, handlers=[state]]
+"""
+
+
+def test_source_declares_named_checks_alongside_legacy_and_host_observations():
+    source = _source() + _LEGACY_LAW
+    syntax = parse(source + _AUTHORED)
+    first, second = syntax.statements[-2:]
+    assert isinstance(first, QiecHandlerInterchangeDecl)
+    assert isinstance(second, QiecHandlerInterchangeDecl)
+    assert (first.name, first.left, first.right) == (
+        "independent_cells",
+        "cells_lr",
+        "cells_rl",
+    )
+    assert isinstance(syntax.statements[-3], QiecEffectLawDecl)
+    emitted = module_to_source(syntax)
+    assert _AUTHORED.splitlines()[0] in emitted
+    assert _AUTHORED.splitlines()[1] in emitted
+
+    plain = Compiler(parse(source), module_name="authored-interchange")
+    compiler = Compiler(parse(emitted), module_name="authored-interchange")
+    reference = Compiler(syntax, module_name="authored-interchange")
+    plain_plan = plain.effect_plan("cells_lr")
+    module = reference.qiec_module
+    assert module is not None
+    host = _statement(module, "cells_rl", "cells_lr")
+    plan = reference.effect_plan("cells_lr", interchanges=(host,))
+    by_name = {report.name: report for report in plan.interchanges}
+    assert tuple((report.name, report.status) for report in plan.interchanges) == (
+        ("independent_cells", "checked"),
+        ("state_choice", "refuted"),
+        (None, "checked"),
+    )
+    assert by_name[None].statement == host
+    positive = by_name["independent_cells"].decision
+    assert positive is not None and positive.checked == 8
+    negative = by_name["state_choice"].decision
+    assert negative is not None and negative.counterexample is not None
+    witness = negative.counterexample
+    assert (witness.arguments, witness.left, witness.right) == ((False,), True, False)
+
+    assert tuple(report.status for report in plan.laws) == ("checked",)
+    assert plan.laws == plain_plan.laws
+    assert plan.discharge == plain_plan.discharge
+    assert plan.stages == plain_plan.stages
+    assert dumps(plan.bundle.module) == dumps(plain_plan.bundle.module)
+    assert loads(dumps(by_name["independent_cells"].statement)) == (
+        by_name["independent_cells"].statement
+    )
+    assert (
+        compiler.effect_plan(
+            "cells_lr",
+            interchanges=(_statement(compiler.qiec_module, "cells_rl", "cells_lr"),),
+        ).interchanges
+        == plan.interchanges
+    )
+
+    bounded = reference.effect_plan("cells_lr", max_assignments=7)
+    assert tuple((report.name, report.status) for report in bounded.interchanges) == (
+        ("independent_cells", "unresolved"),
+        ("state_choice", "refuted"),
+    )
+    assert "8 assignments" in bounded.interchanges[0].reason
+
+
+def test_source_interchange_leaves_a_value_equal_wrong_installation_unresolved():
+    prefix, suffix = _source().split("define cells_rl", 1)
+    mutated = (
+        prefix
+        + "define cells_rl"
+        + suffix.replace(
+            "handle left_cell with state(a)", "handle left_cell with state(b)", 1
+        )
+    )
+    compiler = Compiler(
+        parse(mutated + _AUTHORED), module_name="wrong-interchange-scope"
+    )
+    plan = compiler.effect_plan("cells_lr")
+    original, contrary = plan.interchanges
+    assert original.name == "independent_cells" and original.status == "unresolved"
+    assert original.reason == "interchange sides change a handler installation"
+    assert contrary.name == "state_choice" and contrary.status == "refuted"
+    for arguments in product((False, True), repeat=3):
+        left, right = (
+            host_value(run_named(plan.bundle.module, name, arguments).value)
+            for name in ("cells_lr", "cells_rl")
+        )
+        assert left == right == (arguments[1] == arguments[2])
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    (
+        ("interchange=cells_lr", "distinct identifier list"),
+        ("interchange=[cells_lr]", "exactly two wrapper names"),
+        ("interchange=[cells_lr, cells_rl, state_first]", "exactly two wrapper names"),
+        ("interchange=[cells_lr, cells_lr]", "distinct identifier list"),
+        ("interchange=[cells_lr, 1]", "distinct identifier list"),
+        (
+            "interchange=[cells_lr, cells_rl], instance=left_cell",
+            "only its interchange option",
+        ),
+        (
+            "interchange=[cells_lr, cells_rl], interchange=[choice_first, state_first]",
+            "duplicate effect law option",
+        ),
+    ),
+)
+def test_source_interchange_rejects_malformed_options(options, message):
+    with pytest.raises(ParseError, match=message):
+        parse(_source() + f"effect_law malformed [{options}]\n")
+
+
+@pytest.mark.parametrize(
+    ("declaration", "message"),
+    (
+        ("effect_law wrong [interchange=[cells_lr, state]]", "unknown wrapper `state`"),
+        (
+            "effect_law wrong [interchange=[missing, cells_rl]]",
+            "unknown wrapper `missing`",
+        ),
+        (
+            "effect_law independent_cells [interchange=[state_first, choice_first]]",
+            "is already declared",
+        ),
+    ),
+)
+def test_source_interchange_resolves_only_distinct_named_wrappers(declaration, message):
+    compiler = Compiler(
+        parse(_source() + _AUTHORED + declaration + "\n"),
+        module_name="missing-interchange-scope",
+    )
+    with pytest.raises(QiecDiagnosticError, match=message) as error:
+        _ = compiler.qiec_module
+    assert error.value.code == "qiec-effect-interchange"

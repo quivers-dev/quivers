@@ -1615,9 +1615,14 @@ the first resumption updates the outer cell before the second reads it.
 `choice_first(false)` returns `false` because each resumption of the
 inner cell starts from the captured initial state. The certificate
 concerns the returned value for this body. Trace observations and
-other computations require their own evidence. Pass both statements to
-`Compiler.effect_plan(..., interchanges=...)` to report the comparisons
-as checked and refuted beside the ordinary discharge plan.
+other computations require their own evidence. Add
+`effect_law independent_cells [interchange=[cells_lr, cells_rl]]` and
+`effect_law state_choice [interchange=[state_first, choice_first]]` to
+declare these checks in source. Each declaration names two distinct
+computation wrappers in the same module. `Compiler.effect_plan` reports
+the claim name and a checked, refuted, or unresolved outcome.
+`interchanges=...` can still request additional finite comparisons from
+Python. Ordinary discharge uses its own rules.
 
 <!-- compile: qiec -->
 ```qvr

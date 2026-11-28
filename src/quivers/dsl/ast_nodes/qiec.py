@@ -1152,6 +1152,35 @@ class QiecEffectLawDecl(Statement):
     kind: Literal["effect_law_decl"] = "effect_law_decl"
 
 
+class QiecHandlerInterchangeDecl(Statement):
+    """One named finite observation of two checked handler installation orders.
+
+    The two sides are names of existing QVR computations. The finite
+    interchange checker checks their exact installations and common call.
+
+    Parameters
+    ----------
+    name
+        The source name of the claim within this module.
+    left, right
+        The two checked wrapper computation names.
+    docs
+        The declaration's doc comments.
+    line, col
+        The 1-based source line and 0-based column.
+    kind
+        The discriminator, always `"handler_interchange_decl"`.
+    """
+
+    name: str
+    left: str
+    right: str
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["handler_interchange_decl"] = "handler_interchange_decl"
+
+
 type QiecHandlerImplementation = Literal["authored", "foreign"]
 """Whether a handler's clause bodies are written in source.
 
@@ -1601,6 +1630,7 @@ __all__ = [
     "QiecEffectDecl",
     "QiecEffectInstanceDecl",
     "QiecEffectLawDecl",
+    "QiecHandlerInterchangeDecl",
     "QiecHandlerImplementation",
     "QiecHandlerDecl",
     "QiecComputationDecl",
