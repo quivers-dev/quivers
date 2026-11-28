@@ -2295,6 +2295,11 @@ def plan(
         _refuse_budget_fields(
             budget, ("states", "elements", "bytes", "seconds"), "Newton planning"
         )
+    if bounded and budget != UNLIMITED:
+        raise PlanRefused(
+            PlanRefusal.BUDGET_WITHOUT_EXECUTOR,
+            "height-bounded forest construction does not enforce resource limits",
+        )
     recognizes = (
         span is not None
         and isinstance(query.observable, Support)

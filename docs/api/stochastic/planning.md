@@ -168,6 +168,10 @@ settlement against the reported forward sums and products. A completed solve can
 that limit while still attaining its numerical accuracy. Newton planning refuses state, live
 element, byte, and time limits before execution.
 
+Height-bounded packed forests take the height as a semantic limit on derivations and require
+the default compute budget. Proof listing has its own explicit proof and unfolded-node limits
+through `fold_derivations` and `fold_derivations_many`.
+
 ## Variable elimination for weights
 
 `plan(..., executor="eliminate")` selects variable elimination for a `Weight` query with

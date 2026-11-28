@@ -288,6 +288,17 @@ def test_linear_span_closure_and_explicit_height_cap_mean_different_sums(
     assert bounded.height == 2
     forest = bounded.forest(axioms)
     assert not forest.acyclic and forest.count(goal, height=bounded.height) == 2
+    for budget in (ResourceBudget(scalar_work=0), ResourceBudget(elements=0)):
+        with pytest.raises(PlanRefused, match="height-bounded forest") as caught:
+            plan(
+                bounded.record.query,
+                presentation,
+                LOG_PROB,
+                bounded.record.recursion,
+                bounded.record.accuracy.with_(budget=budget),
+                retention,
+            )
+        assert caught.value.code is PlanRefusal.BUDGET_WITHOUT_EXECUTOR
     value = forest_folds(
         forest,
         (goal,),
