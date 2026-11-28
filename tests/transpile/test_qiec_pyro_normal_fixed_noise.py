@@ -489,7 +489,7 @@ def test_piecewise_normal_value_replay_and_boundary_are_distinct(
     license = plan.check_normal_piecewise_pathwise(point, direction, (policy,))
     source_trace, _, _, _ = _piecewise_trace(pyro, namespace, model, monkeypatch, (1,))
 
-    # Replay supplies the same x to fresh location/scale inputs. It takes no
+    # Replay fixes the same x for fresh location and scale inputs. It takes no
     # base noise and has no path from those inputs to the returned payoff.
     replay = pyro.poutine.replay(model, trace=source_trace)
     trace, coords, sample, branch = _piecewise_trace(

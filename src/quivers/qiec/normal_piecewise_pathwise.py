@@ -145,7 +145,7 @@ class NormalPiecewisePathwisePlan:
         ValueError
             If the noise vector or coefficient is malformed.
         JvpBoundaryError
-            If the supplied seed is exactly on the threshold.
+            If the seed is exactly on the threshold.
         JvpLimit
             If an exact coefficient exceeds its size bound.
         """

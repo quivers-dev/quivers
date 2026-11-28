@@ -1903,7 +1903,7 @@ CDF $\Phi$ and density $\varphi$, the mean and directional derivative are
 $b+s_-(\mu-c)+\Delta[(\mu-c)\Phi(a)+\sigma\varphi(a)]$
 and $(s_-+\Delta\Phi(a))u+\Delta\varphi(a)v$. The plan retains their
 exact rational coefficients and $\Phi(a),\varphi(a)$ as analytic terms.
-`evaluate()` evaluates these expressions in binary64. At a supplied
+`evaluate()` evaluates these expressions in binary64. At a given
 exact noise coordinate, `at_noise` returns a rational JVP and refuses
 a coordinate on the boundary.
 
