@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Checked projective dependency trees.** A native square score query sums single-root projective trees and differentiates their log partition to obtain arc marginals.
+- **Finite factors with local linear handlers.** Opt into checked grade-one discharge before finite tabulation, with original factor ownership and explicit refusal of stochastic or nonlinear motion.
+- **Disjoint-address Bernoulli tensor replay.** A replay-only two-constructor batch preserves each row’s actual selected address and score derivative.
 - **Checked contrastive-estimation example.** An authored QVR objective compares the observed latent-path partition with the partition over a bounded edit neighborhood. Both use the same live model weights.
 - **Standalone weighted grouping records.** Report the nominal reducer, raw or normalized key masses, support, and work for supplied rows.
 - **Mixed Gaussian estimator moments.** Check actual finite policy scripts and integrate polynomial outputs over independent addressed Normal draws, with exact variance and cross-covariance.
