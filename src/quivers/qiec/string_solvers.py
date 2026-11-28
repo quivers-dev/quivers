@@ -316,7 +316,7 @@ class JointAlignmentMapFeatureBudgetConfig(QiecModel):
         Raises
         ------
         ValueError
-            If the policy omits both limits or supplies an invalid limit.
+            If the policy omits both limits or includes an invalid limit.
         """
         if self.max_feature_work is None and self.max_feature_cells is None:
             raise ValueError(
