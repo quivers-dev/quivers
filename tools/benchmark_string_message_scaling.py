@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import product
 from math import log
+from unittest.mock import patch
+from weakref import ref
 
 import torch
 
@@ -15,6 +17,7 @@ from quivers.core.relations import (
     FiniteStringBeliefPlan,
     RelationLimitError,
     StringFactorGraph,
+    regular_projection,
 )
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
@@ -36,6 +39,7 @@ from quivers.qiec import (
     loads,
     run_named,
 )
+from tests.evidence.counters import memory
 from tools.benchmark_string_messages import _measure, _size
 
 
@@ -52,6 +56,7 @@ _MAX_ENTRIES = 5_000
 _MAX_STATES = 80_000
 _MAX_WORK = 250_000
 _MAX_MOMENTS = 100_000
+_PROFILE_MOMENTS = 512
 _MAX_PREFIX_CELLS = 32
 _MAX_SWEEPS = 8
 _BEAM = 16
@@ -264,12 +269,14 @@ def _exact(
     return _Row("exact", scores, _size(tuple(query.relation for query in queries)))
 
 
-def _projected(model: _Model, config: RegularStringEPConfig) -> _Row:
+def _projected(
+    model: _Model, config: RegularStringEPConfig, *, max_moments: int = _MAX_MOMENTS
+) -> _Row:
     try:
         result = config.infer(
             model.graph,
             model.weights,
-            max_moment_evaluations=_MAX_MOMENTS,
+            max_moment_evaluations=max_moments,
             max_prefix_group_cells=_MAX_PREFIX_CELLS,
         )
     except RelationLimitError as error:
@@ -356,6 +363,36 @@ define {name} : {result} !{{}} =
 """
 
 
+def _projection_entry(
+    model: _Model, config: RegularStringEPConfig
+) -> tuple[RegularStringEPRequest, str]:
+    request = RegularStringEPRequest(
+        graph=model.graph, config=config, variable="x", words=model.words
+    )
+    n = len(model.words)
+    source = _native_declaration(
+        "projected",
+        request.handler_name,
+        f"(String * String * Int * Bool * Real * Bool * Tensor[LogWeight]([{n}]) * Int)",
+    )
+    return request, source
+
+
+def _regular_runtime(
+    model: _Model, request: RegularStringEPRequest, max_moments: int
+) -> RuntimeConfiguration:
+    return RuntimeConfiguration(
+        providers=(
+            RegularStringEPRuntimeProvider(
+                request,
+                model.weights,
+                max_moment_evaluations=max_moments,
+                max_prefix_group_cells=_MAX_PREFIX_CELLS,
+            ),
+        )
+    )
+
+
 def _verify_native(
     model: _Model,
     mass: int,
@@ -364,12 +401,7 @@ def _verify_native(
     config: RegularStringEPConfig,
 ) -> None:
     n = len(model.words)
-    projection = RegularStringEPRequest(
-        graph=model.graph,
-        config=config,
-        variable="x",
-        words=model.words,
-    )
+    projection, projection_source = _projection_entry(model, config)
     pruning = PrunedStringGraphRequest(
         graph=model.graph,
         variable="x",
@@ -384,11 +416,7 @@ def _verify_native(
     )
     source = (
         model.source
-        + _native_declaration(
-            "projected",
-            projection.handler_name,
-            f"(String * String * Int * Bool * Real * Bool * Tensor[LogWeight]([{n}]) * Int)",
-        )
+        + projection_source
         + _native_declaration(
             "pruned",
             pruning.handler_name,
@@ -409,12 +437,6 @@ def _verify_native(
     assert loads(dumps(exact)) == exact
     tree = TreeStringGraphRuntimeProvider.for_score("partition", exact, model.weights)
     pruned = PrunedStringGraphRuntimeProvider(pruning, model.weights)
-    regular = RegularStringEPRuntimeProvider(
-        projection,
-        model.weights,
-        max_moment_evaluations=_MAX_MOMENTS,
-        max_prefix_group_cells=_MAX_PREFIX_CELLS,
-    )
     log_mass = run_named(
         module,
         "partition",
@@ -451,7 +473,7 @@ def _verify_native(
         assert pruned_report[1] == beam.detail
         assert not bool(pruned_report[6])
     regular_report = run_named(
-        module, "projected", runtime=RuntimeConfiguration(providers=(regular,))
+        module, "projected", runtime=_regular_runtime(model, projection, _MAX_MOMENTS)
     ).value
     assert isinstance(regular_report, tuple)
     assert regular_report[0] == projected.status
@@ -463,6 +485,145 @@ def _verify_native(
         )
     else:
         assert not bool(regular_report[5])
+
+
+@dataclass(frozen=True, slots=True)
+class _MomentStorage:
+    calls: int
+    moments_with_unpack: int
+    largest_first_unpack_bytes: int
+
+
+def _observe_moment_storage[T](body: Callable[[], T]) -> tuple[T, _MomentStorage]:
+    # Restrict the measurement to each normalizer's own coefficient
+    # backward. A weak reference leaves ownership with the autograd tape.
+    evaluate = regular_projection._MomentPlan.__call__
+    calls = unpacked = largest = 0
+
+    def observed(plan, coefficients):
+        nonlocal calls, unpacked, largest
+        calls += 1
+        saved: list[ref[torch.Tensor]] = []
+        first = True
+
+        def pack(value: torch.Tensor) -> torch.Tensor:
+            held = value.detach()
+            saved.append(ref(held))
+            return held
+
+        def unpack(value: torch.Tensor) -> torch.Tensor:
+            nonlocal first, unpacked, largest
+            if first:
+                first = False
+                unpacked += 1
+                storages = {}
+                for weak in saved:
+                    if (held := weak()) is not None:
+                        storage = held.untyped_storage()
+                        storages[storage.data_ptr()] = storage.nbytes()
+                largest = max(largest, sum(storages.values()))
+            return value
+
+        with torch.autograd.graph.saved_tensors_hooks(pack, unpack):
+            return evaluate(plan, coefficients)
+
+    with patch.object(regular_projection._MomentPlan, "__call__", observed):
+        result = body()
+    return result, _MomentStorage(calls, unpacked, largest)
+
+
+@dataclass(frozen=True, slots=True)
+class _RegularMemory:
+    status: str
+    site_features: int | None
+    mean_word_tv: float | None
+    storage: _MomentStorage
+    allocated_bytes: int
+    additional_peak_bytes: int
+
+
+def _profile_regular_memory(
+    model: _Model,
+    config: RegularStringEPConfig,
+    exact: torch.Tensor,
+    *,
+    max_moments: int = _PROFILE_MOMENTS,
+) -> _RegularMemory:
+    projected = _projected(model, config, max_moments=max_moments)
+    request, source = _projection_entry(model, config)
+    module = loads(
+        dumps(Compiler(parse(model.source + source), module_name=_MODULE).qiec_module)
+    )
+    assert isinstance(module, QiecModule)
+    runtime = _regular_runtime(model, request, max_moments)
+
+    def run() -> tuple:
+        result = run_named(module, "projected", runtime=runtime).value
+        assert isinstance(result, tuple)
+        return result
+
+    (status, reason, sweeps, _, _, available, scores, _), storage = (
+        _observe_moment_storage(run)
+    )
+    assert status == projected.status
+    assert scores.dtype == torch.float64 and not scores.requires_grad
+    assert bool(available) == (projected.probabilities is not None)
+    error = None
+    if projected.probabilities is None:
+        assert reason == projected.detail and scores.isneginf().all()
+    else:
+        assert int(sweeps) == projected.sweeps
+        torch.testing.assert_close(
+            scores.exp(), projected.probabilities[0], rtol=0, atol=0
+        )
+        assert storage.calls == projected.moments
+        error = (projected.probabilities - exact).abs().sum(dim=1).mean().item() / 2
+
+    cpu_reports = []
+
+    def cpu_pass() -> None:
+        cpu_reports.append(run())
+
+    allocator = memory(cpu_pass)
+    (reference,) = cpu_reports
+    assert reference[0] == status and reference[1] == reason
+    torch.testing.assert_close(reference[6], scores, rtol=0, atol=0)
+    return _RegularMemory(
+        status,
+        projected.site_features,
+        error,
+        storage,
+        allocator.allocated_bytes,
+        allocator.peak_bytes,
+    )
+
+
+def _print_regular_memory(iterations: int) -> None:
+    model = _fixture(2)
+    _, rows = _oracle(model.words)
+    exact = torch.tensor(rows, dtype=torch.float64)
+    print(
+        "Penalty | Status | Mean word TV | Site features | Moment calls | "
+        "Moments with unpack | Largest first-unpack saved bytes | "
+        "CPU allocated bytes | CPU additional peak bytes"
+    )
+    print(" | ".join(("---",) * 9))
+    for penalty in _PENALTIES:
+        row = _profile_regular_memory(
+            model, model.projection(penalty, iterations), exact
+        )
+        fields = (
+            penalty,
+            row.status,
+            f"{row.mean_word_tv:.8g}" if row.mean_word_tv is not None else None,
+            row.site_features,
+            row.storage.calls,
+            row.storage.moments_with_unpack,
+            row.storage.largest_first_unpack_bytes,
+            row.allocated_bytes,
+            row.additional_peak_bytes,
+        )
+        print(" | ".join("—" if field is None else str(field) for field in fields))
 
 
 def _verify_small() -> None:
@@ -503,13 +664,23 @@ def main() -> None:
     parser.add_argument("--lengths", type=int, nargs="+", default=(2, 4, 6, 8, 10))
     parser.add_argument("--repeats", type=int, default=2)
     parser.add_argument("--projection-iterations", type=int, default=2048)
+    parser.add_argument(
+        "--profile-moment-memory",
+        action="store_true",
+        help="measure checked regular EP local backward storage on length two",
+    )
     args = parser.parse_args()
     if args.repeats < 1 or any(not 2 <= length <= 10 for length in args.lengths):
         parser.error("use positive repeats and word lengths from 2 through 10")
     if args.projection_iterations < 0:
         parser.error("projection iterations must be nonnegative")
+    if args.profile_moment_memory and tuple(args.lengths) != (2,):
+        parser.error("--profile-moment-memory requires --lengths 2")
     torch.set_num_threads(1)
     _verify_small()
+    if args.profile_moment_memory:
+        _print_regular_memory(args.projection_iterations)
+        return
     print(
         "Length | Method | Status | Mean word TV | Marginal states/arcs | Site features | Sweeps | Moment calls | Beam cells requested | Beam build arc examinations | Median ms | Peak Python KiB"
     )

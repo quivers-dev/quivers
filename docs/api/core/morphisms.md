@@ -1338,6 +1338,41 @@ time includes solver preparation and full per-word scoring. The
 separate `tracemalloc` pass reports peak Python allocation and excludes
 native tensor storage.
 
+#### Transient storage in regular EP projection
+
+On the same length-two model, run
+`python tools/benchmark_string_message_scaling.py --lengths 2 --profile-moment-memory`.
+This mode caps moment calls at 512 and uses the same sparse, sweep,
+prefix-group and local optimizer settings. It checks that the native
+probabilities match the host solver's first marginal, then compares
+both host marginals with the independent transfer oracle. A resource
+refusal leaves the accuracy and feature columns empty.
+
+The native regular solver uses coefficient gradients to compute
+moments. For each call, saved tensor hooks count distinct live backing
+storage at the first unpack in that call's backward. The maximum across
+calls describes storage at that point in the local tape. A separate CPU
+allocator pass measures the original named call, including site
+construction and control work. Its total
+counts positive allocation events. Its peak is measured relative to
+the allocator balance at entry. This run excludes source compilation
+and Python allocation. The regular solver returns detached beliefs.
+Its temporary projection tape is distinct from a finite unrolled
+trajectory retained to differentiate a returned score.
+
+| Penalty | Mean word TV | Site features | Moment calls | Saved bytes at first unpack (max) | CPU allocated bytes | CPU additional peak bytes |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0.00005903436 | 24 | 377 | 2,081 | 1,131,115 | 5,321 |
+| 0.025 | 0.10782167 | 16 | 433 | 2,081 | 1,844,631 | 5,161 |
+| 0.1 | 0.15001886 | 0 | 16 | 1,415 | 95,634 | 3,118 |
+| 0.3 | 0.15001886 | 0 | 16 | 1,415 | 95,634 | 3,118 |
+
+These CPU float64 measurements use one arm64 thread with PyTorch
+2.15. Every moment in these rows unpacks saved tensors. At penalty
+0.025 the fit retains fewer site features and performs more local
+projection work, even though the largest local tape measurement
+stays the same.
+
 ### Posteriors on closed productive components
 
 For an explicitly permitted finite star, the prefix weight at a

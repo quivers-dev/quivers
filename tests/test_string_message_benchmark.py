@@ -143,3 +143,25 @@ def test_scaling_reports_actual_native_projection_and_refused_beam(monkeypatch):
     assert failed.probabilities is not None
     assert failed.moments is not None and failed.moments > 0
     scaling._verify_native(model, mass, refused, failed, failed_config)
+
+
+def test_checked_regular_ep_profiles_local_tape_and_reports_cap_refusal() -> None:
+    model = scaling._fixture(2)
+    owner = next(iter(model.weights))
+    model.weights[owner] = torch.nn.Parameter(model.weights[owner])
+    _, rows = scaling._oracle(model.words)
+    exact = torch.tensor(rows, dtype=torch.float64)
+    config = model.projection(0.1, 256)
+    bounded = scaling._profile_regular_memory(model, config, exact)
+    assert bounded.status == "converged" and bounded.site_features == 0
+    assert bounded.mean_word_tv == pytest.approx(
+        (exact - 1 / len(model.words)).abs().sum(dim=1).mean().item() / 2
+    )
+    assert bounded.storage.calls == bounded.storage.moments_with_unpack == 16
+    assert bounded.storage.largest_first_unpack_bytes > 0
+    assert bounded.allocated_bytes >= bounded.additional_peak_bytes > 0
+
+    refused = scaling._profile_regular_memory(model, config, exact, max_moments=0)
+    assert refused.status == "resource_limit"
+    assert refused.site_features is refused.mean_word_tv is None
+    assert refused.storage == scaling._MomentStorage(0, 0, 0)
