@@ -679,14 +679,15 @@ when its captured continuation owns an active mutable handler or a
 lifecycle with observer hooks. The usage check of an explicitly supplied
 foreign callback remains at the callback's return.
 
-An emitted Python, Julia, or Scheme runtime releases an authored grade-zero
+Emitted Python, Julia, Scheme, and WebPPL release an authored grade-zero
 clause's capture after the clause returns. A forwarded request carries the
 pending cleanup in the original lifecycle order. If an enclosing
 authored grade-zero clause abandons it, the runtime releases the hidden
 capture once. A live pending cleanup requires exclusive ownership. An
 enclosing affine or unrestricted resumption, a foreign abort, or a
 foreign resume that would return a still-suspended cleanup raises a
-named refusal.
+named refusal. WebPPL preserves cleanup order when hooks return normally.
+A hook that raises a WebPPL error terminates execution at that hook.
 
 In emitted WebPPL, Julia, and Scheme, request addresses retain the original
 static site. Taking an unrestricted resumption adds its shot ordinal to the path.
