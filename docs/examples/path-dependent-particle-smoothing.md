@@ -98,7 +98,7 @@ result = particle_run(7)
 assert result.candidate_count == 32
 event = result.paths[:, 1] == 1
 probability_of_01 = result.log_probabilities[event].exp().sum()
-assert 0 < probability_of_01 < 1
+assert 0 <= probability_of_01 <= 1 + 2e-14
 
 
 def enumerate_score(path):
@@ -134,8 +134,8 @@ assert proposal_gradient is None
 Both histories $(0,1)$ and $(1,1)$ emit the word 01. Their
 different scores follow from the recurrent state at the second
 position. The oracle checks the score and its derivative along
-each sampled history. The conditional probability above is a
-finite-population estimate. The unnormalized gradient estimator
+each sampled history. The finite population can miss an output
+with positive model probability. The unnormalized gradient estimator
 has a separate expectation identity under the sampling law.
 
 ### Fit the lookahead proposal
