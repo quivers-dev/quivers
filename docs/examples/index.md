@@ -121,6 +121,8 @@ Execution by the reference evaluator and translation to a backend require differ
 - [A Contextual Edit Channel](contextual-edit-channel.md) learns edit probabilities from the input context by summing the alignments of observed word pairs.
 - [Contrastive Estimation](contrastive-estimation.md) fits a latent string model by comparing an observed word with a finite edit neighborhood.
 - [Minimum-Risk Annealing](minimum-risk-annealing.md) fits a latent alignment model under a schedule of tempered expected-loss objectives.
+- [Variational Information Bottleneck for Parsing](variational-parsing-bottleneck.md) learns noisy token representations with a projective dependency parser and analytic Gaussian KL penalties.
+- [Language Modeling Difficulty](language-difficulty.md) estimates language and intent effects from partly aligned sentence surprisals.
 - [Term Autoencoder](term-autoencoder.md): a signature, encoder, decoder, and loss compressing typed lambda terms.
 - [Multimodal Type-Logical Grammar](multimodal-tlg.md): the Lambek calculus with residuated diamond and box modalities and one controlled structural postulate.
 - [Custom Sequent Rules](custom-rules.md): an AB grammar with harmonic composition declared as sequents in the DSL.

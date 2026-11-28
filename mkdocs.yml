@@ -301,6 +301,8 @@ nav:
     - A Contextual Edit Channel: examples/contextual-edit-channel.md
     - Contrastive Estimation: examples/contrastive-estimation.md
     - Minimum-Risk Annealing: examples/minimum-risk-annealing.md
+    - Variational Information Bottleneck for Parsing: examples/variational-parsing-bottleneck.md
+    - Language Modeling Difficulty: examples/language-difficulty.md
     - Term Autoencoder: examples/term-autoencoder.md
     - Latent Morphs and Phonology: examples/latent-morph-phonology.md
   - API:
