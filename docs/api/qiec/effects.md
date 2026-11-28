@@ -672,15 +672,15 @@ scopes. External derivatives remain unverified after successful emission.
 When an emitted Python, WebPPL, Julia, or Scheme runtime executes an authored
 grade-one clause, its usage check runs when the clause returns. Deferred calls
 and forwarded requests preserve that check in the clause's continuation.
-An enclosing abort can discard the check along with the pending clause. An enclosing
-multi-shot resumption preserves the existing token, whose upper bound
+An enclosing abort can discard the check along with the pending clause.
+An enclosing multi-shot resumption preserves the existing token, whose upper bound
 still allows one use. A suspension before the token is used is refused
 when its captured continuation owns an active mutable handler or a
 lifecycle with observer hooks. The usage check of an explicitly supplied
 foreign callback remains at the callback's return.
 
-An emitted Python runtime releases the capture of a grade-zero authored
-clause after its own result arrives. A forwarded request carries the
+An emitted Python, Julia, or Scheme runtime releases an authored grade-zero
+clause's capture after the clause returns. A forwarded request carries the
 pending cleanup in the original lifecycle order. If an enclosing
 authored grade-zero clause abandons it, the runtime releases the hidden
 capture once. A live pending cleanup requires exclusive ownership. An
@@ -689,8 +689,7 @@ foreign resume that would return a still-suspended cleanup raises a
 named refusal.
 
 In emitted WebPPL, Julia, and Scheme, request addresses retain the original
-static site.
-Taking an unrestricted resumption adds its shot ordinal to the path.
+static site. Taking an unrestricted resumption adds its shot ordinal to the path.
 Affine and linear resumptions preserve the path they inherit.
 
 An emitted Pyro trace records `site["infer"]["qiec_address"]` for each
