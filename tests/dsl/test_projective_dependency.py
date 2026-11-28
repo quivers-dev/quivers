@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 import torch
 
+from quivers.continuous.tensor_backend import TensorBackend
 from quivers.core import _projective
 from quivers.dsl import Compiler, loads as load_source, parse
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
@@ -14,6 +15,7 @@ from quivers.dsl.qiec_tooling import target_diagnostics
 from quivers.qiec import QiecModule, dumps, loads, run_program
 from quivers.qiec.execution import ExecutionFailure
 from quivers.qiec.numbers import NumberDomain
+from quivers.qiec.types import REAL
 from quivers.transpile import UnsupportedConstruct, transpile
 
 
@@ -187,6 +189,116 @@ def test_authored_checked_partition_retains_gradients_and_rebinds_shape():
             torch.testing.assert_close(gradient, expected)
             with torch.no_grad():
                 scores.add_(0.1 * gradient)
+
+
+@pytest.mark.parametrize("sum_over_vector", (False, True))
+def test_symbolic_partition_does_not_give_its_matrix_shape_to_scalar_data(
+    sum_over_vector,
+):
+    source = SOURCE
+    if sum_over_vector:
+        source = source.replace(
+            "arcs : Tensor[Real]([n, n])",
+            "arcs : Tensor[Real]([n, n]), offsets : Tensor[Real]([n])",
+        ).replace(
+            "let mass = projective_tree_partition(arcs)",
+            "let mass = sum(projective_tree_partition(arcs) + offsets)",
+        )
+    source = source.replace(
+        "return mass", "let answer = mass + bias\n    return answer"
+    )
+    module = load_source(source).qiec
+    assert (
+        next(
+            parameter.type
+            for parameter in module.entries[0].parameters
+            if parameter.name == "bias"
+        )
+        == REAL
+    )
+    for size in (2, 3):
+        arcs = torch.arange(size**2, dtype=torch.float64).reshape(size, size) / 10
+        expected, _ = _enumerate(arcs)
+        data = {"arcs": arcs, "bias": 0.2}
+        if sum_over_vector:
+            offsets = torch.arange(size, dtype=arcs.dtype)
+            data["offsets"] = offsets
+            expected = size * expected + offsets.sum()
+        run = run_program(module, "dependency_partition", data=data, sites={})
+        torch.testing.assert_close(run.value, expected + 0.2)
+        assert run.value.ndim == 0
+
+
+def test_sampled_score_matrix_loses_its_plate_and_keeps_live_scalar_score():
+    source = """object Row : FinSet 2
+object Result : Real 1
+
+program score_tree : Row -> Result
+    sample arcs : Row <- Dirichlet(concentration=1.0) [over=Row, iid_over=Row]
+    let mass = projective_tree_partition(arcs)
+    let answer = mass + bias
+    score result = answer
+    return result
+
+export score_tree
+"""
+    module = load_source(source).qiec
+    (parameter,) = module.entries[0].parameters
+    assert parameter.name == "bias" and parameter.type == REAL
+    arcs = torch.tensor(
+        ((0.6, 0.4), (0.7, 0.3)), dtype=torch.float64, requires_grad=True
+    )
+    bias = torch.tensor(0.2, dtype=arcs.dtype, requires_grad=True)
+    result = run_program(
+        module,
+        "score_tree",
+        data={"bias": bias},
+        sites={"arcs": arcs},
+        distributions=TensorBackend(),
+    )
+    # The artificial root has one possible child. The two Dirichlet(1,1)
+    # rows have zero log density at this replayed matrix.
+    torch.testing.assert_close(result.value, arcs[1, 0] + bias)
+    torch.testing.assert_close(result.log_joint, result.value)
+    arc_gradient, bias_gradient = torch.autograd.grad(result.log_joint, (arcs, bias))
+    torch.testing.assert_close(arc_gradient, arcs.new_tensor(((0, 0), (1, 0))))
+    torch.testing.assert_close(bias_gradient, bias.new_ones(()))
+
+
+def test_untyped_score_matrix_cannot_inherit_an_outer_vector_shape():
+    source = """object Row : FinSet 2
+object Result : Real 1
+
+program missing(offsets : Tensor[Real]([Row])) : Row -> Result
+    let answer = max(projective_tree_partition(arcs), bias) + offsets
+    return answer
+
+export missing
+"""
+    with pytest.raises(
+        QiecDiagnosticError, match="host datum 'arcs' needs a square score matrix shape"
+    ):
+        load_source(source)
+
+
+def test_symbolic_matrix_and_inferred_scalar_refuse_incompatible_runtime_shapes():
+    module = load_source(
+        SOURCE.replace("return mass", "let answer = mass + bias\n    return answer")
+    ).qiec
+    with pytest.raises(KeyError, match="inconsistent natural-number shape equations"):
+        run_program(
+            module,
+            "dependency_partition",
+            data={"arcs": torch.ones((2, 3)), "bias": 0.2},
+            sites={},
+        )
+    with pytest.raises(ExecutionFailure, match=r"\(bias\) does not inhabit Real"):
+        run_program(
+            module,
+            "dependency_partition",
+            data={"arcs": torch.ones((2, 2)), "bias": torch.ones(2)},
+            sites={},
+        )
 
 
 @pytest.mark.parametrize("axes", ("[5]", "[4, 5]", "[0, 0]", "[2, 2, 2]"))
