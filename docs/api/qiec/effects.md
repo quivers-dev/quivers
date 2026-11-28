@@ -1706,6 +1706,78 @@ assert matrix_table.additions == 44
 assert run_named(matrix_module, "chain", (True,), fuel=2_000_000).value == (False, True)
 ```
 
+### Variables shared by scalar and answer factors
+
+`eliminate_finite_answer_module` takes scalar tables $f_i$ and one
+distinguished answer table $g$. For fixed retained coordinates $x$, its
+value is the following sum over the eliminated coordinates $z$.
+
+$$
+F(x)=\bigoplus_z\left(\prod_i f_i(x,z)\right)\cdot g(x,z).
+$$
+
+The checked scalar product must be commutative for this schedule.
+Each bucket collects the factors containing its eliminated axis.
+In a scalar bucket, distributivity moves the local scalar sum into one
+coefficient acting on the unchanged answer. In a mixed bucket, the
+action of any scalar outside the bucket distributes over the answer
+sum. Composition of actions and scalar commutativity then identify
+each summand with the corresponding term in $F$. Each replacement
+leaves one answer table among the active factors. The two zero-action
+laws give the same interpretation for an empty summation domain.
+
+The planner records the same scopes, order and largest logical area as
+commutative scalar elimination. With $c$ assignments in a bucket and
+$d$ scalar factors, the contraction uses $cd$ scalar products and $c$
+sums. A scalar bucket adds in $K$. A mixed bucket applies $c$ actions
+and adds in $A$. The final retained-coordinate pass is another mixed
+contraction. The area bound includes the kept table of each bucket,
+which can be larger than its assignment count when an eliminated axis
+is empty.
+
+The [Boolean-column example](../../examples/qiec/finite-answer-elimination.qvr)
+uses XOR and AND on Boolean scalars and coordinatewise XOR on answers.
+Eliminating `x` in the first scalar bucket leaves a nonzero coefficient
+only when `p` is false. The second bucket eliminates `z` and returns a
+column. Its coefficient forces `z` to be true at `p=false`, so `q`
+selects between the two coordinate vectors.
+
+<!-- python: run -->
+```python
+from itertools import product
+from pathlib import Path
+
+from quivers.dsl import Compiler, parse
+from quivers.qiec import (
+    FiniteAlgebra, FiniteAnswerModule, FiniteEliminationWork, FiniteFactor,
+    eliminate_finite_answer_module, host_value, run_named,
+)
+
+bucket_path = Path("docs/examples/qiec/finite-answer-elimination.qvr")
+bucket_module = Compiler(parse(bucket_path.read_text(encoding="utf-8"))).qiec_module
+assert bucket_module is not None
+ids = {entry.name: entry.id for entry in bucket_module.computations}
+bit_algebra = FiniteAlgebra(ids["add"], ids["multiply"], False, True)
+columns = FiniteAnswerModule(bit_algebra, ids["plus"], (False, False), ids["scale"])
+bit_factors = (
+    FiniteFactor(("p", "x"), (False, True, True, False)),
+    FiniteFactor(("x",), (False, True)),
+    FiniteFactor(("z", "p"), (False, True, True, False)),
+)
+column_factor = FiniteFactor(("z", "q"), tuple(
+    host_value(run_named(bucket_module, "answer", (z, q)).value)
+    for z, q in product((False, True), repeat=2)
+))
+eliminated = eliminate_finite_answer_module(
+    bucket_module, columns, bit_factors, column_factor, ("q", "p"),
+    dict.fromkeys(("p", "q", "x", "z"), 2), max_cells=8,
+)
+assert eliminated.factor.cells == ((True, False), (False, False), (False, True), (False, False))
+assert eliminated.largest == 8
+assert eliminated.scalar_work == FiniteEliminationWork(4, 20)
+assert (eliminated.answer_additions, eliminated.actions) == (12, 12)
+```
+
 ### Change of base
 
 `FiniteBaseChange` names a closed QIEC map from the input carrier to a

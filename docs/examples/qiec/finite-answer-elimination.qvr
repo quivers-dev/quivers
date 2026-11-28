@@ -1,0 +1,29 @@
+define add(a : Bool, b : Bool) : Bool !{} =
+    if a then
+        if b then
+            return false
+        else
+            return true
+    else
+        return b
+
+define multiply(a : Bool, b : Bool) : Bool !{} =
+    if a then
+        return b
+    else
+        return false
+
+define plus(u : (Bool * Bool), v : (Bool * Bool)) : (Bool * Bool) !{} =
+    let a <- add(u[0], v[0])
+    let b <- add(u[1], v[1])
+    return (a, b)
+
+define scale(k : Bool, v : (Bool * Bool)) : (Bool * Bool) !{} =
+    if k then
+        return v
+    else
+        return (false, false)
+
+define answer(z : Bool, q : Bool) : (Bool * Bool) !{} =
+    let a <- add(z, q)
+    return (a, q)

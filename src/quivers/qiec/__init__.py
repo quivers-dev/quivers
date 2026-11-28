@@ -306,9 +306,11 @@ from quivers.qiec.reverse_diff import (
     elaborate_reverse_diff,
 )
 from quivers.qiec.finite_answer_module import (
+    FiniteAnswerEliminationResult,
     FiniteAnswerModule,
     FiniteAnswerModuleProof,
     FiniteWeightedAnswerResult,
+    eliminate_finite_answer_module,
     tabulate_ranked_weighted_answers,
 )
 from quivers.qiec.finite_elimination import (
@@ -1427,9 +1429,11 @@ __all__ += [
     "FiniteAlgebra",
     "FiniteAlgebraLawError",
     "FiniteAlgebraProof",
+    "FiniteAnswerEliminationResult",
     "FiniteAnswerModule",
     "FiniteAnswerModuleProof",
     "FiniteWeightedAnswerResult",
+    "eliminate_finite_answer_module",
     "tabulate_ranked_weighted_answers",
     "FiniteBaseChange",
     "FiniteBaseChangeProof",
