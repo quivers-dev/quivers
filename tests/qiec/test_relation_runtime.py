@@ -149,7 +149,7 @@ def test_serialized_fixed_relation_request_executes_in_checked_runtime(
     assert host_value(run_named(module, "signed", runtime=runtime).value) == -2.0
 
 
-def test_fixed_conditional_checks_output_budget_on_first_execution():
+def _optional_output_fixture():
     half, unit = tuple(
         ParameterId.derive("optional-output", name) for name in ("half", "unit")
     )
@@ -178,27 +178,30 @@ def test_fixed_conditional_checks_output_budget_on_first_execution():
     )
     probability = nn.Parameter(torch.tensor(0.5, dtype=torch.float64))
     parameters = {half: probability, unit: probability.new_ones(())}
+    return request, parameters, probability
+
+
+def _conditional_runtime(request, parameters):
+    return RuntimeConfiguration(
+        selections=(),
+        providers=(
+            CoreRuntimeProvider(),
+            FixedRelationRuntimeProvider(request, parameters, handler_name="channel"),
+        ),
+    )
+
+
+def test_fixed_conditional_checks_output_budget_on_first_execution():
+    request, parameters, probability = _optional_output_fixture()
     module = _module("LogWeight")
-
-    def runtime_for(observation):
-        return RuntimeConfiguration(
-            selections=(),
-            providers=(
-                CoreRuntimeProvider(),
-                FixedRelationRuntimeProvider(
-                    observation, parameters, handler_name="channel"
-                ),
-            ),
-        )
-
-    over_budget = runtime_for(request)
+    over_budget = _conditional_runtime(request, parameters)
     for _ in range(2):
         with pytest.raises(
             ExecutionFailure, match="fixed-word path plan exceeds max_states"
         ):
             run_named(module, "evaluate", (None,), runtime=over_budget)
 
-    retained = runtime_for(request.with_(max_states=7))
+    retained = _conditional_runtime(request.with_(max_states=7), parameters)
     for value in (0.5, 0.25):
         with torch.no_grad():
             probability.fill_(value)
