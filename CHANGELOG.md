@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Checked minimum-risk annealing example.** An authored QVR schedule reuses sparse path masses, entropies, and expected losses on equal-score path classes with the original live weights.
 - **Checked projective dependency trees.** A native square score query sums single-root projective trees and differentiates their log partition to obtain arc marginals.
 - **Finite factors with local linear handlers.** Opt into checked grade-one discharge before finite tabulation, with original factor ownership and explicit refusal of stochastic or nonlinear motion.
+- **Weighted handler factors.** Opt-in finite tabulation checks the nominal binary weight algebra and the order of resumptions. Fixed chains share suffix values over checked Boolean state with a separate cell budget and work counts.
 - **Disjoint-address Bernoulli tensor replay.** A replay-only two-constructor batch preserves each row’s actual selected address and score derivative.
 - **Checked contrastive-estimation example.** An authored QVR objective compares the observed latent-path partition with the partition over a bounded edit neighborhood. Both use the same live model weights.
 - **Standalone weighted grouping records.** Report the nominal reducer, raw or normalized key masses, support, and work for supplied rows.
