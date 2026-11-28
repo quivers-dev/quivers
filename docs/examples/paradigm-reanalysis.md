@@ -35,13 +35,15 @@ checked source declarations.
 ```python
 from itertools import product
 from pathlib import Path
+from runpy import run_path
 
 import torch
-
-from docs.examples.helpers.paradigm_reanalysis import ParadigmAssignments
 from quivers.dsl import Compiler, parse
 from quivers.qiec import FixedRelationRequest, FixedRelationRuntimeProvider
 
+ParadigmAssignments = run_path("docs/examples/helpers/paradigm_reanalysis.py")[
+    "ParadigmAssignments"
+]
 source = Path("docs/examples/qiec/paradigm-reanalysis.qvr").read_text()
 compiler = Compiler(parse(source), module_name="paradigm_reanalysis")
 checked = compiler.qiec_module
