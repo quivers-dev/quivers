@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Language modeling difficulty.** A checked heteroscedastic mixed-effects example fits separate intent and language effects to positive observed surprisals in partially aligned text.
 - **Mention phylogeny.** A runnable example combines a differentiable edit channel with collapsed sampling of latent mention orders and draws a parent block conditional on each order.
 - **Discrete vowel inventory likelihoods.** QVR scores subsets with a finite Gram determinantal point process, distinguishes exact zero support from numerical refusal, and retains live gradients for positive likelihoods.
-- **Sequential particles for path-dependent scores.** Bounded fixed-step sampling retains original action histories, corrects for a lookahead proposal, and estimates unnormalized path mass and its target derivative.
+- **Sequential particles for path-dependent scores.** Bounded fixed-step sampling retains original action histories, corrects for a lookahead proposal, and estimates unnormalized path mass and its target derivative. A checked example fits an observed-suffix proposal against an enumerated target.
 - **Fixed-topology finite-state Dirichlet allocation.** The gallery fits document-specific transition rows linked by a shared prior, using existing epsilon-free marginalized scans and independent value and gradient checks.
 - **Checked normal-form CCG example.** Explicit history tags change proof support on a closed finite category inventory and preserve one derivation per admitted semantic recipe.
 - **Checked minimum-risk annealing example.** An authored QVR schedule reuses sparse path masses, entropies, and expected losses on equal-score path classes with the original live weights.

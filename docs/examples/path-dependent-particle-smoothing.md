@@ -39,6 +39,13 @@ define target(previous : Real, symbol : Real, action : Real, theta : Real) : Rea
 
 define lookahead(state : Real, following : Real, phi : Real) : Real !{} =
     return phi * tanh(state * following)
+
+define proposal_kl(target_odds : Real, base_odds : Real, feature_gap : Real, phi : Real) : Real !{} =
+    let odds = base_odds + phi * feature_gap
+    let q = 1.0 / (1.0 + exp(-odds))
+    let log_q0 = -log(1.0 + exp(odds))
+    let log_p0 = -log(1.0 + exp(target_odds))
+    return log_q0 - log_p0 + q * (odds - target_odds)
 """
 module = loads(dumps(Compiler(parse(source)).qiec_module))
 theta = torch.nn.Parameter(torch.tensor(0.3, dtype=torch.float64))
@@ -73,17 +80,21 @@ def propose(step, successors, log_target):
     return log_target + twist, twist
 
 
-result = sequence_particle_filter(
-    theta.new_zeros(1),
-    advance,
-    propose,
-    steps=len(symbols),
-    particles=population,
-    actions=2,
-    max_candidates=32,
-    max_state_elements=16,
-    generator=torch.Generator().manual_seed(7),
-)
+def particle_run(seed):
+    return sequence_particle_filter(
+        theta.new_zeros(1),
+        advance,
+        propose,
+        steps=len(symbols),
+        particles=population,
+        actions=2,
+        max_candidates=32,
+        max_state_elements=16,
+        generator=torch.Generator().manual_seed(seed),
+    )
+
+
+result = particle_run(7)
 assert result.candidate_count == 32
 event = result.paths[:, 1] == 1
 probability_of_01 = result.log_probabilities[event].exp().sum()
@@ -126,6 +137,99 @@ position. The oracle checks the score and its derivative along
 each sampled history. The conditional probability above is a
 finite-population estimate. The unnormalized gradient estimator
 has a separate expectation identity under the sampling law.
+
+### Fit the lookahead proposal
+
+At the last step the proposal normalizes the two target potentials
+given the first action. It is thus the target's exact conditional
+law there. The exclusive KL divergence between the proposal and
+the target path distributions reduces to the divergence between
+their first-action marginals. This small model lets us enumerate
+the target marginal. [Lin and Eisner (2018), §5 and Appendix B](https://www.cs.jhu.edu/~jason/papers/lin%2Beisner.naacl18.pdf).
+
+Write $z_\phi=b+\phi\Delta f$ for the proposal log odds of first
+action 1, with $b$ the difference in first-step target scores and
+$\Delta f$ the difference in the lookahead features. Write $z_*$ for
+the true target log odds. If $q=\operatorname{sigmoid}(z_\phi)$, the
+derivative of the exclusive KL objective is
+$\Delta f\,q(1-q)(z_\phi-z_*)$. Here $\Delta f\ne0$, so the optimum is
+$\phi_*=(z_*-b)/\Delta f$. The code checks the authored gradient at
+every update while holding the original target fixed.
+
+<!-- python: run -->
+```python
+with torch.no_grad():
+    prefixes = [evaluate("target", (0.0, symbols[0], float(a), theta)) for a in range(2)]
+    first_scores = torch.stack([score for _, score in prefixes])
+    first_log_masses = torch.stack([
+        score + torch.logsumexp(
+            torch.stack([
+                evaluate("target", (state, symbols[1], float(b), theta))[1]
+                for b in range(2)
+            ]),
+            dim=0,
+        )
+        for state, score in prefixes
+    ])
+    features = torch.stack([
+        evaluate("lookahead", (state, symbols[1], 1.0)) for state, _ in prefixes
+    ])
+    target_odds = first_log_masses[1] - first_log_masses[0]
+    base_odds = first_scores[1] - first_scores[0]
+    feature_gap = features[1] - features[0]
+
+masses = [
+    math.fsum(math.exp(enumerate_score((a, b))[0]) for b in range(2))
+    for a in range(2)
+]
+exact_z = math.fsum(masses)
+exact_p = masses[1] / exact_z
+reference_odds = math.log(masses[1] / masses[0])
+states = [math.tanh(theta.item() * (1 + a) + 0.1 * symbols[0]) for a in range(2)]
+reference_base = 0.25 * (states[1] - states[0])
+reference_gap = math.tanh(states[1] * symbols[1]) - math.tanh(states[0] * symbols[1])
+optimum = (reference_odds - reference_base) / reference_gap
+
+rate = 2.0 / feature_gap.item()**2
+for _ in range(64):
+    loss = evaluate("proposal_kl", (target_odds, base_odds, feature_gap, phi))
+    target_gradient, proposal_gradient = torch.autograd.grad(
+        loss, (theta, phi), allow_unused=True
+    )
+    q_odds = reference_base + phi.item() * reference_gap
+    q = 1 / (1 + math.exp(-q_odds))
+    exact_loss = (
+        q * math.log(q / exact_p) + (1 - q) * math.log((1 - q) / (1 - exact_p))
+    )
+    exact_gradient = reference_gap * q * (1 - q) * (q_odds - reference_odds)
+    assert math.isclose(loss.item(), exact_loss, rel_tol=0, abs_tol=2e-14)
+    assert math.isclose(proposal_gradient.item(), exact_gradient, rel_tol=0, abs_tol=2e-14)
+    assert target_gradient is None
+    with torch.no_grad():
+        phi.sub_(proposal_gradient, alpha=rate)
+assert math.isclose(phi.item(), optimum, rel_tol=0, abs_tol=1e-12)
+
+assert abs(result.log_normalizer.exp().item() - exact_z) > 1e-3
+for seed in (3, 7, 12):
+    fitted = particle_run(seed)
+    assert math.isclose(fitted.log_normalizer.exp().item(), exact_z, rel_tol=0, abs_tol=2e-11)
+    target_gradient, proposal_gradient = torch.autograd.grad(
+        fitted.score_surrogate(fitted.paths[:, 1] == 1),
+        (theta, phi),
+        allow_unused=True,
+    )
+    assert torch.isfinite(target_gradient)
+    assert proposal_gradient is None
+```
+
+The chosen gradient step multiplies the error in $\phi$ by
+$1-2q(1-q)$, so the iterates approach $\phi_*$ within the interval
+between the start and the optimum. At the optimum, the first-step
+twist is a constant $k>0$ times the exact suffix mass for either
+action. The first-stage weights all equal $kZ$, and the last-stage
+weights all equal $1/k$. The estimated normalizer is thus $Z$ for
+every draw in exact arithmetic. The normalized output estimates
+still reflect the sampled histories.
 
 See the [sequential path particle API](../api/inference/mcmc.md#sequential-particles-for-paths)
 for the support conditions, estimator identities, and cost bounds.
