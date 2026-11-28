@@ -71,6 +71,72 @@ steps retain those roles. This restriction does not change ordinary
 
 ::: quivers.inference.smc
 
+## Sequential particles for paths
+
+[`sequence_particle_filter`](#quivers.inference.sequence_particles.sequence_particle_filter)
+extends a fixed population through a fixed number of path positions.
+At a path prefix $a_{1:t-1}$, the target supplies a positive potential
+$\psi_t(a_{1:t})$ and a successor state for each structurally
+eligible action. The target and proposal have the same eligible
+actions. Every eligible prefix extends to a complete path. Proposal
+logits may depend on all observations. The positive lookahead
+twists $C_t$ have $C_0=C_T=1$, with the terminal equality checked
+before drawing that stage.
+
+The algorithm proposes an action under $q_t$ and forms the weight
+
+$$
+w_t=\frac{\psi_t C_t}{q_t C_{t-1}}.
+$$
+
+The product of the stage mean weights $\widehat Z_t$ estimates
+the unnormalized mass of prefixes weighted by $C_t$. For a path
+test $f$, let $U_t(f)$ be
+$\widehat Z_t$ times the weighted population average of $f$. The
+conditional mean of each resampled offspring count is the
+population size times its parent's normalized weight. The next
+proposal expectation cancels $q_t$ in $w_t$. Thus the conditional
+expectation of $U_t(f)$ after extending the population is
+$U_{t-1}$ applied to the sum of $f$ over each parent's extensions,
+weighted by $\psi_t C_t/C_{t-1}$. Starting from the single empty
+prefix gives
+
+$$
+\mathbb E[U_T(f)] = \sum_a f(a) \prod_t \psi_t(a_{1:t})
+$$
+
+in exact arithmetic. Taking $f=1$ verifies the mass estimate.
+A ratio of estimated masses and $\log\widehat Z_T$ can each be
+biased at finite population size.
+[Lin and Eisner (2018), §4](https://www.cs.jhu.edu/~jason/papers/lin%2Beisner.naacl18.pdf)
+and [Douc, Cappé, and Moulines (2005), §2.1](https://arxiv.org/abs/cs/0507025).
+
+For a smooth target on fixed support, choose
+$f(a)=\nabla_\theta\sum_t\log\psi_t(a_{1:t})$ to estimate the
+unnormalized mass derivative. A fixed path event can multiply this
+test function by its indicator. The score surrogate uses detached
+importance weights and the live target score along each selected
+history. Proposal and twist values determine draws and corrections
+and have no gradient through this estimator. The derivative concerns
+the unnormalized mass. Returned log normalizers and normalized
+importance weights are detached.
+
+For $T$ stages, $N$ particles, $K$ action positions and state width
+$D$, the declared candidate count is $TNK$. Each candidate-state
+batch has $NKD$ scalars, and the two ordered genealogy tables use
+$O(TN)$ integers. The algorithm draws one action per particle per
+stage and performs $T-1$ multinomial resampling calls over $N$ parents.
+The arithmetic of callback evaluation, its saved differentiation
+tensors, and the sampling backend's implementation contribute
+additional work. The binary64 implementation refuses loss of positive
+proposal or particle support through underflow and refuses unrepresentable
+stage scores. The [path-dependent example](../../examples/path-dependent-particle-smoothing.md)
+uses ordinary checked QVR target and proposal computations.
+
+::: quivers.inference.sequence_particles.SequenceParticleResult
+
+::: quivers.inference.sequence_particles.sequence_particle_filter
+
 ## Variational warmup
 
 `WarmupThenHMC` fits a guide with stochastic variational inference (SVI) and starts the chains from it.
