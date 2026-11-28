@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Portable target derivative receipts.** Independently recheck the selected artifact, exact native directional actions, and any checked rational source rule under an expected request.
 - **Exact Real derivatives through finite resumption intervals.** The checked native fragment admits scalar Real values and selected pure arithmetic and comparison primitives.
 - **Portable emitted helper manifests.** A target receipt can include the canonical emitted QIEC definitions, their selected stages, and the owners of generated recursive companions.
 - **Finite Metropolis acceptance bias.** Audit the per-state directional bias from detaching acceptance in a checked finite-step Metropolis law with live initial and proposal derivatives.
@@ -159,6 +160,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- **Resources captured in products.** Handler discharge retains native copy checks for live nonduplicable values in product fields.
 - Program receipts report the helper projection from the checked preparation that produced their public artifact.
 - **Mixed tape orientations in regular string EP.** A site accepts its nominal variable on either side of a factor. An observed word also restricts an input-oriented reference language.
 - **Height-bounded forest budgets.** The planner refuses unsupported compute limits while preserving the declared derivation height and explicit proof-list limits.

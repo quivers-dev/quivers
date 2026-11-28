@@ -827,6 +827,8 @@ Use `EffectPlan.target_claim_evidence(target)` for a portable receipt that inclu
 
 `EffectPlan.target_helper_evidence(target)` adds the canonical helper definitions selected by the renderer. Each row identifies the stage and, for a generated recursive companion, its owner. `verify_target_helper_evidence` repeats emission and verifies the complete ordered list against the artifact.
 
+`EffectPlan.target_derivative_evidence(request)` records the emitted artifact or named refusal, the exact native actions at the requested point and direction, and any checked rational rule for the source. The verifier calls `verify_target_derivative_evidence(receipt, request=expected)` with its own target, coordinates, rule, and bounds. The receipt records the rule’s nonzero domain when the check can establish it. External derivative status remains unverified.
+
 ::: quivers.qiec.effect_stage_schema
 
 ## Static scoped operations
