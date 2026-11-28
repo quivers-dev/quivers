@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
 from random import Random
-from typing import Literal
+from typing import Literal, cast
 
 from quivers._values import HeldValue
 from quivers.qiec._random_site_graph import (
@@ -482,7 +482,9 @@ class _BernoulliEvaluator(_ScalarDerivativeEvaluator):
     Parameters
     ----------
     module : QiecModule
-        The validated module supplying its actual callees.
+        The validated module containing its actual callees.
+    instance : EffectInstanceId
+        The sole open Random instance whose requests are replayed.
     fuel : int
         Maximum evaluator steps during each replay.
     prefix : tuple[bool, ...]
@@ -494,11 +496,13 @@ class _BernoulliEvaluator(_ScalarDerivativeEvaluator):
     def __init__(
         self,
         module: QiecModule,
+        instance: EffectInstanceId,
         fuel: int,
         prefix: tuple[bool, ...],
         methods: Mapping[SiteId, _Estimator],
     ) -> None:
         super().__init__(module=module, fuel=fuel)
+        self.instance = instance
         self.prefix = prefix
         self.methods = methods
         self.seen: set[_Address] = set()
@@ -536,7 +540,7 @@ class _BernoulliEvaluator(_ScalarDerivativeEvaluator):
         stack: list[_Frame],
         search_index: int,
     ) -> _Continue:
-        """Return a replayed choice or request the next finite branch.
+        """Run authored control or enumerate the next Random request.
 
         Parameters
         ----------
@@ -547,8 +551,8 @@ class _BernoulliEvaluator(_ScalarDerivativeEvaluator):
         stack : list[_Frame]
             The reference machine's continuation, preserved intact.
         search_index : int
-            The reference handler search position. This fragment has no
-            installed handler on the selected instance.
+            The reference handler search position. Only the open Random
+            instance is answered by the estimator.
 
         Returns
         -------
@@ -563,6 +567,10 @@ class _BernoulliEvaluator(_ScalarDerivativeEvaluator):
         _NeedChoice
             If this is the first request beyond the replay prefix.
         """
+        if request.instance != self.instance:
+            return cast(
+                _Continue, super()._dispatch(request, environment, stack, search_index)
+            )
         address = request.address
         position = len(self.seen)
         if address in self.seen:
@@ -609,13 +617,15 @@ def plan_bernoulli_gradient(
     nominal Random instance in its row. The fragment admits ordinary
     sequencing, conditionals, calls and direct scalar Boolean draws
     from Bernoulli probabilities. It also admits cases over closed
-    monomorphic families with scalar fields and the linear call-address
-    scopes of the checked discharged stage. Every reached site needs one explicit
+    monomorphic families with scalar fields, and total authored handlers
+    on non-Random instances with scalar parameters and no introduced
+    effects. Enumeration preserves the distinct shots of those handlers
+    and of their checked discharge. Every reached site needs one explicit
     `enumerate`, `score` or `measure` policy. The conditional probabilities must
     be strictly interior, and comparisons must be locally stable under
     the exact scalar derivative rules.
 
-    The plan exhausts every source choice at the supplied point to get
+    The plan exhausts every source choice at the given point to get
     the exact expected value and directional derivative. Sampling its
     chosen estimator is a separate operation with its own draw record.
 
@@ -667,8 +677,14 @@ def plan_bernoulli_gradient(
             )
         methods[policy.site] = policy.estimator
     _check_first_order_graph(
-        module, owner, "Bernoulli", _check_request, allow_closed_cases=True
+        module,
+        owner,
+        "Bernoulli",
+        _check_request,
+        allow_closed_cases=True,
+        allow_authored_control=True,
     )
+    instance = owner.type.effects.entries[0].instance
     environment = {
         parameter: _dual(_fraction(value), _fraction(tangent), True)
         for parameter, value, tangent in zip(
@@ -683,7 +699,7 @@ def plan_bernoulli_gradient(
     source_steps = 0
     while pending:
         prefix = pending.pop()
-        evaluator = _BernoulliEvaluator(module, fuel, prefix, methods)
+        evaluator = _BernoulliEvaluator(module, instance, fuel, prefix, methods)
         try:
             result = evaluator.evaluate_validated(owner.body, registry, environment)
         except _NeedChoice as choice:

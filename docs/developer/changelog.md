@@ -36,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Native linear deduction goal plans.** Report the executed item-mass plan and the separate full-span goal selection, including actual closure work and live weight dependencies.
 - **Checked deduction settlement traces.** Record the reached stop, its accuracy report, and the native handler identity for exact and unestablished outcomes.
 - **Exact finite Bernoulli estimator moments.** Check finite addressed estimator choices and report exact variances and signed covariance at the checked point and direction.
+- **Addressed Bernoulli estimation through authored handlers.** Enumerate draws across checked scalar resumption grades and compare the finite trace law and directional derivative with checked discharge.
 - **Guarded named-key plans.** Report the checked pure key computation that groups the weighted items returned by an indexed chart with guards.
 - **Packed Boolean outcome plans.** Trace the checked input truth table, raw or normalized Boolean weight lanes, and measured fold work.
 - **Certified finite string marginal error.** A bounded positive Markov restriction can verify a rational total variation bound for the beliefs returned by the existing pruned BP schedule. A checked named QVR computation also compares that bound with an exact requested tolerance.

@@ -1813,11 +1813,20 @@ distinct request addresses. At an adaptive site, the report gives the
 conditional probability and its derivative for each preceding history.
 
 The scalar check admits runtime cases over closed monomorphic data
-with Real, Bool, or Unit fields. A successfully discharged graph can
-also have linear call-address scopes. The evaluator enters the selected
-branch and uses the request's original address. An inactive branch
-contributes no draw or probability factor. Each point needs policies
-for exactly the sites reached across its complete histories.
+with Real, Bool, or Unit fields. Total monomorphic authored handlers
+may handle a separate effect instance with scalar parameters and an
+empty introduced row. The reference machine runs their actual clauses.
+An admitted discharged graph can restore call addresses and shot
+ordinals. Each reached shot contributes its own Bernoulli factor.
+An inactive branch or a discarded continuation contributes no draw.
+Each point needs policies for exactly the sites reached across its
+complete histories.
+
+For a complete history, the probability is the ordered product of
+conditional Bernoulli factors evaluated at its successive prefixes.
+The plan differentiates that product and the final return in exact
+rational arithmetic. For $B$ complete histories it runs $2B-1$
+complete or suspended replays, at most `fuel` steps each.
 
 The plan enumerates the finite source traces at the supplied point. Its
 exact result is the expected return and its directional derivative.
