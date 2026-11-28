@@ -1,0 +1,169 @@
+"""Check live resources in pending binds without crossing the handler's boundary."""
+
+from math import log
+
+import pytest
+import torch
+
+from quivers.dsl import Compiler, parse
+from quivers.qiec import ExecutionFailure, RuntimeConfiguration, run_named
+from quivers.qiec.canonical import sampleable_type
+from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.identifiers import AttachmentId
+from quivers.qiec.module import validate_module
+from quivers.qiec.structured_sampleables import FiniteSampleable
+from quivers.qiec.types import TypeApplication
+
+
+_SOURCE = """
+family Meaning : Type
+    constructor word : Meaning
+    constructor other : Meaning
+
+effect Fan
+    choose : Real -> Real
+
+instance fan : Fan
+
+handler twice for Fan : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    choose(v : Real) resumes omega =>
+        let first <- resume(v)
+        let second <- resume(v + 1.0)
+        return first + second
+
+handler once for Fan : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    choose(v : Real) resumes 1 =>
+        resume(v)
+
+define helper() : Real !{fan} =
+    perform fan.choose(0.0)
+
+define nested() : Real !{fan} =
+    let chosen <- helper()
+    return chosen
+
+define hidden(law : Sampleable[Meaning]) : Real !{} =
+    handle fan with twice in
+        let choice <- nested()
+        let term = construct word() as Meaning
+        return choice + weight_value(log_prob(law, term))
+
+define direct(law : Sampleable[Meaning]) : Real !{} =
+    handle fan with twice in
+        let choice <- perform fan.choose(0.0)
+        let term = construct word() as Meaning
+        return choice + weight_value(log_prob(law, term))
+
+define only_choice() : Real !{} =
+    handle fan with twice in
+        nested()
+
+define outside(law : Sampleable[Meaning]) : Real !{} =
+    let total <- only_choice()
+    let term = construct word() as Meaning
+    return total + weight_value(log_prob(law, term))
+
+define unused(law : Sampleable[Meaning]) : Real !{} =
+    handle fan with twice in
+        let choice <- nested()
+        return choice + 8.0
+
+define unreachable(law : Sampleable[Meaning]) : Real !{} =
+    handle fan with twice in
+        let choice <- nested()
+        if false then
+            let term = construct word() as Meaning
+            return choice + weight_value(log_prob(law, term))
+        else
+            return choice + 8.0
+
+define single(law : Sampleable[Meaning]) : Real !{} =
+    handle fan with once in
+        let choice <- nested()
+        let term = construct word() as Meaning
+        return choice + weight_value(log_prob(law, term))
+"""
+
+
+@pytest.fixture
+def _model():
+    module = Compiler(
+        parse(_SOURCE), module_name="pending_resumption_resource"
+    ).qiec_module
+    family = next(item for item in module.families if item.name == "Meaning")
+    element = TypeApplication(constructor=family.type_constructor, arguments=())
+    values = tuple(
+        RuntimeConstructor(
+            constructor=ctor, static_arguments=(), fields=(), result_type=element
+        )
+        for ctor in family.constructors
+    )
+    law = FiniteSampleable(
+        element=element,
+        values=values,
+        log_weights=torch.zeros(2, dtype=torch.float64),
+        registry=validate_module(module),
+    )
+    return module, law
+
+
+@pytest.mark.parametrize("name", ("direct", "hidden"))
+def test_live_nonduplicable_value_is_refused_before_either_shot(_model, name):
+    module, law = _model
+    events = []
+    with pytest.raises(ExecutionFailure, match="nonduplicable local 'law'"):
+        run_named(module, name, (law,), observer=events.append)
+    assert sum(event.event == "operation.requested" for event in events) == 1
+    assert all(event.event != "resumption.invoked" for event in events)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected", "shots"),
+    [
+        ("unused", 17.0, (("omega", 0), ("omega", 1))),
+        ("unreachable", 17.0, (("omega", 0), ("omega", 1))),
+        ("outside", 1 - log(2), (("omega", 0), ("omega", 1))),
+        ("single", -log(2), (("1", 0),)),
+    ],
+)
+def test_unused_outer_and_single_shot_resources_are_admitted(
+    _model, name, expected, shots
+):
+    module, law = _model
+    result = run_named(module, name, (law,))
+    assert float(result.value) == pytest.approx(expected)
+    assert (
+        tuple(
+            (event.detail["grade"], event.detail["shot"])
+            for event in result.trace
+            if event.event == "resumption.invoked"
+        )
+        == shots
+    )
+
+
+def test_resource_with_a_copy_contract_keeps_both_independent_shots(_model):
+    module, law = _model
+
+    class DuplicableLaw:
+        name = "approved-law"
+
+        def attach(self, owner, attachments):
+            attachments.bind_value(
+                AttachmentId.derive(owner.module, self.name),
+                law,
+                sampleable_type(law.element),
+                duplicable=True,
+            )
+
+        def validator_for(self, type_):
+            return None
+
+    runtime = RuntimeConfiguration(providers=(DuplicableLaw(),))
+    result = run_named(module, "hidden", (law,), runtime=runtime)
+    assert float(result.value) == pytest.approx(1 - 2 * log(2))
+    assert [
+        event.detail["shot"]
+        for event in result.trace
+        if event.event == "resumption.invoked"
+    ] == [0, 1]

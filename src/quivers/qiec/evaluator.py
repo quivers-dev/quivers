@@ -133,7 +133,12 @@ from quivers.qiec.substitution import (
     substitute_type,
 )
 from quivers.qiec.checking import CheckContext, KernelRegistry, infer_computation
-from quivers.qiec.module import NamedComputation, QiecModule, _return_observes_address
+from quivers.qiec.module import (
+    NamedComputation,
+    QiecModule,
+    _children,
+    _return_observes_address,
+)
 from quivers.qiec.types import (
     EffectVariable,
     IndexLiteral,
@@ -4352,6 +4357,10 @@ class Evaluator:
                     f"unrestricted resumption captures nonduplicable local {local.name!r}"
                 )
         for frame in stack:
+            # Returning through a call only restores its caller's environment.
+            # A pending bind actually reads its own environment for the suffix.
+            if isinstance(frame, _BindFrame):
+                self._check_pending_bind_capture(frame)
             if (
                 isinstance(frame, _HandlerFrame)
                 and not frame.handler.duplicable_context
@@ -4370,6 +4379,67 @@ class Evaluator:
                             f"parameter {local.name!r} of handler "
                             f"{frame.definition.name!r}"
                         )
+
+    def _check_pending_bind_capture(self, frame: _BindFrame) -> None:
+        """Refuse nonduplicable locals read by a copied pending computation.
+
+        Parameters
+        ----------
+        frame
+            The bind whose first computation is suspended at the request.
+            Its second computation receives a fresh value for its binder.
+
+        Raises
+        ------
+        NonDuplicableContinuationError
+            If the deferred computation can read a nonduplicable binding
+            from the frame's environment. Lexical shadowing drops that binding
+            from the candidate reads for the shadowing scope.
+        """
+        environment = frame.environment
+        checked: set[Local] = set()
+        pending: list[tuple[object, frozenset[Local]]] = [
+            (frame.then, frozenset({frame.binder})),
+        ]
+        while pending:
+            term, shadowed = pending.pop()
+            if isinstance(term, Var):
+                local = term.local
+                if local not in shadowed and local not in checked:
+                    checked.add(local)
+                    if not self._duplicable_value(environment.get(local)):
+                        raise NonDuplicableContinuationError(
+                            f"unrestricted resumption captures nonduplicable local "
+                            f"{local.name!r} in a pending bind"
+                        )
+            elif (
+                isinstance(term, If | ConditionalValue)
+                and isinstance(term.condition, LiteralValue)
+                and type(term.condition.value) is bool
+            ):
+                pending.append(
+                    (term.then if term.condition.value else term.otherwise, shadowed)
+                )
+            elif isinstance(term, Bind | Comprehension):
+                if isinstance(term, Bind):
+                    pending.append((term.first, shadowed))
+                    body = term.then
+                else:
+                    body = term.body
+                if term.binder in environment:
+                    shadowed = shadowed | {term.binder}
+                pending.append((body, shadowed))
+            elif isinstance(term, CaseBranch):
+                bound = (field for field in term.fields if field in environment)
+                pending.append((term.body, shadowed.union(bound)))
+            elif isinstance(term, LetValue):
+                for binding in term.bindings:
+                    pending.append((binding.value, shadowed))
+                    if binding.binder in environment:
+                        shadowed = shadowed | {binding.binder}
+                pending.append((term.body, shadowed))
+            else:
+                pending.extend((child, shadowed) for child in _children(term))
 
     def _duplicable_value(self, value: object) -> bool:
         """Whether one captured value may be copied for another shot.
