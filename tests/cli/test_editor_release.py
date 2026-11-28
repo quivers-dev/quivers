@@ -34,6 +34,14 @@ def _repository() -> dict[str, object]:
     return grammar["repository"]
 
 
+def test_textmate_effect_law_keyword_is_contextual() -> None:
+    declaration = re.compile(_repository()["effect-law-declaration"]["match"])
+    law = declaration.match("effect_law read_after_write [instance=cell]")
+    assert law is not None
+    assert law.groups() == ("effect_law", "read_after_write")
+    assert declaration.match("define effect_law(value : Bool)") is None
+
+
 def test_textmate_recognizes_the_complete_qiec_vocabulary() -> None:
     repository = _repository()
     source = (

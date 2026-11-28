@@ -53,6 +53,7 @@ from quivers.dsl.compiler.deductions import _DeductionsMixin
 from quivers.dsl.compiler.resolution import _ResolutionMixin
 from quivers.dsl.compiler.expressions import _ExpressionsMixin
 from quivers.dsl.program_elaboration import GAP_CODE
+from quivers.dsl._effect_law_declarations import _authored_effect_law_obligations
 from quivers.dsl.qiec_lowering import (
     CheckedQvrQiec,
     QiecDiagnosticError,
@@ -521,7 +522,8 @@ class Compiler(
         name : str
             The program or computation entry point's name.
         obligations : tuple[EffectLawObligation, ...]
-            The nominal equations to check against this compiler's module.
+            The additional nominal equations to check alongside this source's
+            authored finite laws.
         interchanges : tuple[FiniteHandlerInterchange, ...]
             The finite handler interchanges to check against this module.
         law_evidence : tuple[EffectLawEvidence, ...]
@@ -557,6 +559,13 @@ class Compiler(
             )
         else:
             root = next(item.id for item in module.computations if item.name == name)
+        if self._qiec_source is not None:
+            obligations = (
+                *_authored_effect_law_obligations(
+                    self._qiec_source, module, self._qiec_file_path
+                ),
+                *obligations,
+            )
         plan = checked_effect_plan(
             EffectLawBundle(module=module, obligations=obligations),
             root,

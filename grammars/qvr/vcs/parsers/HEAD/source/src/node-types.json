@@ -2324,6 +2324,42 @@
     }
   },
   {
+    "type": "effect_law_decl",
+    "named": true,
+    "fields": {
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "options": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "option_block",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "encoder_decl",
     "named": true,
     "fields": {
@@ -11495,6 +11531,10 @@
           "named": true
         },
         {
+          "type": "effect_law_decl",
+          "named": true
+        },
+        {
           "type": "encoder_decl",
           "named": true
         },
@@ -12640,6 +12680,10 @@
   },
   {
     "type": "effect_depth",
+    "named": false
+  },
+  {
+    "type": "effect_law",
     "named": false
   },
   {
