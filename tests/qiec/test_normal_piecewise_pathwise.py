@@ -1,5 +1,6 @@
 """Continuous Normal payoff certificates against independent Gaussian integration."""
 
+from dataclasses import replace
 from fractions import Fraction
 from math import exp, pi, sqrt
 
@@ -11,6 +12,7 @@ from quivers.qiec import (
     EMPTY_ROW,
     RANDOM_SAMPLE,
     Bind,
+    EffectLawBundle,
     ExactJvp,
     Handle,
     If,
@@ -23,8 +25,13 @@ from quivers.qiec import (
     Return,
     RuntimeConfiguration,
     RuntimeSelection,
+    SerializationError,
     SiteEstimator,
+    checked_effect_plan,
+    dumps,
     host_value,
+    loads,
+    plan_mixed_site_gradient,
     plan_normal_pathwise,
     plan_normal_piecewise_pathwise,
     run_named,
@@ -275,6 +282,29 @@ def test_proof_is_recomputed_for_changed_terms_under_the_same_owner(module):
     )
     with pytest.raises(JvpUnsupported, match="boundary: 1 != 0"):
         _plan(changed, "relu")
+    changed_report = checked_effect_plan(
+        EffectLawBundle(module=changed, obligations=()), owner.id
+    )
+    assert _policies(mutant) == _policies(owner)
+    with pytest.raises(JvpUnsupported, match="boundary: 1 != 0"):
+        changed_report.check_normal_piecewise_pathwise(
+            _POINT, _DIRECTION, _policies(owner)
+        )
+
+    original_report = checked_effect_plan(
+        EffectLawBundle(module=module, obligations=()), owner.id
+    )
+    stale_stage = replace(
+        original_report, discharge=original_report.discharge.with_(module=changed)
+    )
+    assert (
+        stale_stage.check_normal_piecewise_pathwise(
+            _POINT, _DIRECTION, _policies(owner)
+        )
+        == old
+    )
+    with pytest.raises(ValueError, match="discharge differs"):
+        stale_stage.target_evidence("pyro")
     other = _owner(module, "shifted")
     with pytest.raises(JvpUnsupported, match="actual draw site"):
         plan_normal_piecewise_pathwise(
@@ -319,3 +349,63 @@ def test_plan_rejects_nonpositive_scale_and_proof_or_numeric_range_limits(module
         NormalTailMoment(
             Fraction(2**2000), Fraction(), Fraction(1), Fraction()
         ).evaluate()
+
+
+def test_effect_plan_rechecks_the_normal_source_without_changing_target_receipts():
+    compiler = Compiler(parse(_SOURCE), module_name="normal-piecewise")
+    report = compiler.effect_plan("relu")
+    source = report.bundle.module
+    owner = _owner(source, "relu")
+    policy = _policies(owner)
+    source_wire = dumps(source)
+    targets = ("pyro", "stan")
+    receipts = {target: dumps(report.target_evidence(target)) for target in targets}
+    generic_jvp = report.check_jvp(_POINT, _DIRECTION)
+    assert generic_jvp.status == "unresolved"
+    assert generic_jvp.source is generic_jvp.staged is None
+    assert "closed scalar real computation" in generic_jvp.source_obstacle
+
+    owned = report.check_normal_piecewise_pathwise(_POINT, _DIRECTION, policy)
+    assert owned == report.check_normal_piecewise_pathwise(_POINT, _DIRECTION, policy)
+    assert owned == _plan(source, "relu")
+    assert owned.computation == report.computation
+    assert report.check_normal_piecewise_pathwise((0, 1), (0, 1), policy) == (
+        _plan(source, "relu", point=(0, 1), direction=(0, 1))
+    )
+    with pytest.raises(JvpLimit, match="payoff proof"):
+        report.check_normal_piecewise_pathwise(_POINT, _DIRECTION, policy, max_work=1)
+    with pytest.raises(SerializationError, match="unregistered value"):
+        dumps(owned)
+    assert dumps(report.bundle.module) == source_wire
+    assert report.check_jvp(_POINT, _DIRECTION) == generic_jvp
+    assert {
+        target: dumps(report.target_evidence(target)) for target in targets
+    } == receipts
+    pyro = report.verify_target_evidence(loads(receipts["pyro"]))
+    assert pyro.projection == "source"
+    assert pyro.external_derivative.missing == ("external derivative unverified",)
+    stan = report.verify_target_evidence(loads(receipts["stan"]))
+    assert stan.projection is None and stan.refusals
+    assert stan.external_derivative.missing == ("target export refused",)
+
+
+def test_effect_plan_normal_check_requires_its_owner_and_only_the_reparam_policy():
+    compiler = Compiler(parse(_SOURCE), module_name="normal-piecewise")
+    report = compiler.effect_plan("relu")
+    source = report.bundle.module
+    policy = _policies(_owner(source, "relu"))
+    shifted = compiler.effect_plan("shifted")
+    assert policy != _policies(_owner(source, "shifted"))
+    with pytest.raises(JvpUnsupported, match="actual draw site"):
+        shifted.check_normal_piecewise_pathwise(_POINT, _DIRECTION, policy)
+    with pytest.raises(JvpUnsupported, match="reparam at the actual draw site"):
+        report.check_normal_piecewise_pathwise(
+            _POINT, _DIRECTION, (policy[0].with_(estimator="score"),)
+        )
+    step = compiler.effect_plan("step")
+    with pytest.raises(JvpUnsupported, match="boundary: 0 != 1"):
+        step.check_normal_piecewise_pathwise(
+            _POINT, _DIRECTION, _policies(_owner(source, "step"))
+        )
+    with pytest.raises(JvpUnsupported, match="noise-dependent comparison"):
+        plan_mixed_site_gradient(source, report.computation, _POINT, _DIRECTION, policy)

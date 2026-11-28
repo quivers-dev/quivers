@@ -1791,6 +1791,13 @@ exact rational coefficients and $\Phi(a),\varphi(a)$ as analytic terms.
 exact noise coordinate, `at_noise` returns a rational JVP and refuses
 a coordinate on the boundary.
 
+From a compiler-owned plan, `check_normal_piecewise_pathwise` checks
+the selected original computation with the same explicit policy,
+point, direction, and work budget. Its result concerns the source
+expectation. `check_jvp` continues to compare deterministic scalar
+JVPs. A successful target receipt describes emission and records
+external derivatives as unverified.
+
 <!-- python: run -->
 ```python
 from fractions import Fraction
@@ -1800,7 +1807,6 @@ from quivers.qiec import (
     ExactJvp,
     NormalTailMoment,
     SiteEstimator,
-    plan_normal_piecewise_pathwise,
 )
 
 source = """
@@ -1813,12 +1819,12 @@ define payoff(location : Real, scale : Real) : Real !{random} =
     else
         return 0.0
 """
-module = Compiler(parse(source), module_name="continuous-payoff").qiec_module
-assert module is not None
-(owner,) = module.computations
+compiler = Compiler(parse(source), module_name="continuous-payoff")
+effect_plan = compiler.effect_plan("payoff")
+(owner,) = effect_plan.bundle.module.computations
 site = owner.body.first.request.origin.static_site
-plan = plan_normal_piecewise_pathwise(
-    module, owner.id, (1, 2), (1, 0), (SiteEstimator(site=site, estimator="reparam"),)
+plan = effect_plan.check_normal_piecewise_pathwise(
+    (1, 2), (1, 0), (SiteEstimator(site=site, estimator="reparam"),)
 )
 assert plan.expected_value == NormalTailMoment(Fraction(1, 2), 0, 1, 2)
 assert plan.expected_tangent == NormalTailMoment(Fraction(1, 2), 0, 1, 0)

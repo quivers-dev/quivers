@@ -7,7 +7,7 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import TYPE_CHECKING, Literal
 
-from quivers.qiec.contracts import DerivativeSemantics
+from quivers.qiec.contracts import DerivativeSemantics, SiteEstimator
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.derivative_rules import (
     RationalDerivativeDecision,
@@ -53,6 +53,10 @@ from quivers.qiec.module import (
     program_computations,
     reached_handlers,
     validate_module,
+)
+from quivers.qiec.normal_piecewise_pathwise import (
+    NormalPiecewisePathwisePlan,
+    plan_normal_piecewise_pathwise,
 )
 from quivers.qiec.polynomial_laws import PolynomialLawLimit, PolynomialLawUnsupported
 from quivers.qiec.rational_laws import RationalLawLimit, RationalLawUnsupported
@@ -374,6 +378,56 @@ class EffectPlan:
             arguments,
             direction,
             fuel,
+        )
+
+    def check_normal_piecewise_pathwise(
+        self,
+        arguments: tuple[int | Fraction, ...],
+        direction: tuple[int | Fraction, ...],
+        policies: tuple[SiteEstimator, ...],
+        *,
+        max_work: int = 65_536,
+    ) -> NormalPiecewisePathwisePlan:
+        """Check the continuous Normal pathwise derivative of the selected source.
+
+        The check uses the original QIEC computation selected by the
+        effect plan. It reports the expected return and directional
+        derivative for one checked Normal site and affine payoff at the
+        supplied point. The result concerns the source's Normal
+        denotation and has the planner's exact fixed-noise action.
+
+        Parameters
+        ----------
+        arguments, direction : tuple of int or Fraction
+            The exact location and scale and their directional tangents,
+            in source parameter order.
+        policies : tuple of SiteEstimator
+            One explicit reparam policy for the actual source site.
+        max_work : int
+            The exact polynomial work budget for checking both arms.
+
+        Returns
+        -------
+        NormalPiecewisePathwisePlan
+            The freshly checked source boundary, symbolic mean and
+            directional derivative, and fixed-noise action.
+
+        Raises
+        ------
+        ValueError
+            If the source owner, exact inputs or bound are invalid.
+        JvpUnsupported
+            If the source or policy fails the continuous Normal check.
+        JvpLimit
+            If the exact coefficient or proof budget is exceeded.
+        """
+        return plan_normal_piecewise_pathwise(
+            self.bundle.module,
+            self.computation,
+            arguments,
+            direction,
+            policies,
+            max_work=max_work,
         )
 
     def check_target(
