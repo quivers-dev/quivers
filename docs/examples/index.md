@@ -93,6 +93,7 @@ Execution by the reference evaluator and translation to a backend require differ
 - [Stochastic Volatility](stochastic-volatility.md): a coupled log-volatility path from a stationary start. The joint is checked, parameter recovery is not demonstrated.
 - [Linear-Gaussian State-Space Model](linear-gaussian-ssm.md): a scanned state path whose NUTS posterior matches the Rauch-Tung-Striebel smoother.
 - [Hidden Markov Model](hmm.md): a discrete chain summed out by the forward algorithm, checked against path enumeration and fitted by maximum likelihood.
+- [Finite-State Dirichlet Allocation](finite-state-dirichlet-allocation.md) fits separate document transition matrices under a shared prior.
 - [Continuous State-Space Model](continuous-hmm.md): a Gaussian Markov chain with state-dependent noise, whose posterior mode matches the smoother at linear-Gaussian weights.
 - [Deep Markov Model](deep-markov.md): network-parameterized transition and emission kernels threaded by a scan. The joint is checked, inference is not demonstrated.
 
