@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Portable effect claim receipts.** Recheck a target receipt against the full ordered set of requested effect laws and interchanges, with their original check limits. A changed claim invalidates the receipt even when it emits the same code.
+- **Finite resampling bias.** Audit the exact directional bias from detaching ancestor choices in a checked multinomial resampling plan. Both policies use the original ordered draw law.
 - **Checked finite resumption intervals.** An isolated authored QVR handler can declare finite minimum and maximum usage with `resumes [lower, upper]`. The native evaluator checks its token’s usage on retirement and before opening a shot.
 - **Bounded authored weighted totals.** QVR operation clauses can write a literal ordered sum of weighted resumptions with checked named addition and left action. Every written occurrence is retained in the lowered handler.
 - **Globally normalized neural contextual edit scores.** A checked batch shares one live scorer call between the observed alignments and an all-output suffix chart under explicit resource limits.
