@@ -729,6 +729,59 @@ compatible observation arcs count toward the explicit work budget.
 The bound on consecutive insertions is part of the channel model, and the scorer
 can use the whole input as context for each edit.
 
+### Globally normalized contextual edits
+
+`ContextualEditChannel.global_plan` treats the original network's
+logits as raw log weights. For a fixed input $x$, an edit path $p$ has
+score $s(p)$ equal to the sum of its legal action weights, including
+the stop. The conditional log probability of an observed output $y$
+is $\log(\sum_{p\,\text{emits}\,y}\exp(s(p))/\sum_p\exp(s(p)))$, where
+the denominator sums all complete paths for $x$.
+For example, an empty input with one available insertion can stop
+immediately or insert and then stop. Raw path weights 1 and 3 give
+output probabilities 1/4 and 3/4. Local normalization gives both
+outputs probability 1/2 if the first two action logits are equal.
+[Rastogi, Cotterell, and Eisner (2016)](https://www.cs.jhu.edu/~jason/papers/rastogi%2Bal.naacl16.pdf).
+
+One evaluation reads the scorer once. The all-output suffix chart
+uses states $(i,j)$ and the packed observed chart adds the observed
+output offset. Every legal action contributes to the suffix sum
+separately, including actions that share a destination. Let $U_s$ be
+the maximum suffix score at state $s$, with $U=0$ after the stop.
+Changing a log weight $w_{s,a}$ on the move to $t$ to
+$w_{s,a}+U_t-U_s$ subtracts the same $U_{(0,0)}$ from every complete
+path. Every row has a reduced action of weight zero. The suffix log
+sums of these reduced weights supply continuation terms for a second
+normalization. Multiplying those normalized transitions telescopes to
+the original path weight divided by the all-output mass. The packed
+chart then sums the normalized paths emitting the observed word.
+
+The max-suffix calculation uses exact dyadic representations of the
+finite binary64 logits and rounds each reduced factor once. It performs
+this gauge calculation on a detached snapshot. Each rounded factor takes
+its derivative from its original live logit. A common path shift cancels
+in the conditional law, so treating the gauge as fixed preserves the
+conditional derivative in exact arithmetic, including at max-score ties.
+Residual suffix reductions,
+normalized action scores and the packed sum use ordinary binary64
+arithmetic. Unrepresentable reduced factors, legal action log
+probabilities, and supported observed log probabilities raise an error.
+An output outside the finite path support has log probability $-\infty$.
+On positive support, the log-score derivative is the expected raw path
+score derivative conditional on the observed pair, minus its expectation
+conditional on the input alone.
+
+With batch size $N$, padded input extent $P$, insertion extent $R$, and
+$A$ actions, global mode charges $NPR$ suffix states and $NPRA$ suffix
+action cells before constructing the observed chart. The work cap also
+charges the original $NPRA$ action cells and each compatible observed
+arc. Suffix processing takes $O(NPRA)$ tensor or dyadic operations and
+$O(NPRA)$ space before the observed chart, including the saved values
+for suffix differentiation. The detached step handles dyadic integers
+whose size is bounded by the binary64 range and the logarithm of the
+maximum path length. The budgets concern these chart units. The
+scorer's own computation and saved tensors have their own costs.
+
 ### Packed training on a contextual channel
 
 A two-layer scorer reads each word's remaining suffix and the current

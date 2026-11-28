@@ -1,6 +1,7 @@
 """Complete-path probability and gradient oracles for contextual editing."""
 
 from itertools import product
+from math import log
 
 import pytest
 import torch
@@ -47,7 +48,7 @@ def _channel(scorer, bound=1, output_size=2):
     return ContextualEditChannel(input_tape, output_tape, scorer, max_insertions=bound)
 
 
-def _enumerate_all(inputs, source, example, alphabet_size, bound):
+def _enumerate_all(inputs, source, example, alphabet_size, bound, *, local=True):
     """Visit all finite edit paths and group their total masses by output."""
     zero = inputs[example, 0, 0, 0].new_zeros(())
     one = zero + 1
@@ -70,14 +71,112 @@ def _enumerate_all(inputs, source, example, alphabet_size, bound):
         probabilities = torch.stack(
             [inputs[example, pos, run, action].exp() for action, _ in choices]
         )
-        normalizer = torch.sum(probabilities)
-        for (_, target), mass in zip(choices, probabilities / normalizer, strict=True):
+        if local:
+            probabilities = probabilities / probabilities.sum()
+        for (_, target), mass in zip(choices, probabilities, strict=True):
             weight = mass * value
             if target is None:
                 output_weights[output] = output_weights.get(output, zero) + weight
             else:
                 pending.append((*target, weight))
-    return output_weights
+    if local:
+        return output_weights
+    total = sum(output_weights.values())
+    return {word: value / total for word, value in output_weights.items()}
+
+
+class _StopAfterInsertion(nn.Module):
+    """At the empty input the two raw complete weights are 1 and exp(stop)."""
+
+    def __init__(self, offset=0.0, dtype=torch.float64):
+        super().__init__()
+        self.stop = nn.Parameter(torch.tensor(log(3), dtype=dtype))
+        self.offset = offset
+        self.calls = 0
+
+    def forward(self, inputs):
+        self.calls += 1
+        row = self.stop.new_tensor(
+            [[0.0, self.offset, self.offset, 0.0], [0.0, 0.0, 0.0, 0.0]]
+        )
+        mask = self.stop.new_tensor([[0, 0, 0, 0], [0, 1, 0, 0]])
+        return (row + mask * self.stop).expand(len(inputs), 1, 2, 4)
+
+
+@pytest.mark.parametrize("offset", (0.0, 1e300))
+def test_global_suffix_gauge_distinguishes_local_and_global_at_large_offsets(offset):
+    scorer = _StopAfterInsertion(offset=offset)
+    model = _channel(scorer, bound=1, output_size=1)
+    inputs = ((), ())
+    outputs = ((), (0,))
+    local = model(inputs, outputs, max_states=7, max_work=33).exp()
+    plan = model.global_plan(inputs, outputs, max_states=7, max_work=33)
+    whole = plan.log_prob().exp()
+    assert scorer.calls == 2
+    torch.testing.assert_close(local, local.new_tensor((0.5, 0.5)), rtol=0, atol=1e-15)
+    torch.testing.assert_close(
+        whole, whole.new_tensor((0.25, 0.75)), rtol=0, atol=1e-15
+    )
+    (local_gradient,) = torch.autograd.grad(local[1], scorer.stop)
+    (whole_gradient,) = torch.autograd.grad(whole[1], scorer.stop)
+    assert local_gradient.item() == 0.0
+    assert whole_gradient.item() == pytest.approx(3 / 16, abs=1e-15)
+
+    with torch.no_grad():
+        scorer.stop.zero_()
+    tied = plan.log_prob().exp()
+    torch.testing.assert_close(tied, tied.new_tensor((0.5, 0.5)), rtol=0, atol=1e-15)
+    assert torch.autograd.grad(tied[1], scorer.stop)[0].item() == pytest.approx(1 / 4)
+
+
+class _FixedLogits(nn.Module):
+    def __init__(self, logits):
+        super().__init__()
+        self.logits = logits
+
+    def forward(self, inputs):
+        return self.logits
+
+
+def test_global_reduced_action_outside_binary64_is_refused():
+    largest = torch.finfo(torch.float64).max
+    logits = torch.tensor(
+        [[[[0, largest, -largest, 0], [0, 0, 0, 0]]]], dtype=torch.float64
+    )
+    plan = _channel(_FixedLogits(logits), bound=1, output_size=1).global_plan(
+        ((),), ((0,),), max_states=6, max_work=20
+    )
+    with pytest.raises(OverflowError, match="reduced path factor.*binary64"):
+        plan.log_prob()
+
+
+def test_global_observed_score_outside_binary64_is_refused():
+    logits = torch.zeros((1, 2, 2, 4), dtype=torch.float64)
+    # The length-three word must use both insertions, each of finite weight.
+    logits[:, :, 0, 2] = -1e308
+    plan = _channel(_FixedLogits(logits), bound=1, output_size=1).global_plan(
+        ((0,),), ((0, 0, 0),), max_states=100, max_work=100
+    )
+    with pytest.raises(OverflowError, match="observed contextual edit log probability"):
+        plan.log_prob()
+
+
+def test_global_and_local_laws_agree_when_no_insertion_is_legal():
+    scorer = _BatchedInputContext(insertion_bound=0)
+    model = _channel(scorer, bound=0)
+    outputs = ((), (0,), (1,))
+    inputs = ((0,),) * len(outputs)
+    limits = {"max_states": 40, "max_work": 200}
+    local = model(inputs, outputs, **limits)
+    whole = model.global_plan(inputs, outputs, **limits).log_prob()
+    torch.testing.assert_close(local, whole, rtol=1e-14, atol=1e-14)
+    original = tuple(scorer.parameters())
+    for left, right in zip(
+        torch.autograd.grad(local.sum(), original),
+        torch.autograd.grad(whole.sum(), original),
+        strict=True,
+    ):
+        torch.testing.assert_close(left, right, rtol=1e-14, atol=1e-14)
 
 
 def test_batched_weights_and_live_gradients_match_complete_path_enumeration():

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Globally normalized neural contextual edit scores.** A checked batch shares one live scorer call between the observed alignments and an all-output suffix chart under explicit resource limits.
 - **Authored effect laws.** QVR authors can name a nominal equation and request a finite, exact polynomial, or exact rational returned-value check against each selected handler. An interchange declaration checks two named handler orders and reports the outcome and any counterexample.
 - **Portable alignment MAP feature limits.** Native QIEC requests carry checked feature-work and workspace caps through the existing singleton and paired solver policies.
 - **Bounded adaptive MAP feature search.** Incremental prefix ranks select exact distinguishing n-grams, with explicit work and storage limits for candidate search and independent word counts.

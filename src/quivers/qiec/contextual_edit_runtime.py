@@ -12,7 +12,7 @@ from quivers._values import OPAQUE_BY_VALUE
 from quivers.core.algebras import LOG_PROB
 from quivers.core.objects import FinSet, StringSet
 from quivers.core.relations import ContextualEditChannel, ContextualEditPlan, Words
-from quivers.core.relations.contextual_edit import _validate_words
+from quivers.core.relations.contextual_edit import _EditNormalization, _validate_words
 from quivers.core.relations.queries import _validate_limits
 from quivers.qiec._models import QiecModel
 from quivers.qiec.builtins import compute_handler
@@ -101,6 +101,16 @@ class FixedContextualEditRequest(QiecModel):
             A digest binding the channel, nominal alphabets, ordered
             observations and insertion bound. Limits are invocation settings.
         """
+        return f"__contextual_edit_likelihood_{self._digest()}"
+
+    def _digest(self) -> str:
+        """Hash the fixed observation identity and channel owner.
+
+        Returns
+        -------
+        str
+            The hexadecimal SHA-256 digest of the canonical observation data.
+        """
         from quivers.qiec.serialization import dumps
 
         owner = (
@@ -111,8 +121,7 @@ class FixedContextualEditRequest(QiecModel):
             self.outputs,
             self.max_insertions,
         )
-        digest = sha256(dumps(owner).encode("utf-8")).hexdigest()
-        return f"__contextual_edit_likelihood_{digest}"
+        return sha256(dumps(owner).encode("utf-8")).hexdigest()
 
     @property
     def result_type(self) -> TypeExpr:
@@ -150,6 +159,35 @@ class FixedContextualEditRequest(QiecModel):
             The requested channel is missing, a nominal tape or insertion
             bound differs, or a construction budget is exhausted.
         """
+        return self._plan(channels, normalization="local")
+
+    def _plan(
+        self,
+        channels: Mapping[AttachmentId, ContextualEditChannel],
+        *,
+        normalization: _EditNormalization,
+    ) -> ContextualEditPlan:
+        """Bind the checked channel and select its normalization objective.
+
+        Parameters
+        ----------
+        channels : Mapping of AttachmentId to ContextualEditChannel
+            The caller's live attachments.
+        normalization : {"local", "global"}
+            The action-row or all-output normalization law.
+
+        Returns
+        -------
+        ContextualEditPlan
+            The bounded plan sharing the selected channel's scorer.
+
+        Raises
+        ------
+        TypeError
+            The attachment mapping or channel type is invalid.
+        ValueError
+            The owner, tape, insertion bound, or budget fails the request.
+        """
         if not isinstance(channels, Mapping):
             raise TypeError(
                 "contextual edit requires an explicit channel attachment mapping"
@@ -169,7 +207,8 @@ class FixedContextualEditRequest(QiecModel):
             raise ValueError(
                 "contextual edit channel has different nominal tapes or insertion bound"
             )
-        return channel.plan(
+        planner = channel.global_plan if normalization == "global" else channel.plan
+        return planner(
             self.inputs,
             self.outputs,
             max_states=self.max_states,
@@ -177,12 +216,76 @@ class FixedContextualEditRequest(QiecModel):
         )
 
 
+class FixedGlobalContextualEditRequest(QiecModel):
+    """Score fixed pairs under a globally normalized neural edit model.
+
+    Parameters
+    ----------
+    observation : FixedContextualEditRequest
+        Ordered inputs and outputs, nominal alphabets, and the original
+        channel attachment. The state and work limits include both
+        the all-output suffix and fixed-output observation charts.
+    """
+
+    observation: FixedContextualEditRequest = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+    @property
+    def handler_name(self) -> str:
+        """Return a checked identity for the global objective and observations.
+
+        Returns
+        -------
+        str
+            The global handler name, binding the same owner, nominal
+            tape identities, ordered words, and insertion bound.
+        """
+        return f"__contextual_edit_global_likelihood_{self.observation._digest()}"
+
+    @property
+    def result_type(self) -> TypeExpr:
+        """Return the exact ordered batch type of the scores.
+
+        Returns
+        -------
+        TypeExpr
+            One log probability per fixed pair.
+        """
+        return self.observation.result_type
+
+    def plan(
+        self, channels: Mapping[AttachmentId, ContextualEditChannel]
+    ) -> ContextualEditPlan:
+        """Bind the original live scorer for globally normalized evaluation.
+
+        Parameters
+        ----------
+        channels : Mapping of AttachmentId to ContextualEditChannel
+            Original channels supplied by the runtime caller.
+
+        Returns
+        -------
+        ContextualEditPlan
+            A bounded packed plan retaining the live scorer.
+
+        Raises
+        ------
+        TypeError
+            A supplied channel is outside the required type.
+        ValueError
+            The owner, nominal tape, insertion bound, or budget does not
+            meet the request.
+        """
+        return self.observation._plan(channels, normalization="global")
+
+
 class ContextualEditRuntimeProvider:
     """Bind an authored packed score to the original contextual edit channel.
 
     Parameters
     ----------
-    request : FixedContextualEditRequest
+    request : FixedContextualEditRequest or FixedGlobalContextualEditRequest
         The typed batch and limits carried by checked QIEC data.
     channels : Mapping of AttachmentId to ContextualEditChannel
         Original process-local channels indexed by attachment identity.
@@ -192,7 +295,7 @@ class ContextualEditRuntimeProvider:
 
     def __init__(
         self,
-        request: FixedContextualEditRequest,
+        request: FixedContextualEditRequest | FixedGlobalContextualEditRequest,
         channels: Mapping[AttachmentId, ContextualEditChannel],
     ) -> None:
         self._handler_name = request.handler_name
@@ -278,4 +381,8 @@ class ContextualEditRuntimeProvider:
         )
 
 
-__all__ = ["ContextualEditRuntimeProvider", "FixedContextualEditRequest"]
+__all__ = [
+    "ContextualEditRuntimeProvider",
+    "FixedContextualEditRequest",
+    "FixedGlobalContextualEditRequest",
+]

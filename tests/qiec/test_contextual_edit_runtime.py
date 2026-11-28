@@ -1,5 +1,8 @@
 """Run the original packed contextual model from authored QVR likelihood code."""
 
+from hashlib import sha256
+from itertools import product
+
 import didactic.api as dx
 import pytest
 import torch
@@ -13,6 +16,7 @@ from quivers.qiec import (
     CoreRuntimeProvider,
     ExecutionFailure,
     FixedContextualEditRequest,
+    FixedGlobalContextualEditRequest,
     QiecModule,
     RuntimeConfiguration,
     discharge_module,
@@ -23,7 +27,12 @@ from quivers.qiec import (
 )
 from quivers.qiec.numbers import NumberDomain
 from quivers.transpile import project_for_target
-from tests.test_contextual_edit import _BatchedInputContext, _channel, _enumerate_all
+from tests.test_contextual_edit import (
+    _BatchedInputContext,
+    _StopAfterInsertion,
+    _channel,
+    _enumerate_all,
+)
 
 _MODULE = "checked_contextual_edit_test"
 _CHANNEL = AttachmentId.derive(_MODULE, "conditional_edit", "scorer")
@@ -44,7 +53,12 @@ def _request(**changes):
 
 
 def _native(request, *, width=None, scored_prefix=0):
-    width = len(request.inputs) if width is None else width
+    observation = (
+        request.observation
+        if isinstance(request, FixedGlobalContextualEditRequest)
+        else request
+    )
+    width = len(observation.inputs) if width is None else width
     result = f"Tensor[LogWeight]([{width}])"
     handler = request.handler_name
     source = f"""instance batch : Compute[Unit, {result}]
@@ -216,3 +230,150 @@ def test_native_log_shape_and_extreme_finite_weight():
     wrong_shape = _channel(nn.Identity(), bound=0, output_size=1)
     with pytest.raises(ExecutionFailure, match="floating tensor of shape"):
         _run(module, ContextualEditRuntimeProvider(request, {_CHANNEL: wrong_shape}))
+
+
+def test_checked_global_neural_scores_and_refits_match_complete_raw_paths():
+    words = ((0, 1), (0, 2), ())
+    batches = [
+        tuple(
+            word for n in range(2 * len(x) + 2) for word in product(range(2), repeat=n)
+        )
+        for x in words
+    ]
+    pairs = tuple(
+        (x, y) for x, batch in zip(words, batches, strict=True) for y in batch
+    )
+    pairs = (*pairs, (words[0], (0,) * 6))
+    observation = _request(
+        inputs=tuple(x for x, _ in pairs),
+        outputs=tuple(y for _, y in pairs),
+        max_states=4_000,
+        max_work=16_000,
+    )
+    request = FixedGlobalContextualEditRequest(observation=observation)
+    wire = dumps(request)
+    request = loads(wire)
+    assert (
+        isinstance(request, FixedGlobalContextualEditRequest) and dumps(request) == wire
+    )
+    scorer = _BatchedInputContext()
+    channel = _channel(scorer)
+    provider = ContextualEditRuntimeProvider(request, {_CHANNEL: channel})
+    compiled = _native(request)
+    owners = tuple(scorer.parameters())
+    assert all(a is b for a, b in zip(channel.parameters(), owners, strict=True))
+    chosen = tuple(pairs.index((x, (1,))) for x in words[:2])
+    first = {word: observation.inputs.index(word) for word in words}
+    optimizer = torch.optim.SGD(owners, lr=0.15)
+    previous = None
+    for epoch in range(2):
+        report = _run(compiled, provider)
+        assert report.result_type == request.result_type
+        assert scorer.calls == 2 * epoch + 1
+        got = report.value
+        assert isinstance(got, torch.Tensor) and got.shape == (130,)
+        assert got[-1].item() == -torch.inf
+        logits = scorer(observation.inputs)
+        expected = {
+            x: _enumerate_all(logits, x, first[x], 2, 1, local=False) for x in words
+        }
+        oracle = torch.stack([expected[x][y] for x, y in pairs[:-1]])
+        torch.testing.assert_close(got[:-1].exp(), oracle, rtol=3e-14, atol=3e-14)
+        for x in words:
+            indices = [i for i, (source, _) in enumerate(pairs[:-1]) if source == x]
+            total = got[indices].exp().sum()
+            torch.testing.assert_close(total, total.new_ones(()), rtol=0, atol=4e-15)
+            for gradient in torch.autograd.grad(total, owners, retain_graph=True):
+                torch.testing.assert_close(
+                    gradient, torch.zeros_like(gradient), rtol=0, atol=4e-14
+                )
+        for gradient in torch.autograd.grad(got[-1], owners, retain_graph=True):
+            assert torch.count_nonzero(gradient).item() == 0
+        assert got[chosen[0]].item() != got[chosen[1]].item()
+        wanted = torch.autograd.grad(-oracle[list(chosen)].log().sum(), owners)
+        optimizer.zero_grad()
+        (-got[list(chosen)].sum()).backward()
+        for owner, reference in zip(owners, wanted, strict=True):
+            torch.testing.assert_close(owner.grad, reference, rtol=3e-14, atol=3e-14)
+        if previous is not None:
+            assert not torch.equal(got, previous)
+        previous = got.detach()
+        optimizer.step()
+
+
+def test_checked_global_uses_distinct_identity_and_exact_combined_limits():
+    legacy = _request()
+    assert sha256(dumps(legacy).encode()).hexdigest() == (
+        "fb5567a9d00b1cd0fadab66bdb35f28a76e117b867ea49bd81a7ce3e01245996"
+    )
+    assert legacy.handler_name == (
+        "__contextual_edit_likelihood_"
+        "e7a7cc393beab48ed676e783fb32ce6019789f4e822edc48c8911e1d88c0a93c"
+    )
+    observed = _request(
+        inputs=((), ()),
+        outputs=((), (0,)),
+        output_alphabet=("outputs", 1),
+        max_states=7,
+        max_work=33,
+    )
+    request = FixedGlobalContextualEditRequest(observation=observed)
+    scorer = _StopAfterInsertion(offset=1e300)
+    channel = _channel(scorer, bound=1, output_size=1)
+    channels = {_CHANNEL: channel}
+    assert request.result_type == observed.result_type
+    assert request.handler_name != observed.handler_name
+    for cap, message in (
+        ({"max_work": 31}, "suffix action cells"),
+        ({"max_work": 32}, "observations"),
+        ({"max_states": 3}, "suffix chart"),
+        ({"max_states": 6}, "exceeds max_states"),
+    ):
+        limited = request.with_(observation=observed.with_(**cap))
+        assert limited.handler_name == request.handler_name
+        with pytest.raises(RelationLimitError, match=message):
+            ContextualEditRuntimeProvider(limited, channels)
+    with pytest.raises(ValueError, match="nominal tapes"):
+        ContextualEditRuntimeProvider(
+            request.with_(observation=observed.with_(output_alphabet=("Other", 1))),
+            channels,
+        )
+    assert scorer.calls == 0
+
+    compiled = _native(request)
+    provider = ContextualEditRuntimeProvider(request, channels)
+    reversed_request = request.with_(observation=observed.with_(outputs=((0,), ())))
+    for stale in (observed, reversed_request):
+        assert stale.result_type == request.result_type
+        with pytest.raises(ExecutionFailure, match="unknown fixed relation handler"):
+            _run(compiled, ContextualEditRuntimeProvider(stale, channels))
+    with pytest.raises(ExecutionFailure, match="incompatible fixed relation handler"):
+        _run(_native(request, width=1), provider)
+    assert scorer.calls == 0
+
+    report = _run(compiled, provider).value
+    assert isinstance(report, torch.Tensor)
+    torch.testing.assert_close(
+        report.exp(), report.new_tensor((0.25, 0.75)), rtol=0, atol=1e-15
+    )
+    assert torch.autograd.grad(report[1].exp(), scorer.stop)[0].item() == pytest.approx(
+        3 / 16
+    )
+    with pytest.raises(ExecutionFailure, match="binary64 logits"):
+        _run(
+            compiled,
+            ContextualEditRuntimeProvider(
+                request,
+                {
+                    _CHANNEL: _channel(
+                        _StopAfterInsertion(dtype=torch.float32), output_size=1
+                    )
+                },
+            ),
+        )
+    discharged = discharge_module(compiled)
+    for target in ("stan", "bugs", "jags"):
+        assert any(
+            item.computation == "observe" and request.handler_name in item.reason
+            for item in project_for_target(compiled, discharged, target).obstacles
+        )
