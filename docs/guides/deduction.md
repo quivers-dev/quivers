@@ -1489,6 +1489,71 @@ The program's `Random` operation draws one form and replay scores the
 same form under the current grammar weights. Summing the joint scores
 of all supported forms recovers the exact response likelihood above.
 
+##### Execution costs
+
+Loading this source checks the two deduction declarations, computation bodies,
+and program entries, then retains a validated QIEC module. Preparing a
+`Model` also extracts the chosen entry's schema. Charge parsing, lowering,
+and kernel validation to preparation, with the generated declarations and
+bodies counted in that work. The first `run_program` for a module and entry
+builds its score wrapper and resolves the registry and reachable handlers.
+Later invocations can reuse those objects. Entry selection and
+foreign handler configuration still scan declarations on each invocation.
+The entry converts and validates its host arguments and checks its return
+value. It instantiates the static telescope. A new specialization pays for
+substitution through the visited types and body. Here `pack_tokens` builds
+the length-two sentence inside QVR, and both prover calls specialize at
+`1`. Value validation looks through the providers from last to first until it
+finds a validator for the type. Include conversion and validation work at
+each boundary.
+Dispatch searches outward through the frames to the matching handler.
+Address construction and tracing also depend on the frame paths and events.
+[The execution API](../api/qiec/execution.md) describes these checks.
+
+The packed parser converts lexical arguments and weights on each run, scans
+the sentence, and grounds the matching rule applications. Charge this work
+and temporary storage to the indexed chart. In the part of the forest that
+reaches a goal, let $I$, $E$, and $R$ count items, edges, and premise
+references. The topological fold reads each useful edge and its premises
+and keeps one live log weight per item, using $O(1+I+E+R)$ scalar work
+after finding those ancestors. Each of the $G$ full-span goal items
+supplies one form and log mass to the grouping. These forms are nullary,
+so expected hash-table work, log sums, and normalization together cost
+$O(1+G)$ time and space. The checked program then visits the $K$ positive
+rows, applies `to_claim`, and calls the Boolean least-fixed-point
+prover once per row. It reads the four network parameters once and
+combines one scalar prediction per row. The adapter and response use
+$O(1+K)$ source calls and scalar operations.
+Add the prover's closure work for each call, plus specialization, dispatch,
+and any attached scorer's execution and validation. The displayed sentence
+has seven forest edges and six premise references. The two grouped forms
+produce two prover calls.
+[Weighted lexical outcomes](#weighted-outcomes-of-a-lexical-deduction)
+describes the chart and its observable.
+
+When the response depends on a nonlinear code for each proof,
+`assess_encoded` takes the explicit proof route. Its structural preflight
+precedes proof reification.
+The proof list, the two checked folds, and their returned values incur work
+in the unfolded proof sizes, with each operation's own cost counted
+separately. For the grouped route, the temporary forest keeps edges and
+references through the forward query. Autograd retains live values from
+the scalar fold, grouping, and scorer until their backward pass. At fixed
+support the scalar fold and group reductions save at most
+$O(1+I+E+R+G)$ scalar lanes before the response. The fixed-size scorer
+uses $O(1+K)$ additional saved scalar lanes. Tensor selections can
+require dense weight adjoints. The Boolean prover's answers determine
+which response is scored. A trace's provenance count measures the forest
+records. Allocator peak and backward work are separate quantities.
+See [the checked encoding example](#encoding-two-proofs-of-one-logical-form).
+
+Each refit invocation reads the current grammar and network parameters
+and computes fresh masses, predictions, and gradients. For a host loop
+over several cases, add the costs of the invocations and charge shared
+preparation once for the reused module. Keeping several log joints for
+one backward pass can keep several tapes live. The example measures
+single-sentence execution, so it gives no batched speedup estimate.
+
 ## Arc-factored projective dependency trees
 
 `projective_tree_partition` takes a nonempty square `Tensor[Real]([m, m])`
