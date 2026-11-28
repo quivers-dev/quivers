@@ -786,6 +786,50 @@ to be discharged report the checked pruned handler as an obstacle.
 
 ::: quivers.qiec.pruned_string_graph_runtime.PrunedStringGraphRuntimeProvider
 
+### Checked true marginal error for pruned string beliefs
+
+`CertifiedPrunedStringGraphRequest` takes an existing pruned graph
+request and an exact rational total variation goal in $[0,1]$.
+The foreign name binds the graph, ordered candidate axes, requested
+variable, beam, sweep policy, damping, and accuracy goal. The proof
+resource limits can tighten under the same declaration.
+
+The verifier uses the same live binary64 Markov slot snapshot as the
+pruned schedule. On an admitted finite model it compares the exact
+normalization of the selected returned log row with the true marginal
+on that variable's effective finite support. The
+[core verifier](../core/morphisms.md#certified-marginal-error-on-a-bounded-markov-restriction)
+derives the bound from positive acyclic factor weights and bounded
+singleton Gibbs comparison. The derivative of the returned log
+row follows its executed pruned updates.
+
+The report starts with the certificate status, diagnostic, and a
+Boolean for availability of the original pruned report. The fourth
+through eleventh fields give that report in its original order,
+including the executed sweep status, truncation flag, log
+probabilities, and proposal masses. The last fields are `Tensor[String]([2, 2])` and
+`Tensor[Int]([5])`. The two witness rows give the selected
+marginal's total variation bound and the maximum conditional
+influence row sum. Each row contains its hexadecimal numerator
+and denominator as strings. The five counters give conditional
+cells, compared boundary pairs, exact arithmetic work, the largest
+unreduced intermediate bit charge, and directed Decimal work.
+Exact arithmetic includes the comparison with the requested goal.
+
+`certified` means the verified bound meets the requested goal.
+`tolerance_unmet` still returns the original pruned report and a
+valid upper bound, above the requested goal. A schedule can return
+`limit` and meet the independent accuracy goal. Graph support or
+contraction failure, unavailable schedule beliefs, unsupported
+algebra or closure or precision, and resource limits report their
+own conditions. Unavailable reports have an absent pruned report,
+empty witness strings, and zero counters. A target without the
+foreign handler reports the native capability requirement.
+
+::: quivers.qiec.pruned_belief_certificate.CertifiedPrunedStringGraphRequest
+
+::: quivers.qiec.pruned_belief_certificate.CertifiedPrunedStringGraphRuntimeProvider
+
 ::: quivers.qiec.pruned_string_graph_runtime.pruned_string_graph_handler
 
 ## String solver configurations

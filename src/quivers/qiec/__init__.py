@@ -550,6 +550,10 @@ from quivers.qiec.pruned_string_graph_runtime import (
     PrunedStringGraphRuntimeProvider,
     pruned_string_graph_handler,
 )
+from quivers.qiec.pruned_belief_certificate import (
+    CertifiedPrunedStringGraphRequest,
+    CertifiedPrunedStringGraphRuntimeProvider,
+)
 from quivers.qiec.alignment_map_runtime import (
     JointAlignmentMapRequest,
     JointAlignmentMapRuntimeProvider,
@@ -1018,6 +1022,8 @@ __all__ = [
     "JointAlignmentMapDecomposition",
     "JointAlignmentMapGapConfig",
     "PrunedStringBPConfig",
+    "CertifiedPrunedStringGraphRequest",
+    "CertifiedPrunedStringGraphRuntimeProvider",
     "PrunedStringGraphRequest",
     "PrunedStringGraphRuntimeProvider",
     "pruned_string_graph_handler",

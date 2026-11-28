@@ -224,24 +224,32 @@ class PrunedStringGraphRuntimeProvider:
             self._resource_failure = str(error)
             self._plan = None
 
+    @staticmethod
     def _report(
-        self, result: PrunedStringBeliefResult | None, resource_failure: str | None
+        request: PrunedStringGraphRequest,
+        result: PrunedStringBeliefResult | None,
+        resource_failure: str | None,
+        *,
+        unavailable_status: str = "resource_limit",
     ) -> _Report:
         """Pack measured diagnostics and raw proposal scales in typed order.
 
         Parameters
         ----------
+        request : PrunedStringGraphRequest
+            The original typed shapes and selected variable.
         result : PrunedStringBeliefResult or None
             The approximate schedule's result, when it ran.
         resource_failure : str or None
             The unavailable-plan resource diagnostic.
+        unavailable_status : str
+            Status field used when there is no result.
 
         Returns
         -------
         tuple
             The declared product, including explicit availability of proposal rows.
         """
-        request = self._request
         rows = (
             ()
             if result is None
@@ -276,7 +284,7 @@ class PrunedStringGraphRuntimeProvider:
             )
         else:
             masses = like.new_full((request._proposal_count, 3), -torch.inf)
-        status = "resource_limit" if result is None else result.status
+        status = unavailable_status if result is None else result.status
         reason = resource_failure if result is None else result.diagnostic
         sweeps = 0 if result is None else result.sweeps
         residual = None if result is None else result.message_residual
@@ -316,7 +324,7 @@ class PrunedStringGraphRuntimeProvider:
         if argument is not None:
             raise TypeError("a pruned graph query takes a unit argument")
         if self._plan is None:
-            return self._report(None, self._resource_failure)
+            return self._report(self._request, None, self._resource_failure)
         config = self._request.config
         try:
             result = self._plan.run_pruned(
@@ -326,8 +334,8 @@ class PrunedStringGraphRuntimeProvider:
                 damping=config.damping,
             )
         except RelationLimitError as error:
-            return self._report(None, str(error))
-        return self._report(result, None)
+            return self._report(self._request, None, str(error))
+        return self._report(self._request, result, None)
 
     def attach(self, module: QiecModule, attachments: RuntimeAttachments) -> None:
         """Attach the evaluator to its exact typed foreign declaration.
