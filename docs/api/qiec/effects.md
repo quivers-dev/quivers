@@ -478,20 +478,25 @@ assert decision.result.checked == 2
 
 ### Nominal scalar effect equations
 
-`check_scalar_effect_law` checks an `EffectEquation` whose inputs,
-handler state and observed answers are scalar reals. Choose the
-polynomial or rational interpretation when running the check. The
-rational method requires agreement of the two strict domains. A prior
-decision is bound to its selected method as well as the equation and
-handler.
+An `effect_law` can request `method=polynomial` or `method=rational`
+when the two computations' inputs, handler state and returned values
+are scalar reals. Both methods check formal returned values under the
+named handler. The rational method also checks the two strict domains,
+including divisions whose results are unused. If it cannot establish a
+common domain, or the check exceeds its work limit, the obligation
+remains unresolved. Finite checks are the default when `method` is
+omitted.
 
 The example checks additivity for an operation whose handler divides
 its argument by the supplied scale. Both sides are defined when that
-scale is nonzero.
+scale is nonzero. The left side requests `transform` once and the right
+side requests it twice. Their formal equality allows different traces
+and different rounding in finite-precision execution. Discharge and
+target selection still use their own checked rules.
 
+<!-- python: run -->
 ```python
 from quivers.dsl import Compiler, parse
-from quivers.qiec import EffectEquation, check_scalar_effect_law
 
 source = """
 effect Scale
@@ -512,18 +517,19 @@ define separate(a : Real, b : Real) : Real !{scaling} =
     let first <- perform scaling.transform(a)
     let second <- perform scaling.transform(b)
     return first + second
+
+define scaled_sum(a : Real, b : Real, s : Real) : Real !{} =
+    handle scaling with divide(s) in
+        combined(a, b)
+
+effect_law additivity [instance=scaling, operations=[transform], left=combined, right=separate, handlers=[divide], method=rational]
 """
-module = Compiler(parse(source), module_name="scale-effect-law").qiec_module
-assert module is not None
-instance = next(item.entry for item in module.instances if item.name == "scaling")
-effect = next(item for item in module.effects if item.ref.id == instance.effect.id)
-roots = {item.name: item.id for item in module.computations}
-equation = EffectEquation(
-    effect.ref.id, "additivity", instance.instance, (effect.operations[0].id,),
-    roots["combined"], roots["separate"],
-)
-decision = check_scalar_effect_law(module, equation, module.handlers[0].id, method="rational")
-assert decision.certified
+compiler = Compiler(parse(source), module_name="scale-effect-law")
+plan = compiler.effect_plan("scaled_sum")
+(report,) = plan.laws
+decision = report.decision
+assert report.status == "checked"
+assert decision is not None and decision.certified
 assert decision.result.domain_polynomial == (((0, 0, 1), 1),)
 ```
 
@@ -538,19 +544,16 @@ checks these identifiers against the module and assigns one statement to
 each effect's law name. Use the indicated exact checker on the module
 and equation to obtain a decision.
 
-The bundle round-trips with `dumps` and `loads`. The obligation in this
-example requests a rational check of the scale law above.
+The bundle round-trips with `dumps` and `loads`. A prior decision is
+bound to the checked implementation, equation, handler and method.
+The rational check of the scale law can be run again after decoding
+its obligation.
 
+<!-- python: run -->
 ```python
-from quivers.qiec import EffectLawBundle, EffectLawObligation, dumps, loads
+from quivers.qiec import EffectLawBundle, check_scalar_effect_law, dumps, loads
 
-bundle = EffectLawBundle(
-    module=module,
-    obligations=(
-        EffectLawObligation(equation=equation, handler=module.handlers[0].id, method="rational"),
-    ),
-)
-decoded = loads(dumps(bundle))
+decoded = loads(dumps(plan.bundle))
 assert isinstance(decoded, EffectLawBundle)
 obligation = decoded.obligations[0]
 assert obligation.method == "rational"
@@ -643,7 +646,7 @@ assert stage.rewrite is not None and stage.rewrite.companions == ()
 
 An `effect_law` declaration names the instance, the operations used by
 the equation, and its two named computations. The `handlers` entry
-requests a separate finite check for each implementation. The check
+requests a separate check for each implementation. The default finite check
 enumerates the common input values and each handler's initial state. A
 Boolean product can supply a continuation table, with one answer
 for each Boolean input.

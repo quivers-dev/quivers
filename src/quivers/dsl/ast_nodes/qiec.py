@@ -1115,7 +1115,7 @@ class QiecEffectInstanceDecl(Statement):
 
 
 class QiecEffectLawDecl(Statement):
-    """One authored nominal equation and its finite handler checks.
+    """One authored nominal equation and its exact handler checks.
 
     The equation refers to existing named computations and a concrete
     effect instance. Each handler listed requests its own exact check.
@@ -1138,6 +1138,8 @@ class QiecEffectLawDecl(Statement):
         The 1-based source line and 0-based column.
     kind
         The discriminator, always `"effect_law_decl"`.
+    method
+        The checking method requested for each listed handler.
     """
 
     name: str
@@ -1150,6 +1152,7 @@ class QiecEffectLawDecl(Statement):
     line: int = 0
     col: int = 0
     kind: Literal["effect_law_decl"] = "effect_law_decl"
+    method: Literal["finite", "polynomial", "rational"] = "finite"
 
 
 class QiecHandlerInterchangeDecl(Statement):

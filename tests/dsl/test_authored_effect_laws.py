@@ -120,11 +120,14 @@ def test_authored_law_checks_the_real_implementation_and_keeps_the_source_observ
 
     declaration = parse(_SOURCE + _DECLARATION).statements[-1]
     assert isinstance(declaration, QiecEffectLawDecl)
+    assert declaration.method == "finite"
     emitted = module_to_source(parse(_SOURCE + _DECLARATION))
     assert module_to_source(parse(emitted)) == emitted
     reparsed = parse(emitted).statements[-1]
     assert isinstance(reparsed, QiecEffectLawDecl)
     assert reparsed.handlers == declaration.handlers
+    explicit = _DECLARATION.replace("]]", "], method=finite]")
+    assert module_to_source(parse(_SOURCE + explicit)) == emitted
     assert loads(dumps(plan.bundle)) == plan.bundle
     assert plan.check_target("pyro").laws == plan.laws
     assert plan.target_evidence("pyro") == plain.effect_plan(
@@ -215,9 +218,25 @@ def test_duplicate_nominal_law_name_fails_at_second_declaration():
         (
             "handlers=[state, constant]",
             "method=polynomial",
-            "unexpected effect law option",
+            "missing effect law options handlers",
         ),
         ("handlers=[state, constant]", "trust=assumed", "unexpected effect law option"),
+        (
+            "instance=cell",
+            "instance=cell, guards=[safe]",
+            "unexpected effect law option",
+        ),
+        (
+            "instance=cell",
+            "instance=cell, method=unknown",
+            "must be finite, polynomial, or rational",
+        ),
+        ("instance=cell", "instance=cell, method=1", "needs an identifier"),
+        (
+            "instance=cell",
+            "instance=cell, method=rational, method=polynomial",
+            "duplicate effect law option",
+        ),
         (
             "right=write_immediate",
             "unused=write_immediate",
@@ -231,8 +250,11 @@ def test_duplicate_nominal_law_name_fails_at_second_declaration():
         ),
     ],
 )
-def test_law_options_are_exactly_the_typed_finite_declaration(
-    original, changed, reason
-):
+def test_law_options_are_exactly_the_typed_declaration(original, changed, reason):
     with pytest.raises(ParseError, match=reason):
         parse(_DECLARATION.replace(original, changed))
+
+
+def test_interchange_keeps_its_distinct_options() -> None:
+    with pytest.raises(ParseError, match="takes only its interchange option"):
+        parse("effect_law reorder [interchange=[one, two], method=rational]\n")

@@ -349,11 +349,11 @@ def _walk_qiec_statement(t: _Tree, vid: str):
 def _walk_effect_law(
     t: _Tree, vid: str, docs: tuple[str, ...], line: int, col: int
 ) -> QiecEffectLawDecl | QiecHandlerInterchangeDecl:
-    """Read a finite equation or interchange from the shared option block."""
+    """Read a nominal equation or finite interchange from the shared option block."""
     keys = ("instance", "operations", "left", "right", "handlers")
     options: dict[str, OptionEntry] = {}
     for entry in _walk_option_block(t, _required_field(t, vid, "options")):
-        if entry.key not in (*keys, "interchange"):
+        if entry.key not in (*keys, "method", "interchange"):
             raise ParseError(
                 f"unexpected effect law option {entry.key!r} at line "
                 f"{entry.line}, col {entry.col}"
@@ -417,6 +417,13 @@ def _walk_effect_law(
             f"missing effect law options {', '.join(missing)} at line {line}, col {col}"
         )
 
+    method = name("method") if "method" in options else "finite"
+    if method not in ("finite", "polynomial", "rational"):
+        entry = options["method"]
+        raise ParseError(
+            f"effect law method {method!r} must be finite, polynomial, or rational "
+            f"at line {entry.line}, col {entry.col}"
+        )
     return QiecEffectLawDecl(
         name=_field_text(t, vid, "name"),
         instance=name("instance"),
@@ -427,6 +434,7 @@ def _walk_effect_law(
         docs=docs,
         line=line,
         col=col,
+        method=cast(Literal["finite", "polynomial", "rational"], method),
     )
 
 

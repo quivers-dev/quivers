@@ -1036,10 +1036,11 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         lines = _doc_lines(stmt.docs, indent)
         operations = ", ".join(stmt.operations)
         handlers = ", ".join(stmt.handlers)
+        method = "" if stmt.method == "finite" else f", method={stmt.method}"
         lines.append(
             f"{_pad(indent)}effect_law {stmt.name} [instance={stmt.instance}, "
             f"operations=[{operations}], left={stmt.left}, right={stmt.right}, "
-            f"handlers=[{handlers}]]"
+            f"handlers=[{handlers}]{method}]"
         )
         return "\n".join(lines)
     if isinstance(stmt, QiecHandlerDecl):

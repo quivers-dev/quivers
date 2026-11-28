@@ -1,4 +1,4 @@
-"""Resolve authored finite law declarations against a checked QIEC module."""
+"""Resolve authored law declarations against a checked QIEC module."""
 
 from __future__ import annotations
 
@@ -103,7 +103,7 @@ def _authored_effect_law_obligations(
                 )
             obligations.append(
                 EffectLawObligation(
-                    equation=equation, handler=handler.id, method="finite"
+                    equation=equation, handler=handler.id, method=declaration.method
                 )
             )
     return tuple(obligations)
