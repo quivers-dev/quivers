@@ -1402,6 +1402,15 @@ Coordinates follow the order in `plan.visits` and use integers or
 fractions. Construction checks limits on source steps, noise
 coordinates, and polynomial and moment work.
 
+For a draw $x = \mu + \sigma z$, holding the base noise $z$ fixed
+makes the directional derivative of its trace log density
+$-\dot{\sigma}/\sigma$, even when its location $\mu$ depends on
+earlier draws. Conditioning on the sampled value holds $x$ fixed and can give a
+different derivative at the same value and log density. The native
+trace attributes each density contribution to its originating draw.
+The emitted Pyro model carries that density on the addressed sample
+node and emits authored score requests as separate factors.
+
 ```python
 from quivers.dsl import Compiler, parse
 from quivers.qiec import Bind, Perform, SiteEstimator, plan_normal_pathwise
