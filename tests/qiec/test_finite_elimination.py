@@ -2143,7 +2143,10 @@ def test_weighted_state_bound_clips_before_materializing_a_wide_domain(monkeypat
     identity = module.computations[0].id
     boolean = elimination._shape(elimination.BOOL)
     chain = elimination._WeightedChain(
-        identity, (boolean,) * 4096, ((identity, identity, identity),) * 1024, identity
+        identity,
+        (boolean,) * 4096,
+        (((identity, identity), identity),) * 1024,
+        identity,
     )
 
     def refuse_enumeration(*args):
@@ -2384,3 +2387,324 @@ define draws_then_updates(ordered : Bool, state : (Bool * Bool), b : Bool) : (Bo
             ("ordered",),
             discharge_weighted_handlers=True,
         )
+
+
+def _ternary_weighted_source(depth, *, ranked=False):
+    header = _product_state_source(2).split("effect Weighted", 1)[0]
+    state = "(Bool * Bool)"
+    header += f"""
+effect Weighted3
+    distribute : {_MATRIX} * {_MATRIX} * {_MATRIX} -> {state}
+
+instance choice : Weighted3
+
+handler fold3 for Weighted3 : {_MATRIX} -> {_MATRIX} [coverage=total, forwards=none, implementation=authored]
+    distribute(w0 : {_MATRIX}, w1 : {_MATRIX}, w2 : {_MATRIX}) resumes omega =>
+        let v0 <- resume((false, false))
+        let v1 <- resume((true, false))
+        let v2 <- resume((false, true))
+        let p0 <- multiply(w0, v0)
+        let p1 <- multiply(w1, v1)
+        let p2 <- multiply(w2, v2)
+        let prefix <- add(p0, p1)
+        add(prefix, p2)
+
+define initial(ordered : Bool) : {state} !{{}} =
+    return (false, false)
+
+define weight(ordered : Bool, state : {state}, tag : {state}) : {_MATRIX} !{{}} =
+    if ordered then
+        if tag[1] then
+            return (false, false, false, true)
+        else
+            if tag[0] then
+                if state[0] then
+                    return (false, false, true, false)
+                else
+                    return (false, true, false, false)
+            else
+                return (true, false, false, true)
+    else
+        return (true, false, false, true)
+
+define advance(ordered : Bool, state : {state}, tag : {state}) : {state} !{{}} =
+    if tag[0] then
+        return (true, state[0])
+    else
+        if tag[1] then
+            return (true, state[0])
+        else
+            return state
+
+define finish(ordered : Bool, state : {state}) : {_MATRIX} !{{}} =
+    if state[1] then
+        return (true, false, false, true)
+    else
+        return (false, false, false, false)
+"""
+    entry = f"""
+define chain(ordered : Bool) : {_MATRIX} !{{}} =
+    handle choice with fold3 in
+        let s0 <- initial(ordered)
+"""
+    layer = """        let w{i}a <- weight(ordered, {previous}, (false, false))
+        let w{i}b <- weight(ordered, {previous}, (true, false))
+        let w{i}c <- weight(ordered, {previous}, (false, true))
+        let b{i} <- perform choice.distribute(w{i}a, w{i}b, w{i}c)
+        let s{following} <- advance(ordered, {previous}, b{i})
+"""
+    if ranked:
+        loop = f"""
+define loop(n : Int, ordered : Bool, state : {state}) : {_MATRIX} !{{choice}} =
+    if n <= 0 then
+        finish(ordered, state)
+    else
+"""
+        loop += layer.format(i=0, previous="state", following=1)
+        loop += "        loop(n - 1, ordered, s1)\n"
+        return header + loop + entry + f"        loop({depth}, ordered, s0)\n"
+    layers = "".join(
+        layer.format(i=i, previous=f"s{i}", following=i + 1) for i in range(depth)
+    )
+    return header + entry + layers + f"        finish(ordered, s{depth})\n"
+
+
+def _enumerate_ternary_matrix_words(depth, ordered, *, omit=False, reverse=False):
+    """Enumerate occurrence words using counts and ordinary GF(2) products."""
+    total = _EMPTY
+    for word in product(range(2 if omit else 3), repeat=depth):
+        if sum(tag > 0 for tag in word) < 2:
+            continue
+        seen = False
+        weights = []
+        for tag in word:
+            weights.append(
+                (_IDENTITY, _E21 if seen else _E12, _E22)[tag] if ordered else _IDENTITY
+            )
+            seen = seen or tag > 0
+        value = _IDENTITY
+        for weight in reversed(weights) if reverse else weights:
+            value = tuple(
+                bool(sum(value[2 * i + k] * weight[2 * k + j] for k in range(2)) % 2)
+                for i, j in _MATRIX_CASES
+            )
+        total = tuple(a ^ b for a, b in zip(total, value, strict=True))
+    return total
+
+
+@pytest.mark.parametrize(
+    ("depth", "ranked"), ((2, False), (3, False), (6, False), (6, True))
+)
+def test_multiway_weighted_chain_keeps_each_ordered_occurrence(depth, ranked):
+    original = _compiled(
+        _ternary_weighted_source(depth, ranked=ranked), "weighted-ternary"
+    )
+    wire = dumps(original)
+    module = loads(wire)
+    factors = _source_factors(module, ("chain", ("ordered",)))
+    expected = tuple(_enumerate_ternary_matrix_words(depth, x) for x in (False, True))
+    assert expected == (_EMPTY, (True,) * 4 if depth % 2 == 0 else _EMPTY)
+    plan = eliminate_finite_source(
+        module,
+        _algebra(module, _EMPTY, _IDENTITY),
+        factors,
+        ("ordered",),
+        discharge_weighted_handlers=True,
+        max_weighted_state_cells=8 * depth,
+    )
+    assert plan.result.factor.cells == expected
+    assert plan.result.proof.noncommutative is not None
+    assert plan.weighted_chain_computations == (factors[0].computation,)
+    assert plan.weighted_chain_state_cells == 6 * depth
+    nonterminal = 2 * (3 * depth - 3)
+    assert plan.weighted_chain_helper_calls == 2 * (1 + 3) + 6 * nonterminal
+    assert plan.weighted_chain_work == FiniteEliminationWork(
+        2 * nonterminal, 3 * nonterminal
+    )
+    for ordered, answer in zip((False, True), expected, strict=True):
+        result = run_named(module, "chain", (ordered,), fuel=2_000_000)
+        assert result.value == answer
+        requests = {
+            event.detail["address"]
+            for event in result.trace
+            if event.event == "operation.requested"
+        }
+        assert len(requests) == (3**depth - 1) // 2
+        assert sum(
+            event.event == "resumption.invoked" for event in result.trace
+        ) == 3 * len(requests)
+    if depth == 2:
+        assert _enumerate_ternary_matrix_words(depth, False, omit=True) == _IDENTITY
+        assert _enumerate_ternary_matrix_words(depth, True, omit=True) == _E11
+    if depth == 6:
+        (obstacle,) = discharge_module(module).obstacles
+        assert obstacle.kind == ("recursion" if ranked else "growth")
+    assert dumps(module) == wire
+
+
+@pytest.mark.parametrize("ranked", (False, True))
+def test_multiway_weighted_chain_checks_the_arity_bound_before_evaluating(
+    ranked, monkeypatch
+):
+    depth = (1 << 63) - 1 if ranked else 6
+    module = _compiled(
+        _ternary_weighted_source(depth, ranked=ranked), "weighted-ternary-cap"
+    )
+
+    def refuse_evaluation(*args):
+        pytest.fail(
+            "the multiway cell limit must precede source and algebra evaluation"
+        )
+
+    monkeypatch.setattr(elimination, "_evaluate_finite", refuse_evaluation)
+    with pytest.raises(
+        FiniteLawLimit, match=f"need a bound of {8 * depth} state cells, exceeding 47"
+    ):
+        eliminate_finite_source(
+            module,
+            _algebra(module, _EMPTY, _IDENTITY),
+            _source_factors(module, ("chain", ("ordered",))),
+            ("ordered",),
+            discharge_weighted_handlers=True,
+            max_weighted_state_cells=47,
+        )
+
+
+@pytest.mark.parametrize(
+    "mutation", ("wrong operator", "partial", "wrong weight", "wrong summand")
+)
+def test_multiway_weighted_chain_checks_nominal_and_lexical_occurrences(
+    mutation, monkeypatch
+):
+    source = _ternary_weighted_source(2)
+    message = "finite literal resumptions"
+    if mutation == "wrong operator":
+        source += f"""
+define backwards(a : {_MATRIX}, b : {_MATRIX}) : {_MATRIX} !{{}} =
+    multiply(b, a)
+"""
+        for case in range(3):
+            source = source.replace(
+                f"multiply(w{case}, v{case})", f"backwards(w{case}, v{case})"
+            )
+    elif mutation == "partial":
+        source = source.replace(
+            "resume((true, false))", "resume(((1.0 / 1.0) > 0.0, false))"
+        )
+    elif mutation == "wrong weight":
+        source = source.replace(
+            "choice.distribute(w0a, w0b, w0c)", "choice.distribute(w0a, w0b, w0b)"
+        )
+        message = "fixed finite-state chain"
+    else:
+        source = source.replace("add(prefix, p2)", "add(prefix, p1)")
+    module = _compiled(source, "weighted-ternary-invalid")
+    if mutation == "wrong operator":
+        assert (
+            run_named(module, "chain", (True,)).value
+            == _enumerate_ternary_matrix_words(2, True, reverse=True)
+            == _EMPTY
+        )
+    if mutation == "partial":
+        assert run_named(module, "chain", (True,)).value == (True,) * 4
+
+    def refuse_evaluation(*args):
+        pytest.fail("the invalid multiway occurrence must start no evaluation")
+
+    monkeypatch.setattr(elimination, "_evaluate_finite", refuse_evaluation)
+    with pytest.raises(FiniteLawUnsupported, match=message):
+        eliminate_finite_source(
+            module,
+            _algebra(module, _EMPTY, _IDENTITY),
+            _source_factors(module, ("chain", ("ordered",))),
+            ("ordered",),
+            discharge_weighted_handlers=True,
+        )
+
+
+def test_four_way_weighted_chain_keeps_repeated_unit_and_zero_primal_tangent():
+    source = (
+        _FACTOR_DUAL_ALGEBRA
+        + """
+effect Weighted4
+    distribute : (Bool * Bool) * (Bool * Bool) * (Bool * Bool) * (Bool * Bool) -> Unit
+
+instance choice : Weighted4
+
+handler fold4 for Weighted4 : (Bool * Bool) -> (Bool * Bool) [coverage=total, forwards=none, implementation=authored]
+    distribute(w0 : Bool * Bool, w1 : Bool * Bool, w2 : Bool * Bool, w3 : Bool * Bool) resumes omega =>
+        let v0 <- resume(unit)
+        let v1 <- resume(unit)
+        let v2 <- resume(unit)
+        let v3 <- resume(unit)
+        let p0 <- multiply(w0, v0)
+        let p1 <- multiply(w1, v1)
+        let p2 <- multiply(w2, v2)
+        let p3 <- multiply(w3, v3)
+        let prefix <- add(p0, p1)
+        let subtotal <- add(prefix, p2)
+        add(subtotal, p3)
+
+define initial(x : Bool) : Unit !{} =
+    return unit
+
+define one(x : Bool, state : Unit, tag : Unit) : Bool * Bool !{} =
+    return (true, false)
+
+define tangent(x : Bool, state : Unit, tag : Unit) : Bool * Bool !{} =
+    return (x, true)
+
+define primal(x : Bool, state : Unit, tag : Unit) : Bool * Bool !{} =
+    return (x, false)
+
+define zero(x : Bool, state : Unit, tag : Unit) : Bool * Bool !{} =
+    return (false, false)
+
+define advance(x : Bool, state : Unit, tag : Unit) : Unit !{} =
+    return unit
+
+define finish(x : Bool, state : Unit) : Bool * Bool !{} =
+    return (true, false)
+
+define loop(n : Int, x : Bool, state : Unit) : Bool * Bool !{choice} =
+    if n <= 0 then
+        finish(x, state)
+    else
+        let a <- one(x, state, unit)
+        let b <- tangent(x, state, unit)
+        let c <- primal(x, state, unit)
+        let d <- zero(x, state, unit)
+        let tag <- perform choice.distribute(a, b, c, d)
+        let next_state <- advance(x, state, tag)
+        loop(n - 1, x, next_state)
+
+define chain(x : Bool) : Bool * Bool !{} =
+    handle choice with fold4 in
+        let state <- initial(x)
+        loop(3, x, state)
+"""
+    )
+    module = _compiled(source, "weighted-four-way-dual")
+    plan = eliminate_finite_source(
+        module,
+        _algebra(module, (False, False), (True, False)),
+        _source_factors(module, ("chain", ("x",))),
+        ("x",),
+        discharge_weighted_handlers=True,
+        max_weighted_state_cells=8,
+    )
+    # The four branches have the same successor. The sum of weights is
+    # 1 + (x + epsilon) + x + 0 = 1 + epsilon over GF(2).
+    expected = ((True, True), (True, True))
+    assert plan.result.factor.cells == expected
+    assert (
+        tuple(run_named(module, "chain", (x,)).value for x in (False, True)) == expected
+    )
+    assert plan.weighted_chain_state_cells == 8
+    assert plan.weighted_chain_helper_calls == 2 * (1 + 8 * 3 + 1)
+    assert plan.weighted_chain_work == FiniteEliminationWork(18, 24)
+    mutant = _compiled(
+        source.replace("return (x, true)", "return (x, false)"),
+        "weighted-four-way-drop-tangent",
+    )
+    assert run_named(mutant, "chain", (False,)).value == (True, False)

@@ -1442,37 +1442,45 @@ assert weighted_table.source_evaluations == 4
 The same weighted opt-in accepts a fixed sequence of requests when the
 source carries a state of type `Bool`, `Unit`, or a finite product of
 these types. A named pure initializer takes the factor inputs. Each
-transition returns that same checked state type. At each layer, two named
-pure calls take those inputs, the current state, and `false` or `true` to
-form the weights. The request uses those exact weights on the installed
-instance. Its response is the
-last argument to a named pure call that computes the next state from the
-same inputs and state. The terminal call sees the factor inputs and final
-state. Each helper has an acyclic pure finite call graph.
+transition returns that same checked state type. The binary clause resumes
+with `false` and then `true`. A multiway chain can use an authored clause
+with three or more explicit literal responses of one finite type. Each
+response occurrence has a corresponding weight and left product. The
+clause adds the products from left to right with the declared algebra.
 
-Write $s_b=T_i(a,s,b)$ for the response-dependent transition at layer $i$,
+At each layer, one named pure call per occurrence takes the fixed inputs,
+current state, and the corresponding response literal to form its weight.
+The request uses those weights in order on the installed instance. A
+named pure transition uses the fixed inputs, state, and actual response.
+The terminal call sees the factor inputs and final state. Each helper has
+an acyclic pure finite call graph.
+
+Write $s_j=T_i(a,s,c_j)$ for the transition at layer $i$ on response $c_j$,
 with fixed factor input $a$. The table shares the suffix value for
-histories with the same layer and state. It still computes both terms
-of $V_i(s)=w_{i,0}(a,s)V_{i+1}(s_0)+w_{i,1}(a,s)V_{i+1}(s_1)$, even if both
-terms reach the same state. This keeps the order of multiplication and
+histories with the same layer and state. The ordered sum
+$V_i(s)=\sum_j w_{i,j}(a,s)V_{i+1}(s_j)$ retains every term, including terms
+with equal responses or successors. This keeps the order of multiplication and
 works for noncommutative products. Request addresses and individual shot
 visits remain observable in a source run. The projected table records
 the completed carrier value, including any formal tangent coefficients.
 
-For a state type with $D$ inhabitants, layer $i$ reaches at most
-$\min(D,2^i)$ states, including the terminal layer at the chain's depth.
+For a state type with $D$ inhabitants and $U$ distinct response literals,
+layer $i$ reaches at most $\min(D,U^i)$ states, including the terminal layer
+at the chain's depth.
 The planner sums these bounds over all layers and factor cells against
 `max_weighted_state_cells` before evaluating helpers. The bound counts
-logical state cells. Storing and comparing a product key also takes work
-in its tuple payload. The result reports the number of states actually
-evaluated, the helper calls, and the arithmetic in the suffix tables.
+logical state cells. For $m$ written occurrences, each reached nonterminal
+cell retains $m$ edges. It makes $m$ weight calls and $m$ transition calls,
+then uses $m$ multiplications and $m-1$ additions.
+Storing and comparing a product key also takes work in its tuple payload.
+The result reports actual state, helper call, and suffix arithmetic counts.
 The contraction reports its arithmetic separately.
 
 A factor can also initialize its state and tail-call one recursive callee
 under this handler with a nonnegative `Int` literal rank. The callee tests
 `n <= 0` and calls the terminal helper at zero. Its positive branch has
 one weighted layer and tail-calls the same declaration at `n - 1` with
-the same outer inputs and the new state of the same type. Both branches
+the same outer inputs and the new state of the same type. All branches
 of the request reduce the rank, so the suffix table applies the same
 ordered recurrence at each smaller rank. The planner checks the entire
 cell bound before it iterates the repeated layer. The rank check admits

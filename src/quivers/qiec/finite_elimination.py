@@ -11,17 +11,17 @@ from math import prod
 
 from quivers.core.elimination import elimination_order
 from quivers.qiec.builtins import BUILTIN_EFFECTS
+from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.discharge import DischargeObstacle, discharge_computation
 from quivers.qiec.effects import (
     EMPTY_ROW,
     EffectRequest,
-    HandlerClauseDef,
     HandlerDef,
     ResumptionGrade,
 )
 from quivers.qiec.execution import ExecutionFailure, run_named
 from quivers.qiec.handler_carriers import classify_handler_carrier
-from quivers.qiec.identifiers import ComputationId, HandlerId
+from quivers.qiec.identifiers import ComputationId, HandlerId, OperationId
 from quivers.qiec.laws import (
     FiniteLawCounterexample,
     FiniteLawLimit,
@@ -59,13 +59,33 @@ from quivers.qiec.terms import (
     PrimitiveApplication,
     Resume,
     Return,
+    TupleValue,
     Value,
     Var,
 )
 from quivers.qiec.types import BOOL, INT, TypeExpr
 
 type _OperationTable = tuple[tuple[int, ...], ...]
-type _WeightedLayer = tuple[ComputationId, ComputationId, ComputationId]
+type _WeightedLayer = tuple[tuple[ComputationId, ...], ComputationId]
+
+
+@dataclass(frozen=True, slots=True)
+class _WeightedClause:
+    """The checked operation and its ordered, closed response occurrences.
+
+    Parameters
+    ----------
+    operation : OperationId
+        The exact nominal operation the handler owns.
+    response_type : TypeExpr
+        The operation's closed finite result type.
+    responses : tuple[tuple[Value, FiniteValue], ...]
+        Each source literal and its host value, in written order.
+    """
+
+    operation: OperationId
+    response_type: TypeExpr
+    responses: tuple[tuple[Value, FiniteValue], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -353,6 +373,8 @@ class _WeightedChain:
     repetitions : int
         One for a straight-line chain, or the proved starting rank for a
         single repeated layer. The counted schedule stays implicit.
+    responses : tuple[FiniteValue, ...]
+        The ordered response at each edge position, with multiplicity.
     """
 
     initial: ComputationId
@@ -360,6 +382,7 @@ class _WeightedChain:
     layers: tuple[_WeightedLayer, ...]
     terminal: ComputationId
     repetitions: int = 1
+    responses: tuple[FiniteValue, ...] = (False, True)
 
 
 def _law_witness(
@@ -1293,14 +1316,42 @@ def _require_pure_factors(
             ) from error
 
 
+def _weighted_response_value(value: Value, message: str) -> FiniteValue:
+    """Read one already typed literal without running a source term.
+
+    Parameters
+    ----------
+    value : Value
+        The checked response expression at an authored resumption.
+    message : str
+        The clause diagnostic for a computed or unsupported response.
+
+    Returns
+    -------
+    FiniteValue
+        The literal value over Boolean, unit, or their finite products.
+
+    Raises
+    ------
+    FiniteLawUnsupported
+        If the expression is not a closed finite literal.
+    """
+    if isinstance(value, LiteralValue):
+        return _observed(_shape(value.type), value.value)
+    if isinstance(value, TupleValue):
+        return tuple(_weighted_response_value(item, message) for item in value.items)
+    raise FiniteLawUnsupported(message)
+
+
 def _weighted_clause(
     owner: NamedComputation,
     scope: Handle,
     handler: HandlerDef,
     algebra: FiniteAlgebra,
     carrier: TypeExpr,
-) -> HandlerClauseDef:
-    """Check a weighted installation and its ordered binary clause.
+    registry: KernelRegistry,
+) -> _WeightedClause:
+    """Check a weighted installation and its explicit ordered clause.
 
     Parameters
     ----------
@@ -1314,16 +1365,18 @@ def _weighted_clause(
         The nominal operations the clause must call in the written order.
     carrier : TypeExpr
         The common result and weight type.
+    registry : KernelRegistry
+        The validated operation and handler signatures.
 
     Returns
     -------
-    HandlerClauseDef
-        The one admitted binary clause.
+    _WeightedClause
+        The operation and each admitted response occurrence.
 
     Raises
     ------
     FiniteLawUnsupported
-        If the installation or clause differs from the binary weighted form.
+        If the installation or clause differs from the ordered weighted form.
     """
     if (
         owner.type.effects != EMPTY_ROW
@@ -1356,62 +1409,85 @@ def _weighted_clause(
             "authored clause and an identity return"
         )
     clause = handler.clauses[0]
+    _, operation = registry.operation(clause.operation)
+    arity = len(clause.parameters)
     if (
-        tuple(parameter.type for parameter in clause.parameters) != (carrier, carrier)
+        arity < 2
+        or any(parameter.type != carrier for parameter in clause.parameters)
         or clause.grade is not ResumptionGrade.UNRESTRICTED
+        or operation.telescope
     ):
         raise FiniteLawUnsupported(
-            f"weighted source factor `{owner.name}` needs two carrier weights "
-            "at a direct Boolean request on the installed instance"
+            f"weighted source factor `{owner.name}` needs at least two carrier weights "
+            "at a monomorphic request on the installed instance"
         )
+    response_shape = _shape(operation.result_type)
     # Only this sequence owns the continuation. Compare locals as well as
     # callees so shadowing, repeated results and interchanged weights fail.
+    kind = "false/true resumptions" if arity == 2 else "finite literal resumptions"
     message = (
-        f"weighted source factor handler `{handler.name}` needs ordered false/true "
-        "resumptions and their weighted sum using the nominal algebra operations"
+        f"weighted source factor handler `{handler.name}` needs ordered {kind} "
+        "and their weighted sum using the nominal algebra operations"
     )
     statement = clause.body
+    if statement is None:
+        raise FiniteLawUnsupported(message)
     bindings: list[Bind] = []
-    for _ in range(4):
+    # One binding per resumption and product. The first arity-2 sums bind
+    # a running total and the last sum is the final call.
+    for _ in range(3 * arity - 2):
         if not isinstance(statement, Bind):
             raise FiniteLawUnsupported(message)
         bindings.append(statement)
         statement = statement.then
-    first, second, left, right = bindings
-    w0, w1 = clause.parameters
-    if (
-        len({local.name for local in (w0, w1, *(bind.binder for bind in bindings))})
-        != 6
+    if len(
+        {local.name for local in clause.parameters} | {b.binder.name for b in bindings}
+    ) != arity + len(bindings):
+        raise FiniteLawUnsupported(message)
+    resumes = bindings[:arity]
+    products = bindings[arity : 2 * arity]
+    sums = bindings[2 * arity :]
+    responses: list[tuple[Value, FiniteValue]] = []
+    for binding in resumes:
+        resume = binding.first
+        if not isinstance(resume, Resume) or resume.arguments:
+            raise FiniteLawUnsupported(message)
+        literal = _weighted_response_value(resume.value, message)
+        responses.append((resume.value, _observed(response_shape, literal)))
+    if arity == 2 and tuple(term for term, _ in responses) != (
+        LiteralValue(type=BOOL, value=False),
+        LiteralValue(type=BOOL, value=True),
     ):
         raise FiniteLawUnsupported(message)
-    for binding, response in ((first, False), (second, True)):
-        resume = binding.first
-        if (
-            not isinstance(resume, Resume)
-            or resume.arguments
-            or resume.value != LiteralValue(type=BOOL, value=response)
-        ):
-            raise FiniteLawUnsupported(message)
-    for call, operator, a, b in (
-        (left.first, algebra.multiplication, w0, first.binder),
-        (right.first, algebra.multiplication, w1, second.binder),
-        (statement, algebra.addition, left.binder, right.binder),
-    ):
+
+    operations = [
+        (weighted.first, algebra.multiplication, weight, resumed.binder)
+        for weighted, weight, resumed in zip(
+            products, clause.parameters, resumes, strict=True
+        )
+    ]
+    subtotal = products[0].binder
+    for addition, weighted in zip(sums, products[1:-1], strict=True):
+        operations.append((addition.first, algebra.addition, subtotal, weighted.binder))
+        subtotal = addition.binder
+    operations.append((statement, algebra.addition, subtotal, products[-1].binder))
+    for call, operator, a, b in operations:
         if (
             not isinstance(call, Call)
             or call.callee != operator
             or call.static_arguments
             or call.effects != EMPTY_ROW
+            or call.result_type != carrier
             or call.arguments != (Var(local=a), Var(local=b))
         ):
             raise FiniteLawUnsupported(message)
-    return clause
+    return _WeightedClause(clause.operation, operation.result_type, tuple(responses))
 
 
 def _check_weighted_request(
     owner: NamedComputation,
     scope: Handle,
-    clause: HandlerClauseDef,
+    clause: _WeightedClause,
     request: EffectRequest,
 ) -> None:
     """Require a direct request on the exact installed instance and operation.
@@ -1422,7 +1498,7 @@ def _check_weighted_request(
         The containing factor.
     scope : Handle
         The weighted installation in this factor.
-    clause : HandlerClauseDef
+    clause : _WeightedClause
         Its verified ordered weighted clause.
     request : EffectRequest
         The request at one ordered layer of the computation.
@@ -1436,10 +1512,10 @@ def _check_weighted_request(
         request.instance != scope.instance
         or request.operation != clause.operation
         or request.static_arguments
-        or request.result_type != BOOL
+        or request.result_type != clause.response_type
     ):
         raise FiniteLawUnsupported(
-            f"weighted source factor `{owner.name}` needs a direct Boolean request "
+            f"weighted source factor `{owner.name}` needs a direct typed request "
             "on the installed instance and operation"
         )
 
@@ -1473,7 +1549,7 @@ def _weighted_rank_operand(value: Value, name: str, rank: Local, constant: int) 
 def _check_weighted_chain(
     owner: NamedComputation,
     scope: Handle,
-    clause: HandlerClauseDef,
+    clause: _WeightedClause,
     carrier: TypeExpr,
     owners: Mapping[ComputationId, NamedComputation],
 ) -> _WeightedChain:
@@ -1485,7 +1561,7 @@ def _check_weighted_chain(
         The selected weighted factor with its fixed outer inputs.
     scope : Handle
         The single installation surrounding the whole chain.
-    clause : HandlerClauseDef
+    clause : _WeightedClause
         Its already verified weighted operation.
     carrier : TypeExpr
         The type of the weights and final value.
@@ -1552,6 +1628,9 @@ def _check_weighted_chain(
     state_type = initial.binder.type
     state_shape = _shape(state_type)
     initial_call = call(initial.first, fixed, state_type)
+    response_terms = tuple(term for term, _ in clause.responses)
+    responses = tuple(value for _, value in clause.responses)
+    arity = len(responses)
 
     def layer(
         following: Computation,
@@ -1559,7 +1638,7 @@ def _check_weighted_chain(
         state: Local,
         used: set[str],
     ) -> tuple[_WeightedLayer, Local, Computation]:
-        """Check one binary layer in the current lexical scope.
+        """Check one ordered weighted layer in the current lexical scope.
 
         Parameters
         ----------
@@ -1583,27 +1662,26 @@ def _check_weighted_chain(
             If the layer uses different operands or observes earlier history.
         """
         bindings: list[Bind] = []
-        for _ in range(4):
+        for _ in range(arity + 2):
             if not isinstance(following, Bind) or following.binder.name in used:
                 raise FiniteLawUnsupported(message)
             used.add(following.binder.name)
             bindings.append(following)
             following = following.then
-        left, right, response, update = bindings
+        weights = bindings[:arity]
+        response, update = bindings[arity:]
         if not isinstance(response.first, Perform) or update.binder.type != state_type:
             raise FiniteLawUnsupported(message)
         request = response.first.request
         _check_weighted_request(owner, scope, clause, request)
-        if request.arguments != (Var(local=left.binder), Var(local=right.binder)):
+        if request.arguments != tuple(Var(local=weight.binder) for weight in weights):
             raise FiniteLawUnsupported(message)
         args = (*fixed, Var(local=state))
         return (
             (
-                call(
-                    left.first, (*args, LiteralValue(type=BOOL, value=False)), carrier
-                ),
-                call(
-                    right.first, (*args, LiteralValue(type=BOOL, value=True)), carrier
+                tuple(
+                    call(weight.first, (*args, term), carrier)
+                    for weight, term in zip(weights, response_terms, strict=True)
                 ),
                 call(update.first, (*args, Var(local=response.binder)), state_type),
             ),
@@ -1669,7 +1747,7 @@ def _check_weighted_chain(
         ):
             raise FiniteLawUnsupported(message)
         return _WeightedChain(
-            initial_call, state_shape, (helpers,), terminal, repetitions=count.value
+            initial_call, state_shape, (helpers,), terminal, count.value, responses
         )
 
     layers: list[_WeightedLayer] = []
@@ -1684,13 +1762,14 @@ def _check_weighted_chain(
         state_shape,
         tuple(layers),
         call(following, (*fixed, Var(local=state)), carrier),
+        responses=responses,
     )
 
 
 def _check_weighted_factor_handlers(
     roots: tuple[NamedComputation, ...],
     owners: Mapping[ComputationId, NamedComputation],
-    handlers: Mapping[HandlerId, HandlerDef],
+    registry: KernelRegistry,
     algebra: FiniteAlgebra,
     carrier: TypeExpr,
 ) -> tuple[set[ComputationId], dict[ComputationId, _WeightedChain]]:
@@ -1702,8 +1781,8 @@ def _check_weighted_factor_handlers(
         The named factors selected for tabulation.
     owners : Mapping[ComputationId, NamedComputation]
         Source computations indexed by their nominal identities.
-    handlers : Mapping[HandlerId, HandlerDef]
-        Source handlers indexed by their nominal identities.
+    registry : KernelRegistry
+        The source handlers and operations indexed by their nominal identities.
     algebra : FiniteAlgebra
         The same declared source algebra used by the contraction.
     carrier : TypeExpr
@@ -1731,7 +1810,7 @@ def _check_weighted_factor_handlers(
             or owner.id in chains
         ):
             continue
-        handler = handlers[scope.handler]
+        handler = registry.handlers[scope.handler]
         if not any(
             clause.grade is ResumptionGrade.UNRESTRICTED for clause in handler.clauses
         ):
@@ -1740,9 +1819,13 @@ def _check_weighted_factor_handlers(
             raise FiniteLawUnsupported(
                 f"weighted source factor handler `{handler.name}` needs a custom effect"
             )
-        clause = _weighted_clause(owner, scope, handler, algebra, carrier)
+        clause = _weighted_clause(owner, scope, handler, algebra, carrier, registry)
         body = scope.computation
         if isinstance(body, Bind) and isinstance(body.first, Perform):
+            if len(clause.responses) > 2:
+                raise FiniteLawUnsupported(
+                    f"multiway weighted source factor `{owner.name}` needs a checked finite-state chain"
+                )
             _check_weighted_request(owner, scope, clause, body.first.request)
             _require_pure_factor_body(body.then, owner.name)
             installations.add(owner.id)
@@ -1754,9 +1837,9 @@ def _check_weighted_factor_handlers(
             # Only the extracted ordinary helpers are pure. A checked ranked
             # callee owns the weighted request and its one decreasing edge.
             pure_dependencies.update((chain.initial, chain.terminal))
-            pure_dependencies.update(
-                identity for layer in chain.layers for identity in layer
-            )
+            for weights, advance in chain.layers:
+                pure_dependencies.update(weights)
+                pure_dependencies.add(advance)
     if installations or chains:
         _require_pure_factors(
             tuple(owner for owner in owners.values() if owner.id in pure_dependencies),
@@ -1772,7 +1855,7 @@ def _weighted_chain_bound(chain: _WeightedChain, limit: int) -> tuple[int, bool]
     Parameters
     ----------
     chain : _WeightedChain
-        The checked binary chain over Boolean, unit, or finite product states.
+        The checked chain over Boolean, unit, or finite product states.
     limit : int
         The total state-cell budget across all factor occurrences and points.
 
@@ -1783,8 +1866,11 @@ def _weighted_chain_bound(chain: _WeightedChain, limit: int) -> tuple[int, bool]
         and whether the sum is exact. A clipped sum still exceeds the limit.
     """
     depth = len(chain.layers) * chain.repetitions
+    fanout = len(set(chain.responses))
+    if fanout == 1 or depth == 0:
+        return depth + 1, True
     limit_bits = limit.bit_length()
-    max_bits = min(depth, limit_bits + 1)
+    max_bits = min(depth, limit_bits + 1) if fanout == 2 else limit_bits + 1
     boolean_shape = _shape(BOOL)
     bits = 0
     pending = [iter((chain.state_shape,))]
@@ -1796,10 +1882,24 @@ def _weighted_chain_bound(chain: _WeightedChain, limit: int) -> tuple[int, bool]
             pending.append(iter(shape))
         elif shape is boolean_shape:
             bits += 1
-    if bits > limit_bits:
+    if fanout == 2:
+        if bits > limit_bits:
+            return limit + 1, False
+        # The frontier doubles through layer `bits` and then stays at 2**bits.
+        return ((depth - bits + 2) << bits) - 1, True
+    state_limit = 1 << bits
+    remaining = depth + 1
+    width = 1
+    total = 0
+    while remaining and width < state_limit:
+        total += width
+        if bits > limit_bits and total > limit:
+            return limit + 1, False
+        remaining -= 1
+        width = min(state_limit, width * fanout)
+    if remaining and bits > limit_bits:
         return limit + 1, False
-    # The frontier doubles through layer `bits` and then stays at 2**bits.
-    return ((depth - bits + 2) << bits) - 1, True
+    return total + remaining * width, True
 
 
 def _weighted_chain_cell(
@@ -1870,18 +1970,21 @@ def _weighted_chain_cell(
 
     initial = evaluate(chain.initial, (), state_shape)
     reached = (initial,)
-    rows: list[
-        dict[FiniteValue, tuple[tuple[int, FiniteValue], tuple[int, FiniteValue]]]
-    ] = []
+    rows: list[dict[FiniteValue, tuple[tuple[int, FiniteValue], ...]]] = []
     schedule = (layer for _ in range(chain.repetitions) for layer in chain.layers)
-    for left, right, advance in schedule:
+    for weights, advance in schedule:
         row = {}
         for state in reached:
-            left_weight = indices[evaluate(left, (state, False), shape)]
-            right_weight = indices[evaluate(right, (state, True), shape)]
-            left_state = evaluate(advance, (state, False), state_shape)
-            right_state = evaluate(advance, (state, True), state_shape)
-            row[state] = ((left_weight, left_state), (right_weight, right_state))
+            weight_indices = tuple(
+                indices[evaluate(weight, (state, response), shape)]
+                for weight, response in zip(weights, chain.responses, strict=True)
+            )
+            row[state] = tuple(
+                (weight, evaluate(advance, (state, response), state_shape))
+                for weight, response in zip(
+                    weight_indices, chain.responses, strict=True
+                )
+            )
         rows.append(row)
         reached = tuple(dict.fromkeys(to for edges in row.values() for _, to in edges))
 
@@ -1891,17 +1994,20 @@ def _weighted_chain_cell(
     nonterminal = sum(len(row) for row in rows)
     terminal = len(values)
     for row in reversed(rows):
-        values = {
-            state: source.add[source.multiply[left][values[to_left]]][
-                source.multiply[right][values[to_right]]
-            ]
-            for state, ((left, to_left), (right, to_right)) in row.items()
-        }
+        totals = {}
+        for state, edges in row.items():
+            terms = (source.multiply[weight][values[to]] for weight, to in edges)
+            total = next(terms)
+            for term in terms:
+                total = source.add[total][term]
+            totals[state] = total
+        values = totals
+    arity = len(chain.responses)
     return (
         source.values[values[initial]],
         nonterminal + terminal,
-        1 + 4 * nonterminal + terminal,
-        FiniteEliminationWork(nonterminal, 2 * nonterminal),
+        1 + 2 * arity * nonterminal + terminal,
+        FiniteEliminationWork((arity - 1) * nonterminal, arity * nonterminal),
     )
 
 
@@ -2122,12 +2228,13 @@ def eliminate_finite_source(
         and identity returns inside factors. Algebra operations and the
         base map still run on the original checked module.
     discharge_weighted_handlers : bool
-        Allow a stateless authored binary weighted handler directly in a
-        factor body. Each request resumes with false and then true.
-        Each answer is multiplied by the corresponding operand on its
-        left before summing in that order. A chain may repeat through a
-        guarded tail call with a fixed, decreasing integer rank. Ordinary
-        helpers and algebra operators must have acyclic pure finite call graphs.
+        Allow a stateless authored weighted handler directly in a factor
+        body. Each answer is multiplied by its corresponding weight on
+        the left before summing in written order. Binary clauses resume
+        with false and then true. A checked finite-state chain also admits
+        multiway literal responses or a guarded tail call with a fixed,
+        decreasing integer rank. Ordinary helpers and algebra operators
+        must have acyclic pure finite call graphs.
     fuel : int
         The reference step limit for each source or operator evaluation.
 
@@ -2191,7 +2298,7 @@ def eliminate_finite_source(
     chains: dict[ComputationId, _WeightedChain] = {}
     if discharge_weighted_handlers:
         weighted_installations, chains = _check_weighted_factor_handlers(
-            roots, owners, registry.handlers, algebra, carrier
+            roots, owners, registry, algebra, carrier
         )
     chain_bounds = {
         identity: _weighted_chain_bound(chain, max_weighted_state_cells)
