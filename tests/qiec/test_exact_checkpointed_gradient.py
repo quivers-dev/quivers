@@ -140,10 +140,9 @@ def test_state_is_replayed_in_order_across_branch_switches(module: QiecModule) -
     assert result.gradient == (Fraction(1), sum(shifts, Fraction()))
 
 
-@pytest.mark.parametrize("steps", (1, 2, 4, 7, 16, 33, 64, 128, 512))
-def test_checkpoint_counts_match_actual_replays_and_logarithmic_storage(
+def _observe_affine_schedule(
     module: QiecModule, monkeypatch: pytest.MonkeyPatch, steps: int
-) -> None:
+) -> ExactCheckpointedGradient:
     observed: list[tuple[Fraction, bool, int]] = []
     evaluate = _CheckpointSweep._evaluate
 
@@ -153,17 +152,84 @@ def test_checkpoint_counts_match_actual_replays_and_logarithmic_storage(
         observed.append((state, record, len(self.checkpoints)))
         return evaluate(self, state, record=record)
 
-    monkeypatch.setattr(_CheckpointSweep, "_evaluate", instrumented)
-    result = exact_checkpointed_gradient(module, "affine", 0, (1, 1), steps)
+    with monkeypatch.context() as observed_schedule:
+        observed_schedule.setattr(_CheckpointSweep, "_evaluate", instrumented)
+        result = exact_checkpointed_gradient(module, "affine", 0, (1, 1), steps)
     reverse = [value for value, record, _ in observed if record]
     actual_replay = len(observed) - len(reverse)
     actual_peak = max(saved for _, _, saved in observed)
     assert reverse == list(range(steps - 1, -1, -1))
-    assert (
-        result.replay_steps == actual_replay == sum(i.bit_count() for i in range(steps))
-    )
+    assert result.replay_steps == actual_replay
     assert result.reverse_steps == len(reverse) == steps
-    assert result.peak_saved_states == actual_peak == 1 + (steps - 1).bit_length()
+    assert result.peak_saved_states == actual_peak
+    return result
+
+
+def _assert_checkpoint_cost_bounds(result: ExactCheckpointedGradient) -> None:
+    depth = (result.reverse_steps - 1).bit_length()
+    assert result.peak_saved_states <= 1 + depth, "logarithmic storage bound"
+    assert result.replay_steps <= result.reverse_steps * depth, (
+        "logarithmic replay bound"
+    )
+
+
+@pytest.mark.parametrize("steps", (1, 2, 4, 7, 16, 33, 64, 128, 512))
+def test_checkpoint_counts_match_actual_replays_and_logarithmic_storage(
+    module: QiecModule, monkeypatch: pytest.MonkeyPatch, steps: int
+) -> None:
+    result = _observe_affine_schedule(module, monkeypatch, steps)
+    _assert_checkpoint_cost_bounds(result)
+    assert result.replay_steps == sum(i.bit_count() for i in range(steps))
+    assert result.peak_saved_states == 1 + (steps - 1).bit_length()
+
+
+@pytest.mark.parametrize(
+    ("keep_tape", "replays", "peak", "bound"),
+    (
+        (True, 31, 32, "logarithmic storage bound"),
+        (False, 496, 2, "logarithmic replay bound"),
+    ),
+    ids=("retain-all-states", "replay-each-prefix"),
+)
+def test_checkpoint_bounds_catch_value_preserving_schedules(
+    module: QiecModule,
+    monkeypatch: pytest.MonkeyPatch,
+    keep_tape: bool,
+    replays: int,
+    peak: int,
+    bound: str,
+) -> None:
+    one_step = _CheckpointSweep.pullback
+
+    def pullback(self: _CheckpointSweep, steps: int, cotangent: Fraction) -> Fraction:
+        if keep_tape:
+            for _ in range(steps - 1):
+                state, _ = self._evaluate(self.checkpoints[-1], record=False)
+                self.checkpoints.append(state)
+            self.peak_saved_states = len(self.checkpoints)
+            for _ in range(steps - 1):
+                cotangent = one_step(self, 1, cotangent)
+                self.checkpoints.pop()
+        else:
+            for length in range(steps - 1, 0, -1):
+                state = self.checkpoints[0]
+                for _ in range(length):
+                    state, _ = self._evaluate(state, record=False)
+                self.checkpoints.append(state)
+                self.peak_saved_states = len(self.checkpoints)
+                cotangent = one_step(self, 1, cotangent)
+                self.checkpoints.pop()
+        return one_step(self, 1, cotangent)
+
+    monkeypatch.setattr(_CheckpointSweep, "pullback", pullback)
+    steps = 32
+    result = _observe_affine_schedule(module, monkeypatch, steps)
+    assert (result.value, result.gradient) == _affine_closed_form(
+        Fraction(0), Fraction(1), Fraction(1), steps
+    )
+    assert (result.replay_steps, result.peak_saved_states) == (replays, peak)
+    with pytest.raises(AssertionError, match=bound):
+        _assert_checkpoint_cost_bounds(result)
 
 
 def test_zero_cotangent_still_requires_a_regular_replayed_transition(

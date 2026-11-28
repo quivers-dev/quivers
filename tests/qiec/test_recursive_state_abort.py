@@ -17,6 +17,7 @@ from quivers.qiec import (
     Evaluator,
     ExactGradient,
     ExactJvp,
+    Handle,
     JvpBoundaryError,
     LiteralValue,
     NumberDomain,
@@ -329,6 +330,36 @@ def test_public_pyro_selects_abortable_state_stage_and_executes_it(checked):
         assert trace.nodes["score"]["infer"]["qiec_address"] == (str(site), (), ())
 
 
+def test_named_program_receipt_uses_public_pyro_helper_namespace():
+    parsed = parse(_SOURCE)
+    module_name = "named-program-receipt"
+    owner = Compiler(parsed, module_name=module_name).effect_plan("measured")
+    public = transpile(parsed, target="pyro")
+    preparation = _prepare_target(parsed, "pyro")
+    assert preparation.module.module != owner.bundle.module.module
+    assert b"def qiec_execute" in public
+    standalone_source = lower_qiec_ir(owner.bundle.module)
+    source_ids = {item.id.text for item in standalone_source.computations}
+    emitted_ids = {item.id.text for item in preparation.module.computations}
+    assert not source_ids & emitted_ids
+    default = Compiler(parsed).effect_plan("measured").target_evidence("pyro")
+
+    receipt = loads(dumps(owner.target_evidence("pyro")))
+    assert receipt.helper_projection == default.helper_projection == "discharged"
+    assert (
+        receipt.artifact_digest == default.artifact_digest == sha256(public).hexdigest()
+    )
+    independent = Compiler(parse(_SOURCE), module_name=module_name).effect_plan(
+        "measured"
+    )
+    assert independent.verify_target_evidence(receipt) == receipt
+
+    legacy_wrong = receipt.with_(helper_projection="source")
+    assert dumps(loads(dumps(legacy_wrong))) == dumps(legacy_wrong)
+    with pytest.raises(ValueError, match="emitted stages or bytes differ"):
+        independent.verify_target_evidence(legacy_wrong)
+
+
 def test_emitted_helper_preserves_full_outward_score_address_at_program_boundary():
     pyro = pytest.importorskip("pyro")
     declarations, program = _SOURCE.split("program measured", 1)
@@ -419,17 +450,21 @@ define both(n : Real, stop : Real, p : Real, scale : Real, initial : Real) : Rea
     assert (Fraction(result.item()), _adjoint(result, arguments)) == expected
 
 
-def test_abortable_companion_construction_and_replay_costs(checked, monkeypatch):
-    _, raw, compiled, _ = checked
+def _specialized_terms(raw, compiled):
     original = {item.id for item in raw.computations}
-    entry = _entry(raw, "execute")
     companions = tuple(
         item for item in compiled.computations if item.id not in original
     )
-    terms = sum(
+    return sum(
         sum(1 for _ in _terms(item.body))
         for item in (_entry(compiled, "execute"), *companions)
     )
+
+
+def test_abortable_companion_construction_and_replay_costs(checked, monkeypatch):
+    _, raw, compiled, _ = checked
+    entry = _entry(raw, "execute")
+    terms = _specialized_terms(raw, compiled)
     charged = terms + 3  # One family and its two declarations.
     assert specialize_recursive_state(raw, entry.id, max_terms=charged) == compiled
     with pytest.raises(StateSpecializationLimit, match=f"bound of {charged - 1}"):
@@ -459,6 +494,52 @@ def test_abortable_companion_construction_and_replay_costs(checked, monkeypatch)
             assert measurements == [
                 intercept + depth * (first - intercept) for depth in (0, 1, 4, 16)
             ]
+
+
+def test_abortable_construction_scales_with_authored_requests():
+    sizes = (0, 1, 4, 12)
+    terms = []
+    for count in sizes:
+        requests = "".join(
+            f"        let extra_{index} <- perform cursor.advance(p)\n"
+            for index in range(count)
+        )
+        source = _SOURCE.replace(
+            "        descend(n, stop, p, scale)\n",
+            requests + "        descend(n, stop, p, scale)\n",
+        )
+        raw = Compiler(parse(source)).qiec_module
+        assert raw is not None
+        entry = _entry(raw, "execute")
+        assert isinstance(entry.body, Handle)
+        assert sum(1 for _ in _terms(entry.body.computation)) == 1 + 2 * count
+
+        compiled = specialize_recursive_state(raw, entry.id)
+        assert len(compiled.computations) == len(raw.computations) + 1
+        assert len(compiled.families) == len(raw.families) + 1
+        assert len(compiled.constructors) == len(raw.constructors) + 2
+        terms.append(_specialized_terms(raw, compiled))
+
+        for n, stop, p, scale, initial in _POINTS[:2]:
+            point = (n, stop, p, scale, initial)
+            shifted = (n, stop, p, scale, initial + 2 * count * p)
+            value, (dn, ds, dp, dk, di) = _oracle(shifted)
+            expected = ExactGradient(value, (dn, ds, dp + 2 * count * di, dk, di))
+            for graph in (raw, compiled):
+                assert exact_gradient(graph, "execute", point) == expected
+
+        if count == sizes[-1]:
+            charged = terms[-1] + 3
+            assert specialize_recursive_state(raw, entry.id, max_terms=charged) == (
+                compiled
+            )
+            with pytest.raises(
+                StateSpecializationLimit, match=f"bound of {charged - 1}"
+            ):
+                specialize_recursive_state(raw, entry.id, max_terms=charged - 1)
+
+    # Each request emits a five-term tagged bind and a seven-term transition.
+    assert terms == [terms[0] + 12 * count for count in sizes]
 
 
 @pytest.mark.parametrize(("operation", "grade"), (("halt", "0"), ("advance", "1")))
