@@ -28,7 +28,7 @@ from quivers.qiec import (
     run_named,
     run_program,
 )
-from tests.evidence.checks import roadmap_graphs
+from tests.evidence.checks import roadmap_graphs, roadmap_models
 from tests.evidence.checks._registry import Run, add
 from tests.evidence.oracles import trees
 from tests.evidence.spanning_controls import WEIGHTS, rational_weights, tensor_of
@@ -183,6 +183,7 @@ CASES: dict[tuple[str, str], Run] = {
     ("directed-tree", "Q19"): _directed_tree,
     ("checked-projective-tree", "Q25"): _projective_partition,
     **roadmap_graphs.CASES,
+    **roadmap_models.CASES,
 }
 
 REFUSALS: dict[tuple[str, str], Callable[[], object]] = {
@@ -190,6 +191,7 @@ REFUSALS: dict[tuple[str, str], Callable[[], object]] = {
     ("directed-tree", "Q19-algebra"): _tree_over_real_ring,
     ("checked-projective-tree", "Q25-rectangular"): _projective_rectangular,
     **roadmap_graphs.REFUSALS,
+    **roadmap_models.REFUSALS,
 }
 
 QUESTIONS = {
@@ -198,6 +200,7 @@ QUESTIONS = {
     "Q25": "partition and arc gradients of a single-root projective dependency tree",
     "Q25-rectangular": "projective dependency query with a nonsquare arc matrix",
     **roadmap_graphs.QUESTIONS,
+    **roadmap_models.QUESTIONS,
 }
 
 
