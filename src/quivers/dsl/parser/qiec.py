@@ -831,8 +831,7 @@ def _walk_handler_clause(t: _Tree, vid: str) -> QiecHandlerClause:
     Raises
     ------
     ParseError
-        If the clause is of an unknown kind, or names a resumption grade
-        outside the four the grammar allows.
+        If the clause is of an unknown kind or its grade cannot be read.
     """
     line, col = t.line_col(vid)
     kind = t.kind(vid)
@@ -845,13 +844,28 @@ def _walk_handler_clause(t: _Tree, vid: str) -> QiecHandlerClause:
         )
     if kind != "qiec_handler_operation_clause":
         raise ParseError(f"unexpected QIEC handler clause {kind!r} at {vid}")
-    grade = _field_text(t, vid, "grade")
-    if grade not in {"0", "aff", "1", "omega"}:
-        raise ParseError(f"unknown resumption grade {grade!r} at {vid}")
+    grade_vid = _required_field(t, vid, "grade")
+    grade: QiecResumptionGrade
+    bounds: tuple[int, ...] = ()
+    if t.kind(grade_vid) == "qiec_resumption_interval":
+        grade = "interval"
+        try:
+            bounds = (
+                int(_field_text(t, grade_vid, "lower")),
+                int(_field_text(t, grade_vid, "upper")),
+            )
+        except ValueError as error:
+            raise ParseError("resumption interval needs two integer bounds") from error
+    else:
+        token = t.text(grade_vid)
+        if token not in {"0", "aff", "1", "omega"}:
+            raise ParseError(f"unknown resumption grade {token!r} at {vid}")
+        grade = cast(QiecResumptionGrade, token)
     body_vid = t.field(vid, "body")
     return QiecHandlerOperationClause(
         operation=_field_text(t, vid, "operation"),
-        grade=cast(QiecResumptionGrade, grade),
+        grade=grade,
+        bounds=bounds,
         binders=_walk_telescope_field(t, vid, "binders"),
         parameters=tuple(
             _walk_local(t, child) for child in t.fields(vid, "parameters")

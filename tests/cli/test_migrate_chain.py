@@ -56,6 +56,22 @@ handler fold for Choice : Bool -> Bool [coverage=total]
     assert compose_migration("v0.70.0", "HEAD")(source) == source
 
 
+def test_interval_grammar_migrates_legacy_grades_byte_for_byte() -> None:
+    template = """effect Choice
+    pick : Bool
+
+handler policy for Choice : Bool -> Bool [coverage=total, implementation=foreign]
+    pick resumes GRADE
+"""
+    migrate = compose_migration("v0.70.0", "HEAD")
+    for grade in ("0", "aff", "1", "omega"):
+        source = template.replace("GRADE", grade).replace("\n", "\r\n").encode()
+        assert migrate(source) == source
+    new_interval = template.replace("GRADE", "[1, 2]").encode()
+    with pytest.raises(MigrationError, match=r"v0\.70\.0"):
+        migrate(new_interval)
+
+
 def test_chain_has_every_release_and_explicit_head_terminus() -> None:
     assert CHAIN[-14:] == (
         "v0.15.0",

@@ -1510,7 +1510,11 @@ def _emit_qiec_handler_clause(clause: QiecHandlerClause, indent: int) -> list[st
             for parameter in clause.parameters
         )
         header += f"({parameters})"
-    header += f" resumes {clause.grade}"
+    grade: str = clause.grade
+    if grade == "interval":
+        lower, upper = clause.bounds
+        grade = f"[{lower}, {upper}]"
+    header += f" resumes {grade}"
     if clause.body is None:
         return [header]
     return [f"{header} =>", *_emit_qiec_computation(clause.body, indent + 1)]
