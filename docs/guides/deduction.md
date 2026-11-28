@@ -1438,6 +1438,78 @@ The program's `Random` operation draws one form and replay scores the
 same form under the current grammar weights. Summing the joint scores
 of all supported forms recovers the exact response likelihood above.
 
+## Arc-factored projective dependency trees
+
+`projective_tree_partition` takes a nonempty square `Tensor[Real]([m, m])`
+and returns the log mass of its projective dependency trees. Entry $w_{h,d}$
+scores an arc from head $h$ to dependent $d$. The last position is an artificial
+root with one child. Every other position has one parent. The tree family
+excludes self-arcs and arcs into the artificial root. Negative infinity
+excludes an arc.
+
+The [checked QVR example](../examples/qiec/projective-dependency.qvr) binds the
+matrix extent from its input. With one word and an artificial root, its answer
+is the score of the sole admissible arc.
+
+```bash
+qvr run docs/examples/qiec/projective-dependency.qvr dependency_partition \
+    --data 'arcs=[[0.0, 0.0], [-0.7, 0.0]]'
+```
+
+The schedule specializes the endpoint-span decomposition of
+[Eisner (2000, §§3.3–4.2)](https://www.cs.jhu.edu/~jason/papers/eisner.iwptbook00.pdf)
+to one state per side and one score per arc. On the real-word interval $[i,j]$,
+$C^R_{ij}$ and $C^L_{ij}$ have heads at $i$ and $j$, respectively.
+$I^R_{ij}$ and $I^L_{ij}$ expose the endpoint arcs $i\to j$ and $j\to i$.
+The base complete items $C^R_{ii}$ and $C^L_{ii}$ have unit mass. With $\bigoplus$
+and $\otimes$ denoting the `LogProb` sum and product, first form
+
+$$
+D_{ij}=\bigoplus_{k=i}^{j-1} C^R_{ik}\otimes C^L_{k+1,j},\quad
+I^R_{ij}=w_{i,j}\otimes D_{ij},\quad I^L_{ij}=w_{j,i}\otimes D_{ij}.
+$$
+
+Then close the exposed dependent's other half.
+
+$$
+C^R_{ij}=\bigoplus_{k=i+1}^{j} I^R_{ik}\otimes C^R_{kj},\qquad
+C^L_{ij}=\bigoplus_{k=i}^{j-1} C^L_{ik}\otimes I^L_{kj}.
+$$
+
+In an incomplete item, the disjoint complete pieces have a unique boundary
+between their subtrees. In a complete item, the farthest direct child of the
+endpoint head determines the unique split. Its other half joins at that child,
+with no shared arc. Every recurrence joins pieces with contiguous yields, so
+induction on width shows that each projective structure contributes once.
+If $n=m-1$, the final reduction over the artificial root's child is
+$\bigoplus_{h=0}^{n-1} w_{n,h}\otimes C^L_{0,h}\otimes C^R_{h,n-1}$.
+
+At a positive finite total, the gradient with respect to each finite log arc
+score is that arc's posterior probability. An empty tree family, including an
+input with only the artificial root, returns negative infinity and the zero
+gradient. The reverse pass recomputes each split's conditional probabilities
+from the inside chart and accumulates the parent adjoint into both pieces.
+A per-dependent score shift cancels in every tree posterior because every
+dependent contributes exactly one arc. The same shift is restored in the
+returned log partition. The algorithm sums the full tree family in the
+working floating-point dtype. NaN, positive infinity, and scores outside
+the conservative working-range bound are refused. With largest finite dtype
+value $F$, the bound on each finite score is $F/(4m)$, and $\log m$ must fit
+strictly inside that bound to leave room for the log count of alternatives.
+
+For $n$ real words, validation reads $\Theta((n+1)^2)$ scores. Each width $s$
+uses three groups of $s(n-s)$ split lanes, hence $n(n^2-1)/2$ lanes in the
+inside pass. The first reverse pass visits the same number. Each pass takes
+$\Theta(n^3)$ scalar work and $O(n^2)$ peak tensor workspace. The first reverse
+pass saves the score matrix and four triangular tables. Higher derivatives
+rebuild a differentiable inside pass with $O(n^3)$ saved elements. Refit work
+repeats the same passes with live scores. Optimal work bounds under additional
+sparsity assumptions remain open here.
+
+The current checked operation consumes one matrix per invocation and returns
+one unnormalized log partition. Senses, labeled or higher-order arcs, head
+automata, decoding, and emitted target runtimes require separate contracts.
+
 ## Schema export
 
 A compiled `DeductionDecl` can also be exported as a

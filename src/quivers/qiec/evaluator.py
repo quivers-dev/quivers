@@ -102,6 +102,7 @@ from quivers.qiec.terms import (
 from quivers.qiec._distribution_axes import distribution_axes
 from quivers.qiec.canonical import sampled_element, tensor_shape
 from quivers.core.algebras import LOG_PROB
+from quivers.core._projective import projective_tree_partition
 from quivers.qiec.distributions import (
     DistributionBackend,
     RuntimeDistribution,
@@ -2191,7 +2192,7 @@ def _table(
 
 
 def _reduce(operator: str, value: torch.Tensor, domain: NumberDomain) -> torch.Tensor:
-    """Summarize every entry of a tensor.
+    """Summarize a tensor or interpret a structured score matrix.
 
     Parameters
     ----------
@@ -2213,8 +2214,14 @@ def _reduce(operator: str, value: torch.Tensor, domain: NumberDomain) -> torch.T
     Raises
     ------
     EvaluationError
-        If mean, minimum, or maximum is requested for an empty tensor.
+        If mean, minimum, or maximum is requested for an empty tensor,
+        or the score matrix for a projective partition is outside its domain.
     """
+    if operator == "projective_tree_partition":
+        try:
+            return projective_tree_partition(value)
+        except ValueError as error:
+            raise EvaluationError(str(error)) from error
     flat = value.reshape(-1)
     if operator == "sum":
         return flat.sum()

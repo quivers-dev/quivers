@@ -2805,6 +2805,16 @@ def infer_value(
                 + f", not one of {element!r}",
                 "qiec-primitive",
             )
+        if value.operator == "projective_tree_partition" and (
+            len(axes := shape[1]) != 2
+            or axes[0] != axes[1]
+            or isinstance(axes[0], IndexLiteral)
+            and axes[0].value == 0
+        ):
+            raise KernelError(
+                "projective_tree_partition requires a nonempty square Tensor[Real]",
+                "qiec-primitive",
+            )
         if value.result_type != element:
             raise KernelError(
                 f"reduction has type {render_static(element)}, not the claimed "

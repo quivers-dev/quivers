@@ -21,6 +21,7 @@ import torch
 
 from quivers._positions import anywhere, demand
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers.core._projective import projective_tree_partition
 from quivers.qiec._models import QiecModel
 from quivers.dsl.ast_nodes.let_expressions import LetBinaryOperator
 from quivers.qiec.canonical import LOG_WEIGHT
@@ -331,6 +332,7 @@ def _eager_scale_weight(
 #: Higher-order collection forms are compiled specially because they consume
 #: source lambdas rather than evaluated values.
 EAGER_BUILTINS: Mapping[str, Callable] = {
+    "projective_tree_partition": projective_tree_partition,
     "relu": lambda a: _F.relu(a),
     "relu6": lambda a: _F.relu6(a),
     "leaky_relu": lambda a, slope=0.01: _F.leaky_relu(a, negative_slope=slope),
@@ -672,7 +674,7 @@ def _qiec_form(name: str) -> QiecBuiltinForm:
         return "measure-query"
     if name in _BUILTIN_PRIMITIVES:
         return "primitive"
-    if name in _REDUCTIONS:
+    if name in _REDUCTIONS or name == "projective_tree_partition":
         return "reduction"
     if name in _ROWWISE:
         return "rowwise"
@@ -707,6 +709,8 @@ def _qiec_arities(name: str, form: QiecBuiltinForm) -> frozenset[int]:
 
 
 def _shape_rule(name: str, form: QiecBuiltinForm) -> str:
+    if name == "projective_tree_partition":
+        return "square-score-matrix-to-real"
     if form == "measure-query":
         return _MEASURE_QUERIES[name][1]
     if form == "primitive":
@@ -748,7 +752,11 @@ BUILTIN_REGISTRY: Mapping[str, BuiltinSpec] = {
         shape_rule=_shape_rule(name, form),
         qiec_form=form,
         qiec_overloads=_BUILTIN_PRIMITIVES.get(name, {}),
-        qiec_operator=_REDUCTIONS.get(name) or _ROWWISE.get(name),
+        qiec_operator=(
+            "projective_tree_partition"
+            if name == "projective_tree_partition"
+            else _REDUCTIONS.get(name) or _ROWWISE.get(name)
+        ),
         targets=(
             frozenset({"eager", "qiec"})
             if form not in ("host-only", "unsupported")

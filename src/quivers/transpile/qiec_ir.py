@@ -2911,6 +2911,7 @@ type QiecFeature = Literal[
     "deduction-rule-guard",
     "rule-log-weight",
     "reduction",
+    "projective-tree-partition",
     "rowwise",
     "cholesky-factor",
     "comprehension",
@@ -3294,7 +3295,11 @@ def _body_features(node: IRQiecComputation) -> set[QiecFeature]:
             value(item.table)
             value(item.index)
         elif isinstance(item, IRQiecReduction):
-            required.add("reduction")
+            required.add(
+                "projective-tree-partition"
+                if item.operator == "projective_tree_partition"
+                else "reduction"
+            )
             value(item.value)
         elif isinstance(item, IRQiecRowwise):
             required.add("rowwise")
@@ -3787,6 +3792,41 @@ def _guarded_deduction_bodies(module: QiecModule) -> tuple[StableId, ...]:
     return tuple(guarded)
 
 
+def _projective_partition_bodies(module: QiecModule) -> tuple[StableId, ...]:
+    """Find native projective reductions in computations and handlers."""
+
+    def contains(body: tm.Computation) -> bool:
+        """Inspect the checked term without following its named dependencies."""
+        pending: list[object] = [body]
+        visited: set[int] = set()
+        while pending:
+            node = pending.pop()
+            if id(node) in visited:
+                continue
+            visited.add(id(node))
+            if (
+                isinstance(node, tm.Reduction)
+                and node.operator == "projective_tree_partition"
+            ):
+                return True
+            pending.extend(m._children(node))
+        return False
+
+    return (
+        *(item.id for item in module.computations if contains(item.body)),
+        *(
+            handler.id
+            for handler in module.handlers
+            if any(
+                clause.body is not None and contains(clause.body)
+                for clause in handler.clauses
+            )
+            or handler.return_clause is not None
+            and contains(handler.return_clause.body)
+        ),
+    )
+
+
 def outcome_target_scope(module: QiecModule, selected: str | None = None) -> QiecModule:
     """Omit native-only declarations when the selected program cannot use them."""
     computed_weights: tuple[StableId, ...] = (
@@ -3802,7 +3842,11 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
     affected = _outcome_dependents(
         module,
         _OUTCOME_SEMANTICS | fo.DeductionLinearGoal,
-        (*computed_weights, *_guarded_deduction_bodies(module)),
+        (
+            *computed_weights,
+            *_guarded_deduction_bodies(module),
+            *_projective_partition_bodies(module),
+        ),
     )
     if not affected or any(
         entry.computation in affected
@@ -3862,6 +3906,11 @@ def outcome_capability_diagnostics(
             _outcome_dependents(module, None, _guarded_deduction_bodies(module)),
             "deduction-rule-guard",
             "has no checked runtime for deduction rule guards",
+        ),
+        (
+            _outcome_dependents(module, None, _projective_partition_bodies(module)),
+            "projective-tree-partition",
+            "has no checked runtime for projective tree partitions",
         ),
     )
     diagnostics: list[QiecCapabilityDiagnostic] = []
