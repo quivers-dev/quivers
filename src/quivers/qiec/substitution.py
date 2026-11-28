@@ -55,6 +55,7 @@ from quivers.qiec.terms import (
     WeightSum,
     SegmentSum,
     KernelMatrix,
+    DirectedTreeLogPartition,
     DppLogProb,
     AffineMap,
     TableMap,
@@ -659,6 +660,13 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
             rows=value.rows,
             transform=value.transform,
             result_type=substitute_type(value.result_type, substitution),
+        )
+    if isinstance(value, DirectedTreeLogPartition):
+        return DirectedTreeLogPartition(
+            scores=substitute_value(value.scores, substitution),
+            root=substitute_value(value.root, substitution),
+            mask=substitute_value(value.mask, substitution),
+            origin=value.origin,
         )
     if isinstance(value, DppLogProb):
         return DppLogProb(

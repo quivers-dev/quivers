@@ -102,6 +102,7 @@ from quivers.qiec import (
     ComputationSignature,
     ResumptionType,
     DistributionValue,
+    DirectedTreeLogPartition,
     DppLogProb,
     PlateAxis,
     PlateShape,
@@ -3615,6 +3616,21 @@ class _Elaborator(
                 return self._lower_shape_builtin(
                     authored, arguments, types, context, path
                 )
+            if authored.func == "directed_tree_log_partition":
+                if len(arguments) != 3:
+                    self._fail(
+                        authored,
+                        "directed_tree_log_partition takes scores, a root, and a mask",
+                        code="qiec-primitive",
+                    )
+                tree = DirectedTreeLogPartition(
+                    scores=arguments[0],
+                    root=arguments[1],
+                    mask=arguments[2],
+                    origin=self._origin(authored, path, "directed-tree-log-partition"),
+                )
+                self._value_type(tree, context, authored)
+                return tree
             if authored.func == "dpp_log_prob":
                 if len(arguments) != 2:
                     self._fail(

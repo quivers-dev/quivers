@@ -70,6 +70,34 @@ is a finite number its derivative is that of the product, which keeps the deriva
 that is zero but differentiable, and where the zero lies at infinity (log space) the
 representation is not differentiable there and its derivative is zero.
 
+## Checked directed tree query
+
+QVR's `directed_tree_log_partition(scores, root, mask)` returns a
+`LogWeight` for one graph. The scores have type
+`Tensor[Real]([n, n])`, the Boolean mask has the same axes, and the
+`Int` root is a zero-based index in the nonempty node inventory. The
+first axis gives the parent and the second gives the child. Every other
+node has exactly one incoming edge. The root may have several children,
+and edges may cross in the given node order. Self-edges, edges into the
+root, false mask entries, and negative-infinity scores exclude edges.
+
+The query uses the subtraction-free elimination above. The total mass
+of the singleton graph is one. If no tree exists, its log mass is
+negative infinity with a zero tangent. At positive mass the derivative
+with respect to each admitted finite log score is the edge marginal.
+The query refuses nonfinite admitted scores other than negative
+infinity and finite scores outside a conservative working range. When
+elimination returns negative infinity, the same elimination over
+Booleans checks whether the graph has a tree before returning zero
+mass. The exact statement concerns support, with no bound on rounding
+error for finite log masses.
+
+The dense schedule performs $O(n^3)$ operations forward and in the
+first reverse pass. It holds $O(n^2)$ forward tensor lanes apart from
+the reverse tape, which can save $O(n^3)$ lanes across the elimination
+steps. The extra Boolean support check also takes $O(n^3)$ operations
+and has no reverse tape. The checked query is native to Quivers.
+
 ## Edge marginals
 
 [`tree_marginals`][quivers.core.spanning.tree_marginals] is the derivative of the partition with

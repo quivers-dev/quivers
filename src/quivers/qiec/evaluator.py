@@ -88,6 +88,7 @@ from quivers.qiec.terms import (
     WeightSum,
     SegmentSum,
     KernelMatrix,
+    DirectedTreeLogPartition,
     DppLogProb,
     AffineMap,
     TableMap,
@@ -103,6 +104,7 @@ from quivers.qiec.terms import (
 from quivers.qiec._distribution_axes import distribution_axes
 from quivers.qiec.canonical import sampled_element, tensor_shape
 from quivers.core.algebras import LOG_PROB
+from quivers.core._directed_tree import directed_tree_log_partition
 from quivers.core._dpp import dpp_log_prob
 from quivers.core._projective import projective_tree_partition
 from quivers.qiec.distributions import (
@@ -2860,6 +2862,22 @@ class Evaluator:
             return _affine(value, self._value, environment)
         if isinstance(value, TableMap):
             return _table(value, self._value, environment)
+        if isinstance(value, DirectedTreeLogPartition):
+            scores = _tensor_operand(
+                self._value(value.scores, environment), "directed tree log scores"
+            )
+            root = self._value(value.root, environment)
+            mask = _tensor_operand(
+                self._value(value.mask, environment), "directed tree edge mask"
+            )
+            if not isinstance(root, int | torch.Tensor):
+                raise EvaluationError("the root must be a scalar integer")
+            try:
+                return directed_tree_log_partition(scores, root, mask)
+            except ValueError as error:
+                raise EvaluationError(
+                    f"directed_tree_log_partition failed: {error}"
+                ) from error
         if isinstance(value, DppLogProb):
             features = _tensor_operand(
                 self._value(value.features, environment), "dpp_log_prob features"
