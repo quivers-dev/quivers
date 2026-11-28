@@ -669,15 +669,29 @@ plan before comparing the receipt. For a program, that plan needs the
 compiler's parsed source. Native JVP and law checks retain their own
 scopes. External derivatives remain unverified after successful emission.
 
-When an emitted Python runtime executes an authored grade-one clause,
-its usage check runs when the clause returns. Deferred calls and forwarded
-requests preserve that check in the clause's continuation. An enclosing
-abort can discard the check along with the pending clause. An enclosing
-multi-shot resumption preserves the existing token, whose upper bound
+When an emitted Python, WebPPL, Julia, or Scheme runtime executes an authored
+grade-one clause, its usage check runs when the clause returns. Deferred calls
+and forwarded requests preserve that check in the clause's continuation.
+An enclosing abort can discard the check along with the pending clause.
+An enclosing multi-shot resumption preserves the existing token, whose upper bound
 still allows one use. A suspension before the token is used is refused
 when its captured continuation owns an active mutable handler or a
 lifecycle with observer hooks. The usage check of an explicitly supplied
 foreign callback remains at the callback's return.
+
+Emitted Python, Julia, Scheme, and WebPPL release an authored grade-zero
+clause's capture after the clause returns. A forwarded request carries the
+pending cleanup in the original lifecycle order. If an enclosing
+authored grade-zero clause abandons it, the runtime releases the hidden
+capture once. A live pending cleanup requires exclusive ownership. An
+enclosing affine or unrestricted resumption, a foreign abort, or a
+foreign resume that would return a still-suspended cleanup raises a
+named refusal. WebPPL preserves cleanup order when hooks return normally.
+A hook that raises a WebPPL error terminates execution at that hook.
+
+In emitted WebPPL, Julia, and Scheme, request addresses retain the original
+static site. Taking an unrestricted resumption adds its shot ordinal to the path.
+Affine and linear resumptions preserve the path they inherit.
 
 An emitted Pyro trace records `site["infer"]["qiec_address"]` for each
 draw and explicit score reached inside a QIEC helper. The address contains
@@ -1104,6 +1118,87 @@ long written result product before the compiler's graph limit. The
 derivative recurrence is exact over the reals. Machine arithmetic uses
 the invocation's numeric representation and may round or overflow.
 
+### Binary multi-shot reverse projection
+
+`compile_multishot_reverse_diff` checks a named reverse graph with one
+authored handler that forks in tail position. The fork has an identity
+return, resumes twice with Real literals, combines the two results with
+one named addition or multiplication, and stops on that result. Each
+shot runs the same straight-line suffix of seeds, additions, and
+multiplications. The compiler numbers the common prefix once and gives
+each copied suffix its own slots, even when both shots use the same
+literal. It checks the shot ordinals and each substituted operand
+against the discharged requests before assigning the slots.
+
+For a prefix of size $P$ and a suffix of size $S$, the source result type
+declares one Real for the primal and $P+2S+1$ Reals for the cotangents.
+The cotangents are ordered by the prefix, first shot, second shot, and
+join. Each shot receives the derivative of the join with respect to its
+own result. For a product of results $a$ and $b$, these coefficients are
+$b$ and $a$. The two contributions to a shared producer are added before
+its adjoint is propagated. At most 256 expanded vertices may be
+allocated. The generated graph stores one primal and adjoint per
+vertex and processes each operand occurrence once. The pure result
+has the same source origins as the corresponding arithmetic and
+emits no operation events.
+
+<!-- python: run -->
+```python
+from quivers.dsl import Compiler, parse
+from quivers.qiec import compile_multishot_reverse_diff, run_named
+from quivers.qiec.numbers import host_value
+
+source = """
+family Number : Type
+    constructor Vertex : Real * Int -> Number
+
+effect Reverse
+    seed : Int * Real -> Number
+    add : Int * Number * Number -> Number
+    mul : Int * Number * Number -> Number
+    stop : Number -> Number
+
+effect Choice
+    fork : Unit -> Real
+
+instance d : Reverse
+instance choice : Choice
+
+handler reverse for Reverse : Number -> (Real * Real * Real * Real * Real * Real * Real * Real) [coverage=total, forwards=none, implementation=foreign]
+    seed resumes 1
+    add resumes 1
+    mul resumes 1
+    stop resumes 1
+
+handler fork_product for Choice : Number -> Number [coverage=total, forwards=none, introduces=!{d}, implementation=authored]
+    return value =>
+        return value
+    fork resumes omega =>
+        let left <- resume(2.0)
+        let right <- resume(3.0)
+        let joined <- perform d.mul(4, left, right)
+        perform d.stop(joined)
+
+define objective(x : Real) : (Real * Real * Real * Real * Real * Real * Real * Real) !{} =
+    handle d with reverse in
+        let argument <- perform d.seed(0, x)
+        let square <- perform d.mul(1, argument, argument)
+        handle choice with fork_product in
+            let scale <- perform choice.fork()
+            let weight <- perform d.seed(2, scale)
+            let term <- perform d.mul(3, square, weight)
+            return term
+"""
+module = Compiler(parse(source), module_name="binary-reverse").qiec_module
+assert module is not None
+instance = next(item.entry.instance for item in module.instances if item.name == "d")
+handler = next(item for item in module.handlers if item.name == "reverse")
+(constructor,) = module.constructors
+compiled = compile_multishot_reverse_diff(module, instance, handler.id, constructor.id)
+answer = host_value(run_named(compiled, "objective", (2.0,)).value)
+assert answer == (96.0, 192.0, 48.0, 48.0, 12.0, 32.0, 8.0, 1.0)
+```
+
 ::: quivers.qiec.reverse_diff
 
 ## Finite elimination
@@ -1253,6 +1348,134 @@ projected = eliminate_finite_source(
 )
 assert projected.result.factor.cells == (False, True)
 assert projected.discharged_computations == (ids["read_local"],)
+```
+
+### Factors with a local weighted handler
+
+Pass `discharge_weighted_handlers=True` when a factor begins by installing
+a stateless authored handler around one Boolean request. The request
+takes two weights in the factor's finite carrier. Its clause resumes with
+`false` and then with `true`, obtaining answers $v_0$ and $v_1$. It returns
+$w_0v_0+w_1v_1$ using the exact named product and sum supplied in
+`FiniteAlgebra`. The checker establishes the finite algebra laws from
+the original declarations and requires an identity return and an
+acyclic pure continuation. Both resumptions run even when a weight is zero.
+
+The resulting table observes the completed factor value, including any
+formal tangent coefficients in its carrier. An original source run
+also records the handled request and the two resumptions. The scope
+check refuses other effects in the continuation, including effects
+hidden by a callee's local handler. An enclosing observer $F$ can
+distinguish $F(w_0v_0+w_1v_1)$ from $w_0F(v_0)+w_1F(v_1)$.
+
+<!-- python: run -->
+```python
+weighted_source = source + """
+effect Weighted
+    pick : Bool * Bool -> Bool
+
+instance choice : Weighted
+
+handler weighted_sum for Weighted : Bool -> Bool [coverage=total, forwards=none, implementation=authored]
+    return answer =>
+        return answer
+    pick(w0 : Bool, w1 : Bool) resumes omega =>
+        let v0 <- resume(false)
+        let v1 <- resume(true)
+        let left <- multiply(w0, v0)
+        let right <- multiply(w1, v1)
+        add(left, right)
+
+define pick_flag(x : Bool, y : Bool) : Bool !{} =
+    handle choice with weighted_sum in
+        let picked <- perform choice.pick(x, y)
+        if picked then
+            return true
+        else
+            return x
+"""
+weighted_module = Compiler(parse(weighted_source), module_name="weighted-factor").qiec_module
+assert weighted_module is not None
+ids = {item.name: item.id for item in weighted_module.computations}
+algebra = FiniteAlgebra(ids["add"], ids["multiply"], zero=False, one=True)
+factor = FiniteSourceFactor(("x", "y"), ids["pick_flag"])
+weighted_table = eliminate_finite_source(
+    weighted_module, algebra, (factor,), ("x", "y"), discharge_weighted_handlers=True
+)
+assert weighted_table.result.factor.cells == (False, True, True, True)
+assert weighted_table.source_evaluations == 4
+```
+
+### Weighted chains with a Boolean state
+
+The same weighted opt-in accepts a fixed sequence of requests when the
+source carries one Boolean state. A named pure initializer takes the
+factor inputs. At each layer, two named pure calls take those inputs,
+the current state, and `false` or `true` to form the weights. The request
+uses those exact weights on the installed instance. Its response is the
+last argument to a named pure call that computes the next state from the
+same inputs and state. The terminal call sees the factor inputs and final
+state. Each helper has an acyclic pure finite call graph.
+
+Write $s_b=T_i(a,s,b)$ for the response-dependent transition at layer $i$,
+with fixed factor input $a$. The table shares the suffix value for
+histories with the same layer and state. It still computes both terms
+of $V_i(s)=w_{i,0}(a,s)V_{i+1}(s_0)+w_{i,1}(a,s)V_{i+1}(s_1)$, even if both
+terms reach the same state. This keeps the order of multiplication and
+works for noncommutative products. Request addresses and individual shot
+visits remain observable in a source run. The projected table records
+the completed carrier value, including any formal tangent coefficients.
+
+Each factor cell has one initial state and at most two reached states
+per subsequent layer, including the terminal layer. The planner checks
+the sum of these upper bounds across factor cells against
+`max_weighted_state_cells` before evaluating cells. The result reports
+the states actually evaluated, the helper calls and the arithmetic in
+the suffix tables. The contraction reports its arithmetic separately.
+
+<!-- python: run -->
+```python
+chain_source = weighted_source + """
+define initial(x : Bool) : Bool !{} =
+    return false
+
+define chain_weight(x : Bool, s : Bool, b : Bool) : Bool !{} =
+    if b then
+        return x
+    else
+        return true
+
+define advance(x : Bool, s : Bool, b : Bool) : Bool !{} =
+    add(s, b)
+
+define terminal(x : Bool, s : Bool) : Bool !{} =
+    return s
+
+define chain(x : Bool) : Bool !{} =
+    handle choice with weighted_sum in
+        let s0 <- initial(x)
+        let w00 <- chain_weight(x, s0, false)
+        let w01 <- chain_weight(x, s0, true)
+        let b0 <- perform choice.pick(w00, w01)
+        let s1 <- advance(x, s0, b0)
+        let w10 <- chain_weight(x, s1, false)
+        let w11 <- chain_weight(x, s1, true)
+        let b1 <- perform choice.pick(w10, w11)
+        let s2 <- advance(x, s1, b1)
+        terminal(x, s2)
+"""
+chain_module = Compiler(parse(chain_source), module_name="weighted-chain").qiec_module
+assert chain_module is not None
+ids = {item.name: item.id for item in chain_module.computations}
+chain_algebra = FiniteAlgebra(ids["add"], ids["multiply"], zero=False, one=True)
+factor = FiniteSourceFactor(("x",), ids["chain"])
+chain_table = eliminate_finite_source(
+    chain_module, chain_algebra, (factor,), ("x",),
+    discharge_weighted_handlers=True, max_weighted_state_cells=10,
+)
+assert chain_table.result.factor.cells == (False, True)
+assert chain_table.weighted_chain_state_cells == 10
+assert chain_table.weighted_chain_computations == (ids["chain"],)
 ```
 
 ### Change of base

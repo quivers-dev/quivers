@@ -23,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Checked minimum-risk annealing example.** An authored QVR schedule reuses sparse path masses, entropies, and expected losses on equal-score path classes with the original live weights.
 - **Checked projective dependency trees.** A native square score query sums single-root projective trees and differentiates their log partition to obtain arc marginals.
 - **Finite factors with local linear handlers.** Opt into checked grade-one discharge before finite tabulation, with original factor ownership and explicit refusal of stochastic or nonlinear motion.
+- **Weighted handler factors.** Opt-in finite tabulation checks the nominal binary weight algebra and the order of resumptions. Fixed chains share suffix values over checked Boolean state with a separate cell budget and work counts.
+- **Checked binary multi-shot reverse differentiation.** An opt-in compiler keeps one shared numeric prefix, gives each copied shot its own occurrence lanes, and returns adjoints for the admitted pure reverse graph.
 - **Disjoint-address Bernoulli tensor replay.** A replay-only two-constructor batch preserves each row’s actual selected address and score derivative.
 - **Checked contrastive-estimation example.** An authored QVR objective compares the observed latent-path partition with the partition over a bounded edit neighborhood. Both use the same live model weights.
 - **Standalone weighted grouping records.** Report the nominal reducer, raw or normalized key masses, support, and work for supplied rows.
@@ -147,12 +149,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Generic linear cyclic deduction budgets.** The closure planner refuses a requested resource limit before running the solver. Default unbudgeted closure is available under the existing algebraic contract.
 - **Released grammar migrations.** Restore v0.65.0 through v0.70.0 as migration endpoints using their original parser snapshots and Panproto schemas.
 - **Indexed deduction work limits.** Acyclic scalar real weight plans enforce the requested arithmetic cap across forward evaluation and the explicit reverse sweep. Acyclic planning refuses resource limits it cannot enforce.
+- **Owned handler captures.** The native machine releases an exclusively owned abandoned capture and an admitted capture shared by a single multi-shot owner. Emitted Python, Julia, Scheme, and WebPPL keep owned observers live through admitted authored grade-zero clauses and release them innermost first on completion or abandonment. WebPPL covers normally returning cleanup hooks.
 - **Regular string EP resource limits.** Bound moment evaluations across all attempted fits and prefix-group index storage per penalized fit. Native reports expose either exhaustion as a resource limit.
 - **Singleton directed-tree gradients.** The empty tree now returns a differentiable unit with zero edge sensitivity.
-- **Deferred authored resumptions.** The emitted Python runtime checks a linear clause's required resume at normal completion. An explicit target refusal protects a pending captured observer when forwarding can abandon its cleanup.
+- **Deferred authored resumptions.** The emitted Python, WebPPL, Julia, and Scheme runtimes check a linear clause's required resume at normal completion. An explicit target refusal protects a pending captured observer when forwarding can abandon its cleanup.
 - **Standalone Pyro imports.** Emitted stochastic artifacts bind their runtime dependencies. Deterministic wheel artifacts remain executable without Pyro installed.
 - **Closed effect rows after discharge.** A checked implementation can drop dead effects while retaining the original calling row and nominal computation identity.
-- **Emitted handler addresses.** Python lowering preserves the native shot path for affine and linear resumptions. Pyro traces carry helper-local addresses on draws and authored scores.
+- **Emitted handler addresses.** Python, WebPPL, Julia, and Scheme preserve the native shot path for affine and linear resumptions. Pyro traces carry helper-local addresses on draws and authored scores.
 - **Pruned string proposal-scale gradients.** Full, retained, and omitted candidate sums restore the reported raw scale after evaluating the local reduction in centered log space.
 - **Pruned string message normalization.** Center candidate weights before damping so a large common log offset preserves the normalized message and its convergence residual.
 - **String log-ratio overflow.** Conditional and exact tree queries report a precision error when normalizing a finite log score would overflow. Impossible words retain log zero.

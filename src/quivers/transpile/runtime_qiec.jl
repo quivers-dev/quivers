@@ -524,8 +524,73 @@ function _qvr_qiec_lifecycle_enter(handler)
     end
     return lifecycle
 end
-function _qvr_qiec_drop_request(request)
-    foreach(_qvr_qiec_lifecycle_drop, get(request, "lifecycles", Any[]))
+function _qvr_qiec_drop_request(request; abandon_authored_zero=false)
+    lifecycles = get(request, "lifecycles", Any[])
+    if !abandon_authored_zero
+        for lifecycle in lifecycles
+            haskey(lifecycle, "pending_zero") || _qvr_qiec_lifecycle_drop(lifecycle)
+        end
+        return
+    end
+    levels = Tuple{Any, Int}[(lifecycles, 1)]
+    failure = Ref{Any}()
+    while !isempty(levels)
+        entries, index = levels[end]
+        if index > length(entries)
+            pop!(levels)
+            continue
+        end
+        lifecycle = entries[index]
+        levels[end] = (entries, index + 1)
+        if haskey(lifecycle, "pending_zero")
+            if !lifecycle["finalized"]
+                lifecycle["finalized"] = true
+                push!(levels, (get(lifecycle["pending_zero"], "lifecycles", Any[]), 1))
+            end
+        else
+            try
+                _qvr_qiec_lifecycle_drop(lifecycle)
+            catch condition
+                isassigned(failure) || (failure[] = condition)
+            end
+        end
+    end
+    isassigned(failure) && throw(failure[])
+end
+_qvr_qiec_has_pending_zero(request) = any(
+    lifecycle -> haskey(lifecycle, "pending_zero") && !lifecycle["finalized"],
+    get(request, "lifecycles", Any[]),
+)
+function _qvr_qiec_owns_observed_lifecycle(request)
+    # Only the original request's capture owns these lifecycles.
+    for lifecycle in get(request, "lifecycles", Any[])
+        lifecycle["finalized"] && continue
+        haskey(lifecycle, "pending_zero") && return true
+        handler = lifecycle["handler"]
+        if get(handler, "mutable_context", false) || any(hook -> get(handler, hook, nothing) isa Function, ("on_enter", "on_exit", "on_drop", "fork_context"))
+            return true
+        end
+    end
+    return false
+end
+function _qvr_qiec_complete_zero(comp, original, pending=nothing)
+    current = _qvr_qiec_force(_qvr_qiec_as_computation(comp))
+    function close(value)
+        if pending === nothing || !pending["finalized"]
+            pending === nothing || (pending["finalized"] = true)
+            _qvr_qiec_drop_request(original; abandon_authored_zero=true)
+        end
+        return _qvr_qiec_pure(value)
+    end
+    current isa _QvrQiecPure && return close(current.value)
+    if pending === nothing
+        _qvr_qiec_owns_observed_lifecycle(original) || return _qvr_qiec_bind(current, close)
+        pending = Dict("pending_zero" => original, "finalized" => false)
+    end
+    # Keep the same pending token at this clause's position in every request.
+    request = copy(current.request)
+    request["lifecycles"] = Any[get(request, "lifecycles", Any[])..., pending]
+    return _QvrQiecEffect(request, value -> _qvr_qiec_complete_zero(current.continuation(value), original, pending))
 end
 function _qvr_qiec_finalize(comp, lifecycle)
     current = _qvr_qiec_force(_qvr_qiec_as_computation(comp))
@@ -551,9 +616,11 @@ function _qvr_qiec_handle(comp, instance, manifest, static_arguments, computatio
     manifest["telescope"] = Any[]
     _qvr_qiec_validate_parameters(manifest, initial_parameters)
     handler_id = manifest["id"]
-    prototype = if haskey(handlers, handler_id)
+    attached = haskey(handlers, handler_id)
+    authored = !attached && haskey(_qvr_qiec_authored, handler_id)
+    prototype = if attached
         handlers[handler_id]
-    elseif haskey(_qvr_qiec_authored, handler_id)
+    elseif authored
         _qvr_qiec_authored[handler_id]
     else
         error("missing QIEC handler attachment " * handler_id)
@@ -634,7 +701,12 @@ function _qvr_qiec_handle(comp, instance, manifest, static_arguments, computatio
             error("missing QIEC handler clause " * operation)
         end
         uses = Ref(0)
+        foreign_suspension = Ref{Union{Nothing, ErrorException}}(nothing)
         grade = grades[operation]
+        if _qvr_qiec_has_pending_zero(request) && (grade in ("aff", "omega") || (grade == "0" && !authored))
+            _qvr_qiec_drop_request(request; abandon_authored_zero=true)
+            error("QIEC pending authored grade-zero capture needs terminal ownership")
+        end
         if grade == "omega"
             request = copy(request)
             request["captures"] = Any[get(request, "captures", Any[])..., _qvr_qiec_parameter_captures(manifest, parameters)...]
@@ -651,24 +723,61 @@ function _qvr_qiec_handle(comp, instance, manifest, static_arguments, computatio
             grade == "omega" && _qvr_qiec_fork_capture(request, controller, shot)
             validator = clause isa AbstractDict ? get(clause, "result_validator", nothing) : nothing
             value = _qvr_qiec_validate(validator, value, "handler operation result type")
-            resumed = _qvr_qiec_with_ambient(controller, () -> walk(_qvr_qiec_readdress(current.continuation(value), shot), carried))
+            resumed = _qvr_qiec_with_ambient(controller, () -> begin
+                continuation = current.continuation(value)
+                walk(grade == "omega" ? _qvr_qiec_readdress(continuation, shot) : continuation, carried)
+            end)
+            if !authored && resumed isa _QvrQiecEffect && (_qvr_qiec_has_pending_zero(request) || _qvr_qiec_has_pending_zero(resumed.request))
+                refusal = ErrorException("QIEC foreign resume needs synchronous completion for a pending authored grade-zero capture")
+                foreign_suspension[] = refusal
+                _qvr_qiec_drop_request(resumed.request; abandon_authored_zero=true)
+                _qvr_qiec_drop_request(request; abandon_authored_zero=true)
+                throw(refusal)
+            end
             return resumed isa _QvrQiecPure ? resumed.value : resumed
         end
         clause = clauses[operation]
         clause_lifecycle = lifecycle_ref[1]
+        function check_usage()
+            if grade == "1" && uses[] != 1
+                _qvr_qiec_drop_request(request)
+                _qvr_qiec_lifecycle_drop(clause_lifecycle)
+                error("QIEC linear clause must resume exactly once")
+            end
+            uses[] == 0 && _qvr_qiec_drop_request(request)
+        end
         result = try
-            _qvr_qiec_invoke(clause, request, resume, clause_context)
+            returned = _qvr_qiec_invoke(clause, request, resume, clause_context)
+            foreign_suspension[] === nothing || throw(foreign_suspension[])
+            if authored && grade == "0"
+                uses[] == 0 || error("QIEC zero-grade clause cannot resume")
+                validated = _qvr_qiec_validate_computation(returned, get(handler, "output_validator", nothing), "handler output type")
+                return _qvr_qiec_finalize(_qvr_qiec_complete_zero(validated, request), clause_lifecycle)
+            end
+            if authored && grade == "1" && uses[] == 0
+                returned = _qvr_qiec_force(_qvr_qiec_as_computation(returned))
+                if returned isa _QvrQiecEffect && uses[] == 0 && _qvr_qiec_owns_observed_lifecycle(request)
+                    _qvr_qiec_drop_request(returned.request; abandon_authored_zero=true)
+                    _qvr_qiec_drop_request(request; abandon_authored_zero=true)
+                    error("QIEC deferred linear clause captures an owned observer lifecycle")
+                end
+            end
+            returned
         catch
             _qvr_qiec_drop_request(request)
             _qvr_qiec_lifecycle_drop(clause_lifecycle)
             rethrow()
         end
-        if grade == "1" && uses[] != 1
-            _qvr_qiec_drop_request(request)
-            _qvr_qiec_lifecycle_drop(clause_lifecycle)
-            error("QIEC linear clause must resume exactly once")
+        if authored && grade == "1" && uses[] == 0 && result isa _QvrQiecEffect
+            # Outer shots retain the original usage token. An abort never
+            # reaches the clause's normal completion.
+            result = _qvr_qiec_bind(result, value -> begin
+                check_usage()
+                _qvr_qiec_pure(value)
+            end)
+        else
+            check_usage()
         end
-        uses[] == 0 && _qvr_qiec_drop_request(request)
         return _qvr_qiec_finalize(_qvr_qiec_validate_computation(result, get(handler, "output_validator", nothing), "handler output type"), clause_lifecycle)
     end
     try

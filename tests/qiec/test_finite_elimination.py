@@ -919,7 +919,7 @@ def test_closed_row_does_not_license_moving_weight_through_a_handler(monkeypatch
     assert contractions == [(True, True, True, False), (True, True, True, True)]
 
 
-_LINEAR_FACTORS = """
+_FACTOR_DUAL_ALGEBRA = """
 define either(a : Bool, b : Bool) : Bool !{} =
     if a then
         return true
@@ -952,7 +952,11 @@ define multiply(a : Bool * Bool, b : Bool * Bool) : Bool * Bool !{} =
     let right <- both(a[0], b[1])
     let d <- xor_bit(left, right)
     return (v, d)
+"""
 
+_LINEAR_FACTORS = (
+    _FACTOR_DUAL_ALGEBRA
+    + """
 effect Carry
     advance : Bool * Bool -> (Bool * Bool)
 
@@ -995,6 +999,7 @@ define gate(x : Bool, z : Bool) : Bool * Bool !{} =
     let active <- either(x, z)
     return (active, false)
 """
+)
 
 
 @pytest.mark.parametrize(
@@ -1143,4 +1148,772 @@ define excluded(x : Bool, y : Bool) : Bool * Bool !{} =
             _source_factors(module, ("excluded", ("x", "y"))),
             ("x",),
             discharge_linear_handlers=True,
+        )
+
+
+_WEIGHTED_FACTORS = (
+    _FACTOR_DUAL_ALGEBRA
+    + """
+effect Weighted
+    pick : (Bool * Bool) * (Bool * Bool) -> Bool
+
+instance choice : Weighted
+
+handler sum_weights for Weighted : (Bool * Bool) -> (Bool * Bool) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    pick(w0 : Bool * Bool, w1 : Bool * Bool) resumes omega =>
+        let f0 <- resume(false)
+        let f1 <- resume(true)
+        let left <- multiply(w0, f0)
+        let right <- multiply(w1, f1)
+        add(left, right)
+
+define continuation(s : Bool, x : Bool) : Bool * Bool !{} =
+    if s then
+        return (x, true)
+    else
+        return (true, x)
+
+define weighted(x : Bool, y : Bool) : Bool * Bool !{} =
+    handle choice with sum_weights in
+        let s <- perform choice.pick((y, true), (false, y))
+        continuation(s, x)
+
+effect Flag
+    passthrough : Bool -> Bool
+
+instance flag : Flag
+
+handler relay for Flag : (Bool * Bool) -> (Bool * Bool) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    passthrough(value : Bool) resumes 1 =>
+        resume(value)
+
+define gate(x : Bool, z : Bool) : Bool * Bool !{} =
+    handle flag with relay in
+        let selected <- perform flag.passthrough(x)
+        let active <- either(selected, z)
+        return (active, false)
+"""
+)
+
+_WEIGHT_POST = """
+effect Post
+    finish : Bool -> Bool
+
+instance post : Post
+
+handler complement for Post : (Bool * Bool) -> (Bool * Bool) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    finish(u : Bool) resumes 1 =>
+        let value <- resume(u)
+        add((true, false), value)
+
+define post_continuation(s : Bool, x : Bool) : Bool * Bool !{} =
+    handle post with complement in
+        let u <- perform post.finish(false)
+        continuation(s, x)
+
+define post_once(x : Bool, y : Bool) : Bool * Bool !{} =
+    handle post with complement in
+        let u <- perform post.finish(false)
+        weighted(x, y)
+
+define post_per_shot(x : Bool, y : Bool) : Bool * Bool !{} =
+    handle choice with sum_weights in
+        let s <- perform choice.pick((y, true), (false, y))
+        handle post with complement in
+            let u <- perform post.finish(false)
+            continuation(s, x)
+
+define post_in_callee(x : Bool, y : Bool) : Bool * Bool !{} =
+    handle choice with sum_weights in
+        let s <- perform choice.pick((y, true), (false, y))
+        post_continuation(s, x)
+"""
+
+
+def _dual_sum(a, b):
+    return bool(a[0] ^ b[0]), bool(a[1] ^ b[1])
+
+
+def _dual_product(a, b):
+    return bool(a[0] & b[0]), bool((a[1] & b[0]) ^ (a[0] & b[1]))
+
+
+def test_ordered_weighted_discharge_preserves_finite_values_and_formal_tangents(
+    monkeypatch,
+):
+    module = _compiled(_WEIGHTED_FACTORS, "weighted-dual-factors")
+    source_snapshot = dumps(module)
+    algebra = _algebra(module, (False, False), (True, False))
+    weighted, gate = _source_factors(
+        module, ("weighted", ("x", "y")), ("gate", ("x", "z"))
+    )
+    for linear, match in (
+        (False, "with an effect or handler"),
+        (True, "requires linear tail resumptions"),
+    ):
+        with pytest.raises(FiniteLawUnsupported, match=match):
+            eliminate_finite_source(
+                module, algebra, (weighted,), (), discharge_linear_handlers=linear
+            )
+    observed_modules = {}
+    evaluate = elimination._evaluate_finite
+
+    def capture(candidate, computation, arguments, shape, fuel):
+        observed_modules.setdefault(computation, []).append(candidate)
+        return evaluate(candidate, computation, arguments, shape, fuel)
+
+    monkeypatch.setattr(elimination, "_evaluate_finite", capture)
+    table = eliminate_finite_source(
+        module,
+        algebra,
+        (weighted,),
+        ("x", "y"),
+        discharge_weighted_handlers=True,
+        max_checks=344,
+        max_cells=4,
+        max_source_cells=4,
+    )
+    (residual, *_) = observed_modules["weighted"]
+    assert len(observed_modules["weighted"]) == 4
+    assert all(owner is residual for owner in observed_modules["weighted"])
+    assert residual is not module
+    assert table.discharged_computations == (weighted.computation,)
+    assert table.source_evaluations == 4
+    assert table.result.proof == check_finite_algebra(module, algebra)
+    assert all(
+        owner is module
+        for operator in ("add", "multiply")
+        for owner in observed_modules[operator]
+    )
+
+    instance = str(module.instances[0].entry.instance)
+    operation = str(module.effects[0].operations[0].id)
+    owner = next(
+        item for item in module.computations if item.id == weighted.computation
+    )
+    site = owner.body.computation.first.request.origin.static_site
+    truth = (False, True)
+    expected = {}
+    for x, y in product(truth, repeat=2):
+        terms = zip(((y, True), (False, y)), ((True, x), (x, True)), strict=True)
+        expected[x, y] = _dual_sum(*(_dual_product(w, value) for w, value in terms))
+        native = run_named(module, "weighted", (x, y))
+        projected = run_named(residual, "weighted", (x, y))
+        assert native.value == projected.value == expected[x, y]
+        assert [
+            (
+                event.detail["operation"],
+                event.detail["instance"],
+                event.detail["address"],
+            )
+            for event in native.trace
+            if event.event == "operation.requested"
+        ] == [(operation, instance, (str(site), (), ()))]
+        assert [
+            (event.detail["grade"], event.detail["shot"])
+            for event in native.trace
+            if event.event == "resumption.invoked"
+        ] == [("omega", 0), ("omega", 1)]
+        assert not any(
+            event.event in {"operation.requested", "resumption.invoked"}
+            for event in projected.trace
+        )
+    assert table.result.factor.cells == tuple(expected.values())
+    combined = eliminate_finite_source(
+        module,
+        algebra,
+        (weighted, gate),
+        ("z", "y"),
+        discharge_weighted_handlers=True,
+        discharge_linear_handlers=True,
+        max_source_cells=8,
+        max_cells=8,
+    )
+    totals = tuple(
+        _dual_sum(
+            _dual_product(expected[False, y], (z, False)),
+            _dual_product(expected[True, y], (True, False)),
+        )
+        for z, y in product(truth, repeat=2)
+    )
+    assert (
+        combined.result.factor.cells
+        == totals
+        == (
+            (False, True),
+            (True, True),
+            (False, False),
+            (False, False),
+        )
+    )
+    assert combined.source_evaluations == 8
+    assert combined.result.work == FiniteEliminationWork(
+        additions=12, multiplications=20
+    )
+    assert combined.discharged_computations == (weighted.computation, gate.computation)
+    assert dumps(module) == source_snapshot
+
+
+@pytest.mark.parametrize(
+    ("original", "mutant", "arguments", "mutant_value"),
+    [
+        (
+            "let left <- multiply(w0, f0)\n        let right <- multiply(w1, f1)",
+            "let left <- multiply(w1, f0)\n        let right <- multiply(w0, f1)",
+            (False, False),
+            (False, False),
+        ),
+        (
+            "let right <- multiply(w1, f1)",
+            "let right <- multiply(w1, f0)",
+            (False, True),
+            (True, False),
+        ),
+        (
+            "let left <- multiply(w0, f0)",
+            "let left <- multiply_alias(w0, f0)",
+            (False, False),
+            (False, True),
+        ),
+    ],
+    ids=("swapped-weights", "aliased-result", "wrong-nominal-callee"),
+)
+def test_weighted_matcher_refuses_changed_operands_and_callee(
+    original, mutant, arguments, mutant_value
+):
+    source = _WEIGHTED_FACTORS.replace(original, mutant)
+    assert source != _WEIGHTED_FACTORS
+    module = _compiled(
+        source
+        + """
+define multiply_alias(a : Bool * Bool, b : Bool * Bool) : Bool * Bool !{} =
+    multiply(a, b)
+""",
+        "weighted-clause-mutation",
+    )
+    assert run_named(module, "weighted", arguments).value == mutant_value
+    algebra = _algebra(module, (False, False), (True, False))
+    factors = _source_factors(module, ("weighted", ("x", "y")))
+    with pytest.raises(FiniteLawUnsupported, match="nominal algebra operations"):
+        eliminate_finite_source(
+            module, algebra, factors, (), discharge_weighted_handlers=True
+        )
+
+
+def test_weighted_factor_rechecks_the_actual_algebra_before_tabulation(monkeypatch):
+    source = _WEIGHTED_FACTORS.replace(
+        "let d <- xor_bit(left, right)", "let d <- either(left, right)"
+    )
+    assert source != _WEIGHTED_FACTORS
+    module = _compiled(source, "weighted-operator-mutation")
+    assert run_named(module, "weighted", (True, True)).value == (True, False)
+    algebra = _algebra(module, (False, False), (True, False))
+    factors = _source_factors(module, ("weighted", ("x", "y")))
+    evaluate = elimination._evaluate_finite
+
+    def forbid_factor(candidate, computation, arguments, shape, fuel):
+        assert computation != "weighted"
+        return evaluate(candidate, computation, arguments, shape, fuel)
+
+    monkeypatch.setattr(elimination, "_evaluate_finite", forbid_factor)
+    with pytest.raises(FiniteAlgebraLawError, match="distributivity") as failure:
+        eliminate_finite_source(
+            module, algebra, factors, (), discharge_weighted_handlers=True
+        )
+    assert failure.value.counterexample.left != failure.value.counterexample.right
+
+
+def test_weighted_factor_cannot_move_coefficients_through_an_authored_postlude():
+    module = _compiled(_WEIGHTED_FACTORS + _WEIGHT_POST, "weighted-postlude-barrier")
+    algebra = _algebra(module, (False, False), (True, False))
+    post = next(effect for effect in module.effects if effect.ref.name == "Post")
+    post_operation = str(post.operations[0].id)
+    one = (True, False)
+    for x, y in product((False, True), repeat=2):
+        w0, w1 = (y, True), (False, y)
+        v0, v1 = (True, x), (x, True)
+        once = _dual_sum(one, _dual_sum(_dual_product(w0, v0), _dual_product(w1, v1)))
+        crossed = _dual_sum(
+            _dual_product(w0, _dual_sum(one, v0)),
+            _dual_product(w1, _dual_sum(one, v1)),
+        )
+        original = run_named(module, "post_once", (x, y))
+        mutant = run_named(module, "post_per_shot", (x, y))
+        assert original.value == once
+        assert (
+            mutant.value == run_named(module, "post_in_callee", (x, y)).value == crossed
+        )
+        original_sites, mutant_sites = (
+            [
+                event.detail["address"]
+                for event in result.trace
+                if event.event == "operation.requested"
+                and event.detail["operation"] == post_operation
+            ]
+            for result in (original, mutant)
+        )
+        assert len(original_sites) == 1
+        assert len(set(mutant_sites)) == 2
+        if not y:
+            assert once == (True, True)
+            assert crossed == (False, False)
+    for name in ("post_once", "post_per_shot", "post_in_callee"):
+        factors = _source_factors(module, (name, ("x", "y")))
+        with pytest.raises(FiniteLawUnsupported, match="with an effect or handler"):
+            eliminate_finite_source(
+                module, algebra, factors, (), discharge_weighted_handlers=True
+            )
+
+
+def test_weighted_factor_refuses_extra_requests_and_recursive_callees():
+    module = _compiled(
+        _WEIGHTED_FACTORS
+        + """
+define excess(x : Bool, y : Bool) : Bool * Bool !{} =
+    handle choice with sum_weights in
+        let s <- perform choice.pick((y, true), (false, y))
+        let t <- perform choice.pick((true, false), (true, false))
+        continuation(t, s)
+
+define returns(x : Bool, y : Bool) : Bool * Bool !{} =
+    if x then
+        returns(false, y)
+    else
+        return (true, y)
+
+define calls_again(s : Bool, x : Bool) : Bool * Bool !{} =
+    returns(x, s)
+
+define recursive(x : Bool, y : Bool) : Bool * Bool !{} =
+    handle choice with sum_weights in
+        let s <- perform choice.pick((y, true), (false, y))
+        calls_again(s, x)
+""",
+        "weighted-unsupported-regions",
+    )
+    algebra = _algebra(module, (False, False), (True, False))
+    for name, match in (
+        ("excess", "with an effect or handler"),
+        ("recursive", "recursive pure computation"),
+    ):
+        run_named(module, name, (True, False))
+        factors = _source_factors(module, (name, ("x", "y")))
+        with pytest.raises(FiniteLawUnsupported, match=match):
+            eliminate_finite_source(
+                module, algebra, factors, (), discharge_weighted_handlers=True
+            )
+
+
+@pytest.mark.parametrize(
+    ("limit", "bound", "match"),
+    [
+        ("max_source_cells", 3, "source factors need 4 cells"),
+        ("max_checks", 343, "finite algebra needs 344 checks"),
+        ("max_cells", 3, "needs 4 cells"),
+    ],
+)
+def test_weighted_factor_bounds_precede_source_evaluation(
+    monkeypatch, limit, bound, match
+):
+    module = _compiled(_WEIGHTED_FACTORS, "weighted-factor-bounds")
+    algebra = _algebra(module, (False, False), (True, False))
+    factors = _source_factors(module, ("weighted", ("x", "y")))
+    evaluate = elimination._evaluate_finite
+
+    def forbid_weighted(candidate, computation, arguments, shape, fuel):
+        assert computation != "weighted"
+        return evaluate(candidate, computation, arguments, shape, fuel)
+
+    monkeypatch.setattr(elimination, "_evaluate_finite", forbid_weighted)
+    with pytest.raises(FiniteLawLimit, match=match):
+        eliminate_finite_source(
+            module,
+            algebra,
+            factors,
+            (),
+            discharge_weighted_handlers=True,
+            **{limit: bound},
+        )
+
+
+_CHAIN_HELPERS = """
+define initial(x : Bool) : Bool !{} =
+    return false
+
+define weight(x : Bool, s : Bool, b : Bool) : Bool * Bool !{} =
+    if b then
+        return (true, x)
+    else
+        return (true, s)
+
+define advance(x : Bool, s : Bool, b : Bool) : Bool !{} =
+    either(s, b)
+
+define finish(x : Bool, s : Bool) : Bool * Bool !{} =
+    return (s, x)
+
+define old_response(x : Bool, s : Bool, b : Bool) : Bool * Bool !{} =
+    return (b, x)
+
+define primal(v : Bool * Bool) : Bool !{} =
+    return v[0]
+"""
+
+
+def _weighted_chain_source(depth):
+    header = """
+define weighted_chain(x : Bool) : Bool * Bool !{} =
+    handle choice with sum_weights in
+        let s0 <- initial(x)
+"""
+    layers = [
+        f"""        let w{i}_0 <- weight(x, s{i}, false)
+        let w{i}_1 <- weight(x, s{i}, true)
+        let b{i} <- perform choice.pick(w{i}_0, w{i}_1)
+        let s{i + 1} <- advance(x, s{i}, b{i})
+"""
+        for i in range(depth)
+    ]
+    return (
+        _WEIGHTED_FACTORS
+        + _CHAIN_HELPERS
+        + header
+        + "".join(layers)
+        + f"        finish(x, s{depth})\n"
+    )
+
+
+def _dense_weighted_chain(
+    depth, x, *, stale=False, drop_parallel=False, old=False, swap_request=False
+):
+    """Fold independently over all response words in written product order."""
+    result = (False, False)
+    for bits in product((False, True), repeat=depth):
+        state, prefix = False, (True, False)
+        for layer, bit in enumerate(bits):
+            if drop_parallel and state and bit:
+                break
+            weight_bit = not bit if swap_request and layer == 1 else bit
+            prefix = _dual_product(prefix, (True, x if weight_bit else state))
+            state = bit if stale else state or bit
+        else:
+            result = _dual_sum(
+                result, _dual_product(prefix, (bits[0] if old else state, x))
+            )
+    return result
+
+
+@pytest.mark.parametrize("depth", [1, 2, 4, 8])
+def test_weighted_chain_uses_reached_state_cells_to_avoid_multishot_discharge(
+    monkeypatch, depth
+):
+    module = _compiled(_weighted_chain_source(depth), f"weighted-chain-{depth}")
+    source = dumps(module)
+    module = loads(source)
+    assert dumps(module) == source
+    algebra = _algebra(module, (False, False), (True, False))
+    (chain,) = _source_factors(module, ("weighted_chain", ("x",)))
+    (gate,) = _source_factors(module, ("gate", ("x", "z")))
+    evidence = []
+    evaluate = elimination._evaluate_finite
+
+    def capture(candidate, name, arguments, shape, fuel):
+        assert name != "weighted_chain"
+        if name != "gate":
+            assert candidate is module
+        evidence.append((name, arguments))
+        return evaluate(candidate, name, arguments, shape, fuel)
+
+    monkeypatch.setattr(elimination, "_evaluate_finite", capture)
+    result = eliminate_finite_source(
+        module,
+        algebra,
+        (chain, gate),
+        ("x", "z"),
+        discharge_linear_handlers=True,
+        discharge_weighted_handlers=True,
+        max_weighted_state_cells=2 * (1 + depth * 2),
+        max_source_cells=6,
+    )
+    truth = (False, True)
+    expected = tuple(_dense_weighted_chain(depth, x) for x in truth)
+    assert result.result.factor.cells == tuple(
+        value if x or z else (False, False)
+        for (x, value), z in product(zip(truth, expected, strict=True), truth)
+    )
+    assert result.source_evaluations == 6
+    assert result.discharged_computations == (gate.computation,)
+    assert result.weighted_chain_computations == (chain.computation,)
+    active = 2 * (2 * depth - 1)
+    assert result.weighted_chain_state_cells == active + 4
+    assert result.weighted_chain_helper_calls == 4 * active + 6
+    assert result.weighted_chain_work == FiniteEliminationWork(active, 2 * active)
+    assert result.result.work != result.weighted_chain_work
+    names = [name for name, _ in evidence]
+    assert [
+        names.count(name) for name in ("initial", "weight", "advance", "finish")
+    ] == [2, 2 * active, 2 * active, 4]
+    # Algebra proof owns these direct calls. The chain uses the checked tables.
+    assert names.count("add") == names.count("multiply") == 16
+
+    discharged = discharge_module(module)
+    if depth == 8:
+        (growth,) = discharged.obstacles
+        assert growth.kind == "growth"
+        assert "2048 statements" in growth.reason
+    else:
+        assert discharged.obstacles == ()
+    for x, oracle in zip(truth, expected, strict=True):
+        normal = run_named(module, "weighted_chain", (x,), fuel=1_000_000)
+        assert normal.value == oracle
+        addressed = [
+            event.detail["address"]
+            for event in normal.trace
+            if event.event == "operation.requested"
+        ]
+        assert len(addressed) == len(set(addressed)) == 2**depth - 1
+        shots = [event for event in normal.trace if event.event == "resumption.invoked"]
+        assert len(shots) == 2 * len(addressed)
+        if depth < 8:
+            assert run_named(discharged.module, "weighted_chain", (x,)).value == oracle
+    assert dumps(module) == source
+
+
+@pytest.mark.parametrize(
+    ("mode", "match", "point", "wrong"),
+    [
+        ("stale", "original inputs, current state", False, (False, False)),
+        ("drop_parallel", "ordered false/true resumptions", False, (False, True)),
+        ("old", "original inputs, current state", False, (False, True)),
+        ("swap_request", "original inputs, current state", True, (True, False)),
+    ],
+)
+def test_weighted_chain_refuses_real_state_and_edge_mutations(
+    mode, match, point, wrong
+):
+    source = _weighted_chain_source(2)
+    if mode == "stale":
+        source = source.replace("advance(x, s1, b1)", "advance(x, s0, b1)")
+    elif mode == "old":
+        source = source.replace(
+            "        finish(x, s2)", "        old_response(x, s2, b0)"
+        )
+    elif mode == "swap_request":
+        source = source.replace("choice.pick(w1_0, w1_1)", "choice.pick(w1_1, w1_0)")
+    else:
+        body = (
+            "        let f0 <- resume(false)\n"
+            "        let f1 <- resume(true)\n"
+            "        let left <- multiply(w0, f0)\n"
+            "        let right <- multiply(w1, f1)\n"
+            "        add(left, right)"
+        )
+        mutant = (
+            "        if w0[1] then\n"
+            "            let f0 <- resume(false)\n"
+            "            multiply(w0, f0)\n"
+            "        else\n" + "\n".join("    " + line for line in body.splitlines())
+        )
+        source = source.replace(body, mutant)
+    module = _compiled(source, "weighted-chain-mutation")
+    assert run_named(module, "weighted_chain", (point,)).value == wrong
+    assert wrong == _dense_weighted_chain(2, point, **{mode: True})
+    assert wrong != _dense_weighted_chain(2, point)
+    algebra = _algebra(module, (False, False), (True, False))
+    factors = _source_factors(module, ("weighted_chain", ("x",)))
+    with pytest.raises(FiniteLawUnsupported, match=match):
+        eliminate_finite_source(
+            module, algebra, factors, ("x",), discharge_weighted_handlers=True
+        )
+
+
+def test_weighted_chain_checks_the_transitive_pure_state_contract():
+    source = _weighted_chain_source(2) + _WEIGHT_POST
+    source = source.replace("        finish(x, s2)", "        post_continuation(x, s2)")
+    module = _compiled(source, "weighted-chain-effect-barrier")
+    result = run_named(module, "weighted_chain", (False,))
+    operation = next(
+        effect for effect in module.effects if effect.ref.name == "Post"
+    ).operations[0]
+    observed = [
+        event.detail["address"]
+        for event in result.trace
+        if event.event == "operation.requested"
+        and event.detail["operation"] == str(operation.id)
+    ]
+    # Both Boolean final states occur, with four independent observed visits.
+    assert len(observed) == len(set(observed)) == 4
+    factors = _source_factors(module, ("weighted_chain", ("x",)))
+    algebra = _algebra(module, (False, False), (True, False))
+    with pytest.raises(
+        FiniteLawUnsupported, match="post_continuation.*effect or handler"
+    ):
+        eliminate_finite_source(
+            module, algebra, factors, ("x",), discharge_weighted_handlers=True
+        )
+
+
+def test_weighted_chain_refuses_a_transitively_recursive_transition():
+    source = (
+        _weighted_chain_source(2)
+        + """
+define repeat_checked(x : Bool, s : Bool, b : Bool) : Bool !{} =
+    if b then
+        repeat_checked(x, true, false)
+    else
+        return s
+
+define repeat_step(x : Bool, s : Bool, b : Bool) : Bool !{} =
+    repeat_checked(x, s, b)
+"""
+    )
+    source = source.replace("advance(x, s1, b1)", "repeat_step(x, s1, b1)")
+    module = _compiled(source, "weighted-chain-recursive-transition")
+    assert run_named(module, "weighted_chain", (False,)).value == _dense_weighted_chain(
+        2, False
+    )
+    factors = _source_factors(module, ("weighted_chain", ("x",)))
+    algebra = _algebra(module, (False, False), (True, False))
+    with pytest.raises(FiniteLawUnsupported, match="recursive pure computation"):
+        eliminate_finite_source(
+            module, algebra, factors, ("x",), discharge_weighted_handlers=True
+        )
+
+
+def test_weighted_chain_state_bound_precedes_all_helper_evaluation(monkeypatch):
+    module = _compiled(_weighted_chain_source(2), "weighted-chain-budget")
+    algebra = _algebra(module, (False, False), (True, False))
+    (chain,) = _source_factors(module, ("weighted_chain", ("x",)))
+
+    def refuse_evaluation(*args):
+        pytest.fail(
+            "the upper bound must be checked before any factor or operator call"
+        )
+
+    monkeypatch.setattr(elimination, "_evaluate_finite", refuse_evaluation)
+    with pytest.raises(
+        FiniteLawLimit, match="need a bound of 20 state cells, exceeding 19"
+    ):
+        eliminate_finite_source(
+            module,
+            algebra,
+            (chain, chain),
+            (),
+            discharge_weighted_handlers=True,
+            max_weighted_state_cells=19,
+        )
+
+
+def test_weighted_chain_computes_in_source_algebra_before_base_change():
+    module = _compiled(_weighted_chain_source(2), "weighted-chain-base-change")
+    source = _algebra(module, (False, False), (True, False))
+    target = _algebra(module, False, True, addition="xor_bit", multiplication="both")
+    mapping = next(item.id for item in module.computations if item.name == "primal")
+    factors = _source_factors(module, ("weighted_chain", ("x",)))
+    result = eliminate_finite_source(
+        module,
+        source,
+        factors,
+        ("x",),
+        discharge_weighted_handlers=True,
+        base_change=FiniteBaseChange(target, mapping),
+    )
+    assert result.result.factor.cells == tuple(
+        _dense_weighted_chain(2, x)[0] for x in (False, True)
+    )
+    assert result.result.proof.algebra == target
+    assert result.result.base_change is not None
+    assert result.result.base_change.source.algebra == source
+
+
+def test_weighted_chain_preserves_noncommutative_product_order():
+    source = (
+        _MATRIX_SOURCE
+        + f"""
+effect Weighted
+    pick : {_MATRIX} * {_MATRIX} -> Bool
+
+instance choice : Weighted
+
+handler ordered for Weighted : {_MATRIX} -> {_MATRIX} [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    pick(w0 : {_MATRIX}, w1 : {_MATRIX}) resumes omega =>
+        let f0 <- resume(false)
+        let f1 <- resume(true)
+        let left <- multiply(w0, f0)
+        let right <- multiply(w1, f1)
+        add(left, right)
+
+define initial() : Bool !{{}} =
+    return false
+
+define weight_a(s : Bool, b : Bool) : {_MATRIX} !{{}} =
+    if b then
+        return (false, false, false, false)
+    else
+        return (false, true, false, false)
+
+define weight_b(s : Bool, b : Bool) : {_MATRIX} !{{}} =
+    if b then
+        return (false, false, false, false)
+    else
+        return (false, false, true, false)
+
+define advance(s : Bool, b : Bool) : Bool !{{}} =
+    return s
+
+define finish(s : Bool) : {_MATRIX} !{{}} =
+    return (true, false, false, true)
+
+define chain() : {_MATRIX} !{{}} =
+    handle choice with ordered in
+        let s0 <- initial()
+        let a0 <- weight_a(s0, false)
+        let a1 <- weight_a(s0, true)
+        let b0 <- perform choice.pick(a0, a1)
+        let s1 <- advance(s0, b0)
+        let a2 <- weight_b(s1, false)
+        let a3 <- weight_b(s1, true)
+        let b1 <- perform choice.pick(a2, a3)
+        let s2 <- advance(s1, b1)
+        finish(s2)
+"""
+    )
+    module = _compiled(source, "ordered-weighted-chain")
+    algebra = _algebra(module, _EMPTY, _IDENTITY)
+    factors = _source_factors(module, ("chain", ()))
+    result = eliminate_finite_source(
+        module,
+        algebra,
+        factors,
+        (),
+        discharge_weighted_handlers=True,
+        max_weighted_state_cells=5,
+    )
+    assert result.result.proof.noncommutative is not None
+    assert result.weighted_chain_state_cells == 3
+    assert result.weighted_chain_work == FiniteEliminationWork(2, 4)
+    expected = _relation_product(_E12, _E21)
+    assert run_named(module, "chain", ()).value == expected == _E11
+    assert result.result.factor.cells == (expected,)
+
+    reversed_source = source.replace("multiply(w0, f0)", "multiply(f0, w0)").replace(
+        "multiply(w1, f1)", "multiply(f1, w1)"
+    )
+    mutant = _compiled(reversed_source, "reversed-weighted-chain")
+    assert run_named(mutant, "chain", ()).value == _relation_product(_E21, _E12) == _E22
+    with pytest.raises(FiniteLawUnsupported, match="nominal algebra operations"):
+        eliminate_finite_source(
+            mutant,
+            _algebra(mutant, _EMPTY, _IDENTITY),
+            _source_factors(mutant, ("chain", ())),
+            (),
+            discharge_weighted_handlers=True,
         )

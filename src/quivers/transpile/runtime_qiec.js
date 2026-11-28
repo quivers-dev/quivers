@@ -651,7 +651,7 @@ var _qvr_qiec_lifecycle_exit = function(lifecycle) {
 };
 var _qvr_qiec_lifecycle_drop = function(lifecycle) {
   var state = _qvr_qiec_cell_get(lifecycle);
-  if (state.finalized) { return null; }
+  if (state.finalized || _.has(state, "pending_zero")) { return null; }
   _qvr_qiec_cell_set(lifecycle, { handler: state.handler, finalized: true });
   if (typeof state.handler.on_drop === "function") { apply(state.handler.on_drop, []); }
   return null;
@@ -661,9 +661,72 @@ var _qvr_qiec_lifecycle_enter = function(handler) {
   if (typeof handler.on_enter === "function") { apply(handler.on_enter, []); }
   return lifecycle;
 };
-var _qvr_qiec_drop_request = function(request) {
-  map(_qvr_qiec_lifecycle_drop, request.lifecycles || []);
+var _qvr_qiec_drop_terminal = function(frame) {
+  if (frame === null) { return null; }
+  if (frame.index === frame.entries.length) { return _qvr_qiec_drop_terminal(frame.parent); }
+  var lifecycle = frame.entries[frame.index];
+  var state = _qvr_qiec_cell_get(lifecycle);
+  var rest = { entries: frame.entries, index: frame.index + 1, parent: frame.parent };
+  if (!_.has(state, "pending_zero")) {
+    _qvr_qiec_lifecycle_drop(lifecycle);
+    return _qvr_qiec_drop_terminal(rest);
+  }
+  if (state.finalized) { return _qvr_qiec_drop_terminal(rest); }
+  // Keep the tag for aliases without retaining the released request in globalStore.
+  _qvr_qiec_cell_set(lifecycle, { pending_zero: null, finalized: true });
+  return _qvr_qiec_drop_terminal({ entries: state.pending_zero.lifecycles || [], index: 0, parent: rest });
+};
+var _qvr_qiec_drop_request = function(request, abandonAuthoredZero) {
+  var entries = request.lifecycles || [];
+  if (entries.length === 0) { return null; }
+  if (abandonAuthoredZero) {
+    return _qvr_qiec_drop_terminal({ entries: entries, index: 0, parent: null });
+  }
+  map(_qvr_qiec_lifecycle_drop, entries);
   return null;
+};
+var _qvr_qiec_has_pending_zero = function(request) {
+  return any(function(lifecycle) {
+    var state = _qvr_qiec_cell_get(lifecycle);
+    return !state.finalized && _.has(state, "pending_zero");
+  }, request.lifecycles || []);
+};
+var _qvr_qiec_owns_observed_lifecycle = function(request) {
+  return any(function(lifecycle) {
+    var state = _qvr_qiec_cell_get(lifecycle);
+    if (state.finalized) { return false; }
+    if (_.has(state, "pending_zero")) { return true; }
+    var handler = state.handler;
+    return handler.mutable_context || typeof handler.on_enter === "function" ||
+      typeof handler.on_exit === "function" || typeof handler.on_drop === "function" ||
+      typeof handler.fork_context === "function";
+  }, request.lifecycles || []);
+};
+var _qvr_qiec_complete_zero = function(comp, original, pending) {
+  var current = _qvr_qiec_force(_qvr_qiec_as_computation(comp));
+  var close = function(value) {
+    if (!pending || !_qvr_qiec_cell_get(pending).finalized) {
+      if (pending) { _qvr_qiec_cell_set(pending, { pending_zero: null, finalized: true }); }
+      _qvr_qiec_drop_request(original, true);
+    }
+    return _qvr_qiec_pure(value);
+  };
+  if (current.tag === "pure") { return close(current.value); }
+  if (!pending && !_qvr_qiec_owns_observed_lifecycle(original)) {
+    return _qvr_qiec_bind(current, close);
+  }
+  // Shallow request copies carry the same token at this clause's position.
+  var token = pending || _qvr_qiec_cell({ pending_zero: original, finalized: false });
+  var request = Object.assign({}, current.request, {
+    lifecycles: (current.request.lifecycles || []).concat([token])
+  });
+  return {
+    tag: "effect",
+    request: request,
+    continuation: function(value) {
+      return _qvr_qiec_complete_zero(apply(current.continuation, [value]), original, token);
+    }
+  };
 };
 var _qvr_qiec_finalize = function(comp, lifecycle) {
   var current = _qvr_qiec_force(_qvr_qiec_as_computation(comp));
@@ -693,8 +756,10 @@ var _qvr_qiec_handle = function(comp, instance, rawManifest, staticArguments0, c
   var handlerStaticEnvironment = _qvr_qiec_static_environment(rawManifest.telescope, staticArguments);
   var manifest = Object.assign({}, _qvr_qiec_specialize(rawManifest, handlerStaticEnvironment), { telescope: [] });
   var handlerId = manifest.id;
-  if (!_.has(handlers, handlerId) && !_.has(_qvr_qiec_authored, handlerId)) { error("missing QIEC handler attachment " + handlerId); }
-  var prototype = _.has(handlers, handlerId) ? handlers[handlerId] : _qvr_qiec_authored[handlerId];
+  var attached = _.has(handlers, handlerId);
+  var authored = !attached && _.has(_qvr_qiec_authored, handlerId);
+  if (!attached && !authored) { error("missing QIEC handler attachment " + handlerId); }
+  var prototype = authored ? _qvr_qiec_authored[handlerId] : handlers[handlerId];
   var handler = typeof prototype.context_factory === "function" ? apply(prototype.context_factory, []) : prototype;
   if (handler === prototype && prototype.mutable_context) { error("QIEC mutable handler requires context_factory"); }
   _qvr_qiec_validate_handler(handler, manifest);
@@ -753,6 +818,11 @@ var _qvr_qiec_handle = function(comp, instance, rawManifest, staticArguments0, c
       error("missing QIEC handler clause " + request.operation);
     }
     var grade = grades[request.operation];
+    if ((grade === "aff" || grade === "omega" || (grade === "0" && !authored)) &&
+        _qvr_qiec_has_pending_zero(request)) {
+      _qvr_qiec_drop_request(request, true);
+      error("QIEC pending authored grade-zero capture needs terminal ownership");
+    }
     var seeded = grade === "omega" ? _qvr_qiec_validate_capture(Object.assign({}, request, {
       captures: (request.captures || []).concat(_qvr_qiec_parameter_captures(manifest, parameters))
     }), controller) : request;
@@ -765,18 +835,59 @@ var _qvr_qiec_handle = function(comp, instance, rawManifest, staticArguments0, c
       if ((grade === "aff" || grade === "1") && shot > 0) { error("QIEC resumption exceeds grade " + grade); }
       if (grade === "omega") { _qvr_qiec_fork_capture(seeded, controller, shot); }
       var value = _qvr_qiec_validate(clause.result_validator, value0, "handler operation result type");
-      var resumed = _qvr_qiec_with_ambient(controller, function() { return walk(_qvr_qiec_readdress(apply(current.continuation, [value]), shot), carried); });
+      var resumed = _qvr_qiec_with_ambient(controller, function() {
+        var continuation = apply(current.continuation, [value]);
+        return walk(grade === "omega" ? _qvr_qiec_readdress(continuation, shot) : continuation, carried);
+      });
+      if (!authored && resumed.tag === "effect" &&
+          (_qvr_qiec_has_pending_zero(seeded) || _qvr_qiec_has_pending_zero(resumed.request))) {
+        _qvr_qiec_drop_request(resumed.request, true);
+        _qvr_qiec_drop_request(seeded, true);
+        error("QIEC foreign resume needs synchronous completion for a pending authored grade-zero capture");
+      }
       return resumed.tag === "pure" ? resumed.value : resumed;
     };
     var clauseLifecycle = _qvr_qiec_controller_lifecycle(controller);
-    var result = _qvr_qiec_invoke(clause, [seeded, resume, clauseContext]);
-    var used = _qvr_qiec_cell_get(uses);
-    if (grade === "1" && used !== 1) {
-      _qvr_qiec_drop_request(seeded);
-      _qvr_qiec_lifecycle_drop(clauseLifecycle);
-      error("QIEC linear clause must resume exactly once");
+    var checkUsage = function() {
+      var used = _qvr_qiec_cell_get(uses);
+      if (grade === "1" && used !== 1) {
+        _qvr_qiec_drop_request(seeded);
+        _qvr_qiec_lifecycle_drop(clauseLifecycle);
+        error("QIEC linear clause must resume exactly once");
+      }
+      if (used === 0) { _qvr_qiec_drop_request(seeded); }
+      return null;
+    };
+    var checkCompletion = function(result) {
+      if (authored && grade === "1" && _qvr_qiec_cell_get(uses) === 0) {
+        var pending = _qvr_qiec_force(_qvr_qiec_as_computation(result));
+        if (pending.tag === "effect" && _qvr_qiec_cell_get(uses) === 0) {
+          // A returned request suspends the clause. Its completion inherits
+          // the same usage cell even if an outer handler resumes it twice.
+          if (_qvr_qiec_owns_observed_lifecycle(seeded)) {
+            _qvr_qiec_drop_request(pending.request, true);
+            _qvr_qiec_drop_request(seeded, true);
+            _qvr_qiec_lifecycle_drop(clauseLifecycle);
+            error("QIEC deferred linear clause captures an owned observer lifecycle");
+          }
+          return _qvr_qiec_bind(pending, function(value) {
+            checkUsage();
+            return _qvr_qiec_pure(value);
+          });
+        }
+        checkUsage();
+        return pending;
+      }
+      checkUsage();
+      return result;
+    };
+    var returned = _qvr_qiec_invoke(clause, [seeded, resume, clauseContext]);
+    if (authored && grade === "0") {
+      if (_qvr_qiec_cell_get(uses) !== 0) { error("QIEC zero-grade clause cannot resume"); }
+      var validated = _qvr_qiec_validate_computation(returned, handler.output_validator, "handler output type");
+      return _qvr_qiec_finalize(_qvr_qiec_complete_zero(validated, seeded), clauseLifecycle);
     }
-    if (used === 0) { _qvr_qiec_drop_request(seeded); }
+    var result = checkCompletion(returned);
     return _qvr_qiec_finalize(_qvr_qiec_validate_computation(result, handler.output_validator, "handler output type"), clauseLifecycle);
   };
   var started = _qvr_qiec_with_ambient(controller, function() { return _qvr_qiec_force(apply(comp, [])); });

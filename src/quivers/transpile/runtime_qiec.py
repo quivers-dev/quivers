@@ -965,9 +965,34 @@ def _qvr_qiec_lifecycle_enter(handler):
     return lifecycle
 
 
-def _qvr_qiec_drop_request(request):
-    for lifecycle in request.get("lifecycles", ()):
-        _qvr_qiec_lifecycle_drop(lifecycle)
+def _qvr_qiec_drop_request(request, *, abandon_authored_zero=False):
+    levels = [iter(request.get("lifecycles", ()))]
+    failure = None
+    while levels:
+        lifecycle = next(levels[-1], None)
+        if lifecycle is None:
+            levels.pop()
+        elif "pending_zero" in lifecycle:
+            if abandon_authored_zero and not lifecycle["finalized"]:
+                lifecycle["finalized"] = True
+                levels.append(iter(lifecycle["pending_zero"].get("lifecycles", ())))
+        else:
+            try:
+                _qvr_qiec_lifecycle_drop(lifecycle)
+            except BaseException as error:
+                if not abandon_authored_zero:
+                    raise
+                if failure is None:
+                    failure = error
+    if failure is not None:
+        raise failure
+
+
+def _qvr_qiec_has_pending_zero(request):
+    return any(
+        "pending_zero" in lifecycle and not lifecycle["finalized"]
+        for lifecycle in request.get("lifecycles", ())
+    )
 
 
 def _qvr_qiec_owns_observed_lifecycle(request):
@@ -976,6 +1001,8 @@ def _qvr_qiec_owns_observed_lifecycle(request):
     for lifecycle in request.get("lifecycles", ()):
         if lifecycle["finalized"]:
             continue
+        if "pending_zero" in lifecycle:
+            return True
         handler = lifecycle["handler"]
         if _qvr_qiec_member(handler, "mutable_context", False) or any(
             callable(_qvr_qiec_member(handler, hook))
@@ -983,6 +1010,35 @@ def _qvr_qiec_owns_observed_lifecycle(request):
         ):
             return True
     return False
+
+
+def _qvr_qiec_complete_zero(computation, original, pending=None):
+    # Grade zero forbids every resume, so only
+    # completion and exclusive outer abandonment can release its capture.
+    current = _qvr_qiec_force(_qvr_qiec_as_computation(computation))
+
+    def close(value):
+        if pending is None or not pending["finalized"]:
+            if pending is not None:
+                pending["finalized"] = True
+            _qvr_qiec_drop_request(original, abandon_authored_zero=True)
+        return _qvr_qiec_pure(value)
+
+    if current[0] == "pure":
+        return close(current[1])
+    if pending is None:
+        if not _qvr_qiec_owns_observed_lifecycle(original):
+            return _qvr_qiec_bind(current, close)
+        pending = {"pending_zero": original, "finalized": False}
+    # This token occupies the clause's own position in the cleanup word.
+    # Shallow request copies preserve it while forwarding and binding.
+    request = dict(current[1])
+    request["lifecycles"] = (*request.get("lifecycles", ()), pending)
+    return (
+        "effect",
+        request,
+        lambda value: _qvr_qiec_complete_zero(current[2](value), original, pending),
+    )
 
 
 def _qvr_qiec_finalize(computation, lifecycle):
@@ -1227,7 +1283,17 @@ def _qvr_qiec_handle(
                 )
             raise KeyError("missing QIEC handler clause " + operation)
         uses = [0]
+        foreign_suspension = [None]
         grade = grades[operation]
+        if _qvr_qiec_has_pending_zero(request) and (
+            grade in ("aff", "omega") or (grade == "0" and not authored)
+        ):
+            # No unrestricted fork can already have copied a live token.
+            # Refuse on first encounter, while the capture is still exclusive.
+            _qvr_qiec_drop_request(request, abandon_authored_zero=True)
+            raise RuntimeError(
+                "QIEC pending authored grade-zero capture needs terminal ownership"
+            )
         if grade == "omega":
             request = {
                 **request,
@@ -1264,6 +1330,23 @@ def _qvr_qiec_handle(
                 return walk(continuation, carried)
 
             resumed = _qvr_qiec_with_ambient(controller, continue_resumed)
+            if (
+                not authored
+                and resumed[0] == "effect"
+                and (
+                    _qvr_qiec_has_pending_zero(request)
+                    or _qvr_qiec_has_pending_zero(resumed[1])
+                )
+            ):
+                error = RuntimeError(
+                    "QIEC foreign resume needs synchronous completion for a pending authored grade-zero capture"
+                )
+                # A callback can catch a resume error. Its return still cannot
+                # turn the partly evaluated shot into a supported capture.
+                foreign_suspension[0] = error
+                _qvr_qiec_drop_request(resumed[1], abandon_authored_zero=True)
+                _qvr_qiec_drop_request(request, abandon_authored_zero=True)
+                raise error
             return resumed[1] if resumed[0] == "pure" else resumed
 
         clause_lifecycle = lifecycle_ref[0]
@@ -1286,6 +1369,19 @@ def _qvr_qiec_handle(
             result = _qvr_qiec_invoke(
                 clauses[operation], request, resume, clause_context
             )
+            if foreign_suspension[0] is not None:
+                raise foreign_suspension[0]
+            if authored and grade == "0":
+                if uses[0] != 0:
+                    raise RuntimeError("QIEC zero-grade clause cannot resume")
+                validated = _qvr_qiec_validate_computation(
+                    result,
+                    _qvr_qiec_member(handler, "output_validator"),
+                    "handler output type",
+                )
+                return _qvr_qiec_finalize(
+                    _qvr_qiec_complete_zero(validated, request), clause_lifecycle
+                )
             if authored and grade == "1" and uses[0] == 0:
                 result = _qvr_qiec_force(_qvr_qiec_as_computation(result))
                 if result[0] == "effect" and uses[0] == 0:
@@ -1293,7 +1389,8 @@ def _qvr_qiec_handle(
                     # it with the same usage token. Captured observer lifetimes
                     # cannot yet be closed correctly on every such path.
                     if _qvr_qiec_owns_observed_lifecycle(request):
-                        _qvr_qiec_drop_request(result[1])
+                        _qvr_qiec_drop_request(result[1], abandon_authored_zero=True)
+                        _qvr_qiec_drop_request(request, abandon_authored_zero=True)
                         raise RuntimeError(
                             "QIEC deferred linear clause captures an owned observer lifecycle"
                         )

@@ -668,9 +668,74 @@
       (let ((callback (_qvr-qiec-get handler "on_enter" #f)))
         (if (procedure? callback) (callback))))
     lifecycle))
-(define (_qvr-qiec-drop-request request)
-  (for-each _qvr-qiec-lifecycle-drop
-            (_qvr-qiec-get request "lifecycles" '())))
+(define (_qvr-qiec-drop-request request . terminal)
+  (let ((entries (_qvr-qiec-get request "lifecycles" '())))
+    (if (not (and (pair? terminal) (car terminal)))
+        (for-each (lambda (lifecycle)
+                    (unless (assoc "pending_zero" lifecycle)
+                      (_qvr-qiec-lifecycle-drop lifecycle)))
+                  entries)
+        (let walk ((levels (list entries)) (failure #f))
+          (cond
+            ((null? levels) (if failure (raise (car failure))))
+            ((null? (car levels)) (walk (cdr levels) failure))
+            (else
+             (let* ((lifecycle (caar levels))
+                    (rest (cons (cdar levels) (cdr levels)))
+                    (pending (assoc "pending_zero" lifecycle)))
+               (if pending
+                   (let ((finalized (_qvr-qiec-get lifecycle "finalized")))
+                     (if (vector-ref finalized 0)
+                         (walk rest failure)
+                         (begin
+                           (vector-set! finalized 0 #t)
+                           (walk (cons (_qvr-qiec-get (cdr pending) "lifecycles" '()) rest)
+                                 failure))))
+                   (let ((next-failure
+                           (guard (err (else (or failure (list err))))
+                             (_qvr-qiec-lifecycle-drop lifecycle)
+                             failure)))
+                     (walk rest next-failure))))))))))
+(define (_qvr-qiec-has-pending-zero request)
+  (exists (lambda (lifecycle)
+            (and (assoc "pending_zero" lifecycle)
+                 (not (vector-ref (_qvr-qiec-get lifecycle "finalized") 0))))
+          (_qvr-qiec-get request "lifecycles" '())))
+(define (_qvr-qiec-owns-observed-lifecycle request)
+  ;; Only the original request's capture owns these lifecycles.
+  (exists
+    (lambda (lifecycle)
+      (and (not (vector-ref (_qvr-qiec-get lifecycle "finalized") 0))
+           (or (assoc "pending_zero" lifecycle)
+               (let ((handler (_qvr-qiec-get lifecycle "handler")))
+                 (or (_qvr-qiec-get handler "mutable_context" #f)
+                     (exists (lambda (hook)
+                               (procedure? (_qvr-qiec-get handler hook #f)))
+                             '("on_enter" "on_exit" "on_drop" "fork_context")))))))
+    (_qvr-qiec-get request "lifecycles" '())))
+(define (_qvr-qiec-complete-zero computation original . rest)
+  (let* ((current (_qvr-qiec-force (_qvr-qiec-as-computation computation)))
+         (previous (and (pair? rest) (car rest)))
+         (close (lambda (value)
+                  (let ((finalized (and previous (_qvr-qiec-get previous "finalized"))))
+                    (when (or (not finalized) (not (vector-ref finalized 0)))
+                      (if finalized (vector-set! finalized 0 #t))
+                      (_qvr-qiec-drop-request original #t)))
+                  (_qvr-qiec-pure value))))
+    (cond
+      ((eq? (car current) 'pure) (close (cadr current)))
+      ((and (not previous) (not (_qvr-qiec-owns-observed-lifecycle original)))
+       (_qvr-qiec-bind current close))
+      (else
+       ;; Keep the same pending token at this clause's position in every request.
+       (let* ((pending (or previous (list (cons "pending_zero" original)
+                                         (cons "finalized" (vector #f)))))
+              (request (cadr current))
+              (tagged (_qvr-qiec-set request "lifecycles"
+                        (append (_qvr-qiec-get request "lifecycles" '()) (list pending)))))
+         (list 'effect tagged
+               (lambda (value)
+                 (_qvr-qiec-complete-zero ((caddr current) value) original pending))))))))
 (define (_qvr-qiec-finalize computation lifecycle)
   (let ((current (_qvr-qiec-force (_qvr-qiec-as-computation computation))))
     (if (eq? (car current) 'pure)
@@ -712,8 +777,9 @@
                  (caddr rest)
                  '())))
          (handler-id (_qvr-qiec-get manifest "id"))
-         (handler-entry (or (assoc handler-id handlers)
-                            (assoc handler-id _qvr-qiec-authored))))
+         (attached (assoc handler-id handlers))
+         (authored (and (not attached) (assoc handler-id _qvr-qiec-authored)))
+         (handler-entry (or attached authored)))
     (if (not handler-entry) (error 'qiec "missing QIEC handler attachment" handler-id))
     (let* ((prototype (cdr handler-entry))
            (factory (_qvr-qiec-get prototype "context_factory" #f))
@@ -846,8 +912,10 @@
                                 (forward)
                                 (error 'qiec "missing QIEC handler clause" operation))
                             (let* ((uses 0)
+                                   (foreign-suspension #f)
                                    (grade-entry (assoc operation grades))
                                    (grade (cdr grade-entry))
+                                   (authored-zero (and authored (equal? grade "0")))
                                    (request
                                      (if (equal? grade "omega")
                                          (_qvr-qiec-set request "captures"
@@ -886,15 +954,37 @@
                                                  (_qvr-qiec-with-ambient
                                                    controller
                                                    (lambda ()
-                                                     (walk (_qvr-qiec-readdress
-                                                             ((caddr current) value)
-                                                             shot)
-                                                           carried)))))
+                                                     (let ((continuation ((caddr current) value)))
+                                                       (walk (if (equal? grade "omega")
+                                                                 (_qvr-qiec-readdress continuation shot)
+                                                                 continuation)
+                                                             carried))))))
+                                           (when (and (not authored) (eq? (car resumed) 'effect)
+                                                      (or (_qvr-qiec-has-pending-zero request)
+                                                          (_qvr-qiec-has-pending-zero (cadr resumed))))
+                                             (set! foreign-suspension
+                                               "QIEC foreign resume needs synchronous completion for a pending authored grade-zero capture")
+                                             (_qvr-qiec-drop-request (cadr resumed) #t)
+                                             (_qvr-qiec-drop-request request #t)
+                                             (error 'qiec foreign-suspension))
                                            (if (eq? (car resumed) 'pure)
                                                (cadr resumed)
                                                resumed)))))
                                    (clause-lifecycle
-                                     (vector-ref lifecycle-ref 0)))
+                                     (vector-ref lifecycle-ref 0))
+                                   (check-usage
+                                     (lambda ()
+                                       (if (and (equal? grade "1") (not (= uses 1)))
+                                           (begin
+                                             (_qvr-qiec-drop-request request)
+                                             (_qvr-qiec-lifecycle-drop clause-lifecycle)
+                                             (error 'qiec "QIEC linear clause must resume exactly once")))
+                                       (if (= uses 0) (_qvr-qiec-drop-request request)))))
+                              (when (and (_qvr-qiec-has-pending-zero request)
+                                         (or (member grade '("aff" "omega"))
+                                             (and (equal? grade "0") (not authored))))
+                                (_qvr-qiec-drop-request request #t)
+                                (error 'qiec "QIEC pending authored grade-zero capture needs terminal ownership"))
                               (if (equal? grade "omega")
                                   (_qvr-qiec-validate-capture request controller))
                               (let ((result
@@ -903,19 +993,42 @@
                                                  (_qvr-qiec-drop-request request)
                                                  (_qvr-qiec-lifecycle-drop clause-lifecycle)
                                                  (raise condition)))
-                                        (_qvr-qiec-invoke
-                                          (cdr clause) request resume clause-context))))
-                                (if (and (equal? grade "1") (not (= uses 1)))
-                                    (begin
-                                      (_qvr-qiec-drop-request request)
-                                      (_qvr-qiec-lifecycle-drop clause-lifecycle)
-                                      (error 'qiec "QIEC linear clause must resume exactly once")))
-                                (if (= uses 0) (_qvr-qiec-drop-request request))
+                                        (let ((returned (_qvr-qiec-invoke
+                                                          (cdr clause) request resume clause-context)))
+                                          (if foreign-suspension (error 'qiec foreign-suspension))
+                                          (cond
+                                            (authored-zero
+                                             (if (not (= uses 0)) (error 'qiec "QIEC zero-grade clause cannot resume"))
+                                             (_qvr-qiec-complete-zero
+                                               (_qvr-qiec-validate-computation
+                                                 returned (_qvr-qiec-get handler "output_validator" #f)
+                                                 "handler output type")
+                                               request))
+                                            ((and authored (equal? grade "1") (= uses 0))
+                                              (let ((pending (_qvr-qiec-force
+                                                               (_qvr-qiec-as-computation returned))))
+                                                (if (and (eq? (car pending) 'effect)
+                                                         (= uses 0)
+                                                         (_qvr-qiec-owns-observed-lifecycle request))
+                                                    (begin
+                                                      (_qvr-qiec-drop-request (cadr pending) #t)
+                                                      (_qvr-qiec-drop-request request #t)
+                                                      (error 'qiec "QIEC deferred linear clause captures an owned observer lifecycle")))
+                                                pending))
+                                            (else returned))))))
+                                (unless authored-zero
+                                  (if (and authored (equal? grade "1") (= uses 0)
+                                           (eq? (car result) 'effect))
+                                      ;; Outer shots retain the original usage token. An abort
+                                      ;; never reaches the clause's normal completion.
+                                      (set! result (_qvr-qiec-bind result
+                                                     (lambda (value) (check-usage) (_qvr-qiec-pure value))))
+                                      (check-usage))
+                                  (set! result (_qvr-qiec-validate-computation
+                                                  result (_qvr-qiec-get handler "output_validator" #f)
+                                                  "handler output type")))
                                 (_qvr-qiec-finalize
-                                  (_qvr-qiec-validate-computation
-                                    result
-                                    (_qvr-qiec-get handler "output_validator" #f)
-                                    "handler output type")
+                                  result
                                   clause-lifecycle))))))))))))
         (guard (condition
                  (else (_qvr-qiec-lifecycle-drop
