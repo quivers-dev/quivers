@@ -136,7 +136,7 @@ class FiniteWeightedAnswerResult:
 
 @dataclass(frozen=True, slots=True)
 class FiniteAnswerEliminationResult:
-    """Elimination with one answer factor and checked commutative weights.
+    """Elimination with one answer factor and checked scalar weights.
 
     Parameters
     ----------
@@ -576,7 +576,7 @@ def _contract_answer(
     Parameters
     ----------
     scalar : _Tables
-        The proved commutative scalar semiring.
+        The proved scalar semiring.
     tables : _WeightedTables
         The proved left action and answer addition.
     zero : int
@@ -624,6 +624,7 @@ def eliminate_finite_answer_module(
     output: tuple[str, ...],
     extents: Mapping[str, int],
     *,
+    permute: bool = True,
     max_checks: int = 65_536,
     max_cells: int = 65_536,
     fuel: int = 65_536,
@@ -631,11 +632,11 @@ def eliminate_finite_answer_module(
     """Sum a scalar product acting on one distinguished finite answer.
 
     Each assignment contributes its scalar factors' product acting on
-    its answer cell. The proof establishes scalar commutativity before
-    using possibly noncontiguous buckets. A bucket of scalars contracts
-    in the scalar algebra. A bucket containing the answer uses the left
-    action and answer sum, and retains a single answer factor. The last
-    axis of each table varies fastest.
+    its answer cell. With ``permute=True``, proved scalar commutativity
+    allows noncontiguous buckets. With ``permute=False``, each bucket takes
+    a contiguous interval in written order. The rightmost factor carries
+    the answer, so a mixed interval replaces a suffix and leaves the new
+    answer factor rightmost. The last axis of each table varies fastest.
 
     Parameters
     ----------
@@ -651,10 +652,14 @@ def eliminate_finite_answer_module(
         The distinct retained axes in result order, possibly empty.
     extents : Mapping[str, int]
         Nonnegative cardinality of each axis occurring in the input tables.
+    permute : bool
+        Permit noncontiguous buckets only with proved scalar commutativity.
+        False chooses ordered intervals for every admitted scalar algebra.
     max_checks : int
         Bound on operator entries and comparisons in the finite proof.
     max_cells : int
         Bound on any one input, intermediate bag or table, or output.
+        The selected schedule is checked before evaluating the operators.
     fuel : int
         The evaluation step limit for each checked operator call.
 
@@ -669,7 +674,7 @@ def eliminate_finite_answer_module(
         If the axes, extents, cell counts or limits are invalid.
     FiniteLawUnsupported
         If a factor value fails its carrier check or scalar products
-        may depend on order.
+        may depend on order while ``permute=True``.
     FiniteLawLimit
         If the finite proof, one table or an operator call exceeds its bound.
     FiniteAlgebraLawError
@@ -690,7 +695,7 @@ def eliminate_finite_answer_module(
         raise FiniteLawLimit(
             f"finite table needs {initial} cells, exceeding {max_cells}"
         )
-    steps = _elimination_steps(scopes, output, axes, extents, permute=True)
+    steps = _elimination_steps(scopes, output, axes, extents, permute=permute)
     largest = _checked_bag_area(initial, steps, extents, max_cells)
     validate_module(module)
     owners = {item.id: item for item in module.computations}
@@ -698,7 +703,7 @@ def eliminate_finite_answer_module(
     proof, scalar, tables = _answer_tables(
         module, owners, answer_module, signature, max_checks, fuel
     )
-    if proof.scalar.noncommutative is not None:
+    if permute and proof.scalar.noncommutative is not None:
         raise FiniteLawUnsupported(
             "finite answer elimination requires commutative scalar multiplication"
         )

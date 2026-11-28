@@ -1716,24 +1716,34 @@ $$
 F(x)=\bigoplus_z\left(\prod_i f_i(x,z)\right)\cdot g(x,z).
 $$
 
-The checked scalar product must be commutative for this schedule.
-Each bucket collects the factors containing its eliminated axis.
-In a scalar bucket, distributivity moves the local scalar sum into one
-coefficient acting on the unchanged answer. In a mixed bucket, the
-action of any scalar outside the bucket distributes over the answer
-sum. Composition of actions and scalar commutativity then identify
-each summand with the corresponding term in $F$. Each replacement
-leaves one answer table among the active factors. The two zero-action
-laws give the same interpretation for an empty summation domain.
+The default `permute=True` requires proved commutative scalar
+multiplication. Its buckets collect the factors that contain the
+eliminated axis and can move them together. With `permute=False` the
+planner uses contiguous intervals, including any intervening factors
+that lack the eliminated axis. Every active table then represents a
+consecutive interval of the original factor list and the sums already
+taken within it. The single answer table starts at the right end. A
+mixed interval is thus a suffix, and its replacement remains rightmost.
 
-The planner records the same scopes, order and largest logical area as
-commutative scalar elimination. With $c$ assignments in a bucket and
-$d$ scalar factors, the contraction uses $cd$ scalar products and $c$
+For a scalar interval, both distributive laws move the sum into that
+interval under the fixed factors on either side. For a mixed suffix,
+each scalar product acts on the answer on its right. Composition of
+left actions preserves the scalar order, and the outside prefix action
+distributes over the suffix's answer sum. Every occurrence of the
+eliminated axis is in the selected interval. The two zero-action laws
+give the same interpretation for empty summation domains.
+
+The planner checks the largest logical input, bag, kept table and
+output area for the selected strategy before evaluating the operators.
+The ordered strategy chooses a smallest current interval bag, with ties
+broken by first axis occurrence. Finding a globally optimal interval
+order is a separate problem. With $c$ assignments in a bucket and $d$
+scalar factors, the contraction uses $cd$ scalar products and $c$
 sums. A scalar bucket adds in $K$. A mixed bucket applies $c$ actions
 and adds in $A$. The final retained-coordinate pass is another mixed
-contraction. The area bound includes the kept table of each bucket,
-which can be larger than its assignment count when an eliminated axis
-is empty.
+contraction. The cell bound concerns the largest logical area. The
+shape of each factor determines the separate cost of looking up its
+entries.
 
 The [Boolean-column example](../../examples/qiec/finite-answer-elimination.qvr)
 uses XOR and AND on Boolean scalars and coordinatewise XOR on answers.

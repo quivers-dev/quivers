@@ -26,6 +26,9 @@ from quivers.qiec import finite_answer_module as answer_modules
 
 _EXAMPLES = Path(__file__).resolve().parents[2] / "docs/examples/qiec"
 _SOURCE = (_EXAMPLES / "finite-answer-elimination.qvr").read_text(encoding="utf-8")
+_MATRIX_SOURCE = (_EXAMPLES / "ranked-weighted-answer-module.qvr").read_text(
+    encoding="utf-8"
+)
 _BITS = (False, True)
 _ZERO = (False, False)
 
@@ -167,10 +170,7 @@ def test_answer_boundary_cases_cover_empty_axes_and_empty_scalar_product():
     assert empty.largest == empty.actions == empty.answer_additions == 0
 
 
-def test_heterogeneous_elimination_refuses_noncommutative_scalar_or_bad_action():
-    source = (_EXAMPLES / "ranked-weighted-answer-module.qvr").read_text(
-        encoding="utf-8"
-    )
+def _matrix_columns(source=_MATRIX_SOURCE):
     matrix_module, names = _compiled(source)
     matrix_identity = (True, False, False, True)
     columns = FiniteAnswerModule(
@@ -179,11 +179,16 @@ def test_heterogeneous_elimination_refuses_noncommutative_scalar_or_bad_action()
         _ZERO,
         names["act"],
     )
+    return matrix_module, columns
+
+
+def test_heterogeneous_elimination_refuses_noncommutative_scalar_or_bad_action():
+    matrix_module, columns = _matrix_columns()
     with pytest.raises(FiniteLawUnsupported, match="commutative scalar multiplication"):
         eliminate_finite_answer_module(
             matrix_module,
             columns,
-            (FiniteFactor((), (matrix_identity,)),),
+            (FiniteFactor((), (columns.scalar.one,)),),
             FiniteFactor((), ((True, False),)),
             (),
             {},
@@ -202,6 +207,125 @@ def test_heterogeneous_elimination_refuses_noncommutative_scalar_or_bad_action()
         )
     assert exc.value.counterexample.left == (False, True)
     assert exc.value.counterexample.right == _ZERO
+
+
+def _matrix_problem(source=_MATRIX_SOURCE):
+    module, columns = _matrix_columns(source)
+    left = (False, True, False, False)
+    right = (False, False, True, False)
+    weights = (
+        FiniteFactor((), (left,)),
+        FiniteFactor(("x",), (columns.scalar.one, left)),
+        FiniteFactor(("y",), (right, columns.scalar.one)),
+    )
+    answer = FiniteFactor(("x",), ((True, False), (False, True)))
+    return module, columns, weights, answer, ("y",), {"x": 2, "y": 2}
+
+
+def _apply_matrix(matrix, vector):
+    return tuple(
+        bool(sum(matrix[2 * i + k] * vector[k] for k in range(2)) % 2) for i in range(2)
+    )
+
+
+def _enumerate_matrix_answers(problem, *, swap=False):
+    _, _, weights, answer, _, _ = problem
+    prefix, dependent, intervening = (factor.cells for factor in weights)
+    output = []
+    for middle in intervening:
+        terms = []
+        for keyed, vector in zip(dependent, answer.cells, strict=True):
+            first, second = (middle, keyed) if swap else (keyed, middle)
+            terms.append(
+                _apply_matrix(
+                    prefix[0], _apply_matrix(first, _apply_matrix(second, vector))
+                )
+            )
+        output.append(tuple(terms[0][i] ^ terms[1][i] for i in range(2)))
+    return FiniteFactor(("y",), tuple(output))
+
+
+def test_ordered_answer_interval_retains_left_prefix_and_intervening_scalar():
+    problem = _matrix_problem()
+    result = eliminate_finite_answer_module(
+        *problem, permute=False, max_cells=4, max_checks=20_000
+    )
+    expected = _enumerate_matrix_answers(problem)
+    assert expected.cells == ((True, False), _ZERO)
+    assert result.factor == expected
+    assert result.proof.scalar.noncommutative is not None
+    assert result.proof.checks == 20_000
+    assert result.steps == (FiniteEliminationStep("x", (1, 2, 3), ("x", "y"), 4),)
+    assert result.largest == 4
+    assert result.scalar_work == FiniteEliminationWork(0, 10)
+    assert result.answer_additions == result.actions == 6
+
+
+@pytest.mark.parametrize("mutation", ("omit_gap", "reverse"))
+def test_ordered_answer_oracle_separates_permuted_contractions(monkeypatch, mutation):
+    problem = _matrix_problem()
+    steps = answer_modules._elimination_steps
+    contract = answer_modules._contract_answer
+
+    def noncontiguous(scopes, output, axes, extents, *, permute):
+        return steps(scopes, output, axes, extents, permute=True)
+
+    def reversed_factors(scalar, tables, zero, factors, *tail):
+        return contract(scalar, tables, zero, tuple(reversed(factors)), *tail)
+
+    if mutation == "omit_gap":
+        monkeypatch.setattr(answer_modules, "_elimination_steps", noncontiguous)
+    else:
+        monkeypatch.setattr(answer_modules, "_contract_answer", reversed_factors)
+    result = eliminate_finite_answer_module(*problem, permute=False)
+    wrong = _enumerate_matrix_answers(problem, swap=True)
+    assert wrong.cells == (_ZERO, _ZERO)
+    assert result.factor == wrong
+    assert result.factor != _enumerate_matrix_answers(problem)
+
+
+def test_ordered_answer_caps_preflight_before_evaluating_operator_tables(monkeypatch):
+    problem = _matrix_problem()
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("operator evaluation before the selected ordered bound")
+
+    monkeypatch.setattr(answer_modules, "_tables", forbidden)
+    monkeypatch.setattr(answer_modules, "_evaluate_finite", forbidden)
+    with pytest.raises(FiniteLawLimit, match="finite bag needs 4 cells, exceeding 3"):
+        eliminate_finite_answer_module(*problem, permute=False, max_cells=3)
+    with pytest.raises(
+        FiniteLawLimit, match="proof needs 20000 checks, exceeding 19999"
+    ):
+        eliminate_finite_answer_module(*problem, permute=False, max_checks=19_999)
+
+
+def test_ordered_answer_checks_noncommuting_action_composition():
+    # Transposition preserves both additions and the units, but reverses
+    # the order in which acting matrices compose.
+    source = _MATRIX_SOURCE.replace(
+        "all_bits(w[1], v[1])", "all_bits(w[2], v[1])"
+    ).replace("all_bits(w[2], v[0])", "all_bits(w[1], v[0])")
+    with pytest.raises(FiniteAlgebraLawError, match="left action composition"):
+        eliminate_finite_answer_module(*_matrix_problem(source), permute=False)
+
+
+def test_commutative_answer_can_select_the_ordered_interval_budget():
+    module, columns = _algebra()
+    weights = (
+        FiniteFactor(("x",), (True, True)),
+        FiniteFactor(("y",), (True, False)),
+    )
+    answer = FiniteFactor(("x",), ((True, False), (False, True)))
+    problem = (module, columns, weights, answer, ("y",), {"x": 2, "y": 2})
+    ordinary = eliminate_finite_answer_module(*problem, max_cells=2)
+    ordered = eliminate_finite_answer_module(*problem, permute=False, max_cells=4)
+    assert (
+        ordinary.factor == ordered.factor == FiniteFactor(("y",), ((True, True), _ZERO))
+    )
+    assert ordinary.steps[0].positions == (0, 2)
+    assert ordered.steps[0].positions == (0, 1, 2)
+    assert (ordinary.largest, ordered.largest) == (2, 4)
 
 
 def test_elimination_checks_both_factor_carriers_and_geometry():
