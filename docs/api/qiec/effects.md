@@ -1118,6 +1118,87 @@ long written result product before the compiler's graph limit. The
 derivative recurrence is exact over the reals. Machine arithmetic uses
 the invocation's numeric representation and may round or overflow.
 
+### Binary multi-shot reverse projection
+
+`compile_multishot_reverse_diff` checks a named reverse graph with one
+authored handler that forks in tail position. The fork has an identity
+return, resumes twice with Real literals, combines the two results with
+one named addition or multiplication, and stops on that result. Each
+shot runs the same straight-line suffix of seeds, additions, and
+multiplications. The compiler numbers the common prefix once and gives
+each copied suffix its own slots, even when both shots use the same
+literal. It checks the shot ordinals and each substituted operand
+against the discharged requests before assigning the slots.
+
+For a prefix of size $P$ and a suffix of size $S$, the source result type
+declares one Real for the primal and $P+2S+1$ Reals for the cotangents.
+The cotangents are ordered by the prefix, first shot, second shot, and
+join. Each shot receives the derivative of the join with respect to its
+own result. For a product of results $a$ and $b$, these coefficients are
+$b$ and $a$. The two contributions to a shared producer are added before
+its adjoint is propagated. At most 256 expanded vertices may be
+allocated. The generated graph stores one primal and adjoint per
+vertex and processes each operand occurrence once. The pure result
+has the same source origins as the corresponding arithmetic and
+emits no operation events.
+
+<!-- python: run -->
+```python
+from quivers.dsl import Compiler, parse
+from quivers.qiec import compile_multishot_reverse_diff, run_named
+from quivers.qiec.numbers import host_value
+
+source = """
+family Number : Type
+    constructor Vertex : Real * Int -> Number
+
+effect Reverse
+    seed : Int * Real -> Number
+    add : Int * Number * Number -> Number
+    mul : Int * Number * Number -> Number
+    stop : Number -> Number
+
+effect Choice
+    fork : Unit -> Real
+
+instance d : Reverse
+instance choice : Choice
+
+handler reverse for Reverse : Number -> (Real * Real * Real * Real * Real * Real * Real * Real) [coverage=total, forwards=none, implementation=foreign]
+    seed resumes 1
+    add resumes 1
+    mul resumes 1
+    stop resumes 1
+
+handler fork_product for Choice : Number -> Number [coverage=total, forwards=none, introduces=!{d}, implementation=authored]
+    return value =>
+        return value
+    fork resumes omega =>
+        let left <- resume(2.0)
+        let right <- resume(3.0)
+        let joined <- perform d.mul(4, left, right)
+        perform d.stop(joined)
+
+define objective(x : Real) : (Real * Real * Real * Real * Real * Real * Real * Real) !{} =
+    handle d with reverse in
+        let argument <- perform d.seed(0, x)
+        let square <- perform d.mul(1, argument, argument)
+        handle choice with fork_product in
+            let scale <- perform choice.fork()
+            let weight <- perform d.seed(2, scale)
+            let term <- perform d.mul(3, square, weight)
+            return term
+"""
+module = Compiler(parse(source), module_name="binary-reverse").qiec_module
+assert module is not None
+instance = next(item.entry.instance for item in module.instances if item.name == "d")
+handler = next(item for item in module.handlers if item.name == "reverse")
+(constructor,) = module.constructors
+compiled = compile_multishot_reverse_diff(module, instance, handler.id, constructor.id)
+answer = host_value(run_named(compiled, "objective", (2.0,)).value)
+assert answer == (96.0, 192.0, 48.0, 48.0, 12.0, 32.0, 8.0, 1.0)
+```
+
 ::: quivers.qiec.reverse_diff
 
 ## Finite elimination

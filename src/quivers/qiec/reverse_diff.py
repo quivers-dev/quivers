@@ -8,8 +8,12 @@ from math import isfinite
 from typing import Literal
 
 from quivers.qiec.checking import KernelError
+from quivers.qiec.discharge import discharge_computation
 from quivers.qiec.effects import (
     EMPTY_ROW,
+    ComputationType,
+    EffectRequest,
+    EffectRow,
     HandlerClauseDef,
     HandlerDef,
     HandlerReturnClauseDef,
@@ -20,6 +24,7 @@ from quivers.qiec.identifiers import (
     ConstructorId,
     EffectInstanceId,
     HandlerId,
+    OperationId,
     SourceOrigin,
     StaticScopeId,
 )
@@ -57,6 +62,8 @@ _MAX_SINK_COMPARISONS = 256
 _ZERO = LiteralValue(value=0.0, type=REAL)
 _ONE = LiteralValue(value=1.0, type=REAL)
 _SINK_CHOICE = product_type(INT, REAL)
+_MULTISHOT_SHAPE = "qiec-reverse-multishot-shape"
+_MULTISHOT_LIMIT = "qiec-reverse-multishot-limit"
 
 
 @dataclass(frozen=True)
@@ -1070,4 +1077,397 @@ def compile_reverse_diff(
     return compiled
 
 
-__all__ = ["compile_reverse_diff", "elaborate_reverse_diff"]
+type _Allocations = list[tuple[Bind, Perform]]
+
+
+def _multishot_allocations(
+    term: Computation,
+    instance: EffectInstanceId,
+    operations: frozenset[OperationId],
+    maximum: int,
+) -> tuple[_Allocations, Computation]:
+    """Read a bounded straight-line allocation sequence and its tail.
+
+    Parameters
+    ----------
+    term : Computation
+        The body starting at the first possible allocation.
+    instance : EffectInstanceId
+        The only admitted numeric instance.
+    operations : frozenset of OperationId
+        The admitted numeric allocation operations.
+    maximum : int
+        The remaining allowance for this sequence.
+
+    Returns
+    -------
+    tuple
+        The ordered bindings and remaining tail.
+
+    Raises
+    ------
+    KernelError
+        If an allocation or the budget is invalid.
+    """
+    bindings: _Allocations = []
+    while isinstance(term, Bind):
+        if len(bindings) >= maximum:
+            raise KernelError(
+                f"binary reverse projection exceeds {_MAX_COMPILED_VERTICES} vertices",
+                _MULTISHOT_LIMIT,
+            )
+        first = term.first
+        if (
+            not isinstance(first, Perform)
+            or first.request.instance != instance
+            or first.request.operation not in operations
+            or first.request.static_arguments
+            or not first.request.arguments
+            or any(
+                not isinstance(argument, (Var, LiteralValue))
+                for argument in first.request.arguments
+            )
+        ):
+            raise KernelError(
+                "binary reverse allocations must use the selected instance and atomic operands",
+                _MULTISHOT_SHAPE,
+            )
+        bindings.append((term, first))
+        term = term.then
+    return bindings, term
+
+
+def _multishot_clause(
+    handler: HandlerDef,
+    fork: OperationDef,
+    instance: EffectInstanceId,
+    reverse: dict[str, OperationDef],
+) -> tuple[tuple[Bind, Bind], Bind, Perform]:
+    """Check an identity return and two shots joined by one binary operation.
+
+    Parameters
+    ----------
+    handler : HandlerDef
+        The actual handler installed on the Choice instance.
+    fork : OperationDef
+        The nullary operation handled at the fork.
+    instance : EffectInstanceId
+        The nominal instance that owns the numeric join and stop.
+    reverse : dict
+        The operations registered for that instance.
+
+    Returns
+    -------
+    tuple
+        The two resume bindings, numeric join binding, and stopping request.
+
+    Raises
+    ------
+    KernelError
+        If the authored clause is outside this fragment.
+    """
+    returning = handler.return_clause
+    if (
+        handler.implementation != "authored"
+        or not handler.total
+        or handler.telescope
+        or handler.parameters
+        or returning is None
+        or returning.body != Return(value=Var(local=returning.binder))
+        or len(handler.clauses) != 1
+    ):
+        raise KernelError(
+            "binary reverse needs a total authored fork with identity return",
+            _MULTISHOT_SHAPE,
+        )
+    (clause,) = handler.clauses
+    left = clause.body
+    if (
+        clause.operation != fork.id
+        or clause.grade is not ResumptionGrade.UNRESTRICTED
+        or not isinstance(left, Bind)
+        or not isinstance(right := left.then, Bind)
+    ):
+        raise KernelError(
+            "binary reverse needs two ordered omega shots", _MULTISHOT_SHAPE
+        )
+    for binding in (left, right):
+        shot = binding.first
+        if (
+            not isinstance(shot, Resume)
+            or shot.arguments
+            or not isinstance(value := shot.value, LiteralValue)
+            or value.type != REAL
+            or type(value.value) not in (int, float)
+            or (isinstance(value.value, float) and not isfinite(value.value))
+        ):
+            raise KernelError(
+                "binary reverse needs finite literal shots", _MULTISHOT_SHAPE
+            )
+    join = right.then
+    if (
+        not isinstance(join, Bind)
+        or not isinstance(arithmetic := join.first, Perform)
+        or arithmetic.request.instance != instance
+        or arithmetic.request.operation not in (reverse["add"].id, reverse["mul"].id)
+        or arithmetic.request.static_arguments
+        or arithmetic.request.arguments[1:]
+        != (Var(local=left.binder), Var(local=right.binder))
+        or not isinstance(stop := join.then, Perform)
+        or stop.request.instance != instance
+        or stop.request.operation != reverse["stop"].id
+        or stop.request.static_arguments
+        or stop.request.arguments != (Var(local=join.binder),)
+    ):
+        raise KernelError(
+            "binary reverse must join its shot results in order and stop on the join",
+            _MULTISHOT_SHAPE,
+        )
+    return (left, right), join, stop
+
+
+def _check_occurrence(
+    source: EffectRequest,
+    actual: EffectRequest,
+    path: tuple[int, ...],
+    scope: dict[Local, Value],
+) -> None:
+    """Match a residual allocation against one addressed source occurrence.
+
+    Parameters
+    ----------
+    source, actual : EffectRequest
+        The authored request and its discharged occurrence.
+    path : tuple of int
+        The required source-relative shot path.
+    scope : dict
+        The bindings substituted into this occurrence's explicit operands.
+
+    Raises
+    ------
+    KernelError
+        If discharge changed the nominal operation, operands, or address.
+    """
+    arguments = tuple(
+        scope.get(value.local, value) if isinstance(value, Var) else value
+        for value in source.arguments
+    )
+    if (
+        actual.instance != source.instance
+        or actual.effect != source.effect
+        or actual.operation != source.operation
+        or actual.static_arguments != source.static_arguments
+        or actual.result_type != source.result_type
+        or actual.arguments != arguments
+        or actual.origin.origin != source.origin.origin
+        or actual.origin.dynamic_path
+        or actual.origin.resumption_path != path
+    ):
+        raise KernelError(
+            "binary reverse residual changed an operand or source occurrence",
+            _MULTISHOT_SHAPE,
+        )
+
+
+def compile_multishot_reverse_diff(
+    module: QiecModule,
+    instance: EffectInstanceId,
+    handler: HandlerId,
+    constructor: ConstructorId,
+) -> QiecModule:
+    """Compile a bounded named reverse scope containing one authored binary fork.
+
+    The outer handler has the same nominal signature as
+    :func:`compile_reverse_diff`. A common prefix allocates the input
+    vertices and may allocate more vertices before entering a tail Choice
+    scope. That scope forks once, resumes twice with finite Real literals,
+    and executes the same nonempty straight-line suffix for each shot.
+    The clause combines the two suffix results by one named addition or
+    multiplication and stops on the result.
+
+    The result contains the primal followed by cotangents in occurrence
+    order: prefix, first shot, second shot, and clause join. Equal shot
+    values still receive separate slots. The pure result retains the
+    source operation origins and emits no operation events.
+
+    Each numeric occurrence is evaluated once in the generated primal
+    graph. Each operand occurrence sends one adjoint contribution in
+    the reverse sweep. For a graph with `V` vertices and `E` edges the
+    generated storage and scalar work are O(V + E). This bound excludes
+    source validation, discharge, and target emission.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked source containing the named reverse and fork handlers.
+    instance : EffectInstanceId
+        The actual declared lexical reverse instance.
+    handler : HandlerId
+        The total grade-one reverse handler signature.
+    constructor : ConstructorId
+        The nominal Real and Int carrier constructor.
+
+    Returns
+    -------
+    QiecModule
+        The revalidated pure module with one immutable reverse sweep.
+
+    Raises
+    ------
+    KernelError
+        If the source or residual violates the checked fragment. The code
+        `qiec-reverse-multishot-limit` identifies graphs exceeding 256
+        expanded vertices and a nested discharge reaching its budget.
+    """
+    if len(module.computations) != 1:
+        raise KernelError(
+            "binary reverse needs one selected source entry", _MULTISHOT_SHAPE
+        )
+    registry = validate_module(module)
+    (entry,) = module.computations
+    outer = entry.body
+    row_entry = next(
+        (item.entry for item in module.instances if item.entry.instance == instance),
+        None,
+    )
+    if (
+        not isinstance(outer, Handle)
+        or outer.instance != instance
+        or outer.handler != handler
+        or outer.arguments
+        or outer.static_arguments
+        or row_entry is None
+    ):
+        raise KernelError(
+            "binary reverse needs its outer named handler", _MULTISHOT_SHAPE
+        )
+    numeric = registry.handler(handler)
+    reverse = {op.name: op for op in registry.effects[row_entry.effect.id].operations}
+    if not {"seed", "add", "mul", "stop"} <= reverse.keys():
+        raise KernelError(
+            "binary reverse needs its nominal operations", _MULTISHOT_SHAPE
+        )
+    allocation_ops = frozenset(reverse[name].id for name in ("seed", "add", "mul"))
+    prefix, choice = _multishot_allocations(
+        outer.computation, instance, allocation_ops, _MAX_COMPILED_VERTICES - 3
+    )
+    if (
+        len(prefix) < len(entry.parameters)
+        or not isinstance(choice, Handle)
+        or choice.instance == instance
+        or choice.arguments
+        or choice.static_arguments
+        or not isinstance(fork_binding := choice.computation, Bind)
+        or not isinstance(fork_request := fork_binding.first, Perform)
+        or fork_request.request.instance != choice.instance
+        or fork_request.request.arguments
+        or fork_request.request.static_arguments
+    ):
+        raise KernelError("binary reverse needs one tail fork", _MULTISHOT_SHAPE)
+    choice_row = EffectRow(entries=(row_entry,))
+    fork_handler = registry.handler(choice.handler)
+    (fork_interface, fork) = registry.operations[fork_request.request.operation]
+    if (
+        fork_interface.telescope
+        or fork.telescope
+        or fork.arguments
+        or fork.result_type != REAL
+        or fork_handler.input_type != numeric.input_type
+        or fork_handler.output_type != numeric.input_type
+        or fork_handler.introduced != choice_row
+    ):
+        raise KernelError("binary reverse needs a nominal Real fork", _MULTISHOT_SHAPE)
+    shots, join, stop = _multishot_clause(fork_handler, fork, instance, reverse)
+    maximum_suffix = (_MAX_COMPILED_VERTICES - len(prefix) - 1) // 2
+    suffix, answer = _multishot_allocations(
+        fork_binding.then, instance, allocation_ops, maximum_suffix
+    )
+    if not suffix or answer != Return(value=Var(local=suffix[-1][0].binder)):
+        raise KernelError(
+            "binary reverse suffix must return its last allocated vertex",
+            _MULTISHOT_SHAPE,
+        )
+    size = len(prefix) + 2 * len(suffix) + 1
+    if entry.type.result != product_type(*((REAL,) * (1 + size))):
+        raise KernelError(
+            "binary reverse answer needs one cotangent per expanded vertex",
+            _MULTISHOT_SHAPE,
+        )
+    join_perform = join.first
+    assert isinstance(join_perform, Perform)
+    original = [
+        *(perform.request for _, perform in prefix + suffix),
+        fork_request.request,
+        join_perform.request,
+        stop.request,
+    ]
+    if len({request.origin.static_site for request in original}) != len(
+        original
+    ) or any(
+        request.origin.resumption_path or request.origin.dynamic_path
+        for request in original
+    ):
+        raise KernelError(
+            "binary reverse needs distinct undisplaced source request sites",
+            _MULTISHOT_SHAPE,
+        )
+    for slot, request in enumerate(
+        original[: len(prefix) + len(suffix)] + [join_perform.request]
+    ):
+        if request.arguments[0] != LiteralValue(value=slot, type=INT):
+            raise KernelError(
+                "binary reverse lexical slots must be consecutive", _MULTISHOT_SHAPE
+            )
+    scoped_entry = entry.with_(
+        parameters=(*entry.parameters, *(binding.binder for binding, _ in prefix)),
+        body=choice,
+        type=ComputationType(effects=choice_row, result=fork_handler.output_type),
+    )
+    validate_module(module.with_(computations=(scoped_entry,), entries=()))
+    discharged = discharge_computation(scoped_entry, module)
+    if not isinstance(discharged, NamedComputation):
+        code = _MULTISHOT_LIMIT if discharged.kind == "growth" else _MULTISHOT_SHAPE
+        raise KernelError(f"binary reverse fork discharge: {discharged.reason}", code)
+    residual, tail = _multishot_allocations(
+        discharged.body, instance, allocation_ops, 2 * len(suffix) + 1
+    )
+    if len(residual) != 2 * len(suffix) + 1 or not isinstance(tail, Perform):
+        raise KernelError(
+            "binary reverse needs every discharged vertex and stop", _MULTISHOT_SHAPE
+        )
+    cursor = 0
+    destinations: dict[Local, Value] = {}
+    for ordinal, shot_binding in enumerate(shots):
+        shot = shot_binding.first
+        assert isinstance(shot, Resume)
+        scope: dict[Local, Value] = {fork_binding.binder: shot.value}
+        for binding, perform in suffix:
+            new_binding, new_perform = residual[cursor]
+            _check_occurrence(perform.request, new_perform.request, (ordinal,), scope)
+            scope[binding.binder] = Var(local=new_binding.binder)
+            cursor += 1
+        destinations[shot_binding.binder] = scope[suffix[-1][0].binder]
+    merged, merged_perform = residual[cursor]
+    _check_occurrence(join_perform.request, merged_perform.request, (), destinations)
+    _check_occurrence(
+        stop.request, tail.request, (), {join.binder: Var(local=merged.binder)}
+    )
+    spliced: Computation = tail
+    for slot, (binding, perform) in reversed(tuple(enumerate(prefix + residual))):
+        request = perform.request
+        arguments = (LiteralValue(value=slot, type=INT), *request.arguments[1:])
+        spliced = binding.with_(
+            first=perform.with_(request=request.with_(arguments=arguments)),
+            then=spliced,
+        )
+    expanded = module.with_(
+        computations=(entry.with_(body=outer.with_(computation=spliced)),),
+    )
+    return compile_reverse_diff(expanded, instance, handler, constructor)
+
+
+__all__ = [
+    "compile_multishot_reverse_diff",
+    "compile_reverse_diff",
+    "elaborate_reverse_diff",
+]
