@@ -317,6 +317,7 @@
     "cosh"
     "cumsum"
     "digamma"
+    "dpp_log_prob"
     "elu"
     "erf"
     "erfc"

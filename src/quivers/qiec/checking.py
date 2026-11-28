@@ -112,6 +112,7 @@ from quivers.qiec.terms import (
     WeightSum,
     SegmentSum,
     KernelMatrix,
+    DppLogProb,
     AffineMap,
     TableMap,
     Reduction,
@@ -2790,6 +2791,21 @@ def infer_value(
         return _infer_affine_map(value, registry, context)
     if isinstance(value, TableMap):
         return _infer_table_map(value, registry, context)
+    if isinstance(value, DppLogProb):
+        features = tensor_shape(infer_value(value.features, registry, context))
+        membership = tensor_shape(infer_value(value.membership, registry, context))
+        if (
+            features is None
+            or features[0] != REAL
+            or len(features[1]) != 2
+            or membership != (BOOL, features[1][:1])
+        ):
+            raise KernelError(
+                "dpp_log_prob requires Tensor[Real]([n, r]) features and "
+                "Tensor[Bool]([n]) membership with the same ground-set extent",
+                "qiec-primitive",
+            )
+        return REAL
     if isinstance(value, Reduction):
         shape = tensor_shape(infer_value(value.value, registry, context))
         if shape is None:

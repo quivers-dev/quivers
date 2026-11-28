@@ -102,6 +102,7 @@ from quivers.qiec import (
     ComputationSignature,
     ResumptionType,
     DistributionValue,
+    DppLogProb,
     PlateAxis,
     PlateShape,
     LogDensity,
@@ -3614,6 +3615,20 @@ class _Elaborator(
                 return self._lower_shape_builtin(
                     authored, arguments, types, context, path
                 )
+            if authored.func == "dpp_log_prob":
+                if len(arguments) != 2:
+                    self._fail(
+                        authored,
+                        "dpp_log_prob takes a feature matrix and a membership vector",
+                        code="qiec-primitive",
+                    )
+                query = DppLogProb(
+                    features=arguments[0],
+                    membership=arguments[1],
+                    origin=self._origin(authored, path, "dpp-log-prob"),
+                )
+                self._value_type(query, context, authored)
+                return query
             if authored.func == "projective_tree_partition":
                 if len(arguments) != 1:
                     self._fail(

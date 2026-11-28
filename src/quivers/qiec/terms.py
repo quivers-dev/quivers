@@ -489,6 +489,27 @@ class Reduction(QiecModel):
     tag: Literal["reduction"] = "reduction"
 
 
+class DppLogProb(QiecModel):
+    """A finite Gram determinantal point process's subset log probability.
+
+    Parameters
+    ----------
+    features
+        A rank-two real tensor with one row per ground item.
+    membership
+        A rank-one Boolean tensor with the same ground-item extent.
+    origin
+        The application's source location.
+    tag
+        The serialization discriminator; always ``"dpp_log_prob"``.
+    """
+
+    features: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    membership: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    origin: SourceOrigin = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["dpp_log_prob"] = "dpp_log_prob"
+
+
 class Rowwise(QiecModel):
     """An operation along a tensor's last axis keeping its shape.
 
@@ -800,6 +821,7 @@ type Value = (
     | AffineMap
     | TableMap
     | Reduction
+    | DppLogProb
     | Rowwise
     | CholeskyFactor
     | Comprehension
@@ -1227,6 +1249,7 @@ __all__ = [
     "Computation",
     "ConstructorValue",
     "DistributionValue",
+    "DppLogProb",
     "EvidenceValue",
     "Gather",
     "Handle",
