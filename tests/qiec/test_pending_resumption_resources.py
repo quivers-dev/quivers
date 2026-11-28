@@ -6,7 +6,12 @@ import pytest
 import torch
 
 from quivers.dsl import Compiler, parse
-from quivers.qiec import ExecutionFailure, RuntimeConfiguration, run_named
+from quivers.qiec import (
+    ExecutionFailure,
+    RuntimeConfiguration,
+    discharge_module,
+    run_named,
+)
 from quivers.qiec.canonical import sampleable_type
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.identifiers import AttachmentId
@@ -35,6 +40,12 @@ handler once for Fan : Real -> Real [coverage=total, forwards=none, implementati
     choose(v : Real) resumes 1 =>
         resume(v)
 
+handler carried for Fan : Real -> Real with (law : Sampleable[Meaning]) [coverage=total, forwards=none, implementation=authored]
+    choose(v : Real) resumes omega =>
+        let first <- resume(v)
+        let second <- resume(v + 1.0)
+        return first + second
+
 define helper() : Real !{fan} =
     perform fan.choose(0.0)
 
@@ -53,6 +64,10 @@ define direct(law : Sampleable[Meaning]) : Real !{} =
         let choice <- perform fan.choose(0.0)
         let term = construct word() as Meaning
         return choice + weight_value(log_prob(law, term))
+
+define installed(law : Sampleable[Meaning]) : Real !{} =
+    handle fan with carried(law) in
+        nested()
 
 define only_choice() : Real !{} =
     handle fan with twice in
@@ -107,12 +122,34 @@ def _model():
     return module, law
 
 
-@pytest.mark.parametrize("name", ("direct", "hidden"))
-def test_live_nonduplicable_value_is_refused_before_either_shot(_model, name):
+@pytest.mark.parametrize(
+    ("name", "definition", "message"),
+    [
+        ("direct", "local 'law'", "nonduplicable local 'law'"),
+        ("hidden", "local 'law' in a pending bind", "nonduplicable local 'law'"),
+        (
+            "installed",
+            "parameter 'law' of handler 'carried'",
+            "nonduplicable parameter 'law'",
+        ),
+    ],
+)
+def test_live_nonduplicable_value_is_refused_before_either_shot(
+    _model, name, definition, message
+):
     module, law = _model
+    selected = discharge_module(module)
+    obstacle = selected.obstacle(name)
+    assert obstacle is not None and obstacle.kind == "resumption-grade"
+    assert "copy permission" in obstacle.reason
+    assert definition in obstacle.reason
+    original = next(item for item in module.computations if item.name == name)
+    retained = next(item for item in selected.module.computations if item.name == name)
+    assert retained is original
+
     events = []
-    with pytest.raises(ExecutionFailure, match="nonduplicable local 'law'"):
-        run_named(module, name, (law,), observer=events.append)
+    with pytest.raises(ExecutionFailure, match=message):
+        run_named(selected.module, name, (law,), observer=events.append)
     assert sum(event.event == "operation.requested" for event in events) == 1
     assert all(event.event != "resumption.invoked" for event in events)
 
@@ -130,6 +167,11 @@ def test_unused_outer_and_single_shot_resources_are_admitted(
     _model, name, expected, shots
 ):
     module, law = _model
+    selected = discharge_module(module)
+    assert selected.obstacle(name) is None
+    assert float(run_named(selected.module, name, (law,)).value) == pytest.approx(
+        expected
+    )
     result = run_named(module, name, (law,))
     assert float(result.value) == pytest.approx(expected)
     assert (
@@ -142,7 +184,13 @@ def test_unused_outer_and_single_shot_resources_are_admitted(
     )
 
 
-def test_resource_with_a_copy_contract_keeps_both_independent_shots(_model):
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [("direct", 1 - 2 * log(2)), ("hidden", 1 - 2 * log(2)), ("installed", 1.0)],
+)
+def test_resource_with_a_copy_contract_keeps_both_independent_shots(
+    _model, name, expected
+):
     module, law = _model
 
     class DuplicableLaw:
@@ -160,8 +208,10 @@ def test_resource_with_a_copy_contract_keeps_both_independent_shots(_model):
             return None
 
     runtime = RuntimeConfiguration(providers=(DuplicableLaw(),))
-    result = run_named(module, "hidden", (law,), runtime=runtime)
-    assert float(result.value) == pytest.approx(1 - 2 * log(2))
+    selected = discharge_module(module)
+    assert selected.obstacle(name) is not None
+    result = run_named(selected.module, name, (law,), runtime=runtime)
+    assert float(result.value) == pytest.approx(expected)
     assert [
         event.detail["shot"]
         for event in result.trace

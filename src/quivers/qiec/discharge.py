@@ -36,7 +36,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, HeldValue
 from quivers.qiec._models import QiecModel
-from quivers.qiec.canonical import tensor_shape, tensor_type
+from quivers.qiec.canonical import sampled_element, tensor_shape, tensor_type
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.declarations import ConstructorDecl
 from quivers.qiec.effects import (
@@ -66,6 +66,7 @@ from quivers.qiec.module import (
     NamedComputation,
     QiecModule,
     _WeakenedComputation,
+    _children,
     _infer_named_body,
     _return_observes_address,
     _strict_closed_subrow,
@@ -92,6 +93,7 @@ from quivers.qiec.terms import (
     CaseMotive,
     Comprehension,
     Computation,
+    ConditionalValue,
     ConstructorValue,
     EvidenceValue,
     Gather,
@@ -177,8 +179,9 @@ class DischargeObstacle(QiecModel):
         residual effectful call needs its original clause scope, or a shared
         resumption needs its original counter for a surviving address.
         ``"resumption-grade"`` means discharge cannot preserve a clause's
-        usage check, including when several shots can reach the same
-        unspent one-shot token.
+        usage check or the runtime's copy permission. Several shots can
+        reach the same unspent one-shot token, and a captured opaque
+        sampleable can require permission to copy.
     reason
         The obstacle as a clause naming the handler and the clause, to
         follow "the computation".
@@ -744,6 +747,95 @@ def _read(value: Value) -> frozenset[str]:
         elif isinstance(item, QiecModel):
             pending.extend(getattr(item, name) for name in type(item).__field_specs__)
     return frozenset(found)
+
+
+def _opaque_sampleable(value: Value) -> bool:
+    """Identify direct opaque sampleable bindings among symbolic values.
+
+    Parameters
+    ----------
+    value : Value
+        A value from the symbolic environment or a handler's parameters.
+        Discharge binds a computed sampleable to a typed variable.
+
+    Returns
+    -------
+    bool
+        Whether the atom has the nominal type `Sampleable[A]`, whose runtime
+        value can depend on a provider's explicit copy permission.
+    """
+    if isinstance(value, Var):
+        return sampled_element(value.local.type) is not None
+    return isinstance(value, AttachmentRef) and sampled_element(value.type) is not None
+
+
+def _pending_sampleable(frame: _BindFrame) -> str | None:
+    """Find a direct opaque resource that the bind can read after resuming.
+
+    Parameters
+    ----------
+    frame : _BindFrame
+        A pending bind within the selected handler's captured continuation.
+
+    Returns
+    -------
+    str or None
+        The name of a captured direct sampleable, if one can be read.
+    """
+    names = {
+        name
+        for name, value in frame.environment.items()
+        if name != frame.binder.name and _opaque_sampleable(value)
+    }
+    if not names:
+        return None
+    # Checked lexical binders cannot shadow the names already in scope.
+    pending: list[object] = [frame.then]
+    while pending:
+        term = pending.pop()
+        if isinstance(term, Var) and term.local.name in names:
+            return term.local.name
+        if (
+            isinstance(term, If | ConditionalValue)
+            and isinstance(term.condition, LiteralValue)
+            and type(term.condition.value) is bool
+        ):
+            pending.append(term.then if term.condition.value else term.otherwise)
+        else:
+            pending.extend(_children(term))
+    return None
+
+
+def _opaque_capture(environment: _Environment, stack: tuple[_Frame, ...]) -> str | None:
+    """Find a direct captured sampleable whose copy permission is unresolved.
+
+    Parameters
+    ----------
+    environment : _Environment
+        The locals active at the reached request.
+    stack : tuple[_Frame, ...]
+        The owned continuation through the selected handler.
+
+    Returns
+    -------
+    str or None
+        The role and name of the first direct opaque sampleable found.
+    """
+    for name, value in environment.items():
+        if _opaque_sampleable(value):
+            return f"local {name!r}"
+    for frame in stack:
+        if isinstance(frame, _BindFrame):
+            name = _pending_sampleable(frame)
+            if name is not None:
+                return f"local {name!r} in a pending bind"
+        elif isinstance(frame, _HandlerFrame):
+            for parameter, value in zip(
+                frame.handler.parameters, frame.arguments, strict=True
+            ):
+                if _opaque_sampleable(value):
+                    return f"parameter {parameter.name!r} of handler {frame.handler.name!r}"
+    return None
 
 
 def _computation_reads(term: Computation) -> frozenset[str]:
@@ -1564,6 +1656,14 @@ class _Discharger:
                         f"handler `{answering.handler.name}`, whose shots can share its resumption",
                         request.origin.origin,
                     )
+                if clause.grade is ResumptionGrade.UNRESTRICTED:
+                    resource = _opaque_capture(environment, captured)
+                    if resource is not None:
+                        raise _Undischarged(
+                            "resumption-grade",
+                            f"requires runtime copy permission for captured {resource}",
+                            request.origin.origin,
+                        )
                 if self.track_shots and clause.grade is ResumptionGrade.UNRESTRICTED:
                     captured = tuple(
                         frame.with_(shared_by_shots=True)
