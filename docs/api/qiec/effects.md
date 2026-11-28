@@ -669,6 +669,16 @@ plan before comparing the receipt. For a program, that plan needs the
 compiler's parsed source. Native JVP and law checks retain their own
 scopes. External derivatives remain unverified after successful emission.
 
+When an emitted Python runtime executes an authored grade-one clause,
+its usage check runs when the clause returns. Deferred calls and forwarded
+requests preserve that check in the clause's continuation. An enclosing
+abort can discard the check along with the pending clause. An enclosing
+multi-shot resumption preserves the existing token, whose upper bound
+still allows one use. A suspension before the token is used is refused
+when its captured continuation owns an active mutable handler or a
+lifecycle with observer hooks. The usage check of an explicitly supplied
+foreign callback remains at the callback's return.
+
 An emitted Pyro trace records `site["infer"]["qiec_address"]` for each
 draw and explicit score reached inside a QIEC helper. The address contains
 the original static site, the ordered frames inside that helper's entry,

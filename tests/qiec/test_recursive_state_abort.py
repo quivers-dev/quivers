@@ -299,11 +299,10 @@ def test_public_pyro_selects_abortable_state_stage_and_executes_it(checked):
     pyro = pytest.importorskip("pyro")
     authored, raw, _, _ = checked
     plan = _prepare_target(authored, "pyro")
-    unsupported_raw = _emit_target(plan.with_(module=lower_qiec_ir(raw)), "pyro")
+    explicit_raw = _emit_target(plan.with_(module=lower_qiec_ir(raw)), "pyro")
     raw_namespace = {}
-    exec(unsupported_raw, raw_namespace)
-    with pytest.raises(RuntimeError, match="linear clause must resume exactly once"):
-        raw_namespace["model"](*_inputs(_POINTS[0]))
+    exec(explicit_raw, raw_namespace)
+    assert raw_namespace["model"](*_inputs(_POINTS[0])).item() == 45
 
     owner = Compiler(authored).effect_plan("measured")
     code = transpile(authored, target="pyro")
