@@ -155,7 +155,10 @@ the cap. No partial result is defined, so planning refuses a scalar work limit u
 tensor allocation. Parent counts and requested evidence account for retained provenance, while
 workspace also includes values, indexes, and intermediate tensors. Acyclic planning refuses
 iteration, state, element, byte, and time limits and refuses scalar work limits on other carriers
-or executors. An explicit autograd request also refuses a scalar work limit.
+or executors. An explicit autograd request also refuses a scalar work limit. Linear cyclic plans
+use algebra closure and require the default unlimited budget for both the generic and span
+executors. The generic executor can report work after closure, and its planning refusal for a
+requested limit occurs before the run.
 
 ## Variable elimination for weights
 
@@ -379,7 +382,7 @@ is [`NEWTON_WORK`][quivers.stochastic.planning.NEWTON_WORK].
 | `open-premises` | a premise has hypotheses, which a chart of closed items does not derive |
 | `observable-without-executor` | the observable does not survive aggregation, such as a fold that does not commute with sums: for alternatives $-1$ and $1$ the square of the sum is $0$ and the sum of the squares $2$ |
 | `retention-without-executor` | the retention asks for more than parent counts |
-| `budget-without-executor` | the requested acyclic limit, operand layout, or failure policy is outside the metered executor's domain |
+| `budget-without-executor` | the requested limit, operand layout, or failure policy is outside the metered executor's domain |
 | `budget-exhausted` | the next scalar arithmetic would exceed the declared allowance |
 | `algebra` | a best derivation is asked of an algebra in which no term attains an item's value |
 | `divergent` | a closure diverges, or a monotone polynomial component's least fixed point is certified infinite |

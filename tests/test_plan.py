@@ -9,7 +9,7 @@ from itertools import product
 import pytest
 import torch
 
-from quivers.core.algebras import LOG_PROB, REAL, FreeSemimodule, RealAlgebra
+from quivers.core.algebras import LOG_PROB, MARKOV, REAL, FreeSemimodule, RealAlgebra
 from quivers.core.carriers import ExpectationSemiring
 from quivers.qiec.contracts import (
     InterpretationId,
@@ -19,6 +19,7 @@ from quivers.qiec.contracts import (
     Acyclic,
     BestKnown,
     FailurePolicy,
+    LinearCyclic,
     NoRetention,
     OccurrenceId,
     ParentCounts,
@@ -299,6 +300,39 @@ def test_scalar_work_refuses_vector_operands_and_opaque_autograd() -> None:
             backward="autograd",
         )
     assert caught.value.code is PlanRefusal.BUDGET_WITHOUT_EXECUTOR
+
+
+def test_generic_linear_cycle_refuses_unenforced_caps_before_closure() -> None:
+    query = graphs.query().with_(presentation=graphs.LEFT.id)
+    accuracy = graphs.contract()
+    exact = plan(query, graphs.LEFT, MARKOV, LinearCyclic(), accuracy, NoRetention())
+    edges = [(0, 1), (1, 0)]
+    axioms = graphs.occurrences(edges)
+    weights: dict[OccurrenceId | ParameterId, torch.Tensor] = {
+        **graphs.edge_weights(edges, [0.5, 0.5]),
+        axioms[0].occurrence: LIKE.new_tensor(0.75),
+    }
+    result = exact.run(axioms, weights, like=LIKE)
+    # S = 3/4, round-trip mass = 1/4, so the two geometric sums
+    # equal (3/4)/(1 - 1/4) and half that value.
+    assert result.value(graphs.node(0)).item() == 1
+    assert result.value(graphs.node(1)).item() == 0.5
+    assert result.report().scalar_work > 0
+    assert exact.span is None
+
+    for budget in (ResourceBudget(scalar_work=0), ResourceBudget(elements=0)):
+        with pytest.raises(
+            PlanRefused, match="generic linear cyclic executor"
+        ) as caught:
+            plan(
+                query,
+                graphs.LEFT,
+                MARKOV,
+                LinearCyclic(),
+                accuracy.with_(budget=budget),
+                NoRetention(),
+            )
+        assert caught.value.code is PlanRefusal.BUDGET_WITHOUT_EXECUTOR
 
 
 def test_parent_counts_are_admitted_and_reported() -> None:

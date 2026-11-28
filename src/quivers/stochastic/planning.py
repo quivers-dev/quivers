@@ -2285,6 +2285,11 @@ def plan(
             PlanRefusal.INADMISSIBLE,
             "the cyclic span executor does not enforce a general resource budget",
         )
+    if cyclic and budget != UNLIMITED:
+        raise PlanRefused(
+            PlanRefusal.BUDGET_WITHOUT_EXECUTOR,
+            "the generic linear cyclic executor does not enforce resource limits",
+        )
     recognizes = (
         span is not None
         and isinstance(query.observable, Support)
