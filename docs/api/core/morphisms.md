@@ -751,7 +751,7 @@ the maximum suffix score at state $s$, with $U=0$ after the stop.
 Changing a log weight $w_{s,a}$ on the move to $t$ to
 $w_{s,a}+U_t-U_s$ subtracts the same $U_{(0,0)}$ from every complete
 path. Every row has a reduced action of weight zero. The suffix log
-sums of these reduced weights supply continuation terms for a second
+sums of these reduced weights determine continuation terms for a second
 normalization. Multiplying those normalized transitions telescopes to
 the original path weight divided by the all-output mass. The packed
 chart then sums the normalized paths emitting the observed word.
