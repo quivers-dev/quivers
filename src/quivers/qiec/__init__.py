@@ -223,6 +223,11 @@ from quivers.qiec.normal_pathwise import (
     NormalVisit,
     plan_normal_pathwise,
 )
+from quivers.qiec.normal_piecewise_pathwise import (
+    NormalPiecewisePathwisePlan,
+    NormalTailMoment,
+    plan_normal_piecewise_pathwise,
+)
 from quivers.qiec.mixed_site_gradients import (
     MixedNormalPath,
     MixedNormalVisit,
@@ -1342,6 +1347,11 @@ __all__ += [
     "plan_bernoulli_gradient",
 ]
 __all__ += ["NormalPathwisePlan", "NormalVisit", "plan_normal_pathwise"]
+__all__ += [
+    "NormalPiecewisePathwisePlan",
+    "NormalTailMoment",
+    "plan_normal_piecewise_pathwise",
+]
 __all__ += [
     "MixedNormalPath",
     "MixedNormalVisit",
