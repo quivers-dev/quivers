@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Checked finite resumption intervals.** An isolated authored QIEC handler can declare finite minimum and maximum usage. The native evaluator checks its token’s usage on retirement and before opening a shot.
 - **Bounded authored weighted totals.** QVR operation clauses can write a literal ordered sum of weighted resumptions with checked named addition and left action. Every written occurrence is retained in the lowered handler.
 - **Globally normalized neural contextual edit scores.** A checked batch shares one live scorer call between the observed alignments and an all-output suffix chart under explicit resource limits.
 - **Authored effect laws.** QVR authors can name a nominal equation and request a finite, exact polynomial, or exact rational returned-value check against each selected handler. An interchange declaration checks two named handler orders and reports the outcome and any counterexample.
@@ -153,6 +154,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Program receipts report the helper projection from the checked preparation that produced their public artifact.
 - **Mixed tape orientations in regular string EP.** A site accepts its nominal variable on either side of a factor. An observed word also restricts an input-oriented reference language.
 - **Height-bounded forest budgets.** The planner refuses unsupported compute limits while preserving the declared derivation height and explicit proof-list limits.
 - **Polynomial deduction budgets.** Newton planning refuses state, element, byte, and wall time limits it cannot enforce. Exhausted iteration limits return the current lower iterate without an extra step, and measured scalar work is checked at settlement.
