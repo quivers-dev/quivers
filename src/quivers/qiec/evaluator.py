@@ -1616,6 +1616,9 @@ class ClauseContext:
         )
 
 
+_COMPETING_CLAUSE_OWNERS = object()
+
+
 class Resumption:
     """Dynamically checked, delimited continuation supplied to one clause.
 
@@ -1646,12 +1649,13 @@ class Resumption:
         "_closed",
         "_evaluator",
         "_grade",
+        "_omega_owner",
         "_outer_stack",
         "_path",
         "_request",
         "_seed_stack",
         "_owned_start",
-        "_shared_clause_frame",
+        "_sharing_owner",
         "_validator",
     )
 
@@ -1676,7 +1680,8 @@ class Resumption:
         self._path = path
         self._calls = 0
         self._closed = False
-        self._shared_clause_frame = False
+        self._omega_owner = object() if grade is ResumptionGrade.UNRESTRICTED else None
+        self._sharing_owner: object | None = None
         delimiters = tuple(
             index
             for index, frame in enumerate(self._captured_stack)
@@ -1878,8 +1883,16 @@ class Resumption:
                 "a grade-'1' resumption must be invoked exactly once"
             )
 
-    def _take_abandoned_capture(self) -> tuple[_Frame, ...]:
-        """Take the owned suffix of an unspent, never shared clause token.
+    def _take_abandoned_capture(
+        self, owner: object | None = None
+    ) -> tuple[_Frame, ...]:
+        """Take the owned suffix of an unspent, terminal clause token.
+
+        Parameters
+        ----------
+        owner : object or None
+            The single completed multi-shot owner whose aliases have all
+            retired, or ``None`` to require that the token was never shared.
 
         Returns
         -------
@@ -1890,14 +1903,16 @@ class Resumption:
         if (
             self._closed
             or self._calls
-            or self._shared_clause_frame
+            or self._sharing_owner is not owner
             or self._grade is ResumptionGrade.UNRESTRICTED
         ):
             return ()
         self._closed = True
         return self._captured_stack[self._owned_start :]
 
-    def _close_handled_capture(self, *, abandon_owned_clauses: bool = False) -> None:
+    def _close_handled_capture(
+        self, *, abandon_owned_clauses: bool = False, retire_omega_capture: bool = False
+    ) -> None:
         """Finalize continuations consumed by this handler clause.
 
         Idempotent. Every owned frame is dropped even if an earlier drop
@@ -1910,6 +1925,9 @@ class Resumption:
         abandon_owned_clauses : bool
             Whether a completed authored grade-zero clause abandons its
             suspended, unshared capture.
+        retire_omega_capture : bool
+            Whether an authored multi-shot clause has returned a validated
+            answer after all its own shots finished.
 
         Raises
         ------
@@ -1920,13 +1938,24 @@ class Resumption:
         if self._closed:
             return
         self._closed = True
+        terminal_owner = None
+        if (
+            retire_omega_capture
+            and self._sharing_owner is None
+            and self._owned_start == 0
+            and not any(
+                isinstance(frame, _DelimiterFrame) for frame in self._outer_stack
+            )
+        ):
+            terminal_owner = self._omega_owner
         pending: list[BaseException] = []
         try:
             self._evaluator._drop_stack(
                 self._captured_stack[self._owned_start :],
                 abandon_owned_clauses=(
-                    abandon_owned_clauses and not self._shared_clause_frame
+                    abandon_owned_clauses and self._sharing_owner is None
                 ),
+                terminal_owner=terminal_owner,
             )
         except BaseException as error:
             pending.append(error)
@@ -1964,7 +1993,8 @@ class Resumption:
         """
         prefix = stack[: self._owned_start]
         owned = stack[self._owned_start :]
-        return (*prefix, *self._evaluator._fork_stack(owned, fork=True))
+        assert self._omega_owner is not None
+        return (*prefix, *self._evaluator._fork_stack(owned, owner=self._omega_owner))
 
 
 def _validate(
@@ -3406,6 +3436,7 @@ class Evaluator:
                     continue
                 if isinstance(frame, _ClauseFrame):
                     resumption = frame.resumption
+                    completed = False
                     try:
                         resumption._check_completed()
                         _validate(
@@ -3414,10 +3445,15 @@ class Evaluator:
                             frame.definition.output_type,
                             f"operation result of handler {frame.definition.name!r}",
                         )
+                        completed = True
                     finally:
                         resumption._close_handled_capture(
                             abandon_owned_clauses=resumption.grade
-                            is ResumptionGrade.ZERO
+                            is ResumptionGrade.ZERO,
+                            retire_omega_capture=(
+                                completed
+                                and resumption.grade is ResumptionGrade.UNRESTRICTED
+                            ),
                         )
                     if self.trace_hook is not None:
                         self._emit_trace(
@@ -4376,15 +4412,15 @@ class Evaluator:
             for binding in self.attachments.values.values()
         )
 
-    def _fork_stack(self, stack: tuple[_Frame, ...], *, fork: bool) -> list[_Frame]:
+    def _fork_stack(self, stack: tuple[_Frame, ...], *, owner: object) -> list[_Frame]:
         """Copy a run of frames for an independent continuation.
 
         Parameters
         ----------
         stack : tuple[_Frame, ...]
             The frames to fork.
-        fork : bool
-            Whether to copy handler state, or share it.
+        owner : object
+            Identity of the multi-shot resumption whose seed or shot this is.
 
         Returns
         -------
@@ -4396,15 +4432,19 @@ class Evaluator:
         NonDuplicableContinuationError
             If a frame holds a value that cannot be copied.
         """
-        if not fork:
-            return list(stack)
         result: list[_Frame] = []
         try:
             for frame in stack:
                 if not isinstance(frame, _HandlerFrame):
                     if isinstance(frame, _ClauseFrame):
-                        # Forked stacks retain the same resumption token.
-                        frame.resumption._shared_clause_frame = True
+                        # A seed and its shots all alias the same clause token.
+                        token = frame.resumption
+                        previous = token._sharing_owner
+                        token._sharing_owner = (
+                            owner
+                            if previous is None or previous is owner
+                            else _COMPETING_CLAUSE_OWNERS
+                        )
                     result.append(frame)
                     continue
                 clone = frame.handler
@@ -4627,7 +4667,10 @@ class Evaluator:
 
     @staticmethod
     def _drop_stack(
-        stack: tuple[_Frame, ...], *, abandon_owned_clauses: bool = False
+        stack: tuple[_Frame, ...],
+        *,
+        abandon_owned_clauses: bool = False,
+        terminal_owner: object | None = None,
     ) -> None:
         """Finalize each captured handler context once, inner-first.
 
@@ -4643,6 +4686,9 @@ class Evaluator:
             The frames to finalize.
         abandon_owned_clauses : bool
             Follow owned continuation edges of suspended unique clauses.
+        terminal_owner : object or None
+            Drop any direct shared clause capture that only this retired
+            multi-shot owner could still reach.
 
         Raises
         ------
@@ -4660,8 +4706,11 @@ class Evaluator:
                     frame.lifecycle.drop()
                 except BaseException as error:
                     pending.append(error)
-            elif abandon_owned_clauses and isinstance(frame, _ClauseFrame):
-                captured = frame.resumption._take_abandoned_capture()
+            elif isinstance(frame, _ClauseFrame) and (
+                abandon_owned_clauses or terminal_owner is not None
+            ):
+                owner = terminal_owner if len(levels) == 1 else None
+                captured = frame.resumption._take_abandoned_capture(owner)
                 if captured:
                     levels.append(reversed(captured))
         if pending:

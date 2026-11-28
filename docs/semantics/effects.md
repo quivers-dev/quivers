@@ -246,8 +246,11 @@ innermost to outermost. That traversal follows a suspended authored
 clause's own capture when its resumption is unspent, has no unrestricted
 seed, and has never been shared by a multi-shot fork. A forked frame
 still refers to the same resumption. Dropping one copy can leave another
-copy able to resume it, so shared capture reclamation requires tracking
-the remaining owners.
+copy able to resume it. When one authored multi-shot clause returns
+normally outside a host delimiter, it can also drop a directly captured,
+unspent clause shared solely among its own seed and shots. Its postlude
+has finished by then. A distinct fork owner or a borrowed host
+continuation leaves this shared cleanup unresolved.
 
 These rules cover the interfaces of state, abort, random choice, scoring, nondeterministic choice, and
 weighted accumulation. A handler's clauses are written in QVR, or held only in the running Python process

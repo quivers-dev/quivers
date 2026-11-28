@@ -78,7 +78,7 @@ def _checked(grade, body, source=_SOURCE):
     return module
 
 
-def _run(module, events, *, failing_drop=None):
+def _run(module, events, *, failing_drop=None, foreign=()):
     (definition,) = (item for item in module.handlers if item.name == "tracked")
     (clause,) = definition.clauses
     life_count = 0
@@ -127,6 +127,8 @@ def _run(module, events, *, failing_drop=None):
 
     attachments = RuntimeAttachments()
     attachments.bind_handler(resource().with_(context_factory=resource))
+    for handler in foreign:
+        attachments.bind_handler(handler)
     life_count = 0
     (entry,) = (item for item in module.computations if item.name == "solve")
     return Evaluator(attachments, module=module).evaluate_validated(
@@ -155,16 +157,18 @@ def test_omitted_and_eager_copied_cleanup_are_distinct_mutations(monkeypatch):
     copied = _checked("omega", _FORK)
     events = []
     with monkeypatch.context() as patch:
-        patch.setattr(Resumption, "_take_abandoned_capture", lambda self: ())
+        patch.setattr(
+            Resumption, "_take_abandoned_capture", lambda self, owner=None: ()
+        )
         assert _run(terminal, events) == 99
         assert events == [(1, "enter")]
 
     events.clear()
     take = Resumption._take_abandoned_capture
 
-    def forget_alias(token):
-        token._shared_clause_frame = False
-        return take(token)
+    def forget_alias(token, owner=None):
+        token._sharing_owner = owner
+        return take(token, owner)
 
     monkeypatch.setattr(Resumption, "_take_abandoned_capture", forget_alias)
     with pytest.raises(RuntimeError, match="observed a previously dropped resource"):
