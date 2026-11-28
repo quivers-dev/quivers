@@ -53,6 +53,7 @@
  "chart-parser/Q9": "AttributeError at parsers.py:forward in `if input.dim() == 1:`",
  "checked-directed-tree/Q19-root": "ExecutionFailure at execution.py:_fail: computation '__joint_tree' failed: directed_tree_log_partition failed: root 2 is not one of 2 nodes",
  "checked-finite-dpp/Q26-membership": "QiecDiagnosticError at qiec_lowering.py:_fail: <source>:5:15: [qiec-primitive] dpp_log_prob requires Tensor[Real]([n, r]) features and Tensor[Bool]([n]) members",
+ "checked-fixed-conditional/Q14-output-budget": "ExecutionFailure at execution.py:_fail: runtime clause for computation 'evaluate' failed: fixed-word path plan exceeds max_states",
  "checked-global-contextual-edit/Q14-budget": "RelationLimitError at contextual_edit.py:_compile: contextual edit observations exceed max_work",
  "checked-projective-tree/Q25-rectangular": "KeyError at program_runtime.py:static_arguments_for: \"program 'dependency_partition' has invalid shape evidence: inconsistent natural-number shape equations for",
  "checked-sparse-composition/Q12-budget": "RelationLimitError at relation_cascades.py:_check_budgets: cascade step count exceeds max_work",
