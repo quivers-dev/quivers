@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import cast
 
 import didactic.api as dx
@@ -585,16 +584,7 @@ class Compiler(
             fuel=fuel,
         )
         if authored:
-            count = len(authored)
-            named_reports = tuple(
-                replace(report, name=name)
-                for (name, _), report in zip(
-                    authored, plan.interchanges[:count], strict=True
-                )
-            )
-            plan = replace(
-                plan, interchanges=(*named_reports, *plan.interchanges[count:])
-            )
+            plan = plan._with_interchange_names(tuple(name for name, _ in authored))
         if entry.kind == "program" and self._qiec_source is not None:
             return plan._with_program_source(self._qiec_source)
         return plan
