@@ -11,6 +11,7 @@ from quivers.core.relations import (
     regular_ep,
     regular_projection,
 )
+from tools import benchmark_string_message_scaling as scaling
 from tools import benchmark_string_messages as benchmark
 
 
@@ -106,3 +107,61 @@ def test_production_beam_counts_complete_passes_and_retains_the_oracle_support(
         torch.testing.assert_close(
             benchmark._beam(graph, 3).probabilities, _beam_oracle()
         )
+
+
+def test_scaling_oracle_detects_transposed_pair_context(monkeypatch):
+    scaling._verify_small()
+    fixture = scaling._fixture
+
+    def crossed(length, coupling):
+        return fixture(length, scaling._transpose(coupling))
+
+    monkeypatch.setattr(scaling, "_fixture", crossed)
+    with pytest.raises(AssertionError):
+        scaling._verify_small()
+
+
+def test_scaling_reports_actual_native_projection_and_refused_beam(monkeypatch):
+    model = scaling._fixture(2)
+    mass, _ = scaling._oracle(model.words)
+    graph = model.graph.bind(model.weights)
+    config = model.projection(0.025, 256)
+    projected = scaling._projected(model, config)
+    monkeypatch.setattr(scaling, "_MAX_ENTRIES", 24)
+    beam = scaling._beam(graph, model.words)
+    assert projected.status == beam.status == "converged"
+    assert beam.beam_cells == 24 and beam.beam_arc_examinations == 80
+    scaling._verify_native(model, mass, beam, projected, config)
+
+    monkeypatch.setattr(scaling, "_MAX_ENTRIES", 23)
+    refused = scaling._beam(graph, model.words)
+    assert refused.status == "resource_limit" and "max_entries" in refused.detail
+    assert refused.probabilities is refused.beam_arc_examinations is None
+    failed_config = model.projection(0.0, 0)
+    failed = scaling._projected(model, failed_config)
+    assert failed.status == "projection_failed" and failed.sweeps == 0
+    assert failed.probabilities is not None
+    assert failed.moments is not None and failed.moments > 0
+    scaling._verify_native(model, mass, refused, failed, failed_config)
+
+
+def test_checked_regular_ep_profiles_local_tape_and_reports_cap_refusal() -> None:
+    model = scaling._fixture(2)
+    owner = next(iter(model.weights))
+    model.weights[owner] = torch.nn.Parameter(model.weights[owner])
+    _, rows = scaling._oracle(model.words)
+    exact = torch.tensor(rows, dtype=torch.float64)
+    config = model.projection(0.1, 256)
+    bounded = scaling._profile_regular_memory(model, config, exact)
+    assert bounded.status == "converged" and bounded.site_features == 0
+    assert bounded.mean_word_tv == pytest.approx(
+        (exact - 1 / len(model.words)).abs().sum(dim=1).mean().item() / 2
+    )
+    assert bounded.storage.calls == bounded.storage.moments_with_unpack == 16
+    assert bounded.storage.largest_first_unpack_bytes > 0
+    assert bounded.allocated_bytes >= bounded.additional_peak_bytes > 0
+
+    refused = scaling._profile_regular_memory(model, config, exact, max_moments=0)
+    assert refused.status == "resource_limit"
+    assert refused.site_features is refused.mean_word_tv is None
+    assert refused.storage == scaling._MomentStorage(0, 0, 0)

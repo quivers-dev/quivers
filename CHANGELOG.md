@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Added
 
 - **Authored effect laws.** QVR authors can name a nominal equation and request a finite, exact polynomial, or exact rational returned-value check against each selected handler. An interchange declaration checks two named handler orders and reports the outcome and any counterexample.
+- **Portable alignment MAP feature limits.** Native QIEC requests carry checked feature-work and workspace caps through the existing singleton and paired solver policies.
 - **Bounded adaptive MAP feature search.** Incremental prefix ranks select exact distinguishing n-grams, with explicit work and storage limits for candidate search and independent word counts.
 - **Abortable recursive state handlers.** QIEC specializes a checked state-threading handler with tail resumes and aborts. Reached aborts propagate through pending recursive callers, and Pyro uses the checked stage for the admitted fragment.
 - **Variational information bottleneck for parsing.** A runnable QVR example trains a scalar Gaussian encoder, a projective decoder, and both Gaussian KL terms. It checks gradients against enumeration and finite differences.
@@ -145,6 +146,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- **Mixed tape orientations in regular string EP.** A site accepts its nominal variable on either side of a factor. An observed word also restricts an input-oriented reference language.
 - **Height-bounded forest budgets.** The planner refuses unsupported compute limits while preserving the declared derivation height and explicit proof-list limits.
 - **Polynomial deduction budgets.** Newton planning refuses state, element, byte, and wall time limits it cannot enforce. Exhausted iteration limits return the current lower iterate without an extra step, and measured scalar work is checked at settlement.
 - **Generic linear cyclic deduction budgets.** The closure planner refuses a requested resource limit before running the solver. Default unbudgeted closure is available under the existing algebraic contract.

@@ -869,7 +869,18 @@ bound was established. The `optimal` status and agreement certificate
 retain their stricter condition. The original settings record keeps
 its wire representation.
 
-`JointAlignmentMapDecomposition` wraps either alignment search policy
+`JointAlignmentMapFeatureBudgetConfig` wraps the ordinary or gap policy
+with limits on cumulative feature work and peak charged feature cells.
+The work includes ranked windows, active-prefix probes, direct update
+counts, and independent witness counts. The cells measure feature
+workspace, including retained symbols. Local graph limits still apply
+separately. The two limits use the existing host meter for singleton
+and grouped MAP. If that meter refuses an operation, native execution
+returns `resource_limit` with absent assignment and certificate evidence.
+The optional limits travel under an additive QIEC wire tag. The previous
+solver and request records retain their bytes and handler names.
+
+`JointAlignmentMapDecomposition` wraps a portable alignment search policy
 with a partition into singleton and paired factor occurrences. A pair
 shares exactly one tape variable and has explicit product limits.
 The same authored graph supplies both the ordinary and grouped solver.
@@ -910,13 +921,15 @@ returned approximate result.
 
 ::: quivers.qiec.string_solvers.JointAlignmentMapGapConfig
 
+::: quivers.qiec.string_solvers.JointAlignmentMapFeatureBudgetConfig
+
 ::: quivers.qiec.string_solvers.JointAlignmentMapDecomposition
 
 ## Checked native joint alignment MAP
 
 `JointAlignmentMapRequest` combines a checked string factor graph
-with a portable singleton exact-local solver or its objective-gap
-policy. Compile the ordinary QVR graph to get its specification.
+with a portable singleton exact-local solver and optional gap or feature
+limits. Compile the ordinary QVR graph to get its specification.
 Declare a total foreign `Compute[Unit, A]` handler using the request's
 handler name and result carrier, then bind a
 `JointAlignmentMapRuntimeProvider` to the original live scalar owners.
@@ -1224,6 +1237,61 @@ $(S+1)AP$ accepted updates and $(S+1)AP(B+1)$ trials. Backward retains
 the accepted finite trajectory and factor-table evaluation. The
 domain and these limits bound tensor sizes and operation counts
 separately from backend memory use and rational integer bit cost.
+
+#### Measured finite trajectory
+
+Run `python -m tools.benchmark_finite_ep_trajectory --repeats 5`
+from the repository root. The tool calls the checked native EP provider
+on a unary factor over all $N=2^n$ binary words of length $n$. Each
+position has two parallel arcs for zero and one for one. The two zero
+arcs share a live log weight $w$. The arc for one has unit weight.
+An observed word with $k$ zeros admits $n+k$ arcs. The labeled index
+visits precisely those candidates, giving $N(n+1)$ visited states
+and $3nN/2$ candidate and retained arcs across the factor table.
+
+The cavity is uniform in this single-site graph. The exact tilted
+probability of zero at any position is $p=2e^w/(1+2e^w)$. The unigram
+feature matrix has $2N$ entries and affine rank one, with variance
+$n/4$ at the uniform starting point. A full Newton step gives the
+coefficient $a=4(p-1/2)$. On $0.57<p<0.61$, the initial residual
+exceeds the tolerance $0.002n$. The objective curvature along the step
+is $n\log\cosh(a/2)\leq na^2/8$, within the line search's allowance.
+The next residual is $n|u-\tanh(u)|/2\leq n|u|^3/6<0.002n$,
+where $u=a/2$. Thus each fit accepts one full step throughout this
+neighborhood.
+
+With damping $d$ and $S$ accepted sweeps, the returned marginal is the
+product distribution with zero probability
+$\hat p=\operatorname{logistic}((1-d^S)a)$. The tool checks every
+returned word score against this distribution. It checks the gradient
+of the all-zero word's log probability against
+$4n(1-\hat p)(1-d^S)p(1-p)$. The solver reports $S+1$ fits, including
+the diagnostic fit at the returned state. The factor table takes
+$O(nN)$ scalar work to evaluate. Each rank-one fit takes $O(N)$
+scalar work. Forward, backward, and the accepted trajectory's
+saved tensor entries are bounded by $O(N(n+S))$ on this fixture
+with one step per fit.
+
+| Words | Sweeps | Fit attempts | Forward scalar ops | Backward scalar ops | Saved bytes | Forward peak bytes | Backward peak bytes | Forward ms | Backward ms |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | 1 | 2 | 345 | 76 | 314 | 887 | 88 | 2.87 | 0.27 |
+| 2 | 4 | 5 | 855 | 190 | 740 | 1,385 | 112 | 4.26 | 0.58 |
+| 8 | 1 | 2 | 1,330 | 456 | 1,739 | 3,620 | 272 | 4.15 | 0.89 |
+| 8 | 4 | 5 | 3,244 | 894 | 3,029 | 4,982 | 355 | 5.43 | 1.22 |
+| 32 | 1 | 2 | 5,390 | 3,008 | 9,383 | 16,496 | 1,040 | 9.00 | 4.45 |
+| 32 | 4 | 5 | 12,920 | 4,742 | 14,129 | 21,314 | 1,552 | 10.16 | 4.69 |
+
+These measurements use CPU float64, one thread, macOS arm64, and PyTorch
+2.15. Times are warmed medians of five calls. The tool reports source
+setup, checked table construction, and the first forward call separately.
+The first forward call includes affine basis construction. The scalar
+work counts use the repository's tensor-operation counter. Peak bytes
+are increases over each phase's opening CPU tensor allocator balance.
+Saved bytes count unique tensor storages still held for backward when
+forward returns. The JSON also counts logical elements saved during
+forward, including transient diagnostic saves and duplicate saves.
+Python allocations and the retained static plan are outside the allocator
+columns.
 
 ::: quivers.qiec.finite_ep_runtime.FiniteStringEPRequest
 

@@ -55,6 +55,8 @@
  "checked-finite-dpp/Q26-membership": "QiecDiagnosticError at qiec_lowering.py:_fail: <source>:5:15: [qiec-primitive] dpp_log_prob requires Tensor[Real]([n, r]) features and Tensor[Bool]([n]) members",
  "checked-projective-tree/Q25-rectangular": "KeyError at program_runtime.py:static_arguments_for: \"program 'dependency_partition' has invalid shape evidence: inconsistent natural-number shape equations for",
  "checked-sparse-composition/Q12-budget": "RelationLimitError at relation_cascades.py:_check_budgets: cascade step count exceeds max_work",
+ "checked-string-budgeted-map/Q21-settings": "ValidationError at _model.py:_validate_instance: 1 validation error(s) for JointAlignmentMapFeatureBudgetConfig <root>: alignment MAP feature settings require a",
+ "checked-string-finite-ep/Q22-basis": "ExecutionFailure at execution.py:_fail: runtime clause for computation 'belief' failed: finite EP initial sites must match graph and affine-basis order",
  "checked-string-joint-map/Q21-iterations": "ValidationError at _model.py:_validate_instance: 1 validation error(s) for JointAlignmentMapConfig <root>: MAP requires positive iteration and n-gram order boun",
  "checked-string-pruned/Q20-word": "ValidationError at _model.py:_validate_instance: 1 validation error(s) for PrunedStringGraphRequest <root>: finite support for 'x' contains an invalid symbol [v",
  "checked-string-regular-ep/Q22-frontier": "ValueError at regular_ep.py:_validate_frontier_seeds: the feature frontier requires the fixed_lipschitz optimizer",

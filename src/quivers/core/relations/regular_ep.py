@@ -28,7 +28,7 @@ from quivers.core.relations.regular_projection import (
     _validate_regular_optimizer,
     penalized_regular_ngram_projection,
 )
-from quivers.core.relations.transforms import intersect
+from quivers.core.relations.transforms import invert
 
 type _Word = tuple[int, ...]
 type _InitialSites = tuple[
@@ -244,8 +244,12 @@ def _projection(
         if axis != target:
             likelihood = bounds.product(likelihood, cavities[axis].relation, axis)
             outside = outside + cavities[axis].log_normalizer
+    base = cavities[target].relation
+    if likelihood.topology.input_tapes != base.topology.input_tapes:
+        # The remaining tape scores the same words on either side of the unary relation.
+        likelihood = invert(likelihood)
     fit = penalized_regular_ngram_projection(
-        cavities[target].relation,
+        base,
         likelihood,
         reference.features,
         penalty=penalty,
@@ -317,9 +321,11 @@ def regular_string_ep(
 
     Factor scores are multiplied against the supplied base languages.
     A base gives one reference weight per word, with observed variables
-    additionally restricted to their observed words. Sites are
-    exponentiated n-gram scores with separate log scales. No table
-    over all words or assignments is built.
+    additionally restricted to their observed words. A factor tape
+    may occur on either side of a relation because the site reads its
+    unary score at the same word. Sites are exponentiated n-gram
+    scores with separate log scales. No table over all words or
+    assignments is built.
 
     Parameters
     ----------
@@ -424,12 +430,7 @@ def regular_string_ep(
     for name, base in frozen_bases.items():
         variable = graph._variables[name]
         if variable.observed is not None:
-            base = intersect(
-                base,
-                bounds.one_word(variable, base),
-                max_states=max_states,
-                max_work=max_work,
-            )
+            base = bounds.product(base, bounds.one_word(variable, base), keep=True)
         references[name] = _ReferenceLanguage(base, features[name], bounds)
 
     initial = iter(initial_sites) if initial_sites is not None else None

@@ -1156,8 +1156,15 @@ A site has a log scale and a linear score over its active n-grams.
 A cavity reweights the reference language using the coefficients
 from all other incident sites. The factor multiplies its
 incoming cavities by joining on their shared tapes, and marginalizes
-the other variables. Local projection fits the resulting tilted
-distribution in the cavity-based n-gram family. The site then
+the other variables. A variable can occur on the input or output side
+of any factor. Projection aligns the remaining unary likelihood with
+the orientation of its cavity, preserving word weights and path occurrences.
+When the orientations differ, this rebuilds the unary topology's indexes
+once before the fit. The sparse product and moment budgets retain their
+existing units.
+An observed word restricts a reference language of either orientation.
+Local projection fits the resulting tilted distribution in the
+cavity-based n-gram family. The site then
 retains the fitted coefficients and a scale that matches the
 tilted mass under normalized cavities.
 
@@ -1209,7 +1216,7 @@ bigrams as candidate features.
 
 | Method | Status | Mean TV error | Site features | Site states/arcs | Marginal states/arcs |
 | --- | --- | --- | --- | --- | --- |
-| Exact sparse tree | exact | 0.000000 | — | — | 452/480 |
+| Exact sparse tree | exact | 0.000000 | — | — | 260/192 |
 | Production beam 3 | converged (truncated) | 0.399886 | — | 24/20 | 8/6 |
 | Regular EP (0) | converged | 0.000000 | 24 | 28/24 | 14/12 |
 | Regular EP (0.025) | converged | 0.048646 | 12 | 24/22 | 14/12 |
@@ -1243,13 +1250,13 @@ retained incoming candidates and detects a wider beam substituted for it.
 
 | Method | Sweeps | Site fits | Moment evaluations | Beam input cells | Median ms | Peak Python KiB |
 | --- | --- | --- | --- | --- | --- | --- |
-| Exact sparse tree | — | — | — | — | 9.0 | 229.0 |
-| Production beam 3 | 2 | — | — | 120 | 4.4 | 30.5 |
-| Regular EP (0) | 4 | 20 | 1709 | — | 630.2 | 194.7 |
-| Regular EP (0.025) | 9 | 40 | 4139 | — | 2171.0 | 203.7 |
-| Regular EP (0.1) | 2 | 12 | 141 | — | 93.3 | 196.1 |
-| Regular EP (0.3) | 1 | 8 | 16 | — | 25.0 | 175.2 |
-| Regular EP (1) | 1 | 8 | 16 | — | 23.9 | 175.1 |
+| Exact sparse tree | — | — | — | — | 6.6 | 128.4 |
+| Production beam 3 | 2 | — | — | 120 | 6.0 | 30.5 |
+| Regular EP (0) | 4 | 20 | 1709 | — | 643.1 | 195.5 |
+| Regular EP (0.025) | 9 | 40 | 4139 | — | 2107.6 | 206.1 |
+| Regular EP (0.1) | 2 | 12 | 141 | — | 91.4 | 197.1 |
+| Regular EP (0.3) | 1 | 8 | 16 | — | 24.7 | 175.5 |
+| Regular EP (1) | 1 | 8 | 16 | — | 25.0 | 175.5 |
 
 Run `python tools/benchmark_string_messages.py --repeats 5` from the
 checkout. Times are medians of five calls after one warmup per row,
@@ -1261,6 +1268,110 @@ memory column measures peak allocations traced by Python's
 and omits native tensor and allocator storage. The smallest positive
 penalty halved the retained feature count in this graph and increased
 moment evaluations from 1,709 to 4,139.
+
+The errors measure posterior inference on this fixed length-two
+support. Scaling whole-graph inference to longer strings and measuring
+prediction on held-out data are separate benchmark settings.
+
+#### Length scaling on coupled Markov strings
+
+Run `python tools/benchmark_string_message_scaling.py` to compare the
+same four methods on lengths 2, 4, 6, 8, and 10. Both latent variables
+range over all binary strings of length $n$. The two unary factors
+assign positive first-order Markov weights, and a synchronized binary
+relation assigns a positive weight $C_{xy}$ at each aligned symbol
+pair. Each factor has $O(n)$ states and arcs. The factor graph is a
+tree with $2^n$ supported words per variable.
+
+The oracle sums over the four paired symbol states. Its first state
+vector has entries $a_x b_y C_{xy}$, and its transition from $(x,y)$ to
+$(u,v)$ has weight $A_{xu} B_{yv} C_{uv}$. For a marginal word, clamping
+one coordinate at every position gives a two-state recurrence. These
+recurrences use integers and form exact fractions for the normalized
+marginals. Checking every output word at both variables takes
+$O(n 2^n)$ arithmetic operations over integers with $O(n)$ bits. The
+oracle uses the full $4^n$ Cartesian enumeration only at length two.
+That check also tests the swapped off-diagonal coupling weights, which
+change the partition and the marginals. Solver weights are stored as
+float64 log weights. The benchmark compares exact sparse word scores
+with the fraction oracle at absolute tolerance $10^{-12}$ on the
+probability scale.
+
+Regular EP uses unit-weight references, declared unigrams and bigrams,
+and the same backtracking policy at each length. The references impose
+the common length support and leave the factor weights intact. Each
+row starts from unit sites and admits up to eight synchronous sweeps,
+2,048 accepted inner steps per fit, and 100,000 total moment calls.
+The site residual tolerance is $5\times10^{-4}$ and the local projection
+tolerance is $10^{-4}$. The penalty varies from 0 to 0.3 and the
+retained features depend on the fit. A converged row still has a
+measured word-marginal error. This finite synthetic graph tests
+regular message approximation and uses no held-out linguistic data.
+[Dreyer and Eisner (2009)](https://www.cs.jhu.edu/~jason/papers/dreyer%2Beisner.emnlp09.pdf),
+[Cotterell and Eisner (2015)](https://www.cs.jhu.edu/~jason/papers/cotterell%2Beisner.naacl15.pdf).
+
+The production beam keeps at most 16 words per message after building
+its finite factor tables. The two unary tables and one binary table
+request $4^n+2\cdot 2^n$ cells. The declared 5,000-cell cap applies
+before table construction. A refused row leaves the probability and
+construction-work columns empty. Use `--projection-iterations 0` to
+exercise local projection failure separately. That failure can
+return the last accepted belief. The script verifies checked native
+round trips on the same authored graph, including the pruned solver's
+truncation and resource diagnostics at the relevant lengths.
+
+At length six, unpenalized EP has mean word-marginal TV error 0.00818
+with 24 retained features and 6,291 moment evaluations. Penalty 0.025
+retains 20 features and uses 3,628 moment evaluations, with mean TV
+error 0.06113. The beam truncates at the same length and has mean TV
+error 0.76468. At length eight its 66,048 requested cells exceed the
+construction budget. Regular EP still returns word marginals under
+the declared settings.
+
+State and arc counts sum the two returned marginal representations.
+The beam count describes tries of surviving words, while its actual
+schedule retains dense candidate axes. Site features count nonzero
+coefficients across all regular sites. Moment calls and beam build arc
+examinations have different units. Every row excludes static model
+parsing and independent oracle computation from its timing. The wall
+time includes solver preparation and full per-word scoring. The
+separate `tracemalloc` pass reports peak Python allocation and excludes
+native tensor storage.
+
+#### Transient storage in regular EP projection
+
+On the same length-two model, run
+`python tools/benchmark_string_message_scaling.py --lengths 2 --profile-moment-memory`.
+This mode caps moment calls at 512 and uses the same sparse, sweep,
+prefix-group and local optimizer settings. It checks that the native
+probabilities match the host solver's first marginal, then compares
+both host marginals with the independent transfer oracle. A resource
+refusal leaves the accuracy and feature columns empty.
+
+The native regular solver uses coefficient gradients to compute
+moments. For each call, saved tensor hooks count distinct live backing
+storage at the first unpack in that call's backward. The maximum across
+calls describes storage at that point in the local tape. A separate CPU
+allocator pass measures the original named call, including site
+construction and control work. Its total
+counts positive allocation events. Its peak is measured relative to
+the allocator balance at entry. This run excludes source compilation
+and Python allocation. The regular solver returns detached beliefs.
+Its temporary projection tape is distinct from a finite unrolled
+trajectory retained to differentiate a returned score.
+
+| Penalty | Mean word TV | Site features | Moment calls | Saved bytes at first unpack (max) | CPU allocated bytes | CPU additional peak bytes |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0.00005903436 | 24 | 377 | 2,081 | 1,131,115 | 5,321 |
+| 0.025 | 0.10782167 | 16 | 433 | 2,081 | 1,844,631 | 5,161 |
+| 0.1 | 0.15001886 | 0 | 16 | 1,415 | 95,634 | 3,118 |
+| 0.3 | 0.15001886 | 0 | 16 | 1,415 | 95,634 | 3,118 |
+
+These CPU float64 measurements use one arm64 thread with PyTorch
+2.15. Every moment in these rows unpacks saved tensors. At penalty
+0.025 the fit retains fewer site features and performs more local
+projection work, even though the largest local tape measurement
+stays the same.
 
 ### Posteriors on closed productive components
 
