@@ -59,6 +59,19 @@ def _roundtrip(receipt):
     return restored
 
 
+def _python_qiec_wrappers(code):
+    return [
+        node.name
+        for node in ast.parse(code).body
+        if isinstance(node, ast.FunctionDef)
+        and node.name.startswith("qiec_")
+        and isinstance(result := node.body[-1], ast.Return)
+        and isinstance(result.value, ast.Call)
+        and isinstance(result.value.func, ast.Name)
+        and result.value.func.id == "_qvr_qiec_run"
+    ]
+
+
 def test_pyro_manifest_preserves_the_mixed_canonical_artifact_inventory():
     parsed = parse(_PYRO)
     canonical = Compiler(parsed).effect_plan("measured")
@@ -88,16 +101,7 @@ def test_pyro_manifest_preserves_the_mixed_canonical_artifact_inventory():
     )
 
     artifact = transpile(parsed, target="pyro")
-    definitions = [
-        node.name
-        for node in ast.parse(artifact).body
-        if isinstance(node, ast.FunctionDef)
-        and node.name.startswith("qiec_")
-        and isinstance(result := node.body[-1], ast.Return)
-        and isinstance(result.value, ast.Call)
-        and isinstance(result.value.func, ast.Name)
-        and result.value.func.id == "_qvr_qiec_run"
-    ]
+    definitions = _python_qiec_wrappers(artifact)
     assert definitions == [f"qiec_{name}" for name, *_ in rows]
     plan = _program_plan(_PYRO, "measured")
     receipt = _roundtrip(plan.target_helper_evidence("pyro"))
@@ -198,8 +202,8 @@ def test_helper_wire_validates_labels_identities_and_generated_owners():
         with pytest.raises(SerializationError, match=message):
             loads(json.dumps(data))
 
-    with pytest.raises(ValueError, match="unavailable for target `numpyro`"):
-        plan.target_helper_evidence("numpyro")
+    with pytest.raises(ValueError, match="unavailable for target `unobserved`"):
+        plan.target_helper_evidence("unobserved")
 
 
 def test_standalone_and_helperless_program_preserve_plain_receipt():
@@ -224,3 +228,99 @@ def test_standalone_and_helperless_program_preserve_plain_receipt():
         receipt = _roundtrip(helperless.target_helper_evidence(target))
         assert receipt.helpers == () and receipt.emission.artifact_digest is not None
         assert receipt.emission == helperless.target_evidence(target)
+
+
+@pytest.mark.parametrize(
+    ("target", "syntax"),
+    [
+        ("numpyro", "python"),
+        ("pymc", "python"),
+        ("edward2", "python"),
+        ("turing", "julia"),
+        ("gen", "julia"),
+        ("webppl", "javascript"),
+        ("church", "scheme"),
+    ],
+)
+def test_host_targets_share_the_definition_inventory_with_their_own_syntax(
+    target, syntax
+):
+    source = _TARGET_SOURCE + _STAN[_STAN.index("object Obs") :]
+    parsed = parse(source)
+    code = transpile(parsed, target=target)
+    if syntax == "python":
+        defined = [name.removeprefix("qiec_") for name in _python_qiec_wrappers(code)]
+    else:
+        pattern = {
+            "julia": rb"(?m)^\s*function\s+qiec_(\w+)\(",
+            "javascript": rb"(?m)^\s*var\s+qiec_(\w+)\s*=\s*function\s*\(",
+            "scheme": rb"(?m)\(define\s+\(qiec_(\w+)[\s)]",
+        }[syntax]
+        defined = [
+            name.decode()
+            for name in re.findall(pattern, code)
+            if not name.startswith((b"body_", b"clause_", b"return_"))
+        ]
+    assert defined == ["feedback_square", "entry"]
+    canonical = Compiler(parsed).effect_plan("plain")
+    ids = {item.name: item.id for item in canonical.bundle.module.computations}
+    plan = _program_plan(source, "plain")
+    receipt = _roundtrip(plan.target_helper_evidence(target))
+    assert [(row.computation, row.stage) for row in receipt.helpers] == [
+        (ids["feedback_square"], "source-handler"),
+        (ids["entry"], "direct"),
+    ]
+    assert receipt.emission.artifact_digest == sha256(code).hexdigest()
+    assert receipt.emission == plan.target_evidence(target)
+    assert (
+        _program_plan(source, "plain").verify_target_helper_evidence(receipt) == receipt
+    )
+
+
+_GRAPH_ANSWER = """\
+define answer() : Int !{} =
+    return 42
+
+"""
+_GRAPH_PROGRAM = """\
+effect Ask
+    get : Unit -> Int
+
+instance ask : Ask
+
+define read() : Int !{ask} =
+    perform ask.get()
+
+object Resp : FinSet 4
+
+program prog : Resp -> Resp
+    sample x <- Bernoulli(probs=0.5)
+    return x
+
+export prog
+"""
+
+
+@pytest.mark.parametrize("target", ("bugs", "jags"))
+@pytest.mark.parametrize("with_answer", (True, False))
+def test_graph_targets_record_only_named_definitions_including_an_empty_selection(
+    target, with_answer
+):
+    source = _GRAPH_ANSWER + _GRAPH_PROGRAM if with_answer else _GRAPH_PROGRAM
+    parsed = parse(source)
+    ir, preparation = _prepare_target_with_qiec(parsed, target)
+    assert "read" in {item.name for item in ir.module.computations}
+    code = transpile(parsed, target=target)
+    assignment = [(b"answer", b"42")] if with_answer else [(b"declarations", b"0")]
+    assert re.findall(rb"(?m)^\s*qiec_(\w+)\s*<-\s*(\d+)", code) == assignment
+
+    scopes = {item.name: item.id for item in preparation.module.computations}
+    plan = _program_plan(source, "prog")
+    receipt = _roundtrip(plan.target_helper_evidence(target))
+    expected = [(scopes["answer"], "direct")] if with_answer else []
+    assert [(row.computation, row.stage) for row in receipt.helpers] == expected
+    assert receipt.emission.artifact_digest == sha256(code).hexdigest()
+    assert receipt.emission == plan.target_evidence(target)
+    assert (
+        _program_plan(source, "prog").verify_target_helper_evidence(receipt) == receipt
+    )

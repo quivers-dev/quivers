@@ -603,7 +603,7 @@ class EffectPlan:
         max_rule_work : int
             The symbolic work limit of the rule check.
         _include_helper_stages : bool
-            Collect the opted-in Pyro or Stan definition manifest after emission.
+            Collect the opted-in definition manifest after emission.
 
         Returns
         -------
@@ -836,7 +836,7 @@ class EffectPlan:
         Parameters
         ----------
         target : str
-            The Pyro or Stan backend key.
+            A public backend key with a checked helper selector.
 
         Returns
         -------
@@ -1081,13 +1081,16 @@ def _emitted_helper_stages(
         If the target has no manifest or a definition has no checked origin.
     """
     from quivers.transpile.renderers._qiec import (
+        _DYNAMIC_TARGETS,
         _checked_static_computations,
         _runtime_computations,
     )
 
-    if target == "pyro":
+    if target in _DYNAMIC_TARGETS:
         carried = _runtime_computations(ir.module)
-    elif target == "stan":
+    elif target in {"stan", "bugs", "jags"}:
+        # BUGS and JAGS lift deterministic plates before rendering. That
+        # lift preserves the checked module and every call the filter reads.
         carried = _checked_static_computations(ir, target)
     else:
         raise ValueError(f"effect helper evidence is unavailable for target `{target}`")
