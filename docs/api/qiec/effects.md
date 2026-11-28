@@ -688,7 +688,8 @@ enclosing affine or unrestricted resumption, a foreign abort, or a
 foreign resume that would return a still-suspended cleanup raises a
 named refusal.
 
-In emitted WebPPL, request addresses retain the original static site.
+In emitted WebPPL, Julia, and Scheme, request addresses retain the original
+static site.
 Taking an unrestricted resumption adds its shot ordinal to the path.
 Affine and linear resumptions preserve the path they inherit.
 
