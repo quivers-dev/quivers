@@ -1,0 +1,21 @@
+object Word : FinSet 3
+object Node : FinSet 4
+object Result : Real 1
+
+# The final node is the artificial root. It has a learned code and no KL term.
+program bottleneck(x : Tensor[Real]([Word]), x_type : Tensor[Real]([Word]), noise : Tensor[Real]([Word]), gold : Tensor[Real]([Node, Node]), encoder : Tensor[Real]([5]), prior : Tensor[Real]([2]), type_encoder : Tensor[Real]([3]), decoder : Tensor[Real]([3])) : Node -> Result
+    let hidden = tanh(encoder[0] * x + encoder[1])
+    let mu = encoder[2] * hidden
+    let log_sd = encoder[3] * hidden + encoder[4]
+    let ref_delta = log_sd - prior[1]
+    let type_mu = type_encoder[0] * x_type + type_encoder[1]
+    let type_delta = log_sd - type_encoder[2]
+    let kl_ref = 0.5 * (expm1(2.0 * ref_delta) - 2.0 * ref_delta + pow((mu - prior[0]) * exp(-prior[1]), 2.0))
+    let kl_type = 0.5 * (expm1(2.0 * type_delta) - 2.0 * type_delta + pow((mu - type_mu) * exp(-type_encoder[2]), 2.0))
+    let code = concat(mu + exp(log_sd) * noise, [decoder[0]])
+    let arcs = factor h : Node in factor d : Node in decoder[1] * code[h] * code[d] + decoder[2] * code[h]
+    let nll = projective_tree_partition(arcs) - sum(sum(gold * arcs))
+    let loss = nll + 0.4 * sum(kl_ref) + 0.3 * sum(kl_type)
+    return loss
+
+export bottleneck
