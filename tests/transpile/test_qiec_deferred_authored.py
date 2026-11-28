@@ -367,6 +367,196 @@ def test_webppl_refuses_to_defer_a_live_owned_lifecycle(tmp_path):
     assert "\nresource operation\n" not in completed.stdout
 
 
+def _run_plain_target(tmp_path, target, parsed, tail):
+    emitted = transpile(parsed, target=target).decode()
+    if target == "church":
+        script = tmp_path / "authored.scm"
+        command = [require_scheme(), "--script"]
+    else:
+        script = tmp_path / "authored.jl"
+        command = [require_tool("julia"), "--startup-file=no"]
+        macro = {"gen": "gen", "turing": "model"}[target]
+        # The no-op host macro applies only to the unused empty model declaration.
+        assert emitted.startswith(f"@{macro} function model()\nend\n")
+        assert emitted.count(f"@{macro}") == 1
+        emitted = f"macro {macro}(definition)\n    esc(definition)\nend\n" + emitted
+    script.write_text(emitted + tail, encoding="utf8")
+    return subprocess.run([*command, str(script)], capture_output=True, text=True)
+
+
+def _declared_clause(module, name):
+    handler = _handler(module, name)
+    (clause,) = handler.clauses
+    return json.dumps(str(handler.id)), json.dumps(str(clause.operation))
+
+
+def _completion_scheme(module, case):
+    relay, ask = _declared_clause(module, "transport")
+    script = f"""
+(define relay (_qvr-qiec-get _qvr-qiec-authored {relay}))
+(define relay-operations (_qvr-qiec-get relay "operations"))
+(define relay-entry (_qvr-qiec-get relay-operations {ask}))
+(define relay-invoke (_qvr-qiec-get relay-entry "invoke"))
+(define (record-relay request resume context)
+  (display "relay ") (display (car (_qvr-qiec-get request "address")))
+  (display " ") (display (car (_qvr-qiec-get request "arguments"))) (newline)
+  (relay-invoke request resume context))
+(_qvr-qiec-register-authored {relay}
+  (_qvr-qiec-set relay "operations"
+    (_qvr-qiec-set relay-operations {ask} (_qvr-qiec-set relay-entry "invoke" record-relay))))
+(define handlers '())
+"""
+    if case == "owned":
+        tracked, opened = _declared_clause(module, "tracked")
+        script += f"""
+(define (tracked-operation request resume context)
+  (display "resource operation") (newline)
+  (resume (car (_qvr-qiec-get request "arguments"))))
+(set! handlers
+  (list (cons {tracked}
+    (list (cons "operations" (list (cons {opened} tracked-operation)))
+          (cons "on_enter" (lambda () (display "resource enter") (newline)))
+          (cons "on_drop" (lambda () (display "resource drop") (newline)))))))
+"""
+    elif case in {"foreign", "omitted"}:
+        consume, enter = _declared_clause(module, "consume")
+        script += f"""
+(define inner (_qvr-qiec-get _qvr-qiec-authored {consume}))
+(define inner-operations (_qvr-qiec-get inner "operations"))
+(define inner-entry (_qvr-qiec-get inner-operations {enter}))
+(define inner-invoke (_qvr-qiec-get inner-entry "invoke"))
+"""
+        if case == "foreign":
+            script += f"(set! handlers (list (cons {consume} inner)))\n"
+        else:
+            script += f"""
+(define (omit request resume context)
+  (inner-invoke request (lambda (value . state) value) context))
+(_qvr-qiec-register-authored {consume}
+  (_qvr-qiec-set inner "operations"
+    (_qvr-qiec-set inner-operations {enter} (_qvr-qiec-set inner-entry "invoke" omit))))
+"""
+    return (
+        script
+        + """
+(define result (qiec_run 4 #f '() handlers '()))
+(display "answer ") (display result) (newline)
+"""
+    )
+
+
+def _completion_julia(module, case):
+    relay, ask = _declared_clause(module, "transport")
+    script = f"""
+relay = Dict{{String, Any}}(_qvr_qiec_authored[{relay}])
+relay_invoke = relay["operations"][{ask}]["invoke"]
+function record_relay(request, resume, context)
+    println("relay ", first(request["address"]), " ", first(request["arguments"]))
+    relay_invoke(request, resume, context)
+end
+relay["operations"] = Dict({ask} => record_relay)
+_qvr_qiec_authored[{relay}] = relay
+handlers = Dict()
+"""
+    if case == "owned":
+        tracked, opened = _declared_clause(module, "tracked")
+        script += f"""
+function tracked_operation(request, resume, context)
+    println("resource operation")
+    resume(first(request["arguments"]))
+end
+handlers[{tracked}] = Dict(
+    "operations" => Dict({opened} => tracked_operation),
+    "on_enter" => (() -> println("resource enter")),
+    "on_drop" => (() -> println("resource drop")))
+"""
+    elif case in {"foreign", "omitted"}:
+        consume, enter = _declared_clause(module, "consume")
+        script += f"inner = Dict{{String, Any}}(_qvr_qiec_authored[{consume}])\n"
+        if case == "foreign":
+            script += f"handlers[{consume}] = inner\n"
+        else:
+            script += f"""
+inner_invoke = inner["operations"][{enter}]["invoke"]
+function omit(request, resume, context)
+    inner_invoke(request, (value, state) -> value, context)
+end
+inner["operations"] = Dict({enter} => omit)
+_qvr_qiec_authored[{consume}] = inner
+"""
+    return script + '\nprintln("answer ", qiec_run(4; qiec_handlers=handlers))\n'
+
+
+@pytest.mark.parametrize("target", ("church", "gen", "turing"))
+@pytest.mark.parametrize(
+    "case", ("normal", "abort", "fork", "owned", "foreign", "omitted")
+)
+def test_plain_targets_check_authored_linear_completion(tmp_path, target, case):
+    grade, body = {
+        "abort": ("0", _ABORT),
+        "owned": ("0", _ABORT),
+        "fork": ("omega", _FORK),
+    }.get(case, ("1", _RELAY))
+    fixture = _WITH_RESOURCE if case == "owned" else _SOURCE
+    parsed = parse(
+        fixture.replace("GRADE", grade).replace("OUTER", indent(body, "        "))
+    )
+    module = Compiler(parsed).qiec_module
+    assert module is not None
+    operation = str(_handler(module, "transport").clauses[0].operation)
+    native_sites = []
+
+    def observe(event, detail):
+        if event == "operation.requested" and detail["operation"] == operation:
+            native_sites.append(detail["address"][0])
+
+    if case == "fork":
+        with pytest.raises(ResumptionUsageError, match="invoked more than once"):
+            _native(module, trace_hook=observe)
+    elif case == "owned":
+        events = []
+        native, _ = _resource(module, events)
+        assert _native(module, native, trace_hook=observe) == 99
+        assert events == ["enter", "drop"]
+        assert len(native_sites) == 1
+    else:
+        assert _native(module, trace_hook=observe) == (99 if case == "abort" else 1144)
+
+    tail = (
+        _completion_scheme(module, case)
+        if target == "church"
+        else _completion_julia(module, case)
+    )
+    completed = _run_plain_target(tmp_path, target, parsed, tail)
+    lines = completed.stdout.splitlines()
+    relay = [line.split()[1:] for line in lines if line.startswith("relay ")]
+    observed = [(site, float(value)) for site, value in relay]
+    if case in {"owned", "foreign"}:
+        assert observed == []
+    else:
+        questions = [4] if case == "abort" else [4, 7]
+        assert len(set(native_sites)) == len(questions)
+        assert observed == list(zip(native_sites, questions, strict=True))
+    if case in {"normal", "abort"}:
+        assert completed.returncode == 0, completed.stderr
+        (answer,) = [
+            float(line.split()[1]) for line in lines if line.startswith("answer ")
+        ]
+        assert answer == (1144 if case == "normal" else 99)
+    else:
+        assert completed.returncode != 0
+        message = {
+            "fork": "QIEC resumption exceeds grade 1",
+            "owned": "QIEC deferred linear clause captures an owned observer lifecycle",
+            "foreign": "QIEC linear clause must resume exactly once",
+            "omitted": "QIEC linear clause must resume exactly once",
+        }[case]
+        assert message in completed.stderr
+        assert not any(line.startswith("answer ") for line in lines)
+    if case == "owned":
+        assert lines == ["resource enter", "resource drop"]
+
+
 _ADDRESS_CASES = (
     ("aff", "resume(value)", 4, ((),)),
     ("1", "resume(value)", 4, ((),)),
@@ -449,10 +639,7 @@ def test_church_matches_native_resumption_ordinals(
     expected = " ".join(
         f"({json.dumps(site)} () ({' '.join(map(str, path))}))" for site, path in native
     )
-    script = tmp_path / "resumption-addresses.scm"
-    script.write_bytes(
-        transpile(parsed, target="church")
-        + f"""
+    tail = f"""
 (define observed '())
 (define (observe request resume context)
   (set! observed (cons (_qvr-qiec-get request "address") observed))
@@ -466,36 +653,25 @@ def test_church_matches_native_resumption_ordinals(
   (error 'qiec "unexpected residual addresses" (reverse observed)))
 (write result)
 (newline)
-""".encode()
-    )
-    completed = subprocess.run(
-        [require_scheme(), "--script", str(script)], capture_output=True, text=True
-    )
+"""
+    completed = _run_plain_target(tmp_path, "church", parsed, tail)
     assert completed.returncode == 0, completed.stderr
     assert float(completed.stdout) == value
 
 
-@pytest.mark.parametrize(("target", "macro"), (("turing", "model"), ("gen", "gen")))
+@pytest.mark.parametrize("target", ("turing", "gen"))
 @pytest.mark.parametrize(("grade", "clause", "value", "shots"), _ADDRESS_CASES)
 def test_julia_targets_match_native_resumption_ordinals(
-    tmp_path, target, macro, grade, clause, value, shots
+    tmp_path, target, grade, clause, value, shots
 ):
     parsed, handler_id, operation_id, native = _addressed_observer(
         grade, clause, value, shots
     )
-    emitted = transpile(parsed, target=target).decode()
-    # The no-op host macro applies only to the unused empty model declaration.
-    assert emitted.startswith(f"@{macro} function model()\nend\n")
-    assert emitted.count(f"@{macro}") == 1
     expected = ", ".join(
         f"Any[{json.dumps(site)}, Any[], Any[{', '.join(map(str, path))}]]"
         for site, path in native
     )
-    script = tmp_path / "resumption-addresses.jl"
-    script.write_text(
-        f"macro {macro}(definition)\n    esc(definition)\nend\n"
-        + emitted
-        + f"""
+    tail = f"""
 observed = Any[]
 function observe(request, resume, context)
     push!(observed, request["address"])
@@ -508,11 +684,6 @@ result = qiec_run(4; qiec_handlers=handlers)
 @assert observed == Any[{expected}] observed
 println(result)
 """
-    )
-    completed = subprocess.run(
-        [require_tool("julia"), "--startup-file=no", str(script)],
-        capture_output=True,
-        text=True,
-    )
+    completed = _run_plain_target(tmp_path, target, parsed, tail)
     assert completed.returncode == 0, completed.stderr
     assert float(completed.stdout) == value

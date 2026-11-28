@@ -527,6 +527,17 @@ end
 function _qvr_qiec_drop_request(request)
     foreach(_qvr_qiec_lifecycle_drop, get(request, "lifecycles", Any[]))
 end
+function _qvr_qiec_owns_observed_lifecycle(request)
+    # Only the original request's capture owns these lifecycles.
+    for lifecycle in get(request, "lifecycles", Any[])
+        lifecycle["finalized"] && continue
+        handler = lifecycle["handler"]
+        if get(handler, "mutable_context", false) || any(hook -> get(handler, hook, nothing) isa Function, ("on_enter", "on_exit", "on_drop", "fork_context"))
+            return true
+        end
+    end
+    return false
+end
 function _qvr_qiec_finalize(comp, lifecycle)
     current = _qvr_qiec_force(_qvr_qiec_as_computation(comp))
     if current isa _QvrQiecPure
@@ -551,9 +562,11 @@ function _qvr_qiec_handle(comp, instance, manifest, static_arguments, computatio
     manifest["telescope"] = Any[]
     _qvr_qiec_validate_parameters(manifest, initial_parameters)
     handler_id = manifest["id"]
-    prototype = if haskey(handlers, handler_id)
+    attached = haskey(handlers, handler_id)
+    authored = !attached && haskey(_qvr_qiec_authored, handler_id)
+    prototype = if attached
         handlers[handler_id]
-    elseif haskey(_qvr_qiec_authored, handler_id)
+    elseif authored
         _qvr_qiec_authored[handler_id]
     else
         error("missing QIEC handler attachment " * handler_id)
@@ -659,19 +672,39 @@ function _qvr_qiec_handle(comp, instance, manifest, static_arguments, computatio
         end
         clause = clauses[operation]
         clause_lifecycle = lifecycle_ref[1]
+        function check_usage()
+            if grade == "1" && uses[] != 1
+                _qvr_qiec_drop_request(request)
+                _qvr_qiec_lifecycle_drop(clause_lifecycle)
+                error("QIEC linear clause must resume exactly once")
+            end
+            uses[] == 0 && _qvr_qiec_drop_request(request)
+        end
         result = try
-            _qvr_qiec_invoke(clause, request, resume, clause_context)
+            returned = _qvr_qiec_invoke(clause, request, resume, clause_context)
+            if authored && grade == "1" && uses[] == 0
+                returned = _qvr_qiec_force(_qvr_qiec_as_computation(returned))
+                if returned isa _QvrQiecEffect && uses[] == 0 && _qvr_qiec_owns_observed_lifecycle(request)
+                    _qvr_qiec_drop_request(returned.request)
+                    error("QIEC deferred linear clause captures an owned observer lifecycle")
+                end
+            end
+            returned
         catch
             _qvr_qiec_drop_request(request)
             _qvr_qiec_lifecycle_drop(clause_lifecycle)
             rethrow()
         end
-        if grade == "1" && uses[] != 1
-            _qvr_qiec_drop_request(request)
-            _qvr_qiec_lifecycle_drop(clause_lifecycle)
-            error("QIEC linear clause must resume exactly once")
+        if authored && grade == "1" && uses[] == 0 && result isa _QvrQiecEffect
+            # Outer shots retain the original usage token. An abort never
+            # reaches the clause's normal completion.
+            result = _qvr_qiec_bind(result, value -> begin
+                check_usage()
+                _qvr_qiec_pure(value)
+            end)
+        else
+            check_usage()
         end
-        uses[] == 0 && _qvr_qiec_drop_request(request)
         return _qvr_qiec_finalize(_qvr_qiec_validate_computation(result, get(handler, "output_validator", nothing), "handler output type"), clause_lifecycle)
     end
     try
