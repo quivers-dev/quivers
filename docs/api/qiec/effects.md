@@ -825,6 +825,8 @@ assert report.external_derivative.missing == ("external derivative unverified",)
 
 Use `EffectPlan.target_claim_evidence(target)` for a portable receipt that includes the ordered law and interchange decisions. `verify_target_claim_evidence` rechecks emission and every selected claim against an independently prepared plan, using that plan’s own bounds. The target’s external derivative status stays explicit in the emission receipt.
 
+`EffectPlan.target_helper_evidence(target)` adds the canonical helper definitions selected by the renderer. Each row identifies the stage and, for a generated recursive companion, its owner. `verify_target_helper_evidence` repeats emission and verifies the complete ordered list against the artifact.
+
 ::: quivers.qiec.effect_stage_schema
 
 ## Static scoped operations
