@@ -13,7 +13,15 @@ import pytest
 from quivers.core import laws
 from quivers.core.algebras import LOG_PROB
 from quivers.qiec import contracts as c
-from quivers.qiec.identifiers import ComputationId, FamilyId, SiteId
+from quivers.qiec.declarations import FamilyDecl
+from quivers.qiec.identifiers import (
+    ComputationId,
+    ConstructorId,
+    FamilyId,
+    HandlerId,
+    OperationId,
+    SiteId,
+)
 from quivers.qiec.kinds import NAT, IndexBinder
 from quivers.qiec.serialization import (
     _NODES,
@@ -23,6 +31,7 @@ from quivers.qiec.serialization import (
     loads,
     to_data,
 )
+from quivers.qiec.types import INT, TypeApplication
 
 ALGEBRA = laws.ClaimSubject(kind="algebra", name="quivers.core.algebras.LogProbAlgebra")
 PROOF = laws.Proved(
@@ -257,6 +266,11 @@ def _examples() -> list[dx.Model]:
     best = c.BestKnown(
         sources=(laws.Citation(reference="Eisner 2023", locator="section 6"),)
     )
+    family = FamilyId.derive("grouped-rows-example")
+    empty, entry = (ConstructorId.derive(family, part) for part in ("empty", "entry"))
+    rows = FamilyDecl(
+        id=family, name="Rows", parameters=(), indices=(), constructors=(empty, entry)
+    )
     return [
         c.Rational.of(Fraction(-3, 7)),
         laws.Citation(reference="r", locator="l"),
@@ -363,6 +377,26 @@ def _examples() -> list[dx.Model]:
             parameters=(c.ComplexityParameter(name="V", meaning="items"),),
             model=c.WORD_RAM_EXPECTED_HASHING,
             bounds=(),
+        ),
+        c.GroupingRecord(
+            handler=HandlerId.derive("reducer"),
+            operation=OperationId.derive("group"),
+            row_type=TypeApplication(constructor=rows.type_constructor, arguments=()),
+            key_type=INT,
+            empty=empty,
+            entry=entry,
+            normalized=True,
+            input_rows=3,
+            distinct_keys=2,
+            positive_rows=1,
+            algebra=ALGEBRA,
+            claims=CLAIMS,
+            complexity=c.ComplexityClaim(
+                query="group supplied rows",
+                model=c.WORD_RAM_EXPECTED_HASHING,
+                parameters=(),
+                bounds=(),
+            ),
         ),
         work,
         report.attainment,

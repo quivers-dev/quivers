@@ -759,6 +759,30 @@ on the current positive support. Zero-probability choices contribute
 zero. An entropy of paths can differ from an entropy of the output
 words when several paths emit the same word.
 
+A QVR `relation_score` with `operation=expected_path_cost` can
+serve as the loss for repeated parameter updates. Its
+`FixedRelationCostRequest` binds the observed pair and the signed
+initial, arc, and final costs. The provider reuses the fixed-word
+query and its packed charts while reading live weights on each call.
+For an acyclic observation, the chart passes and event reductions take
+linear work in active states, arcs, and boundary marks for scalar costs,
+apart from reading the original slot vector and constructing the
+observation. The gradient applies to the normalized distribution of
+accepting paths on the current positive support. [Li and Eisner (2009), §§6.1–6.2](https://aclanthology.org/D09-1005/)
+
+An authored refit check uses three accepting paths of masses
+$p^2$, $p^2$, and $1-p$, with costs $3$, $1$, and $-1$.
+The two $p^2$ paths retain separate parallel arc occurrences and
+share one live weight. The expected cost is
+$(4p^2-(1-p))/(2p^2+1-p)$. At $p=1/2$ the risk gradient is
+$9/2$, and the negative log pair-weight gradient is $-1$.
+Eight optimizer steps check values, gradients, and new parameters
+against exact path enumeration at the evaluated binary64 weights.
+The same chart is used throughout. Construction visits five
+configurations, examines six candidate arcs, and retains five
+productive arcs. The check concerns fixed-pair path risk with
+additive costs.
+
 ### Packed nonnegative feature moments
 
 `FixedStringQuery.log_feature_moments` runs the packed acyclic executor
@@ -1326,6 +1350,65 @@ caps positive message support and leaves the factor-table allocation
 bound in place. Derivatives follow the executed updates with beam
 choices held fixed.
 
+### Certified marginal error on a bounded Markov restriction
+
+`certify_pruned_string_beliefs` runs the same beam schedule and
+compares each returned belief with its exact marginal in the graph
+restricted to the declared finite supports. Each factor query must be
+acyclic with positive Markov weight on every cell of its effective
+axes. Observations restrict their axes before verification. The bound
+uses the evaluated binary64 factor slots from the same live snapshot
+and exact rational path sums, including separate parallel occurrences.
+The bound concerns the values of the marginal distributions. The
+ordinary returned scores retain their finite-schedule gradients.
+
+Write $K_i(\cdot\mid x)$ for the model's single-site conditional.
+For each pair of neighboring variables, the verifier computes
+$C_{ij}$, the largest total variation in $K_i$ under a change in
+the value of $j$ alone. The maximum row sum $\alpha$ must be
+strictly below one. Directed exponentiation encloses the
+mathematical weights of the returned binary64 log scores. Let
+$q_i$ normalize their lower endpoints. If the lower and upper
+endpoint sums are $A_i$ and $B_i$, respectively, then the exact
+normalization of the returned row contains $q_i$ as a mixture
+component of mass at least $A_i/B_i$. The conversion allowance
+is thus $1-A_i/B_i$.
+
+Let $Q$ be the product of the reference marginals $q_i$. Let
+$e_i$ and $m_i$ be the mean under $Q$ and the maximum over
+boundary configurations of $\operatorname{TV}(K_i(\cdot\mid x),q_i)$.
+A stationary coupling of the exact model and $Q$ updates both
+laws at the same uniformly chosen site. For that update, a
+maximal coupling and the single-neighbor bounds give coordinate
+mismatch probabilities $d_i\leq e_i+\sum_j C_{ij}d_j$. Thus
+$D=\min(1,\max_i e_i/(1-\alpha))$ bounds every $d_i$.
+The direct conditional-mixture bound also gives
+$\operatorname{TV}(\mu_i,q_i)\leq m_i$, where $\mu_i$ is the
+true marginal. The reported bound caps at one the smaller
+of $m_i$ and $e_i+D\sum_j C_{ij}$, plus the conversion allowance.
+This is the singleton finite Gibbs comparison setting.
+[Rebeschini and van Handel, Corollaries 2.6 and 2.8](https://web.math.princeton.edu/~rvan/dobrushin130819.pdf)
+
+This calculation is valid for a finite schedule, including a
+returned pruned belief with zero coordinates. It uses the actual
+model blankets and the returned probability rows. A convergence
+flag or rounded message residual cannot establish these bounds.
+Graph support failure, insufficient contraction, unsupported
+closure, and resource exhaustion have separate diagnostics.
+
+Writing $S_i$ for effective support size and $P_i$ for the
+product of neighbor support sizes, the local cell cap charges
+$\sum_i S_i P_i$ before allocating the conditionals. Each site
+uses the product of its incident factor entries for each cell.
+There are $\sum_i P_i\sum_{j\sim i}(S_j-1)/2$ compared boundary
+pairs, each comparing $S_i$ entries at site $i$. The rational
+operation and unreduced bit caps cover the exact arithmetic.
+The directed exponentials have separate work and range limits.
+Exact factor verification makes one further pass over the
+original path plans under their existing observation bounds.
+The verifier enumerates local blankets, which can be large
+for high-degree graphs.
+
 ::: quivers.core.relations
     options:
       members:
@@ -1363,6 +1446,7 @@ choices held fixed.
         - LogPathWeightCertificate
         - PenalizedNgramProjection
         - ProductiveEpsilonCycleError
+        - PrunedStringBeliefCertificate
         - PrunedStringBeliefResult
         - RelationLimitError
         - RelationAccuracyError
@@ -1388,6 +1472,7 @@ choices held fixed.
         - backoff_total_weight
         - best_marginal_output
         - certify_markov_path_weight
+        - certify_pruned_string_beliefs
         - certify_cyclic_logprob_path_weight
         - certify_centered_cyclic_log_ratio
         - certify_logprob_path_weight

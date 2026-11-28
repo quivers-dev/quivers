@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fractions import Fraction
+from typing import Literal
 
 import torch
 
@@ -13,8 +14,12 @@ from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.contracts import (
     SPECTRAL_RADIUS_BELOW_ONE,
+    WORD_RAM_EXPECTED_HASHING,
     AbsoluteLogError,
     AccuracyContract,
+    ComplexityBound,
+    ComplexityClaim,
+    ComplexityParameter,
     Control,
     DerivativeSemantics,
     Exact,
@@ -24,9 +29,12 @@ from quivers.qiec.contracts import (
     Numerics,
     OccurrenceId,
     ParameterId,
+    Phase,
+    PhaseInapplicable,
     QuerySpec,
     Rational,
     Target,
+    Unresolved,
     Weight,
     check_admissible,
 )
@@ -47,9 +55,54 @@ from quivers.qiec.kinds import NAT, IndexBinder
 from quivers.qiec.numbers import host_index
 from quivers.qiec.rules import AxiomOccurrence, RulePresentation
 from quivers.qiec.types import INT, REAL, STRING, IndexLiteral, IndexVariable
-from quivers.stochastic.planning import SPAN_ALGORITHM, Plan, PlanRefused, plan
+from quivers.stochastic.planning import (
+    SPAN_ALGORITHM,
+    Evaluation,
+    Plan,
+    PlanRefused,
+    plan,
+)
 
 __all__: list[str] = []
+
+_RESOURCES: tuple[Literal["time"], Literal["space"]] = ("time", "space")
+_GOAL_WORK = ComplexityClaim(
+    query="full-span goal selection and scalar log sum over a computed chart",
+    model=WORD_RAM_EXPECTED_HASHING,
+    parameters=(
+        ComplexityParameter(name="I", meaning="item values in the completed chart"),
+        ComplexityParameter(
+            name="K", meaning="word visits comparing the selected category"
+        ),
+        ComplexityParameter(name="G", meaning="item values matching the goal selector"),
+        ComplexityParameter(name="W", meaning="entries of the input weight tensor"),
+    ),
+    bounds=tuple(
+        ComplexityBound(
+            phase=phase,
+            resource=resource,
+            expression=expression,
+            status=Unresolved(obligation="no matching lower bound for this phase"),
+        )
+        for phase, time, space in (
+            (Phase.EXECUTION, "1 + I + K + G", "1 + G"),
+            (Phase.DIFFERENTIATION, "1 + G + W", "1 + G + W"),
+            (Phase.REFIT, "1 + I + K + G + W", "1 + G + W"),
+        )
+        for resource, expression in zip(_RESOURCES, (time, space), strict=True)
+    ),
+    inapplicable=(
+        PhaseInapplicable(
+            phase=Phase.CONSTRUCTION,
+            reason="the selector uses the token extent and declared start",
+        ),
+    ),
+    conditions=(
+        "the final outer pass scans all I chart items and stacks G selected scalars in the fixed number domain",
+        "the empty join uses a slice of the input weight tensor; reversing it may allocate a W-entry adjoint",
+        "the inner span plan accounts for the chart and its derivative; the outer bound excludes trace metadata",
+    ),
+)
 
 
 def prepare_linear_goal(presentation: RulePresentation) -> Plan:
@@ -344,6 +397,9 @@ def linear_goal_handler(
         accuracy = record.accuracy.with_(
             numerics=record.accuracy.numerics.with_(dtype=numerics),
             controls=(Control(name="max_closure_size", value=Rational.of(limit)),),
+            target=record.accuracy.target.with_(
+                quantity="least log mass of each derivable chart item"
+            ),
         )
         if weights.requires_grad and inputs:
             query = query.with_(differentiate_with_respect_to=tuple(inputs))
@@ -382,6 +438,21 @@ def linear_goal_handler(
                 "linear deduction goal exceeds the finite chart range"
             ),
         )
+        context.emit_trace(
+            "deduction.linear_goal.plan",
+            lambda: _linear_goal_plan_trace(
+                definition,
+                operation,
+                execution,
+                evaluated,
+                tokens=len(tokens),
+                start=semantics.start,
+                weights=weights,
+                closure_size=closure_size,
+                limit=limit,
+                selected_items=len(full_span),
+            ),
+        )
         return TailResume(value=mass)
 
     return RuntimeHandler(
@@ -391,6 +462,70 @@ def linear_goal_handler(
         },
         duplicable_context=True,
     )
+
+
+def _linear_goal_plan_trace(
+    definition: HandlerDef,
+    operation: OperationId,
+    execution: Plan,
+    evaluated: Evaluation,
+    *,
+    tokens: int,
+    start: str | None,
+    weights: torch.Tensor,
+    closure_size: int,
+    limit: int,
+    selected_items: int,
+) -> dict[str, object]:
+    """Record the executed span plan and its subsequent scalar selection.
+
+    Parameters
+    ----------
+    definition, operation
+        The installed handler and executed operation.
+    execution, evaluated
+        The actual checked inner plan and the computed chart.
+    tokens, start
+        The input extent and optional category used in the final selection.
+    weights
+        The actual live log weight tensor.
+    closure_size, limit
+        The preflight closure order and its explicit cap.
+    selected_items
+        The number of structurally present chart values that enter the join.
+
+    Returns
+    -------
+    dict of str to object
+        The portable plan and work data for the inner and outer stages.
+    """
+    from quivers.qiec.serialization import dumps
+
+    grammar = execution.span
+    assert grammar is not None
+    return {
+        "handler": str(definition.id),
+        "operation": str(operation),
+        "presentation": str(execution.presentation.id),
+        "input_types": dumps(
+            (
+                tensor_type(STRING, (IndexLiteral(value=tokens, sort=NAT),)),
+                tensor_type(REAL, (IndexLiteral(value=weights.numel(), sort=NAT),)),
+                INT,
+            )
+        ),
+        "output_type": dumps(definition.output_type),
+        "observer": "full-span-goal-log-mass",
+        "goal": {"judgment": str(grammar.family), "span": (0, tokens), "start": start},
+        "device": str(weights.device),
+        "checked_closure_order": closure_size,
+        "max_closure_size": limit,
+        "chart_items": len(evaluated.values),
+        "selected_items": selected_items,
+        "chart_work": dumps(evaluated.report()),
+        "goal_complexity": dumps(_GOAL_WORK),
+        "plan": dumps(execution.record),
+    }
 
 
 def _scalar_log_weight(value: object) -> bool:

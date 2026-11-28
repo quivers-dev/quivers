@@ -82,16 +82,21 @@ def _qvr_qiec_native_operations(
     # The program's canonical instances handled by the host's own
     # primitives, so a computation the model calls draws and scores as
     # the model does. The helper's request address is trace metadata;
-    # the public Pyro name still comes from the site's label.
+    # the public Pyro name still comes from the site's label. Import the
+    # optional host only when a callback actually dispatches a request.
     name = _qvr_qiec_site_names()
 
     def sample(request):
+        import pyro
+
         label, distribution = request["arguments"]
         return pyro.sample(
             name(label), distribution, infer={"qiec_address": request["address"]}
         )
 
     def add(request):
+        import pyro
+
         (weight,) = request["arguments"]
         with pyro.poutine.infer_config(
             config_fn=lambda _: {"qiec_address": request["address"]}

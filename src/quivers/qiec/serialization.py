@@ -75,6 +75,7 @@ from quivers.qiec.contracts import (
     FailurePolicy,
     Fold,
     Forest,
+    GroupingRecord,
     Heuristic,
     InterpretationId,
     JudgmentPattern,
@@ -133,6 +134,7 @@ from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.effect_stage_schema import EffectStageRecord, EffectTargetEvidence
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
 from quivers.qiec.pruned_string_graph_runtime import PrunedStringGraphRequest
+from quivers.qiec.pruned_belief_certificate import CertifiedPrunedStringGraphRequest
 from quivers.qiec.alignment_map_runtime import JointAlignmentMapRequest
 from quivers.qiec.paired_alignment_map_runtime import PairedAlignmentMapRequest
 from quivers.qiec.finite_ep_runtime import (
@@ -473,6 +475,7 @@ _NODE_CLASSES = (
     JointAlignmentMapDecomposition,
     JointAlignmentMapGapConfig,
     PrunedStringGraphRequest,
+    CertifiedPrunedStringGraphRequest,
     PrunedStringBPConfig,
     RegularStringEPConfig,
     RegularStringEPPolicy,
@@ -721,6 +724,7 @@ _NODE_CLASSES = (
     PlanRecord,
     RuleJoin,
     BooleanProofWeightRows,
+    GroupingRecord,
 )
 
 _IDS = {_class_tag(class_): class_ for class_ in _ID_CLASSES}

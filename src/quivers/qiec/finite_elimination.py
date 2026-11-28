@@ -9,9 +9,12 @@ from itertools import product
 from math import prod
 
 from quivers.core.elimination import elimination_order
-from quivers.qiec.effects import EMPTY_ROW
+from quivers.qiec.builtins import BUILTIN_EFFECTS
+from quivers.qiec.discharge import DischargeObstacle, discharge_computation
+from quivers.qiec.effects import EMPTY_ROW, HandlerDef, ResumptionGrade
 from quivers.qiec.execution import ExecutionFailure, run_named
-from quivers.qiec.identifiers import ComputationId
+from quivers.qiec.handler_carriers import classify_handler_carrier
+from quivers.qiec.identifiers import ComputationId, HandlerId
 from quivers.qiec.laws import (
     FiniteLawCounterexample,
     FiniteLawLimit,
@@ -256,10 +259,15 @@ class FiniteSourceEliminationResult:
     source_evaluations : int
         The number of top-level factor evaluations, one per factor cell.
         Operator proof evaluations and calls within each factor are separate.
+    discharged_computations : tuple[ComputationId, ...]
+        Reachable computation bodies discharged before tabulation, in module
+        order, with their original nominal identities. The contraction observes
+        their returned values, including any coefficients in the carrier.
     """
 
     result: FiniteEliminationResult
     source_evaluations: int
+    discharged_computations: tuple[ComputationId, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1186,6 +1194,139 @@ def _require_pure_factors(
         pending.extend(owners[callee] for callee in called_computations(owner.body))
 
 
+def _discharge_factor_handlers(
+    module: QiecModule,
+    roots: tuple[NamedComputation, ...],
+    owners: Mapping[ComputationId, NamedComputation],
+    handlers: Mapping[HandlerId, HandlerDef],
+) -> tuple[QiecModule, tuple[ComputationId, ...]]:
+    """Check reachable authored handlers and discharge only their installations.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The original checked algebra and factor source.
+    roots : tuple[NamedComputation, ...]
+        The factors selected from that source.
+    owners : Mapping[ComputationId, NamedComputation]
+        The checked source computations by nominal identity.
+    handlers : Mapping[HandlerId, HandlerDef]
+        The checked source handlers by nominal identity.
+
+    Returns
+    -------
+    tuple[QiecModule, tuple[ComputationId, ...]]
+        The factor evaluation module and its rewritten identities in source order.
+
+    Raises
+    ------
+    FiniteLawUnsupported
+        If the source has a forbidden request or an unsupported handler, or
+        if discharge cannot remove the reachable operations.
+    """
+    effects = {effect.ref.id for effect in module.effects} - {
+        effect.ref.id for effect in BUILTIN_EFFECTS
+    }
+    for root in roots:
+        if root.type.effects != EMPTY_ROW:
+            raise FiniteLawUnsupported(
+                f"source factor `{root.name}` must have an empty effect row"
+            )
+    pending = list(roots)
+    visited: set[ComputationId] = set()
+    checked_handlers: set[HandlerId] = set()
+    installations: set[ComputationId] = set()
+    while pending:
+        owner = pending.pop()
+        if owner.id in visited:
+            continue
+        visited.add(owner.id)
+        if owner.telescope or owner.type.effects.tail is not None:
+            raise FiniteLawUnsupported(
+                f"source factor reaches `{owner.name}` with static parameters or a row variable"
+            )
+        nodes: list[object] = [owner.body]
+        seen: set[int] = set()
+        while nodes:
+            node = nodes.pop()
+            if id(node) in seen:
+                continue
+            seen.add(id(node))
+            if isinstance(node, NewInstance):
+                raise FiniteLawUnsupported(
+                    f"source factor reaches `{owner.name}` with dynamic instance allocation"
+                )
+            if isinstance(node, Perform) and (
+                node.request.effect.id not in effects or node.request.static_arguments
+            ):
+                raise FiniteLawUnsupported(
+                    f"source factor reaches `{owner.name}` with an unsupported request "
+                    f"on `{node.request.effect.name}` before discharge"
+                )
+            nodes.extend(_children(node))
+            if not isinstance(node, Handle):
+                continue
+            installations.add(owner.id)
+            if node.handler in checked_handlers:
+                continue
+            handler = handlers[node.handler]
+            if handler.effect.id not in effects or handler.effect.arguments:
+                raise FiniteLawUnsupported(
+                    f"source factor handler `{handler.name}` requires a monomorphic "
+                    f"authored effect, found `{handler.effect.name}`"
+                )
+            carrier = classify_handler_carrier(module, handler.id)
+            if (
+                carrier.kind != "tail-state"
+                or carrier.return_action != "identity"
+                or any(
+                    clause.grade is not ResumptionGrade.LINEAR
+                    for clause in carrier.clauses
+                )
+            ):
+                reason = f": {carrier.obstacle}" if carrier.obstacle else ""
+                raise FiniteLawUnsupported(
+                    f"source factor handler `{handler.name}` requires linear tail "
+                    f"resumptions and an identity return{reason}"
+                )
+            for parameter in handler.parameters:
+                _shape(parameter.type)
+            _shape(handler.input_type)
+            _shape(handler.output_type)
+            for clause in handler.clauses:
+                assert clause.body is not None  # The checked carrier is authored.
+                _check_body(clause.body)
+                pending.extend(
+                    owners[callee] for callee in called_computations(clause.body)
+                )
+            checked_handlers.add(handler.id)
+        for parameter in owner.parameters:
+            _shape(parameter.type)
+        _shape(owner.type.result)
+        _check_body(owner.body)
+        pending.extend(owners[callee] for callee in called_computations(owner.body))
+
+    if not installations:
+        return module, ()
+    rewritten: dict[ComputationId, NamedComputation] = {}
+    for owner in module.computations:
+        if owner.id not in installations:
+            continue
+        reduced = discharge_computation(owner, module)
+        if isinstance(reduced, DischargeObstacle):
+            raise FiniteLawUnsupported(
+                f"source factor cannot discharge `{owner.name}`: {reduced.kind}: {reduced.reason}"
+            )
+        rewritten[owner.id] = reduced
+    residual = module.with_(
+        computations=tuple(
+            rewritten.get(owner.id, owner) for owner in module.computations
+        )
+    )
+    validate_module(residual)
+    return residual, tuple(rewritten)
+
+
 def eliminate_finite_source(
     module: QiecModule,
     algebra: FiniteAlgebra,
@@ -1196,9 +1337,10 @@ def eliminate_finite_source(
     max_checks: int = 65_536,
     max_cells: int = 65_536,
     max_source_cells: int = 65_536,
+    discharge_linear_handlers: bool = False,
     fuel: int = 65_536,
 ) -> FiniteSourceEliminationResult:
-    """Eliminate finite factors defined by pure named QIEC computations.
+    """Eliminate finite factors defined by checked named QIEC computations.
 
     The axis at each position has that parameter's exact finite type. A
     repeated axis name denotes the same type and value order in every
@@ -1206,7 +1348,11 @@ def eliminate_finite_source(
     the proved elimination plan before asking the reference evaluator for
     a factor cell. The last parameter varies fastest. Reachable requests,
     including locally handled draws in computations with an empty row,
-    are refused before tabulation.
+    are refused before tabulation by default. The optional projection
+    checks authored linear tail handlers on monomorphic custom effects
+    and discharges them before assessing the remaining graph for purity.
+    Contraction starts after the factor returns and exposes its finite
+    value. Handled request events remain available in the original run.
 
     Parameters
     ----------
@@ -1226,6 +1372,10 @@ def eliminate_finite_source(
         Maximum area of any input, intermediate bag or factor, or output.
     max_source_cells : int
         Maximum total number of top-level source factor evaluations.
+    discharge_linear_handlers : bool
+        Allow checked grade-one handlers with closed ordinary prefixes
+        and identity returns inside factors. Algebra operations and the
+        base map still run on the original checked module.
     fuel : int
         The reference step limit for each source or operator evaluation.
 
@@ -1248,7 +1398,7 @@ def eliminate_finite_source(
     """
     _validate_limit("max_cells", max_cells)
     _validate_limit("max_source_cells", max_source_cells)
-    validate_module(module)
+    registry = validate_module(module)
     owners = {owner.id: owner for owner in module.computations}
     if algebra.addition not in owners or any(
         factor.computation not in owners for factor in factors
@@ -1283,6 +1433,14 @@ def eliminate_finite_source(
         raise FiniteLawLimit(
             f"source factors need {needed} cells, exceeding {max_source_cells}"
         )
+    evaluation_module, discharged = module, ()
+    if discharge_linear_handlers:
+        evaluation_module, discharged = _discharge_factor_handlers(
+            module, roots, owners, registry.handlers
+        )
+        if discharged:
+            owners = {owner.id: owner for owner in evaluation_module.computations}
+            roots = tuple(owners[factor.computation] for factor in factors)
     _require_pure_factors(roots, owners)
 
     def load_factors() -> tuple[FiniteFactor, ...]:
@@ -1303,7 +1461,7 @@ def eliminate_finite_source(
             FiniteFactor(
                 scope,
                 tuple(
-                    _evaluate_finite(module, owner.name, point, shape, fuel)
+                    _evaluate_finite(evaluation_module, owner.name, point, shape, fuel)
                     for point in product(*(domains[axis] for axis in scope))
                 ),
             )
@@ -1324,7 +1482,7 @@ def eliminate_finite_source(
         max_cells=max_cells,
         fuel=fuel,
     )
-    return FiniteSourceEliminationResult(result, needed)
+    return FiniteSourceEliminationResult(result, needed, discharged)
 
 
 __all__ = [

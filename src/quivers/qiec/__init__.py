@@ -229,6 +229,10 @@ from quivers.qiec.mixed_site_gradients import (
     MixedSiteGradientPlan,
     plan_mixed_site_gradient,
 )
+from quivers.qiec.mixed_estimator_moments import (
+    MixedSiteGradientMoments,
+    audit_mixed_site_gradient_moments,
+)
 from quivers.qiec.finite_marginalization import (
     FisherMarginalization,
     FisherOutcome,
@@ -265,6 +269,11 @@ from quivers.qiec.finite_clipping import (
     ClippedEstimatorOutcome,
     FiniteClippedEstimatorAudit,
     audit_clipped_bernoulli_gradient,
+)
+from quivers.qiec.finite_estimator_moments import (
+    BernoulliEstimatorOutcome,
+    FiniteBernoulliEstimatorMoments,
+    audit_bernoulli_gradient_moments,
 )
 from quivers.qiec.finite_bernoulli_batch import (
     BernoulliBatchCotangent,
@@ -540,6 +549,10 @@ from quivers.qiec.pruned_string_graph_runtime import (
     PrunedStringGraphRequest,
     PrunedStringGraphRuntimeProvider,
     pruned_string_graph_handler,
+)
+from quivers.qiec.pruned_belief_certificate import (
+    CertifiedPrunedStringGraphRequest,
+    CertifiedPrunedStringGraphRuntimeProvider,
 )
 from quivers.qiec.alignment_map_runtime import (
     JointAlignmentMapRequest,
@@ -1009,6 +1022,8 @@ __all__ = [
     "JointAlignmentMapDecomposition",
     "JointAlignmentMapGapConfig",
     "PrunedStringBPConfig",
+    "CertifiedPrunedStringGraphRequest",
+    "CertifiedPrunedStringGraphRuntimeProvider",
     "PrunedStringGraphRequest",
     "PrunedStringGraphRuntimeProvider",
     "pruned_string_graph_handler",
@@ -1320,6 +1335,8 @@ __all__ += [
     "MixedNormalVisit",
     "MixedSiteGradientPlan",
     "plan_mixed_site_gradient",
+    "MixedSiteGradientMoments",
+    "audit_mixed_site_gradient_moments",
 ]
 __all__ += ["FisherMarginalization", "FisherOutcome", "marginalize_bernoulli_unit"]
 __all__ += [
@@ -1353,6 +1370,9 @@ __all__ += [
     "ClippedEstimatorOutcome",
     "FiniteClippedEstimatorAudit",
     "audit_clipped_bernoulli_gradient",
+    "BernoulliEstimatorOutcome",
+    "FiniteBernoulliEstimatorMoments",
+    "audit_bernoulli_gradient_moments",
 ]
 __all__ += [
     "BernoulliBatchCotangent",

@@ -457,7 +457,9 @@ class KernelMatrix(QiecModel):
     tag: Literal["kernel_matrix"] = "kernel_matrix"
 
 
-type ReductionOperator = Literal["sum", "mean", "max", "min", "logsumexp", "prod"]
+type ReductionOperator = Literal[
+    "sum", "mean", "max", "min", "logsumexp", "prod", "projective_tree_partition"
+]
 """The reductions of a whole tensor to one number."""
 
 type RowwiseOperator = Literal["softmax", "log_softmax", "cumsum", "sort", "normalize"]
@@ -473,7 +475,8 @@ class Reduction(QiecModel):
         The reduction.
     value
         A tensor of reals, or of integers for ``sum``, ``max``, ``min``,
-        and ``prod``.
+        and ``prod``. ``projective_tree_partition`` takes a nonempty square
+        score matrix in head-by-dependent order with a final artificial root.
     result_type
         The element type.
     tag

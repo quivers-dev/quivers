@@ -11,6 +11,7 @@ from quivers.qiec import (
     FiniteBaseChange,
     FiniteEliminationWork,
     FiniteSourceFactor,
+    Perform,
     QiecModule,
     dumps,
     eliminate_finite_source,
@@ -672,6 +673,7 @@ def test_named_factors_agree_with_source_and_an_independent_dense_oracle(monkeyp
         ("constant", ()),
     ]
     assert found.source_evaluations == len(calls) == 9
+    assert found.discharged_computations == ()
     assert found.result.factor.axes == output
     native = tuple(
         any(
@@ -799,6 +801,17 @@ def test_draw_through_a_call_or_masked_row_is_refused_before_any_evaluation(
     monkeypatch.setattr(elimination, "run_named", unexpected_evaluation)
     with pytest.raises(FiniteLawUnsupported, match=message):
         eliminate_finite_source(module, algebra, factor, ("x",))
+    with pytest.raises(
+        FiniteLawUnsupported,
+        match=(
+            "raw_factor.*empty effect row"
+            if root == "raw_factor"
+            else "capture.*Random"
+        ),
+    ):
+        eliminate_finite_source(
+            module, algebra, factor, ("x",), discharge_linear_handlers=True
+        )
 
 
 _NONLINEAR_OBSERVER = """
@@ -875,6 +888,16 @@ def test_closed_row_does_not_license_moving_weight_through_a_handler(monkeypatch
                 match="source factor reaches `detect` with an effect or handler",
             ):
                 eliminate_finite_source(module, algebra, (factor,), ("x", "y"))
+            with pytest.raises(
+                FiniteLawUnsupported, match="nonlinear.*requires linear tail"
+            ):
+                eliminate_finite_source(
+                    module,
+                    algebra,
+                    (factor,),
+                    ("x", "y"),
+                    discharge_linear_handlers=True,
+                )
 
     discharged = discharge_module(module)
     assert discharged.obstacles == ()
@@ -894,3 +917,230 @@ def test_closed_row_does_not_license_moving_weight_through_a_handler(monkeypatch
         assert result.result.factor.cells == expected
         contractions.append(result.result.factor.cells)
     assert contractions == [(True, True, True, False), (True, True, True, True)]
+
+
+_LINEAR_FACTORS = """
+define either(a : Bool, b : Bool) : Bool !{} =
+    if a then
+        return true
+    else
+        return b
+
+define both(a : Bool, b : Bool) : Bool !{} =
+    if a then
+        return b
+    else
+        return false
+
+define xor_bit(a : Bool, b : Bool) : Bool !{} =
+    if a then
+        if b then
+            return false
+        else
+            return true
+    else
+        return b
+
+define add(a : Bool * Bool, b : Bool * Bool) : Bool * Bool !{} =
+    let v <- xor_bit(a[0], b[0])
+    let d <- xor_bit(a[1], b[1])
+    return (v, d)
+
+define multiply(a : Bool * Bool, b : Bool * Bool) : Bool * Bool !{} =
+    let v <- both(a[0], b[0])
+    let left <- both(a[1], b[0])
+    let right <- both(a[0], b[1])
+    let d <- xor_bit(left, right)
+    return (v, d)
+
+effect Carry
+    advance : Bool * Bool -> (Bool * Bool)
+
+instance cell : Carry
+
+handler thread for Carry : (Bool * Bool) -> (Bool * Bool) with (previous : Bool * Bool) [coverage=total, forwards=none, implementation=authored]
+    return value =>
+        return value
+    advance(v : Bool, d : Bool) resumes 1 =>
+        let result <- add((v, d), previous)
+        resume(result) with ((v, false))
+
+handler stale for Carry : (Bool * Bool) -> (Bool * Bool) with (previous : Bool * Bool) [coverage=total, forwards=none, implementation=authored]
+    return value =>
+        return value
+    advance(v : Bool, d : Bool) resumes 1 =>
+        let result <- add((v, d), previous)
+        resume(result) with (previous)
+
+define step(v : Bool, d : Bool) : Bool * Bool !{cell} =
+    perform cell.advance(v, d)
+
+define path(x : Bool, y : Bool) : Bool * Bool !{cell} =
+    let a <- step(x, true)
+    let b <- step(y, false)
+    multiply(a, b)
+
+define local_factor(x : Bool, y : Bool) : Bool * Bool !{} =
+    handle cell with thread((false, false)) in
+        path(x, y)
+
+define factor(x : Bool, y : Bool) : Bool * Bool !{} =
+    local_factor(x, y)
+
+define mutant_factor(x : Bool, y : Bool) : Bool * Bool !{} =
+    handle cell with stale((false, false)) in
+        path(x, y)
+
+define gate(x : Bool, z : Bool) : Bool * Bool !{} =
+    let active <- either(x, z)
+    return (active, false)
+"""
+
+
+@pytest.mark.parametrize(
+    ("name", "installation", "frames", "cells"),
+    [
+        (
+            "factor",
+            "local_factor",
+            (
+                ("local_factor#1", "path#2", "step#3"),
+                ("local_factor#1", "path#2", "step#7"),
+            ),
+            ((True, True), (False, False), (True, True), (False, True)),
+        ),
+        (
+            "mutant_factor",
+            "mutant_factor",
+            (("path#1", "step#2"), ("path#1", "step#6")),
+            ((False, False), (True, True), (False, False), (True, False)),
+        ),
+    ],
+)
+def test_local_linear_discharge_preserves_finite_values_and_formal_tangents(
+    monkeypatch, name, installation, frames, cells
+):
+    module = _compiled(_LINEAR_FACTORS, "finite-linear-factors")
+    source_snapshot = dumps(module)
+    owners = {owner.name: owner for owner in module.computations}
+    algebra = _algebra(module, (False, False), (True, False))
+    factors = _source_factors(module, (name, ("x", "y")), ("gate", ("x", "z")))
+    operation = str(module.effects[0].operations[0].id)
+    instance = str(module.instances[0].entry.instance)
+    request = owners["step"].body
+    assert isinstance(request, Perform)
+    site = str(request.request.origin.static_site)
+    expected_addresses = tuple(
+        (site, tuple(("call", frame) for frame in branch), ()) for branch in frames
+    )
+
+    selected_modules = {}
+    observe = elimination._evaluate_finite
+
+    def capture(candidate, computation, arguments, shape, fuel):
+        selected_modules.setdefault(computation, []).append(candidate)
+        return observe(candidate, computation, arguments, shape, fuel)
+
+    monkeypatch.setattr(elimination, "_evaluate_finite", capture)
+    answer = eliminate_finite_source(
+        module,
+        algebra,
+        factors,
+        ("z", "y"),
+        discharge_linear_handlers=True,
+        max_source_cells=8,
+        max_cells=8,
+    )
+    assert answer.discharged_computations == (owners[installation].id,)
+    assert answer.source_evaluations == 8
+    assert answer.result.factor.axes == ("z", "y")
+    assert answer.result.factor.cells == cells
+    assert answer.result.work == FiniteEliminationWork(additions=12, multiplications=20)
+    assert answer.result.proof == check_finite_algebra(module, algebra)
+    assert all(
+        candidate is module
+        for operator in ("add", "multiply")
+        for candidate in selected_modules[operator]
+    )
+    residual, *_ = selected_modules[name]
+    assert len(selected_modules[name]) == len(selected_modules["gate"]) == 4
+    assert all(candidate is residual for candidate in selected_modules[name])
+    assert {owner.name: (owner.id, owner.type) for owner in residual.computations} == {
+        owner.name: (owner.id, owner.type) for owner in module.computations
+    }
+    assert dumps(module) == source_snapshot
+
+    # With e^2 = 0, the two responses are x+e and (x+y). The stale
+    # update uses y for the second response. Multiplying by (x OR z)
+    # and summing over x preserves both coefficients modulo 2.
+    truth = (False, True)
+    independent = {}
+    for x, y in product(truth, repeat=2):
+        b = y if name == "mutant_factor" else x != y
+        expected = (x and b, b)
+        independent[x, y] = expected
+        source_run = run_named(module, name, (x, y))
+        projected_run = run_named(residual, name, (x, y))
+        assert source_run.value == projected_run.value == expected
+        assert tuple(
+            (
+                event.detail["operation"],
+                event.detail["instance"],
+                event.detail["address"],
+            )
+            for event in source_run.trace
+            if event.event == "operation.requested"
+        ) == tuple((operation, instance, address) for address in expected_addresses)
+        assert not any(
+            event.event == "operation.requested" for event in projected_run.trace
+        )
+    assert cells == tuple(
+        tuple(
+            bool(sum(independent[x, y][coefficient] for x in truth if x or z) % 2)
+            for coefficient in range(2)
+        )
+        for z, y in product(truth, repeat=2)
+    )
+
+
+def test_linear_factor_preflight_refuses_transitive_handler_in_clause(monkeypatch):
+    source = (
+        _LINEAR_FACTORS
+        + """
+define hidden_update(v : Bool, d : Bool) : Bool * Bool !{} =
+    handle cell with thread((false, false)) in
+        step(v, d)
+
+handler invokes_handler for Carry : (Bool * Bool) -> (Bool * Bool) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    advance(v : Bool, d : Bool) resumes 1 =>
+        let result <- hidden_update(v, d)
+        resume(result)
+
+define excluded(x : Bool, y : Bool) : Bool * Bool !{} =
+    handle cell with invokes_handler in
+        path(x, y)
+"""
+    )
+    module = _compiled(source, "finite-linear-hidden-clause")
+    algebra = _algebra(module, (False, False), (True, False))
+    # The grade annotation is linear and ordinary discharge can execute
+    # the closed body. The stricter projection also requires a closed
+    # *ordinary* clause prefix all the way through its callees.
+    assert run_named(module, "excluded", (True, False)).value == (False, False)
+
+    def unexpected_evaluation(*_args, **_kwargs):
+        pytest.fail("neither factor cells nor algebra operators may run")
+
+    monkeypatch.setattr(elimination, "run_named", unexpected_evaluation)
+    with pytest.raises(
+        FiniteLawUnsupported, match="invokes_handler.*requires linear tail"
+    ):
+        eliminate_finite_source(
+            module,
+            algebra,
+            _source_factors(module, ("excluded", ("x", "y"))),
+            ("x",),
+            discharge_linear_handlers=True,
+        )

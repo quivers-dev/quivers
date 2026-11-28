@@ -17,6 +17,7 @@ combination that does not fit, with the reason.
 | [`WorkReport`][quivers.qiec.contracts.WorkReport] | counters of the work of one phase |
 | [`Retention`][quivers.qiec.contracts.Retention] | no provenance, parent counts, requested evidence, or the packed forest |
 | [`AccuracyReport`][quivers.qiec.contracts.AccuracyReport] | what a run reached, why it stopped, what it cost, which claims it used |
+| [`GroupingRecord`][quivers.qiec.contracts.GroupingRecord] | checked reducer, row and key types, mode, exact counts, and reduction costs |
 
 ## Observables
 

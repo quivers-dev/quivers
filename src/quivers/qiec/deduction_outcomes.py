@@ -17,6 +17,7 @@ from quivers.qiec._lexical_outcome_plan import (
     lexical_outcome_plan_trace,
     proof_rows_plan_trace,
 )
+from quivers.qiec._standalone_grouping import grouping_record_trace
 from quivers.qiec._typed_key_outcome_plan import GROUPING_ALGORITHM, key_plan_trace
 from quivers.qiec.canonical import sampleable_type, tensor_type
 from quivers.qiec.checking import KernelError, KernelRegistry
@@ -973,18 +974,41 @@ def outcome_grouping_handler(
                     grouping.entry,
                     ((representatives[key], mass) for key, mass in masses.items()),
                 )
-                if module is not None:
-                    checked_module = module
-                    context.emit_trace(
-                        "deduction.grouped_outcomes.plan",
-                        lambda: key_plan_trace(
-                            checked_module,
+                plan_report = None
+
+                def named_report() -> dict[str, object] | None:
+                    """Recognize the named route once, and only under observation.
+
+                    Returns
+                    -------
+                    dict of str to object or None
+                        The existing named plan payload if the route is recognized.
+                    """
+                    nonlocal plan_report
+                    if module is not None:
+                        plan_report = key_plan_trace(
+                            module,
                             definition,
                             grouping,
                             request,
                             context,
                             grouped,
                             normalized,
+                        )
+                    return plan_report
+
+                context.emit_trace("deduction.grouped_outcomes.plan", named_report)
+                if plan_report is None:
+                    context.emit_trace(
+                        "deduction.grouped_outcomes.reduction",
+                        lambda: grouping_record_trace(
+                            definition,
+                            grouping,
+                            request,
+                            normalized,
+                            sum(len(weights) for weights in grouped.values()),
+                            len(grouped),
+                            len(masses),
                         ),
                     )
                 return TailResume(value=result)

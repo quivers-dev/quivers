@@ -8,7 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Checked normal-form CCG example.** Explicit history tags change proof support on a closed finite category inventory and preserve one derivation per admitted semantic recipe.
+- **Checked minimum-risk annealing example.** An authored QVR schedule reuses sparse path masses, entropies, and expected losses on equal-score path classes with the original live weights.
+- **Checked projective dependency trees.** A native square score query sums single-root projective trees and differentiates their log partition to obtain arc marginals.
+- **Finite factors with local linear handlers.** Opt into checked grade-one discharge before finite tabulation, with original factor ownership and explicit refusal of stochastic or nonlinear motion.
+- **Disjoint-address Bernoulli tensor replay.** A replay-only two-constructor batch preserves each row’s actual selected address and score derivative.
+- **Checked contrastive-estimation example.** An authored QVR objective compares the observed latent-path partition with the partition over a bounded edit neighborhood. Both use the same live model weights.
+- **Standalone weighted grouping records.** Report the nominal reducer, raw or normalized key masses, support, and work for supplied rows.
+- **Mixed Gaussian estimator moments.** Check actual finite policy scripts and integrate polynomial outputs over independent addressed Normal draws, with exact variance and cross-covariance.
+- **Native linear deduction goal plans.** Report the executed item-mass plan and the separate full-span goal selection, including actual closure work and live weight dependencies.
+- **Checked deduction settlement traces.** Record the reached stop, its accuracy report, and the native handler identity for exact and unestablished outcomes.
+- **Exact finite Bernoulli estimator moments.** Check finite addressed estimator choices and report exact variances and signed covariance at the checked point and direction.
+- **Guarded named-key plans.** Report the checked pure key computation that groups the weighted items returned by an indexed chart with guards.
 - **Packed Boolean outcome plans.** Trace the checked input truth table, raw or normalized Boolean weight lanes, and measured fold work.
+- **Certified finite string marginal error.** A bounded positive Markov restriction can verify a rational total variation bound for the beliefs returned by the existing pruned BP schedule. A checked named QVR computation also compares that bound with an exact requested tolerance.
 - **Checked higher-order finite EP.** A named QVR computation can differentiate a fixed EP schedule with contiguous n-gram features, exact affine-basis warm sites, and bounded feature construction.
 - **Checked proof-key grouping plans.** Raw and normalized weighted proof rows report the nominal proof owner, direct checked key call, and measured grouping work.
 - **Checked centered cyclic likelihoods.** Bounded conditional queries preserve internal cycle weights and use directed finite stars to certify a centered native log ratio.
@@ -118,6 +131,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- **Standalone Pyro imports.** Emitted stochastic artifacts bind their runtime dependencies. Deterministic wheel artifacts remain executable without Pyro installed.
 - **Closed effect rows after discharge.** A checked implementation can drop dead effects while retaining the original calling row and nominal computation identity.
 - **Emitted handler addresses.** Python lowering preserves the native shot path for affine and linear resumptions. Pyro traces carry helper-local addresses on draws and authored scores.
 - **Pruned string proposal-scale gradients.** Full, retained, and omitted candidate sums restore the reported raw scale after evaluating the local reduction in centered log space.

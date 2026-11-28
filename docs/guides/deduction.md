@@ -201,6 +201,57 @@ contract. Unreachable items have the algebra's zero weight.
 
 Each is callable: `view = Datalog(axiom_list)` returns a `ChartView`.
 
+### Normal-form CCG on a finite inventory
+
+The [checked QVR example](../examples/qiec/normal-form-ccg.qvr) defines two
+weighted grammars over $S$, $S/S$, and $S\backslash S$. `FullCCG` admits both
+applications and all four degree-one compositions. `NormalCCG` records the
+same three local histories on span items and restricts each primary premise.
+Lexical entries and applications have history `ot`. Both harmonic and crossed
+compositions have history `fc` or `bc` according to their primary direction.
+Forward rules admit `ot` and `bc` on the left, and backward rules admit `ot`
+and `fc` on the right. Each other premise can have any history. This is the
+tagged rule construction in [Eisner (1996, §4, (7)–(10))](https://www.cs.jhu.edu/~jason/papers/eisner.acl96.pdf).
+
+The category inventory is closed under the admissible combinators. An
+application returns $S$, and either degree-one composition returns a simple
+slash category. A higher-degree composition would need a secondary category
+with at least two slashes. Thus every derivation from these lexical entries in
+pure CCG stays inside the inventory, including the reassociations used to
+establish existence of a normal form. Eisner's result gives one normal proof
+per semantic recipe on a fixed sequence of lexical occurrences. In this
+inventory those recipes are ordered chains of uninterpreted unary functions.
+Two occurrences of the same word still occupy distinct positions in a recipe.
+
+```bash
+qvr run docs/examples/qiec/normal-form-ccg.qvr full_score --data 'sentence=["f","f","s"]'
+qvr run docs/examples/qiec/normal-form-ccg.qvr normal_score --data 'sentence=["f","f","s"]'
+```
+
+With unit weights, `f f s` sums two full proofs and one normal proof of the
+same recipe. `f s b` has two scope orders, and both grammars admit both. The
+proof weight is the product of lexical occurrence weights. If the two entries
+of `x` have masses $p$ for $S/S$ and $q$ for $S\backslash S$, and `s` has mass
+$a$, then `x x s` has full mass $a(2p^2+pq)$ and normal mass $a(p^2+pq)$.
+This changes the posterior on the lexical choices and the gradients of the
+inside score. The rule presentations themselves specify those proof spaces.
+
+Each pair of admitted primary histories is written as disjoint rule patterns,
+so the checked proof query can return the surviving proof values. A checked
+term guard gives the same local decision for inside queries. Proof values
+currently require unconditional rules. For fixed categories and sentence
+length $n$, there are $O(n^2)$ tagged span items and $O(n^3)$ possible
+indexed binary matches. An explicit proof query also pays for the returned
+proof occurrences.
+
+The existence argument requires the reassociated rule instances to be legal.
+For instance, removing $B/C\;C\to B$ may leave $A/B\;B/C\;C$ with a
+legal left-branching proof and no legal normal proof of its recipe. A restricted
+grammar can use the pure normal form as an equivalence key while retaining a
+licensed proof separately. Larger inventories require checking their own
+reassociation closure. Productive type raising is outside this fragment.
+[Eisner (1996, §§5–6)](https://www.cs.jhu.edu/~jason/papers/eisner.acl96.pdf).
+
 ## Strategy factory functions
 
 `quivers.stochastic.agenda` provides the agenda factories that a `DeductionSystem`
@@ -588,6 +639,11 @@ Two rules referring to one condition share its body in the payload. The
 plan describes the built-in item, category, or form projection and states
 whether the positive rows share a common normalizer.
 
+A named-key query first computes the guarded item rows and then applies the
+pure key. The grouping plan starts at those rows. Its work and weight
+derivative cover the pushforward, with guard decisions recorded in the
+earlier chart event.
+
 With $D$ decisions, scalar guard execution adds $O(D(1+Q)+L)$ construction
 work, where $Q$ bounds the size of one guard body, including branch search
 and field bindings, and $L$ counts all argument occurrences. Terms add
@@ -622,6 +678,16 @@ each finite iterate in an `Unestablished` wrapper with its residual.
 Differentiating that iterate in the host gives the derivative of the
 executed rounds. The settlement report makes no derivative claim.
 
+With tracing, `deduction.settlement` identifies the checked stop and
+records its accuracy contract, report, and last-iterate residual. It is
+emitted before the failure policy is applied, so an observer can also see
+a refused stop. In rounded arithmetic, when the residual meets the
+tolerance while proofs still grow, the report records an unestablished
+value. The lexical search measures the change between consecutive goal
+weights. The chart iteration takes the largest change among item weights.
+A bound on the error to the least fixed point would require additional
+conditions.
+
 The Python `plan` interface accepts the same compiled rule presentations.
 `LinearCyclic` selects the span executor with unary closure. For $r<1$ it
 sums the geometric series to $a/(1-r)$, with log derivatives $1$ and
@@ -653,6 +719,15 @@ the limit includes those states. The call refuses a larger matrix before
 allocating it. This bound covers the matrix order and leaves the number
 of chart cells and the rest of the run's work unconstrained. The run records
 the cap as a control alongside the selected algorithm and arithmetic.
+
+The `deduction.linear_goal.plan` trace records the executed span plan and
+its measured chart work. That plan computes the log mass of each derivable
+item. The native query then scans the chart and sums the selected full-span
+rows. The trace identifies the judgment family, exact endpoints, and
+optional start category. Its selected row count includes any structural
+rows of zero mass. The final sum uses space proportional to the selected
+rows. On an empty selection, reverse accumulation can also allocate an
+adjoint the size of the input weight vector.
 
 Each rule uses its fixed weight or one learned parameter independent
 of the rule's bindings. The entry refuses nullable axioms, logical forms,
@@ -872,7 +947,7 @@ measure the checked query and its isolated reducer as item count, key
 count, and key depth vary. The benchmark checks the masses and gradients
 at each parameter point in the refit.
 
-When a query maps unguarded lexical item rows with a named key,
+When a query maps lexical item rows with a named key,
 `deduction.grouped_outcomes.plan` identifies the checked mapper, the key
 computation it calls, and the request that groups the results. Its
 `Outcome` uses that same computation identity. With normalization,
@@ -886,8 +961,27 @@ expected table access, the grouping takes time linear in the number of
 rows and the total size of their keys. Collisions can require repeated
 comparisons. The reverse bound covers the grouping's scalar log sums at
 fixed keys and support, including one additional pass over the positive
-rows when normalizing. Proof keys and calls that supply already mapped
-rows emit the ordinary grouping event.
+rows when normalizing.
+
+When the reducer receives supplied key-weight rows and the caller does
+not match a checked named mapping, `deduction.grouped_outcomes.reduction`
+records the actual handler, operation, and nominal row and key types.
+Every input contributes once to its key. The reducer returns each positive
+key in first-occurrence order. Raw reduction permits empty support.
+Normalization requires a positive common total and divides each output
+mass by it. The reducer treats negative infinity as zero and requires
+finite log mass for positive outputs.
+
+For $N$ rows, $D$ distinct keys and $S$ words in their expanded key values,
+forward time is $O(1+N+S)$ under expected bounded probes per lookup.
+Adversarial collisions can increase the bound to $O((D+1)(N+S))$.
+Forward space includes weight lists, cached hash summaries and a traversal
+stack, bounded by $O(1+N+D+S)$. The reverse pass at fixed keys and support
+uses $O(1+N+D)$ additional work and space. Normalization adds a pass over
+the positive rows. Key values arrive already computed, so these bounds
+apply to the reduction stage. Dense indexing would also need a finite key
+enumeration. Sorting would need a total order and a way to recover the
+first-occurrence order.
 
 #### Returning weighted proofs
 
@@ -1394,6 +1488,78 @@ key. Construction is deterministic and requires positive total mass.
 The program's `Random` operation draws one form and replay scores the
 same form under the current grammar weights. Summing the joint scores
 of all supported forms recovers the exact response likelihood above.
+
+## Arc-factored projective dependency trees
+
+`projective_tree_partition` takes a nonempty square `Tensor[Real]([m, m])`
+and returns the log mass of its projective dependency trees. Entry $w_{h,d}$
+scores an arc from head $h$ to dependent $d$. The last position is an artificial
+root with one child. Every other position has one parent. The tree family
+excludes self-arcs and arcs into the artificial root. Negative infinity
+excludes an arc.
+
+The [checked QVR example](../examples/qiec/projective-dependency.qvr) binds the
+matrix extent from its input. With one word and an artificial root, its answer
+is the score of the sole admissible arc.
+
+```bash
+qvr run docs/examples/qiec/projective-dependency.qvr dependency_partition \
+    --data 'arcs=[[0.0, 0.0], [-0.7, 0.0]]'
+```
+
+The schedule specializes the endpoint-span decomposition of
+[Eisner (2000, §§3.3–4.2)](https://www.cs.jhu.edu/~jason/papers/eisner.iwptbook00.pdf)
+to one state per side and one score per arc. On the real-word interval $[i,j]$,
+$C^R_{ij}$ and $C^L_{ij}$ have heads at $i$ and $j$, respectively.
+$I^R_{ij}$ and $I^L_{ij}$ expose the endpoint arcs $i\to j$ and $j\to i$.
+The base complete items $C^R_{ii}$ and $C^L_{ii}$ have unit mass. With $\bigoplus$
+and $\otimes$ denoting the `LogProb` sum and product, first form
+
+$$
+D_{ij}=\bigoplus_{k=i}^{j-1} C^R_{ik}\otimes C^L_{k+1,j},\quad
+I^R_{ij}=w_{i,j}\otimes D_{ij},\quad I^L_{ij}=w_{j,i}\otimes D_{ij}.
+$$
+
+Then close the exposed dependent's other half.
+
+$$
+C^R_{ij}=\bigoplus_{k=i+1}^{j} I^R_{ik}\otimes C^R_{kj},\qquad
+C^L_{ij}=\bigoplus_{k=i}^{j-1} C^L_{ik}\otimes I^L_{kj}.
+$$
+
+In an incomplete item, the disjoint complete pieces have a unique boundary
+between their subtrees. In a complete item, the farthest direct child of the
+endpoint head determines the unique split. Its other half joins at that child,
+with no shared arc. Every recurrence joins pieces with contiguous yields, so
+induction on width shows that each projective structure contributes once.
+If $n=m-1$, the final reduction over the artificial root's child is
+$\bigoplus_{h=0}^{n-1} w_{n,h}\otimes C^L_{0,h}\otimes C^R_{h,n-1}$.
+
+At a positive finite total, the gradient with respect to each finite log arc
+score is that arc's posterior probability. An empty tree family, including an
+input with only the artificial root, returns negative infinity and the zero
+gradient. The reverse pass recomputes each split's conditional probabilities
+from the inside chart and accumulates the parent adjoint into both pieces.
+A per-dependent score shift cancels in every tree posterior because every
+dependent contributes exactly one arc. The same shift is restored in the
+returned log partition. The algorithm sums the full tree family in the
+working floating-point dtype. NaN, positive infinity, and scores outside
+the conservative working-range bound are refused. With largest finite dtype
+value $F$, the bound on each finite score is $F/(4m)$, and $\log m$ must fit
+strictly inside that bound to leave room for the log count of alternatives.
+
+For $n$ real words, validation reads $\Theta((n+1)^2)$ scores. Each width $s$
+uses three groups of $s(n-s)$ split lanes, hence $n(n^2-1)/2$ lanes in the
+inside pass. The first reverse pass visits the same number. Each pass takes
+$\Theta(n^3)$ scalar work and $O(n^2)$ peak tensor workspace. The first reverse
+pass saves the score matrix and four triangular tables. Higher derivatives
+rebuild a differentiable inside pass with $O(n^3)$ saved elements. Refit work
+repeats the same passes with live scores. Optimal work bounds under additional
+sparsity assumptions remain open here.
+
+The current checked operation consumes one matrix per invocation and returns
+one unnormalized log partition. Senses, labeled or higher-order arcs, head
+automata, decoding, and emitted target runtimes require separate contracts.
 
 ## Schema export
 

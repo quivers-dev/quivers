@@ -671,3 +671,211 @@ def test_physical_cohort_refuses_unrepresentable_reached_score_slopes(dtype):
     assert torch.equal(initial, generator.get_state())
     inactive = axis.sample(shared, rows[1:], generator=generator)
     assert inactive.source_passes == 2
+
+
+def _disjoint_axis(source, points, *, distinct_sites=True, **options):
+    _, raw, module, identity = _compile(source)
+    policies = _source_policies(raw, distinct_sites)
+    addresses = tuple(
+        plan_bernoulli_gradient(
+            module,
+            identity,
+            point,
+            (1, 0, 0),
+            (policies[int(point[0] < 0) if distinct_sites else 0],),
+        )
+        .visits[0]
+        .address
+        for point in points
+    )
+    return BernoulliTensorAxis(
+        module, identity, "Items", 0, allow_disjoint_replay=True, **options
+    ), addresses
+
+
+def _disjoint_tapes(addresses, bits):
+    return tuple(
+        BernoulliRowReplay("Items", row, ((address, bit),))
+        for row, (address, bit) in enumerate(zip(addresses, bits, strict=True))
+    )
+
+
+def test_disjoint_replay_matches_all_sixteen_original_addressed_histories():
+    points = _POINTS + (
+        (Fraction(-3, 8), Fraction(1, 8), Fraction(1, 2)),
+        (Fraction(3, 8), Fraction(3, 4), Fraction(1, 4)),
+    )
+    axis, addresses = _disjoint_axis(_DISJOINT, points)
+    assert addresses[0] == addresses[3] and addresses[1] == addresses[2]
+    assert addresses[0][0] != addresses[1][0]
+    assert addresses[0][1] == addresses[1][1] == (("call", "choose#2"),)
+    rows = _tensor(points)
+    shared = _tensor([])
+    seeds = _tensor(((2, -1, 3), (-3, 2, -2), (1, 4, -7), (-2, -3, 4)))
+    total_mass = Fraction(0)
+    for bits in product((False, True), repeat=len(points)):
+        tapes = _disjoint_tapes(addresses, bits)
+        atoms = tuple(_oracle(p, b) for p, b in zip(points, bits, strict=True))
+        expected_values = _tensor([atom[1] for atom in atoms])
+        expected_log = _tensor([log(atom[0]) for atom in atoms])
+        values_partial = _tensor([atom[2] for atom in atoms])
+        score_partial = _tensor([atom[3] for atom in atoms])
+        actual = axis.replay(shared, rows, tapes)
+        assert actual.tapes == tapes
+        assert actual.source_passes == len(
+            {(p[0] > 0, bit) for p, bit in zip(points, bits, strict=True)}
+        )
+        torch.testing.assert_close(actual.values, expected_values)
+        torch.testing.assert_close(actual.log_scores[:, 0], expected_log)
+
+        def action(inputs):
+            result = axis.replay(shared, inputs, tapes)
+            return result.values, result.log_scores[:, 0]
+
+        _, (values_tangent, score_tangent) = torch.func.jvp(action, (rows,), (seeds,))
+        torch.testing.assert_close(values_tangent, (values_partial * seeds).sum(1))
+        torch.testing.assert_close(score_tangent, (score_partial * seeds).sum(1))
+        _, transpose = torch.func.vjp(action, rows)
+        (adjoints,) = transpose((seeds[:, 0], seeds[:, 2]))
+        torch.testing.assert_close(
+            adjoints, values_partial * seeds[:, :1] + score_partial * seeds[:, 2:]
+        )
+        mass = Fraction(1)
+        for atom in atoms:
+            mass *= atom[0]
+        total_mass += mass
+    assert total_mass == 1
+
+
+def test_disjoint_replay_uses_full_addresses_even_with_the_same_labels():
+    source = _DISJOINT.replace('site("left")', 'site("reading")').replace(
+        'site("right")', 'site("reading")'
+    )
+    axis, addresses = _disjoint_axis(source, _POINTS)
+    assert addresses[0][0] != addresses[1][0]
+    assert addresses[0][1:] == addresses[1][1:]
+    shared = _tensor([])
+    rows = _tensor(_POINTS)
+    tapes = _disjoint_tapes(addresses, (True, True))
+    assert axis.replay(shared, rows, tapes).tapes == tapes
+    with pytest.raises(ValueError, match="original request order"):
+        axis.replay(shared, rows, _disjoint_tapes(addresses[::-1], (True, True)))
+
+    shifted, scoped = _disjoint_axis(
+        _mutated_source("shift_address"), _POINTS, distinct_sites=False
+    )
+    # One lexical site also has distinct chronological call frames.
+    assert scoped[0][0] == scoped[1][0] and scoped[0][1] != scoped[1][1]
+    tapes = _disjoint_tapes(scoped, (True, False))
+    assert shifted.replay(shared, rows, tapes).tapes == tapes
+    with pytest.raises(ValueError, match="original request order"):
+        shifted.replay(shared, rows, _disjoint_tapes(scoped[::-1], (True, False)))
+
+
+def test_disjoint_replay_separates_equal_value_wrong_site_score_derivative():
+    points = tuple((s, p, p) for s, p, _ in _POINTS)
+    correct, addresses = _disjoint_axis(_DISJOINT, points)
+    mutant, same_addresses = _disjoint_axis(
+        _DISJOINT.replace(
+            "let chance <- perform gate.tune(p)",
+            "let chance <- perform gate.tune(q)",
+            1,
+        ),
+        points,
+    )
+    assert addresses == same_addresses
+    shared = _tensor([])
+    rows = _tensor(points)
+    tapes = _disjoint_tapes(addresses, (True, True))
+    a = correct.replay(shared, rows, tapes)
+    b = mutant.replay(shared, rows, tapes)
+    assert a.tapes == b.tapes
+    torch.testing.assert_close(a.values, b.values)
+    torch.testing.assert_close(a.log_scores, b.log_scores)
+
+    def slope(axis):
+        _, tangent = torch.func.jvp(
+            lambda x: axis.replay(shared, x, tapes).log_scores[:, 0],
+            (rows,),
+            (_tensor(((0, 1, 0), (0, 1, 0))),),
+        )
+        return tangent
+
+    torch.testing.assert_close(slope(correct), _tensor((Fraction(4, 3), 0)))
+    torch.testing.assert_close(slope(mutant), _tensor((0, 0)))
+
+
+def test_disjoint_replay_preflights_cohorts_fuel_and_sampling(monkeypatch):
+    axis, addresses = _disjoint_axis(_DISJOINT, _POINTS)
+    shared = _tensor([])
+    rows = _tensor(_POINTS * 2)
+    bits = (False, False, True, True)
+    tapes = _disjoint_tapes(addresses * 2, bits)
+    original = axis.replay(shared, rows, tapes)
+    assert original.source_passes == 4 and original.lane_steps == original.source_steps
+    repeated = axis.replay(
+        shared, rows.repeat(32, 1), _disjoint_tapes(addresses * 64, bits * 32)
+    )
+    assert repeated.source_passes == 4
+    assert repeated.source_steps == original.source_steps
+    assert repeated.lane_steps == 32 * original.lane_steps
+    torch.testing.assert_close(repeated.values, original.values.repeat(32))
+    torch.testing.assert_close(repeated.log_scores, original.log_scores.repeat(32, 1))
+    limited, _ = _disjoint_axis(_DISJOINT, _POINTS, fuel=original.source_steps - 1)
+    with pytest.raises(JvpLimit, match="budget of .* steps"):
+        limited.replay(shared, rows, tapes)
+
+    with pytest.raises(ValueError, match="each constructor cohort"):
+        axis.replay(
+            shared,
+            rows,
+            _disjoint_tapes((*addresses, addresses[1], addresses[1]), bits),
+        )
+    third = (addresses[0][0], addresses[0][1] + (("call", "wrong#3"),), ())
+    with pytest.raises(ValueError, match="at most two original addresses"):
+        axis.replay(
+            shared, rows, _disjoint_tapes((*addresses, third, addresses[1]), bits)
+        )
+    with pytest.raises(ValueError, match="one addressed draw per row"):
+        axis.replay(shared, rows, (replace(tapes[0], choices=()), *tapes[1:]))
+    with pytest.raises(ValueError, match="axis and address order"):
+        axis.replay(shared, rows, tapes[::-1])
+
+    def unexpected_rng(*_args, **_kwargs):
+        pytest.fail("disjoint replay must not sample")
+
+    monkeypatch.setattr(torch, "bernoulli", unexpected_rng)
+    generator = torch.Generator().manual_seed(17)
+    state = generator.get_state()
+    with pytest.raises(JvpUnsupported, match="supports replay only"):
+        axis.sample(shared, rows, generator=generator)
+    assert torch.equal(state, generator.get_state())
+    axis.replay(shared, rows, tapes)
+
+
+def test_disjoint_replay_keeps_the_selected_partial_branch_lazy():
+    _, addresses = _disjoint_axis(_DISJOINT, _POINTS)
+    source = _DISJOINT.replace("return offset + q + 2.0", "return offset + q + 2.0 / q")
+    _, _, module, identity = _compile(source)
+    axis = BernoulliTensorAxis(module, identity, "Items", 0, allow_disjoint_replay=True)
+    rows = _tensor([(s, p, 0) for s, p, _ in _POINTS])
+    shared = _tensor([])
+    selected = axis.replay(shared, rows, _disjoint_tapes(addresses, (True, False)))
+    torch.testing.assert_close(selected.values, _tensor((1.75, -0.5)))
+    with pytest.raises(EvaluationError, match="div_real divides by zero"):
+        axis.replay(shared, rows, _disjoint_tapes(addresses, (True, True)))
+    with pytest.raises(JvpBoundaryError, match="selector.*equality boundary"):
+        axis.replay(
+            shared,
+            _tensor(((0, 0.25, 0.75),)),
+            _disjoint_tapes(addresses[:1], (False,)),
+        )
+
+    duplicate = _DISJOINT.replace(
+        'let draw <- perform random.sample[Bool](site("left"), Bernoulli(chance))',
+        'let forgotten <- perform random.sample[Bool](site("extra"), Bernoulli(chance))\n'
+        '            let draw <- perform random.sample[Bool](site("left"), Bernoulli(chance))',
+    )
+    _, _, module, identity = _compile(duplicate)
+    with pytest.raises(JvpUnsupported):
+        BernoulliTensorAxis(module, identity, "Items", 0, allow_disjoint_replay=True)

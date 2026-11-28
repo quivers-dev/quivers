@@ -3614,6 +3614,20 @@ class _Elaborator(
                 return self._lower_shape_builtin(
                     authored, arguments, types, context, path
                 )
+            if authored.func == "projective_tree_partition":
+                if len(arguments) != 1:
+                    self._fail(
+                        authored,
+                        "projective_tree_partition takes one score matrix",
+                        code="qiec-primitive",
+                    )
+                reduced = Reduction(
+                    operator="projective_tree_partition",
+                    value=arguments[0],
+                    result_type=REAL,
+                )
+                self._value_type(reduced, context, authored)
+                return reduced
             if authored.func in _REDUCTIONS and len(arguments) == 1:
                 shape = tensor_shape(types[0])
                 if shape is not None:

@@ -1114,6 +1114,7 @@ include the final product on the output axes. Reading each factor cell
 also takes work proportional to its arity to form its index. This
 contract on explicit factors assumes that their cells are already given.
 
+<!-- python: run -->
 ```python
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
@@ -1165,10 +1166,10 @@ assert answer.work.multiplications == 8
 computations. Each axis takes the exact type of its parameter and has
 the same type in every factor that names it. Booleans order false before
 true, unit has one value, and products order lexicographically. The last
-parameter varies fastest. Source bodies and their transitive callees
-must be pure finite computations. A local handler can close the type's
-effect row while leaving a draw in its body, so the checker examines the
-reachable bodies before it builds any table.
+parameter varies fastest. By default, source bodies and their transitive
+callees must be pure finite computations. A local handler can close the
+type's effect row while leaving a draw in its body, so the checker
+examines the reachable bodies before it builds any table.
 
 The planner checks source cell counts, factor areas and intermediate
 bag areas before evaluating the factors. `source_evaluations` counts
@@ -1176,6 +1177,7 @@ one reference evaluation per source cell. `result.work` counts the
 operator table lookups used to contract those cells. Continuing the
 example, two unary factors and one constant require five evaluations.
 
+<!-- python: run -->
 ```python
 source_factors = (
     FiniteSourceFactor(("x",), ids["negate"]),
@@ -1185,6 +1187,55 @@ source_factors = (
 compiled = eliminate_finite_source(module, algebra, source_factors, ("y",))
 assert compiled.result.factor.cells == (False, True)
 assert compiled.source_evaluations == 5
+```
+
+### Factors with local linear handlers
+
+Pass `discharge_linear_handlers=True` to tabulate a closed factor after
+checking and discharging its local handlers. This projection requires
+monomorphic custom effects and authored grade-one tail resumptions with
+ordinary prefixes and identity returns. Linearity here means that each
+operation resumes its continuation exactly once. The checker inspects
+transitive callees and requires a pure finite residual factor. It refuses
+stochastic requests, foreign providers and other resumption shapes before
+factor evaluation.
+
+The contraction combines the completed factor values using the checked
+algebra. This includes formal tangent coefficients when the declared
+carrier supplies them. Every handled operation still has its ordinary
+address in an original source run. The table observes only the
+returned carrier value after the handler has been discharged. The
+result's `discharged_computations` lists the original nominal identities
+whose bodies the planner rewrote.
+
+<!-- python: run -->
+```python
+handled_source = source + """
+effect ReadFlag
+    read_flag : Unit -> Bool
+
+instance flag : ReadFlag
+
+handler local_flag for ReadFlag : Bool -> Bool with (saved : Bool) [coverage=total, implementation=authored]
+    return answer =>
+        return answer
+    read_flag resumes 1 =>
+        resume(saved)
+
+define read_local(value : Bool) : Bool !{} =
+    handle flag with local_flag(value) in
+        perform flag.read_flag()
+"""
+handled = Compiler(parse(handled_source), module_name="local-factor").qiec_module
+assert handled is not None
+ids = {item.name: item.id for item in handled.computations}
+local_algebra = FiniteAlgebra(ids["add"], ids["multiply"], zero=False, one=True)
+local = FiniteSourceFactor(("x",), ids["read_local"])
+projected = eliminate_finite_source(
+    handled, local_algebra, (local,), ("x",), discharge_linear_handlers=True
+)
+assert projected.result.factor.cells == (False, True)
+assert projected.discharged_computations == (ids["read_local"],)
 ```
 
 ### Change of base
@@ -1402,6 +1453,15 @@ Coordinates follow the order in `plan.visits` and use integers or
 fractions. Construction checks limits on source steps, noise
 coordinates, and polynomial and moment work.
 
+For a draw $x = \mu + \sigma z$, holding the base noise $z$ fixed
+makes the directional derivative of its trace log density
+$-\dot{\sigma}/\sigma$, even when its location $\mu$ depends on
+earlier draws. Conditioning on the sampled value holds $x$ fixed and can give a
+different derivative at the same value and log density. The native
+trace attributes each density contribution to its originating draw.
+The emitted Pyro model carries that density on the addressed sample
+node and emits authored score requests as separate factors.
+
 ```python
 from quivers.dsl import Compiler, parse
 from quivers.qiec import Bind, Perform, SiteEstimator, plan_normal_pathwise
@@ -1485,6 +1545,61 @@ assert len(plan.sample(seed=42).draws) == 1
 ```
 
 ::: quivers.qiec.mixed_site_gradients
+
+### Gaussian moments of the mixed estimator
+
+`audit_mixed_site_gradient_moments` computes the population variances and
+signed covariance of the estimator run with `at_noise`, when its
+canonical coordinates are independent standard Normals. A draw before
+a branch shares its coordinate across continuations. Draws after
+divergence use separate coordinates in each virtual branch. The audit
+collects the actual finite scripts, replays their arithmetic on the
+coefficients of each Gaussian monomial, and integrates the centered
+products. Its finite atom estimates are conditional means over the
+Normal coordinates. The plan's integrated `sample` method therefore
+has the variability of those conditional means alone.
+
+The product degree receives its own bound, at twice the largest leaf
+degree. The moment work meter covers finite and coefficient replay, tree
+construction and Gaussian products. The checked source keeps its
+separate path and arithmetic limits.
+
+<!-- python: run -->
+```python
+from fractions import Fraction
+
+from quivers.dsl import Compiler, parse
+from quivers.qiec import Bind, Perform, SiteEstimator, audit_mixed_site_gradient_moments
+
+module = Compiler(parse("""
+instance random : Random
+
+define reward(p : Real, s : Real) : Real !{random} =
+    let x <- perform random.sample[Real](site("x"), Normal(0.0, s))
+    let b <- perform random.sample[Bool](site("b"), Bernoulli(p))
+    if b then
+        return x
+    else
+        return -x
+"""), module_name="mixed-gradient-moments").qiec_module
+assert module is not None
+entry = next(item for item in module.computations if item.name == "reward")
+assert isinstance(entry.body, Bind) and isinstance(entry.body.then, Bind)
+normal, finite = entry.body.first, entry.body.then.first
+assert isinstance(normal, Perform) and isinstance(finite, Perform)
+policies = (
+    SiteEstimator(site=normal.request.origin.static_site, estimator="reparam"),
+    SiteEstimator(site=finite.request.origin.static_site, estimator="score"),
+)
+audit = audit_mixed_site_gradient_moments(
+    module, entry.id, (Fraction(1, 2), 2), (1, 1), policies,
+)
+assert (audit.mean.value, audit.mean.tangent) == (0, 0)
+assert (audit.value_variance, audit.tangent_variance, audit.covariance) == (4, 17, 2)
+assert all(outcome.estimate.tangent == 0 for outcome in audit.outcomes)
+```
+
+::: quivers.qiec.mixed_estimator_moments
 
 ## Exact finite marginalization
 
@@ -1814,6 +1929,55 @@ assert law[1] == ExactJvp(Fraction(11, 64), Fraction(5, 8))
 
 ::: quivers.qiec.finite_metropolis
 
+## Moments of a finite gradient estimator
+
+`audit_bernoulli_gradient_moments` checks an authored scalar entry and
+enumerates the actual randomness of its `enumerate`, `score` and `measure`
+policies. Each atom records the source addresses and history prefixes of
+the requested draws and selectors, their choices in execution order, and
+the product of their conditional probabilities. A weak derivative visits
+both virtual branches. Each branch receives its own random inputs even
+when the same lexical site occurs in both branches.
+
+The audit verifies that the atom probabilities sum to one and that their
+mean agrees with the exhaustive source expectation and its directional
+derivative. It computes both population variances and the signed
+covariance at the supplied point and direction. The estimator replay
+count includes runs suspended at a new choice. The source replay count
+belongs to construction of the separate source tree.
+
+<!-- python: run -->
+```python
+from fractions import Fraction
+
+from quivers.dsl import Compiler, parse
+from quivers.qiec import Bind, Perform, SiteEstimator, audit_bernoulli_gradient_moments
+
+module = Compiler(parse("""
+instance random : Random
+
+define reward(p : Real) : Real !{random} =
+    let chosen <- perform random.sample[Bool](site("chosen"), Bernoulli(p))
+    if chosen then
+        return 1.0
+    else
+        return 0.0
+"""), module_name="gradient-moments").qiec_module
+assert module is not None
+entry = next(item for item in module.computations if item.name == "reward")
+assert isinstance(entry.body, Bind) and isinstance(entry.body.first, Perform)
+policy = SiteEstimator(site=entry.body.first.request.origin.static_site, estimator="score")
+audit = audit_bernoulli_gradient_moments(
+    module, entry.id, (Fraction(1, 4),), (1,), (policy,),
+)
+assert audit.mean.tangent == 1
+assert audit.value_variance == Fraction(3, 16)
+assert audit.tangent_variance == 3
+assert audit.covariance == Fraction(3, 4)
+```
+
+::: quivers.qiec.finite_estimator_moments
+
 ## Bias of finite gradient clipping
 
 `audit_clipped_bernoulli_gradient` checks a finite Bernoulli source
@@ -1993,10 +2157,11 @@ one in the run's floating dtype.
 The tensor planner also accepts a closed two-constructor case when a pure
 initial call chooses its constructor with a single strict comparison of a Real
 input to a literal. Each arm must call the same direct Bernoulli helper once.
-Its complete source draw address must agree across reached arms. Replay runs
-each nonempty group of rows that shares a constructor and a replayed bit. For
-sampling, up to two additional passes collect the active probabilities at the
-common address before drawing one vector in original row order. Replay needs
+Sampling and default replay require one complete source draw address across
+reached arms. Replay runs each nonempty group of rows that shares a constructor
+and a replayed bit. Sampling uses up to two additional passes to collect the
+active probabilities at the common address before drawing one vector in
+original row order. Replay needs
 at most four passes and sampling needs at most six, regardless of row count.
 Fuel bounds their combined source steps. Only selected rows reach partial
 operations such as division. Crossing the selector threshold changes the
@@ -2005,6 +2170,18 @@ The native Bernoulli law scores probabilities directly, including values
 closer to zero or one than machine epsilon. The case planner checks that the
 reciprocal of the scored mass fits in the working dtype. Replay checks the
 recorded outcome. Sampling checks both possible masses before drawing.
+
+Pass `allow_disjoint_replay=True` to construct a replay-only axis whose
+selected constructors can reach different source addresses. The checked case
+may use one direct draw per arm or the common sampling helper. Each row tape
+must give exactly one Boolean choice at its selected full address. The executor
+checks the address against the reached request and gathers values and scores
+back into row order. The one score column represents the selected occurrence
+in each row, and each row's tape identifies its site. The replay index uses one
+address index and bit per row and at most two distinct addresses. It retains the
+four-pass bound. A replay-only axis refuses sampling before using a generator.
+Supply one `BernoulliRowReplay` per row, using that row's checked scalar address
+and its fixed bit. The exact batch planner retains its common-history contract.
 
 `replay` accepts the same addressed tapes as the exact scalar plan when
 the source satisfies both fragments. The output has one value per row

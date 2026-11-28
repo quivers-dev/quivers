@@ -101,8 +101,9 @@ class _FactorTable:
     shape: tuple[int, ...]
     queries: tuple[FixedStringQuery, ...]
 
-    def log_values(self) -> torch.Tensor:
-        weights = self.relation._weights()
+    def log_values(self, weights: torch.Tensor | None = None) -> torch.Tensor:
+        if weights is None:
+            weights = self.relation._weights()
         algebra = self.relation.algebra
         table = torch.stack(
             [query._plan.evaluate(weights, algebra) for query in self.queries]
@@ -349,9 +350,17 @@ class FiniteStringBeliefPlan:
                 suffix = suffix + messages[f][axis]
         return beliefs, cavities
 
-    def _start(self) -> tuple[tuple[torch.Tensor, ...], _Messages]:
-        with _weight_snapshot():
-            tables = tuple(factor.log_values() for factor in self._tables)
+    def _start(
+        self, weights: tuple[torch.Tensor, ...] | None = None
+    ) -> tuple[tuple[torch.Tensor, ...], _Messages]:
+        if weights is None:
+            with _weight_snapshot():
+                tables = tuple(factor.log_values() for factor in self._tables)
+        else:
+            tables = tuple(
+                factor.log_values(values)
+                for factor, values in zip(self._tables, weights, strict=True)
+            )
         like = tables[0]
         if any(
             table.dtype != like.dtype or table.device != like.device for table in tables
@@ -442,7 +451,24 @@ class FiniteStringBeliefPlan:
         uniform start before returning a converged or limited result.
         """
         _validate_pruned_settings(beam, max_sweeps, tolerance, damping)
-        tables, messages = self._start()
+        return self._run_pruned(
+            *self._start(),
+            beam=beam,
+            max_sweeps=max_sweeps,
+            tolerance=tolerance,
+            damping=damping,
+        )
+
+    def _run_pruned(
+        self,
+        tables: tuple[torch.Tensor, ...],
+        messages: _Messages,
+        *,
+        beam: int,
+        max_sweeps: int,
+        tolerance: float | None,
+        damping: float,
+    ) -> PrunedStringBeliefResult:
         like = tables[0]
         sweeps = 0
         truncated = False
