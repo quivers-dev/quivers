@@ -648,8 +648,8 @@ An `effect_law` declaration names the instance, the operations used by
 the equation, and its two named computations. The `handlers` entry
 requests a separate check for each implementation. The default finite check
 enumerates the common input values and each handler's initial state. A
-Boolean product can supply a continuation table, with one answer
-for each Boolean input.
+Boolean product can represent a continuation table with one answer for
+each Boolean input.
 
 The equation compares the returned values under each named handler.
 For instance, reading once and reading twice can return the same
