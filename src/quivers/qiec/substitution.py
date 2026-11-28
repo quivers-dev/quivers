@@ -55,6 +55,7 @@ from quivers.qiec.terms import (
     WeightSum,
     SegmentSum,
     KernelMatrix,
+    DppLogProb,
     AffineMap,
     TableMap,
     Reduction,
@@ -658,6 +659,12 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
             rows=value.rows,
             transform=value.transform,
             result_type=substitute_type(value.result_type, substitution),
+        )
+    if isinstance(value, DppLogProb):
+        return DppLogProb(
+            features=substitute_value(value.features, substitution),
+            membership=substitute_value(value.membership, substitution),
+            origin=value.origin,
         )
     if isinstance(value, Reduction):
         return Reduction(

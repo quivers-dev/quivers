@@ -264,6 +264,7 @@ nav:
     - Factor Analysis: examples/factor-analysis.md
     - Probabilistic PCA: examples/ppca.md
     - Latent Dirichlet Allocation: examples/lda.md
+    - Vowel Inventories: examples/vowel-inventory.md
     - "Item Response Theory (2PL)": examples/irt-2pl.md
     - Parametric Partial Pooling: examples/parametric-pooling.md
     - Probabilistic Matrix Factorization: examples/pmf.md

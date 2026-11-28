@@ -88,6 +88,7 @@ from quivers.qiec.terms import (
     WeightSum,
     SegmentSum,
     KernelMatrix,
+    DppLogProb,
     AffineMap,
     TableMap,
     SCALE_FLOOR,
@@ -102,6 +103,7 @@ from quivers.qiec.terms import (
 from quivers.qiec._distribution_axes import distribution_axes
 from quivers.qiec.canonical import sampled_element, tensor_shape
 from quivers.core.algebras import LOG_PROB
+from quivers.core._dpp import dpp_log_prob
 from quivers.core._projective import projective_tree_partition
 from quivers.qiec.distributions import (
     DistributionBackend,
@@ -2858,6 +2860,17 @@ class Evaluator:
             return _affine(value, self._value, environment)
         if isinstance(value, TableMap):
             return _table(value, self._value, environment)
+        if isinstance(value, DppLogProb):
+            features = _tensor_operand(
+                self._value(value.features, environment), "dpp_log_prob features"
+            )
+            membership = _tensor_operand(
+                self._value(value.membership, environment), "dpp_log_prob membership"
+            )
+            try:
+                return dpp_log_prob(features, membership)
+            except ValueError as error:
+                raise EvaluationError(f"dpp_log_prob failed: {error}") from error
         if isinstance(value, Reduction):
             return _reduce(
                 value.operator,

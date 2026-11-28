@@ -2101,7 +2101,7 @@ def _unify_free_shapes(
     free: frozenset[str],
     bound_type: Callable[[str], TypeExpr | None],
     bound_batch: Callable[[str], _Shape],
-) -> tuple[dict[str, _Shape], frozenset[str], frozenset[str], _Shape]:
+) -> tuple[dict[str, _Shape], frozenset[str], dict[str, str], _Shape]:
     """Infer the shapes of free names from the plated operands they meet.
 
     A free name combined elementwise, by an arithmetic operator or
@@ -2111,8 +2111,8 @@ def _unify_free_shapes(
     fix a free name, which a scalar could fill by broadcasting. A free
     name whose value a reduction or a rowwise operation consumes needs
     at least one axis; if nothing in the expression fixes its shape, it
-    is reported as ambiguous. A whole square matrix reduction consumes
-    its two axes and fixes neither one from the surrounding expression.
+    is reported as ambiguous. Whole-tensor queries consume their operand
+    axes, which must be defined independently of the surrounding result.
 
     Parameters
     ----------
@@ -2128,19 +2128,27 @@ def _unify_free_shapes(
 
     Returns
     -------
-    tuple[dict[str, _Shape], frozenset[str], frozenset[str], _Shape]
+    tuple[dict[str, _Shape], frozenset[str], dict[str, str], _Shape]
         The plate extents fixed for each free name a plated operand
         meets, the unresolved names consumed by ordinary reductions and
-        whole square matrix reductions, and the result's plate extents.
+        the required shape descriptions of whole-tensor queries, and the
+        result's plate extents.
     """
     fixed: dict[str, _Shape] = {}
     reduced: set[str] = set()
-    square_inputs: set[str] = set()
+    tensor_inputs: dict[str, str] = {}
 
-    def square_matrix_reduction(node: LetExprCall) -> bool:
-        """Whether the registered builtin consumes a square matrix as a unit."""
+    def tensor_query(node: LetExprCall) -> tuple[str, ...]:
+        """Describe required operands of an atomic scalar tensor query."""
         spec = BUILTIN_REGISTRY.get(node.func)
-        return spec is not None and spec.shape_rule == "square-score-matrix-to-real"
+        if spec is not None and spec.shape_rule == "square-score-matrix-to-real":
+            return ("a square score matrix shape",)
+        if (
+            spec is not None
+            and spec.shape_rule == "feature-matrix-and-membership-to-real"
+        ):
+            return ("a real feature matrix shape", "a Boolean membership vector shape")
+        return ()
 
     def bare(node: LetExprNode) -> set[str]:
         """Free names reaching ``node``'s value through elementwise steps.
@@ -2165,7 +2173,7 @@ def _unify_free_shapes(
             isinstance(node, LetExprCall)
             and node.func not in _REDUCTIONS
             and node.func not in SHAPE_BUILTINS
-            and not square_matrix_reduction(node)
+            and not tensor_query(node)
             and node.func in PURE_BUILTINS
         ):
             return set().union(*(bare(argument) for argument in node.args))
@@ -2198,7 +2206,7 @@ def _unify_free_shapes(
             return 0 if split is None else len(split[1])
         if isinstance(node, LetExprUnaryOp):
             return rank(node.operand)
-        if isinstance(node, LetExprCall) and square_matrix_reduction(node):
+        if isinstance(node, LetExprCall) and tensor_query(node):
             return 0
         if isinstance(node, LetExprBinOp | LetExprCall):
             children = (
@@ -2254,9 +2262,14 @@ def _unify_free_shapes(
             return left if len(left) >= len(right) else right
         if isinstance(node, LetExprCall):
             shapes = [batch(argument) for argument in node.args]
-            if square_matrix_reduction(node):
-                if len(shapes) == 1 and shapes[0] is None:
-                    square_inputs.update(bare(node.args[0]))
+            if required := tensor_query(node):
+                if len(shapes) == len(required):
+                    for operand, shape, description in zip(
+                        node.args, shapes, required, strict=True
+                    ):
+                        if shape is None:
+                            for name in bare(operand):
+                                tensor_inputs.setdefault(name, description)
                 return ()
             if node.func in _REDUCTIONS and len(node.args) == 1:
                 if shapes[0] is None:
@@ -2370,7 +2383,7 @@ def _unify_free_shapes(
     return (
         fixed,
         frozenset(reduced - fixed.keys()),
-        frozenset(square_inputs - fixed.keys()),
+        {name: shape for name, shape in tensor_inputs.items() if name not in fixed},
         result or (),
     )
 
@@ -6091,7 +6104,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             for name in _free_let_names(expr)
             if scope.lookup(name) is None and name not in self._lambda_macros
         )
-        fixed, reduced, square_inputs, _ = _unify_free_shapes(
+        fixed, reduced, tensor_inputs, _ = _unify_free_shapes(
             expr,
             free,
             lambda name: (
@@ -6122,11 +6135,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 element = inferred[0] if inferred is not None else REAL
                 type_ = tensor_type(element, dimensions)
                 axes = None
-            elif name not in state.tables and name in square_inputs and axis is None:
+            elif name not in state.tables and name in tensor_inputs and axis is None:
                 self._fail(
                     node,
-                    f"host datum {name!r} needs a square score matrix shape. "
-                    "Declare it as a square Tensor[Real] in the program's parameters",
+                    f"host datum {name!r} needs {tensor_inputs[name]}. "
+                    "Declare its tensor type in the program's parameters",
                     code="qiec-program",
                 )
             elif name not in state.tables and name in reduced and axis is None:

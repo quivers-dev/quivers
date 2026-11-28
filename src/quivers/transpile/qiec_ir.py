@@ -10,6 +10,7 @@ an opaque JSON side channel.
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Callable
 from enum import Enum
 from types import UnionType
 from typing import Literal, cast
@@ -2973,6 +2974,7 @@ type QiecFeature = Literal[
     "rule-log-weight",
     "reduction",
     "projective-tree-partition",
+    "dpp-log-prob",
     "rowwise",
     "cholesky-factor",
     "comprehension",
@@ -3853,8 +3855,10 @@ def _guarded_deduction_bodies(module: QiecModule) -> tuple[StableId, ...]:
     return tuple(guarded)
 
 
-def _projective_partition_bodies(module: QiecModule) -> tuple[StableId, ...]:
-    """Find native projective reductions in computations and handlers."""
+def _native_term_bodies(
+    module: QiecModule, matches: Callable[[object], bool]
+) -> tuple[StableId, ...]:
+    """Find a native term in bodies without following named dependencies."""
 
     def contains(body: tm.Computation) -> bool:
         """Inspect the checked term without following its named dependencies."""
@@ -3865,10 +3869,7 @@ def _projective_partition_bodies(module: QiecModule) -> tuple[StableId, ...]:
             if id(node) in visited:
                 continue
             visited.add(id(node))
-            if (
-                isinstance(node, tm.Reduction)
-                and node.operator == "projective_tree_partition"
-            ):
+            if matches(node):
                 return True
             pending.extend(m._children(node))
         return False
@@ -3886,6 +3887,22 @@ def _projective_partition_bodies(module: QiecModule) -> tuple[StableId, ...]:
             and contains(handler.return_clause.body)
         ),
     )
+
+
+def _projective_partition_bodies(module: QiecModule) -> tuple[StableId, ...]:
+    """Find native projective reductions in computations and handlers."""
+    return _native_term_bodies(
+        module,
+        lambda node: (
+            isinstance(node, tm.Reduction)
+            and node.operator == "projective_tree_partition"
+        ),
+    )
+
+
+def _dpp_bodies(module: QiecModule) -> tuple[StableId, ...]:
+    """Find checked finite inventory likelihoods in computations and handlers."""
+    return _native_term_bodies(module, lambda node: isinstance(node, tm.DppLogProb))
 
 
 def outcome_target_scope(module: QiecModule, selected: str | None = None) -> QiecModule:
@@ -3907,6 +3924,7 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
             *computed_weights,
             *_guarded_deduction_bodies(module),
             *_projective_partition_bodies(module),
+            *_dpp_bodies(module),
         ),
     )
     if not affected or any(
@@ -3933,10 +3951,12 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
 def outcome_capability_diagnostics(
     module: QiecModule, target: str
 ) -> tuple[QiecCapabilityDiagnostic, ...]:
-    """Locate programs reaching native-only deduction queries."""
+    """Locate programs reaching native-only queries."""
 
     def origin(
-        computation: m.NamedComputation, affected: frozenset[StableId]
+        computation: m.NamedComputation,
+        affected: frozenset[StableId],
+        feature: QiecFeature,
     ) -> SourceOrigin:
         """Find the first source call that leads to this native query."""
         pending: list[object] = [computation.body]
@@ -3947,6 +3967,8 @@ def outcome_capability_diagnostics(
                 continue
             visited.add(id(node))
             if isinstance(node, tm.Call) and node.callee in affected:
+                return node.origin
+            if feature == "dpp-log-prob" and isinstance(node, tm.DppLogProb):
                 return node.origin
             pending.extend(reversed(m._children(node)))
         return computation.origin
@@ -3973,6 +3995,11 @@ def outcome_capability_diagnostics(
             "projective-tree-partition",
             "has no checked runtime for projective tree partitions",
         ),
+        (
+            _outcome_dependents(module, None, _dpp_bodies(module)),
+            "dpp-log-prob",
+            "has no checked runtime for finite DPP inventory likelihoods",
+        ),
     )
     diagnostics: list[QiecCapabilityDiagnostic] = []
     for affected, feature, detail in queries:
@@ -3983,7 +4010,7 @@ def outcome_capability_diagnostics(
                 feature=feature,
                 computation=computation.name,
                 origin=cast(
-                    IRQiecSourceOrigin, _convert(origin(computation, affected))
+                    IRQiecSourceOrigin, _convert(origin(computation, affected, feature))
                 ),
                 detail=detail,
             )
@@ -4005,7 +4032,7 @@ def host_runtime_capability_diagnostics(
     *,
     capabilities: QiecTargetCapabilities | None = None,
 ) -> tuple[QiecCapabilityDiagnostic, ...]:
-    """Report unavailable search and neural runtime boundaries.
+    """Report unavailable search, tensor, and neural runtime boundaries.
 
     This is the shared entry-root policy used by transpilation, the CLI, the
     REPL, the TUI, and the language server. Keeping it beside the general
@@ -4025,12 +4052,13 @@ def host_runtime_capability_diagnostics(
     Returns
     -------
     tuple[QiecCapabilityDiagnostic, ...]
-        One diagnostic per search or neural host-runtime boundary an entry
-        root reaches that the target cannot provide.
+        One diagnostic per unavailable host-runtime boundary that an
+        entry root reaches.
     """
 
     supported = capabilities or capabilities_for_target(target)
     if isinstance(module_or_ir, QiecModule):
+        diagnostics = list(outcome_capability_diagnostics(module_or_ir, target))
         candidates = tuple(
             computation
             for computation in module_or_ir.computations
@@ -4038,9 +4066,8 @@ def host_runtime_capability_diagnostics(
             or _is_structural_origin(computation.origin)
         )
         if not candidates:
-            return ()
+            return tuple(diagnostics)
         roots = _core_host_runtime_root_ids(module_or_ir)
-        diagnostics = list(outcome_capability_diagnostics(module_or_ir, target))
         for computation in candidates:
             if computation.id not in roots:
                 continue
