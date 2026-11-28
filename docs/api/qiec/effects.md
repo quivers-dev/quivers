@@ -1763,6 +1763,70 @@ assert (action.value, action.tangent) == (25, 30)
 
 ::: quivers.qiec.normal_pathwise
 
+### Continuous affine payoffs
+
+`plan_normal_piecewise_pathwise` checks a computation with location and
+scale parameters, one direct Normal draw, and a final greater-than
+comparison of that draw to a fixed real threshold. The two pure return
+expressions must be affine in the draw. The planner normalizes the
+actual arms with the exact polynomial checker and requires the same
+value at the threshold. A step with differing boundary values is
+refused. The plan retains the original site's explicit `reparam`
+policy and request address.
+
+For $X=\mu+\sigma Z$ with $\sigma>0$ and standard Normal $Z$, let $c$
+be the threshold, $b$ the common boundary value, and $s_-,s_+$ the two
+slopes. The continuous payoff is globally Lipschitz with constant
+$L=\max(|s_-|,|s_+|)$. Its difference quotients in direction $(u,v)$
+are bounded by the integrable function $L(|u|+|v|\,|Z|)$. The threshold
+has probability zero, so the expected derivative integrates the
+ordinary derivative of the selected arm.
+
+Write $a=(\mu-c)/\sigma$ and $\Delta=s_+-s_-$. For the standard Normal
+CDF $\Phi$ and density $\varphi$, the mean and directional derivative are
+$b+s_-(\mu-c)+\Delta[(\mu-c)\Phi(a)+\sigma\varphi(a)]$
+and $(s_-+\Delta\Phi(a))u+\Delta\varphi(a)v$. The plan retains their
+exact rational coefficients and $\Phi(a),\varphi(a)$ as analytic terms.
+`evaluate()` evaluates these expressions in binary64. At a supplied
+exact noise coordinate, `at_noise` returns a rational JVP and refuses
+a coordinate on the boundary.
+
+<!-- python: run -->
+```python
+from fractions import Fraction
+
+from quivers.dsl import Compiler, parse
+from quivers.qiec import (
+    ExactJvp,
+    NormalTailMoment,
+    SiteEstimator,
+    plan_normal_piecewise_pathwise,
+)
+
+source = """
+instance random : Random
+
+define payoff(location : Real, scale : Real) : Real !{random} =
+    let x <- perform random.sample[Real](site("value"), Normal(location, scale))
+    if x > 0.0 then
+        return x
+    else
+        return 0.0
+"""
+module = Compiler(parse(source), module_name="continuous-payoff").qiec_module
+assert module is not None
+(owner,) = module.computations
+site = owner.body.first.request.origin.static_site
+plan = plan_normal_piecewise_pathwise(
+    module, owner.id, (1, 2), (1, 0), (SiteEstimator(site=site, estimator="reparam"),)
+)
+assert plan.expected_value == NormalTailMoment(Fraction(1, 2), 0, 1, 2)
+assert plan.expected_tangent == NormalTailMoment(Fraction(1, 2), 0, 1, 0)
+assert plan.at_noise((0,)) == ExactJvp(Fraction(1), Fraction(1))
+```
+
+::: quivers.qiec.normal_piecewise_pathwise
+
 ## Mixed Bernoulli and Normal estimators
 
 `plan_mixed_site_gradient` checks both kinds of request in the same
