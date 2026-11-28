@@ -1116,6 +1116,13 @@ Exhaustion yields a `resource_limit` report with unavailable scores and
 a reason naming the cap. These runtime settings use the existing
 checked handler and portable request format.
 
+For a `RegularStringEPPolicy` with `projection_optimizer="fixed_lipschitz"`,
+`projection_frontiers` can select the initial feature subset for each
+listed variable. The subsets follow their declared candidate order and
+can be empty. Each staged fit checks its residual over the full
+dictionary. The native report continues to describe the existing
+detached regular EP schedule.
+
 ## Checked finite-unrolled string EP
 
 `FiniteStringEPRequest` gives an authored string graph an explicit

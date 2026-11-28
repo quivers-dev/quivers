@@ -20,6 +20,7 @@ from quivers.core.relations.projection import _validate_projection_settings
 from quivers.core.relations.regular_projection import (
     RegularNgramProjection,
     _ProjectionOptimizer,
+    _frontier_indices,
     _maximum_length,
     _require_regular_normalizer,
     _snapshot,
@@ -33,6 +34,26 @@ type _Word = tuple[int, ...]
 type _InitialSites = tuple[
     tuple[int, str, tuple[_Word, ...], tuple[float, ...], float], ...
 ]
+type _FrontierSeeds = tuple[tuple[str, tuple[_Word, ...]], ...]
+
+
+def _validate_frontier_seeds(
+    seeds: _FrontierSeeds | None,
+    features: Mapping[str, tuple[_Word, ...]],
+    optimizer: _ProjectionOptimizer,
+) -> dict[str, tuple[_Word, ...]]:
+    if seeds is None:
+        return {}
+    if optimizer != "fixed_lipschitz":
+        raise ValueError("the feature frontier requires the fixed_lipschitz optimizer")
+    if not isinstance(seeds, tuple):
+        raise ValueError("regular EP frontier seeds require ordered tuples")
+    frontiers = dict(seeds)
+    if len(frontiers) != len(seeds) or not frontiers.keys() <= features.keys():
+        raise ValueError("regular EP frontier seeds must name distinct graph variables")
+    for name, seed in frontiers.items():
+        _frontier_indices(features[name], seed)
+    return frontiers
 
 
 def _validate_initial_values(initial: _InitialSites | None) -> None:
@@ -214,6 +235,7 @@ def _projection(
     optimizer: _ProjectionOptimizer,
     max_moment_evaluations: int | None,
     max_prefix_group_cells: int | None,
+    frontier_seed: tuple[_Word, ...] | None,
 ) -> tuple[RegularNgramProjection, torch.Tensor, torch.Tensor]:
     bounds = reference.bounds
     likelihood = factor.relation
@@ -235,6 +257,7 @@ def _projection(
         optimizer=optimizer,
         max_moment_evaluations=max_moment_evaluations,
         max_prefix_group_cells=max_prefix_group_cells,
+        frontier_seed=frontier_seed,
     )
     return (
         fit,
@@ -288,6 +311,7 @@ def regular_string_ep(
     initial_sites: _InitialSites | None = None,
     max_moment_evaluations: int | None = None,
     max_prefix_group_cells: int | None = None,
+    projection_frontiers: _FrontierSeeds | None = None,
 ) -> RegularStringEPResult:
     """Approximate sum-product over finite regular reference languages.
 
@@ -337,6 +361,11 @@ def regular_string_ep(
     max_prefix_group_cells : int or None
         Maximum stored coefficient indices across prefix groups in
         one penalized site fit.
+    projection_frontiers : tuple or None
+        Variable names paired with initial subsets of their candidate
+        n-grams in candidate order. Each listed site's fixed-step fit
+        may expand its subset after a full residual check. Unlisted
+        variables fit their full dictionaries at every step.
 
     Returns
     -------
@@ -355,6 +384,9 @@ def regular_string_ep(
     _validate_sweeps(max_sweeps, tolerance, damping)
     _validate_projection_settings(projection_tolerance, projection_max_iterations, 0)
     _validate_regular_optimizer(projection_optimizer)
+    frontiers = _validate_frontier_seeds(
+        projection_frontiers, features, projection_optimizer
+    )
     _validate_projection_resources(max_moment_evaluations, max_prefix_group_cells)
     _validate_initial_values(initial_sites)
     if not 0 <= penalty < float("inf"):
@@ -451,6 +483,7 @@ def regular_string_ep(
                         else max_moment_evaluations - moment_evaluations
                     ),
                     max_prefix_group_cells=max_prefix_group_cells,
+                    frontier_seed=frontiers.get(name),
                 )
                 moment_evaluations += fit.moment_evaluations
                 updates.append(RegularStringSiteUpdate(index, name, mass, fit))

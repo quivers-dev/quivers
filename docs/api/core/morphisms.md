@@ -1009,17 +1009,75 @@ states. The result also retains the target's log mass and the site
 scale that matches it. The fit uses a fixed weight snapshot and
 reports its numerical result without differentiating the optimizer.
 
-Every fit uses the full finite candidate vocabulary declared for that
-variable. The nonzero coefficients select the retained features and
-their automaton. The prefix-frontier policy in the original algorithm
-grows the set of coordinates considered during optimization. Here the
-caller supplies that set before the fit. [Cotterell and Eisner (2015), §6.1 and Figure 2](https://aclanthology.org/N15-1094/)
+By default a fit uses the full finite candidate vocabulary declared
+for the variable. Its nonzero coefficients select the retained features
+and their automaton. With the fixed Lipschitz step, an optional
+`frontier_seed` specifies an ordered subset for the first fit stage.
+Each restricted problem evaluates the same prefix-group penalty at
+the zero extension of its coefficient vector.
+
+After a restricted stage, one full-gradient proximal update tests
+stationarity over the whole candidate dictionary. The check uses
+the full-dictionary step and the same prefix groups as the original
+objective. In exact arithmetic, a zero update is equivalent to the
+convex optimality condition. The solver compares its computed
+gradient mapping with the requested tolerance. If the check fails, any
+nonzero update in an excluded coordinate can add that feature to the
+next stage. A feature can enter even when its proper prefixes have
+zero coefficients. Each new stage starts from the previous coefficients
+and shares the remaining iteration and moment budgets. A failed
+restricted solve or a failed full check without further growth has a
+distinct outcome from convergence. [Cotterell and Eisner (2015), §6.1 and Figure 2](https://aclanthology.org/N15-1094/)
+
+A fit can expand at most once per initially excluded coordinate. It
+prepares the full reference and tilted moment charts and computes
+the full tilted moments once. Each subsequent restricted plan uses the
+same reference language and only its current features. A full check
+after an accepted restricted update adds one evaluation of the full
+reference moment chart. The number of moment calls includes every
+full or restricted evaluation. The separate stage sizes, stage-boundary
+checks and restricted evaluation count expose how this work is divided.
+
+Let $C(D)$ be one moment evaluation on candidate dictionary $D$.
+For stage $j$ with subset $A_j$ and $t_j$ trial moment evaluations,
+trial work is $\sum_j t_j C(A_j)$, along with the full chart
+preparation and up to one full moment evaluation and full proximal
+pass per stage boundary. A fit must also compile each strict subset
+that it uses. The useful regime has many trials on a substantially
+smaller chart before a full check. A fit that expands to the whole
+dictionary also pays for its earlier restricted stages. Both policies
+need enough resources for the full chart. This is a local stationarity
+check at working precision. Global posterior and derivative guarantees
+remain outside the regular EP policy.
+
+A fixture places an independently uniform four-position suffix after a
+biased first symbol. The first-symbol feature fits the tilt's bias.
+The four suffix bigram counts have matching expectations under the tilt
+and fitted message. Both strategies fit first-symbol probability
+$4/5 - 2(0.03) = 0.74$ and take the same number of accepted steps.
+Instrumenting the compiled charts, moment passes and prefix shrinks
+gives the following counts.
+
+| Strategy | Moment calls | Active arc visits in moment calls | Prefix-group memberships visited | Charged n-gram compilation work |
+| --- | --- | --- | --- | --- |
+| Full dictionary | 1,570 | 40,836 | 21,966 | 172 |
+| Finite frontier | 1,571 | 18,910 | 3,152 | 188 |
+
+The arc count sums the active query arcs over moment evaluations.
+Each evaluation runs the forward pass and the feature backward pass.
+The prefix count sums the group sizes for each proximal update.
+A separate fixture puts all the signal in a bigram whose unigram
+prefix is constant across words. The frontier expands to the full
+dictionary and pays for its initial restricted stage. Run
+`pytest tests/test_regular_ngram_projection.py -k frontier` to check both
+cases.
 
 For a positive penalty, a candidate gram $g$ contributes $|g|+1$
 coefficient indices to the prefix groups, including the empty prefix.
 The fit checks this sum against `max_prefix_group_cells` before building
-the group lists or their index tensors. A zero penalty allocates no
-prefix groups. For $r$ candidates, $G$ groups and $M$ total memberships,
+the group lists or their index tensors. A frontier charges both
+full and restricted groups when they coexist. A zero penalty
+allocates no prefix groups. For $r$ candidates, $G$ groups and $M$ total memberships,
 one proximal step takes $O(rG+M)$ work. The group index tensors store
 $M$ elements. The candidate feature vectors, trie construction,
 product queries and their temporary tensors have separate costs.
@@ -1058,7 +1116,10 @@ for every site in factor, tape, and feature order. This sets the initial
 iterate and carries no convergence claim. The solver still measures the
 undamped defect at the last accepted iterate, including at a zero sweep
 budget. Total moment evaluations include every attempted local fit of
-this synchronous schedule. `max_moment_evaluations` limits this same
+this synchronous schedule. Pass `projection_frontiers` to select
+initial candidate subsets by variable for the fixed-step optimizer.
+Each local projection starts with its declared subset and may expand
+within its full dictionary. `max_moment_evaluations` limits the same
 cumulative count. The solver checks the remaining budget before each
 target, base or trial evaluation, including trials in a fit that
 fails and every fit in the final diagnostic pass. Exceeding the cap
