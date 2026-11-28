@@ -264,6 +264,7 @@ from quivers.qiec.finite_intervention import (
 from quivers.qiec.finite_resampling import (
     MultinomialResamplingPlan,
     ResamplingAncestor,
+    ResamplingEstimatorAudit,
     ResamplingOutcome,
     ResamplingParticle,
     plan_multinomial_resampling,
@@ -1395,6 +1396,7 @@ __all__ += [
 __all__ += [
     "MultinomialResamplingPlan",
     "ResamplingAncestor",
+    "ResamplingEstimatorAudit",
     "ResamplingOutcome",
     "ResamplingParticle",
     "plan_multinomial_resampling",
