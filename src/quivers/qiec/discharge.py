@@ -173,8 +173,9 @@ class DischargeObstacle(QiecModel):
         ``"case"`` for a case analysis on a value known only at run time
         whose branches do not meet in one continuation, ``"growth"`` for a
         rewriting past the size bounds, and ``"address"`` when a surviving
-        operation can open a runtime shot inside one being discharged or a
-        residual effectful call needs its original clause scope.
+        operation can open a runtime shot inside one being discharged, a
+        residual effectful call needs its original clause scope, or a shared
+        resumption needs its original counter for a surviving address.
         ``"resumption-grade"`` means discharge cannot preserve a clause's
         usage check, including when several shots can reach the same
         unspent one-shot token.
@@ -414,6 +415,9 @@ class _ClauseFrame(_Frame):
     next_shot
         The number of preceding invocations for a one-shot or addressed
         multi-shot clause. It also gives the next ordinal for a shot.
+    shared_by_shots
+        Whether another multi-shot clause can share this live token.
+        Separate symbolic copies cannot establish its next shot ordinal.
     clause_path
         The active clause ancestry in the clause body.
     captured_clauses
@@ -428,6 +432,7 @@ class _ClauseFrame(_Frame):
     resumptions: tuple[int, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     outside_resumptions: tuple[int, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     next_shot: int = 0
+    shared_by_shots: bool = False
     clause_path: _ClausePath = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     captured_clauses: _ClausePath = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
@@ -1559,6 +1564,15 @@ class _Discharger:
                         f"handler `{answering.handler.name}`, whose shots can share its resumption",
                         request.origin.origin,
                     )
+                if self.track_shots and clause.grade is ResumptionGrade.UNRESTRICTED:
+                    captured = tuple(
+                        frame.with_(shared_by_shots=True)
+                        if isinstance(frame, _ClauseFrame)
+                        and frame.grade is ResumptionGrade.UNRESTRICTED
+                        and not frame.shared_by_shots
+                        else frame
+                        for frame in captured
+                    )
                 if self.track_shots:
                     clause_path = (
                         *clause_path,
@@ -1863,12 +1877,19 @@ class _Discharger:
         Raises
         ------
         _Undischarged
-            If the current path would invoke a one-shot resumption again.
+            If the current path would invoke a one-shot resumption again,
+            or its address would depend on a shared multi-shot counter.
         """
         position = next(
             i for i, item in enumerate(stack) if isinstance(item, _ClauseFrame)
         )
         frame = cast(_ClauseFrame, stack[position])
+        if frame.shared_by_shots:
+            raise _Undischarged(
+                "address",
+                "invokes a shared multi-shot resumption whose counter can affect a surviving request",
+                term.origin,
+            )
         one_shot = frame.grade in (ResumptionGrade.AFFINE, ResumptionGrade.LINEAR)
         if one_shot and frame.next_shot:
             raise _Undischarged(
@@ -2857,6 +2878,7 @@ def _same(left: tuple[_Frame, ...], right: tuple[_Frame, ...]) -> bool:
             and isinstance(b, _ClauseFrame)
             and a.serial == b.serial
             and a.next_shot == b.next_shot
+            and a.shared_by_shots == b.shared_by_shots
         )
         or (
             isinstance(a, _ShotFrame)
