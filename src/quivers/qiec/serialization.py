@@ -75,6 +75,7 @@ from quivers.qiec.contracts import (
     FailurePolicy,
     Fold,
     Forest,
+    GroupingRecord,
     Heuristic,
     InterpretationId,
     JudgmentPattern,
@@ -723,6 +724,7 @@ _NODE_CLASSES = (
     PlanRecord,
     RuleJoin,
     BooleanProofWeightRows,
+    GroupingRecord,
 )
 
 _IDS = {_class_tag(class_): class_ for class_ in _ID_CLASSES}

@@ -896,7 +896,7 @@ measure the checked query and its isolated reducer as item count, key
 count, and key depth vary. The benchmark checks the masses and gradients
 at each parameter point in the refit.
 
-When a query maps unguarded lexical item rows with a named key,
+When a query maps lexical item rows with a named key,
 `deduction.grouped_outcomes.plan` identifies the checked mapper, the key
 computation it calls, and the request that groups the results. Its
 `Outcome` uses that same computation identity. With normalization,
@@ -910,8 +910,27 @@ expected table access, the grouping takes time linear in the number of
 rows and the total size of their keys. Collisions can require repeated
 comparisons. The reverse bound covers the grouping's scalar log sums at
 fixed keys and support, including one additional pass over the positive
-rows when normalizing. Proof keys and calls that supply already mapped
-rows emit the ordinary grouping event.
+rows when normalizing.
+
+When the reducer receives supplied key-weight rows and the caller does
+not match a checked named mapping, `deduction.grouped_outcomes.reduction`
+records the actual handler, operation, and nominal row and key types.
+Every input contributes once to its key. The reducer returns each positive
+key in first-occurrence order. Raw reduction permits empty support.
+Normalization requires a positive common total and divides each output
+mass by it. The reducer treats negative infinity as zero and requires
+finite log mass for positive outputs.
+
+For $N$ rows, $D$ distinct keys and $S$ words in their expanded key values,
+forward time is $O(1+N+S)$ under expected bounded probes per lookup.
+Adversarial collisions can increase the bound to $O((D+1)(N+S))$.
+Forward space includes weight lists, cached hash summaries and a traversal
+stack, bounded by $O(1+N+D+S)$. The reverse pass at fixed keys and support
+uses $O(1+N+D)$ additional work and space. Normalization adds a pass over
+the positive rows. Key values arrive already computed, so these bounds
+apply to the reduction stage. Dense indexing would also need a finite key
+enumeration. Sorting would need a total order and a way to recover the
+first-occurrence order.
 
 #### Returning weighted proofs
 

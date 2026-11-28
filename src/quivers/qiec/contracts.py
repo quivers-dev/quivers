@@ -43,6 +43,7 @@ from quivers.core.laws import (
     PLUS_ASSOCIATIVE,
     PLUS_COMMUTATIVE,
     PLUS_SELECTIVE,
+    PLUS_UNIT,
     SEMIMODULE_ACTION,
     SEMIRING_LAWS,
     STAR_LEAST_SOLUTION,
@@ -60,7 +61,15 @@ from quivers.core.laws import (
     requirements,
 )
 from quivers.qiec._models import QiecModel
-from quivers.qiec.identifiers import ComputationId, FamilyId, SiteId, StableId
+from quivers.qiec.identifiers import (
+    ComputationId,
+    ConstructorId,
+    FamilyId,
+    HandlerId,
+    OperationId,
+    SiteId,
+    StableId,
+)
 from quivers.qiec.kinds import IndexBinder
 from quivers.qiec.types import TypeExpr
 
@@ -3114,6 +3123,77 @@ class ComplexityClaim(QiecModel):
             raise ValueError("a parameter of a complexity claim repeats")
 
 
+class GroupingRecord(QiecModel):
+    """The checked reduction of supplied log weights by exact structural keys.
+
+    Each input row contributes once to its key. The result keeps one row
+    per positive key in first-occurrence order. A normalized result divides
+    all its masses by their positive common total.
+
+    Parameters
+    ----------
+    handler, operation
+        The installed handler and reached grouping operation.
+    row_type, key_type
+        The checked closed row-list and key types.
+    empty, entry
+        The exact constructors used for the input and output row list.
+    normalized
+        Whether the successful result divides by a common positive total.
+    input_rows, distinct_keys, positive_rows
+        The supplied rows, all distinct keys, and the positive output rows.
+    algebra, claims
+        The weight algebra and its available law claims.
+    complexity
+        Bounds for the reduction from supplied rows, including its weight derivative.
+    """
+
+    handler: HandlerId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    operation: OperationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    row_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    key_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    empty: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    entry: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    normalized: bool
+    input_rows: int
+    distinct_keys: int
+    positive_rows: int
+    algebra: ClaimSubject
+    claims: tuple[LawClaim, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    complexity: ComplexityClaim = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Require counts of a successful finite grouping.
+
+        Raises
+        ------
+        ValueError
+            If the counts disagree or normalization has an empty result.
+        """
+        if not 0 <= self.positive_rows <= self.distinct_keys <= self.input_rows:
+            raise ValueError(
+                "grouping counts must be positive rows <= keys <= input rows"
+            )
+        if self.input_rows and not self.distinct_keys:
+            raise ValueError("a nonempty grouping input has at least one key")
+        if self.normalized and not self.positive_rows:
+            raise ValueError("normalized grouping requires positive mass")
+
+    def requirements(self) -> tuple[Requirement, ...]:
+        """State the laws used to aggregate keys and preserve positive support.
+
+        Returns
+        -------
+        tuple of Requirement
+            The additive laws and zero-sum-freeness, with division when normalized.
+        """
+        laws = (PLUS_ASSOCIATIVE, PLUS_COMMUTATIVE, PLUS_UNIT, ZERO_SUM_FREE)
+        return requirements(
+            (*laws, DIVISION) if self.normalized else laws, self.algebra
+        )
+
+
 # ---------------------------------------------------------------------------
 # work
 
@@ -4792,6 +4872,7 @@ __all__ = [
     "FailurePolicy",
     "Fold",
     "Forest",
+    "GroupingRecord",
     "Guarantee",
     "Heuristic",
     "InadmissibleContract",
