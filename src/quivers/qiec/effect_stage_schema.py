@@ -31,7 +31,21 @@ type _EmittedHelperStage = Literal[
     "recursive-state",
     "recursive-companion",
 ]
-_HELPER_MANIFEST_TARGETS = frozenset(("pyro", "stan"))
+_HELPER_MANIFEST_TARGETS = frozenset(
+    (
+        "bugs",
+        "church",
+        "edward2",
+        "gen",
+        "jags",
+        "numpyro",
+        "pymc",
+        "pyro",
+        "stan",
+        "turing",
+        "webppl",
+    )
+)
 type _TargetProjection = Literal["source", "discharged", "program-plan"]
 type _ObstacleKind = Literal[
     "foreign",
@@ -258,7 +272,7 @@ class EffectHelperStageRecord(QiecModel):
 
 
 class EffectTargetHelperEvidence(QiecModel):
-    """The QIEC definitions carried by a checked Pyro or Stan artifact.
+    """The QIEC definitions carried by a checked target artifact.
 
     A receipt reports the compiler's definition selection. The selected
     program plan and runtime support code have their own emission paths.
@@ -290,7 +304,9 @@ class EffectTargetHelperEvidence(QiecModel):
         """
         self._validate_recursive_fields()
         if self.emission.target not in _HELPER_MANIFEST_TARGETS:
-            raise ValueError("effect helper evidence requires the Pyro or Stan target")
+            raise ValueError(
+                "effect helper evidence requires a supported target selector"
+            )
         if self.emission.refusals and self.helpers:
             raise ValueError("a refused target cannot claim emitted helper stages")
         stages = {row.computation: row.stage for row in self.helpers}
