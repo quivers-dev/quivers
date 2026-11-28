@@ -2157,10 +2157,11 @@ one in the run's floating dtype.
 The tensor planner also accepts a closed two-constructor case when a pure
 initial call chooses its constructor with a single strict comparison of a Real
 input to a literal. Each arm must call the same direct Bernoulli helper once.
-Its complete source draw address must agree across reached arms. Replay runs
-each nonempty group of rows that shares a constructor and a replayed bit. For
-sampling, up to two additional passes collect the active probabilities at the
-common address before drawing one vector in original row order. Replay needs
+Sampling and default replay require one complete source draw address across
+reached arms. Replay runs each nonempty group of rows that shares a constructor
+and a replayed bit. Sampling uses up to two additional passes to collect the
+active probabilities at the common address before drawing one vector in
+original row order. Replay needs
 at most four passes and sampling needs at most six, regardless of row count.
 Fuel bounds their combined source steps. Only selected rows reach partial
 operations such as division. Crossing the selector threshold changes the
@@ -2169,6 +2170,18 @@ The native Bernoulli law scores probabilities directly, including values
 closer to zero or one than machine epsilon. The case planner checks that the
 reciprocal of the scored mass fits in the working dtype. Replay checks the
 recorded outcome. Sampling checks both possible masses before drawing.
+
+Pass `allow_disjoint_replay=True` to construct a replay-only axis whose
+selected constructors can reach different source addresses. The checked case
+may use one direct draw per arm or the common sampling helper. Each row tape
+must give exactly one Boolean choice at its selected full address. The executor
+checks the address against the reached request and gathers values and scores
+back into row order. The one score column represents the selected occurrence
+in each row, and each row's tape identifies its site. The replay index uses one
+address index and bit per row and at most two distinct addresses. It retains the
+four-pass bound. A replay-only axis refuses sampling before using a generator.
+Supply one `BernoulliRowReplay` per row, using that row's checked scalar address
+and its fixed bit. The exact batch planner retains its common-history contract.
 
 `replay` accepts the same addressed tapes as the exact scalar plan when
 the source satisfies both fragments. The output has one value per row

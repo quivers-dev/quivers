@@ -75,8 +75,9 @@ class _CaseAxis:
         The dominating call and its sole row-dependent comparison.
     constructors, case : tuple, Case
         The constructor results of the selector and their case analysis.
-    draws : tuple of Call
-        The two marked invocations of the same sampling helper.
+    draws : tuple of Call or Perform
+        The two marked arm prefixes. Sampling uses a common helper.
+        Explicit disjoint replay also admits two direct requests.
     """
 
     parameter: int
@@ -85,7 +86,7 @@ class _CaseAxis:
     comparison: PrimitiveApplication
     constructors: tuple[ConstructorValue, ConstructorValue]
     case: Case
-    draws: tuple[Call, Call]
+    draws: tuple[Call | Perform, Call | Perform]
 
 
 def _scoped_call(term: Computation) -> Call | None:
@@ -108,8 +109,8 @@ def _scoped_call(term: Computation) -> Call | None:
 
 def _branch_draw(
     body: Computation, declarations: dict[ComputationId, NamedComputation]
-) -> Call | None:
-    """Find the single direct sampling helper in a case arm's bind prefix.
+) -> Call | Perform | None:
+    """Find the single draw or direct sampling helper in a case arm.
 
     Parameters
     ----------
@@ -120,25 +121,36 @@ def _branch_draw(
 
     Returns
     -------
-    Call or None
-        Its one direct sampling call, if present. The full graph check
+    Call or Perform or None
+        Its one sampling prefix, if present. The full graph check
         separately excludes any other effectful call or request.
     """
     draw = None
     while isinstance(body, Bind):
-        call = _scoped_call(body.first)
-        if call is not None and declarations[call.callee].type.effects != EMPTY_ROW:
+        prefix = body.first
+        if isinstance(prefix, WithTraceAddresses):
+            prefix = prefix.body
+        if isinstance(prefix, Perform):
+            if draw is not None:
+                return None
+            draw = prefix
+        elif (
+            isinstance(prefix, Call)
+            and declarations[prefix.callee].type.effects != EMPTY_ROW
+        ):
             if draw is not None or not isinstance(
-                declarations[call.callee].body, Perform
+                declarations[prefix.callee].body, Perform
             ):
                 return None
-            draw = call
+            draw = prefix
         body = body.then
     return draw
 
 
-def _case_axis(module: QiecModule, owner: NamedComputation) -> _CaseAxis | None:
-    """Recognize a two-constructor case with a common direct sampling helper.
+def _case_axis(
+    module: QiecModule, owner: NamedComputation, *, allow_disjoint_replay: bool = False
+) -> _CaseAxis | None:
+    """Recognize a two-constructor case with one sampling prefix per arm.
 
     Parameters
     ----------
@@ -146,6 +158,8 @@ def _case_axis(module: QiecModule, owner: NamedComputation) -> _CaseAxis | None:
         The validated module containing the selected source.
     owner : NamedComputation
         The scalar Bernoulli entry.
+    allow_disjoint_replay : bool
+        Admit direct draws on both arms for the replay-only axis.
 
     Returns
     -------
@@ -199,7 +213,14 @@ def _case_axis(module: QiecModule, owner: NamedComputation) -> _CaseAxis | None:
         return None
     first = _branch_draw(after.branches[0].body, declarations)
     second = _branch_draw(after.branches[1].body, declarations)
-    if first is None or second is None or first.callee != second.callee:
+    if not (
+        isinstance(first, Call)
+        and isinstance(second, Call)
+        and first.callee == second.callee
+        or allow_disjoint_replay
+        and isinstance(first, Perform)
+        and isinstance(second, Perform)
+    ):
         return None
     return _CaseAxis(
         owner.parameters.index(argument.local),
@@ -255,6 +276,10 @@ def _check_tensor_terms(
         If an active term could inspect the row axis or has no tensor rule.
     """
     declarations = {item.id: item for item in module.computations}
+    case_requests = tuple(
+        declarations[draw.callee].body if isinstance(draw, Call) else draw
+        for draw in (() if case is None else case.draws)
+    )
     seen = {owner.id}
     pending: list[Computation | Value] = [owner.body]
     selectors = draws = 0
@@ -284,15 +309,20 @@ def _check_tensor_terms(
                     selectors += 1
                 if declarations[term.callee].type.effects != EMPTY_ROW:
                     if all(term is not draw for draw in case.draws):
-                        raise JvpUnsupported("tensor cases need one common draw")
+                        raise JvpUnsupported(
+                            "tensor cases need one checked draw per arm"
+                        )
                     draws += 1
             pending.extend(term.arguments)
             if term.callee not in seen:
                 seen.add(term.callee)
                 pending.append(declarations[term.callee].body)
         elif isinstance(term, Perform):
-            if case is not None and term is not declarations[case.draws[0].callee].body:
-                raise JvpUnsupported("tensor cases need one common draw")
+            if case is not None:
+                if all(term is not request for request in case_requests):
+                    raise JvpUnsupported("tensor cases need one checked draw per arm")
+                if any(term is draw for draw in case.draws):
+                    draws += 1
             sampleable = term.request.arguments[1]
             assert isinstance(sampleable, DistributionValue)
             pending.append(_probability_argument(sampleable))
@@ -343,7 +373,9 @@ class BernoulliTensorResult:
     log_scores : torch.Tensor
         The fixed-outcome log probability of each request, laid out as
         rows by request occurrence. Differentiation of these scores holds
-        the Boolean outcomes fixed.
+        the Boolean outcomes fixed. With disjoint replay, the same column
+        may refer to different source addresses across rows. The tapes
+        give each row's actual address.
     tapes : tuple[BernoulliRowReplay, ...]
         The original source addresses and choices lifted to the row axis.
     source_passes : int
@@ -572,6 +604,8 @@ class BernoulliTensorAxis:
     fragment are admitted. Literal Boolean decisions use one pass. A
     two-constructor case with one strict scalar selector and a common direct
     Bernoulli helper may use bounded passes over the reached row subsets.
+    Explicit disjoint replay permits one addressed draw per constructor
+    and keeps each row's supplied outcome and original request address.
     Shared inputs are scalars and local inputs are tensor columns. Draws
     and log scores keep the row axis even when a probability is shared.
 
@@ -587,6 +621,9 @@ class BernoulliTensorAxis:
         How many initial source parameters are shared across rows.
     max_rows, fuel : int
         The maximum number of rows and source steps in one invocation.
+    allow_disjoint_replay : bool
+        Use only replay on the checked two-constructor case. Each selected
+        constructor can use its own complete source request address.
 
     Raises
     ------
@@ -605,9 +642,12 @@ class BernoulliTensorAxis:
         *,
         max_rows: int = 256,
         fuel: int = 50_000,
+        allow_disjoint_replay: bool = False,
     ) -> None:
         _validate_limit("max_rows", max_rows)
         _validate_limit("fuel", fuel)
+        if type(allow_disjoint_replay) is not bool:
+            raise ValueError("allow_disjoint_replay must be a Boolean")
         if not isinstance(axis, str) or not axis.strip():
             raise ValueError("a Bernoulli tensor axis needs a nonempty label")
         fragment = "Bernoulli tensor axis"
@@ -623,7 +663,9 @@ class BernoulliTensorAxis:
             )
             _check_tensor_terms(module, self._owner)
         except JvpUnsupported:
-            self._case = _case_axis(module, self._owner)
+            self._case = _case_axis(
+                module, self._owner, allow_disjoint_replay=allow_disjoint_replay
+            )
             if self._case is None:
                 raise
             _check_first_order_graph(
@@ -635,8 +677,13 @@ class BernoulliTensorAxis:
                 allow_closed_cases=True,
             )
             _check_tensor_terms(module, self._owner, self._case)
+        if allow_disjoint_replay and self._case is None:
+            raise JvpUnsupported(
+                "disjoint Bernoulli replay needs a two-constructor case"
+            )
         self._module = module
         self._axis = axis
+        self._allow_disjoint_replay = allow_disjoint_replay
         self._shared_arity = shared_arity
         self._max_rows = max_rows
         self._fuel = fuel
@@ -679,6 +726,88 @@ class BernoulliTensorAxis:
                 "tensor axis inputs need finite dense floats in one domain"
             )
 
+    def _validate_replay_rows(
+        self,
+        tapes: tuple[BernoulliRowReplay, ...],
+        row_count: int,
+        *,
+        single_choice: bool = False,
+    ) -> None:
+        """Check row identity and Boolean choices before constructing replay columns.
+
+        Parameters
+        ----------
+        tapes : tuple[BernoulliRowReplay, ...]
+            The supplied source tapes in caller row order.
+        row_count : int
+            The number of rows in the input tensor.
+        single_choice : bool
+            Require one choice per row before inspecting any choices.
+
+        Raises
+        ------
+        ValueError
+            If a row identity, choice type or tape count differs.
+        """
+        if len(tapes) != row_count:
+            raise ValueError("tensor replay needs one addressed tape per row")
+        for ordinal, tape in enumerate(tapes):
+            if single_choice and len(tape.choices) != 1:
+                raise ValueError(
+                    "disjoint tensor replay needs one addressed draw per row"
+                )
+            if (
+                tape.axis != self._axis
+                or type(tape.ordinal) is not int
+                or tape.ordinal != ordinal
+                or any(type(bit) is not bool for _, bit in tape.choices)
+            ):
+                raise ValueError(
+                    "tensor replay tapes must match the axis and address order"
+                )
+
+    def _replay_case_columns(
+        self, tapes: tuple[BernoulliRowReplay, ...], rows: torch.Tensor
+    ) -> tuple[tuple[_Address, ...], torch.Tensor, torch.Tensor]:
+        """Index one full-address Boolean choice per row for disjoint replay.
+
+        Parameters
+        ----------
+        tapes : tuple[BernoulliRowReplay, ...]
+            The original row tapes in ordinal order.
+        rows : torch.Tensor
+            The row count and physical device.
+
+        Returns
+        -------
+        tuple[tuple[_Address, ...], torch.Tensor, torch.Tensor]
+            At most two addresses, the row's index into them, and its choice.
+
+        Raises
+        ------
+        ValueError
+            If any tape lacks one choice or more than two addresses occur.
+        """
+        self._validate_replay_rows(tapes, rows.shape[0], single_choice=True)
+        addresses: list[_Address] = []
+        labels: list[int] = []
+        bits: list[bool] = []
+        for tape in tapes:
+            ((address, bit),) = tape.choices
+            if address not in addresses:
+                if len(addresses) == 2:
+                    raise ValueError(
+                        "disjoint tensor replay needs at most two original addresses"
+                    )
+                addresses.append(address)
+            labels.append(addresses.index(address))
+            bits.append(bit)
+        return (
+            tuple(addresses),
+            rows.new_tensor(labels, dtype=torch.long),
+            rows.new_tensor(bits, dtype=torch.bool),
+        )
+
     def _replay_columns(
         self, tapes: tuple[BernoulliRowReplay, ...], rows: torch.Tensor
     ) -> tuple[tuple[_Address, ...], torch.Tensor]:
@@ -701,20 +830,14 @@ class BernoulliTensorAxis:
         ValueError
             If any axis, ordinal, address order, outcome type or count disagrees.
         """
-        if len(tapes) != rows.shape[0]:
-            raise ValueError("tensor replay needs one addressed tape per row")
+        self._validate_replay_rows(tapes, rows.shape[0])
         shape = tuple(address for address, _ in tapes[0].choices)
-        for ordinal, tape in enumerate(tapes):
-            if (
-                tape.axis != self._axis
-                or type(tape.ordinal) is not int
-                or tape.ordinal != ordinal
-                or tuple(address for address, _ in tape.choices) != shape
-                or any(type(bit) is not bool for _, bit in tape.choices)
-            ):
-                raise ValueError(
-                    "tensor replay tapes must match the axis and address order"
-                )
+        if any(
+            tuple(address for address, _ in tape.choices) != shape for tape in tapes
+        ):
+            raise ValueError(
+                "tensor replay tapes must match the axis and address order"
+            )
         bits = torch.tensor(
             tuple(tuple(bit for _, bit in tape.choices) for tape in tapes),
             device=rows.device,
@@ -753,9 +876,9 @@ class BernoulliTensorAxis:
             If the result, domain or replay is invalid.
         """
         self._inputs(shared, rows)
-        replay = None if tapes is None else self._replay_columns(tapes, rows)
         if self._case is not None:
-            return self._run_case(self._case, shared, rows, tapes, replay, generator)
+            return self._run_case(self._case, shared, rows, tapes, generator)
+        replay = None if tapes is None else self._replay_columns(tapes, rows)
         evaluator = _BernoulliTensorMachine(
             self._module, rows, replay, generator, self._fuel
         )
@@ -801,7 +924,6 @@ class BernoulliTensorAxis:
         shared: torch.Tensor,
         rows: torch.Tensor,
         tapes: tuple[BernoulliRowReplay, ...] | None,
-        replay: tuple[tuple[_Address, ...], torch.Tensor] | None,
         generator: torch.Generator | None,
     ) -> BernoulliTensorResult:
         """Execute only the nonempty subsets that select each constructor and bit.
@@ -814,8 +936,6 @@ class BernoulliTensorAxis:
             The validated shared and row-local inputs.
         tapes : tuple of BernoulliRowReplay or None
             The original complete tapes, when replaying.
-        replay : tuple or None
-            Their common address and Boolean vector, when replaying.
         generator : torch.Generator or None
             The generator for a single source-ordered Bernoulli vector.
 
@@ -831,7 +951,7 @@ class BernoulliTensorAxis:
         JvpLimit
             If the passes together exhaust the source step budget.
         JvpUnsupported
-            If the reached prefixes do not share one source address.
+            If sampled prefixes do not share one source address.
         ValueError
             If the replay differs from the selected computations.
         """
@@ -910,7 +1030,8 @@ class BernoulliTensorAxis:
             lane_steps += index.numel() * evaluator._steps
             return value, evaluator
 
-        if replay is None:
+        labels = None
+        if tapes is None:
             probs = rows.new_zeros(count)
             address = None
             for tag in tags:
@@ -927,17 +1048,32 @@ class BernoulliTensorAxis:
                 address = pending.address
                 probs = probs.index_copy(0, index, pending.probability)
             assert address is not None
-            shape = (address,)
+            addresses = (address,)
             bits = torch.bernoulli(probs, generator=generator).to(torch.bool)
+        elif self._allow_disjoint_replay:
+            addresses, labels, bits = self._replay_case_columns(tapes, rows)
         else:
-            shape, columns = replay
-            if len(shape) != 1:
+            addresses, columns = self._replay_columns(tapes, rows)
+            if len(addresses) != 1:
                 raise ValueError("tensor case replay needs one common addressed draw")
             bits = columns[:, 0]
 
         values = rows.new_zeros(count)
         scores = rows.new_zeros((count, 1))
         for tag in tags:
+            shape = addresses
+            if labels is not None:
+                if not bool(tag.any()):
+                    continue
+                shape = tuple(
+                    address
+                    for index, address in enumerate(addresses)
+                    if bool((tag & (labels == index)).any())
+                )
+                if len(shape) != 1:
+                    raise ValueError(
+                        "each constructor cohort needs one original draw address"
+                    )
             for bit in (False, True):
                 index = (tag & (bits == bit)).nonzero().squeeze(1)
                 if index.numel() == 0:
@@ -956,7 +1092,7 @@ class BernoulliTensorAxis:
             raise ValueError("tensor axis outputs must be finite")
         if tapes is None:
             tapes = tuple(
-                BernoulliRowReplay(self._axis, ordinal, ((shape[0], bit),))
+                BernoulliRowReplay(self._axis, ordinal, ((addresses[0], bit),))
                 for ordinal, bit in enumerate(bits.tolist())
             )
         return BernoulliTensorResult(values, scores, tapes, passes, steps, lane_steps)
@@ -1024,7 +1160,13 @@ class BernoulliTensorAxis:
             If the input tensors or probabilities fail a check.
         JvpLimit
             If the row or machine step limit is exceeded.
+        JvpUnsupported
+            If this axis was checked for disjoint replay only.
         """
+        if self._allow_disjoint_replay:
+            raise JvpUnsupported(
+                "a disjoint Bernoulli tensor axis supports replay only"
+            )
         return self._run(shared, rows, None, generator)
 
 
