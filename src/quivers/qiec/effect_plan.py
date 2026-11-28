@@ -7,7 +7,7 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
-from quivers.qiec.contracts import DerivativeSemantics, SiteEstimator
+from quivers.qiec.contracts import DerivativeSemantics, Rational, SiteEstimator
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.derivative_rules import (
     RationalDerivativeDecision,
@@ -34,14 +34,17 @@ from quivers.qiec.effect_laws import (
 )
 from quivers.qiec.effect_stage_schema import (
     EffectClaimRecord,
+    EffectDerivativeRequest,
     EffectHelperStageRecord,
     EffectStageRecord,
     EffectTargetClaimEvidence,
+    EffectTargetDerivativeEvidence,
     EffectTargetEvidence,
     EffectTargetHelperEvidence,
     _ClaimStatus,
     _HELPER_MANIFEST_TARGETS,
     _HelperProjection,
+    _NativeJvpOutcome,
     _Stage,
     _TargetProjection,
     _validate_claim_limits,
@@ -852,8 +855,10 @@ class EffectPlan:
             raise ValueError(
                 f"effect helper evidence is unavailable for target `{target}`"
             )
-        emission, helpers = self._target_receipt(target, include_helpers=True)
-        return EffectTargetHelperEvidence(emission=emission, helpers=helpers)
+        emission, report = self._target_receipt(target, include_helpers=True)
+        return EffectTargetHelperEvidence(
+            emission=emission, helpers=report._helper_stages
+        )
 
     def verify_target_helper_evidence(
         self, evidence: EffectTargetHelperEvidence
@@ -880,9 +885,99 @@ class EffectPlan:
             raise ValueError("target helper evidence disagrees with checked emission")
         return observed
 
+    def target_derivative_evidence(
+        self, request: EffectDerivativeRequest
+    ) -> EffectTargetDerivativeEvidence:
+        """Record the selected artifact and the requested exact observations.
+
+        Parameters
+        ----------
+        request : EffectDerivativeRequest
+            The target, coordinates, nominal rule and check bounds.
+
+        Returns
+        -------
+        EffectTargetDerivativeEvidence
+            The rechecked artifact and its scoped QIEC derivative observations.
+
+        Raises
+        ------
+        ValueError
+            If the checked source is stale or the coordinates are malformed.
+        """
+        emission, report = self._target_receipt(request.target, derivative=request)
+        native = report.native_jvp
+        source = staged = None
+        obstacle = report.native_obstacle
+        if native is not None:
+            source = _native_jvp_outcome(native.source, native.source_obstacle)
+            staged = _native_jvp_outcome(native.staged, native.staged_obstacle)
+        elif request.arguments is not None and emission.refusals:
+            obstacle = "qiec:target-stage:export-refused"
+
+        decision = report.rule_decision
+        status: _ClaimStatus | None = None
+        domain = None
+        if decision is not None:
+            status = "checked" if decision.certified else "refuted"
+            domain = tuple(
+                (powers, Rational.of(value))
+                for powers, value in decision.domain_polynomial
+            )
+        elif request.rule is not None:
+            status = "unresolved"
+        return EffectTargetDerivativeEvidence(
+            emission=emission,
+            request=request,
+            native_source=source,
+            native_staged=staged,
+            native_obstacle=obstacle,
+            rule_status=status,
+            rule_domain=domain,
+            rule_obstacle=report.rule_obstacle,
+        )
+
+    def verify_target_derivative_evidence(
+        self,
+        evidence: EffectTargetDerivativeEvidence,
+        *,
+        request: EffectDerivativeRequest,
+    ) -> EffectTargetDerivativeEvidence:
+        """Repeat the exact checks under the independently expected request.
+
+        Parameters
+        ----------
+        evidence : EffectTargetDerivativeEvidence
+            The detached receipt to verify.
+        request : EffectDerivativeRequest
+            The verifier's expected target, checks and bounds.
+
+        Returns
+        -------
+        EffectTargetDerivativeEvidence
+            The newly checked matching receipt.
+
+        Raises
+        ------
+        ValueError
+            If the request, artifact or derivative observation differs.
+        """
+        if evidence.request != request:
+            raise ValueError("target derivative evidence names a different request")
+        observed = self.target_derivative_evidence(request)
+        if observed != evidence:
+            raise ValueError(
+                "target derivative evidence disagrees with checked emission or derivatives"
+            )
+        return observed
+
     def _target_receipt(
-        self, target: str, *, include_helpers: bool = False
-    ) -> tuple[EffectTargetEvidence, tuple[EffectHelperStageRecord, ...]]:
+        self,
+        target: str,
+        *,
+        include_helpers: bool = False,
+        derivative: EffectDerivativeRequest | None = None,
+    ) -> tuple[EffectTargetEvidence, EffectTargetReport]:
         """Observe the rechecked target and its optional helper selection.
 
         Parameters
@@ -891,11 +986,13 @@ class EffectPlan:
             The public backend key.
         include_helpers : bool
             Collect the supported renderer's helper manifest.
+        derivative : EffectDerivativeRequest or None
+            The optional exact derivative request for this target.
 
         Returns
         -------
-        tuple[EffectTargetEvidence, tuple[EffectHelperStageRecord, ...]]
-            The existing receipt and the requested helper rows.
+        tuple[EffectTargetEvidence, EffectTargetReport]
+            The existing receipt and the report with the requested observations.
 
         Raises
         ------
@@ -910,11 +1007,23 @@ class EffectPlan:
         ) != _module_digest(self.discharge.module):
             raise ValueError("the effect plan's discharge differs from checked source")
         plan = replace(self, discharge=discharge)
-        report = (
-            plan.check_target(target, _include_helper_stages=True)
-            if include_helpers
-            else plan.check_target(target)
-        )
+        if derivative is not None:
+            report = plan.check_target(
+                target,
+                arguments=None
+                if derivative.arguments is None
+                else tuple(value.fraction for value in derivative.arguments),
+                direction=None
+                if derivative.direction is None
+                else tuple(value.fraction for value in derivative.direction),
+                derivative_rule=derivative.rule,
+                fuel=derivative.fuel,
+                max_rule_work=derivative.max_rule_work,
+            )
+        elif include_helpers:
+            report = plan.check_target(target, _include_helper_stages=True)
+        else:
+            report = plan.check_target(target)
         receipt = EffectTargetEvidence(
             source_digest=_module_digest(source),
             computation=self.computation,
@@ -933,7 +1042,7 @@ class EffectPlan:
             artifact_digest=report._artifact_digest,
             refusals=report.refusals,
         )
-        return receipt, report._helper_stages
+        return receipt, report
 
     def verify_target_evidence(
         self, evidence: EffectTargetEvidence
@@ -1049,6 +1158,29 @@ class EffectPlan:
                 "target claim evidence requires the plan's checked claim request"
             )
         return request
+
+
+def _native_jvp_outcome(
+    result: ExactJvp | None, obstacle: str | None
+) -> _NativeJvpOutcome:
+    """Convert a native graph's result or refusal to its portable representation.
+
+    Parameters
+    ----------
+    result : ExactJvp or None
+        The actual exact primal and tangent, when computed.
+    obstacle : str or None
+        The reference reason when the graph refused.
+
+    Returns
+    -------
+    tuple[Rational, Rational] or str
+        The exact values or the existing diagnostic.
+    """
+    if result is None:
+        assert obstacle is not None
+        return obstacle
+    return Rational.of(result.value), Rational.of(result.tangent)
 
 
 def _emitted_helper_stages(
