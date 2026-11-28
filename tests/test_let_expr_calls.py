@@ -85,6 +85,8 @@ class TestBuiltinPrimitives:
         elif name == "cholesky":
             # The factorization reads a square positive-definite matrix.
             x = x @ x.T + torch.eye(4)
+        elif name == "projective_tree_partition":
+            x = x[:, : x.shape[0]]
         fn = _compile(_call(name, _var("x")))
         out = fn({"x": x})
         # min/max/argmin/argmax etc collapse the last axis; sum/mean
