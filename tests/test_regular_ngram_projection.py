@@ -333,3 +333,210 @@ def test_prefix_group_limit_precedes_group_allocation_and_counts_root(monkeypatc
     )
     assert unpenalized.regularization.item() == 0.0
     assert calls == [cells]
+
+
+def _suffix_frontier_fixture():
+    tape = StringSet(alphabet=FinSet(name="PrefixAndSuffix", cardinality=4))
+    suffix_length = 4
+    topology = RelationTopology(
+        (tape,),
+        0,
+        suffix_length + 2,
+        (
+            Arc(0, 1, (0,), 0),
+            Arc(0, 1, (1,), 1),
+            *(
+                Arc(state, state + 1, (symbol,), 0)
+                for state in range(1, suffix_length + 1)
+                for symbol in (2, 3)
+            ),
+        ),
+        (Boundary(0, 0),),
+        (Boundary(suffix_length + 1, 0),),
+        ("unit", "first-one"),
+    )
+    base = RationalRelation(
+        topology, torch.zeros(2, dtype=torch.float64), algebra=LOG_PROB
+    )
+    likelihood = RationalRelation(
+        topology, base._weights().new_tensor([0.0, log(4)]), algebra=LOG_PROB
+    )
+    features = ((1,), *product((2, 3), repeat=2))
+    return base, likelihood, features
+
+
+def test_frontier_saves_measured_sparse_trial_work_with_independent_suffix(
+    monkeypatch, record_property
+):
+    base, likelihood, features = _suffix_frontier_fixture()
+    options = _POLICY | dict(penalty=0.03, tolerance=2e-7, optimizer="fixed_lipschitz")
+    evaluated = []
+    compiled = []
+    proxied = []
+    moment = regular_projection._MomentPlan.__call__
+    compile_ngram = regular_projection.NgramMessagePlan.__init__
+    prox = regular_projection._prefix_prox
+
+    def observed_moment(plan, coefficients):
+        work = plan._query.work
+        evaluated.append((coefficients.numel(), work.active_states, work.active_arcs))
+        return moment(plan, coefficients)
+
+    def observed_compile(plan, *args, **kwargs):
+        compile_ngram(plan, *args, **kwargs)
+        compiled.append(
+            (
+                len(plan.features),
+                plan.n_states,
+                len(plan._topology.arcs),
+                plan._construction_work,
+            )
+        )
+
+    def observed_prox(coefficients, groups, threshold):
+        proxied.append((coefficients.numel(), sum(group.numel() for group in groups)))
+        return prox(coefficients, groups, threshold)
+
+    monkeypatch.setattr(regular_projection._MomentPlan, "__call__", observed_moment)
+    monkeypatch.setattr(
+        regular_projection.NgramMessagePlan, "__init__", observed_compile
+    )
+    monkeypatch.setattr(regular_projection, "_prefix_prox", observed_prox)
+
+    def compare(seed):
+        evaluated.clear()
+        compiled.clear()
+        proxied.clear()
+        fit = penalized_regular_ngram_projection(
+            base,
+            likelihood,
+            features,
+            frontier_seed=seed,
+            max_prefix_group_cells=16,
+            **options,
+        )
+        assert fit.moment_evaluations == len(evaluated)
+        # The suffix is uniform and independent of the first symbol. At
+        # the active optimum, no suffix gradient is left. Two prefix
+        # groups penalize the first coordinate, so q(1)=4/5-2*.03.
+        assert fit.status == "converged"
+        assert fit.fitted_moments.tolist() == pytest.approx(
+            [0.74, 0.75, 0.75, 0.75, 0.75], abs=3e-7
+        )
+        assert fit.active_features == ((1,),)
+        assert fit.coefficients[0].item() == pytest.approx(log(0.74 / 0.26), abs=2e-6)
+        return fit, tuple(evaluated), tuple(compiled), tuple(proxied)
+
+    # A strict subset fit holds both its groups and the full groups.
+    with pytest.raises(RelationLimitError, match="max_prefix_group_cells"):
+        penalized_regular_ngram_projection(
+            base,
+            likelihood,
+            features,
+            frontier_seed=((1,),),
+            max_prefix_group_cells=15,
+            **options,
+        )
+
+    baseline, full, full_build, full_prox = compare(None)
+    frontier, subset, subset_build, subset_prox = compare(((1,),))
+    assert frontier.frontier_sizes == (1,) and frontier.frontier_checks == 1
+    assert frontier.restricted_moment_evaluations == sum(n == 1 for n, *_ in subset)
+    assert len(subset) - frontier.restricted_moment_evaluations == 3
+    assert frontier.iterations == baseline.iterations
+    torch.testing.assert_close(frontier.objective_change, baseline.objective_change)
+    assert sum(arcs for _, _, arcs in subset) < 0.65 * sum(arcs for _, _, arcs in full)
+    assert sum(cells for _, cells in subset_prox) < 0.25 * sum(
+        cells for _, cells in full_prox
+    )
+    assert len(subset_build) == len(full_build) + 1
+    assert sum(states for _, states, _, _ in subset_build) > sum(
+        states for _, states, _, _ in full_build
+    )
+    for mode, evaluated, compiled, proxied in (
+        ("full", full, full_build, full_prox),
+        ("frontier", subset, subset_build, subset_prox),
+    ):
+        record_property(f"{mode}_moment_calls", len(evaluated))
+        record_property(f"{mode}_moment_arc_visits", sum(row[2] for row in evaluated))
+        record_property(f"{mode}_prefix_group_visits", sum(row[1] for row in proxied))
+        record_property(f"{mode}_compile_work", sum(row[3] for row in compiled))
+
+
+@pytest.mark.parametrize("extra_candidate", [False, True])
+def test_full_frontier_check_can_grow_a_child_of_a_zero_parent(
+    monkeypatch, extra_candidate
+):
+    tape = StringSet(alphabet=FinSet(name="Three", cardinality=3))
+    topology = RelationTopology(
+        (tape,),
+        0,
+        3,
+        (Arc(0, 1, (0,), 0), Arc(1, 2, (1,), 1), Arc(1, 2, (2,), 0)),
+        (Boundary(0, 0),),
+        (Boundary(2, 0),),
+        ("unit", "target"),
+    )
+    base = RationalRelation(
+        topology, torch.zeros(2, dtype=torch.float64), algebra=LOG_PROB
+    )
+    likelihood = RationalRelation(
+        topology, base._weights().new_tensor([0.0, log(9)]), algebra=LOG_PROB
+    )
+    features = ((0,), (0, 1), (2, 2)) if extra_candidate else ((0,), (0, 1))
+    options = _POLICY | dict(penalty=0.1, tolerance=1e-9, optimizer="fixed_lipschitz")
+
+    def solve():
+        return penalized_regular_ngram_projection(
+            base, likelihood, features, frontier_seed=((0,),), **options
+        )
+
+    fit = solve()
+    # The prefix count is always one. The child distinguishes the words
+    # and pays three times the penalty, so q(01)=.9-.3.
+    assert fit.status == "converged"
+    assert fit.frontier_sizes == (1, 2) and fit.frontier_checks == 2
+    assert (fit.restricted_moment_evaluations > 0) is extra_candidate
+    assert fit.coefficients[:2].tolist() == pytest.approx([0.0, log(1.5)], abs=1e-8)
+    assert fit.fitted_moments[:2].tolist() == pytest.approx([1.0, 0.6], abs=1e-9)
+    if extra_candidate:
+        assert fit.coefficients[-1].item() == fit.fitted_moments[-1].item() == 0.0
+
+    restricted = penalized_regular_ngram_projection(
+        base, likelihood, features[:1], **options
+    )
+    assert restricted.status == "converged"
+    assert restricted.coefficients.tolist() == [0.0]
+    assert fit.objective_change.item() < restricted.objective_change.item() - 0.02
+
+    with pytest.raises(RelationLimitError, match="max_moment_evaluations"):
+        penalized_regular_ngram_projection(
+            base,
+            likelihood,
+            features,
+            frontier_seed=((0,),),
+            max_moment_evaluations=fit.moment_evaluations - 1,
+            **options,
+        )
+
+    no_steps = penalized_regular_ngram_projection(
+        base,
+        likelihood,
+        features,
+        frontier_seed=((0,),),
+        **(options | dict(max_iterations=0)),
+    )
+    assert no_steps.status == "limit" and no_steps.iterations == 0
+    assert no_steps.frontier_sizes == (1,) and no_steps.optimality_residual > 0.09
+
+    original = regular_projection._proximal_candidate
+
+    def omit_inactive(coefficients, gradient, step, groups, penalty):
+        if coefficients.numel() == len(features):
+            gradient = gradient.masked_fill(coefficients == 0, 0.0)
+        return original(coefficients, gradient, step, groups, penalty)
+
+    monkeypatch.setattr(regular_projection, "_proximal_candidate", omit_inactive)
+    mutated = solve()
+    assert mutated.status == "converged" and mutated.frontier_sizes == (1,)
+    assert abs(mutated.fitted_moments[1].item() - 0.6) > 0.09

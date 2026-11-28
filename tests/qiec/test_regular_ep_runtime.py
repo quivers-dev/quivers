@@ -367,3 +367,40 @@ def test_regular_belief_refuses_same_shape_substitution_and_reports_foreign_targ
         item.computation == "belief" and request.handler_name in item.reason
         for item in report.obstacles
     )
+
+
+def test_native_regular_ep_can_select_checked_finite_projection_frontiers():
+    _, module, request, parameters, owner = _fixture()
+    policy = RegularStringEPPolicy(
+        config=request.config, projection_optimizer="fixed_lipschitz"
+    )
+    frontiers = (("word", ((0,),)),)
+    provider = RegularStringEPRuntimeProvider(
+        request, parameters, policy=policy, projection_frontiers=frontiers
+    )
+    for weight in (3.0, 5.0):
+        with torch.no_grad():
+            owner.fill_(log(weight))
+        status, _, _, _, _, available, scores, _ = _run(module, provider).value
+        assert status == "converged" and available.item()
+        assert scores.exp().tolist() == pytest.approx(
+            [1 / (weight + 1), 0.0, weight / (weight + 1)], abs=3e-12
+        )
+        assert not scores.requires_grad
+
+    result = policy.infer(request.graph, parameters, projection_frontiers=frontiers)
+    fit = result.updates[0].fit
+    assert fit.frontier_sizes == (1,) and fit.frontier_checks == 1
+    assert fit.restricted_moment_evaluations > 0
+
+    with pytest.raises(ValueError, match="fixed_lipschitz"):
+        RegularStringEPRuntimeProvider(
+            request, parameters, projection_frontiers=frontiers
+        )
+    with pytest.raises(ValueError, match="full candidate order"):
+        RegularStringEPRuntimeProvider(
+            request,
+            parameters,
+            policy=policy,
+            projection_frontiers=(("word", ((1,), (0,))),),
+        )

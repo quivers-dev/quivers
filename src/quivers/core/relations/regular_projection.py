@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 from math import nextafter
@@ -69,6 +70,9 @@ class RegularNgramProjection:
     The objective change is relative to the unpenalized base at zero.
     Moment evaluations count both initial distributions and every trial
     fitted distribution, including rejected backtracking trials.
+    A finite frontier records the candidate count at each stage, the
+    number of full-domain residual checks, and the number of moments
+    evaluated with a strict subset of the candidate dictionary.
     """
 
     status: Literal["converged", "limit", "stalled"]
@@ -88,6 +92,9 @@ class RegularNgramProjection:
     retained_states: int
     optimizer: _ProjectionOptimizer = "backtracking"
     moment_evaluations: int = 0
+    frontier_sizes: tuple[int, ...] = ()
+    frontier_checks: int = 0
+    restricted_moment_evaluations: int = 0
 
     @property
     def log_site_scale(self) -> torch.Tensor:
@@ -127,6 +134,233 @@ class _MomentPlan:
         return normalizer.detach(), torch.zeros_like(
             self._probe
         ) if moment is None else moment.detach()
+
+
+@dataclass(frozen=True, slots=True)
+class _Optimum:
+    coefficients: torch.Tensor
+    normalizer: torch.Tensor
+    moments: torch.Tensor
+    status: Literal["converged", "limit", "stalled"]
+    iterations: int
+    residual: float
+
+
+def _proximal_candidate(
+    coefficients: torch.Tensor,
+    gradient: torch.Tensor,
+    step: float,
+    groups: tuple[torch.Tensor, ...],
+    penalty: float,
+) -> torch.Tensor:
+    candidate = coefficients - step * gradient
+    return _prefix_prox(candidate, groups, step * penalty) if penalty else candidate
+
+
+def _residual(displacement: torch.Tensor, step: float) -> float:
+    return displacement.abs().max().item() / step if displacement.numel() else 0.0
+
+
+def _fit_coefficients(
+    coefficients: torch.Tensor,
+    normalizer: torch.Tensor,
+    fitted: torch.Tensor,
+    target: torch.Tensor,
+    evaluate: Callable[[torch.Tensor], tuple[torch.Tensor, torch.Tensor]],
+    groups: tuple[torch.Tensor, ...],
+    *,
+    penalty: float,
+    tolerance: float,
+    max_iterations: int,
+    guaranteed_step: float,
+    optimizer: _ProjectionOptimizer,
+) -> _Optimum:
+    step = 1.0 if optimizer == "backtracking" else guaranteed_step
+    roundoff = 8 * torch.finfo(coefficients.dtype).eps
+    status: Literal["converged", "limit", "stalled"] = "limit"
+    iteration = 0
+    residual = float("inf")
+    for iteration in range(max_iterations + 1):
+        accepted = None
+        gradient = fitted - target
+        while True:
+            candidate = _proximal_candidate(
+                coefficients, gradient, step, groups, penalty
+            )
+            displacement = candidate - coefficients
+            residual = _residual(displacement, step)
+            if not residual < float("inf"):
+                status = "stalled"
+                break
+            if residual <= tolerance:
+                status = "converged"
+                break
+            if iteration == max_iterations:
+                break
+
+            proposed_normalizer, proposed_moments = evaluate(candidate)
+            if step != guaranteed_step:
+                linear = fitted @ displacement
+                quadratic = displacement.square().sum() / (2 * step)
+                gain = proposed_normalizer - normalizer
+                slack = (
+                    roundoff
+                    * torch.stack(
+                        (
+                            normalizer.abs(),
+                            proposed_normalizer.abs(),
+                            linear.abs(),
+                            quadratic,
+                        )
+                    ).max()
+                )
+                upper = linear + quadratic + slack
+                if not (torch.isfinite(gain) & torch.isfinite(upper) & (gain <= upper)):
+                    step = max(guaranteed_step, step / 2)
+                    continue
+            accepted = candidate, proposed_normalizer, proposed_moments
+            break
+        if accepted is None:
+            break
+        coefficients, normalizer, fitted = accepted
+        if optimizer == "backtracking":
+            step = min(1.0, 2 * step)
+    return _Optimum(coefficients, normalizer, fitted, status, iteration, residual)
+
+
+def _groups(
+    features: tuple[_Feature, ...], device: torch.device, penalty: float
+) -> tuple[torch.Tensor, ...]:
+    return tuple(
+        torch.tensor(group, dtype=torch.long, device=device)
+        for group in (_prefix_indices(features) if penalty else ())
+    )
+
+
+def _frontier_indices(
+    features: tuple[_Feature, ...], seed: tuple[_Feature, ...]
+) -> tuple[int, ...]:
+    selected = frozenset(seed)
+    order = tuple(i for i, feature in enumerate(features) if feature in selected)
+    if tuple(features[i] for i in order) != seed:
+        raise ValueError(
+            "the feature frontier seed must follow the full candidate order"
+        )
+    return order
+
+
+def _fit_frontier(
+    coefficients: torch.Tensor,
+    normalizer: torch.Tensor,
+    moments: torch.Tensor,
+    target: torch.Tensor,
+    *,
+    features: tuple[_Feature, ...],
+    indices: tuple[int, ...],
+    full: Callable[[torch.Tensor], tuple[torch.Tensor, torch.Tensor]],
+    restrict: Callable[
+        [tuple[_Feature, ...]],
+        Callable[[torch.Tensor], tuple[torch.Tensor, torch.Tensor]],
+    ],
+    groups: tuple[torch.Tensor, ...],
+    penalty: float,
+    tolerance: float,
+    max_iterations: int,
+    max_prefix_group_cells: int | None,
+    step: float,
+) -> tuple[_Optimum, tuple[int, ...], int]:
+    full_group_cells = sum(group.numel() for group in groups)
+    sizes = []
+    checks = 0
+    iterations = 0
+    while True:
+        sizes.append(len(indices))
+        if len(indices) == len(features):
+            optimum = _fit_coefficients(
+                coefficients,
+                normalizer,
+                moments,
+                target,
+                full,
+                groups,
+                penalty=penalty,
+                tolerance=tolerance,
+                max_iterations=max_iterations - iterations,
+                guaranteed_step=step,
+                optimizer="fixed_lipschitz",
+            )
+            completed = _Optimum(
+                optimum.coefficients,
+                optimum.normalizer,
+                optimum.moments,
+                optimum.status,
+                iterations + optimum.iterations,
+                optimum.residual,
+            )
+            # The full inner solve already checks the whole-domain residual.
+            return completed, tuple(sizes), checks + 1
+
+        selected = torch.tensor(indices, dtype=torch.long, device=coefficients.device)
+        active = tuple(features[i] for i in indices)
+        if (
+            penalty
+            and max_prefix_group_cells is not None
+            and full_group_cells + sum(len(gram) + 1 for gram in active)
+            > max_prefix_group_cells
+        ):
+            raise RelationLimitError(
+                "regular projection exceeds max_prefix_group_cells"
+            )
+        optimum = _fit_coefficients(
+            coefficients.index_select(0, selected),
+            normalizer,
+            moments.index_select(0, selected),
+            target.index_select(0, selected),
+            restrict(active),
+            _groups(active, coefficients.device, penalty),
+            penalty=penalty,
+            tolerance=tolerance,
+            max_iterations=max_iterations - iterations,
+            guaranteed_step=step,
+            optimizer="fixed_lipschitz",
+        )
+        iterations += optimum.iterations
+        if optimum.iterations:
+            coefficients = coefficients.index_copy(0, selected, optimum.coefficients)
+            normalizer, moments = full(coefficients)
+        candidate = _proximal_candidate(
+            coefficients, moments - target, step, groups, penalty
+        )
+        residual = _residual(candidate - coefficients, step)
+        checks += 1
+        if residual <= tolerance:
+            status = "converged"
+            break
+        if optimum.status != "converged":
+            status = optimum.status
+            break
+        if not residual < float("inf"):
+            status = "stalled"
+            break
+        if iterations == max_iterations:
+            status = "limit"
+            break
+        present = frozenset(indices)
+        expanded = tuple(
+            i
+            for i, value in enumerate(candidate.tolist())
+            if i in present or value != 0
+        )
+        if len(expanded) == len(indices):
+            status = "stalled"
+            break
+        # Every new coordinate was exactly zero in the previous iterate.
+        indices = expanded
+    return (
+        _Optimum(coefficients, normalizer, moments, status, iterations, residual),
+        tuple(sizes),
+        checks,
+    )
 
 
 def _maximum_length(base: RationalRelation) -> int:
@@ -176,6 +410,7 @@ def penalized_regular_ngram_projection(
     optimizer: _ProjectionOptimizer = "backtracking",
     max_moment_evaluations: int | None = None,
     max_prefix_group_cells: int | None = None,
+    frontier_seed: tuple[tuple[int, ...], ...] | None = None,
 ) -> RegularNgramProjection:
     """Fit an active n-gram family to a regular tilted distribution.
 
@@ -214,7 +449,13 @@ def penalized_regular_ngram_projection(
         Cap on target, base and trial moment evaluations in this fit.
     max_prefix_group_cells : int or None
         Cap on stored coefficient indices across all prefix groups,
-        including the root. Applies when the penalty is positive.
+        including the root. With a frontier it covers the full and
+        restricted groups allocated together. Applies at positive penalty.
+    frontier_seed : tuple or None
+        Ordered starting subset of the full dictionary, which may be
+        empty. With a fixed Lipschitz step, restrict each fit stage to
+        that subset and expand it after a full-domain residual check.
+        None uses the full dictionary at every fit step.
 
     Returns
     -------
@@ -227,6 +468,8 @@ def penalized_regular_ngram_projection(
     ------
     RelationLimitError
         If the moment or prefix-group budget is exhausted.
+    ValueError
+        If the declared frontier or optimizer policy is invalid.
     """
     if base.algebra is not LOG_PROB or likelihood.algebra is not LOG_PROB:
         raise TypeError("regular n-gram projection requires LogProb relations")
@@ -245,6 +488,8 @@ def penalized_regular_ngram_projection(
     _validate_projection_settings(tolerance, max_iterations, 0)
     _validate_regular_optimizer(optimizer)
     _validate_projection_resources(max_moment_evaluations, max_prefix_group_cells)
+    if frontier_seed is not None and optimizer != "fixed_lipschitz":
+        raise ValueError("the feature frontier requires the fixed_lipschitz optimizer")
     if not 0 <= penalty < float("inf"):
         raise ValueError("n-gram projection penalty must be nonnegative and finite")
     length = _maximum_length(base)
@@ -266,6 +511,9 @@ def penalized_regular_ngram_projection(
         base, features, max_states=max_states, max_work=max_work
     )
     features = base_plan.features
+    frontier = (
+        None if frontier_seed is None else _frontier_indices(features, frontier_seed)
+    )
     if (
         penalty
         and max_prefix_group_cells is not None
@@ -288,11 +536,12 @@ def penalized_regular_ngram_projection(
         distribution="tilted distribution",
     )
     moment_evaluations = 0
+    restricted_moment_evaluations = 0
 
     def evaluate(
-        plan: _MomentPlan, coefficients: torch.Tensor
+        plan: _MomentPlan, coefficients: torch.Tensor, *, restricted: bool = False
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        nonlocal moment_evaluations
+        nonlocal moment_evaluations, restricted_moment_evaluations
         if (
             max_moment_evaluations is not None
             and moment_evaluations == max_moment_evaluations
@@ -301,12 +550,13 @@ def penalized_regular_ngram_projection(
                 "regular projection exceeds max_moment_evaluations"
             )
         moment_evaluations += 1
+        restricted_moment_evaluations += int(restricted)
         return plan(coefficients)
 
     coefficients = anchor.new_zeros(len(features))
     tilt_mass, target = evaluate(evaluate_tilt, coefficients)
+    del evaluate_tilt, tilt_plan, tilted
     base_mass, fitted = evaluate(evaluate_base, coefficients)
-    normalizer = base_mass
     # The variance of each count is at most one quarter of its
     # squared range. Their sum bounds the covariance operator norm.
     range_squares = sum(max(0, length - len(gram) + 1) ** 2 for gram in features)
@@ -315,67 +565,70 @@ def penalized_regular_ngram_projection(
     numerator, divisor = guaranteed_step.as_integer_ratio()
     if numerator * denominator > 4 * divisor:
         guaranteed_step = nextafter(guaranteed_step, 0.0)
-    step = 1.0 if optimizer == "backtracking" else guaranteed_step
-    roundoff = 8 * torch.finfo(anchor.dtype).eps
     if guaranteed_step == 0 or (penalty and guaranteed_step * penalty == 0):
         raise OverflowError(
             "regular n-gram projection step exceeds the evaluation precision"
         )
-    groups = tuple(
-        torch.tensor(group, dtype=torch.long, device=anchor.device)
-        for group in (_prefix_indices(features) if penalty else ())
-    )
-    status: Literal["converged", "limit", "stalled"] = "limit"
-    iteration = 0
-    residual = float("inf")
-    for iteration in range(max_iterations + 1):
-        accepted = None
-        gradient = fitted - target
-        while True:
-            candidate = coefficients - step * gradient
-            if penalty:
-                candidate = _prefix_prox(candidate, groups, step * penalty)
-            displacement = candidate - coefficients
-            residual = (
-                displacement.abs().max().item() / step if displacement.numel() else 0.0
+    groups = _groups(features, anchor.device, penalty)
+
+    def full(value: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        return evaluate(evaluate_base, value)
+
+    frontier_sizes: tuple[int, ...] = ()
+    frontier_checks = 0
+    if frontier is None:
+        optimum = _fit_coefficients(
+            coefficients,
+            base_mass,
+            fitted,
+            target,
+            full,
+            groups,
+            penalty=penalty,
+            tolerance=tolerance,
+            max_iterations=max_iterations,
+            guaranteed_step=guaranteed_step,
+            optimizer=optimizer,
+        )
+    else:
+
+        def restrict(
+            active: tuple[_Feature, ...],
+        ) -> Callable[[torch.Tensor], tuple[torch.Tensor, torch.Tensor]]:
+            plan = NgramMessagePlan(
+                base, active, max_states=max_states, max_work=max_work
             )
-            if not residual < float("inf"):
-                status = "stalled"
-                break
-            if residual <= tolerance:
-                status = "converged"
-                break
-            if iteration == max_iterations:
-                break
+            evaluate_active = _MomentPlan(
+                plan,
+                anchor,
+                max_states,
+                max_work,
+                None,
+                distribution="regular reference",
+            )
+            return lambda value: evaluate(evaluate_active, value, restricted=True)
 
-            proposed_normalizer, proposed_moments = evaluate(evaluate_base, candidate)
-            if step != guaranteed_step:
-                linear = fitted @ displacement
-                quadratic = displacement.square().sum() / (2 * step)
-                gain = proposed_normalizer - normalizer
-                slack = (
-                    roundoff
-                    * torch.stack(
-                        (
-                            normalizer.abs(),
-                            proposed_normalizer.abs(),
-                            linear.abs(),
-                            quadratic,
-                        )
-                    ).max()
-                )
-                upper = linear + quadratic + slack
-                if not (torch.isfinite(gain) & torch.isfinite(upper) & (gain <= upper)):
-                    step = max(guaranteed_step, step / 2)
-                    continue
-            accepted = candidate, proposed_normalizer, proposed_moments
-            break
-        if accepted is None:
-            break
-        coefficients, normalizer, fitted = accepted
-        if optimizer == "backtracking":
-            step = min(1.0, 2 * step)
-
+        optimum, frontier_sizes, frontier_checks = _fit_frontier(
+            coefficients,
+            base_mass,
+            fitted,
+            target,
+            features=features,
+            indices=frontier,
+            full=full,
+            restrict=restrict,
+            groups=groups,
+            penalty=penalty,
+            tolerance=tolerance,
+            max_iterations=max_iterations,
+            max_prefix_group_cells=max_prefix_group_cells,
+            step=guaranteed_step,
+        )
+    coefficients, normalizer, fitted = (
+        optimum.coefficients,
+        optimum.normalizer,
+        optimum.moments,
+    )
     norms = sum(
         (
             torch.linalg.vector_norm(coefficients.index_select(0, group))
@@ -391,8 +644,8 @@ def penalized_regular_ngram_projection(
     active_ids = torch.tensor(active, dtype=torch.long, device=anchor.device)
     message = compact.bind(coefficients.index_select(0, active_ids))
     return RegularNgramProjection(
-        status,
-        iteration,
+        optimum.status,
+        optimum.iterations,
         coefficients,
         retained,
         target,
@@ -402,12 +655,15 @@ def penalized_regular_ngram_projection(
         normalizer,
         objective,
         regularization,
-        residual,
+        optimum.residual,
         message,
         base_plan.n_states,
         compact.n_states,
         optimizer,
         moment_evaluations,
+        frontier_sizes,
+        frontier_checks,
+        restricted_moment_evaluations,
     )
 
 

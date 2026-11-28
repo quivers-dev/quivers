@@ -26,7 +26,9 @@ from quivers.core.relations.beliefs import _validate_pruned_settings, _validate_
 from quivers.core.relations.projection import _validate_projection_settings
 from quivers.core.relations.queries import _validate_limits
 from quivers.core.relations.regular_ep import (
+    _FrontierSeeds,
     _InitialSites,
+    _validate_frontier_seeds,
     _validate_initial_scope,
     _validate_initial_values,
 )
@@ -484,6 +486,7 @@ class RegularStringEPConfig(QiecModel):
         initial_sites: _InitialSites | None = None,
         max_moment_evaluations: int | None = None,
         max_prefix_group_cells: int | None = None,
+        projection_frontiers: _FrontierSeeds | None = None,
     ) -> RegularStringEPResult:
         """Run projected sum-product on a bound graph and its reference languages.
 
@@ -502,6 +505,8 @@ class RegularStringEPConfig(QiecModel):
             Total moment evaluations allowed across this run.
         max_prefix_group_cells : int or None
             Maximum coefficient indices stored for one penalized fit.
+        projection_frontiers : tuple or None
+            Optional per-variable candidate subsets for fixed-step fits.
 
         Returns
         -------
@@ -511,7 +516,7 @@ class RegularStringEPConfig(QiecModel):
         Raises
         ------
         ValueError
-            The optimizer, initial sites, or resource caps are invalid.
+            The optimizer, initial sites, frontier, or resource caps are invalid.
         RelationLimitError
             If the run exceeds either declared resource cap.
         """
@@ -519,6 +524,7 @@ class RegularStringEPConfig(QiecModel):
         _validate_projection_resources(max_moment_evaluations, max_prefix_group_cells)
         _validate_initial_values(initial_sites)
         features = dict(self.features)
+        _validate_frontier_seeds(projection_frontiers, features, projection_optimizer)
         if initial_sites is not None:
             alphabets = {
                 name: (alphabet, size) for name, alphabet, size, _ in model.variables
@@ -552,6 +558,7 @@ class RegularStringEPConfig(QiecModel):
             initial_sites=initial_sites,
             max_moment_evaluations=max_moment_evaluations,
             max_prefix_group_cells=max_prefix_group_cells,
+            projection_frontiers=projection_frontiers,
         )
 
 
@@ -618,6 +625,7 @@ class RegularStringEPPolicy(QiecModel):
         *,
         max_moment_evaluations: int | None = None,
         max_prefix_group_cells: int | None = None,
+        projection_frontiers: _FrontierSeeds | None = None,
     ) -> RegularStringEPResult:
         """Run the checked graph with the declared EP execution policy.
 
@@ -631,6 +639,8 @@ class RegularStringEPPolicy(QiecModel):
             Total moment evaluations allowed across this run.
         max_prefix_group_cells : int or None
             Maximum coefficient indices stored for one penalized fit.
+        projection_frontiers : tuple or None
+            Optional per-variable candidate subsets for fixed-step fits.
 
         Returns
         -------
@@ -640,7 +650,7 @@ class RegularStringEPPolicy(QiecModel):
         Raises
         ------
         ValueError
-            If the supplied resource caps are invalid.
+            If the supplied resource caps or frontier are invalid.
         RelationLimitError
             If the run exceeds either declared resource cap.
         """
@@ -651,6 +661,7 @@ class RegularStringEPPolicy(QiecModel):
             initial_sites=self.initial_sites,
             max_moment_evaluations=max_moment_evaluations,
             max_prefix_group_cells=max_prefix_group_cells,
+            projection_frontiers=projection_frontiers,
         )
 
 
