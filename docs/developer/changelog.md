@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Bounded authored weighted totals.** QVR operation clauses can write a literal ordered sum of weighted resumptions with checked named addition and left action. Every written occurrence is retained in the lowered handler.
 - **Globally normalized neural contextual edit scores.** A checked batch shares one live scorer call between the observed alignments and an all-output suffix chart under explicit resource limits.
 - **Authored effect laws.** QVR authors can name a nominal equation and request a finite, exact polynomial, or exact rational returned-value check against each selected handler. An interchange declaration checks two named handler orders and reports the outcome and any counterexample.
 - **Portable alignment MAP feature limits.** Native QIEC requests carry checked feature-work and workspace caps through the existing singleton and paired solver policies.

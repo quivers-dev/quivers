@@ -1,4 +1,4 @@
-"""Validate the additive proof-interpretation, relation, and effect-law grammar."""
+"""Validate the additive proof, relation, effect-law and weighted-clause grammar."""
 
 from __future__ import annotations
 

@@ -946,6 +946,24 @@ class QiecResumeComputation(QiecComputation):
     kind: Literal["qiec_resume_computation"] = "qiec_resume_computation"
 
 
+class QiecWeightedTotal(QiecComputation):
+    """The bounded source bundles of an authored weighted operation clause."""
+
+    index: str
+    count: int
+    weights: tuple[str, ...]
+    weight_index: str
+    responses: tuple[QiecValue, ...]
+    response_index: str
+    addition: str
+    action: str
+    line: int = 0
+    col: int = 0
+    addition_col: int = 0
+    action_col: int = 0
+    kind: Literal["qiec_weighted_total"] = "qiec_weighted_total"
+
+
 class QiecInstanceComputation(QiecComputation):
     """`with instance x : E in`, allocating a lexically scoped instance.
 
@@ -1608,6 +1626,7 @@ __all__ = [
     "QiecResumptionGrade",
     "QiecHandlerClause",
     "QiecValue",
+    "QiecWeightedTotal",
     "QiecConstructorValue",
     "QiecLocalBinding",
     "QiecEffectRequest",

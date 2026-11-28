@@ -1788,6 +1788,54 @@ assert eliminated.scalar_work == FiniteEliminationWork(4, 20)
 assert (eliminated.answer_additions, eliminated.actions) == (12, 12)
 ```
 
+### Bounded weighted totals in QVR
+
+A stateless `resumes omega` operation clause can write a weighted
+sum with a literal width between 2 and 32.
+
+<!-- compile: false -->
+```qvr
+total i : 3 of [w0, w1, w2][i] * resume([false, true, true][i]) using (plus, act)
+```
+
+The first bundle lists the operation's weights in declaration order.
+The second lists a closed literal of its result type for each
+occurrence. The index selects the two bundles during elaboration.
+The named left action `act` takes a weight and a resumed answer, and
+`plus` adds two answers. Both computations must be closed, pure and
+acyclic over the checked finite types. The clause type-checks the
+selected operations. A planner that relies on their laws checks those
+laws separately.
+
+The clause resumes once per written occurrence, in order, then applies
+the weights in order and adds the answers from the left. Repeated
+responses retain separate sites and shots. A zero weight still runs
+its resumption. At width $n$ the checked body has $n$ resumes, $n$
+action calls and $n-1$ addition calls, with the same ordinary kernel
+terms as an explicitly expanded handler.
+
+The [checked example](../../examples/qiec/bounded-weighted-total.qvr)
+uses Boolean scalar weights and two Boolean answer coordinates. Each
+request resumes with `false` once and `true` twice. The final weight
+is zero when `include` is false. Both native runs still issue four
+requests and make twelve shots.
+
+<!-- python: run -->
+```python
+from pathlib import Path
+
+from quivers.dsl import Compiler, parse
+from quivers.qiec import host_value, run_named
+
+weighted_path = Path("docs/examples/qiec/bounded-weighted-total.qvr")
+weighted_module = Compiler(parse(weighted_path.read_text(encoding="utf-8"))).qiec_module
+assert weighted_module is not None
+for include, expected in ((False, (True, False)), (True, (False, True))):
+    result = run_named(weighted_module, "weighted", (include,))
+    assert host_value(result.value) == expected
+    assert sum(event.event == "resumption.invoked" for event in result.trace) == 12
+```
+
 ### Change of base
 
 `FiniteBaseChange` names a closed QIEC map from the input carrier to a

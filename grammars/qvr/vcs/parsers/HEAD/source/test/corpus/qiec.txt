@@ -936,3 +936,113 @@ define effect_law(value : Bool) : Bool !{} =
     (qiec_return_computation
       (let_var
         (identifier)))))
+
+==================
+Contextual weighted total and ordinary total calls
+==================
+
+effect Branch
+    pick : Bool * Bool * Bool -> Bool
+
+handler fold for Branch : Bool -> Bool [coverage=total]
+    pick(w0 : Bool, w1 : Bool, w2 : Bool) resumes omega =>
+        total i : 3 of [w0, w1, w2][i] * resume([false, true, true][i]) using (plus, act)
+
+define call_total() : Bool !{} =
+    total()
+
+handler legacy for Branch : Bool -> Bool [coverage=total]
+    pick(w0 : Bool, w1 : Bool, w2 : Bool) resumes 0 =>
+        total(true)
+
+---
+
+(source_file
+  (effect_decl
+    (identifier)
+    (qiec_operation_decl
+      (identifier)
+      (qiec_type_name
+        (identifier))
+      (qiec_type_name
+        (identifier))
+      (qiec_type_name
+        (identifier))
+      (qiec_type_name
+        (identifier))))
+  (handler_decl
+    (identifier)
+    (qiec_effect_ref
+      (identifier))
+    (qiec_type_name
+      (identifier))
+    (qiec_type_name
+      (identifier))
+    (qiec_handler_options
+      (qiec_handler_first_option
+        (qiec_handler_coverage_key)))
+    (qiec_handler_operation_clause
+      (identifier)
+      (qiec_local_binding
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_local_binding
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_local_binding
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_resumption_grade)
+      (qiec_weighted_total
+        (qiec_weighted_total_head)
+        (integer)
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier)
+        (let_bool)
+        (let_bool)
+        (let_bool)
+        (identifier)
+        (identifier)
+        (identifier))))
+  (computation_decl
+    (identifier)
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_call_computation
+      (identifier)))
+  (handler_decl
+    (identifier)
+    (qiec_effect_ref
+      (identifier))
+    (qiec_type_name
+      (identifier))
+    (qiec_type_name
+      (identifier))
+    (qiec_handler_options
+      (qiec_handler_first_option
+        (qiec_handler_coverage_key)))
+    (qiec_handler_operation_clause
+      (identifier)
+      (qiec_local_binding
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_local_binding
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_local_binding
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_resumption_grade)
+      (qiec_call_computation
+        (identifier)
+        (let_bool)))))

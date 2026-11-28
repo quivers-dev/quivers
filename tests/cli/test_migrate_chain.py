@@ -42,6 +42,20 @@ def test_effect_law_keyword_preserves_old_identifier_in_v070_migration() -> None
         compose_migration("v0.70.0", "HEAD")(authored)
 
 
+def test_weighted_total_preserves_legacy_computation_name_in_handler_body() -> None:
+    source = """effect Choice
+    pick : Bool
+
+define total(x : Bool) : Bool !{} =
+    return x
+
+handler fold for Choice : Bool -> Bool [coverage=total]
+    pick resumes 0 =>
+        total(true)
+""".replace("\n", "\r\n").encode()
+    assert compose_migration("v0.70.0", "HEAD")(source) == source
+
+
 def test_chain_has_every_release_and_explicit_head_terminus() -> None:
     assert CHAIN[-14:] == (
         "v0.15.0",
