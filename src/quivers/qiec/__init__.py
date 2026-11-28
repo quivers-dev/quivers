@@ -208,7 +208,12 @@ from quivers.qiec.effect_plan import (
     EffectTargetReport,
     checked_effect_plan,
 )
-from quivers.qiec.effect_stage_schema import EffectStageRecord, EffectTargetEvidence
+from quivers.qiec.effect_stage_schema import (
+    EffectClaimRecord,
+    EffectStageRecord,
+    EffectTargetClaimEvidence,
+    EffectTargetEvidence,
+)
 from quivers.qiec.bernoulli_estimators import (
     BernoulliBranch,
     BernoulliGradientPlan,
@@ -1343,7 +1348,9 @@ __all__ += [
     "EffectJvpCheck",
     "EffectLawReport",
     "EffectPlan",
+    "EffectClaimRecord",
     "EffectStageRecord",
+    "EffectTargetClaimEvidence",
     "EffectTargetEvidence",
     "EffectTargetReport",
     "checked_effect_plan",
