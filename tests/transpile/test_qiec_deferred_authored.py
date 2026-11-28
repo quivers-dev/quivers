@@ -1,6 +1,7 @@
 """Exercise emitted grade checks at actual authored clause completion."""
 
 import json
+import subprocess
 from textwrap import indent
 
 import pytest
@@ -16,6 +17,7 @@ from quivers.qiec import (
     validate_module,
 )
 from quivers.transpile import transpile
+from tests.transpile._tools import require_scheme, require_tool
 
 _SOURCE = """\
 effect Inner
@@ -365,19 +367,14 @@ def test_webppl_refuses_to_defer_a_live_owned_lifecycle(tmp_path):
     assert "\nresource operation\n" not in completed.stdout
 
 
-@pytest.mark.parametrize(
-    ("grade", "clause", "value", "shots"),
-    (
-        ("aff", "resume(value)", 4, ((),)),
-        ("1", "resume(value)", 4, ((),)),
-        ("omega", _FORK, 13, ((0,), (1,))),
-    ),
+_ADDRESS_CASES = (
+    ("aff", "resume(value)", 4, ((),)),
+    ("1", "resume(value)", 4, ((),)),
+    ("omega", _FORK, 13, ((0,), (1,))),
 )
-def test_webppl_matches_native_resumption_ordinals(
-    tmp_path, grade, clause, value, shots
-):
-    from tests.transpile._webppl import run_webppl
 
+
+def _addressed_observer(grade, clause, value, shots):
     source = _ADDRESSED.replace("GRADE", grade).replace(
         "OUTER", indent(clause, "        ")
     )
@@ -389,6 +386,7 @@ def test_webppl_matches_native_resumption_ordinals(
     native = []
 
     def observe(request, resume, _context):
+        assert not request.address[1]
         native.append((str(request.address[0]), tuple(request.resumption_path)))
         return resume(request.arguments[0])
 
@@ -407,6 +405,18 @@ def test_webppl_matches_native_resumption_ordinals(
     assert _native(module, attachments) == value
     assert tuple(shot for _, shot in native) == shots
     assert len({site for site, _ in native}) == 1
+    return parsed, str(observer.id), str(operation.operation), native
+
+
+@pytest.mark.parametrize(("grade", "clause", "value", "shots"), _ADDRESS_CASES)
+def test_webppl_matches_native_resumption_ordinals(
+    tmp_path, grade, clause, value, shots
+):
+    from tests.transpile._webppl import run_webppl
+
+    parsed, handler_id, operation_id, native = _addressed_observer(
+        grade, clause, value, shots
+    )
 
     script = tmp_path / "resumption-addresses.wppl"
     script.write_bytes(
@@ -416,10 +426,10 @@ def test_webppl_matches_native_resumption_ordinals(
             "var observe = function(request, resume) { "
             "globalStore.addresses = globalStore.addresses.concat([request.address]); "
             'return resume(request["arguments"][0]); };\n'
-            f"var operations = _.zipObject([{json.dumps(str(operation.operation))}], "
+            f"var operations = _.zipObject([{json.dumps(operation_id)}], "
             "[observe]);\n"
             "var observer = { operations: operations, duplicable_context: true };\n"
-            f"var handlers = _.zipObject([{json.dumps(str(observer.id))}], [observer]);\n"
+            f"var handlers = _.zipObject([{json.dumps(handler_id)}], [observer]);\n"
             "var answer = qiec_run(4, null, {}, handlers, {});\n"
             "display(JSON.stringify([answer, globalStore.addresses]));\n"
         ).encode()
@@ -427,3 +437,82 @@ def test_webppl_matches_native_resumption_ordinals(
     actual, addresses = json.loads(run_webppl(script).stdout)
     assert actual == value
     assert [(address[0], tuple(address[2])) for address in addresses] == native
+
+
+@pytest.mark.parametrize(("grade", "clause", "value", "shots"), _ADDRESS_CASES)
+def test_church_matches_native_resumption_ordinals(
+    tmp_path, grade, clause, value, shots
+):
+    parsed, handler_id, operation_id, native = _addressed_observer(
+        grade, clause, value, shots
+    )
+    expected = " ".join(
+        f"({json.dumps(site)} () ({' '.join(map(str, path))}))" for site, path in native
+    )
+    script = tmp_path / "resumption-addresses.scm"
+    script.write_bytes(
+        transpile(parsed, target="church")
+        + f"""
+(define observed '())
+(define (observe request resume context)
+  (set! observed (cons (_qvr-qiec-get request "address") observed))
+  (resume (car (_qvr-qiec-get request "arguments"))))
+(define handlers
+  (list (cons {json.dumps(handler_id)}
+              (list (cons "operations" (list (cons {json.dumps(operation_id)} observe)))
+                    (cons "duplicable_context" #t)))))
+(define result (qiec_run 4 #f '() handlers '()))
+(unless (equal? (reverse observed) '({expected}))
+  (error 'qiec "unexpected residual addresses" (reverse observed)))
+(write result)
+(newline)
+""".encode()
+    )
+    completed = subprocess.run(
+        [require_scheme(), "--script", str(script)], capture_output=True, text=True
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert float(completed.stdout) == value
+
+
+@pytest.mark.parametrize(("target", "macro"), (("turing", "model"), ("gen", "gen")))
+@pytest.mark.parametrize(("grade", "clause", "value", "shots"), _ADDRESS_CASES)
+def test_julia_targets_match_native_resumption_ordinals(
+    tmp_path, target, macro, grade, clause, value, shots
+):
+    parsed, handler_id, operation_id, native = _addressed_observer(
+        grade, clause, value, shots
+    )
+    emitted = transpile(parsed, target=target).decode()
+    # The no-op host macro applies only to the unused empty model declaration.
+    assert emitted.startswith(f"@{macro} function model()\nend\n")
+    assert emitted.count(f"@{macro}") == 1
+    expected = ", ".join(
+        f"Any[{json.dumps(site)}, Any[], Any[{', '.join(map(str, path))}]]"
+        for site, path in native
+    )
+    script = tmp_path / "resumption-addresses.jl"
+    script.write_text(
+        f"macro {macro}(definition)\n    esc(definition)\nend\n"
+        + emitted
+        + f"""
+observed = Any[]
+function observe(request, resume, context)
+    push!(observed, request["address"])
+    return resume(first(request["arguments"]))
+end
+handlers = Dict({json.dumps(handler_id)} => Dict(
+    "operations" => Dict({json.dumps(operation_id)} => observe),
+    "duplicable_context" => true))
+result = qiec_run(4; qiec_handlers=handlers)
+@assert observed == Any[{expected}] observed
+println(result)
+"""
+    )
+    completed = subprocess.run(
+        [require_tool("julia"), "--startup-file=no", str(script)],
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert float(completed.stdout) == value

@@ -651,7 +651,10 @@ function _qvr_qiec_handle(comp, instance, manifest, static_arguments, computatio
             grade == "omega" && _qvr_qiec_fork_capture(request, controller, shot)
             validator = clause isa AbstractDict ? get(clause, "result_validator", nothing) : nothing
             value = _qvr_qiec_validate(validator, value, "handler operation result type")
-            resumed = _qvr_qiec_with_ambient(controller, () -> walk(_qvr_qiec_readdress(current.continuation(value), shot), carried))
+            resumed = _qvr_qiec_with_ambient(controller, () -> begin
+                continuation = current.continuation(value)
+                walk(grade == "omega" ? _qvr_qiec_readdress(continuation, shot) : continuation, carried)
+            end)
             return resumed isa _QvrQiecPure ? resumed.value : resumed
         end
         clause = clauses[operation]

@@ -886,10 +886,11 @@
                                                  (_qvr-qiec-with-ambient
                                                    controller
                                                    (lambda ()
-                                                     (walk (_qvr-qiec-readdress
-                                                             ((caddr current) value)
-                                                             shot)
-                                                           carried)))))
+                                                     (let ((continuation ((caddr current) value)))
+                                                       (walk (if (equal? grade "omega")
+                                                                 (_qvr-qiec-readdress continuation shot)
+                                                                 continuation)
+                                                             carried))))))
                                            (if (eq? (car resumed) 'pure)
                                                (cadr resumed)
                                                resumed)))))
