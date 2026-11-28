@@ -142,6 +142,33 @@ def test_ranked_matrix_action_agrees_with_native_and_exhaustive_words(depth):
     assert result.helper_calls == 2 + 6 * nonterminal + terminal
 
 
+def test_authored_weighted_total_uses_the_ranked_matrix_action_plan():
+    depth = 2
+    explicit = _source(depth)
+    start = explicit.index("        let v0 <- resume((false, false))")
+    following = explicit.index("\n\ndefine initial(", start)
+    total = (
+        "        total i : 3 of [w0, w1, w2][i] * "
+        "resume([(false, false), (true, false), (false, true)][i]) using (plus, act)"
+    )
+    source = explicit[:start] + total + explicit[following:]
+    module, _, answer, factor = _fixture(source)
+    result = tabulate_ranked_weighted_answers(
+        module, answer, factor, max_checks=20_000, max_source_cells=2
+    )
+    expected = tuple(_enumerate(depth, include) for include in (False, True))
+    assert result.table == FiniteFactor(("include",), expected)
+    assert result.state_cells == 10 and result.actions == 18
+    assert result.proof.scalar.noncommutative is not None
+    assert expected[1] != _enumerate(depth, True, reverse=True)
+    for include, answer_value in zip((False, True), expected, strict=True):
+        execution = run_named(module, "chain", (include,))
+        assert execution.value == answer_value
+        assert (
+            sum(event.event == "resumption.invoked" for event in execution.trace) == 12
+        )
+
+
 def test_ranked_answer_preserves_order_and_parallel_resume_occurrences():
     original = _source(2)
     module, _, answer, factor = _fixture(original)
