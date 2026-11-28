@@ -372,7 +372,7 @@ class FixedRelationRuntimeProvider:
                 max_work=request.max_work,
                 max_closure_size=request.max_closure_size,
             )
-            self._score = lambda: conditional.log_prob(request.words[split:])
+            self._score = conditional._fixed_log_prob(request.words[split:])
 
     @classmethod
     def for_score(

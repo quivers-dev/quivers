@@ -38,9 +38,9 @@ from pathlib import Path
 
 import torch
 
-from quivers.continuous.tensor_backend import TensorBackend
+from docs.examples.helpers.paradigm_reanalysis import ParadigmAssignments
 from quivers.dsl import Compiler, parse
-from quivers.qiec import FixedRelationRequest, FixedRelationRuntimeProvider, sample_program
+from quivers.qiec import FixedRelationRequest, FixedRelationRuntimeProvider
 
 source = Path("docs/examples/qiec/paradigm-reanalysis.qvr").read_text()
 compiler = Compiler(parse(source), module_name="paradigm_reanalysis")
@@ -62,26 +62,27 @@ for inflection, relation in compiler.relation_specs.items():
             f"{inflection}_{lemma}{form}", request, parameters,
         ))
 
-data = {"words": (0, 1, 0), "tables": (0, 1, 0), "seats": (0, 0, 0),
-        "held": 1, "table_concentration": 1.3, "seat_concentration": 1.1}
+state = ParadigmAssignments(words=(0, 1, 0), tables=(0, 1, 0), seats=(0, 0, 0))
+concentrations = {"table_concentration": 1.3, "seat_concentration": 1.1}
 with torch.random.fork_rng(devices=[]):
     torch.manual_seed(11)
-    step = sample_program(checked, "reassign", data=data, providers=tuple(providers),
-                          distributions=TensorBackend())
-    tables, seats, logits, spelling, placement = step.value
+    step, state = state.step(checked, tuple(providers), held=1, **concentrations)
+    logits, spelling, placement = step.value
     assert logits[placement].isfinite() and spelling <= 0
     torch.testing.assert_close(logits.exp().sum(), spelling.new_tensor(1.0))
-    next_step = sample_program(
-        checked, "reassign", data={**data, "tables": tables, "seats": seats, "held": 0},
-        providers=tuple(providers), distributions=TensorBackend(),
-    )
+    next_step, state = state.step(checked, tuple(providers), held=0, **concentrations)
     assert next_step.log_joint.isfinite()
 ```
 
-The native checked program uses a `Categorical` allocation draw. Replay
-with `run_program` fixes this draw under the same probability law. The
-full example needs the installed finite-state relation providers, which
-the target transpilers cannot emit. Marginalizing the allocation would
+The [assignment helper](helpers/paradigm_reanalysis.py) owns the corpus,
+the current assignments and their integer counts. Its `step` method
+calls the checked `reassign_retained` program with the retained counts
+and held spelling. Passing `placement` replays the named `Categorical`
+draw. The method leaves the current snapshot available when a replay
+has zero mass. The original `reassign` export accepts full assignments
+and reconstructs the retained counts. Each export records its own
+`spelling` and `placement` sites. The full example needs the installed
+finite-state relation providers, which the target transpilers cannot emit. Marginalizing the allocation would
 retain the predictive spelling mass in a target that already has the
 same relation weights. Such a scalar score would omit the sampled table
 and slot needed for the next update.
@@ -143,12 +144,41 @@ these reductions. The test oracle independently sums the full paradigm
 and assignment space, compares these gradients through live refits, and
 checks the transition matrix for every positive-mass canonical state.
 
-For $N$ token positions, $K$ table labels, $S$ slots, $W$ surface words,
-and $L$ lemmas, the count scan costs $O(KSWN)$ and stores $O(KSW)$ integers.
-The spell-out reductions cost $O(KSL)$. These bounds are separate from
-the eight limited finite-state path queries on this fixture. The provider
-caches the graph plans and the QVR program recomputes the counts and the
-weighted probabilities for every coordinate. The fixed size here admits
-every partition of its three tokens. The paper's corpus-scale method also
-uses approximate missing-spelling messages and specialized moves that
-remove several tokens together. [Dreyer and Eisner (2011), §§3.3 and 7.1](https://www.cs.jhu.edu/~jason/papers/dreyer%2Beisner.emnlp11.pdf).
+## Reuse the counts and spell-out plans
+
+Let $H(b,s,v)$ count tokens assigned to table $b$ and slot $s$ with
+spelling $v$. The initial snapshot counts every token once. For a held
+token, the helper subtracts its cell from $H$. The retained slot stays
+locked if another token has that spelling. The checked program validates
+the retained counts, evaluates the live factors in $U$, and chooses a
+placement. After a positive choice, the helper adds the token to the
+selected cell. The receiver stays intact, so two proposals from the
+same snapshot see the same retained state. Changing the corpus or
+assignments outside this update requires constructing a new snapshot.
+
+For $N$ token positions, $K$ table labels, $S$ slots and $W$ surface words,
+the original count scan reads $KSWN$ token/cell contributions. The initial
+snapshot uses $N$ indexed increments and stores $KSW$ counts. A move
+changes one count at removal and one at acceptance. The immutable tuples
+copy $O(K+S+W)$ count references for each change and share unaffected
+rows. The accepted assignment tuples cost $O(N)$ to copy. The checked
+program reads the dense $KSW$ counts and scores all reachable choices.
+The fixture has 36 token/cell contributions per scan and two single-cell
+adjustments per move. All sizes here are the declared finite fixture
+sizes.
+
+Each of the eight fixed relation requests keeps its all-output plan and
+the fixed-output plan it builds on its first evaluation. The first
+coordinate builds eight output plans with 24 active states and 17 active
+arcs in total. Later coordinates reuse them and still evaluate the eight
+live scores. Both path sums use the same current weight vector for a
+request. The cache holds integer counts and graph plans. Refitting reads
+fresh transducer weights and concentrations and builds a new derivative
+graph for the numeric reductions. The tests count output-plan builds,
+spell-out calls and cell adjustments across a sequence of updates with
+live refits.
+
+The three tokens admit every partition of the fixture. The paper's
+corpus-scale method also uses approximate missing-spelling messages and
+specialized moves that remove several tokens together. [Dreyer and Eisner
+(2011), §§3.3 and 7.1](https://www.cs.jhu.edu/~jason/papers/dreyer%2Beisner.emnlp11.pdf).
