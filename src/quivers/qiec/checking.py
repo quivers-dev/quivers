@@ -18,6 +18,7 @@ from quivers.qiec._models import QiecModel
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.effects import (
     ResumptionGrade,
+    ResumptionInterval,
     ComputationType,
     EMPTY_ROW,
     EffectDef,
@@ -4008,7 +4009,7 @@ def resumption_use(computation: Computation) -> ResumptionUse:
 
 
 def check_resumption_grade(
-    grade: ResumptionGrade,
+    grade: ResumptionGrade | ResumptionInterval,
     use: ResumptionUse,
     *,
     subject: str,
@@ -4017,7 +4018,7 @@ def check_resumption_grade(
 
     Parameters
     ----------
-    grade : ResumptionGrade
+    grade : ResumptionGrade or ResumptionInterval
         The declared grade.
     use : ResumptionUse
         What the body actually does, from `resumption_use`.
@@ -4034,6 +4035,14 @@ def check_resumption_grade(
         anyway is not a stylistic matter.
     """
     maximum = use.maximum
+    if isinstance(grade, ResumptionInterval):
+        if use.minimum < grade.minimum or maximum is None or maximum > grade.maximum:
+            raise KernelError(
+                f"{subject} has lexical use [{use.minimum},{maximum}] outside "
+                f"its resumption interval {grade.value}",
+                "qiec-resumption",
+            )
+        return
     if grade is ResumptionGrade.ZERO:
         if maximum != 0:
             raise KernelError(

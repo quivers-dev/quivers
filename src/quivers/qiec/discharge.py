@@ -46,6 +46,7 @@ from quivers.qiec.effects import (
     HandlerDef,
     OperationDef,
     ResumptionGrade,
+    _has_resumption_interval,
 )
 from quivers.qiec.evidence import BranchGiven, Reflexivity
 from quivers.qiec.identifiers import (
@@ -1643,6 +1644,7 @@ class _Discharger:
                 answering = cast(_HandlerFrame, stack[position])
                 clause = answering.handler.clause(request.operation)
                 assert clause is not None
+                assert isinstance(clause.grade, ResumptionGrade)
                 captured = stack[: position + 1]
                 if clause.grade is ResumptionGrade.UNRESTRICTED and any(
                     isinstance(frame, _ClauseFrame)
@@ -1824,6 +1826,18 @@ class _Discharger:
             If the handler is foreign.
         """
         handler = self.tables.handlers[term.handler]
+        if _has_resumption_interval(handler):
+            installed = term.computation
+            origin = (
+                installed.first.request.origin.origin
+                if isinstance(installed, Bind) and isinstance(installed.first, Perform)
+                else self.owner.origin
+            )
+            raise _Undischarged(
+                "resumption-grade",
+                "requires the native finite resumption interval runtime",
+                origin,
+            )
         if handler.implementation != "authored":
             clauses = " and ".join(
                 f"clause `{self.tables.operations[clause.operation][1].name}`"

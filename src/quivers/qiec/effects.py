@@ -807,6 +807,51 @@ class ResumptionGrade(str, Enum):
     UNRESTRICTED = "omega"
 
 
+class ResumptionInterval(QiecModel):
+    """A finite multi-shot bound on one normally completing native token.
+
+    Parameters
+    ----------
+    minimum, maximum : int
+        Inclusive counts. The maximum is at least two. The existing
+        zero and one-shot grades retain their canonical representations.
+    """
+
+    minimum: int = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    maximum: int = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+    @dx.model_validator()
+    def _validate_bounds(self) -> None:
+        """Reject noninteger, unordered or legacy endpoints.
+
+        Raises
+        ------
+        ValueError
+            If the bounds do not describe a finite multi-shot interval.
+        """
+        if (
+            type(self.minimum) is not int
+            or type(self.maximum) is not int
+            or not 0 <= self.minimum <= self.maximum
+            or self.maximum < 2
+        ):
+            raise ValueError(
+                "resumption interval needs integer bounds "
+                "0 <= minimum <= maximum and maximum >= 2"
+            )
+
+    @property
+    def value(self) -> str:
+        """The canonical display of the two inclusive bounds.
+
+        Returns
+        -------
+        str
+            The textual grade label used in native traces.
+        """
+        return f"[{self.minimum},{self.maximum}]"
+
+
 class HandlerClauseDef(QiecModel):
     """One operation a handler covers, and how it may resume.
 
@@ -814,7 +859,7 @@ class HandlerClauseDef(QiecModel):
     ----------
     operation : OperationId
         The operation this clause handles.
-    grade : ResumptionGrade
+    grade : ResumptionGrade or ResumptionInterval
         How often the clause may invoke its continuation. The grade is
         part of the clause contract and is checked against the body.
     parameters : tuple[Local, ...]
@@ -828,13 +873,27 @@ class HandlerClauseDef(QiecModel):
     """
 
     operation: OperationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    grade: ResumptionGrade = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    grade: ResumptionGrade | ResumptionInterval = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
     parameters: tuple[Local, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     body: Computation | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
+
+    @dx.model_validator()
+    def _validate_grade(self) -> None:
+        """Require a declaration with a checked resumption grade.
+
+        Raises
+        ------
+        ValueError
+            If the grade is neither a legacy enum nor a finite interval.
+        """
+        if not isinstance(self.grade, (ResumptionGrade, ResumptionInterval)):
+            raise ValueError("a handler clause needs a checked resumption grade")
 
 
 class HandlerReturnClauseDef(QiecModel):
@@ -1158,6 +1217,22 @@ def render_row(
     return "!{" + (entries + " | " if entries else "") + tail + "}"
 
 
+def _has_resumption_interval(handler: HandlerDef) -> bool:
+    """Read whether a handler uses the native finite interval contract.
+
+    Parameters
+    ----------
+    handler : HandlerDef
+        A nominal handler declaration.
+
+    Returns
+    -------
+    bool
+        Whether it declares at least one bounded interval.
+    """
+    return any(isinstance(clause.grade, ResumptionInterval) for clause in handler.clauses)
+
+
 __all__ = [
     "ArgumentDef",
     "ComputationType",
@@ -1170,6 +1245,7 @@ __all__ = [
     "HandlerReturnClauseDef",
     "OperationDef",
     "ResumptionGrade",
+    "ResumptionInterval",
     "RowEntry",
     "RowSubstitution",
     "RowUnification",
