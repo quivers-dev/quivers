@@ -1532,6 +1532,80 @@ assert chain_table.weighted_chain_state_cells == 10
 assert chain_table.weighted_chain_computations == (ids["chain"],)
 ```
 
+#### Ranked multiway example
+
+With two requests and three written responses per request, there are nine
+response words. Eight contain at least one `true`, so their sum under XOR
+is `false`. Dropping one of the two `true` occurrences leaves three
+accepted words, which sum to `true`. The table reaches five cells, of
+which three are nonterminal. Each nonterminal cell retains all three
+weighted edges.
+
+<!-- python: run -->
+```python
+from quivers.qiec import FiniteEliminationWork, run_named
+
+ranked_source = source + """
+define parity(a : Bool, b : Bool) : Bool !{} =
+    if a then
+        negate(b)
+    else
+        return b
+
+effect WeightedThree
+    pick : Bool * Bool * Bool -> Bool
+
+instance branches : WeightedThree
+
+handler sum_three for WeightedThree : Bool -> Bool [coverage=total, forwards=none, implementation=authored]
+    pick(w0 : Bool, w1 : Bool, w2 : Bool) resumes omega =>
+        let v0 <- resume(false)
+        let v1 <- resume(true)
+        let v2 <- resume(true)
+        let p0 <- multiply(w0, v0)
+        let p1 <- multiply(w1, v1)
+        let p2 <- multiply(w2, v2)
+        let subtotal <- parity(p0, p1)
+        parity(subtotal, p2)
+
+define initial() : Bool !{} =
+    return false
+
+define weight(seen : Bool, response : Bool) : Bool !{} =
+    return true
+
+define loop(n : Int, seen : Bool) : Bool !{branches} =
+    if n <= 0 then
+        indicator(seen)
+    else
+        let w0 <- weight(seen, false)
+        let w1 <- weight(seen, true)
+        let w2 <- weight(seen, true)
+        let response <- perform branches.pick(w0, w1, w2)
+        let next_seen <- add(seen, response)
+        loop(n - 1, next_seen)
+
+define ranked() : Bool !{} =
+    handle branches with sum_three in
+        let seen <- initial()
+        loop(2, seen)
+"""
+ranked_module = Compiler(parse(ranked_source), module_name="ranked-multiway").qiec_module
+assert ranked_module is not None
+ids = {item.name: item.id for item in ranked_module.computations}
+ranked_algebra = FiniteAlgebra(ids["parity"], ids["multiply"], zero=False, one=True)
+ranked_factor = FiniteSourceFactor((), ids["ranked"])
+ranked_table = eliminate_finite_source(
+    ranked_module, ranked_algebra, (ranked_factor,), (),
+    discharge_weighted_handlers=True, max_weighted_state_cells=5,
+)
+expected = bool((3**2 - 1) % 2)
+assert ranked_table.result.factor.cells == (expected,)
+assert bool(run_named(ranked_module, "ranked").value) == expected
+assert ranked_table.weighted_chain_state_cells == 5
+assert ranked_table.weighted_chain_work == FiniteEliminationWork(6, 9)
+```
+
 ### Change of base
 
 `FiniteBaseChange` names a closed QIEC map from the input carrier to a
