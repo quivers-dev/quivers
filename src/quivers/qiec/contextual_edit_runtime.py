@@ -262,7 +262,7 @@ class FixedGlobalContextualEditRequest(QiecModel):
         Parameters
         ----------
         channels : Mapping of AttachmentId to ContextualEditChannel
-            Original channels supplied by the runtime caller.
+            Original channels from the runtime caller.
 
         Returns
         -------
@@ -272,7 +272,7 @@ class FixedGlobalContextualEditRequest(QiecModel):
         Raises
         ------
         TypeError
-            A supplied channel is outside the required type.
+            A channel has the wrong type.
         ValueError
             The owner, nominal tape, insertion bound, or budget does not
             meet the request.
