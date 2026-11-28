@@ -201,6 +201,57 @@ contract. Unreachable items have the algebra's zero weight.
 
 Each is callable: `view = Datalog(axiom_list)` returns a `ChartView`.
 
+### Normal-form CCG on a finite inventory
+
+The [checked QVR example](../examples/qiec/normal-form-ccg.qvr) defines two
+weighted grammars over $S$, $S/S$, and $S\backslash S$. `FullCCG` admits both
+applications and all four degree-one compositions. `NormalCCG` records the
+same three local histories on span items and restricts each primary premise.
+Lexical entries and applications have history `ot`. Both harmonic and crossed
+compositions have history `fc` or `bc` according to their primary direction.
+Forward rules admit `ot` and `bc` on the left, and backward rules admit `ot`
+and `fc` on the right. Each other premise can have any history. This is the
+tagged rule construction in [Eisner (1996, §4, (7)–(10))](https://www.cs.jhu.edu/~jason/papers/eisner.acl96.pdf).
+
+The category inventory is closed under the admissible combinators. An
+application returns $S$, and either degree-one composition returns a simple
+slash category. A higher-degree composition would need a secondary category
+with at least two slashes. Thus every derivation from these lexical entries in
+pure CCG stays inside the inventory, including the reassociations used to
+establish existence of a normal form. Eisner's result gives one normal proof
+per semantic recipe on a fixed sequence of lexical occurrences. In this
+inventory those recipes are ordered chains of uninterpreted unary functions.
+Two occurrences of the same word still occupy distinct positions in a recipe.
+
+```bash
+qvr run docs/examples/qiec/normal-form-ccg.qvr full_score --data 'sentence=["f","f","s"]'
+qvr run docs/examples/qiec/normal-form-ccg.qvr normal_score --data 'sentence=["f","f","s"]'
+```
+
+With unit weights, `f f s` sums two full proofs and one normal proof of the
+same recipe. `f s b` has two scope orders, and both grammars admit both. The
+proof weight is the product of lexical occurrence weights. If the two entries
+of `x` have masses $p$ for $S/S$ and $q$ for $S\backslash S$, and `s` has mass
+$a$, then `x x s` has full mass $a(2p^2+pq)$ and normal mass $a(p^2+pq)$.
+This changes the posterior on the lexical choices and the gradients of the
+inside score. The rule presentations themselves specify those proof spaces.
+
+Each pair of admitted primary histories is written as disjoint rule patterns,
+so the checked proof query can return the surviving proof values. A checked
+term guard gives the same local decision for inside queries. Proof values
+currently require unconditional rules. For fixed categories and sentence
+length $n$, there are $O(n^2)$ tagged span items and $O(n^3)$ possible
+indexed binary matches. An explicit proof query also pays for the returned
+proof occurrences.
+
+The existence argument requires the reassociated rule instances to be legal.
+For instance, removing $B/C\;C\to B$ may leave $A/B\;B/C\;C$ with a
+legal left-branching proof and no legal normal proof of its recipe. A restricted
+grammar can use the pure normal form as an equivalence key while retaining a
+licensed proof separately. Larger inventories require checking their own
+reassociation closure. Productive type raising is outside this fragment.
+[Eisner (1996, §§5–6)](https://www.cs.jhu.edu/~jason/papers/eisner.acl96.pdf).
+
 ## Strategy factory functions
 
 `quivers.stochastic.agenda` provides the agenda factories that a `DeductionSystem`

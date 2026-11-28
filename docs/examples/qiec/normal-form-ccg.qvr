@@ -1,0 +1,56 @@
+object Token : FinSet 4
+object Weight : Real 1
+
+# The finite category inventory is S, Fwd(S,S), Bwd(S,S).
+# Lexical entries and applications are ot. Forward and backward
+# compositions, including crossed composition, produce fc and bc.
+deduction FullCCG : Token -> Token [semiring=LogProb, start=S]
+    atoms span, S, Fwd, Bwd, ot, fc, bc
+    rule fwd_app : span(I, K, Fwd(S,S), L), span(K, J, S, R) |- span(I, J, S, ot)
+    rule bwd_app : span(I, K, S, L), span(K, J, Bwd(S,S), R) |- span(I, J, S, ot)
+    rule fwd_comp : span(I, K, Fwd(S,S), L), span(K, J, Fwd(S,S), R) |- span(I, J, Fwd(S,S), fc)
+    rule bwd_comp : span(I, K, Bwd(S,S), L), span(K, J, Bwd(S,S), R) |- span(I, J, Bwd(S,S), bc)
+    rule fwd_cross : span(I, K, Fwd(S,S), L), span(K, J, Bwd(S,S), R) |- span(I, J, Bwd(S,S), fc)
+    rule bwd_cross : span(I, K, Fwd(S,S), L), span(K, J, Bwd(S,S), R) |- span(I, J, Fwd(S,S), bc)
+    lexicon
+        "f" : Fwd(S,S) = ot #[learnable]
+        "s" : S = ot #[learnable]
+        "b" : Bwd(S,S) = ot #[learnable]
+        "x" : Fwd(S,S) = ot #[learnable]
+        "x" : Bwd(S,S) = ot #[learnable]
+
+# Match the two permitted histories of each primary premise explicitly.
+# The nonprimary premise can have any of the three histories.
+deduction NormalCCG : Token -> Token [semiring=LogProb, start=S]
+    atoms span, S, Fwd, Bwd, ot, fc, bc
+    rule fwd_app_ot : span(I, K, Fwd(S,S), ot), span(K, J, S, R) |- span(I, J, S, ot)
+    rule fwd_app_bc : span(I, K, Fwd(S,S), bc), span(K, J, S, R) |- span(I, J, S, ot)
+    rule bwd_app_ot : span(I, K, S, L), span(K, J, Bwd(S,S), ot) |- span(I, J, S, ot)
+    rule bwd_app_fc : span(I, K, S, L), span(K, J, Bwd(S,S), fc) |- span(I, J, S, ot)
+    rule fwd_comp_ot : span(I, K, Fwd(S,S), ot), span(K, J, Fwd(S,S), R) |- span(I, J, Fwd(S,S), fc)
+    rule fwd_comp_bc : span(I, K, Fwd(S,S), bc), span(K, J, Fwd(S,S), R) |- span(I, J, Fwd(S,S), fc)
+    rule bwd_comp_ot : span(I, K, Bwd(S,S), L), span(K, J, Bwd(S,S), ot) |- span(I, J, Bwd(S,S), bc)
+    rule bwd_comp_fc : span(I, K, Bwd(S,S), L), span(K, J, Bwd(S,S), fc) |- span(I, J, Bwd(S,S), bc)
+    rule fwd_cross_ot : span(I, K, Fwd(S,S), ot), span(K, J, Bwd(S,S), R) |- span(I, J, Bwd(S,S), fc)
+    rule fwd_cross_bc : span(I, K, Fwd(S,S), bc), span(K, J, Bwd(S,S), R) |- span(I, J, Bwd(S,S), fc)
+    rule bwd_cross_ot : span(I, K, Fwd(S,S), L), span(K, J, Bwd(S,S), ot) |- span(I, J, Fwd(S,S), bc)
+    rule bwd_cross_fc : span(I, K, Fwd(S,S), L), span(K, J, Bwd(S,S), fc) |- span(I, J, Fwd(S,S), bc)
+    lexicon
+        "f" : Fwd(S,S) = ot #[learnable]
+        "s" : S = ot #[learnable]
+        "b" : Bwd(S,S) = ot #[learnable]
+        "x" : Fwd(S,S) = ot #[learnable]
+        "x" : Bwd(S,S) = ot #[learnable]
+
+program full_score : Token -> Weight
+    let chart = parse(FullCCG, sentence)
+    score answer = chart.goal_weight()
+    return answer
+
+program normal_score : Token -> Weight
+    let chart = parse(NormalCCG, sentence)
+    score answer = chart.goal_weight()
+    return answer
+
+export full_score
+export normal_score
