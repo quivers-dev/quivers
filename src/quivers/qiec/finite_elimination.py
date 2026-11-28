@@ -1989,7 +1989,7 @@ def _ranked_weighted_address_evidence(
     Parameters
     ----------
     module : QiecModule
-        The original checked graph supplying the factor and handler.
+        The original checked graph containing the factor and handler.
     computation : ComputationId
         The selected source factor.
     algebra : FiniteAlgebra

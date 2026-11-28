@@ -398,7 +398,7 @@ class EffectPlan:
         The check uses the original QIEC computation selected by the
         effect plan. It reports the expected return and directional
         derivative for one checked Normal site and affine payoff at the
-        supplied point. The result concerns the source's Normal
+        given point. The result concerns the source's Normal
         denotation and has the planner's exact fixed-noise action.
 
         Parameters
