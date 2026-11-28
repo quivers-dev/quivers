@@ -29,6 +29,7 @@ learns the Dirichlet concentrations by variational empirical Bayes.
 
 ## QVR source
 
+<!-- compile: false -->
 ```qvr
 --8<-- "docs/examples/source/finite_state_dirichlet_allocation.qvr"
 ```
