@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
@@ -147,6 +147,19 @@ class RelationTopology:
         for tape, (word, offset) in enumerate(zip(words, offsets)):
             if offset < len(word):
                 yield from self._by_label.get((state, tape, word[offset]), ())
+
+
+def _reached(roots: Iterable[int], successors: Mapping[int, list[int]]) -> set[int]:
+    """Return the states reachable from the supplied roots."""
+    reached = set(roots)
+    pending = list(reached)
+    while pending:
+        state = pending.pop()
+        for target in successors.get(state, ()):
+            if target not in reached:
+                reached.add(target)
+                pending.append(target)
+    return reached
 
 
 def _validate_tape_words(tapes: tuple[StringSet, ...], words: Words) -> None:

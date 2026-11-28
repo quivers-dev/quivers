@@ -23,8 +23,7 @@ from quivers.core.relations._alignment_features import (
 from quivers.core.relations._ngram import _NgramAutomaton
 from quivers.core.relations.graph import StringFactorGraph
 from quivers.core.relations.queries import RelationLimitError, _validate_limits
-from quivers.core.relations.topology import RelationTopology, Words
-from quivers.core.relations.transforms import _reached
+from quivers.core.relations.topology import RelationTopology, Words, _reached
 
 type _Word = tuple[int, ...]
 type _Ngram = tuple[int, ...]

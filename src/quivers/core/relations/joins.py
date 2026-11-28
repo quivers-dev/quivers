@@ -32,7 +32,8 @@ def join(
     semiring. At least one tape must remain.
 
     The limits bound the states, shared-label probes and constructed
-    arcs of the sparse product. A join synchronizes a single tape.
+    arcs of the sparse product before trimming to accepting paths.
+    A join synchronizes a single tape.
     """
     if type(keep_shared) is not bool:
         raise TypeError("keep_shared must be a boolean")

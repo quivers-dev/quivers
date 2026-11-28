@@ -32,6 +32,7 @@ from quivers.core.relations.topology import (
     Label,
     RelationTopology,
     Words,
+    _reached,
 )
 
 
@@ -406,6 +407,26 @@ def _materialize_product(
                 assert l_id is not None and r_id is not None
                 add_arc(source, between, emitted, l_arc.weight, 0, l_id)
                 add_arc(between, target, silent, left_count + r_arc.weight, 1, r_id)
+    # Discovery has already charged every reached state, probe, and arc.
+    # A reached arc whose target can finish is on a complete path. Work
+    # with topology alone so a current zero weight cannot erase a tangent.
+    backward: dict[int, list[int]] = defaultdict(list)
+    for arc in arcs:
+        backward[arc.target].append(arc.source)
+    productive = _reached((mark.state for mark in final), backward)
+    if len(productive) < n_states:
+        if arc_origins is not None:
+            arc_origins[:] = [
+                origin
+                for arc, origin in zip(arcs, arc_origins, strict=True)
+                if arc.target in productive
+            ]
+        if boundary_origins is not None:
+            for state in tuple(boundary_origins):
+                if state not in productive:
+                    del boundary_origins[state]
+        arcs = [arc for arc in arcs if arc.target in productive]
+        initial = [mark for mark in initial if mark.state in productive]
     names = (
         *(f"left:{name}" for name in left.weight_names),
         *(f"right:{name}" for name in right.weight_names),
@@ -489,12 +510,14 @@ class ComposedRelation(Morphism):
         return _read_weight_pair(self._left, self._right)
 
     def materialize(self, *, max_states: int, max_work: int) -> RationalRelation:
-        """Build a reusable sparse product topology for composition or projection.
+        """Build a reusable, trimmed sparse product topology.
 
         The limits bound the states and the sum of shared-label probes
         and arcs. They include intermediate states and arcs that retain
-        the primitive factors of a matched pair. The last topology and
-        weight-slot mapping can be reused for identical budgets.
+        the primitive factors of a matched pair. Trimming keeps the state
+        IDs and removes arc and boundary records outside accepting paths.
+        The last topology and weight-slot mapping can be reused for
+        identical budgets.
         Each result reads both original weight sources on evaluation.
         """
         return self._materialize(max_states=max_states, max_work=max_work)[0]

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
 from dataclasses import replace
 
 from quivers.core.relations import RationalRelation
@@ -15,6 +14,7 @@ from quivers.core.relations.topology import (
     Boundary,
     Label,
     RelationTopology,
+    _reached,
 )
 
 
@@ -64,18 +64,6 @@ def project(relation: RationalRelation, positions: tuple[int, ...]) -> RationalR
         raise ValueError("projection requires strictly increasing tape positions")
     input_tapes = sum(index < topology.input_tapes for index in positions)
     return _select_tapes(relation, positions, input_tapes)
-
-
-def _reached(roots: Iterable[int], successors: Mapping[int, list[int]]) -> set[int]:
-    reached = set(roots)
-    pending = list(reached)
-    while pending:
-        state = pending.pop()
-        for target in successors.get(state, ()):
-            if target not in reached:
-                reached.add(target)
-                pending.append(target)
-    return reached
 
 
 def trim(relation: RationalRelation) -> RationalRelation:

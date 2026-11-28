@@ -111,7 +111,19 @@ when it emits symbols on the shared tape or its current weight is zero.
 topology with the same epsilon filter. The result is a `RationalRelation` that can be
 used in a cascade, queried with bounded cyclic closure, or projected onto selected
 tapes. The limits cover reachable product and intermediate states, shared-label
-probes and constructed arc occurrences.
+probes and constructed arc occurrences. Once discovery finishes, a reverse pass
+from the reached final states finds the states that can finish. Every constructed
+arc has a source reachable from an initial state. Its target's ability to finish
+is thus equivalent to that arc belonging to an accepting path. The returned
+topology keeps these arcs and the initial and final marks of accepting paths.
+State IDs and the state extent retain their discovery values. Surviving arc
+records keep their relative order and, when recorded, their operand origins.
+Their ordinals in the returned arc table follow the retained order.
+
+This pass depends only on the topology. It retains a currently zero-weight
+arc on an accepting path, which may have a nonzero derivative in a linear
+carrier or become positive on a refit. It preserves the existing bijection
+between filtered product paths and pairs of source paths.
 
 Each composed relation retains its latest materialized topology and
 weight-slot mapping. Repeating the same two construction limits reuses
@@ -123,6 +135,17 @@ the right weight. The intermediate state has that one continuation, so expansion
 preserves each path and its weight. With cyclic composition the local star receives
 the two primitive factors as separate matrix entries, preserving the information
 needed to check convergence. Both operands' original parameter sources are live.
+
+For $P$ constructed states, $A$ constructed arcs, and $B$ boundary
+records, the reverse pass takes $O(P+A+B)$ additional time and
+$O(P+A)$ scratch space. Index construction and the retained arc-label
+storage scale with the surviving records and the number of tapes.
+The result retains the original weight-slot mapping. These are structure
+costs. Scorer work and its reverse tape depend on the attached weights.
+The product scaling test counts constructed arcs and retained records, and
+reports peak and post-construction Python allocations with the input
+machines already built. Tensor allocations and process memory have
+separate lifetimes.
 
 `invert` exchanges input and output tapes. `project` retains the supplied original
 tape positions in increasing order, summing over the words on erased tapes.
