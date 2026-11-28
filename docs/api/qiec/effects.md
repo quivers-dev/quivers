@@ -639,6 +639,34 @@ assert stage.stage == "handler-discharge"
 assert stage.rewrite is not None and stage.rewrite.companions == ()
 ```
 
+#### Authored finite laws
+
+An `effect_law` declaration names the instance, the operations used by
+the equation, and its two named computations. The `handlers` entry
+requests a separate finite check for each implementation. The check
+enumerates the common input values and each handler's initial state. A
+Boolean product can supply a continuation table, with one answer
+for each Boolean input.
+
+The equation compares the returned values under each named handler.
+For instance, reading once and reading twice can return the same
+value while producing different request traces. The effect plan
+reports the law independently of ordinary discharge and target selection.
+
+<!-- python: run -->
+```python
+authored_source = source + """
+effect_law repeated_read [instance=reader, operations=[read_value], left=read_once, right=read_twice, handlers=[fixed]]
+"""
+authored = Compiler(parse(authored_source), module_name="planned-reader")
+plan = authored.effect_plan("example")
+report = plan.laws[0]
+assert report.obligation.equation.name == "repeated_read"
+assert report.obligation.method == "finite"
+assert report.status == "checked"
+assert report.decision is not None and report.decision.result.checked == 2
+```
+
 `plan.check_target(target)` reports the outcome of a QIEC export. It uses the
 ordinary target projector, renderer and grammar emitter. A host target
 can select the original handlers, which appear as `source-handler`. A

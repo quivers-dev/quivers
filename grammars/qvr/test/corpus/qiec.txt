@@ -880,3 +880,59 @@ define counted(seed : Int) : Int !{} =
           (qiec_return_computation
             (let_var
               (identifier))))))))
+
+==========================
+Authored finite effect law
+==========================
+
+effect_law read_after_write [instance=cell, operations=[write_cell, read_cell], left=write_read, right=write_immediate, handlers=[state, constant]]
+
+---
+
+(source_file
+  (effect_law_decl
+    (identifier)
+    (option_block
+      (option_entry
+        (identifier)
+        (identifier))
+      (option_entry
+        (identifier)
+        (option_list
+          (identifier)
+          (identifier)))
+      (option_entry
+        (identifier)
+        (identifier))
+      (option_entry
+        (identifier)
+        (identifier))
+      (option_entry
+        (identifier)
+        (option_list
+          (identifier)
+          (identifier))))))
+
+=======================================
+Effect law keyword as a legacy function
+=======================================
+
+define effect_law(value : Bool) : Bool !{} =
+    return value
+
+---
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_var
+        (identifier)))))

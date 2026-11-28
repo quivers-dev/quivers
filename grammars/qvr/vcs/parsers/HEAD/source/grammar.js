@@ -100,6 +100,7 @@ module.exports = grammar({
       $.indexed_family_decl,
       $.effect_decl,
       $.effect_instance_decl,
+      $.effect_law_decl,
       $.handler_decl,
       $.computation_decl,
       $.interpretation_decl,
@@ -222,6 +223,14 @@ module.exports = grammar({
       field('name', $.identifier),
       ':',
       field('effect', $.qiec_effect_ref),
+      $._newline,
+    ),
+
+    effect_law_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'effect_law',
+      field('name', $.identifier),
+      field('options', $.option_block),
       $._newline,
     ),
 

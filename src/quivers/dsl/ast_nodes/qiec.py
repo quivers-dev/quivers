@@ -1114,6 +1114,44 @@ class QiecEffectInstanceDecl(Statement):
     kind: Literal["effect_instance_decl"] = "effect_instance_decl"
 
 
+class QiecEffectLawDecl(Statement):
+    """One authored nominal equation and its finite handler checks.
+
+    The equation refers to existing named computations and a concrete
+    effect instance. Each handler listed requests its own exact check.
+
+    Parameters
+    ----------
+    name
+        The equation's name within the nominal effect.
+    instance
+        The instance that scopes both equation sides.
+    operations
+        The interface operations named by the equation.
+    left, right
+        The names of the open checked computations on the two sides.
+    handlers
+        The handlers to check independently against the equation.
+    docs
+        The declaration's doc comments.
+    line, col
+        The 1-based source line and 0-based column.
+    kind
+        The discriminator, always `"effect_law_decl"`.
+    """
+
+    name: str
+    instance: str
+    operations: tuple[str, ...]
+    left: str
+    right: str
+    handlers: tuple[str, ...]
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["effect_law_decl"] = "effect_law_decl"
+
+
 type QiecHandlerImplementation = Literal["authored", "foreign"]
 """Whether a handler's clause bodies are written in source.
 
@@ -1562,6 +1600,7 @@ __all__ = [
     "QiecFamilyDecl",
     "QiecEffectDecl",
     "QiecEffectInstanceDecl",
+    "QiecEffectLawDecl",
     "QiecHandlerImplementation",
     "QiecHandlerDecl",
     "QiecComputationDecl",

@@ -1,0 +1,238 @@
+"""Authored finite equations retain their nominal subject and observation."""
+
+from itertools import product
+
+import pytest
+
+from quivers.core.laws import Assumed, Tested as SampledLawEvidence
+from quivers.dsl import Compiler, parse
+from quivers.dsl.ast_nodes import QiecEffectLawDecl
+from quivers.dsl.emit import module_to_source
+from quivers.dsl.parser import ParseError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.qiec import EffectLawEvidence, discharge_module, dumps, loads, run_named
+
+_SOURCE = """
+effect Cell
+    read_cell : Unit -> Bool
+    write_cell : Bool -> Unit
+
+instance cell : Cell
+instance other_cell : Cell
+
+handler state for Cell : Bool -> (Bool * Bool) with (current : Bool) [coverage=total, forwards=none, implementation=authored]
+    return answer =>
+        return (answer, current)
+    read_cell resumes 1 =>
+        resume(current)
+    write_cell(v : Bool) resumes 1 =>
+        resume() with (v)
+
+handler constant for Cell : Bool -> (Bool * Bool) with (current : Bool) [coverage=total, forwards=none, implementation=authored]
+    return answer =>
+        return (answer, current)
+    read_cell resumes 1 =>
+        resume(current)
+    write_cell(v : Bool) resumes 1 =>
+        resume()
+
+define write_read(v : Bool, answers : Bool * Bool) : Bool !{cell} =
+    perform cell.write_cell(v)
+    let observed <- perform cell.read_cell()
+    if observed then
+        return answers[1]
+    else
+        return answers[0]
+
+define write_immediate(v : Bool, answers : Bool * Bool) : Bool !{cell} =
+    perform cell.write_cell(v)
+    if v then
+        return answers[1]
+    else
+        return answers[0]
+
+define handled_left(v : Bool, answers : Bool * Bool, initial : Bool) : Bool * Bool !{} =
+    handle cell with state(initial) in
+        write_read(v, answers)
+
+define handled_right(v : Bool, answers : Bool * Bool, initial : Bool) : Bool * Bool !{} =
+    handle cell with state(initial) in
+        write_immediate(v, answers)
+"""
+_DECLARATION = (
+    "effect_law read_after_write [instance=cell, operations=[write_cell, read_cell], "
+    "left=write_read, right=write_immediate, handlers=[state, constant]]\n"
+)
+
+
+def _compiler(source: str = _SOURCE + _DECLARATION) -> Compiler:
+    return Compiler(
+        parse(source), module_name="authored-effect-law", file_path="law.qvr"
+    )
+
+
+def test_authored_law_checks_the_real_implementation_and_keeps_the_source_observation():
+    compiler = _compiler()
+    plain = _compiler(_SOURCE)
+    module = compiler.qiec_module
+    assert module is not None
+    assert plain.qiec_module is not None
+    assert dumps(module) == dumps(plain.qiec_module)
+    plan = compiler.effect_plan("handled_left")
+    assert plan.discharge == discharge_module(module)
+
+    names = {handler.id: handler.name for handler in module.handlers}
+    reports = {names[item.obligation.handler]: item for item in plan.laws}
+    assert {name: report.status for name, report in reports.items()} == {
+        "state": "checked",
+        "constant": "refuted",
+    }
+    state = reports["state"].decision
+    constant = reports["constant"].decision
+    assert state is not None and constant is not None
+    assert state.result.checked == 16
+    witness = constant.result.counterexample
+    assert witness is not None
+    operations = {op.name: str(op.id) for op in module.effects[0].operations}
+    points = tuple(
+        product((False, True), product((False, True), repeat=2), (False, True))
+    )
+    assert (witness.arguments, witness.left, witness.right) == next(
+        ((v, table, initial), (table[initial], initial), (table[v], initial))
+        for v, table, initial in points
+        if table[initial] != table[v]
+    )
+
+    for v, table, initial in points:
+        left = run_named(module, "handled_left", (v, table, initial))
+        right = run_named(module, "handled_right", (v, table, initial))
+        assert left.value == right.value == (table[v], v)
+        left_operations, right_operations = (
+            [
+                event.detail["operation"]
+                for event in run.trace
+                if event.event == "operation.requested"
+            ]
+            for run in (left, right)
+        )
+        assert left_operations == [operations["write_cell"], operations["read_cell"]]
+        assert right_operations == [operations["write_cell"]]
+
+    declaration = parse(_SOURCE + _DECLARATION).statements[-1]
+    assert isinstance(declaration, QiecEffectLawDecl)
+    emitted = module_to_source(parse(_SOURCE + _DECLARATION))
+    assert module_to_source(parse(emitted)) == emitted
+    reparsed = parse(emitted).statements[-1]
+    assert isinstance(reparsed, QiecEffectLawDecl)
+    assert reparsed.handlers == declaration.handlers
+    assert loads(dumps(plan.bundle)) == plan.bundle
+    assert plan.check_target("pyro").laws == plan.laws
+    assert plan.target_evidence("pyro") == plain.effect_plan(
+        "handled_left"
+    ).target_evidence("pyro")
+
+
+def test_assumed_and_tested_claims_do_not_override_fresh_authored_law_results():
+    compiler = _compiler()
+    module = compiler.qiec_module
+    assert module is not None
+    plain = compiler.effect_plan("handled_left")
+    originals = {report.status: report.obligation for report in plain.laws}
+    evidence = (
+        EffectLawEvidence.for_module(
+            module, originals["refuted"], Assumed(declared_by="test", reason="mutant")
+        ),
+        EffectLawEvidence.for_module(
+            module,
+            originals["checked"],
+            SampledLawEvidence(check="one tuple", cases=1, domain="Boolean tuples"),
+        ),
+    )
+    attached = compiler.effect_plan("handled_left", law_evidence=evidence)
+    bounded = compiler.effect_plan(
+        "handled_left", law_evidence=evidence, max_assignments=15
+    )
+    assert {report.status for report in attached.laws} == {"checked", "refuted"}
+    assert {report.status for report in bounded.laws} == {"unresolved"}
+    assert all(report.declared_evidence is not None for report in bounded.laws)
+    assert attached.discharge == bounded.discharge == plain.discharge
+    assert attached.target_evidence("pyro") == bounded.target_evidence("pyro")
+
+
+@pytest.mark.parametrize(
+    ("original", "changed", "reason"),
+    [
+        ("instance=cell", "instance=other_cell", "incompatible row"),
+        ("[write_cell, read_cell]", "[write_cell]", "performed operations"),
+        ("right=write_immediate", "right=handled_right", "positional parameter types"),
+    ],
+)
+def test_authored_law_reports_a_named_unresolved_nominal_check(
+    original, changed, reason
+):
+    compiler = _compiler(_SOURCE + _DECLARATION.replace(original, changed))
+    plan = compiler.effect_plan("handled_left")
+    assert len(plan.laws) == 2
+    assert all(report.status == "unresolved" for report in plan.laws)
+    assert all(report.reason and reason in report.reason for report in plan.laws)
+    assert plan.discharge == discharge_module(plan.bundle.module)
+
+
+@pytest.mark.parametrize(
+    ("original", "changed", "reason"),
+    [
+        ("instance=cell", "instance=missing", "unknown instance"),
+        ("right=write_immediate", "right=missing", "unknown right computation"),
+        ("[write_cell, read_cell]", "[unknown]", "unknown operations"),
+        ("[state, constant]", "[unknown]", "unknown handler"),
+    ],
+)
+def test_unknown_law_names_fail_during_normal_qiec_lowering(original, changed, reason):
+    compiler = _compiler(_SOURCE + _DECLARATION.replace(original, changed))
+    with pytest.raises(QiecDiagnosticError, match=reason) as error:
+        _ = compiler.qiec_module
+    assert error.value.code == "qiec-effect-law"
+    assert error.value.file == "law.qvr"
+    assert error.value.line == _SOURCE.count("\n") + 1
+
+
+def test_duplicate_nominal_law_name_fails_at_second_declaration():
+    compiler = _compiler(_SOURCE + _DECLARATION + _DECLARATION)
+    with pytest.raises(
+        QiecDiagnosticError, match="already declared for effect"
+    ) as error:
+        _ = compiler.qiec_module
+    assert error.value.line == _SOURCE.count("\n") + 2
+
+
+@pytest.mark.parametrize(
+    ("original", "changed", "reason"),
+    [
+        ("instance=cell", 'instance="cell"', "needs an identifier"),
+        ("operations=[write_cell, read_cell]", "operations=[]", "nonempty distinct"),
+        ("handlers=[state, constant]", "handlers=[state, state]", "nonempty distinct"),
+        ("handlers=[state, constant]", "handlers=[state, 1]", "nonempty distinct"),
+        (
+            "handlers=[state, constant]",
+            "method=polynomial",
+            "unexpected effect law option",
+        ),
+        ("handlers=[state, constant]", "trust=assumed", "unexpected effect law option"),
+        (
+            "right=write_immediate",
+            "unused=write_immediate",
+            "unexpected effect law option",
+        ),
+        (", right=write_immediate", "", "missing effect law options"),
+        (
+            "instance=cell",
+            "instance=cell, instance=cell",
+            "duplicate effect law option",
+        ),
+    ],
+)
+def test_law_options_are_exactly_the_typed_finite_declaration(
+    original, changed, reason
+):
+    with pytest.raises(ParseError, match=reason):
+        parse(_DECLARATION.replace(original, changed))
