@@ -1625,6 +1625,87 @@ assert len(set(addresses.resume_sites)) == 3
 assert ranked_plan.verify_ranked_weighted_address_evidence(addresses, ranked_algebra) == addresses
 ```
 
+### Ranked handlers with a finite answer module
+
+`tabulate_ranked_weighted_answers` specializes one checked ranked handler
+whose scalar type $K$ may differ from its answer type $A$. It verifies the
+actual named scalar operations, a commutative additive monoid on $A$, and
+a left action $K \times A \to A$. The action respects both sums, the scalar
+product and unit, and both zeros. Every check ranges over the complete
+finite carriers of the named operations. An answer multiplication is
+unnecessary.
+
+For fixed outer inputs, let $V_i(s)$ be the value from state $s$ at layer
+$i$. The terminal helper defines $V_n$. Each nonterminal cell applies
+the checked left action to its ordered resumption occurrences and adds
+their answers.
+
+$$
+V_i(s) = \bigoplus_j w_{ij}(s) \cdot V_{i+1}(t_{ij}(s)).
+$$
+
+The table equals the native clause value by induction from the terminal
+helper. Distribution over answer addition and composition of the action
+give the equivalent sum over response words, with scalar multiplication
+in written order. Distinct resume occurrences contribute separately
+when their successors coincide. Native execution retains each request
+and its shots. The table retains their combined answer value.
+
+With rank $n$, state domain size $D$, and $U$ distinct literal responses,
+the preflight bounds the number of layer-state cells by
+$\sum_{i=0}^{n}\min(D,U^i)$ per outer input. If the table reaches $N$
+nonterminal cells and the clause writes $m$ resumes, it performs $mN$
+action lookups and $(m-1)N$ answer additions. Its reached transition rows
+contain $mN$ edges and answer reduction uses the current and next
+frontiers. These counts exclude tuple representation and hashing costs,
+operator preparation, and the cost of the checked helper calls. The
+separate proof budget counts both operator tables and equality checks.
+For $k=|K|$ and $a=|A|$, the scalar proof has $4k^3+4k^2+6k$ checks.
+Answer addition contributes $a^2$ table entries and $a^3+a^2+2a$
+comparisons. The action contributes $ka$ entries and
+$2k^2a+ka^2+2a+k$ comparisons. The operator tables store
+$2k^2+a^2+ka$ entries during the proof.
+
+The [matrix-action example](../../examples/qiec/ranked-weighted-answer-module.qvr)
+uses $2\times2$ matrices over $\mathbb{F}_2$ acting on Boolean columns.
+Two of its three tags have the same successor. At rank six, native
+execution visits 364 requests and 1,092 shots per input. The table
+uses 26 state cells across both inputs. With the third branch's weight
+zero, seven response words contribute the first basis vector and the
+rest contribute zero. With the third weight present, 64 words contribute
+the first basis vector and 63 contribute the second. Addition in
+$\mathbb{F}_2$ gives the first and second basis vectors, respectively.
+
+<!-- python: run -->
+```python
+from pathlib import Path
+
+from quivers.dsl import Compiler, parse
+from quivers.qiec import (
+    FiniteAlgebra, FiniteAnswerModule, FiniteSourceFactor,
+    run_named, tabulate_ranked_weighted_answers,
+)
+
+matrix_source = Path("docs/examples/qiec/ranked-weighted-answer-module.qvr").read_text(encoding="utf-8")
+matrix_module = Compiler(parse(matrix_source), module_name="matrix-action").qiec_module
+assert matrix_module is not None
+ids = {item.name: item.id for item in matrix_module.computations}
+scalars = FiniteAlgebra(
+    ids["add"], ids["multiply"], (False,) * 4, (True, False, False, True),
+)
+answers = FiniteAnswerModule(scalars, ids["plus"], (False, False), ids["act"])
+ranked_factor = FiniteSourceFactor(("include",), ids["chain"])
+matrix_table = tabulate_ranked_weighted_answers(
+    matrix_module, answers, ranked_factor, max_checks=20_000,
+    max_weighted_state_cells=26,
+)
+assert matrix_table.table.cells == ((True, False), (False, True))
+assert matrix_table.state_cells == 26
+assert matrix_table.actions == 66
+assert matrix_table.additions == 44
+assert run_named(matrix_module, "chain", (True,), fuel=2_000_000).value == (False, True)
+```
+
 ### Change of base
 
 `FiniteBaseChange` names a closed QIEC map from the input carrier to a
@@ -1647,6 +1728,8 @@ cell in the checked table. The existing bound on factor, bag, and output
 cardinalities applies to the target contraction.
 
 ::: quivers.qiec.finite_elimination
+
+::: quivers.qiec.finite_answer_module
 
 ## Finite Bernoulli estimators
 
