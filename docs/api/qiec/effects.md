@@ -714,8 +714,12 @@ A QVR clause written with `resumes [1, 2]` lowers to
 `ResumptionInterval(minimum=1, maximum=2)` for native execution. The isolated named installation handles one request
 to the declared nominal operation with the identity return. Its clause and
 resumed suffix use Booleans, unit and their products with local bindings and
-conditionals. The checker adds usage bounds across sequential terms and
-takes the minimum and maximum across branches. The interval bounds every
+conditionals. They also admit scalar `Real` values with the nominal addition,
+subtraction, multiplication and greater-than primitives. Exact forward and
+reverse derivatives use the branch selected at the point of evaluation.
+An input-dependent comparison at equality raises a boundary error even when
+the given tangent is zero. The checker adds usage bounds across sequential
+terms and takes the minimum and maximum across branches. The interval bounds every
 completed clause path when that lexical range lies inside it. No admitted
 path can hand the token to a caller, intercept it in another handler, or
 invoke a foreign clause.
