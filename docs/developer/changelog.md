@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Mixed Gaussian estimator moments.** Check actual finite policy scripts and integrate polynomial outputs over independent addressed Normal draws, with exact variance and cross-covariance.
+- **Native linear deduction goal plans.** Report the executed item-mass plan and the separate full-span goal selection, including actual closure work and live weight dependencies.
+- **Checked deduction settlement traces.** Record the reached stop, its accuracy report, and the native handler identity for exact and unestablished outcomes.
 - **Exact finite Bernoulli estimator moments.** Check finite addressed estimator choices and report exact variances and signed covariance at the checked point and direction.
 - **Guarded named-key plans.** Report the checked pure key computation that groups the weighted items returned by an indexed chart with guards.
 - **Packed Boolean outcome plans.** Trace the checked input truth table, raw or normalized Boolean weight lanes, and measured fold work.
