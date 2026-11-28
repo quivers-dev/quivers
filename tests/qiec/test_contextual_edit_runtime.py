@@ -19,7 +19,9 @@ from quivers.qiec import (
     dumps,
     loads,
     run_named,
+    run_program,
 )
+from quivers.qiec.numbers import NumberDomain
 from quivers.transpile import project_for_target
 from tests.test_contextual_edit import _BatchedInputContext, _channel, _enumerate_all
 
@@ -41,7 +43,7 @@ def _request(**changes):
     return FixedContextualEditRequest(**(options | changes))
 
 
-def _native(request, *, width=None):
+def _native(request, *, width=None, scored_prefix=0):
     width = len(request.inputs) if width is None else width
     result = f"Tensor[LogWeight]([{width}])"
     handler = request.handler_name
@@ -53,6 +55,19 @@ define observe : {result} !{{}} =
     handle batch with {handler} in
         let value <- perform batch.apply(unit)
         return value
+"""
+    if scored_prefix:
+        source += f"""
+object Trial : FinSet 1
+object Result : Real 1
+
+program scored : Trial -> Result
+    let values <- observe()
+    let terms = map({list(range(scored_prefix))}, i -> weight_value(values[i]))
+    score risk = sum(terms)
+    return risk
+
+export scored
 """
     compiler = Compiler(parse(module_to_source(parse(source))), module_name=_MODULE)
     compiler.compile()
@@ -79,7 +94,7 @@ def test_packed_native_score_and_gradients_match_complete_paths_after_update():
     assert dumps(request) == wire
     channel = _channel(scorer)
     provider = ContextualEditRuntimeProvider(request, {_CHANNEL: channel})
-    module = _native(request)
+    module = _native(request, scored_prefix=4)
     assert scorer.calls == 0
     original = tuple(scorer.parameters())
     assert all(a is b for a, b in zip(original, channel.parameters(), strict=True))
@@ -90,10 +105,21 @@ def test_packed_native_score_and_gradients_match_complete_paths_after_update():
         assert result.result_type == request.result_type
         actual = result.value
         assert isinstance(actual, torch.Tensor)
-        assert scorer.calls == 2 * epoch + 1
+        assert scorer.calls == 3 * epoch + 1
         assert actual.shape == (5,)
         assert actual[-1].item() == -torch.inf
         assert actual[0].item() != actual[2].item()
+        scored = run_program(
+            module,
+            "scored",
+            data={},
+            sites={},
+            providers=(provider,),
+            numbers=NumberDomain.of(original[0]),
+        )
+        assert scorer.calls == 3 * epoch + 2
+        torch.testing.assert_close(scored.value, actual[:-1].sum())
+        torch.testing.assert_close(scored.log_joint, scored.value)
         logits = scorer(request.inputs)
         references = [
             _enumerate_all(logits, source, i, 2, 1)
@@ -113,7 +139,7 @@ def test_packed_native_score_and_gradients_match_complete_paths_after_update():
             assert torch.count_nonzero(gradient).item() == 0
         expected_gradients = torch.autograd.grad(-expected.sum(), original)
         optimizer.zero_grad()
-        (-actual[:-1].sum()).backward()
+        (-scored.log_joint).backward()
         for param, gradient in zip(original, expected_gradients, strict=True):
             torch.testing.assert_close(param.grad, gradient, atol=3e-14, rtol=3e-14)
         if previous is not None:

@@ -24,11 +24,10 @@ from quivers.dsl import Compiler, parse
 from quivers.qiec import (
     AttachmentId,
     ContextualEditRuntimeProvider,
-    CoreRuntimeProvider,
     FixedContextualEditRequest,
-    RuntimeConfiguration,
-    run_named,
+    run_program,
 )
+from quivers.qiec.numbers import NumberDomain
 
 
 class InputContext(nn.Module):
@@ -49,7 +48,9 @@ class InputContext(nn.Module):
 
 
 tape = StringSet(alphabet=FinSet(name="TwoSymbols", cardinality=2))
-channel = ContextualEditChannel(tape, tape, InputContext(), max_insertions=1)
+with torch.random.fork_rng(devices=[]):
+    torch.manual_seed(713)
+    channel = ContextualEditChannel(tape, tape, InputContext(), max_insertions=1)
 owner = AttachmentId.derive("contextual_edit", "channel")
 request = FixedContextualEditRequest(
     channel=owner,
@@ -71,26 +72,44 @@ define likelihoods : {score_type} !{{}} =
     handle batch with {handler} in
         let values <- perform batch.apply(unit)
         return values
+
+object Trial : FinSet 1
+object Result : Real 1
+
+program observed_pairs : Trial -> Result
+    let values <- likelihoods()
+    let terms = map([0, 1, 2, 3], i -> weight_value(values[i]))
+    score pairs = sum(terms)
+    return pairs
+
+export observed_pairs
 """
 compiler = Compiler(parse(source), module_name="contextual_edit")
 compiler.compile()
 module = compiler.qiec_module
 assert module is not None
-runtime = RuntimeConfiguration(
-    selections=(),
-    providers=(CoreRuntimeProvider(), ContextualEditRuntimeProvider(request, {owner: channel})),
-)
+provider = ContextualEditRuntimeProvider(request, {owner: channel})
+numbers = NumberDomain.of(next(channel.parameters()))
+
+
+def scored_batch():
+    return run_program(
+        module, "observed_pairs", data={}, sites={}, providers=(provider,), numbers=numbers,
+    )
+
 
 optimizer = torch.optim.Adam(channel.parameters(), lr=0.03)
-log_probabilities = run_named(module, "likelihoods", runtime=runtime).value
-assert isinstance(log_probabilities, torch.Tensor)
-negative_log_likelihood = -log_probabilities.sum()
+initial = scored_batch()
+torch.testing.assert_close(initial.log_joint, initial.value)
+negative_log_likelihood = -initial.log_joint
 negative_log_likelihood.backward()
 assert all(parameter.grad is not None for parameter in channel.parameters())
 assert torch.isfinite(negative_log_likelihood)
 optimizer.step()
+updated = scored_batch()
+assert torch.isfinite(updated.log_joint) and updated.log_joint > initial.log_joint
 ```
 
-The checked computation returns one conditional log probability per
-pair. Its provider keeps the packed alignment plan. Running the same
-computation after an optimizer step reads the updated network weights.
+The provider keeps one packed alignment plan. The QVR program sums its
+conditional log probabilities into the checked joint. Running the same
+program after an optimizer step reads the updated network weights.

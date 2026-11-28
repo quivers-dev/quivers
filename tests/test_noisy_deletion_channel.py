@@ -31,6 +31,7 @@ from quivers.qiec import (
     dumps,
     loads,
     run_named,
+    run_program,
 )
 
 
@@ -170,7 +171,15 @@ def test_checked_noisy_channel_reuses_the_same_leaf_over_optimizer_steps(
     optimizer = torch.optim.SGD((p,), lr=rate)
     for _ in range(4):
         q = p.item()
-        log_prob = run_named(module, "observation_log_prob", runtime=runtime).value
+        scored = run_program(
+            module,
+            "score_observation",
+            data={},
+            sites={},
+            providers=runtime.providers,
+        )
+        torch.testing.assert_close(scored.log_joint, scored.value)
+        log_prob = scored.log_joint
         posterior = run_named(module, "posterior_length", runtime=runtime).value
         assert isinstance(log_prob, torch.Tensor) and isinstance(
             posterior, torch.Tensor
