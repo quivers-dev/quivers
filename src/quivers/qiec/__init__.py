@@ -229,6 +229,10 @@ from quivers.qiec.mixed_site_gradients import (
     MixedSiteGradientPlan,
     plan_mixed_site_gradient,
 )
+from quivers.qiec.mixed_estimator_moments import (
+    MixedSiteGradientMoments,
+    audit_mixed_site_gradient_moments,
+)
 from quivers.qiec.finite_marginalization import (
     FisherMarginalization,
     FisherOutcome,
@@ -1325,6 +1329,8 @@ __all__ += [
     "MixedNormalVisit",
     "MixedSiteGradientPlan",
     "plan_mixed_site_gradient",
+    "MixedSiteGradientMoments",
+    "audit_mixed_site_gradient_moments",
 ]
 __all__ += ["FisherMarginalization", "FisherOutcome", "marginalize_bernoulli_unit"]
 __all__ += [

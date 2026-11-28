@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from fractions import Fraction
 
@@ -95,7 +96,11 @@ class _NeedEstimatorChoice(Exception):
 
 
 def _estimator_outcomes(
-    source: BernoulliGradientPlan, max_outcomes: int, *, audit: str
+    source: BernoulliGradientPlan,
+    max_outcomes: int,
+    *,
+    audit: str,
+    charge_replay: Callable[[], None] | None = None,
 ) -> tuple[tuple[BernoulliEstimatorOutcome, ...], int, ExactJvp]:
     """Enumerate the interpreter's outcomes with exact script masses.
 
@@ -107,6 +112,8 @@ def _estimator_outcomes(
         The maximum number of completed scripts.
     audit : str
         The audit to name if the script budget is exceeded.
+    charge_replay : Callable or None
+        A caller's work meter, charged before each interpreter run.
 
     Returns
     -------
@@ -157,6 +164,8 @@ def _estimator_outcomes(
                 decisions.append(BernoulliScoreDraw(visit, choice))
             return choice
 
+        if charge_replay is not None:
+            charge_replay()
         replays += 1
         try:
             estimate = _interpret(source.tree, choose)

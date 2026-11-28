@@ -1486,6 +1486,61 @@ assert len(plan.sample(seed=42).draws) == 1
 
 ::: quivers.qiec.mixed_site_gradients
 
+### Gaussian moments of the mixed estimator
+
+`audit_mixed_site_gradient_moments` computes the population variances and
+signed covariance of the estimator run with `at_noise`, when its
+canonical coordinates are independent standard Normals. A draw before
+a branch shares its coordinate across continuations. Draws after
+divergence use separate coordinates in each virtual branch. The audit
+collects the actual finite scripts, replays their arithmetic on the
+coefficients of each Gaussian monomial, and integrates the centered
+products. Its finite atom estimates are conditional means over the
+Normal coordinates. The plan's integrated `sample` method therefore
+has the variability of those conditional means alone.
+
+The product degree receives its own bound, at twice the largest leaf
+degree. The moment work meter covers finite and coefficient replay, tree
+construction and Gaussian products. The checked source keeps its
+separate path and arithmetic limits.
+
+<!-- python: run -->
+```python
+from fractions import Fraction
+
+from quivers.dsl import Compiler, parse
+from quivers.qiec import Bind, Perform, SiteEstimator, audit_mixed_site_gradient_moments
+
+module = Compiler(parse("""
+instance random : Random
+
+define reward(p : Real, s : Real) : Real !{random} =
+    let x <- perform random.sample[Real](site("x"), Normal(0.0, s))
+    let b <- perform random.sample[Bool](site("b"), Bernoulli(p))
+    if b then
+        return x
+    else
+        return -x
+"""), module_name="mixed-gradient-moments").qiec_module
+assert module is not None
+entry = next(item for item in module.computations if item.name == "reward")
+assert isinstance(entry.body, Bind) and isinstance(entry.body.then, Bind)
+normal, finite = entry.body.first, entry.body.then.first
+assert isinstance(normal, Perform) and isinstance(finite, Perform)
+policies = (
+    SiteEstimator(site=normal.request.origin.static_site, estimator="reparam"),
+    SiteEstimator(site=finite.request.origin.static_site, estimator="score"),
+)
+audit = audit_mixed_site_gradient_moments(
+    module, entry.id, (Fraction(1, 2), 2), (1, 1), policies,
+)
+assert (audit.mean.value, audit.mean.tangent) == (0, 0)
+assert (audit.value_variance, audit.tangent_variance, audit.covariance) == (4, 17, 2)
+assert all(outcome.estimate.tangent == 0 for outcome in audit.outcomes)
+```
+
+::: quivers.qiec.mixed_estimator_moments
+
 ## Exact finite marginalization
 
 `marginalize_bernoulli_unit` takes a scalar source computation whose
