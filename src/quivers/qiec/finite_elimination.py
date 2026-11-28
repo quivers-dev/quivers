@@ -13,6 +13,7 @@ from quivers.core.elimination import elimination_order
 from quivers.qiec.builtins import BUILTIN_EFFECTS
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.discharge import DischargeObstacle, discharge_computation
+from quivers.qiec.effect_law_schema import _module_digest
 from quivers.qiec.effects import (
     EMPTY_ROW,
     EffectRequest,
@@ -21,7 +22,13 @@ from quivers.qiec.effects import (
 )
 from quivers.qiec.execution import ExecutionFailure, run_named
 from quivers.qiec.handler_carriers import classify_handler_carrier
-from quivers.qiec.identifiers import ComputationId, HandlerId, OperationId
+from quivers.qiec.identifiers import (
+    ComputationId,
+    EffectInstanceId,
+    HandlerId,
+    OperationId,
+    SiteId,
+)
 from quivers.qiec.laws import (
     FiniteLawCounterexample,
     FiniteLawLimit,
@@ -81,11 +88,14 @@ class _WeightedClause:
         The operation's closed finite result type.
     responses : tuple[tuple[Value, FiniteValue], ...]
         Each source literal and its host value, in written order.
+    resume_sites : tuple[SiteId, ...]
+        The source sites in shot order when address evidence is requested.
     """
 
     operation: OperationId
     response_type: TypeExpr
     responses: tuple[tuple[Value, FiniteValue], ...]
+    resume_sites: tuple[SiteId, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,6 +339,48 @@ class FiniteSourceEliminationResult:
 
 
 @dataclass(frozen=True, slots=True)
+class RankedWeightedAddressEvidence:
+    """The static request and ordered shots of a checked ranked source factor.
+
+    For one ordinary native invocation, the projected requests have this
+    static site and every word of shot ordinals shorter than the rank. Each
+    request takes every shot in clause order, giving a depth-first traversal.
+    A shot at the final layer has no child request. This is a source check
+    for the static site and shot path. Dynamic frames and derivatives have
+    separate execution contracts.
+
+    Parameters
+    ----------
+    source_digest : str
+        The digest of the exact canonical checked module.
+    computation, callee : ComputationId
+        The closed factor entry and the ranked declaration it handles.
+    handler : HandlerId
+        The authored handler of the weighted operation.
+    instance : EffectInstanceId
+        The exact lexical installation instance.
+    operation : OperationId
+        The installed operation at the one written request.
+    request_site : SiteId
+        The static source identity of that request.
+    resume_sites : tuple[SiteId, ...]
+        Written Resume sites in order, indexed by zero-based shot ordinal.
+    rank : int
+        The checked initial nonnegative literal rank.
+    """
+
+    source_digest: str
+    computation: ComputationId
+    callee: ComputationId
+    handler: HandlerId
+    instance: EffectInstanceId
+    operation: OperationId
+    request_site: SiteId
+    resume_sites: tuple[SiteId, ...]
+    rank: int
+
+
+@dataclass(frozen=True, slots=True)
 class _Tables:
     """The finite operation tables and the proof over their entries.
 
@@ -375,6 +427,8 @@ class _WeightedChain:
         single repeated layer. The counted schedule stays implicit.
     responses : tuple[FiniteValue, ...]
         The ordered response at each edge position, with multiplicity.
+    address_evidence : RankedWeightedAddressEvidence or None
+        Optional static address projection for a checked ranked entry.
     """
 
     initial: ComputationId
@@ -383,6 +437,7 @@ class _WeightedChain:
     terminal: ComputationId
     repetitions: int = 1
     responses: tuple[FiniteValue, ...] = (False, True)
+    address_evidence: RankedWeightedAddressEvidence | None = None
 
 
 def _law_witness(
@@ -1350,6 +1405,8 @@ def _weighted_clause(
     algebra: FiniteAlgebra,
     carrier: TypeExpr,
     registry: KernelRegistry,
+    *,
+    collect_resume_sites: bool = False,
 ) -> _WeightedClause:
     """Check a weighted installation and its explicit ordered clause.
 
@@ -1367,6 +1424,8 @@ def _weighted_clause(
         The common result and weight type.
     registry : KernelRegistry
         The validated operation and handler signatures.
+    collect_resume_sites : bool
+        Resolve the actual written resume sites for an address projection.
 
     Returns
     -------
@@ -1481,7 +1540,18 @@ def _weighted_clause(
             or call.arguments != (Var(local=a), Var(local=b))
         ):
             raise FiniteLawUnsupported(message)
-    return _WeightedClause(clause.operation, operation.result_type, tuple(responses))
+    resume_sites = (
+        tuple(
+            binding.first.origin.site_id()
+            for binding in resumes
+            if isinstance(binding.first, Resume)
+        )
+        if collect_resume_sites
+        else ()
+    )
+    return _WeightedClause(
+        clause.operation, operation.result_type, tuple(responses), resume_sites
+    )
 
 
 def _check_weighted_request(
@@ -1552,6 +1622,8 @@ def _check_weighted_chain(
     clause: _WeightedClause,
     carrier: TypeExpr,
     owners: Mapping[ComputationId, NamedComputation],
+    *,
+    address_source_digest: str | None = None,
 ) -> _WeightedChain:
     """Check the exact operands establishing finite state sufficiency.
 
@@ -1567,6 +1639,8 @@ def _check_weighted_chain(
         The type of the weights and final value.
     owners : Mapping[ComputationId, NamedComputation]
         The checked nominal computations, including a possible recursive callee.
+    address_source_digest : str or None
+        The verified module digest when collecting ranked address evidence.
 
     Returns
     -------
@@ -1631,6 +1705,7 @@ def _check_weighted_chain(
     response_terms = tuple(term for term, _ in clause.responses)
     responses = tuple(value for _, value in clause.responses)
     arity = len(responses)
+    request_site: SiteId | None = None
 
     def layer(
         following: Computation,
@@ -1661,6 +1736,7 @@ def _check_weighted_chain(
         FiniteLawUnsupported
             If the layer uses different operands or observes earlier history.
         """
+        nonlocal request_site
         bindings: list[Bind] = []
         for _ in range(arity + 2):
             if not isinstance(following, Bind) or following.binder.name in used:
@@ -1674,6 +1750,18 @@ def _check_weighted_chain(
             raise FiniteLawUnsupported(message)
         request = response.first.request
         _check_weighted_request(owner, scope, clause, request)
+        if address_source_digest is not None:
+            origin = request.origin
+            if (
+                origin.relation != "preserve"
+                or origin.parents
+                or origin.dynamic_path
+                or origin.resumption_path
+            ):
+                raise FiniteLawUnsupported(
+                    "ranked weighted address evidence requires an unmodified source request origin"
+                )
+            request_site = origin.static_site
         if request.arguments != tuple(Var(local=weight.binder) for weight in weights):
             raise FiniteLawUnsupported(message)
         args = (*fixed, Var(local=state))
@@ -1746,10 +1834,35 @@ def _check_weighted_chain(
             or not _weighted_rank_operand(tail.arguments[0], "sub_int", rank, 1)
         ):
             raise FiniteLawUnsupported(message)
+        address_evidence = (
+            RankedWeightedAddressEvidence(
+                address_source_digest,
+                owner.id,
+                loop.id,
+                scope.handler,
+                scope.instance,
+                clause.operation,
+                request_site,
+                clause.resume_sites,
+                count.value,
+            )
+            if address_source_digest is not None and request_site is not None
+            else None
+        )
         return _WeightedChain(
-            initial_call, state_shape, (helpers,), terminal, count.value, responses
+            initial_call,
+            state_shape,
+            (helpers,),
+            terminal,
+            count.value,
+            responses,
+            address_evidence,
         )
 
+    if address_source_digest is not None:
+        raise FiniteLawUnsupported(
+            "ranked weighted address evidence requires a literal-rank source tail call"
+        )
     layers: list[_WeightedLayer] = []
     while isinstance(following, Bind):
         helpers, state, following = layer(following, fixed, state, used)
@@ -1772,6 +1885,8 @@ def _check_weighted_factor_handlers(
     registry: KernelRegistry,
     algebra: FiniteAlgebra,
     carrier: TypeExpr,
+    *,
+    address_source_digest: str | None = None,
 ) -> tuple[set[ComputationId], dict[ComputationId, _WeightedChain]]:
     """Check the directly installed weighted factors before projecting them.
 
@@ -1787,6 +1902,8 @@ def _check_weighted_factor_handlers(
         The same declared source algebra used by the contraction.
     carrier : TypeExpr
         The shared result type of the factors.
+    address_source_digest : str or None
+        The verified module digest when collecting ranked address evidence.
 
     Returns
     -------
@@ -1819,7 +1936,15 @@ def _check_weighted_factor_handlers(
             raise FiniteLawUnsupported(
                 f"weighted source factor handler `{handler.name}` needs a custom effect"
             )
-        clause = _weighted_clause(owner, scope, handler, algebra, carrier, registry)
+        clause = _weighted_clause(
+            owner,
+            scope,
+            handler,
+            algebra,
+            carrier,
+            registry,
+            collect_resume_sites=address_source_digest is not None,
+        )
         body = scope.computation
         if isinstance(body, Bind) and isinstance(body.first, Perform):
             if len(clause.responses) > 2:
@@ -1832,7 +1957,14 @@ def _check_weighted_factor_handlers(
             _check_body(body)
             pure_dependencies.update(called_computations(body))
         else:
-            chain = _check_weighted_chain(owner, scope, clause, carrier, owners)
+            chain = _check_weighted_chain(
+                owner,
+                scope,
+                clause,
+                carrier,
+                owners,
+                address_source_digest=address_source_digest,
+            )
             chains[owner.id] = chain
             # Only the extracted ordinary helpers are pure. A checked ranked
             # callee owns the weighted request and its one decreasing edge.
@@ -1847,6 +1979,55 @@ def _check_weighted_factor_handlers(
             require_acyclic=True,
         )
     return installations, chains
+
+
+def _ranked_weighted_address_evidence(
+    module: QiecModule, computation: ComputationId, algebra: FiniteAlgebra
+) -> RankedWeightedAddressEvidence:
+    """Recheck the address projection of one closed, nullary ranked factor.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The original checked graph supplying the factor and handler.
+    computation : ComputationId
+        The selected source factor.
+    algebra : FiniteAlgebra
+        The nominal addition and multiplication required in the clause.
+
+    Returns
+    -------
+    RankedWeightedAddressEvidence
+        The owner-bound description of the projected request and shot order.
+
+    Raises
+    ------
+    FiniteLawUnsupported
+        If the factor is outside the checked ranked source fragment.
+    """
+    registry = validate_module(module)
+    owners = {owner.id: owner for owner in module.computations}
+    owner = owners.get(computation)
+    if owner is None or owner.parameters or owner.type.effects != EMPTY_ROW:
+        raise FiniteLawUnsupported(
+            "ranked weighted address evidence requires one closed source factor without arguments"
+        )
+    if algebra.addition not in owners or algebra.multiplication not in owners:
+        raise FiniteLawUnsupported("unknown named finite algebra operator")
+    _, chains = _check_weighted_factor_handlers(
+        (owner,),
+        owners,
+        registry,
+        algebra,
+        owner.type.result,
+        address_source_digest=_module_digest(module),
+    )
+    chain = chains.get(computation)
+    if chain is None or chain.address_evidence is None:
+        raise FiniteLawUnsupported(
+            "ranked weighted address evidence requires a literal-rank source tail call"
+        )
+    return chain.address_evidence
 
 
 def _weighted_chain_bound(chain: _WeightedChain, limit: int) -> tuple[int, bool]:
@@ -2433,6 +2614,7 @@ __all__ = [
     "FiniteFactor",
     "FiniteSourceEliminationResult",
     "FiniteSourceFactor",
+    "RankedWeightedAddressEvidence",
     "check_finite_algebra",
     "eliminate_finite",
     "eliminate_finite_source",

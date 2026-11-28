@@ -1606,6 +1606,25 @@ assert ranked_table.weighted_chain_state_cells == 5
 assert ranked_table.weighted_chain_work == FiniteEliminationWork(6, 9)
 ```
 
+For a closed ranked factor without arguments,
+`EffectPlan.check_ranked_weighted_addresses` checks a source digest,
+the nominal installation and request site, and the written `resume`
+sites in shot order. After projecting a native run to its static site and
+shot path, request words have length less than the rank. Each request
+visits its shots in the written depth-first order. Both `true` responses
+above have separate ordinals. Full dynamic frames, including call
+activations, remain observable in the native run. Address and derivative
+checks have separate scope.
+
+<!-- python: run -->
+```python
+ranked_plan = Compiler(parse(ranked_source), module_name="ranked-multiway").effect_plan("ranked")
+addresses = ranked_plan.check_ranked_weighted_addresses(ranked_algebra)
+assert addresses.rank == 2
+assert len(set(addresses.resume_sites)) == 3
+assert ranked_plan.verify_ranked_weighted_address_evidence(addresses, ranked_algebra) == addresses
+```
+
 ### Change of base
 
 `FiniteBaseChange` names a closed QIEC map from the input carrier to a
