@@ -1651,6 +1651,7 @@ class Resumption:
         "_request",
         "_seed_stack",
         "_owned_start",
+        "_shared_clause_frame",
         "_validator",
     )
 
@@ -1675,6 +1676,7 @@ class Resumption:
         self._path = path
         self._calls = 0
         self._closed = False
+        self._shared_clause_frame = False
         delimiters = tuple(
             index
             for index, frame in enumerate(self._captured_stack)
@@ -1876,13 +1878,38 @@ class Resumption:
                 "a grade-'1' resumption must be invoked exactly once"
             )
 
-    def _close_handled_capture(self) -> None:
+    def _take_abandoned_capture(self) -> tuple[_Frame, ...]:
+        """Take the owned suffix of an unspent, never shared clause token.
+
+        Returns
+        -------
+        tuple of _Frame
+            The frames to release once, excluding any borrowed delimiter
+            prefix, or an empty tuple when ownership remains unresolved.
+        """
+        if (
+            self._closed
+            or self._calls
+            or self._shared_clause_frame
+            or self._grade is ResumptionGrade.UNRESTRICTED
+        ):
+            return ()
+        self._closed = True
+        return self._captured_stack[self._owned_start :]
+
+    def _close_handled_capture(self, *, abandon_owned_clauses: bool = False) -> None:
         """Finalize continuations consumed by this handler clause.
 
         Idempotent. Every owned frame is dropped even if an earlier drop
         raised, and the first failure is re-raised afterwards, so one
         handler's failing finalizer cannot leave the rest of the captured
         stack un-finalized.
+
+        Parameters
+        ----------
+        abandon_owned_clauses : bool
+            Whether a completed authored grade-zero clause abandons its
+            suspended, unshared capture.
 
         Raises
         ------
@@ -1895,7 +1922,12 @@ class Resumption:
         self._closed = True
         pending: list[BaseException] = []
         try:
-            self._evaluator._drop_stack(self._captured_stack[self._owned_start :])
+            self._evaluator._drop_stack(
+                self._captured_stack[self._owned_start :],
+                abandon_owned_clauses=(
+                    abandon_owned_clauses and not self._shared_clause_frame
+                ),
+            )
         except BaseException as error:
             pending.append(error)
         if self._grade is ResumptionGrade.UNRESTRICTED:
@@ -3383,7 +3415,10 @@ class Evaluator:
                             f"operation result of handler {frame.definition.name!r}",
                         )
                     finally:
-                        resumption._close_handled_capture()
+                        resumption._close_handled_capture(
+                            abandon_owned_clauses=resumption.grade
+                            is ResumptionGrade.ZERO
+                        )
                     if self.trace_hook is not None:
                         self._emit_trace(
                             "clause.answered",
@@ -4367,6 +4402,9 @@ class Evaluator:
         try:
             for frame in stack:
                 if not isinstance(frame, _HandlerFrame):
+                    if isinstance(frame, _ClauseFrame):
+                        # Forked stacks retain the same resumption token.
+                        frame.resumption._shared_clause_frame = True
                     result.append(frame)
                     continue
                 clone = frame.handler
@@ -4588,7 +4626,9 @@ class Evaluator:
         )
 
     @staticmethod
-    def _drop_stack(stack: tuple[_Frame, ...]) -> None:
+    def _drop_stack(
+        stack: tuple[_Frame, ...], *, abandon_owned_clauses: bool = False
+    ) -> None:
         """Finalize each captured handler context once, inner-first.
 
         Inner-first because a handler installed later may depend on one
@@ -4601,6 +4641,8 @@ class Evaluator:
         ----------
         stack : tuple[_Frame, ...]
             The frames to finalize.
+        abandon_owned_clauses : bool
+            Follow owned continuation edges of suspended unique clauses.
 
         Raises
         ------
@@ -4608,13 +4650,20 @@ class Evaluator:
             The first failure any finalizer raised, after all have run.
         """
         pending: list[BaseException] = []
-        for frame in reversed(stack):
-            if not isinstance(frame, _HandlerFrame):
-                continue
-            try:
-                frame.lifecycle.drop()
-            except BaseException as error:
-                pending.append(error)
+        levels = [reversed(stack)]
+        while levels:
+            frame = next(levels[-1], None)
+            if frame is None:
+                levels.pop()
+            elif isinstance(frame, _HandlerFrame):
+                try:
+                    frame.lifecycle.drop()
+                except BaseException as error:
+                    pending.append(error)
+            elif abandon_owned_clauses and isinstance(frame, _ClauseFrame):
+                captured = frame.resumption._take_abandoned_capture()
+                if captured:
+                    levels.append(reversed(captured))
         if pending:
             raise pending[0]
 

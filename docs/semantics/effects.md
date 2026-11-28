@@ -240,6 +240,15 @@ its applied interface, and its operation, so another instance of the same interf
 The machine checks at run time that a clause resumes no more often than its declared resumption grade
 allows, and a continuation resumed more than once extends the address of its trace with a branch.
 
+When a completed authored grade-zero clause abandons a continuation its
+handler owned, the machine drops the captured handler contexts, from
+innermost to outermost. That traversal follows a suspended authored
+clause's own capture when its resumption is unspent, has no unrestricted
+seed, and has never been shared by a multi-shot fork. A forked frame
+still refers to the same resumption. Dropping one copy can leave another
+copy able to resume it, so shared capture reclamation requires tracking
+the remaining owners.
+
 These rules cover the interfaces of state, abort, random choice, scoring, nondeterministic choice, and
 weighted accumulation. A handler's clauses are written in QVR, or held only in the running Python process
 and given by a provider. A foreign handler may instead declare what it computes, such as a semiring sum
