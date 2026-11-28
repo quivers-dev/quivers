@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterator
 from fractions import Fraction
 
 import didactic.api as dx
@@ -14,14 +15,19 @@ from quivers.qiec.contracts import (
     Acyclic,
     LinearCyclic,
     MonotonePolynomial,
+    Phase,
     PresentationId,
+    Unresolved,
     check_complexity,
 )
+from quivers.qiec.declarations import FieldDef
 from quivers.qiec.identifiers import ConstructorId, FamilyId
-from quivers.qiec.kinds import NAT, IndexBinder
+from quivers.qiec.kinds import NAT, IndexBinder, UserIndexSort
 from quivers.qiec.module import validate_module
+from quivers.qiec import rules as rule_module
 from quivers.qiec.rules import (
     PRESENTATION_WORK,
+    AxiomSlot,
     PremiseValue,
     closed_values,
     CyclicDerivations,
@@ -38,7 +44,13 @@ from quivers.qiec.rules import (
     presentation_of,
 )
 from quivers.qiec.serialization import dumps, loads
-from quivers.qiec.types import IndexVariable
+from quivers.qiec.types import (
+    STRING,
+    IndexConstructor,
+    IndexSum,
+    IndexTerm,
+    IndexVariable,
+)
 from quivers.structural.encoder import Encoder, PerOpFn
 from quivers.structural.signature import (
     Binder,
@@ -452,6 +464,118 @@ def test_round_trip_keeps_rules_indices_and_identities() -> None:
 def test_presentation_work_claim_is_complete() -> None:
     """Require the cost claim of presentation work to pass its checker."""
     check_complexity(PRESENTATION_WORK)
+    assert {parameter.name for parameter in PRESENTATION_WORK.parameters} == {
+        "P",
+        "V",
+        "W",
+        "N",
+        "B",
+    }
+    assert all(
+        isinstance(bound.status, Unresolved)
+        for bound in PRESENTATION_WORK.bounds
+        if bound.phase == Phase.CONSTRUCTION
+    )
+
+
+@pytest.mark.parametrize("width", [8, 32, 128])
+def test_nullary_premises_and_axiom_fields_contribute_to_declaration_size(
+    width: int,
+) -> None:
+    premise = Judgment(family=fixture.FIRST)
+    goal = Judgment(family=fixture.PAIR)
+    presentation = RulePresentation(
+        id=PresentationId.derive("presentation-cost"),
+        name="presentation_cost",
+        judgments=(
+            JudgmentDecl(id=fixture.FIRST, name="source"),
+            JudgmentDecl(id=fixture.PAIR, name="goal"),
+        ),
+        rules=(
+            Rule(
+                id=ConstructorId.derive("presentation-cost", "join"),
+                name="join",
+                premises=(Premise(judgment=premise),) * width,
+                conclusion=goal,
+            ),
+        ),
+        axioms=(
+            AxiomSlot(
+                id=ConstructorId.derive("presentation-cost", "input"),
+                name="input",
+                judgment=premise,
+                values=tuple(
+                    FieldDef(name=f"value{i}", type=STRING) for i in range(width)
+                ),
+            ),
+        ),
+    )
+    _, (rule, axiom) = presentation.declarations()
+    assert len(rule.fields) == len(axiom.fields) == width
+    assert presentation.analysis.size == 0  # No index terms in the wide record.
+
+
+@pytest.mark.parametrize("depth", [8, 16, 32])
+def test_nested_pattern_validation_does_not_rescan_variable_subtrees(
+    depth: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sort = UserIndexSort(name="Term", constructors=("Box",), arities=(1,))
+    family = FamilyId.derive("presentation-cost", "term")
+    variable = IndexVariable(name="x", sort=sort)
+    term: IndexTerm = variable
+    size = {id(term): 1}
+    for width in range(2, depth + 2):
+        term = IndexConstructor(name="Box", sort=sort, arguments=(term,))
+        size[id(term)] = width
+    original = rule_module._variables
+    work = 0
+
+    def counted(root: IndexTerm) -> Iterator[IndexVariable]:
+        """Charge a variable walk for each occurrence in its input tree."""
+        nonlocal work
+        work += size[id(root)]
+        return original(root)
+
+    monkeypatch.setattr(rule_module, "_variables", counted)
+    presentation = RulePresentation(
+        id=PresentationId.derive("presentation-cost"),
+        name="presentation_cost",
+        index_sorts=(sort,),
+        judgments=(
+            JudgmentDecl(
+                id=family,
+                name="term",
+                indices=(IndexBinder(name="t", sort=sort, refinable=True),),
+            ),
+        ),
+        rules=(
+            Rule(
+                id=ConstructorId.derive("presentation-cost", "unbox"),
+                name="unbox",
+                telescope=(IndexBinder(name="x", sort=sort),),
+                premises=(
+                    Premise(judgment=Judgment(family=family, arguments=(term,))),
+                ),
+                conclusion=Judgment(family=family, arguments=(variable,)),
+            ),
+        ),
+    )
+    # One full scan for all used variables and one extra conclusion scan.
+    assert work == depth + 3
+    assert len(presentation.declarations()[1]) == 1
+
+
+def test_pattern_validation_binds_variables_in_position_order() -> None:
+    x = IndexVariable(name="x", sort=NAT)
+    y = IndexVariable(name="y", sort=NAT)
+    doubled = IndexSum(terms=(x, x))
+    combined = IndexSum(terms=(x, y))
+    bound: set[str] = set()
+    for argument in (x, doubled, combined):
+        assert rule_module._bindable(argument, bound)
+    assert bound == {"x", "y"}
+    for premature in (doubled, combined):
+        assert not rule_module._bindable(premature, set())
 
 
 def _lambda_signature() -> Signature:
