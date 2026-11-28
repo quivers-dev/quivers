@@ -9,7 +9,7 @@ vowels this is $\lVert x_i\rVert^2\lVert x_j\rVert^2\sin^2\theta$. Thus
 the lengths control the individual masses, and similar directions reduce
 the mass of their co-occurrence. [Cotterell and Eisner (2017), §3.3](https://aclanthology.org/P17-1109/).
 
-## Fit a bounded inventory model
+## Try it
 
 This example uses four vowels, `[i, e, a, u]`, and three prototypes.
 `formants` holds two acoustic coordinates for each vowel, and `centers` holds the fixed
