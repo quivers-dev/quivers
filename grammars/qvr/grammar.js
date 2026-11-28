@@ -354,11 +354,26 @@ module.exports = grammar({
           '=>',
           $._newline,
           $._indent,
-          field('body', $._qiec_computation),
+          field('body', choice($._qiec_computation, $.qiec_weighted_total)),
           $._dedent,
         ),
       ),
     ),
+
+    // This index selects source occurrences at elaboration. It is not a
+    // run-time product or tensor index.
+    qiec_weighted_total: $ => seq(
+      field('head', $.qiec_weighted_total_head), field('count', $.integer), 'of',
+      '[', optional(commaSep1(field('weights', $.identifier))), ']',
+      '[', field('weight_index', $.identifier), ']', '*', 'resume', '(',
+      '[', optional(commaSep1(field('responses', $._qiec_value))), ']',
+      '[', field('response_index', $.identifier), ']', ')',
+      'using', '(', field('addition', $.identifier), ',', field('action', $.identifier), ')',
+      $._newline,
+    ),
+
+    // The complete prefix keeps total(...) a normal call at clause entry.
+    qiec_weighted_total_head: _ => token(/total[ \t]+[a-zA-Z_][a-zA-Z0-9_]*[ \t]*:/),
 
     qiec_resumption_grade: _ => choice('0', 'aff', '1', 'omega'),
 
