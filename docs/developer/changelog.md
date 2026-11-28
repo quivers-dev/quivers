@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Exact finite Bernoulli estimator moments.** Check finite addressed estimator choices and report exact variances and signed covariance at the checked point and direction.
+- **Guarded named-key plans.** Report the checked pure key computation that groups the weighted items returned by an indexed chart with guards.
 - **Packed Boolean outcome plans.** Trace the checked input truth table, raw or normalized Boolean weight lanes, and measured fold work.
 - **Checked higher-order finite EP.** A named QVR computation can differentiate a fixed EP schedule with contiguous n-gram features, exact affine-basis warm sites, and bounded feature construction.
 - **Checked proof-key grouping plans.** Raw and normalized weighted proof rows report the nominal proof owner, direct checked key call, and measured grouping work.
