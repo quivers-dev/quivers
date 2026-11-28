@@ -17,7 +17,7 @@
     regenerates the page and fails when the result differs from
     what is committed.
 
-`transpile(module, target=...)` has 11 registered backends. Given a program it either returns target source bytes or raises `UnsupportedConstruct` naming the constructs it cannot represent. This page records which of the two happens, for the 48 programs of the [examples gallery](examples/index.md) and for 160 construct fixtures, each isolating a single QVR surface construct.
+`transpile(module, target=...)` has 11 registered backends. Given a program it either returns target source bytes or raises `UnsupportedConstruct` naming the constructs it cannot represent. This page records which of the two happens, for the 49 programs of the [examples gallery](examples/index.md) and for 160 construct fixtures, each isolating a single QVR surface construct.
 
 Support is thus stated as a refusal boundary rather than as a feature list. A construct no backend accepts is a limit of the export surface itself, and reaching any target means writing the model differently; a construct one backend alone refuses is a limit of that target, and another target may take the program unchanged. Sections 2 and 3 separate the two, since the remedies differ.
 
@@ -39,17 +39,17 @@ For instance, `qiec:capability:search:lp_parser__run` says that the target canno
 
 | Backend                                               | Gallery programs | Constructs |
 |-------------------------------------------------------|------------------|------------|
-| [bugs](semantics/transpile-correctness/bugs.md)       | 15 / 48          | 73 / 160   |
-| [church](semantics/transpile-correctness/church.md)   | 17 / 48          | 95 / 160   |
-| [edward2](semantics/transpile-correctness/edward2.md) | 24 / 48          | 115 / 160  |
-| [gen](semantics/transpile-correctness/gen.md)         | 22 / 48          | 101 / 160  |
-| [jags](semantics/transpile-correctness/jags.md)       | 21 / 48          | 83 / 160   |
-| [numpyro](semantics/transpile-correctness/numpyro.md) | 25 / 48          | 129 / 160  |
-| [pymc](semantics/transpile-correctness/pymc.md)       | 24 / 48          | 111 / 160  |
-| [pyro](semantics/transpile-correctness/pyro.md)       | 25 / 48          | 132 / 160  |
-| [stan](semantics/transpile-correctness/stan.md)       | 24 / 48          | 101 / 160  |
-| [turing](semantics/transpile-correctness/turing.md)   | 22 / 48          | 105 / 160  |
-| [webppl](semantics/transpile-correctness/webppl.md)   | 24 / 48          | 106 / 160  |
+| [bugs](semantics/transpile-correctness/bugs.md)       | 15 / 49          | 73 / 160   |
+| [church](semantics/transpile-correctness/church.md)   | 17 / 49          | 95 / 160   |
+| [edward2](semantics/transpile-correctness/edward2.md) | 24 / 49          | 115 / 160  |
+| [gen](semantics/transpile-correctness/gen.md)         | 22 / 49          | 101 / 160  |
+| [jags](semantics/transpile-correctness/jags.md)       | 21 / 49          | 83 / 160   |
+| [numpyro](semantics/transpile-correctness/numpyro.md) | 25 / 49          | 129 / 160  |
+| [pymc](semantics/transpile-correctness/pymc.md)       | 24 / 49          | 111 / 160  |
+| [pyro](semantics/transpile-correctness/pyro.md)       | 25 / 49          | 132 / 160  |
+| [stan](semantics/transpile-correctness/stan.md)       | 24 / 49          | 101 / 160  |
+| [turing](semantics/transpile-correctness/turing.md)   | 22 / 49          | 105 / 160  |
+| [webppl](semantics/transpile-correctness/webppl.md)   | 24 / 49          | 106 / 160  |
 
 Each backend links to its transpilation-correctness page, which documents the structure it emits, the parameter conversions it applies, and the evidence exercised for it.
 
@@ -59,56 +59,57 @@ Each backend links to its transpilation-correctness page, which documents the st
 
 ### 1.1 Gallery programs
 
-| Program                                                                  | bugs | church | edward2 | gen | jags | numpyro | pymc | pyro | stan | turing | webppl |
-|--------------------------------------------------------------------------|------|--------|---------|-----|------|---------|------|------|------|--------|--------|
-| [`ar1`](examples/ar1.md)                                                 | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`bayesian_regression`](examples/bayesian-regression.md)                 | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`beta_binomial_ab_test`](examples/beta-binomial-ab-test.md)             | no   | no     | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`beta_regression`](examples/beta-regression.md)                         | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`bidirectional_rnn_lm`](examples/bidirectional-rnn-lm.md)               | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`bnn`](examples/bnn.md)                                                 | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`ccg`](examples/ccg.md)                                                 | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`changepoint`](examples/changepoint.md)                                 | no   | no     | no      | no  | no   | yes     | no   | yes  | yes  | no     | yes    |
-| [`continuous_hmm`](examples/continuous-hmm.md)                           | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`custom_rules`](examples/custom-rules.md)                               | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`deep_markov`](examples/deep-markov.md)                                 | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`factor_analysis`](examples/factor-analysis.md)                         | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`gamma_regression`](examples/gamma-regression.md)                       | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`gru_lm`](examples/gru-lm.md)                                           | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`half_student_t_hierarchical`](examples/half-student-t-hierarchical.md) | yes  | no     | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`hmm`](examples/hmm.md)                                                 | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`horseshoe_regression`](examples/horseshoe-regression.md)               | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`irt_2pl`](examples/irt-2pl.md)                                         | no   | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`kumaraswamy_bounded_outcome`](examples/kumaraswamy-bounded-outcome.md) | no   | no     | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`lda`](examples/lda.md)                                                 | no   | yes    | yes     | no  | no   | yes     | yes  | yes  | yes  | no     | yes    |
-| [`linear_gaussian_ssm`](examples/linear-gaussian-ssm.md)                 | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`lkj_cholesky_correlation`](examples/lkj-cholesky-correlation.md)       | no   | no     | yes     | yes | no   | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`logistic_noise_regression`](examples/logistic-noise-regression.md)     | yes  | no     | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`lstm_lm`](examples/lstm-lm.md)                                         | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`mixture_model`](examples/mixture-model.md)                             | no   | no     | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`montague_nli`](examples/montague-nli.md)                               | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`multimodal_tlg`](examples/multimodal-tlg.md)                           | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`negbin_regression`](examples/negbin-regression.md)                     | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`parametric_pooling`](examples/parametric-pooling.md)                   | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`pcfg`](examples/pcfg.md)                                               | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`pmf`](examples/pmf.md)                                                 | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`ppca`](examples/ppca.md)                                               | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`quantifier_scope`](examples/quantifier-scope.md)                       | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`referent_judgments`](examples/referent-judgments.md)                   | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`schema_chart_parser`](examples/schema-chart-parser.md)                 | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`seq2seq`](examples/seq2seq.md)                                         | no   | no     | yes     | no  | no   | yes     | yes  | yes  | no   | no     | no     |
-| [`stacked_rnn_lm`](examples/stacked-rnn-lm.md)                           | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`stochastic_volatility`](examples/stochastic-volatility.md)             | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`survival_weibull`](examples/survival-weibull.md)                       | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`tensor_contraction`](examples/tensor-contraction.md)                   | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`term_autoencoder`](examples/term-autoencoder.md)                       | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`transformer_lm`](examples/transformer-lm.md)                           | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`tree_categorical`](examples/tree-categorical.md)                       | no   | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`type_logical`](examples/type-logical.md)                               | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`vae`](examples/vae.md)                                                 | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`vanilla_rnn_lm`](examples/vanilla-rnn-lm.md)                           | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`wmcfg`](examples/wmcfg.md)                                             | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
-| [`zip_regression`](examples/zip-regression.md)                           | no   | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| Program                                                                              | bugs | church | edward2 | gen | jags | numpyro | pymc | pyro | stan | turing | webppl |
+|--------------------------------------------------------------------------------------|------|--------|---------|-----|------|---------|------|------|------|--------|--------|
+| [`ar1`](examples/ar1.md)                                                             | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`bayesian_regression`](examples/bayesian-regression.md)                             | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`beta_binomial_ab_test`](examples/beta-binomial-ab-test.md)                         | no   | no     | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`beta_regression`](examples/beta-regression.md)                                     | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`bidirectional_rnn_lm`](examples/bidirectional-rnn-lm.md)                           | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`bnn`](examples/bnn.md)                                                             | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`ccg`](examples/ccg.md)                                                             | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`changepoint`](examples/changepoint.md)                                             | no   | no     | no      | no  | no   | yes     | no   | yes  | yes  | no     | yes    |
+| [`continuous_hmm`](examples/continuous-hmm.md)                                       | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`custom_rules`](examples/custom-rules.md)                                           | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`deep_markov`](examples/deep-markov.md)                                             | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`factor_analysis`](examples/factor-analysis.md)                                     | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`finite_state_dirichlet_allocation`](examples/finite-state-dirichlet-allocation.md) | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`gamma_regression`](examples/gamma-regression.md)                                   | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`gru_lm`](examples/gru-lm.md)                                                       | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`half_student_t_hierarchical`](examples/half-student-t-hierarchical.md)             | yes  | no     | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`hmm`](examples/hmm.md)                                                             | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`horseshoe_regression`](examples/horseshoe-regression.md)                           | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`irt_2pl`](examples/irt-2pl.md)                                                     | no   | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`kumaraswamy_bounded_outcome`](examples/kumaraswamy-bounded-outcome.md)             | no   | no     | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`lda`](examples/lda.md)                                                             | no   | yes    | yes     | no  | no   | yes     | yes  | yes  | yes  | no     | yes    |
+| [`linear_gaussian_ssm`](examples/linear-gaussian-ssm.md)                             | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`lkj_cholesky_correlation`](examples/lkj-cholesky-correlation.md)                   | no   | no     | yes     | yes | no   | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`logistic_noise_regression`](examples/logistic-noise-regression.md)                 | yes  | no     | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`lstm_lm`](examples/lstm-lm.md)                                                     | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`mixture_model`](examples/mixture-model.md)                                         | no   | no     | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`montague_nli`](examples/montague-nli.md)                                           | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`multimodal_tlg`](examples/multimodal-tlg.md)                                       | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`negbin_regression`](examples/negbin-regression.md)                                 | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`parametric_pooling`](examples/parametric-pooling.md)                               | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`pcfg`](examples/pcfg.md)                                                           | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`pmf`](examples/pmf.md)                                                             | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`ppca`](examples/ppca.md)                                                           | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`quantifier_scope`](examples/quantifier-scope.md)                                   | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`referent_judgments`](examples/referent-judgments.md)                               | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`schema_chart_parser`](examples/schema-chart-parser.md)                             | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`seq2seq`](examples/seq2seq.md)                                                     | no   | no     | yes     | no  | no   | yes     | yes  | yes  | no   | no     | no     |
+| [`stacked_rnn_lm`](examples/stacked-rnn-lm.md)                                       | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`stochastic_volatility`](examples/stochastic-volatility.md)                         | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`survival_weibull`](examples/survival-weibull.md)                                   | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`tensor_contraction`](examples/tensor-contraction.md)                               | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`term_autoencoder`](examples/term-autoencoder.md)                                   | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`transformer_lm`](examples/transformer-lm.md)                                       | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`tree_categorical`](examples/tree-categorical.md)                                   | no   | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`type_logical`](examples/type-logical.md)                                           | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`vae`](examples/vae.md)                                                             | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`vanilla_rnn_lm`](examples/vanilla-rnn-lm.md)                                       | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`wmcfg`](examples/wmcfg.md)                                                         | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`zip_regression`](examples/zip-regression.md)                                       | no   | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 
 ### 1.2 Constructs
 
@@ -677,6 +678,22 @@ Every backend reports it in the same words. `bugs` on `hmm` reports:
 
 ```text
 `scan(hmm_step, init=p)` sums the states of a discrete Markov chain out: `hmm_step` returns the latent it marginalizes, so the chain's likelihood is the forward algorithm's sum over every path of states, computed from a table of the cell's weights at each position and each pair of states. no transpile target has lowering of that recursion: its positions arrive with the data, and the cell's weights would have to be rendered as target code at every pair of states. Fit the model with the compiled runtime, or score it on the reference machine with `qvr run`.
+```
+
+### `scan:marginal:no-lowering:step_a`
+
+Refused for: [`finite_state_dirichlet_allocation`](examples/finite-state-dirichlet-allocation.md).
+
+Reported kinds:
+
+```text
+scan:marginal:no-lowering:step_a
+```
+
+Every backend reports it in the same words. `bugs` on `finite_state_dirichlet_allocation` reports:
+
+```text
+`scan(step_a, init=p)` sums the states of a discrete Markov chain out: `step_a` returns the latent it marginalizes, so the chain's likelihood is the forward algorithm's sum over every path of states, computed from a table of the cell's weights at each position and each pair of states. no transpile target has lowering of that recursion: its positions arrive with the data, and the cell's weights would have to be rendered as target code at every pair of states. Fit the model with the compiled runtime, or score it on the reference machine with `qvr run`.
 ```
 
 ### `scan:no-lowering:cell`
