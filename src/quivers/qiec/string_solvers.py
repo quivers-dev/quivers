@@ -32,6 +32,7 @@ from quivers.core.relations.regular_ep import (
 )
 from quivers.core.relations.regular_projection import (
     _ProjectionOptimizer,
+    _validate_projection_resources,
     _validate_regular_optimizer,
 )
 from quivers.qiec._models import QiecModel
@@ -481,6 +482,8 @@ class RegularStringEPConfig(QiecModel):
         *,
         projection_optimizer: _ProjectionOptimizer = "backtracking",
         initial_sites: _InitialSites | None = None,
+        max_moment_evaluations: int | None = None,
+        max_prefix_group_cells: int | None = None,
     ) -> RegularStringEPResult:
         """Run projected sum-product on a bound graph and its reference languages.
 
@@ -495,6 +498,10 @@ class RegularStringEPConfig(QiecModel):
         initial_sites : tuple or None
             Finite site guesses in exact factor, tape and feature order.
             None initializes unit sites.
+        max_moment_evaluations : int or None
+            Total moment evaluations allowed across this run.
+        max_prefix_group_cells : int or None
+            Maximum coefficient indices stored for one penalized fit.
 
         Returns
         -------
@@ -504,9 +511,12 @@ class RegularStringEPConfig(QiecModel):
         Raises
         ------
         ValueError
-            The optimizer or initial site records do not match the checked run.
+            The optimizer, initial sites, or resource caps are invalid.
+        RelationLimitError
+            If the run exceeds either declared resource cap.
         """
         _validate_regular_optimizer(projection_optimizer)
+        _validate_projection_resources(max_moment_evaluations, max_prefix_group_cells)
         _validate_initial_values(initial_sites)
         features = dict(self.features)
         if initial_sites is not None:
@@ -540,6 +550,8 @@ class RegularStringEPConfig(QiecModel):
             projection_max_iterations=self.projection_max_iterations,
             projection_optimizer=projection_optimizer,
             initial_sites=initial_sites,
+            max_moment_evaluations=max_moment_evaluations,
+            max_prefix_group_cells=max_prefix_group_cells,
         )
 
 
@@ -600,7 +612,12 @@ class RegularStringEPPolicy(QiecModel):
         return self.config.objective
 
     def infer(
-        self, model: StringFactorGraphSpec, parameters: RelationWeightBindings
+        self,
+        model: StringFactorGraphSpec,
+        parameters: RelationWeightBindings,
+        *,
+        max_moment_evaluations: int | None = None,
+        max_prefix_group_cells: int | None = None,
     ) -> RegularStringEPResult:
         """Run the checked graph with the declared EP execution policy.
 
@@ -610,17 +627,30 @@ class RegularStringEPPolicy(QiecModel):
             The checked string graph with its nominal scopes and observations.
         parameters : RelationWeightBindings
             Live original weight owners used in this invocation.
+        max_moment_evaluations : int or None
+            Total moment evaluations allowed across this run.
+        max_prefix_group_cells : int or None
+            Maximum coefficient indices stored for one penalized fit.
 
         Returns
         -------
         RegularStringEPResult
             Approximate beliefs, convergence diagnostics, and measured work.
+
+        Raises
+        ------
+        ValueError
+            If the supplied resource caps are invalid.
+        RelationLimitError
+            If the run exceeds either declared resource cap.
         """
         return self.config.infer(
             model,
             parameters,
             projection_optimizer=self.projection_optimizer,
             initial_sites=self.initial_sites,
+            max_moment_evaluations=max_moment_evaluations,
+            max_prefix_group_cells=max_prefix_group_cells,
         )
 
 

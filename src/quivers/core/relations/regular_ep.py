@@ -23,6 +23,7 @@ from quivers.core.relations.regular_projection import (
     _maximum_length,
     _require_regular_normalizer,
     _snapshot,
+    _validate_projection_resources,
     _validate_regular_optimizer,
     penalized_regular_ngram_projection,
 )
@@ -211,6 +212,8 @@ def _projection(
     tolerance: float,
     max_iterations: int,
     optimizer: _ProjectionOptimizer,
+    max_moment_evaluations: int | None,
+    max_prefix_group_cells: int | None,
 ) -> tuple[RegularNgramProjection, torch.Tensor, torch.Tensor]:
     bounds = reference.bounds
     likelihood = factor.relation
@@ -230,6 +233,8 @@ def _projection(
         max_work=bounds.max_work,
         max_closure_size=bounds.max_closure_size,
         optimizer=optimizer,
+        max_moment_evaluations=max_moment_evaluations,
+        max_prefix_group_cells=max_prefix_group_cells,
     )
     return (
         fit,
@@ -281,6 +286,8 @@ def regular_string_ep(
     projection_max_iterations: int = 512,
     projection_optimizer: _ProjectionOptimizer = "backtracking",
     initial_sites: _InitialSites | None = None,
+    max_moment_evaluations: int | None = None,
+    max_prefix_group_cells: int | None = None,
 ) -> RegularStringEPResult:
     """Approximate sum-product over finite regular reference languages.
 
@@ -324,6 +331,12 @@ def regular_string_ep(
         record gives the factor position, variable, candidate features in
         order, finite float coefficients, and finite float log scale.
         None initializes unit sites.
+    max_moment_evaluations : int or None
+        Total number of target, base and trial moment evaluations,
+        across all attempted site fits and the final diagnostic pass.
+    max_prefix_group_cells : int or None
+        Maximum stored coefficient indices across prefix groups in
+        one penalized site fit.
 
     Returns
     -------
@@ -332,10 +345,17 @@ def regular_string_ep(
         optimizer failure has a separate status, and relation resource
         errors propagate. Weights are snapshotted and the schedule is
         not differentiated.
+
+    Raises
+    ------
+    RelationLimitError
+        If sparse construction, moment evaluations, or prefix-group
+        storage exceeds its declared limit.
     """
     _validate_sweeps(max_sweeps, tolerance, damping)
     _validate_projection_settings(projection_tolerance, projection_max_iterations, 0)
     _validate_regular_optimizer(projection_optimizer)
+    _validate_projection_resources(max_moment_evaluations, max_prefix_group_cells)
     _validate_initial_values(initial_sites)
     if not 0 <= penalty < float("inf"):
         raise ValueError("n-gram projection penalty must be nonnegative and finite")
@@ -425,6 +445,12 @@ def regular_string_ep(
                     tolerance=projection_tolerance,
                     max_iterations=projection_max_iterations,
                     optimizer=projection_optimizer,
+                    max_moment_evaluations=(
+                        None
+                        if max_moment_evaluations is None
+                        else max_moment_evaluations - moment_evaluations
+                    ),
+                    max_prefix_group_cells=max_prefix_group_cells,
                 )
                 moment_evaluations += fit.moment_evaluations
                 updates.append(RegularStringSiteUpdate(index, name, mass, fit))

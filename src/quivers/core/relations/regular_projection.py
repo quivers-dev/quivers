@@ -20,7 +20,7 @@ from quivers.core.relations.projection import (
     _prefix_prox,
     _validate_projection_settings,
 )
-from quivers.core.relations.queries import _validate_limits
+from quivers.core.relations.queries import RelationLimitError, _validate_limits
 from quivers.core.relations.transforms import intersect, trim
 
 type _Feature = tuple[int, ...]
@@ -30,6 +30,17 @@ type _ProjectionOptimizer = Literal["backtracking", "fixed_lipschitz"]
 def _validate_regular_optimizer(optimizer: _ProjectionOptimizer) -> None:
     if optimizer not in ("backtracking", "fixed_lipschitz"):
         raise ValueError("unknown regular n-gram projection optimizer")
+
+
+def _validate_projection_resources(
+    max_moment_evaluations: int | None, max_prefix_group_cells: int | None
+) -> None:
+    for name, limit in (
+        ("max_moment_evaluations", max_moment_evaluations),
+        ("max_prefix_group_cells", max_prefix_group_cells),
+    ):
+        if limit is not None and (type(limit) is not int or limit < 0):
+            raise ValueError(f"{name} must be a nonnegative integer or None")
 
 
 class _RegularZeroMassError(ValueError):
@@ -163,6 +174,8 @@ def penalized_regular_ngram_projection(
     max_work: int,
     max_closure_size: int | None = None,
     optimizer: _ProjectionOptimizer = "backtracking",
+    max_moment_evaluations: int | None = None,
+    max_prefix_group_cells: int | None = None,
 ) -> RegularNgramProjection:
     """Fit an active n-gram family to a regular tilted distribution.
 
@@ -197,6 +210,11 @@ def penalized_regular_ngram_projection(
     optimizer : {"backtracking", "fixed_lipschitz"}
         Convex proximal gradient with adaptive majorization tests or
         with the global feature-covariance step bound.
+    max_moment_evaluations : int or None
+        Cap on target, base and trial moment evaluations in this fit.
+    max_prefix_group_cells : int or None
+        Cap on stored coefficient indices across all prefix groups,
+        including the root. Applies when the penalty is positive.
 
     Returns
     -------
@@ -204,6 +222,11 @@ def penalized_regular_ngram_projection(
         The optimizer status and current fit. The returned relation
         includes only active features. Inputs are read once and
         snapshotted and the optimizer is not differentiated.
+
+    Raises
+    ------
+    RelationLimitError
+        If the moment or prefix-group budget is exhausted.
     """
     if base.algebra is not LOG_PROB or likelihood.algebra is not LOG_PROB:
         raise TypeError("regular n-gram projection requires LogProb relations")
@@ -221,6 +244,7 @@ def penalized_regular_ngram_projection(
     _validate_limits(max_states, max_work, max_closure_size)
     _validate_projection_settings(tolerance, max_iterations, 0)
     _validate_regular_optimizer(optimizer)
+    _validate_projection_resources(max_moment_evaluations, max_prefix_group_cells)
     if not 0 <= penalty < float("inf"):
         raise ValueError("n-gram projection penalty must be nonnegative and finite")
     length = _maximum_length(base)
@@ -242,6 +266,12 @@ def penalized_regular_ngram_projection(
         base, features, max_states=max_states, max_work=max_work
     )
     features = base_plan.features
+    if (
+        penalty
+        and max_prefix_group_cells is not None
+        and sum(len(gram) + 1 for gram in features) > max_prefix_group_cells
+    ):
+        raise RelationLimitError("regular projection exceeds max_prefix_group_cells")
     tilted = intersect(base, likelihood, max_states=max_states, max_work=max_work)
     tilt_plan = NgramMessagePlan(
         tilted, features, max_states=max_states, max_work=max_work
@@ -257,10 +287,25 @@ def penalized_regular_ngram_projection(
         max_closure_size,
         distribution="tilted distribution",
     )
+    moment_evaluations = 0
+
+    def evaluate(
+        plan: _MomentPlan, coefficients: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        nonlocal moment_evaluations
+        if (
+            max_moment_evaluations is not None
+            and moment_evaluations == max_moment_evaluations
+        ):
+            raise RelationLimitError(
+                "regular projection exceeds max_moment_evaluations"
+            )
+        moment_evaluations += 1
+        return plan(coefficients)
+
     coefficients = anchor.new_zeros(len(features))
-    tilt_mass, target = evaluate_tilt(coefficients)
-    base_mass, fitted = evaluate_base(coefficients)
-    moment_evaluations = 2
+    tilt_mass, target = evaluate(evaluate_tilt, coefficients)
+    base_mass, fitted = evaluate(evaluate_base, coefficients)
     normalizer = base_mass
     # The variance of each count is at most one quarter of its
     # squared range. Their sum bounds the covariance operator norm.
@@ -278,7 +323,7 @@ def penalized_regular_ngram_projection(
         )
     groups = tuple(
         torch.tensor(group, dtype=torch.long, device=anchor.device)
-        for group in _prefix_indices(features)
+        for group in (_prefix_indices(features) if penalty else ())
     )
     status: Literal["converged", "limit", "stalled"] = "limit"
     iteration = 0
@@ -303,8 +348,7 @@ def penalized_regular_ngram_projection(
             if iteration == max_iterations:
                 break
 
-            proposed_normalizer, proposed_moments = evaluate_base(candidate)
-            moment_evaluations += 1
+            proposed_normalizer, proposed_moments = evaluate(evaluate_base, candidate)
             if step != guaranteed_step:
                 linear = fitted @ displacement
                 quadratic = displacement.square().sum() / (2 * step)
