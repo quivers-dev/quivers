@@ -309,6 +309,7 @@ nav:
     - Path-Dependent Particle Smoothing: examples/path-dependent-particle-smoothing.md
     - Term Autoencoder: examples/term-autoencoder.md
     - Latent Morphs and Phonology: examples/latent-morph-phonology.md
+    - Morphological Paradigm Reanalysis: examples/paradigm-reanalysis.md
   - API:
     - Overview: api/index.md
     - Core:
