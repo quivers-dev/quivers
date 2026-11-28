@@ -299,6 +299,7 @@ nav:
     - Schema-Bundled Chart Parser: examples/schema-chart-parser.md
     - A Noisy Deletion Channel: examples/noisy-deletion-channel.md
     - Name Phylogeny: examples/name-phylogeny.md
+    - Mention Phylogeny: examples/mention-phylogeny.md
     - A Contextual Edit Channel: examples/contextual-edit-channel.md
     - Contrastive Estimation: examples/contrastive-estimation.md
     - Minimum-Risk Annealing: examples/minimum-risk-annealing.md

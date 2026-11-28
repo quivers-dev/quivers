@@ -119,6 +119,7 @@ Execution by the reference evaluator and translation to a backend require differ
 - [Schema-Bundled Chart Parser](schema-chart-parser.md): pattern-polymorphic rule schemas bundled into a differentiable CKY chart parser.
 - [A Noisy Deletion Channel](noisy-deletion-channel.md) infers an unbounded source length from the surviving symbols of a deletion channel.
 - [Name Phylogeny](name-phylogeny.md) fits a transducer by summing over directed trees of observed name types.
+- [Mention Phylogeny](mention-phylogeny.md) estimates entity clusters over mention tokens by sampling latent orders and copying histories.
 - [A Contextual Edit Channel](contextual-edit-channel.md) learns edit probabilities from the input context by summing the alignments of observed word pairs.
 - [Contrastive Estimation](contrastive-estimation.md) fits a latent string model by comparing an observed word with a finite edit neighborhood.
 - [Minimum-Risk Annealing](minimum-risk-annealing.md) fits a latent alignment model under a schedule of tempered expected-loss objectives.
