@@ -679,6 +679,15 @@ when its captured continuation owns an active mutable handler or a
 lifecycle with observer hooks. The usage check of an explicitly supplied
 foreign callback remains at the callback's return.
 
+An emitted Python runtime releases the capture of a grade-zero authored
+clause after its own result arrives. A forwarded request carries the
+pending cleanup in the original lifecycle order. If an enclosing
+authored grade-zero clause abandons it, the runtime releases the hidden
+capture once. A live pending cleanup requires exclusive ownership. An
+enclosing affine or unrestricted resumption, a foreign abort, or a
+foreign resume that would return a still-suspended cleanup raises a
+named refusal.
+
 An emitted Pyro trace records `site["infer"]["qiec_address"]` for each
 draw and explicit score reached inside a QIEC helper. The address contains
 the original static site, the ordered frames inside that helper's entry,
