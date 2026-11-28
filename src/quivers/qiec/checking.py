@@ -112,6 +112,7 @@ from quivers.qiec.terms import (
     WeightSum,
     SegmentSum,
     KernelMatrix,
+    DirectedTreeLogPartition,
     DppLogProb,
     AffineMap,
     TableMap,
@@ -2791,6 +2792,26 @@ def infer_value(
         return _infer_affine_map(value, registry, context)
     if isinstance(value, TableMap):
         return _infer_table_map(value, registry, context)
+    if isinstance(value, DirectedTreeLogPartition):
+        scores = tensor_shape(infer_value(value.scores, registry, context))
+        root = infer_value(value.root, registry, context)
+        mask = tensor_shape(infer_value(value.mask, registry, context))
+        if (
+            scores is None
+            or scores[0] != REAL
+            or len(axes := scores[1]) != 2
+            or axes[0] != axes[1]
+            or isinstance(axes[0], IndexLiteral)
+            and axes[0].value == 0
+            or root != INT
+            or mask != (BOOL, axes)
+        ):
+            raise KernelError(
+                "directed_tree_log_partition requires nonempty square Tensor[Real] "
+                "scores, an Int root, and an equally shaped Tensor[Bool] mask",
+                "qiec-primitive",
+            )
+        return LOG_WEIGHT
     if isinstance(value, DppLogProb):
         features = tensor_shape(infer_value(value.features, registry, context))
         membership = tensor_shape(infer_value(value.membership, registry, context))

@@ -317,6 +317,7 @@
     "cosh"
     "cumsum"
     "digamma"
+    "directed_tree_log_partition"
     "dpp_log_prob"
     "elu"
     "erf"

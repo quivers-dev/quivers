@@ -2975,6 +2975,7 @@ type QiecFeature = Literal[
     "reduction",
     "projective-tree-partition",
     "dpp-log-prob",
+    "directed-tree-log-partition",
     "rowwise",
     "cholesky-factor",
     "comprehension",
@@ -3900,6 +3901,13 @@ def _projective_partition_bodies(module: QiecModule) -> tuple[StableId, ...]:
     )
 
 
+def _directed_tree_bodies(module: QiecModule) -> tuple[StableId, ...]:
+    """Find native directed-tree log partitions in computations and handlers."""
+    return _native_term_bodies(
+        module, lambda node: isinstance(node, tm.DirectedTreeLogPartition)
+    )
+
+
 def _dpp_bodies(module: QiecModule) -> tuple[StableId, ...]:
     """Find checked finite inventory likelihoods in computations and handlers."""
     return _native_term_bodies(module, lambda node: isinstance(node, tm.DppLogProb))
@@ -3925,6 +3933,7 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
             *_guarded_deduction_bodies(module),
             *_projective_partition_bodies(module),
             *_dpp_bodies(module),
+            *_directed_tree_bodies(module),
         ),
     )
     if not affected or any(
@@ -3968,6 +3977,10 @@ def outcome_capability_diagnostics(
             visited.add(id(node))
             if isinstance(node, tm.Call) and node.callee in affected:
                 return node.origin
+            if feature == "directed-tree-log-partition" and isinstance(
+                node, tm.DirectedTreeLogPartition
+            ):
+                return node.origin
             if feature == "dpp-log-prob" and isinstance(node, tm.DppLogProb):
                 return node.origin
             pending.extend(reversed(m._children(node)))
@@ -3999,6 +4012,11 @@ def outcome_capability_diagnostics(
             _outcome_dependents(module, None, _dpp_bodies(module)),
             "dpp-log-prob",
             "has no checked runtime for finite DPP inventory likelihoods",
+        ),
+        (
+            _outcome_dependents(module, None, _directed_tree_bodies(module)),
+            "directed-tree-log-partition",
+            "has no checked runtime for directed tree log partitions",
         ),
     )
     diagnostics: list[QiecCapabilityDiagnostic] = []

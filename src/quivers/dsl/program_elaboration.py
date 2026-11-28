@@ -2141,6 +2141,12 @@ def _unify_free_shapes(
     def tensor_query(node: LetExprCall) -> tuple[str, ...]:
         """Describe required operands of an atomic scalar tensor query."""
         spec = BUILTIN_REGISTRY.get(node.func)
+        if spec is not None and spec.shape_rule == "masked-rooted-tree-to-log-weight":
+            return (
+                "a square score matrix shape",
+                "an integer root type",
+                "a square Boolean mask shape",
+            )
         if spec is not None and spec.shape_rule == "square-score-matrix-to-real":
             return ("a square score matrix shape",)
         if (
