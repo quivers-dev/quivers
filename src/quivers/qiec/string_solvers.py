@@ -46,6 +46,7 @@ from quivers.qiec.string_graphs import StringFactorGraphSpec
 __all__ = [
     "JointAlignmentMapConfig",
     "JointAlignmentMapDecomposition",
+    "JointAlignmentMapFeatureBudgetConfig",
     "JointAlignmentMapGapConfig",
     "PrunedStringBPConfig",
     "RegularStringEPConfig",
@@ -139,6 +140,8 @@ class JointAlignmentMapConfig(QiecModel):
         *,
         absolute_gap: Fraction | int | None = None,
         relative_gap: Fraction | int | None = None,
+        max_feature_work: int | None = None,
+        max_feature_cells: int | None = None,
     ) -> StringAlignmentMapResult:
         """Run exact local decoding on a bound graph and return its search result.
 
@@ -151,6 +154,10 @@ class JointAlignmentMapConfig(QiecModel):
         absolute_gap, relative_gap : Fraction or int or None
             Optional exact objective gap targets. Serialize these using
             `JointAlignmentMapGapConfig` when they form part of the policy.
+        max_feature_work, max_feature_cells : int or None
+            Optional cumulative feature work and peak feature workspace
+            limits. `JointAlignmentMapFeatureBudgetConfig` carries them
+            in a portable policy.
 
         Returns
         -------
@@ -169,6 +176,8 @@ class JointAlignmentMapConfig(QiecModel):
             step_schedule=schedule,
             absolute_gap=absolute_gap,
             relative_gap=relative_gap,
+            max_feature_work=max_feature_work,
+            max_feature_cells=max_feature_cells,
         )
 
 
@@ -279,6 +288,108 @@ class JointAlignmentMapGapConfig(QiecModel):
         )
 
 
+class JointAlignmentMapFeatureBudgetConfig(QiecModel):
+    """Carry the adaptive feature limits with an exact alignment MAP policy.
+
+    Parameters
+    ----------
+    solver : JointAlignmentMapConfig or JointAlignmentMapGapConfig
+        The existing exact local policy and optional gap targets.
+    max_feature_work : int or None
+        Cumulative candidate windows, prefix probes, direct count symbol
+        visits and independent witness symbol visits. Zero is a valid cap.
+    max_feature_cells : int or None
+        Peak charged cells for feature workspace, including retained
+        feature symbols. This limit has the host meter's scope.
+    """
+
+    solver: JointAlignmentMapConfig | JointAlignmentMapGapConfig = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    max_feature_work: int | None = None
+    max_feature_cells: int | None = None
+
+    @dx.model_validator()
+    def _validate_feature_limits(self) -> None:
+        """Require at least one nonnegative integer limit.
+
+        Raises
+        ------
+        ValueError
+            If the policy omits both limits or supplies an invalid limit.
+        """
+        if self.max_feature_work is None and self.max_feature_cells is None:
+            raise ValueError(
+                "alignment MAP feature settings require at least one limit"
+            )
+        for name, value in (
+            ("max_feature_work", self.max_feature_work),
+            ("max_feature_cells", self.max_feature_cells),
+        ):
+            if value is not None and (type(value) is not int or value < 0):
+                raise ValueError(f"{name} must be a nonnegative integer or None")
+
+    @property
+    def objective(self) -> Literal["joint_alignment_map"]:
+        """Identify the unchanged objective selected by the enclosed policy.
+
+        Returns
+        -------
+        Literal["joint_alignment_map"]
+            Joint maximization over words and original paths.
+        """
+        return self.solver.objective
+
+    def solve(
+        self,
+        model: StringFactorGraphSpec,
+        parameters: Mapping[ParameterId, torch.Tensor],
+    ) -> StringAlignmentMapResult:
+        """Run the exact solver with the shared feature search and witness meter.
+
+        Parameters
+        ----------
+        model : StringFactorGraphSpec
+            The checked string factors, variables, and observations.
+        parameters : Mapping of ParameterId to torch.Tensor
+            Original live scalar weights for the declared owners.
+
+        Returns
+        -------
+        StringAlignmentMapResult
+            The ordinary exact-scope report when the requested limits admit it.
+        """
+        solver, absolute, relative = _alignment_gap_settings(self.solver)
+        return solver.solve(
+            model,
+            parameters,
+            absolute_gap=absolute,
+            relative_gap=relative,
+            max_feature_work=self.max_feature_work,
+            max_feature_cells=self.max_feature_cells,
+        )
+
+
+def _alignment_gap_settings(
+    solver: JointAlignmentMapConfig | JointAlignmentMapGapConfig,
+) -> tuple[JointAlignmentMapConfig, Fraction | None, Fraction | None]:
+    """Read one portable singleton policy and its exact gap targets.
+
+    Parameters
+    ----------
+    solver : JointAlignmentMapConfig or JointAlignmentMapGapConfig
+        The policy whose gap wrapper is optional.
+
+    Returns
+    -------
+    tuple
+        The local decoder policy, absolute tolerance and relative tolerance.
+    """
+    if isinstance(solver, JointAlignmentMapGapConfig):
+        return solver.solver, *solver._targets()
+    return solver, None, None
+
+
 class JointAlignmentMapDecomposition(QiecModel):
     """Configure exact singleton and one-shared-tape paired subproblems.
 
@@ -289,8 +400,8 @@ class JointAlignmentMapDecomposition(QiecModel):
 
     Parameters
     ----------
-    solver : JointAlignmentMapConfig or JointAlignmentMapGapConfig
-        The search, local bounds, and optional gap policy.
+    solver : JointAlignmentMapConfig, JointAlignmentMapGapConfig, or JointAlignmentMapFeatureBudgetConfig
+        The search, local bounds, and optional gap and feature limits.
     groups : tuple of tuples of int
         An ordered partition of all original factor occurrence indices
         into singletons and pairs sharing exactly one tape variable.
@@ -300,9 +411,11 @@ class JointAlignmentMapDecomposition(QiecModel):
         Maximum label probes and arcs constructed by each pair join.
     """
 
-    solver: JointAlignmentMapConfig | JointAlignmentMapGapConfig = dx.field(
-        opaque=True, extras=OPAQUE_BY_VALUE
-    )
+    solver: (
+        JointAlignmentMapConfig
+        | JointAlignmentMapGapConfig
+        | JointAlignmentMapFeatureBudgetConfig
+    ) = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     groups: tuple[tuple[int, ...], ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     max_group_states: int
     max_group_work: int
@@ -349,11 +462,12 @@ class JointAlignmentMapDecomposition(QiecModel):
         PairedAlignmentMapResult
             Grouped local evidence and feasible traces in original factor order.
         """
-        solver = self.solver
-        absolute = relative = None
-        if isinstance(solver, JointAlignmentMapGapConfig):
-            absolute, relative = solver._targets()
-            solver = solver.solver
+        policy = self.solver
+        work = cells = None
+        if isinstance(policy, JointAlignmentMapFeatureBudgetConfig):
+            work, cells = policy.max_feature_work, policy.max_feature_cells
+            policy = policy.solver
+        solver, absolute, relative = _alignment_gap_settings(policy)
         schedule, numerator, denominator = solver._step_spec()
         return paired_dual_alignment_map(
             model.bind(
@@ -371,6 +485,8 @@ class JointAlignmentMapDecomposition(QiecModel):
             step_schedule=schedule,
             absolute_gap=absolute,
             relative_gap=relative,
+            max_feature_work=work,
+            max_feature_cells=cells,
         )
 
 

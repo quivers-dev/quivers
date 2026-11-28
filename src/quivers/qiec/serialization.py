@@ -191,6 +191,7 @@ from quivers.qiec.string_graphs import StringFactorGraphSpec, TreeStringGraphReq
 from quivers.qiec.string_solvers import (
     JointAlignmentMapConfig,
     JointAlignmentMapDecomposition,
+    JointAlignmentMapFeatureBudgetConfig,
     JointAlignmentMapGapConfig,
     PrunedStringBPConfig,
     RegularStringEPConfig,
@@ -475,6 +476,7 @@ _NODE_CLASSES = (
     StringFactorGraphSpec,
     JointAlignmentMapConfig,
     JointAlignmentMapDecomposition,
+    JointAlignmentMapFeatureBudgetConfig,
     JointAlignmentMapGapConfig,
     PrunedStringGraphRequest,
     CertifiedPrunedStringGraphRequest,

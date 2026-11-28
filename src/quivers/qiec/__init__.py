@@ -642,6 +642,7 @@ from quivers.qiec.string_graphs import StringFactorGraphSpec, TreeStringGraphReq
 from quivers.qiec.string_solvers import (
     JointAlignmentMapConfig,
     JointAlignmentMapDecomposition,
+    JointAlignmentMapFeatureBudgetConfig,
     JointAlignmentMapGapConfig,
     PrunedStringBPConfig,
     RegularStringEPConfig,
@@ -1028,6 +1029,7 @@ __all__ = [
     "JointAlignmentMapRuntimeProvider",
     "JointAlignmentMapConfig",
     "JointAlignmentMapDecomposition",
+    "JointAlignmentMapFeatureBudgetConfig",
     "JointAlignmentMapGapConfig",
     "PrunedStringBPConfig",
     "CertifiedPrunedStringGraphRequest",

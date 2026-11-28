@@ -869,7 +869,18 @@ bound was established. The `optimal` status and agreement certificate
 retain their stricter condition. The original settings record keeps
 its wire representation.
 
-`JointAlignmentMapDecomposition` wraps either alignment search policy
+`JointAlignmentMapFeatureBudgetConfig` wraps the ordinary or gap policy
+with limits on cumulative feature work and peak charged feature cells.
+The work includes ranked windows, active-prefix probes, direct update
+counts, and independent witness counts. The cells measure feature
+workspace, including retained symbols. Local graph limits still apply
+separately. The two limits use the existing host meter for singleton
+and grouped MAP. If that meter refuses an operation, native execution
+returns `resource_limit` with absent assignment and certificate evidence.
+The optional limits travel under an additive QIEC wire tag. The previous
+solver and request records retain their bytes and handler names.
+
+`JointAlignmentMapDecomposition` wraps a portable alignment search policy
 with a partition into singleton and paired factor occurrences. A pair
 shares exactly one tape variable and has explicit product limits.
 The same authored graph supplies both the ordinary and grouped solver.
@@ -910,13 +921,15 @@ returned approximate result.
 
 ::: quivers.qiec.string_solvers.JointAlignmentMapGapConfig
 
+::: quivers.qiec.string_solvers.JointAlignmentMapFeatureBudgetConfig
+
 ::: quivers.qiec.string_solvers.JointAlignmentMapDecomposition
 
 ## Checked native joint alignment MAP
 
 `JointAlignmentMapRequest` combines a checked string factor graph
-with a portable singleton exact-local solver or its objective-gap
-policy. Compile the ordinary QVR graph to get its specification.
+with a portable singleton exact-local solver and optional gap or feature
+limits. Compile the ordinary QVR graph to get its specification.
 Declare a total foreign `Compute[Unit, A]` handler using the request's
 handler name and result carrier, then bind a
 `JointAlignmentMapRuntimeProvider` to the original live scalar owners.

@@ -13,6 +13,7 @@ from quivers.dsl import Compiler, module_to_source, parse
 from quivers.qiec import (
     ExecutionFailure,
     JointAlignmentMapConfig,
+    JointAlignmentMapFeatureBudgetConfig,
     JointAlignmentMapGapConfig,
     JointAlignmentMapRequest,
     JointAlignmentMapRuntimeProvider,
@@ -25,7 +26,12 @@ from quivers.qiec import (
     loads,
     run_named,
 )
-from quivers.transpile import project_for_target
+from quivers.transpile import (
+    UnsupportedConstruct,
+    available_targets,
+    project_for_target,
+    transpile,
+)
 
 _MODULE = "checked_alignment_map"
 _GRAPH = """object Letter : FinSet 2
@@ -103,14 +109,14 @@ def _fixture(source=_GRAPH):
     return request, parameters
 
 
-def _module(request, source=_GRAPH):
+def _source(request, source=_GRAPH):
     n = len(request.graph.variables)
     report = (
         f"(String * String * Bool * Tensor[Int]([{n}, {request.word_capacity}]) "
         f"* Tensor[Int]([{n}]) * Tensor[String]([4, 2]) * Bool * Bool * Tensor[Int]([5]))"
     )
     handler = request.handler_name
-    program = (
+    return (
         source
         + f"""
 instance alignment : Compute[Unit, {report}]
@@ -123,8 +129,12 @@ define best : {report} !{{}} =
         return result
 """
     )
+
+
+def _module(request, source=_GRAPH):
+    authored = parse(_source(request, source))
     module = Compiler(
-        parse(module_to_source(parse(program))), module_name=_MODULE
+        parse(module_to_source(authored)), module_name=_MODULE
     ).qiec_module
     decoded = loads(dumps(module))
     assert isinstance(decoded, QiecModule)
@@ -191,6 +201,131 @@ def _check_report(
 def _set_weight(parameters, name, value):
     with torch.no_grad():
         parameters[_owner(name)].fill_(float(value))
+
+
+def _feature_fixture():
+    request, parameters = _fixture()
+    for name, value in (
+        ("left_zero", 1),
+        ("left_one", 0),
+        ("right_zero", 0),
+        ("right_one", Fraction(1, 2)),
+    ):
+        _set_weight(parameters, name, value)
+    plain = request.solver.with_(
+        max_iterations=2, max_ngram_order=1, max_features=1, step_ratio=(3, 2)
+    )
+    return request.with_(solver=plain), parameters
+
+
+def test_native_feature_budgets_share_the_rank_and_independent_witness_meter(
+    monkeypatch,
+):
+    plain, parameters = _feature_fixture()
+    policy = JointAlignmentMapFeatureBudgetConfig(
+        solver=plain.solver, max_feature_work=22, max_feature_cells=133
+    )
+    admitted = policy.solve(plain.graph, parameters)
+    assert admitted == plain.solver.solve(plain.graph, parameters)
+    assert (
+        admitted.certificate is not None and admitted.score == admitted.upper_bound == 1
+    )
+    assert admitted.feature_window_examinations == 6
+    assert admitted.feature_prefix_probes == 0
+    assert admitted.feature_count_symbol_visits == 8
+    assert admitted.feature_verification_symbol_visits == 8
+    assert admitted.peak_feature_cells == 133
+
+    requested = plain.with_(solver=policy)
+    wire = dumps(requested)
+    request = loads(wire)
+    assert isinstance(request, JointAlignmentMapRequest) and request == requested
+    assert dumps(request) == wire
+    assert request.handler_name != plain.handler_name
+    assert request.result_type == plain.result_type
+    module = _module(request)
+    result = _run(module, JointAlignmentMapRuntimeProvider(request, parameters)).value
+    scores, optimum, _ = _oracle(parameters)
+    assert scores[0] == optimum == 1
+    assert result[0] == "optimal" and result[6].item() and not result[7].item()
+    assert result[3].tolist() == [[-1, -1], [0, -1]]
+    assert _read_ratios(result[5]) == (
+        Fraction(1),
+        Fraction(1),
+        Fraction(0),
+        Fraction(0),
+    )
+
+    verify = _DualAlignmentRun.verify_paths
+    verification = []
+
+    def observe(run, *args, **kwargs):
+        verification.append(kwargs["maximizing"])
+        return verify(run, *args, **kwargs)
+
+    monkeypatch.setattr(_DualAlignmentRun, "verify_paths", observe)
+    for field, value, reached in (
+        ("max_feature_work", 21, [True]),
+        ("max_feature_cells", 132, []),
+        ("max_feature_work", 0, []),
+        ("max_feature_cells", 0, []),
+    ):
+        other = request.with_(solver=policy.with_(**{field: value}))
+        assert other.result_type == request.result_type
+        assert other.handler_name != request.handler_name
+        with pytest.raises(ExecutionFailure, match="unknown fixed relation handler"):
+            _run(module, JointAlignmentMapRuntimeProvider(other, parameters))
+        report = _run(
+            _module(other), JointAlignmentMapRuntimeProvider(other, parameters)
+        ).value
+        assert report[0] == "resource_limit" and field in report[1]
+        assert not report[2].item() and not report[6].item() and not report[7].item()
+        assert _read_ratios(report[5]) == (None, None, None, None)
+        assert verification == reached
+        verification.clear()
+
+
+def test_feature_budget_wrapper_preserves_gap_objective_and_validates_limits():
+    plain, parameters = _feature_fixture()
+    gap = JointAlignmentMapGapConfig(solver=plain.solver, absolute_gap_ratio=(1, 2))
+    policy = JointAlignmentMapFeatureBudgetConfig(
+        solver=gap, max_feature_work=0, max_feature_cells=0
+    )
+    assert policy.solve(plain.graph, parameters) == gap.solve(plain.graph, parameters)
+    request = plain.with_(solver=loads(dumps(policy)))
+    report = _run(
+        _module(request), JointAlignmentMapRuntimeProvider(request, parameters)
+    ).value
+    assert report[0] == "gap" and report[7].item() and not report[6].item()
+    assert _read_ratios(report[5]) == (
+        Fraction(1),
+        Fraction(3, 2),
+        Fraction(1, 2),
+        Fraction(1, 3),
+    )
+    with pytest.raises(dx.ValidationError, match="at least one limit"):
+        JointAlignmentMapFeatureBudgetConfig(solver=plain.solver)
+    for value in (-1, True, 1.5):
+        with pytest.raises(dx.ValidationError, match="max_feature_work"):
+            JointAlignmentMapFeatureBudgetConfig(
+                solver=plain.solver, max_feature_work=value
+            )
+
+
+@pytest.mark.parametrize("target", available_targets())
+def test_feature_budget_request_refuses_registered_target_without_a_map_provider(
+    target,
+):
+    plain, _ = _feature_fixture()
+    request = plain.with_(
+        solver=JointAlignmentMapFeatureBudgetConfig(
+            solver=plain.solver, max_feature_work=22
+        )
+    )
+    with pytest.raises(
+        UnsupportedConstruct, match="relation_decl|weighted finite-state relation"
+    ):
+        transpile(parse(_source(request) + "\nexport best\n"), target=target)
 
 
 def test_live_native_exact_bound_gap_and_agreement_on_original_graph():
