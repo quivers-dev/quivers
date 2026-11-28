@@ -188,6 +188,7 @@ def test_certified_bound_compares_actual_live_beam_result_to_true_marginals(
         assert certified.conditional_cells == 24 and certified.boundary_pairs == 12
         result = certified.result
         assert result.status == "converged" and not result.truncated
+        assert result.sweeps == usual.sweeps
         assert result.message_residual < 1e-13
         assert result.log_marginals is not None and usual.log_marginals is not None
         for name, exact in zip(("x", "y", "z"), nominal, strict=True):
@@ -210,7 +211,29 @@ def test_certified_bound_compares_actual_live_beam_result_to_true_marginals(
         assert certified.total_variation["x"] < corner_delta
         expected_grad = torch.autograd.grad(usual.log_marginals["y"][0], owner)[0]
         actual_grad = torch.autograd.grad(result.log_marginals["y"][0], owner)[0]
-        assert torch.equal(actual_grad, expected_grad) and actual_grad != 0
+        # The certificate clones factor snapshots. The identity backward
+        # can change the accumulation order at the shared binary64 leaf.
+        torch.testing.assert_close(actual_grad, expected_grad, rtol=2e-14, atol=2e-15)
+        assert abs(actual_grad) > 0.1
+
+        # Hold the executed sweep count fixed when perturbing the input.
+        # The derivative belongs to the returned schedule at this point.
+        step = 2.0**-18
+        samples = []
+        with torch.no_grad():
+            for shift in (-2, -1, 1, 2):
+                owner.fill_(float(half) + shift * step)
+                probe = plan.run_pruned(
+                    beam=_SETTINGS["beam"],
+                    max_sweeps=result.sweeps,
+                    tolerance=None,
+                    damping=_SETTINGS["damping"],
+                )
+                assert not probe.truncated and probe.log_marginals is not None
+                samples.append(probe.log_marginals["y"][0])
+        m2, m1, p1, p2 = samples
+        independent = (m2 - 8 * m1 + 8 * p1 - p2) / (12 * step)
+        torch.testing.assert_close(actual_grad, independent, rtol=2e-9, atol=2e-10)
 
 
 def test_certificate_preserves_truncation_and_fixed_schedule_status():
