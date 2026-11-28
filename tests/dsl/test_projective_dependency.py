@@ -270,7 +270,7 @@ def test_untyped_score_matrix_cannot_inherit_an_outer_vector_shape():
 object Result : Real 1
 
 program missing(offsets : Tensor[Real]([Row])) : Row -> Result
-    let answer = max(projective_tree_partition(arcs), bias) + offsets
+    let answer = pow(projective_tree_partition(arcs), bias) + offsets
     return answer
 
 export missing
