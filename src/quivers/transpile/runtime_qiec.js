@@ -778,7 +778,10 @@ var _qvr_qiec_handle = function(comp, instance, rawManifest, staticArguments0, c
       if ((grade === "aff" || grade === "1") && shot > 0) { error("QIEC resumption exceeds grade " + grade); }
       if (grade === "omega") { _qvr_qiec_fork_capture(seeded, controller, shot); }
       var value = _qvr_qiec_validate(clause.result_validator, value0, "handler operation result type");
-      var resumed = _qvr_qiec_with_ambient(controller, function() { return walk(_qvr_qiec_readdress(apply(current.continuation, [value]), shot), carried); });
+      var resumed = _qvr_qiec_with_ambient(controller, function() {
+        var continuation = apply(current.continuation, [value]);
+        return walk(grade === "omega" ? _qvr_qiec_readdress(continuation, shot) : continuation, carried);
+      });
       return resumed.tag === "pure" ? resumed.value : resumed;
     };
     var clauseLifecycle = _qvr_qiec_controller_lifecycle(controller);

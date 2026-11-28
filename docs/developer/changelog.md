@@ -153,7 +153,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Deferred authored resumptions.** The emitted Python and WebPPL runtimes check a linear clause's required resume at normal completion. An explicit target refusal protects a pending captured observer when forwarding can abandon its cleanup.
 - **Standalone Pyro imports.** Emitted stochastic artifacts bind their runtime dependencies. Deterministic wheel artifacts remain executable without Pyro installed.
 - **Closed effect rows after discharge.** A checked implementation can drop dead effects while retaining the original calling row and nominal computation identity.
-- **Emitted handler addresses.** Python lowering preserves the native shot path for affine and linear resumptions. Pyro traces carry helper-local addresses on draws and authored scores.
+- **Emitted handler addresses.** Python and WebPPL preserve the native shot path for affine and linear resumptions. Pyro traces carry helper-local addresses on draws and authored scores.
 - **Pruned string proposal-scale gradients.** Full, retained, and omitted candidate sums restore the reported raw scale after evaluating the local reduction in centered log space.
 - **Pruned string message normalization.** Center candidate weights before damping so a large common log offset preserves the normalized message and its convergence residual.
 - **String log-ratio overflow.** Conditional and exact tree queries report a precision error when normalizing a finite log score would overflow. Impossible words retain log zero.

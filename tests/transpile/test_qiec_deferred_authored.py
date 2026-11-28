@@ -55,6 +55,28 @@ let left <- resume(value + 2.0)
 let right <- resume(value + 3.0)
 return left + right
 """
+_ADDRESSED = """\
+effect Select
+    choose : Real -> Real
+effect Probe
+    see : Real -> Real
+
+instance choice : Select
+instance probe : Probe
+
+handler choose for Select : Real -> Real [coverage=total, implementation=authored]
+    choose(value : Real) resumes GRADE =>
+OUTER
+
+handler observer for Probe : Real -> Real [coverage=total, implementation=foreign]
+    see resumes 1
+
+define run(x : Real) : Real !{} =
+    handle probe with observer in
+        handle choice with choose in
+            let selected <- perform choice.choose(x)
+            perform probe.see(selected)
+"""
 _RESOURCE_DECLARATIONS = """\
 effect Resource
     opened : Real -> Real
@@ -325,7 +347,7 @@ def test_webppl_refuses_to_defer_a_live_owned_lifecycle(tmp_path):
         + (
             "\nvar resourceOperations = _.zipObject("
             f"[{json.dumps(str(clause.operation))}], [function(request, resume) {{ "
-            'display("resource operation"); return resume(request.arguments[0]); }]);\n'
+            'display("resource operation"); return resume(request["arguments"][0]); }]);\n'
             "var resourceHandler = { operations: resourceOperations, "
             'on_enter: function() { display("resource enter"); }, '
             'on_drop: function() { display("resource drop"); } };\n'
@@ -341,3 +363,67 @@ def test_webppl_refuses_to_defer_a_live_owned_lifecycle(tmp_path):
     )
     assert completed.stdout.splitlines()[:2] == ["resource enter", "resource drop"]
     assert "\nresource operation\n" not in completed.stdout
+
+
+@pytest.mark.parametrize(
+    ("grade", "clause", "value", "shots"),
+    (
+        ("aff", "resume(value)", 4, ((),)),
+        ("1", "resume(value)", 4, ((),)),
+        ("omega", _FORK, 13, ((0,), (1,))),
+    ),
+)
+def test_webppl_matches_native_resumption_ordinals(
+    tmp_path, grade, clause, value, shots
+):
+    from tests.transpile._webppl import run_webppl
+
+    source = _ADDRESSED.replace("GRADE", grade).replace(
+        "OUTER", indent(clause, "        ")
+    )
+    parsed = parse(source)
+    module = Compiler(parsed).qiec_module
+    assert module is not None
+    observer = _handler(module, "observer")
+    (operation,) = observer.clauses
+    native = []
+
+    def observe(request, resume, _context):
+        native.append((str(request.address[0]), tuple(request.resumption_path)))
+        return resume(request.arguments[0])
+
+    attachments = RuntimeAttachments()
+    attachments.bind_handler(
+        RuntimeHandler(
+            definition=observer,
+            clauses={
+                operation.operation: RuntimeClause(
+                    invoke=observe, result_validator=lambda _: True
+                )
+            },
+            duplicable_context=True,
+        )
+    )
+    assert _native(module, attachments) == value
+    assert tuple(shot for _, shot in native) == shots
+    assert len({site for site, _ in native}) == 1
+
+    script = tmp_path / "resumption-addresses.wppl"
+    script.write_bytes(
+        transpile(parsed, target="webppl")
+        + (
+            "\nglobalStore.addresses = [];\n"
+            "var observe = function(request, resume) { "
+            "globalStore.addresses = globalStore.addresses.concat([request.address]); "
+            'return resume(request["arguments"][0]); };\n'
+            f"var operations = _.zipObject([{json.dumps(str(operation.operation))}], "
+            "[observe]);\n"
+            "var observer = { operations: operations, duplicable_context: true };\n"
+            f"var handlers = _.zipObject([{json.dumps(str(observer.id))}], [observer]);\n"
+            "var answer = qiec_run(4, null, {}, handlers, {});\n"
+            "display(JSON.stringify([answer, globalStore.addresses]));\n"
+        ).encode()
+    )
+    actual, addresses = json.loads(run_webppl(script).stdout)
+    assert actual == value
+    assert [(address[0], tuple(address[2])) for address in addresses] == native

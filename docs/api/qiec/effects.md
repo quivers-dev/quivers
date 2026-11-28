@@ -688,6 +688,10 @@ enclosing affine or unrestricted resumption, a foreign abort, or a
 foreign resume that would return a still-suspended cleanup raises a
 named refusal.
 
+In emitted WebPPL, request addresses retain the original static site.
+Taking an unrestricted resumption adds its shot ordinal to the path.
+Affine and linear resumptions preserve the path they inherit.
+
 An emitted Pyro trace records `site["infer"]["qiec_address"]` for each
 draw and explicit score reached inside a QIEC helper. The address contains
 the original static site, the ordered frames inside that helper's entry,
