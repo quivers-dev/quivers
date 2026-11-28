@@ -147,7 +147,13 @@ The bound stops a reduction whose copies produce no statement of their own.
 """
 
 type ObstacleKind = Literal[
-    "foreign", "forwarding", "recursion", "case", "growth", "address"
+    "foreign",
+    "forwarding",
+    "recursion",
+    "case",
+    "growth",
+    "address",
+    "resumption-grade",
 ]
 """What stops a handler from being discharged."""
 
@@ -169,6 +175,8 @@ class DischargeObstacle(QiecModel):
         rewriting past the size bounds, and ``"address"`` when a surviving
         operation can open a runtime shot inside one being discharged or a
         residual effectful call needs its original clause scope.
+        ``"resumption-grade"`` means an authored clause path can finish
+        or resume outside the declared usage checked by the reference machine.
     reason
         The obstacle as a clause naming the handler and the clause, to
         follow "the computation".
@@ -389,6 +397,8 @@ class _ClauseFrame(_Frame):
     captured
         The continuation from the request to the handler, the handler's
         frame last.
+    origin
+        The request that entered this clause.
     answer
         The type the clause answers.
     serial
@@ -401,7 +411,8 @@ class _ClauseFrame(_Frame):
     outside_resumptions
         The shot path outside the captured continuation.
     next_shot
-        The ordinal of the next shot of this invocation.
+        The number of preceding invocations for a linear or addressed
+        multi-shot clause. It also gives the next ordinal for a shot.
     clause_path
         The active clause ancestry in the clause body.
     captured_clauses
@@ -409,6 +420,7 @@ class _ClauseFrame(_Frame):
     """
 
     captured: tuple[_Frame, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    origin: SourceOrigin = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     answer: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     serial: int
     grade: ResumptionGrade = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -1345,6 +1357,12 @@ class _Discharger:
                             )
                         state = substitute_computation(answer.body, frame.statics)
                 elif isinstance(frame, _ClauseFrame):
+                    if frame.grade is ResumptionGrade.LINEAR and frame.next_shot != 1:
+                        raise _Undischarged(
+                            "resumption-grade",
+                            "can complete a grade-1 clause without invoking its resumption",
+                            frame.origin,
+                        )
                     resumptions = frame.outside_resumptions
                 elif isinstance(frame, _ShotFrame):
                     resumptions = frame.resumptions
@@ -1559,6 +1577,7 @@ class _Discharger:
                 stack = (
                     _ClauseFrame(
                         captured=captured,
+                        origin=request.origin.origin,
                         answer=substitute_type(
                             answering.handler.output_type, answering.statics
                         ),
@@ -1828,11 +1847,22 @@ class _Discharger:
             value, and the captured continuation with the handler at those
             parameters. The final items are the active shot path and the
             awaited joins skipped by a tail resumption.
+        Raises
+        ------
+        _Undischarged
+            If the current path would invoke a linear resumption again.
         """
         position = next(
             i for i, item in enumerate(stack) if isinstance(item, _ClauseFrame)
         )
         frame = cast(_ClauseFrame, stack[position])
+        linear = frame.grade is ResumptionGrade.LINEAR
+        if linear and frame.next_shot:
+            raise _Undischarged(
+                "resumption-grade",
+                "can invoke a grade-1 resumption more than once",
+                term.origin,
+            )
         handler = cast(_HandlerFrame, frame.captured[-1])
         made: list[tuple[Local, Computation]] = []
         arguments: list[Value] = []
@@ -1853,9 +1883,9 @@ class _Discharger:
         if multiple:
             shot_path = (*shot_path, frame.next_shot)
         if beyond is stack:
-            if multiple:
-                # The enclosing clause keeps its next ordinal. Captured frames
-                # and sibling branches retain the count they were given.
+            if linear or multiple:
+                # The enclosing clause keeps the count after this invocation.
+                # Sibling alternatives retain the count they were given.
                 beyond = (
                     *stack[:position],
                     frame.with_(next_shot=frame.next_shot + 1),
