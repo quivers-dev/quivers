@@ -10,6 +10,8 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.contracts import DerivativeSemantics
+from quivers.qiec.effect_law_schema import EffectLawEvidence, EffectLawObligation
+from quivers.qiec.handler_interchange import FiniteHandlerInterchange
 from quivers.qiec.identifiers import ComputationId
 
 type _Stage = Literal[
@@ -20,6 +22,7 @@ type _Stage = Literal[
     "source-handler",
     "program-plan",
 ]
+type _ClaimStatus = Literal["checked", "refuted", "unresolved"]
 type _HelperProjection = Literal["source", "discharged"]
 type _TargetProjection = Literal["source", "discharged", "program-plan"]
 type _ObstacleKind = Literal[
@@ -208,4 +211,148 @@ class EffectTargetEvidence(QiecModel):
         return DerivativeSemantics.none(reason)
 
 
-__all__ = ["EffectStageRecord", "EffectTargetEvidence"]
+class EffectClaimRecord(QiecModel):
+    """One requested returned-value check with its independently observed status.
+
+    Parameters
+    ----------
+    subject : EffectLawObligation or FiniteHandlerInterchange
+        The exact nominal check the owner requested.
+    name : str or None
+        The equation or authored interchange name. A programmatic interchange
+        may be identified only by its two wrapper identities.
+    status : {"checked", "refuted", "unresolved"}
+        The exact check's outcome.
+    reason : str or None
+        The diagnostic for an unresolved check.
+    declared_evidence : EffectLawEvidence or None
+        An explicitly attached test or assumption of an equation. The exact
+        check's status remains independent of this declaration.
+    """
+
+    subject: EffectLawObligation | FiniteHandlerInterchange = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    name: str | None
+    status: _ClaimStatus
+    reason: str | None
+    declared_evidence: EffectLawEvidence | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Require a consistent nominal check, status and declaration.
+
+        Raises
+        ------
+        ValueError
+            If the name, unresolved reason or declared evidence is inconsistent.
+        """
+        self._validate_recursive_fields()
+        if self.name is not None and not self.name.strip():
+            raise ValueError("an effect claim name must be nonempty")
+        if (
+            isinstance(self.subject, EffectLawObligation)
+            and self.name != self.subject.equation.name
+        ):
+            raise ValueError("an effect claim needs its equation name")
+        if (self.status == "unresolved") != (self.reason is not None) or (
+            self.reason is not None and not self.reason.strip()
+        ):
+            raise ValueError("only an unresolved effect claim needs a reason")
+        if (
+            self.declared_evidence is not None
+            and self.declared_evidence.obligation != self.subject
+        ):
+            raise ValueError("declared evidence names another effect claim")
+
+
+class EffectTargetClaimEvidence(QiecModel):
+    """A target receipt paired with the owner's complete requested claim checks.
+
+    The record is inert when decoded. An independent checked plan rechecks
+    the target and every claim under its own request and bounds. The claim
+    checks establish scoped returned-value observations.
+
+    Parameters
+    ----------
+    emission : EffectTargetEvidence
+        The normal target-stage receipt or named export refusal.
+    max_assignments : int
+        Assignment bound per finite check.
+    max_work : int
+        Exact algebraic work bound per scalar check.
+    fuel : int
+        Exact interpreter fuel per side and assignment.
+    claims : tuple of EffectClaimRecord
+        Every law in canonical bundle order, followed by the interchanges in
+        requested order. This includes unproved and refuted requests.
+    """
+
+    emission: EffectTargetEvidence = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    max_assignments: int
+    max_work: int
+    fuel: int
+    claims: tuple[EffectClaimRecord, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Check the recorded bounds and the scope of attached declarations.
+
+        Raises
+        ------
+        ValueError
+            If a bound is invalid or a declaration identifies another source.
+        """
+        self._validate_recursive_fields()
+        _validate_claim_limits(self.max_assignments, self.max_work, self.fuel)
+        if any(
+            row.declared_evidence is not None
+            and row.declared_evidence.module_digest != self.emission.source_digest
+            for row in self.claims
+        ):
+            raise ValueError("declared effect claim evidence identifies another source")
+
+    @property
+    def external_derivative(self) -> DerivativeSemantics:
+        """Report the external derivative status of the underlying emission.
+
+        Returns
+        -------
+        DerivativeSemantics
+            The emission's external-unverified or export-refused observation.
+        """
+        return self.emission.external_derivative
+
+
+def _validate_claim_limits(max_assignments: int, max_work: int, fuel: int) -> None:
+    """Check the bounds used by the exact claim checkers.
+
+    Parameters
+    ----------
+    max_assignments, max_work, fuel : int
+        Finite assignment, scalar work, and interpreter fuel limits.
+
+    Raises
+    ------
+    ValueError
+        If a bound is not a positive integer.
+    """
+    for name, limit in (
+        ("max_assignments", max_assignments),
+        ("max_work", max_work),
+        ("fuel", fuel),
+    ):
+        if type(limit) is not int or limit < 1:
+            raise ValueError(f"{name} must be a positive integer")
+
+
+__all__ = [
+    "EffectClaimRecord",
+    "EffectStageRecord",
+    "EffectTargetClaimEvidence",
+    "EffectTargetEvidence",
+]

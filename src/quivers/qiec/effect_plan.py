@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from hashlib import sha256
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from quivers.qiec.contracts import DerivativeSemantics, SiteEstimator
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
@@ -33,11 +33,15 @@ from quivers.qiec.effect_laws import (
     check_scalar_effect_law,
 )
 from quivers.qiec.effect_stage_schema import (
+    EffectClaimRecord,
     EffectStageRecord,
+    EffectTargetClaimEvidence,
     EffectTargetEvidence,
+    _ClaimStatus,
     _HelperProjection,
     _Stage,
     _TargetProjection,
+    _validate_claim_limits,
 )
 from quivers.qiec.finite_elimination import (
     FiniteAlgebra,
@@ -70,7 +74,6 @@ if TYPE_CHECKING:
     from quivers.dsl.ast_nodes import Module
 
 type _Decision = FiniteEffectLawDecision | ScalarEffectLawDecision
-type _Status = Literal["checked", "refuted", "unresolved"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,12 +98,12 @@ class EffectLawReport:
     declared_evidence: EffectLawEvidence | None = None
 
     @property
-    def status(self) -> _Status:
+    def status(self) -> _ClaimStatus:
         """The result of the check.
 
         Returns
         -------
-        _Status
+        _ClaimStatus
             Whether the law was checked, refuted, or left unresolved.
         """
         if self.decision is None:
@@ -130,12 +133,12 @@ class EffectInterchangeReport:
     name: str | None = None
 
     @property
-    def status(self) -> _Status:
+    def status(self) -> _ClaimStatus:
         """The status of the returned-value comparison.
 
         Returns
         -------
-        _Status
+        _ClaimStatus
             Whether the interchange was checked, refuted, or left unresolved.
         """
         if self.decision is None:
@@ -200,12 +203,12 @@ class EffectJvpCheck:
     staged_obstacle: str | None
 
     @property
-    def status(self) -> _Status:
+    def status(self) -> _ClaimStatus:
         """Report whether the two actual observations agree.
 
         Returns
         -------
-        _Status
+        _ClaimStatus
             Whether both results agree, differ, or a result is unavailable.
         """
         if self.source is None or self.staged is None:
@@ -288,6 +291,33 @@ class _ProgramTargetSource:
 
 
 @dataclass(frozen=True, slots=True)
+class _ClaimRequest:
+    """The independent inputs to all law and interchange checks of a plan.
+
+    Parameters
+    ----------
+    bundle : EffectLawBundle
+        The checked module and canonical ordered law obligations.
+    interchanges : tuple[FiniteHandlerInterchange, ...]
+        All requested wrapper pairs in order.
+    law_evidence : tuple[EffectLawEvidence, ...]
+        Detached test or assumption declarations for those exact obligations.
+    max_assignments, max_work, fuel : int
+        Finite assignment, scalar work, and interpreter fuel limits.
+    interchange_names : tuple[str, ...]
+        Source names for the leading block of authored interchanges.
+    """
+
+    bundle: EffectLawBundle
+    interchanges: tuple[FiniteHandlerInterchange, ...]
+    law_evidence: tuple[EffectLawEvidence, ...]
+    max_assignments: int
+    max_work: int
+    fuel: int
+    interchange_names: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class EffectPlan:
     """A view of the source, carrier analysis, law results, and discharge.
 
@@ -313,6 +343,8 @@ class EffectPlan:
     _program_source : object or None
         The compiler's parsed program source and the digest of the checked
         QIEC module compiled from it. Direct QIEC plans have neither.
+    _claim_request : _ClaimRequest or None
+        The independent request and bounds for rechecking all recorded claims.
     """
 
     bundle: EffectLawBundle
@@ -323,6 +355,34 @@ class EffectPlan:
     interchanges: tuple[EffectInterchangeReport, ...] = ()
     stages: tuple[EffectExecutionStage, ...] = ()
     _program_source: object | None = field(default=None, compare=False, repr=False)
+    _claim_request: _ClaimRequest | None = field(
+        default=None, compare=False, repr=False
+    )
+
+    def _with_interchange_names(self, names: tuple[str, ...]) -> EffectPlan:
+        """Bind source names to the leading authored interchange checks.
+
+        Parameters
+        ----------
+        names : tuple[str, ...]
+            The names in the compiler's authored request order.
+
+        Returns
+        -------
+        EffectPlan
+            The plan with matching names in its request and live reports.
+        """
+        request = self._claim_request
+        assert request is not None
+        authored = tuple(
+            replace(report, name=name)
+            for name, report in zip(names, self.interchanges[: len(names)], strict=True)
+        )
+        return replace(
+            self,
+            interchanges=(*authored, *self.interchanges[len(names) :]),
+            _claim_request=replace(request, interchange_names=names),
+        )
 
     def _with_program_source(self, source: Module) -> EffectPlan:
         """Retain the compiler's source bound to this exact checked graph.
@@ -819,6 +879,131 @@ class EffectPlan:
             )
         return observed
 
+    def target_claim_evidence(self, target: str) -> EffectTargetClaimEvidence:
+        """Record target emission and every independently requested claim check.
+
+        Parameters
+        ----------
+        target : str
+            The public target key.
+
+        Returns
+        -------
+        EffectTargetClaimEvidence
+            The artifact or refusal and all scoped claim statuses under this
+            plan's exact check bounds.
+
+        Raises
+        ------
+        ValueError
+            If the checked claim request or the target projection is stale.
+        """
+        request = self._checked_claim_request()
+        return _target_claims(request, self.target_evidence(target))
+
+    def verify_target_claim_evidence(
+        self, evidence: EffectTargetClaimEvidence
+    ) -> EffectTargetClaimEvidence:
+        """Recheck a detached receipt against this plan's entire independent request.
+
+        Parameters
+        ----------
+        evidence : EffectTargetClaimEvidence
+            The portable receipt whose target and claim results are being checked.
+
+        Returns
+        -------
+        EffectTargetClaimEvidence
+            The newly checked matching receipt.
+
+        Raises
+        ------
+        ValueError
+            If the bounds, emission, complete request or check results differ.
+        """
+        request = self._checked_claim_request()
+        if (evidence.max_assignments, evidence.max_work, evidence.fuel) != (
+            request.max_assignments,
+            request.max_work,
+            request.fuel,
+        ):
+            raise ValueError("target claim evidence names different check bounds")
+        checked = _target_claims(
+            request, self.verify_target_evidence(evidence.emission)
+        )
+        if checked != evidence:
+            raise ValueError(
+                "target claim evidence disagrees with the complete checked request"
+            )
+        return checked
+
+    def _checked_claim_request(self) -> _ClaimRequest:
+        """Read the independent request attached to this checked plan.
+
+        Returns
+        -------
+        _ClaimRequest
+            The plan's original exact source and all requested checks.
+
+        Raises
+        ------
+        ValueError
+            If the checked request is missing or names another bundle.
+        """
+        request = self._claim_request
+        if request is None or request.bundle != self.bundle:
+            raise ValueError(
+                "target claim evidence requires the plan's checked claim request"
+            )
+        return request
+
+
+def _target_claims(
+    request: _ClaimRequest, emission: EffectTargetEvidence
+) -> EffectTargetClaimEvidence:
+    """Record fresh claim checks beside independently checked target emission.
+
+    Parameters
+    ----------
+    request : _ClaimRequest
+        The complete request owned by the independently checked plan.
+    emission : EffectTargetEvidence
+        The fresh emission or refusal for that same checked owner.
+
+    Returns
+    -------
+    EffectTargetClaimEvidence
+        The portable observation under the request's exact bounds.
+    """
+    laws, interchanges = _checked_claims(request)
+    return EffectTargetClaimEvidence(
+        emission=emission,
+        max_assignments=request.max_assignments,
+        max_work=request.max_work,
+        fuel=request.fuel,
+        claims=(
+            *(
+                EffectClaimRecord(
+                    subject=row.obligation,
+                    name=row.obligation.equation.name,
+                    status=row.status,
+                    reason=row.reason,
+                    declared_evidence=row.declared_evidence,
+                )
+                for row in laws
+            ),
+            *(
+                EffectClaimRecord(
+                    subject=row.statement,
+                    name=row.name,
+                    status=row.status,
+                    reason=row.reason,
+                )
+                for row in interchanges
+            ),
+        ),
+    )
+
 
 def _declared_rule(
     source: QiecModule,
@@ -1079,13 +1264,7 @@ def checked_effect_plan(
     ValueError
         If the computation, a bound, or an evidence attachment is invalid.
     """
-    for name, limit in (
-        ("max_assignments", max_assignments),
-        ("max_work", max_work),
-        ("fuel", fuel),
-    ):
-        if type(limit) is not int or limit < 1:
-            raise ValueError(f"{name} must be a positive integer")
+    _validate_claim_limits(max_assignments, max_work, fuel)
     module = bundle.module
     validate_module(module)
     if not any(item.id == computation for item in module.computations):
@@ -1096,11 +1275,49 @@ def checked_effect_plan(
         for handler in module.handlers
         if handler.id in reach
     )
+    request = _ClaimRequest(
+        bundle, interchanges, law_evidence, max_assignments, max_work, fuel
+    )
+    laws, comparisons = _checked_claims(request)
+    discharge = discharge_module(module)
+    return EffectPlan(
+        bundle,
+        computation,
+        carriers,
+        laws,
+        discharge,
+        comparisons,
+        _ordinary_stages(module, discharge, computation),
+        _claim_request=request,
+    )
+
+
+def _checked_claims(
+    request: _ClaimRequest,
+) -> tuple[tuple[EffectLawReport, ...], tuple[EffectInterchangeReport, ...]]:
+    """Decide every equation and finite interchange in the independent request.
+
+    Parameters
+    ----------
+    request : _ClaimRequest
+        The checked owner, claim statements and bounds.
+
+    Returns
+    -------
+    tuple[tuple[EffectLawReport, ...], tuple[EffectInterchangeReport, ...]]
+        All actual check results in request order.
+
+    Raises
+    ------
+    ValueError
+        If declared evidence has the wrong source or subject, or is repeated.
+    """
+    module = request.bundle.module
     by_obligation: dict[EffectLawObligation, EffectLawEvidence] = {}
-    if law_evidence:
+    if request.law_evidence:
         digest = _module_digest(module)
-        obligations = frozenset(bundle.obligations)
-        for assertion in law_evidence:
+        obligations = frozenset(request.bundle.obligations)
+        for assertion in request.law_evidence:
             if (
                 assertion.module_digest != digest
                 or assertion.obligation not in obligations
@@ -1118,34 +1335,35 @@ def checked_effect_plan(
             _law_report(
                 module,
                 obligation,
-                max_assignments=max_assignments,
-                max_work=max_work,
-                fuel=fuel,
+                max_assignments=request.max_assignments,
+                max_work=request.max_work,
+                fuel=request.fuel,
             ),
             declared_evidence=by_obligation.get(obligation),
         )
-        for obligation in bundle.obligations
+        for obligation in request.bundle.obligations
     )
     comparisons: list[EffectInterchangeReport] = []
-    for statement in interchanges:
+    for index, statement in enumerate(request.interchanges):
+        name = (
+            request.interchange_names[index]
+            if index < len(request.interchange_names)
+            else None
+        )
         try:
             decision = check_finite_handler_interchange(
-                module, statement, max_assignments=max_assignments, fuel=fuel
+                module,
+                statement,
+                max_assignments=request.max_assignments,
+                fuel=request.fuel,
             )
         except (FiniteLawLimit, FiniteLawUnsupported) as error:
-            comparisons.append(EffectInterchangeReport(statement, None, str(error)))
+            comparisons.append(
+                EffectInterchangeReport(statement, None, str(error), name)
+            )
         else:
-            comparisons.append(EffectInterchangeReport(statement, decision, None))
-    discharge = discharge_module(module)
-    return EffectPlan(
-        bundle,
-        computation,
-        carriers,
-        laws,
-        discharge,
-        tuple(comparisons),
-        _ordinary_stages(module, discharge, computation),
-    )
+            comparisons.append(EffectInterchangeReport(statement, decision, None, name))
+    return laws, tuple(comparisons)
 
 
 __all__ = [
