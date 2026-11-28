@@ -1,4 +1,4 @@
-"""Conformance for finite inventories, directed trees, and bounded particles."""
+"""Conformance for finite inventories, trees, particles, and contextual edits."""
 
 from collections.abc import Callable
 
@@ -7,7 +7,14 @@ import torch
 
 from quivers.dsl import loads as load_source
 from quivers.inference import sequence_particle_filter
-from quivers.qiec import QiecModule, dumps, loads, run_program
+from quivers.qiec import (
+    ContextualEditRuntimeProvider,
+    FixedGlobalContextualEditRequest,
+    QiecModule,
+    dumps,
+    loads,
+    run_program,
+)
 from quivers.qiec.numbers import NumberDomain
 from tests import test_sequence_particles as particle_oracle
 from tests.dsl.test_directed_tree_partition import SOURCE as TREE_SOURCE
@@ -15,6 +22,8 @@ from tests.dsl.test_directed_tree_partition import _arborescences
 from tests.dsl.test_vowel_inventory_dpp import RAW as INVENTORY_SOURCE
 from tests.dsl.test_vowel_inventory_dpp import _inventory_weights, _membership
 from tests.evidence.checks._registry import Run
+from tests.qiec import test_contextual_edit_runtime as edit_fixture
+from tests.test_contextual_edit import _StopAfterInsertion, _channel
 
 
 def _checked(source: str) -> QiecModule:
@@ -147,16 +156,69 @@ def _proposal_missing_support() -> object:
     )
 
 
+def _global_edit_request(*, work: int = 33) -> FixedGlobalContextualEditRequest:
+    return FixedGlobalContextualEditRequest(
+        observation=edit_fixture._request(
+            inputs=((), ()),
+            outputs=((), (0,)),
+            output_alphabet=("outputs", 1),
+            max_states=7,
+            max_work=work,
+        ),
+    )
+
+
+def _global_edit() -> None:
+    wire = dumps(_global_edit_request())
+    request = loads(wire)
+    assert isinstance(request, FixedGlobalContextualEditRequest)
+    assert dumps(request) == wire
+    scorer = _StopAfterInsertion(offset=1e300)
+    provider = ContextualEditRuntimeProvider(
+        request, {edit_fixture._CHANNEL: _channel(scorer, output_size=1)}
+    )
+    module = edit_fixture._native(request)
+    # The two complete paths have the same huge first action and terminal
+    # factors 1 and 3 (or 1 after refitting the continuation log weight).
+    for step, (insert, derivative) in enumerate(((3 / 4, 3 / 16), (1 / 2, 1 / 4)), 1):
+        value = edit_fixture._run(module, provider).value
+        assert isinstance(value, torch.Tensor)
+        probabilities = value.exp()
+        torch.testing.assert_close(
+            probabilities, value.new_tensor((1 - insert, insert)), atol=1e-15, rtol=0
+        )
+        (gradient,) = torch.autograd.grad(probabilities[1], scorer.stop)
+        torch.testing.assert_close(
+            gradient, value.new_tensor(derivative), atol=1e-15, rtol=0
+        )
+        assert scorer.calls == step
+        with torch.no_grad():
+            scorer.stop.zero_()
+
+
+def _global_edit_below_work() -> object:
+    request = _global_edit_request(work=32)
+    scorer = _StopAfterInsertion()
+    try:
+        return ContextualEditRuntimeProvider(
+            request, {edit_fixture._CHANNEL: _channel(scorer, output_size=1)}
+        )
+    finally:
+        assert scorer.calls == 0
+
+
 CASES: dict[tuple[str, str], Run] = {
     ("checked-directed-tree", "Q19"): _native_tree,
     ("checked-finite-dpp", "Q26"): _finite_inventory,
     ("sequence-particle-filter", "Q27"): _bounded_particles,
+    ("checked-global-contextual-edit", "Q14"): _global_edit,
 }
 
 REFUSALS: dict[tuple[str, str], Callable[[], object]] = {
     ("checked-directed-tree", "Q19-root"): _root_outside_nodes,
     ("checked-finite-dpp", "Q26-membership"): _real_membership,
     ("sequence-particle-filter", "Q27-support"): _proposal_missing_support,
+    ("checked-global-contextual-edit", "Q14-budget"): _global_edit_below_work,
 }
 
 QUESTIONS = {
@@ -165,4 +227,5 @@ QUESTIONS = {
     "Q26-membership": "finite inventory query with real-valued membership",
     "Q27": "bounded sequential estimates of unnormalized path mass and its derivative",
     "Q27-support": "sequential proposal excludes a positive target action",
+    "Q14-budget": "global contextual normalization exceeds combined chart work",
 }

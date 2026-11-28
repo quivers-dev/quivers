@@ -809,6 +809,59 @@ unique tensor storage saved for backward in separate runs. At batch size
 storage. To reproduce the comparison, run
 `python tools/benchmark_contextual_edits.py` from the repository checkout.
 
+### Native global training across lengths and batches
+
+The benchmark's global mode compiles and reloads the checked module,
+reloads the observation request, and binds the original live scorer.
+The timed setup includes these steps and charts the observed pairs.
+Each four-step fit reuses its chart and checks one scorer call per step.
+The reported forward time includes the native call and batch mean.
+Backward computes gradients for all network parameters. The timer
+stops before applying the update.
+
+At observed lengths $n$ and $m$, there are at most
+$(n+1)R(m+1)$ reachable observed states. Each contributes up to three
+compatible edit arcs. With $S_i$ states and $E_i$ observed arcs for
+pair $i$, sorting and packing take
+$O(\sum_i(S_i\log(1+S_i)+E_i))$ work under expected constant-time
+dictionary access. Incoming buckets pad each positive width to its
+next power of two, using fewer than twice the incoming operands.
+The forward and reverse chart work is linear in the observed states,
+arcs and suffix action cells. The scorer separately builds suffix
+features using Python slices and reductions, which can cost quadratic
+time in input length. The measured times include this scorer and
+native dispatch.
+
+| Input length | Batch | Suffix states | Action cells per chart | Observed states | Observed arcs |
+| --- | --- | --- | --- | --- | --- |
+| 2 | 1 | 6 | 36 | 12 | 17 |
+| 2 | 16 | 96 | 576 | 160 | 216 |
+| 6 | 4 | 56 | 336 | 264 | 530 |
+| 10 | 1 | 22 | 132 | 176 | 385 |
+| 10 | 16 | 352 | 2112 | 2720 | 5944 |
+
+The counters above come from the actual reused chart. The limits
+charge suffix and observed states, two action tables, and observed
+arcs. For length 10 and batch 16 that is 3,072 states and 10,168 work
+units. These units measure construction size independently of timings.
+
+| Input length | Batch | Setup ms | Forward ms | Backward ms | Setup Python KiB | Fit Python KiB | Saved tensor KiB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2 | 1 | 21.73 | 3.09 | 0.63 | 396.3 | 37.8 | 3.2 |
+| 2 | 16 | 19.12 | 4.01 | 0.68 | 386.6 | 61.0 | 40.9 |
+| 6 | 4 | 21.57 | 4.70 | 1.73 | 386.2 | 47.9 | 37.9 |
+| 10 | 1 | 18.64 | 5.01 | 2.37 | 385.3 | 54.2 | 21.3 |
+| 10 | 16 | 23.36 | 9.52 | 2.30 | 1671.2 | 150.6 | 325.0 |
+
+The times are medians across three warmed runs on one arm64 CPU thread.
+The allocation columns use separate profiling runs. Python KiB is the
+peak traced allocation during setup or during a fit with the chart
+already bound. Saved tensor KiB is the maximum across steps of distinct
+backing storage requested by autograd during one forward pass. It
+includes saved scorer tensors. These are separate measures of Python
+allocation and autograd storage. Reproduce all nine rows with
+`python tools/benchmark_contextual_edits.py --global-lengths 2 6 10 --sizes 1 4 16`.
+
 ### Path entropy and additive risk
 
 `FixedStringQuery.path_statistics` uses packed prefix and suffix
