@@ -299,6 +299,7 @@ nav:
     - A Noisy Deletion Channel: examples/noisy-deletion-channel.md
     - Name Phylogeny: examples/name-phylogeny.md
     - A Contextual Edit Channel: examples/contextual-edit-channel.md
+    - Contrastive Estimation: examples/contrastive-estimation.md
     - Term Autoencoder: examples/term-autoencoder.md
     - Latent Morphs and Phonology: examples/latent-morph-phonology.md
   - API:
