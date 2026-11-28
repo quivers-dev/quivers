@@ -1,0 +1,104 @@
+# Finite transducers for two inflections over two possible lemma strings.
+object Symbols : FinSet 3
+object Token : FinSet 3
+object Result : Real 1
+
+relation present [algebra=markov, states=3]
+    input Symbols
+    output Symbols
+    initial 0 [weight=one]
+    arc 0 -> 1 [labels=(0, 0), weight=present_same]
+    arc 0 -> 1 [labels=(0, 0), weight=parallel]
+    arc 0 -> 1 [labels=(1, 1), weight=present_same]
+    arc 0 -> 1 [labels=(0, 1), weight=present_change]
+    arc 0 -> 1 [labels=(1, 0), weight=present_change]
+    arc 1 -> 2 [labels=(eps, 2), weight=one]
+    final 2 [weight=one]
+
+relation past [algebra=markov, states=3]
+    input Symbols
+    output Symbols
+    initial 0 [weight=one]
+    arc 0 -> 1 [labels=(0, 0), weight=past_same]
+    arc 0 -> 1 [labels=(1, 1), weight=past_same]
+    arc 0 -> 1 [labels=(0, 1), weight=past_change]
+    arc 0 -> 1 [labels=(1, 0), weight=past_change]
+    arc 1 -> 2 [labels=(eps, 2), weight=one]
+    final 2 [weight=one]
+
+relation_score present_00 : LogWeight [operation=conditional_log_prob, relation=present]
+relation_score present_01 : LogWeight [operation=conditional_log_prob, relation=present]
+relation_score present_10 : LogWeight [operation=conditional_log_prob, relation=present]
+relation_score present_11 : LogWeight [operation=conditional_log_prob, relation=present]
+relation_score past_00 : LogWeight [operation=conditional_log_prob, relation=past]
+relation_score past_01 : LogWeight [operation=conditional_log_prob, relation=past]
+relation_score past_10 : LogWeight [operation=conditional_log_prob, relation=past]
+relation_score past_11 : LogWeight [operation=conditional_log_prob, relation=past]
+
+define spellings() : Tensor[Real]([2, 2, 2]) !{} =
+    let present_zero_zero <- present_00()
+    let present_zero_one <- present_01()
+    let present_one_zero <- present_10()
+    let present_one_one <- present_11()
+    let past_zero_zero <- past_00()
+    let past_zero_one <- past_01()
+    let past_one_zero <- past_10()
+    let past_one_one <- past_11()
+    let present_rows = [[weight_value(present_zero_zero), weight_value(present_zero_one)], [weight_value(present_one_zero), weight_value(present_one_one)]]
+    let past_rows = [[weight_value(past_zero_zero), weight_value(past_zero_one)], [weight_value(past_one_zero), weight_value(past_one_one)]]
+    return [present_rows, past_rows]
+
+define placement_weights(channel : Tensor[Real]([2, 2, 2]), words : Tensor[Int]([3]), tables : Tensor[Int]([3]), seats : Tensor[Int]([3]), held : Int, table_concentration : Real, seat_concentration : Real) : Tensor[Real]([6]) !{} =
+    let positions = [0, 1, 2]
+    let bits = [0, 1]
+    let joint_index = [0, 0, 1, 1, 2, 2]
+    let slot_index = [0, 1, 0, 1, 0, 1]
+    let minus_inf = log_probability(0.0)
+    let lemma_log_prior = log([0.6, 0.4])
+    let seat_log_prior = log([0.65, 0.35])
+    let valid_indices = min(words) >= 0 && max(words) <= 1 && min(tables) >= 0 && max(tables) <= 2 && min(seats) >= 0 && max(seats) <= 1 && held >= 0 && held <= 2
+    let hist = map(positions, table -> map(bits, seat -> map(bits, word -> sum(map(positions, i -> int(i != held && tables[i] == table && seats[i] == seat && words[i] == word))))))
+    let seat_counts = map(positions, table -> map(bits, seat -> sum(hist[table, seat])))
+    let table_counts = map(positions, table -> sum(seat_counts[table]))
+    let lock_masks = map(positions, table -> map(bits, seat -> hist[table, seat, 0] == 0 || hist[table, seat, 1] == 0))
+    let valid_locks = min(map(positions, table -> min(map(bits, seat -> int(lock_masks[table, seat]))))) == 1
+    let locked = map(positions, table -> map(bits, seat -> int(hist[table, seat, 1] > 0)))
+    let table_lemmas = map(positions, table -> map(bits, lemma -> lemma_log_prior[lemma] + sum(map(bits, seat -> select(seat_counts[table, seat] > 0, channel[seat, lemma, locked[table, seat]], 0.0)))))
+    let evidence = map(positions, table -> logsumexp(table_lemmas[table]))
+    let valid_evidence = min(evidence) > minus_inf
+    let check = positive_parameter(select(valid_indices && valid_locks && valid_evidence, 1.0, 0.0))
+    let alpha = positive_parameter(table_concentration) * check
+    let beta = positive_parameter(seat_concentration)
+    let next_word = words[held]
+    let occupied = map(positions, table -> table_counts[table] > 0)
+    let prior_empty = map(positions, table -> sum(map(positions, other -> int(other < table && not occupied[other]))))
+    let available = map(positions, table -> occupied[table] || prior_empty[table] == 0)
+    let table_log_mass = log(select(occupied, real(table_counts), alpha))
+    let seen_counts = real(seat_counts)
+    let log_counts = select(seen_counts > 0.0, log(max(1.0, seen_counts)), minus_inf)
+    let log_base = log(beta) + seat_log_prior
+    let log_denominator = log(real(table_counts) + beta)
+    let seat_prior = map(positions, table -> map(bits, seat -> select(occupied[table], logsumexp([log_counts[table, seat], log_base[seat]]) - log_denominator[table], seat_log_prior[seat])))
+    let open_slots = map(positions, table -> map(bits, seat -> logsumexp(map(bits, lemma -> table_lemmas[table, lemma] + channel[seat, lemma, next_word])) - evidence[table]))
+    let slot_likelihood = map(positions, table -> map(bits, seat -> select(seat_counts[table, seat] == 0, open_slots[table, seat], select(locked[table, seat] == next_word, 0.0, minus_inf))))
+    let proposal = map(positions, table -> map(bits, seat -> table_log_mass[table] + seat_prior[table, seat] + slot_likelihood[table, seat]))
+    return map([0, 1, 2, 3, 4, 5], cell -> select(available[joint_index[cell]], proposal[joint_index[cell], slot_index[cell]], minus_inf))
+
+program reassign(words : Tensor[Int]([Token]), tables : Tensor[Int]([Token]), seats : Tensor[Int]([Token]), held : Int, table_concentration : Real, seat_concentration : Real) : Token -> Result
+    let channel <- spellings()
+    let candidates <- placement_weights(channel, words, tables, seats, held, table_concentration, seat_concentration)
+    let marginal = logsumexp(candidates)
+    let log_predictive = marginal - log(2.0 + table_concentration)
+    score spelling = log_predictive
+    let check_mass = positive_parameter(select(marginal > log_probability(0.0), 1.0, 0.0))
+    let logits = candidates - marginal * check_mass
+    sample placement <- Categorical(logits=logits)
+    let placements = [0, 0, 1, 1, 2, 2]
+    let seat_numbers = [0, 1, 0, 1, 0, 1]
+    let table_choice = placements[placement]
+    let seat_choice = seat_numbers[placement]
+    let next_tables = map([0, 1, 2], i -> select(i == held, table_choice, tables[i]))
+    let next_seats = map([0, 1, 2], i -> select(i == held, seat_choice, seats[i]))
+    return (next_tables, next_seats, logits, spelling, placement)
+
+export reassign
