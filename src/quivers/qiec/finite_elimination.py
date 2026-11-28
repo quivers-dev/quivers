@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from graphlib import CycleError, TopologicalSorter
 from hashlib import sha256
 from itertools import product
 from math import prod
@@ -38,8 +39,19 @@ from quivers.qiec.module import (
 )
 from quivers.qiec.numbers import host_value
 from quivers.qiec.serialization import dumps
-from quivers.qiec.terms import Handle, NewInstance, Perform
-from quivers.qiec.types import TypeExpr
+from quivers.qiec.terms import (
+    Bind,
+    Call,
+    Computation,
+    Handle,
+    LiteralValue,
+    NewInstance,
+    Perform,
+    Resume,
+    Return,
+    Var,
+)
+from quivers.qiec.types import BOOL, TypeExpr
 
 type _OperationTable = tuple[tuple[int, ...], ...]
 
@@ -1146,9 +1158,40 @@ def eliminate_finite(
     )
 
 
+def _require_pure_factor_body(body: Computation, name: str) -> None:
+    """Check one computation region for effect and handler terms.
+
+    Parameters
+    ----------
+    body : Computation
+        A checked factor body or a delimited subcomputation.
+    name : str
+        The containing definition, for diagnostics.
+
+    Raises
+    ------
+    FiniteLawUnsupported
+        If the region contains an effect or handler.
+    """
+    nodes: list[object] = [body]
+    seen: set[int] = set()
+    while nodes:
+        node = nodes.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, (Perform, Handle, NewInstance)):
+            raise FiniteLawUnsupported(
+                f"source factor reaches `{name}` with an effect or handler"
+            )
+        nodes.extend(_children(node))
+
+
 def _require_pure_factors(
     roots: tuple[NamedComputation, ...],
     owners: Mapping[ComputationId, NamedComputation],
+    *,
+    require_acyclic: bool = False,
 ) -> None:
     """Reject effects in any factor body or transitive callee before evaluation.
 
@@ -1158,14 +1201,18 @@ def _require_pure_factors(
         The named factor computations.
     owners : Mapping[ComputationId, NamedComputation]
         The checked definitions supplying their callees.
+    require_acyclic : bool
+        Whether to rule out recursive calls throughout the checked graph.
 
     Raises
     ------
     FiniteLawUnsupported
-        If a reachable body has effects, static parameters or nonfinite terms.
+        If a reachable body has effects, static parameters or nonfinite terms,
+        or if acyclicity is required and the call graph has a cycle.
     """
     pending = list(roots)
     checked: set[ComputationId] = set()
+    dependencies: dict[ComputationId, frozenset[ComputationId]] = {}
     while pending:
         owner = pending.pop()
         if owner.id in checked:
@@ -1175,23 +1222,211 @@ def _require_pure_factors(
             raise FiniteLawUnsupported(
                 f"source factor reaches `{owner.name}` with effects or static parameters"
             )
-        nodes: list[object] = [owner.body]
-        seen: set[int] = set()
-        while nodes:
-            node = nodes.pop()
-            if id(node) in seen:
-                continue
-            seen.add(id(node))
-            if isinstance(node, (Perform, Handle, NewInstance)):
-                raise FiniteLawUnsupported(
-                    f"source factor reaches `{owner.name}` with an effect or handler"
-                )
-            nodes.extend(_children(node))
+        _require_pure_factor_body(owner.body, owner.name)
         for parameter in owner.parameters:
             _shape(parameter.type)
         _shape(owner.type.result)
         _check_body(owner.body)
-        pending.extend(owners[callee] for callee in called_computations(owner.body))
+        calls = called_computations(owner.body)
+        if require_acyclic:
+            dependencies[owner.id] = calls
+        pending.extend(owners[callee] for callee in calls)
+    if require_acyclic:
+        try:
+            TopologicalSorter(dependencies).prepare()
+        except CycleError as error:
+            raise FiniteLawUnsupported(
+                "weighted source factor reaches a recursive pure computation"
+            ) from error
+
+
+def _weighted_factor_suffix(
+    owner: NamedComputation,
+    scope: Handle,
+    handler: HandlerDef,
+    algebra: FiniteAlgebra,
+    carrier: TypeExpr,
+) -> Computation:
+    """Check a single weighted request and its ordered binary clause.
+
+    Parameters
+    ----------
+    owner : NamedComputation
+        The selected factor with the handler as its complete body.
+    scope : Handle
+        The installation delimiting the one request and both resumptions.
+    handler : HandlerDef
+        The definition installed at that scope.
+    algebra : FiniteAlgebra
+        The nominal operations the clause must call in the written order.
+    carrier : TypeExpr
+        The common result and weight type.
+
+    Returns
+    -------
+    Computation
+        The continuation to check for transitive purity and termination.
+
+    Raises
+    ------
+    FiniteLawUnsupported
+        If the installation or clause differs from the single-request form.
+    """
+    site = scope.computation
+    if (
+        owner.type.effects != EMPTY_ROW
+        or owner.telescope
+        or scope.static_arguments
+        or scope.arguments
+        or not isinstance(site, Bind)
+        or not isinstance(site.first, Perform)
+    ):
+        raise FiniteLawUnsupported(
+            f"weighted source factor `{owner.name}` needs one direct handled request"
+        )
+    request = site.first.request
+    returned = handler.return_clause
+    if (
+        handler.implementation != "authored"
+        or not handler.total
+        or handler.forwards_unknown
+        or handler.effect.arguments
+        or handler.telescope
+        or handler.parameters
+        or handler.introduced != EMPTY_ROW
+        or handler.input_type != carrier
+        or handler.output_type != carrier
+        or len(handler.clauses) != 1
+        or (
+            returned is not None
+            and returned.body != Return(value=Var(local=returned.binder))
+        )
+    ):
+        raise FiniteLawUnsupported(
+            f"weighted source factor handler `{handler.name}` needs one stateless "
+            "authored clause and an identity return"
+        )
+    clause = handler.clauses[0]
+    if (
+        request.instance != scope.instance
+        or request.operation != clause.operation
+        or request.static_arguments
+        or request.result_type != BOOL
+        or tuple(parameter.type for parameter in clause.parameters)
+        != (carrier, carrier)
+        or clause.grade is not ResumptionGrade.UNRESTRICTED
+    ):
+        raise FiniteLawUnsupported(
+            f"weighted source factor `{owner.name}` needs two carrier weights "
+            "at a direct Boolean request on the installed instance"
+        )
+    # Only this sequence owns the continuation. Compare locals as well as
+    # callees so shadowing, repeated results and interchanged weights fail.
+    message = (
+        f"weighted source factor handler `{handler.name}` needs ordered false/true "
+        "resumptions and their weighted sum using the nominal algebra operations"
+    )
+    statement = clause.body
+    bindings: list[Bind] = []
+    for _ in range(4):
+        if not isinstance(statement, Bind):
+            raise FiniteLawUnsupported(message)
+        bindings.append(statement)
+        statement = statement.then
+    first, second, left, right = bindings
+    w0, w1 = clause.parameters
+    if (
+        len({local.name for local in (w0, w1, *(bind.binder for bind in bindings))})
+        != 6
+    ):
+        raise FiniteLawUnsupported(message)
+    for binding, response in ((first, False), (second, True)):
+        resume = binding.first
+        if (
+            not isinstance(resume, Resume)
+            or resume.arguments
+            or resume.value != LiteralValue(type=BOOL, value=response)
+        ):
+            raise FiniteLawUnsupported(message)
+    for call, operator, a, b in (
+        (left.first, algebra.multiplication, w0, first.binder),
+        (right.first, algebra.multiplication, w1, second.binder),
+        (statement, algebra.addition, left.binder, right.binder),
+    ):
+        if (
+            not isinstance(call, Call)
+            or call.callee != operator
+            or call.static_arguments
+            or call.effects != EMPTY_ROW
+            or call.arguments != (Var(local=a), Var(local=b))
+        ):
+            raise FiniteLawUnsupported(message)
+    return site.then
+
+
+def _discharge_weighted_factor_handlers(
+    module: QiecModule,
+    roots: tuple[NamedComputation, ...],
+    owners: Mapping[ComputationId, NamedComputation],
+    handlers: Mapping[HandlerId, HandlerDef],
+    algebra: FiniteAlgebra,
+    carrier: TypeExpr,
+) -> tuple[QiecModule, tuple[ComputationId, ...]]:
+    """Project the admitted directly installed weighted factors.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The original checked source.
+    roots : tuple[NamedComputation, ...]
+        The named factors selected for tabulation.
+    owners : Mapping[ComputationId, NamedComputation]
+        Source computations indexed by their nominal identities.
+    handlers : Mapping[HandlerId, HandlerDef]
+        Source handlers indexed by their nominal identities.
+    algebra : FiniteAlgebra
+        The same declared source algebra used by the contraction.
+    carrier : TypeExpr
+        The shared result type of the factors.
+
+    Returns
+    -------
+    tuple[QiecModule, tuple[ComputationId, ...]]
+        The module for evaluation and the affected nominal identities.
+
+    Raises
+    ------
+    FiniteLawUnsupported
+        If a weighted factor has an unsupported scope or cannot be discharged.
+    """
+    builtin_effects = {effect.ref.id for effect in BUILTIN_EFFECTS}
+    installations: set[ComputationId] = set()
+    pure_dependencies = {algebra.addition, algebra.multiplication}
+    for owner in roots:
+        scope = owner.body
+        if not isinstance(scope, Handle) or owner.id in installations:
+            continue
+        handler = handlers[scope.handler]
+        if not any(
+            clause.grade is ResumptionGrade.UNRESTRICTED for clause in handler.clauses
+        ):
+            continue
+        if handler.effect.id in builtin_effects:
+            raise FiniteLawUnsupported(
+                f"weighted source factor handler `{handler.name}` needs a custom effect"
+            )
+        suffix = _weighted_factor_suffix(owner, scope, handler, algebra, carrier)
+        _require_pure_factor_body(suffix, owner.name)
+        _check_body(scope.computation)
+        pure_dependencies.update(called_computations(suffix))
+        installations.add(owner.id)
+    if installations:
+        _require_pure_factors(
+            tuple(owner for owner in owners.values() if owner.id in pure_dependencies),
+            owners,
+            require_acyclic=True,
+        )
+    return _discharge_factor_installations(module, installations)
 
 
 def _discharge_factor_handlers(
@@ -1306,6 +1541,31 @@ def _discharge_factor_handlers(
         _check_body(owner.body)
         pending.extend(owners[callee] for callee in called_computations(owner.body))
 
+    return _discharge_factor_installations(module, installations)
+
+
+def _discharge_factor_installations(
+    module: QiecModule, installations: set[ComputationId]
+) -> tuple[QiecModule, tuple[ComputationId, ...]]:
+    """Discharge the selected ordinary computations in source order.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module supplying the selected computations.
+    installations : set[ComputationId]
+        The previously admitted nominal identities.
+
+    Returns
+    -------
+    tuple[QiecModule, tuple[ComputationId, ...]]
+        The validated evaluation module and its rewritten identities.
+
+    Raises
+    ------
+    FiniteLawUnsupported
+        If the ordinary discharger cannot remove the selected handlers.
+    """
     if not installations:
         return module, ()
     rewritten: dict[ComputationId, NamedComputation] = {}
@@ -1338,6 +1598,7 @@ def eliminate_finite_source(
     max_cells: int = 65_536,
     max_source_cells: int = 65_536,
     discharge_linear_handlers: bool = False,
+    discharge_weighted_handlers: bool = False,
     fuel: int = 65_536,
 ) -> FiniteSourceEliminationResult:
     """Eliminate finite factors defined by checked named QIEC computations.
@@ -1349,8 +1610,11 @@ def eliminate_finite_source(
     a factor cell. The last parameter varies fastest. Reachable requests,
     including locally handled draws in computations with an empty row,
     are refused before tabulation by default. The optional projection
-    checks authored linear tail handlers on monomorphic custom effects
-    and discharges them before assessing the remaining graph for purity.
+    checks authored linear tail handlers on monomorphic custom effects.
+    A separate opt-in checks a direct local binary weighted handler
+    whose two ordered resumptions have a pure finite continuation and
+    whose clause calls the input algebra's exact sum and product.
+    The selected handlers are discharged before checking residual purity.
     Contraction starts after the factor returns and exposes its finite
     value. Handled request events remain available in the original run.
 
@@ -1376,6 +1640,12 @@ def eliminate_finite_source(
         Allow checked grade-one handlers with closed ordinary prefixes
         and identity returns inside factors. Algebra operations and the
         base map still run on the original checked module.
+    discharge_weighted_handlers : bool
+        Allow a stateless authored binary weighted handler directly in a
+        factor body. Its single request resumes with false and then true.
+        Each answer is multiplied by the corresponding operand on its
+        left before summing in that order. The continuation and algebra
+        operators must have acyclic pure finite call graphs.
     fuel : int
         The reference step limit for each source or operator evaluation.
 
@@ -1434,13 +1704,24 @@ def eliminate_finite_source(
             f"source factors need {needed} cells, exceeding {max_source_cells}"
         )
     evaluation_module, discharged = module, ()
-    if discharge_linear_handlers:
-        evaluation_module, discharged = _discharge_factor_handlers(
-            module, roots, owners, registry.handlers
+    if discharge_weighted_handlers:
+        evaluation_module, discharged = _discharge_weighted_factor_handlers(
+            module, roots, owners, registry.handlers, algebra, carrier
         )
         if discharged:
             owners = {owner.id: owner for owner in evaluation_module.computations}
             roots = tuple(owners[factor.computation] for factor in factors)
+    if discharge_linear_handlers:
+        evaluation_module, linear = _discharge_factor_handlers(
+            evaluation_module, roots, owners, registry.handlers
+        )
+        if linear:
+            owners = {owner.id: owner for owner in evaluation_module.computations}
+            roots = tuple(owners[factor.computation] for factor in factors)
+            rewritten = set(discharged).union(linear)
+            discharged = tuple(
+                owner.id for owner in module.computations if owner.id in rewritten
+            )
     _require_pure_factors(roots, owners)
 
     def load_factors() -> tuple[FiniteFactor, ...]:

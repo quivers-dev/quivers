@@ -1268,6 +1268,62 @@ assert projected.result.factor.cells == (False, True)
 assert projected.discharged_computations == (ids["read_local"],)
 ```
 
+### Factors with a local weighted handler
+
+Pass `discharge_weighted_handlers=True` when a factor begins by installing
+a stateless authored handler around one Boolean request. The request
+takes two weights in the factor's finite carrier. Its clause resumes with
+`false` and then with `true`, obtaining answers $v_0$ and $v_1$. It returns
+$w_0v_0+w_1v_1$ using the exact named product and sum supplied in
+`FiniteAlgebra`. The checker establishes the finite algebra laws from
+the original declarations and requires an identity return and an
+acyclic pure continuation. Both resumptions run even when a weight is zero.
+
+The resulting table observes the completed factor value, including any
+formal tangent coefficients in its carrier. An original source run
+also records the handled request and the two resumptions. The scope
+check refuses other effects in the continuation, including effects
+hidden by a callee's local handler. An enclosing observer $F$ can
+distinguish $F(w_0v_0+w_1v_1)$ from $w_0F(v_0)+w_1F(v_1)$.
+
+<!-- python: run -->
+```python
+weighted_source = source + """
+effect Weighted
+    pick : Bool * Bool -> Bool
+
+instance choice : Weighted
+
+handler weighted_sum for Weighted : Bool -> Bool [coverage=total, forwards=none, implementation=authored]
+    return answer =>
+        return answer
+    pick(w0 : Bool, w1 : Bool) resumes omega =>
+        let v0 <- resume(false)
+        let v1 <- resume(true)
+        let left <- multiply(w0, v0)
+        let right <- multiply(w1, v1)
+        add(left, right)
+
+define pick_flag(x : Bool, y : Bool) : Bool !{} =
+    handle choice with weighted_sum in
+        let picked <- perform choice.pick(x, y)
+        if picked then
+            return true
+        else
+            return x
+"""
+weighted_module = Compiler(parse(weighted_source), module_name="weighted-factor").qiec_module
+assert weighted_module is not None
+ids = {item.name: item.id for item in weighted_module.computations}
+algebra = FiniteAlgebra(ids["add"], ids["multiply"], zero=False, one=True)
+factor = FiniteSourceFactor(("x", "y"), ids["pick_flag"])
+weighted_table = eliminate_finite_source(
+    weighted_module, algebra, (factor,), ("x", "y"), discharge_weighted_handlers=True
+)
+assert weighted_table.result.factor.cells == (False, True, True, True)
+assert weighted_table.source_evaluations == 4
+```
+
 ### Change of base
 
 `FiniteBaseChange` names a closed QIEC map from the input carrier to a
