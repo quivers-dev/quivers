@@ -376,6 +376,13 @@ def compare(case: Fixture, *, unigram_only: bool = False) -> dict[str, object]:
         "implicit_peak_active_features": sum(
             len(grams) for _, grams in implicit.active_features
         ),
+        "implicit_feature_window_examinations": implicit.feature_window_examinations,
+        "implicit_feature_prefix_probes": implicit.feature_prefix_probes,
+        "implicit_feature_count_symbol_visits": implicit.feature_count_symbol_visits,
+        "implicit_feature_verification_symbol_visits": (
+            implicit.feature_verification_symbol_visits
+        ),
+        "implicit_peak_feature_cells": implicit.peak_feature_cells,
         "assignment": implicit.assignment,
         "primal": str(implicit.score),
         "upper_bound": str(implicit.upper_bound),

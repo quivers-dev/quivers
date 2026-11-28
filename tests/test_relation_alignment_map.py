@@ -23,7 +23,9 @@ from quivers.core.relations import (
     Words,
     dual_alignment_map,
     intersect,
+    paired_dual_alignment_map,
 )
+from quivers.core.relations import _alignment_features
 from quivers.core.relations.alignment_dual import _NgramScorer
 from tests.benchmarks import string_alignment_map as scaling
 
@@ -311,3 +313,180 @@ def test_scaling_protocol_checks_live_updates_and_uncertified_controls():
     assert checks["after_update"]["primal"] == "2"
     assert checks["unigram_only"]["certificate"] is False
     assert checks["zero_weight_right_support"]["status"] == "infeasible"
+
+
+def _reference_features(words, active, limit):
+    counts = []
+    for word in words:
+        extended = (-1, *word, -2)
+        row = defaultdict(int)
+        for start in range(len(extended)):
+            for end in range(start + 1, min(len(extended), start + limit) + 1):
+                gram = extended[start:end]
+                row[gram] += 1
+        counts.append(row)
+    candidates = set().union(*(row.keys() for row in counts)) - active
+    return min(
+        (gram for gram in candidates if len({row.get(gram, 0) for row in counts}) > 1),
+        key=lambda gram: (len(gram), gram),
+        default=None,
+    )
+
+
+def test_ranked_adaptive_features_match_order_and_exclusion_under_repetition():
+    words = [word for length in range(4) for word in product(range(2), repeat=length)]
+    # Use all small pairs, then include duplicate owners, a third owner
+    # lacking the feature, unequal multiplicities, and token boundaries.
+    choices = [*product(words, repeat=2)]
+    choices.extend(
+        [
+            ((0, 0, 0), (0, 0), (0, 0, 0)),
+            ((), (0,), ()),
+            ((1, 0, 1), (1, 1, 0), (0,)),
+            ((1, 0, 1, 0), (0, 1, 0, 1), (0, 0)),
+        ]
+    )
+    for selected in choices:
+        for limit in range(1, 5):
+            active = {(-2,), (0, 0, 0, 0), (1, -2)}
+            while True:
+                expected = _reference_features(selected, active, limit)
+                work = _alignment_features._FeatureWork(
+                    retained_symbols=sum(map(len, active))
+                )
+                actual = _alignment_features._expand(selected, active, limit, work)
+                assert actual == expected
+                if expected is None:
+                    break
+                active.add(expected)
+
+
+def _late_feature_graph(k):
+    left, right = ((0,) * k + (1,) + (0,) * (k + 1), (0,) * (k + 1) + (1,) + (0,) * k)
+    factors = (
+        StringFactor(("x",), _unary(((left, 1), (right, 0)))),
+        StringFactor(("x",), _unary(((left, 0), (right, 0.5)))),
+    )
+    graph = StringFactorGraph((StringVariable("x", _TAPE),), factors)
+    return graph, left, right
+
+
+@pytest.mark.parametrize("k", (4, 8, 16, 32))
+def test_ranked_adaptive_feature_window_and_workspace_scaling(k, record_property):
+    graph, left, right = _late_feature_graph(k)
+    n = len(left)
+    options = dict(
+        max_iterations=2,
+        max_ngram_order=k + 2,
+        max_features=1,
+        max_states=2 * n + 1,
+        max_work=2 * n,
+        step_size=Fraction(3, 2),
+    )
+    answer = dual_alignment_map(graph, **options)
+    selected = _reference_features((left, right), set(), k + 2)
+    assert selected is not None and len(selected) == k + 2
+    assert _reference_features((left, right), set(), k + 1) is None
+    assert answer.status == "optimal" and answer.active_features == (
+        ("x", (selected,)),
+    )
+    assert answer.assignment == (("x", left),)
+    _oracle_certificate(answer, graph._factors)
+    prefix_windows = 2 * sum(n + 3 - length for length in range(1, k + 3))
+    old_symbol_visits = 2 * sum((n + 3 - length) * length for length in range(1, k + 3))
+    assert answer.feature_window_examinations == prefix_windows
+    assert answer.feature_prefix_probes == 0
+    assert answer.peak_feature_cells <= 50 * (n + 2)
+    assert answer.feature_count_symbol_visits == 2 * (n + 4 - len(selected)) * len(
+        selected
+    )
+    assert (
+        answer.feature_verification_symbol_visits == answer.feature_count_symbol_visits
+    )
+    assert answer.local_arc_examinations == 11 * n
+    for name, count in (
+        ("old_candidate_symbols", old_symbol_visits),
+        ("rank_candidate_windows", prefix_windows),
+        ("peak_feature_cells", answer.peak_feature_cells),
+        ("local_arc_examinations", answer.local_arc_examinations),
+    ):
+        record_property(name, count)
+
+
+def test_feature_limits_cover_the_independent_certificate_and_refuse_before_rank(
+    monkeypatch,
+):
+    graph, _, _ = _late_feature_graph(4)
+    options = _SETTINGS | dict(
+        max_iterations=2, max_ngram_order=6, step_size=Fraction(3, 2)
+    )
+    original = dual_alignment_map(graph, **options)
+    work = (
+        original.feature_window_examinations
+        + original.feature_prefix_probes
+        + original.feature_count_symbol_visits
+        + original.feature_verification_symbol_visits
+    )
+    assert (
+        original.certificate is not None and original.feature_verification_symbol_visits
+    )
+    limited = dual_alignment_map(
+        graph,
+        **(options | {"max_features": 0}),
+        max_feature_work=0,
+        max_feature_cells=0,
+    )
+    assert limited.status == "limit" and limited.certificate is None
+    assert limited.score == 1 and limited.upper_bound == Fraction(3, 2)
+    assert limited.peak_feature_cells == limited.feature_window_examinations == 0
+
+    assert (
+        dual_alignment_map(
+            graph,
+            **options,
+            max_feature_work=work,
+            max_feature_cells=original.peak_feature_cells,
+        )
+        == original
+    )
+    with pytest.raises(RelationLimitError, match="max_feature_work"):
+        dual_alignment_map(graph, **options, max_feature_work=work - 1)
+    with pytest.raises(RelationLimitError, match="max_feature_cells"):
+        dual_alignment_map(
+            graph, **options, max_feature_cells=original.peak_feature_cells - 1
+        )
+
+    def attempted_rank(*args, **kwargs):
+        pytest.fail("a rank workspace was allocated before preflight")
+
+    monkeypatch.setattr(_alignment_features, "_rank_windows", attempted_rank)
+    with pytest.raises(RelationLimitError, match="max_feature_work"):
+        dual_alignment_map(graph, **options, max_feature_work=0)
+    with pytest.raises(RelationLimitError, match="max_feature_cells"):
+        dual_alignment_map(graph, **options, max_feature_cells=0)
+
+
+def test_paired_host_search_uses_the_same_feature_resources():
+    graph, _, _ = _late_feature_graph(4)
+    options = _SETTINGS | dict(
+        max_iterations=2, max_ngram_order=6, step_size=Fraction(3, 2)
+    )
+    standalone = dual_alignment_map(graph, **options)
+    grouped = paired_dual_alignment_map(
+        graph,
+        groups=((0,), (1,)),
+        max_group_states=100,
+        max_group_work=100,
+        max_feature_cells=standalone.peak_feature_cells,
+        **options,
+    )
+    assert grouped.search == standalone
+    with pytest.raises(RelationLimitError, match="max_feature_work"):
+        paired_dual_alignment_map(
+            graph,
+            groups=((0,), (1,)),
+            max_group_states=100,
+            max_group_work=100,
+            max_feature_work=0,
+            **options,
+        )

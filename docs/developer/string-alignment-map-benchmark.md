@@ -100,3 +100,41 @@ The smallest adaptive case incurs more local calls than the materialized
 decoder. Increasing parallel alignments grows the materialized product
 quadratically in these two families. The timings have no performance
 threshold and describe only this implementation and workload.
+
+
+## Feature search at long distinguishing orders
+
+The measured decoder work above counts local arc examinations. The
+JSON also reports ranked candidate windows, active-prefix probes,
+direct counting and verification symbol visits, and peak charged
+feature cells. The separable width families have constant word
+length. A separate test increases the order needed to distinguish
+the initial disagreeing words.
+
+The two words are $0^k 1 0^{k+1}$ and $0^{k+1} 1 0^k$, with total length
+$2k+2$ each. Through order $k+1$ all windows containing the single one
+have the same multiplicities. The boundary windows agree and the
+remaining all-zero windows also agree. At order $k+2$ a window starting
+with the initial marker distinguishes the words. Each factor has just
+two separate original paths. The solver verifies the same exact
+optimum of $1$ when the distinguishing order is allowed.
+
+| $k$ | Original window-copy symbols | Ranked windows | Peak charged feature cells | Local arc examinations |
+| --- | ---: | ---: | ---: | ---: |
+| 4 | 364 | 114 | 529 | 110 |
+| 8 | 1,540 | 310 | 881 | 198 |
+| 16 | 8,436 | 990 | 1,585 | 374 |
+| 32 | 54,740 | 3,502 | 2,993 | 726 |
+
+The window-copy column uses the exact sum of the old window lengths.
+A ranked window is one fixed-width record. The comparison cost
+of sorting records depends on their number and the width of the
+integer fields. The counters describe these operations separately
+from wall time. The peak column includes independent direct count
+buffers, which can dominate the ranked workspace at larger orders.
+The fixed test curve checks the exact counts, the matched feature and
+original certificate, and the failure boundaries for independently
+verified feature budgets.
+
+Run `pytest tests/test_relation_alignment_map.py -k ranked_adaptive_feature`
+for the count curve and independent feature-order oracle.

@@ -865,6 +865,44 @@ multipliers. It can return an uncertified feasible assignment and an
 upper bound at the iteration limit. Feature-count agreement alone
 does not establish a certificate.
 
+The selector ranks each order's n-grams using pairs of the preceding
+prefix rank and the new symbol. It includes the start and stop symbols
+in the same order as the word-counting rules. Sorting by the pair
+preserves lexicographic order because the preceding rank orders
+equal-length prefixes. Records also carry their original word and
+position. Within one rank, equal positive counts for all owners are
+equivalent to equal occurrences in every selected word. A missing
+owner has count zero. Already active n-grams follow the same rank
+transitions and exclude their matching complete ranks. The first
+eligible rank at the first eligible order gives the same choice as
+explicit count dictionaries. The selector materializes only that
+chosen n-gram.
+
+Let $N$ be the total length of the selected words including markers,
+$W_d$ the number of candidate windows at length $d$, and $A$ the
+total length of active n-grams. Per order the selector sorts $W_d$
+fixed-width records and assigns ranks in one pass. For $K$ visited
+orders, comparison work is $O(KN + \sum_d W_d\log(W_d+1)
++ A\log(N+1))$, with integer comparison costs depending on symbol
+and rank widths. Candidate selection uses $O(N+A)$ logical cells
+and makes no assumptions about hashing symbol sequences. A direct
+selector that slices each window would copy $\sum_d dW_d$ symbols
+and can hold $O(Nd)$ symbols at one order.
+
+The host solver's `max_feature_work` caps the cumulative candidate
+windows, active prefix probes, and symbols copied or looked up by
+the direct count routines. Sort comparisons are bounded as above.
+The direct counts use hash tables and remain independent of both
+the rank selector and the decoder's suffix automaton. They count
+active n-grams for multiplier updates and reconstruct n-gram scores
+for verified traces. At one order $d$, one word's count table can
+still store $O(dW_d)$ symbol slots. The `max_feature_cells` cap covers
+charged active feature symbols, rank records and direct count
+buffers before allocation. Reported peak cells describe these
+buffers. Local decoder states, suffix automata, rational bit sizes
+and Python allocator overhead have separate costs. A feature limit
+raises the relation resource error, including during verification.
+
 Before returning a bound, the solver checks the saved local witnesses
 under the multipliers that produced it. First it reconstructs each
 original walk, verifies its observed words, and recomputes its two
