@@ -254,8 +254,11 @@ for _scan_example in (
 #    positions arrive with the data and its cell's weights would have
 #    to be rendered as target code at every pair of states, so every
 #    target refuses it where the scan is written.
-for _syntax_backend in _SYNTAX_CHECKS:
-    _EXPECTED_UNSUPPORTED[(_syntax_backend, "hmm")] = "scan:marginal:no-lowering"
+for _marginal_scan_example in ("hmm", "finite_state_dirichlet_allocation"):
+    for _syntax_backend in _SYNTAX_CHECKS:
+        _EXPECTED_UNSUPPORTED[(_syntax_backend, _marginal_scan_example)] = (
+            "scan:marginal:no-lowering"
+        )
 
 
 # 6. An ungrouped `marginalize` over a plated `observe` shares one

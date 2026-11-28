@@ -1,0 +1,30 @@
+# Two observed documents share a prior over their transition matrices.
+# Every hidden-state transition emits one symbol.
+object State : FinSet 2
+object Symbol : FinSet 2
+object StateProbs : Real 2
+
+program step_a(symbol, previous) : Symbol * State -> State
+    marginalize z : State <- Categorical(probs=transition_a[previous])
+        observe symbol <- Categorical(probs=emission[z])
+    return z
+
+program step_b(symbol, previous) : Symbol * State -> State
+    marginalize z : State <- Categorical(probs=transition_b[previous])
+        observe symbol_b <- Categorical(probs=emission[z])
+    return z
+
+define chain_a = scan(step_a, init=initial)
+define chain_b = scan(step_b, init=initial)
+
+program fsda : Symbol -> StateProbs
+    sample alpha : State <- Gamma(concentration=2.0, rate=1.0) [over=State, iid_over=State]
+    sample transition_a : State <- Dirichlet(concentration=alpha) [over=State, iid_over=State]
+    sample transition_b : State <- Dirichlet(concentration=alpha) [over=State, iid_over=State]
+    sample emission : State <- Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
+    sample initial <- Dirichlet(concentration=1.0) [over=State]
+    sample path_a <- chain_a
+    sample path_b <- chain_b
+    return initial
+
+export fsda

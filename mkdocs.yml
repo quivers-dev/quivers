@@ -272,6 +272,7 @@ nav:
     - Gaussian Mixture Model: examples/mixture-model.md
     - Variational Autoencoder: examples/vae.md
     - "Hidden Markov Model (Discrete)": examples/hmm.md
+    - Finite-State Dirichlet Allocation: examples/finite-state-dirichlet-allocation.md
     - "Hidden Markov Model (Continuous)": examples/continuous-hmm.md
     - Linear-Gaussian SSM: examples/linear-gaussian-ssm.md
     - Deep Markov Model: examples/deep-markov.md
