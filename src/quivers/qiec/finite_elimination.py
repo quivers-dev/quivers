@@ -12,7 +12,13 @@ from math import prod
 from quivers.core.elimination import elimination_order
 from quivers.qiec.builtins import BUILTIN_EFFECTS
 from quivers.qiec.discharge import DischargeObstacle, discharge_computation
-from quivers.qiec.effects import EMPTY_ROW, HandlerDef, ResumptionGrade
+from quivers.qiec.effects import (
+    EMPTY_ROW,
+    EffectRequest,
+    HandlerClauseDef,
+    HandlerDef,
+    ResumptionGrade,
+)
 from quivers.qiec.execution import ExecutionFailure, run_named
 from quivers.qiec.handler_carriers import classify_handler_carrier
 from quivers.qiec.identifiers import ComputationId, HandlerId
@@ -49,6 +55,7 @@ from quivers.qiec.terms import (
     Perform,
     Resume,
     Return,
+    Value,
     Var,
 )
 from quivers.qiec.types import BOOL, TypeExpr
@@ -275,11 +282,25 @@ class FiniteSourceEliminationResult:
         Reachable computation bodies discharged before tabulation, in module
         order, with their original nominal identities. The contraction observes
         their returned values, including any coefficients in the carrier.
+    weighted_chain_computations : tuple[ComputationId, ...]
+        The nominal factors tabulated by finite-state suffix evaluation, in
+        module order.
+    weighted_chain_state_cells : int
+        The evaluated pairs of layer and state across weighted factor cells,
+        including terminal states.
+    weighted_chain_helper_calls : int
+        The initial, weight, transition, and terminal calls in those cells.
+    weighted_chain_work : FiniteEliminationWork
+        The sum and product lookups in the weighted chains, before contraction.
     """
 
     result: FiniteEliminationResult
     source_evaluations: int
     discharged_computations: tuple[ComputationId, ...] = ()
+    weighted_chain_computations: tuple[ComputationId, ...] = ()
+    weighted_chain_state_cells: int = 0
+    weighted_chain_helper_calls: int = 0
+    weighted_chain_work: FiniteEliminationWork = FiniteEliminationWork(0, 0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -308,6 +329,26 @@ class _Tables:
     one: int
     add: _OperationTable
     multiply: _OperationTable
+
+
+@dataclass(frozen=True, slots=True)
+class _WeightedChain:
+    """The helpers of one checked straight-line Boolean-state factor.
+
+    Parameters
+    ----------
+    initial : ComputationId
+        The pure initializer of the state for one outer input.
+    layers : tuple[tuple[ComputationId, ComputationId, ComputationId], ...]
+        For each source layer, the ordered left weight, right weight, and
+        state update helpers.
+    terminal : ComputationId
+        The pure final value from the outer input and the final state.
+    """
+
+    initial: ComputationId
+    layers: tuple[tuple[ComputationId, ComputationId, ComputationId], ...]
+    terminal: ComputationId
 
 
 def _law_witness(
@@ -959,7 +1000,7 @@ def _eliminate_factors(
     sizes: tuple[int, ...],
     output: tuple[str, ...],
     extents: Mapping[str, int],
-    load_factors: Callable[[], tuple[FiniteFactor, ...]],
+    load_factors: Callable[[_Tables], tuple[FiniteFactor, ...]],
     *,
     base_change: FiniteBaseChange | None,
     max_checks: int,
@@ -984,8 +1025,9 @@ def _eliminate_factors(
         The output axes in requested order.
     extents : Mapping[str, int]
         The exact cardinalities.
-    load_factors : Callable[[], tuple[FiniteFactor, ...]]
-        The already checked shape's cells, materialized after the area check.
+    load_factors : Callable[[_Tables], tuple[FiniteFactor, ...]]
+        The cells, materialized with the proved source tables after the area
+        check.
     base_change : FiniteBaseChange or None
         The optional proved change of answer algebra.
     max_checks, max_cells, fuel : int
@@ -1055,7 +1097,7 @@ def _eliminate_factors(
             factor.axes,
             tuple(indices[_observed(shape, value)] for value in factor.cells),
         )
-        for factor in load_factors()
+        for factor in load_factors(source)
     ]
     additions = multiplications = 0
     for step in steps:
@@ -1150,7 +1192,7 @@ def eliminate_finite(
         sizes,
         output,
         extents,
-        lambda: factors,
+        lambda _: factors,
         base_change=base_change,
         max_checks=max_checks,
         max_cells=max_cells,
@@ -1240,21 +1282,21 @@ def _require_pure_factors(
             ) from error
 
 
-def _weighted_factor_suffix(
+def _weighted_clause(
     owner: NamedComputation,
     scope: Handle,
     handler: HandlerDef,
     algebra: FiniteAlgebra,
     carrier: TypeExpr,
-) -> Computation:
-    """Check a single weighted request and its ordered binary clause.
+) -> HandlerClauseDef:
+    """Check a weighted installation and its ordered binary clause.
 
     Parameters
     ----------
     owner : NamedComputation
         The selected factor with the handler as its complete body.
     scope : Handle
-        The installation delimiting the one request and both resumptions.
+        The installation delimiting the weighted requests and their resumptions.
     handler : HandlerDef
         The definition installed at that scope.
     algebra : FiniteAlgebra
@@ -1264,27 +1306,23 @@ def _weighted_factor_suffix(
 
     Returns
     -------
-    Computation
-        The continuation to check for transitive purity and termination.
+    HandlerClauseDef
+        The one admitted binary clause.
 
     Raises
     ------
     FiniteLawUnsupported
-        If the installation or clause differs from the single-request form.
+        If the installation or clause differs from the binary weighted form.
     """
-    site = scope.computation
     if (
         owner.type.effects != EMPTY_ROW
         or owner.telescope
         or scope.static_arguments
         or scope.arguments
-        or not isinstance(site, Bind)
-        or not isinstance(site.first, Perform)
     ):
         raise FiniteLawUnsupported(
-            f"weighted source factor `{owner.name}` needs one direct handled request"
+            f"weighted source factor `{owner.name}` needs a closed static installation"
         )
-    request = site.first.request
     returned = handler.return_clause
     if (
         handler.implementation != "authored"
@@ -1308,12 +1346,7 @@ def _weighted_factor_suffix(
         )
     clause = handler.clauses[0]
     if (
-        request.instance != scope.instance
-        or request.operation != clause.operation
-        or request.static_arguments
-        or request.result_type != BOOL
-        or tuple(parameter.type for parameter in clause.parameters)
-        != (carrier, carrier)
+        tuple(parameter.type for parameter in clause.parameters) != (carrier, carrier)
         or clause.grade is not ResumptionGrade.UNRESTRICTED
     ):
         raise FiniteLawUnsupported(
@@ -1361,23 +1394,173 @@ def _weighted_factor_suffix(
             or call.arguments != (Var(local=a), Var(local=b))
         ):
             raise FiniteLawUnsupported(message)
-    return site.then
+    return clause
 
 
-def _discharge_weighted_factor_handlers(
-    module: QiecModule,
+def _check_weighted_request(
+    owner: NamedComputation,
+    scope: Handle,
+    clause: HandlerClauseDef,
+    request: EffectRequest,
+) -> None:
+    """Require a direct request on the exact installed instance and operation.
+
+    Parameters
+    ----------
+    owner : NamedComputation
+        The containing factor.
+    scope : Handle
+        The weighted installation in this factor.
+    clause : HandlerClauseDef
+        Its verified ordered weighted clause.
+    request : EffectRequest
+        The request at one ordered layer of the computation.
+
+    Raises
+    ------
+    FiniteLawUnsupported
+        If the request has a different nominal subject or response shape.
+    """
+    if (
+        request.instance != scope.instance
+        or request.operation != clause.operation
+        or request.static_arguments
+        or request.result_type != BOOL
+    ):
+        raise FiniteLawUnsupported(
+            f"weighted source factor `{owner.name}` needs a direct Boolean request "
+            "on the installed instance and operation"
+        )
+
+
+def _check_weighted_chain(
+    owner: NamedComputation,
+    scope: Handle,
+    clause: HandlerClauseDef,
+    carrier: TypeExpr,
+) -> _WeightedChain:
+    """Check the exact operands establishing Boolean state sufficiency.
+
+    Parameters
+    ----------
+    owner : NamedComputation
+        The selected weighted factor with its fixed outer inputs.
+    scope : Handle
+        The single installation surrounding the whole chain.
+    clause : HandlerClauseDef
+        Its already verified weighted operation.
+    carrier : TypeExpr
+        The type of the weights and final value.
+
+    Returns
+    -------
+    _WeightedChain
+        Nominal helpers in the order of the authored layers.
+
+    Raises
+    ------
+    FiniteLawUnsupported
+        If a layer can observe earlier history or has an unsupported shape.
+    """
+    message = (
+        f"weighted source factor `{owner.name}` needs a fixed Boolean-state chain "
+        "using only its original inputs, current state, and current response"
+    )
+
+    def call(
+        node: Computation, arguments: tuple[Value, ...], result: TypeExpr
+    ) -> ComputationId:
+        """Read the nominal subject of one exact ordinary call in the chain.
+
+        Parameters
+        ----------
+        node : Computation
+            The source operation at the current structural position.
+        arguments : tuple[Value, ...]
+            The required lexical operands in source order.
+        result : TypeExpr
+            The required ordinary result type.
+
+        Returns
+        -------
+        ComputationId
+            The checked source call's nominal subject.
+
+        Raises
+        ------
+        FiniteLawUnsupported
+            If the operation differs in shape, effects, or operands.
+        """
+        if (
+            not isinstance(node, Call)
+            or node.static_arguments
+            or node.effects != EMPTY_ROW
+            or node.result_type != result
+            or node.arguments != arguments
+        ):
+            raise FiniteLawUnsupported(message)
+        return node.callee
+
+    initial = scope.computation
+    if not isinstance(initial, Bind):
+        raise FiniteLawUnsupported(message)
+    fixed = tuple(Var(local=local) for local in owner.parameters)
+    used = {local.name for local in owner.parameters}
+    if initial.binder.name in used:
+        raise FiniteLawUnsupported(message)
+    used.add(initial.binder.name)
+    initial_call = call(initial.first, fixed, BOOL)
+    layers: list[tuple[ComputationId, ComputationId, ComputationId]] = []
+    state = initial.binder
+    following = initial.then
+    while isinstance(following, Bind):
+        bindings: list[Bind] = []
+        for _ in range(4):
+            if not isinstance(following, Bind) or following.binder.name in used:
+                raise FiniteLawUnsupported(message)
+            used.add(following.binder.name)
+            bindings.append(following)
+            following = following.then
+        left, right, response, update = bindings
+        if not isinstance(response.first, Perform):
+            raise FiniteLawUnsupported(message)
+        request = response.first.request
+        _check_weighted_request(owner, scope, clause, request)
+        if request.arguments != (Var(local=left.binder), Var(local=right.binder)):
+            raise FiniteLawUnsupported(message)
+        args = (*fixed, Var(local=state))
+        layers.append(
+            (
+                call(
+                    left.first, (*args, LiteralValue(type=BOOL, value=False)), carrier
+                ),
+                call(
+                    right.first, (*args, LiteralValue(type=BOOL, value=True)), carrier
+                ),
+                call(update.first, (*args, Var(local=response.binder)), BOOL),
+            )
+        )
+        state = update.binder
+    if not layers:
+        raise FiniteLawUnsupported(message)
+    return _WeightedChain(
+        initial_call,
+        tuple(layers),
+        call(following, (*fixed, Var(local=state)), carrier),
+    )
+
+
+def _check_weighted_factor_handlers(
     roots: tuple[NamedComputation, ...],
     owners: Mapping[ComputationId, NamedComputation],
     handlers: Mapping[HandlerId, HandlerDef],
     algebra: FiniteAlgebra,
     carrier: TypeExpr,
-) -> tuple[QiecModule, tuple[ComputationId, ...]]:
-    """Project the admitted directly installed weighted factors.
+) -> tuple[set[ComputationId], dict[ComputationId, _WeightedChain]]:
+    """Check the directly installed weighted factors before projecting them.
 
     Parameters
     ----------
-    module : QiecModule
-        The original checked source.
     roots : tuple[NamedComputation, ...]
         The named factors selected for tabulation.
     owners : Mapping[ComputationId, NamedComputation]
@@ -1391,20 +1574,25 @@ def _discharge_weighted_factor_handlers(
 
     Returns
     -------
-    tuple[QiecModule, tuple[ComputationId, ...]]
-        The module for evaluation and the affected nominal identities.
+    tuple[set[ComputationId], dict[ComputationId, _WeightedChain]]
+        The identities to discharge and the chains to tabulate separately.
 
     Raises
     ------
     FiniteLawUnsupported
-        If a weighted factor has an unsupported scope or cannot be discharged.
+        If a weighted factor has an unsupported scope.
     """
     builtin_effects = {effect.ref.id for effect in BUILTIN_EFFECTS}
     installations: set[ComputationId] = set()
+    chains: dict[ComputationId, _WeightedChain] = {}
     pure_dependencies = {algebra.addition, algebra.multiplication}
     for owner in roots:
         scope = owner.body
-        if not isinstance(scope, Handle) or owner.id in installations:
+        if (
+            not isinstance(scope, Handle)
+            or owner.id in installations
+            or owner.id in chains
+        ):
             continue
         handler = handlers[scope.handler]
         if not any(
@@ -1415,18 +1603,125 @@ def _discharge_weighted_factor_handlers(
             raise FiniteLawUnsupported(
                 f"weighted source factor handler `{handler.name}` needs a custom effect"
             )
-        suffix = _weighted_factor_suffix(owner, scope, handler, algebra, carrier)
-        _require_pure_factor_body(suffix, owner.name)
-        _check_body(scope.computation)
-        pure_dependencies.update(called_computations(suffix))
-        installations.add(owner.id)
-    if installations:
+        clause = _weighted_clause(owner, scope, handler, algebra, carrier)
+        body = scope.computation
+        if isinstance(body, Bind) and isinstance(body.first, Perform):
+            _check_weighted_request(owner, scope, clause, body.first.request)
+            _require_pure_factor_body(body.then, owner.name)
+            installations.add(owner.id)
+        else:
+            chains[owner.id] = _check_weighted_chain(owner, scope, clause, carrier)
+        _check_body(body)
+        pure_dependencies.update(called_computations(body))
+    if installations or chains:
         _require_pure_factors(
             tuple(owner for owner in owners.values() if owner.id in pure_dependencies),
             owners,
             require_acyclic=True,
         )
-    return _discharge_factor_installations(module, installations)
+    return installations, chains
+
+
+def _weighted_chain_cell(
+    module: QiecModule,
+    owners: Mapping[ComputationId, NamedComputation],
+    chain: _WeightedChain,
+    point: tuple[FiniteValue, ...],
+    shape: _Shape,
+    source: _Tables,
+    indices: Mapping[FiniteValue, int],
+    fuel: int,
+) -> tuple[FiniteValue, int, int, FiniteEliminationWork]:
+    """Compute one cell by sharing identical reached suffix values.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The original checked source supplying the pure helpers.
+    owners : Mapping[ComputationId, NamedComputation]
+        The original helpers indexed by their nominal identities.
+    chain : _WeightedChain
+        The checked fixed sequence of helpers.
+    point : tuple[FiniteValue, ...]
+        The fixed outer arguments of this factor cell.
+    shape : _Shape
+        The common type of the weights and completed factor values.
+    source : _Tables
+        The proved source algebra tables.
+    indices : Mapping[FiniteValue, int]
+        The source carrier values' indices in those tables.
+    fuel : int
+        The limit for each individual helper call.
+
+    Returns
+    -------
+    tuple[FiniteValue, int, int, FiniteEliminationWork]
+        The factor value, evaluated state cells, helper calls and arithmetic.
+
+    Raises
+    ------
+    FiniteLawLimit
+        If a helper exhausts its fuel.
+    """
+    state_shape = _shape(BOOL)
+
+    def evaluate(
+        identity: ComputationId, arguments: tuple[FiniteValue, ...], result: _Shape
+    ) -> FiniteValue:
+        """Run the exact named helper on the fixed arguments and local inputs.
+
+        Parameters
+        ----------
+        identity : ComputationId
+            The checked source computation to execute.
+        arguments : tuple[FiniteValue, ...]
+            The local inputs following this factor's fixed outer point.
+        result : _Shape
+            The finite shape to validate on completion.
+
+        Returns
+        -------
+        FiniteValue
+            The exact observed value of the helper.
+        """
+        return _evaluate_finite(
+            module, owners[identity].name, (*point, *arguments), result, fuel
+        )
+
+    initial = evaluate(chain.initial, (), state_shape)
+    reached = (initial,)
+    rows: list[
+        dict[FiniteValue, tuple[tuple[int, FiniteValue], tuple[int, FiniteValue]]]
+    ] = []
+    for left, right, advance in chain.layers:
+        row = {}
+        for state in reached:
+            left_weight = indices[evaluate(left, (state, False), shape)]
+            right_weight = indices[evaluate(right, (state, True), shape)]
+            left_state = evaluate(advance, (state, False), state_shape)
+            right_state = evaluate(advance, (state, True), state_shape)
+            row[state] = ((left_weight, left_state), (right_weight, right_state))
+        rows.append(row)
+        reached = tuple(dict.fromkeys(to for edges in row.values() for _, to in edges))
+
+    values = {
+        state: indices[evaluate(chain.terminal, (state,), shape)] for state in reached
+    }
+    nonterminal = sum(len(row) for row in rows)
+    terminal = len(values)
+    for row in reversed(rows):
+        values = {
+            state: source.add[source.multiply[left][values[to_left]]][
+                source.multiply[right][values[to_right]]
+            ]
+            for state, ((left, to_left), (right, to_right)) in row.items()
+        }
+    return (
+        source.values[values[initial]],
+        nonterminal + terminal,
+        1 + 4 * nonterminal + terminal,
+        FiniteEliminationWork(nonterminal, 2 * nonterminal),
+    )
 
 
 def _discharge_factor_handlers(
@@ -1597,6 +1892,7 @@ def eliminate_finite_source(
     max_checks: int = 65_536,
     max_cells: int = 65_536,
     max_source_cells: int = 65_536,
+    max_weighted_state_cells: int = 65_536,
     discharge_linear_handlers: bool = False,
     discharge_weighted_handlers: bool = False,
     fuel: int = 65_536,
@@ -1612,9 +1908,10 @@ def eliminate_finite_source(
     are refused before tabulation by default. The optional projection
     checks authored linear tail handlers on monomorphic custom effects.
     A separate opt-in checks a direct local binary weighted handler
-    whose two ordered resumptions have a pure finite continuation and
-    whose clause calls the input algebra's exact sum and product.
-    The selected handlers are discharged before checking residual purity.
+    whose two ordered resumptions have a finite continuation and whose
+    clause calls the input algebra's exact sum and product. One direct
+    request is discharged. A fixed sequence of requests with a checked
+    Boolean state uses shared suffix values to tabulate the factor.
     Contraction starts after the factor returns and exposes its finite
     value. Handled request events remain available in the original run.
 
@@ -1636,13 +1933,16 @@ def eliminate_finite_source(
         Maximum area of any input, intermediate bag or factor, or output.
     max_source_cells : int
         Maximum total number of top-level source factor evaluations.
+    max_weighted_state_cells : int
+        Maximum total upper bound of layer and Boolean state pairs across
+        weighted chain factor cells, including their terminal states.
     discharge_linear_handlers : bool
         Allow checked grade-one handlers with closed ordinary prefixes
         and identity returns inside factors. Algebra operations and the
         base map still run on the original checked module.
     discharge_weighted_handlers : bool
         Allow a stateless authored binary weighted handler directly in a
-        factor body. Its single request resumes with false and then true.
+        factor body. Each request resumes with false and then true.
         Each answer is multiplied by the corresponding operand on its
         left before summing in that order. The continuation and algebra
         operators must have acyclic pure finite call graphs.
@@ -1668,8 +1968,10 @@ def eliminate_finite_source(
     """
     _validate_limit("max_cells", max_cells)
     _validate_limit("max_source_cells", max_source_cells)
+    _validate_limit("max_weighted_state_cells", max_weighted_state_cells)
     registry = validate_module(module)
-    owners = {owner.id: owner for owner in module.computations}
+    source_owners = {owner.id: owner for owner in module.computations}
+    owners = source_owners
     if algebra.addition not in owners or any(
         factor.computation not in owners for factor in factors
     ):
@@ -1703,17 +2005,34 @@ def eliminate_finite_source(
         raise FiniteLawLimit(
             f"source factors need {needed} cells, exceeding {max_source_cells}"
         )
-    evaluation_module, discharged = module, ()
+    weighted_installations: set[ComputationId] = set()
+    chains: dict[ComputationId, _WeightedChain] = {}
     if discharge_weighted_handlers:
-        evaluation_module, discharged = _discharge_weighted_factor_handlers(
-            module, roots, owners, registry.handlers, algebra, carrier
+        weighted_installations, chains = _check_weighted_factor_handlers(
+            roots, owners, registry.handlers, algebra, carrier
         )
-        if discharged:
-            owners = {owner.id: owner for owner in evaluation_module.computations}
-            roots = tuple(owners[factor.computation] for factor in factors)
+    weighted_bound = sum(
+        size * (1 + 2 * len(chains[owner.id].layers))
+        for owner, size in zip(roots, sizes, strict=True)
+        if owner.id in chains
+    )
+    if weighted_bound > max_weighted_state_cells:
+        raise FiniteLawLimit(
+            f"weighted chains need a bound of {weighted_bound} state cells, "
+            f"exceeding {max_weighted_state_cells}"
+        )
+    evaluation_module, discharged = _discharge_factor_installations(
+        module, weighted_installations
+    )
+    if discharged:
+        owners = {owner.id: owner for owner in evaluation_module.computations}
+        roots = tuple(owners[factor.computation] for factor in factors)
     if discharge_linear_handlers:
         evaluation_module, linear = _discharge_factor_handlers(
-            evaluation_module, roots, owners, registry.handlers
+            evaluation_module,
+            tuple(owner for owner in roots if owner.id not in chains),
+            owners,
+            registry.handlers,
         )
         if linear:
             owners = {owner.id: owner for owner in evaluation_module.computations}
@@ -1722,10 +2041,19 @@ def eliminate_finite_source(
             discharged = tuple(
                 owner.id for owner in module.computations if owner.id in rewritten
             )
-    _require_pure_factors(roots, owners)
+    _require_pure_factors(
+        tuple(owner for owner in roots if owner.id not in chains), owners
+    )
+    weighted_cells, weighted_calls = 0, 0
+    weighted_adds, weighted_products = 0, 0
 
-    def load_factors() -> tuple[FiniteFactor, ...]:
+    def load_factors(source: _Tables) -> tuple[FiniteFactor, ...]:
         """Evaluate each checked factor once per cell in positional order.
+
+        Parameters
+        ----------
+        source : _Tables
+            The checked algebra for the source carrier.
 
         Returns
         -------
@@ -1737,17 +2065,40 @@ def eliminate_finite_source(
         FiniteLawLimit
             If a source computation exhausts its evaluation fuel.
         """
+        nonlocal weighted_cells, weighted_calls, weighted_adds, weighted_products
         domains = {axis: _values(domain) for axis, domain in shapes.items()}
-        return tuple(
-            FiniteFactor(
-                scope,
-                tuple(
-                    _evaluate_finite(evaluation_module, owner.name, point, shape, fuel)
-                    for point in product(*(domains[axis] for axis in scope))
-                ),
-            )
-            for scope, owner in zip(scopes, roots, strict=True)
+        indices = (
+            {value: index for index, value in enumerate(source.values)}
+            if chains
+            else {}
         )
+        loaded = []
+        for scope, owner in zip(scopes, roots, strict=True):
+            values: list[FiniteValue] = []
+            chain = chains.get(owner.id)
+            for point in product(*(domains[axis] for axis in scope)):
+                if chain is None:
+                    value = _evaluate_finite(
+                        evaluation_module, owner.name, point, shape, fuel
+                    )
+                else:
+                    value, cells, calls, arithmetic = _weighted_chain_cell(
+                        module,
+                        source_owners,
+                        chain,
+                        point,
+                        shape,
+                        source,
+                        indices,
+                        fuel,
+                    )
+                    weighted_cells += cells
+                    weighted_calls += calls
+                    weighted_adds += arithmetic.additions
+                    weighted_products += arithmetic.multiplications
+                values.append(value)
+            loaded.append(FiniteFactor(scope, tuple(values)))
+        return tuple(loaded)
 
     result = _eliminate_factors(
         module,
@@ -1763,7 +2114,15 @@ def eliminate_finite_source(
         max_cells=max_cells,
         fuel=fuel,
     )
-    return FiniteSourceEliminationResult(result, needed, discharged)
+    return FiniteSourceEliminationResult(
+        result,
+        needed,
+        discharged,
+        tuple(owner.id for owner in module.computations if owner.id in chains),
+        weighted_cells,
+        weighted_calls,
+        FiniteEliminationWork(weighted_adds, weighted_products),
+    )
 
 
 __all__ = [

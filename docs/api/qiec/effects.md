@@ -1324,6 +1324,78 @@ assert weighted_table.result.factor.cells == (False, True, True, True)
 assert weighted_table.source_evaluations == 4
 ```
 
+### Weighted chains with a Boolean state
+
+The same weighted opt-in accepts a fixed sequence of requests when the
+source carries one Boolean state. A named pure initializer takes the
+factor inputs. At each layer, two named pure calls take those inputs,
+the current state, and `false` or `true` to form the weights. The request
+uses those exact weights on the installed instance. Its response is the
+last argument to a named pure call that computes the next state from the
+same inputs and state. The terminal call sees the factor inputs and final
+state. Each helper has an acyclic pure finite call graph.
+
+Write $s_b=T_i(a,s,b)$ for the response-dependent transition at layer $i$,
+with fixed factor input $a$. The table shares the suffix value for
+histories with the same layer and state. It still computes both terms
+of $V_i(s)=w_{i,0}(a,s)V_{i+1}(s_0)+w_{i,1}(a,s)V_{i+1}(s_1)$, even if both
+terms reach the same state. This keeps the order of multiplication and
+works for noncommutative products. Request addresses and individual shot
+visits remain observable in a source run. The projected table records
+the completed carrier value, including any formal tangent coefficients.
+
+Each factor cell has one initial state and at most two reached states
+per subsequent layer, including the terminal layer. The planner checks
+the sum of these upper bounds across factor cells against
+`max_weighted_state_cells` before evaluating cells. The result reports
+the states actually evaluated, the helper calls and the arithmetic in
+the suffix tables. The contraction reports its arithmetic separately.
+
+<!-- python: run -->
+```python
+chain_source = weighted_source + """
+define initial(x : Bool) : Bool !{} =
+    return false
+
+define chain_weight(x : Bool, s : Bool, b : Bool) : Bool !{} =
+    if b then
+        return x
+    else
+        return true
+
+define advance(x : Bool, s : Bool, b : Bool) : Bool !{} =
+    add(s, b)
+
+define terminal(x : Bool, s : Bool) : Bool !{} =
+    return s
+
+define chain(x : Bool) : Bool !{} =
+    handle choice with weighted_sum in
+        let s0 <- initial(x)
+        let w00 <- chain_weight(x, s0, false)
+        let w01 <- chain_weight(x, s0, true)
+        let b0 <- perform choice.pick(w00, w01)
+        let s1 <- advance(x, s0, b0)
+        let w10 <- chain_weight(x, s1, false)
+        let w11 <- chain_weight(x, s1, true)
+        let b1 <- perform choice.pick(w10, w11)
+        let s2 <- advance(x, s1, b1)
+        terminal(x, s2)
+"""
+chain_module = Compiler(parse(chain_source), module_name="weighted-chain").qiec_module
+assert chain_module is not None
+ids = {item.name: item.id for item in chain_module.computations}
+chain_algebra = FiniteAlgebra(ids["add"], ids["multiply"], zero=False, one=True)
+factor = FiniteSourceFactor(("x",), ids["chain"])
+chain_table = eliminate_finite_source(
+    chain_module, chain_algebra, (factor,), ("x",),
+    discharge_weighted_handlers=True, max_weighted_state_cells=10,
+)
+assert chain_table.result.factor.cells == (False, True)
+assert chain_table.weighted_chain_state_cells == 10
+assert chain_table.weighted_chain_computations == (ids["chain"],)
+```
+
 ### Change of base
 
 `FiniteBaseChange` names a closed QIEC map from the input carrier to a
