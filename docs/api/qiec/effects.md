@@ -323,16 +323,21 @@ assert shape.clauses[0].completions == ("resume",)
 
 `specialize_recursive_state` rewrites a named installation of a single
 nominal state handler into pure QIEC computations. The handler must be
-total and authored. Each operation must resume exactly once in tail
-position through ordinary closed prefixes. The specialization currently
-requires monomorphic declarations with no residual effects.
+total and authored. An operation clause can resume once in tail position
+after ordinary closed prefixes, or it can declare grade zero and return
+a final handler answer. The specialization requires monomorphic
+declarations with no residual effects.
 
 The specialized body passes the current state to each effectful callee.
-Each callee returns its result and the new state. A clause evaluates the
-reply and all updated state coordinates in the old state, in declaration
-order. Recursive calls reuse the same companion definitions, so the size
-of the rewritten module does not depend on how many calls a run takes.
-Only the original installation applies the handler's return action.
+A callee that completes returns its result and new state. A grade-zero
+clause returns the final answer through each pending specialized callee.
+This path discards the captured continuation, including any pending
+stateful work or ordinary value computation. The original installation
+applies the handler's return action once on normal completion. A
+resuming clause evaluates its reply and all updated state coordinates in
+the old state, in declaration order. Recursive calls reuse the same
+companion definitions, so the size of the rewritten module is independent
+of run depth.
 
 A case in a stateful body can match a closed monomorphic family without
 indices or static pattern arguments. The companion keeps the scrutinee
@@ -342,11 +347,13 @@ returns the original result paired with the outgoing state.
 Module-level discharge uses the specialization when it reaches a
 recursive handled call within this fragment. The original and specialized
 computations produce the same values under the checked contracts, and
-surviving effects in the caller keep their addresses. The specialization
-removes the handled requests and can take a different number of runtime
-steps. A target still needs support for the resulting products and
-recursive calls. A direct call to the specialization reports unsupported
-control or an exceeded construction limit.
+surviving effects in the caller keep their QIEC addresses. The
+specialization removes the handled requests and can take a different
+number of runtime steps. The Pyro target uses checked discharge for the
+recursive grade-zero fragment and renders other retained source handlers
+through the usual runtime. Other targets check the capabilities required
+by their selected graph. A direct call to the specialization reports
+unsupported control or an exceeded construction limit.
 
 ```python
 from quivers.dsl import Compiler, parse
@@ -661,6 +668,16 @@ ordinary discharge and target emission against an independently supplied
 plan before comparing the receipt. For a program, that plan needs the
 compiler's parsed source. Native JVP and law checks retain their own
 scopes. External derivatives remain unverified after successful emission.
+
+When an emitted Python runtime executes an authored grade-one clause,
+its usage check runs when the clause returns. Deferred calls and forwarded
+requests preserve that check in the clause's continuation. An enclosing
+abort can discard the check along with the pending clause. An enclosing
+multi-shot resumption preserves the existing token, whose upper bound
+still allows one use. A suspension before the token is used is refused
+when its captured continuation owns an active mutable handler or a
+lifecycle with observer hooks. The usage check of an explicitly supplied
+foreign callback remains at the callback's return.
 
 An emitted Pyro trace records `site["infer"]["qiec_address"]` for each
 draw and explicit score reached inside a QIEC helper. The address contains

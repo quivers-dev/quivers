@@ -970,6 +970,21 @@ def _qvr_qiec_drop_request(request):
         _qvr_qiec_lifecycle_drop(lifecycle)
 
 
+def _qvr_qiec_owns_observed_lifecycle(request):
+    # The forwarded request carries the lifecycles inside the capture.
+    # Ambient handler controllers may belong to a still-live outer scope.
+    for lifecycle in request.get("lifecycles", ()):
+        if lifecycle["finalized"]:
+            continue
+        handler = lifecycle["handler"]
+        if _qvr_qiec_member(handler, "mutable_context", False) or any(
+            callable(_qvr_qiec_member(handler, hook))
+            for hook in ("on_enter", "on_exit", "on_drop", "fork_context")
+        ):
+            return True
+    return False
+
+
 def _qvr_qiec_finalize(computation, lifecycle):
     current = _qvr_qiec_force(_qvr_qiec_as_computation(computation))
     if current[0] == "pure":
@@ -1084,13 +1099,14 @@ def _qvr_qiec_handle(
     manifest["telescope"] = []
     _qvr_qiec_validate_parameters(manifest, initial_parameters)
     handler_id = manifest["id"]
-    if handler_id in handlers:
-        prototype = handlers[handler_id]
-    elif handler_id in _qvr_qiec_authored:
+    authored = handler_id not in handlers and handler_id in _qvr_qiec_authored
+    if authored:
         # An authored handler's clauses are generated code beside this
         # runtime; an attachment under the same identity is an explicit
         # foreign stand-in and takes precedence.
         prototype = _qvr_qiec_authored[handler_id]
+    elif handler_id in handlers:
+        prototype = handlers[handler_id]
     else:
         raise KeyError("missing QIEC handler attachment " + handler_id)
     handler = prototype
@@ -1251,22 +1267,45 @@ def _qvr_qiec_handle(
             return resumed[1] if resumed[0] == "pure" else resumed
 
         clause_lifecycle = lifecycle_ref[0]
+
+        def check_usage():
+            if grade == "1" and uses[0] != 1:
+                _qvr_qiec_drop_request(request)
+                _qvr_qiec_lifecycle_drop(clause_lifecycle)
+                raise RuntimeError("QIEC linear clause must resume exactly once")
+            if uses[0] == 0:
+                _qvr_qiec_drop_request(request)
+            if grade == "0" and uses[0] != 0:
+                raise RuntimeError("QIEC zero-grade clause cannot resume")
+
+        def complete(value):
+            check_usage()
+            return _qvr_qiec_pure(value)
+
         try:
             result = _qvr_qiec_invoke(
                 clauses[operation], request, resume, clause_context
             )
+            if authored and grade == "1" and uses[0] == 0:
+                result = _qvr_qiec_force(_qvr_qiec_as_computation(result))
+                if result[0] == "effect" and uses[0] == 0:
+                    # An enclosing handler may abandon the completion or copy
+                    # it with the same usage token. Captured observer lifetimes
+                    # cannot yet be closed correctly on every such path.
+                    if _qvr_qiec_owns_observed_lifecycle(request):
+                        _qvr_qiec_drop_request(result[1])
+                        raise RuntimeError(
+                            "QIEC deferred linear clause captures an owned observer lifecycle"
+                        )
+                    result = _qvr_qiec_bind(result, complete)
+                else:
+                    check_usage()
+            else:
+                check_usage()
         except BaseException:
             _qvr_qiec_drop_request(request)
             _qvr_qiec_lifecycle_drop(clause_lifecycle)
             raise
-        if grade == "1" and uses[0] != 1:
-            _qvr_qiec_drop_request(request)
-            _qvr_qiec_lifecycle_drop(clause_lifecycle)
-            raise RuntimeError("QIEC linear clause must resume exactly once")
-        if uses[0] == 0:
-            _qvr_qiec_drop_request(request)
-        if grade == "0" and uses[0] != 0:
-            raise RuntimeError("QIEC zero-grade clause cannot resume")
         return _qvr_qiec_finalize(
             _qvr_qiec_validate_computation(
                 result,

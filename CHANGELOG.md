@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Abortable recursive state handlers.** QIEC specializes a checked state-threading handler with tail resumes and aborts. Reached aborts propagate through pending recursive callers, and Pyro uses the checked stage for the admitted fragment.
+
 - **Checked normal-form CCG example.** Explicit history tags change proof support on a closed finite category inventory and preserve one derivation per admitted semantic recipe.
 - **Checked minimum-risk annealing example.** An authored QVR schedule reuses sparse path masses, entropies, and expected losses on equal-score path classes with the original live weights.
 - **Checked projective dependency trees.** A native square score query sums single-root projective trees and differentiates their log partition to obtain arc marginals.
@@ -131,6 +133,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- **Deferred authored resumptions.** The emitted Python runtime checks a linear clause's required resume at normal completion. An explicit target refusal protects a pending captured observer when forwarding can abandon its cleanup.
 - **Standalone Pyro imports.** Emitted stochastic artifacts bind their runtime dependencies. Deterministic wheel artifacts remain executable without Pyro installed.
 - **Closed effect rows after discharge.** A checked implementation can drop dead effects while retaining the original calling row and nominal computation identity.
 - **Emitted handler addresses.** Python lowering preserves the native shot path for affine and linear resumptions. Pyro traces carry helper-local addresses on draws and authored scores.

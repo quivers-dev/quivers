@@ -3019,7 +3019,9 @@ def discharge_module(module: QiecModule) -> DischargedModule:
                     # Later installations reserve names against these companions,
                     # while checking their reachability against the source.
                     source = module.with_(
-                        computations=(*module.computations, *companions)
+                        computations=(*module.computations, *companions),
+                        families=specialized.families,
+                        constructors=specialized.constructors,
                     )
                     continue
             obstacles.append(result)
@@ -3033,7 +3035,11 @@ def discharge_module(module: QiecModule) -> DischargedModule:
         new is not old
         for new, old in zip(computations, module.computations, strict=True)
     ):
-        module = module.with_(computations=(*computations, *companions))
+        module = module.with_(
+            computations=(*computations, *companions),
+            families=source.families,
+            constructors=source.constructors,
+        )
     return DischargedModule(
         module=module,
         obstacles=tuple(obstacles),

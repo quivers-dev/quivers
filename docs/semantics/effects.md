@@ -375,6 +375,47 @@ clause resumes at most once, and the branches of each conditional return to one 
 value, it is linear in the number of requests and the sizes of their clauses. A computation that passes 2048 statements, or 65536 steps of the rules, is left
 as it is.
 
+For a closed recursive computation, one handler for a named instance can
+be specialized without unrolling its calls. Suppose the handler is total
+and authored, its state is a fixed product $P$, and the final result type
+is $B$. Each clause either uses one tail resumption on every path or has
+grade zero. Ordinary prefixes and the return clause are pure. The
+specialization checks a monomorphic first-order graph with no residual
+effects, and retains the source's evaluation order for values and branches.
+
+For an intermediate result type $A$, the specialized computation takes
+a state and returns an element of $(A\times P)+B$. A normal return $a$
+at state $p$ produces the left injection of $(a,p)$. A grade-one
+request evaluates its reply and new state in the current state, then
+uses both in the selected continuation. A grade-zero request evaluates
+its clause once and produces the right injection of its answer. A bind
+case splits on this result. The left branch invokes the next computation
+with the returned value and state. The right branch propagates the
+answer. At installation the handler's return action handles the left
+injection, and the right injection yields the final answer directly.
+
+For each finite execution, induction on the execution establishes the
+state at each reached request and the selected result at each call
+boundary. Induction through pending binds gives the same skipped work
+on abort and the same ordered computation on normal return. Companion
+calls retain the original call identities for the QIEC address machine.
+No generated constructor or case allocates an address. The specialization
+erases handled requests, while requests reached after installation keep
+the same full addresses. Within an open region where branch choices
+stay fixed and the reached scalar primitives are differentiable, the
+source and staged computations apply the same local functions in order
+and thus have the same derivative.
+
+Each reachable recursive callee has one companion per installation.
+For a fixed handler, construction uses space linear in the checked
+control graph and the declared result types. More generally, clause
+code copied at a request site costs its authored size. The construction
+budget counts emitted computation terms and added data declarations.
+The number of tags and case selections in a finite run is bounded by
+its reached terms and the number of call boundaries crossed on abort.
+For fixed state width, this adds linear work in the reached source
+control. Runtime fuel still bounds each run independently.
+
 ### 8.3 Checking handler equations
 
 An equation relates checked computations with the same input and result types. For the finite
