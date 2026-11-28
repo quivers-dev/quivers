@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import cast
 
 import didactic.api as dx
@@ -53,6 +54,10 @@ from quivers.dsl.compiler.deductions import _DeductionsMixin
 from quivers.dsl.compiler.resolution import _ResolutionMixin
 from quivers.dsl.compiler.expressions import _ExpressionsMixin
 from quivers.dsl.program_elaboration import GAP_CODE
+from quivers.dsl._effect_law_declarations import (
+    _authored_effect_interchanges,
+    _authored_effect_law_obligations,
+)
 from quivers.dsl.qiec_lowering import (
     CheckedQvrQiec,
     QiecDiagnosticError,
@@ -521,9 +526,11 @@ class Compiler(
         name : str
             The program or computation entry point's name.
         obligations : tuple[EffectLawObligation, ...]
-            The nominal equations to check against this compiler's module.
+            The additional nominal equations to check alongside this source's
+            authored finite laws.
         interchanges : tuple[FiniteHandlerInterchange, ...]
-            The finite handler interchanges to check against this module.
+            The additional finite handler interchanges to check after
+            those declared in the source.
         law_evidence : tuple[EffectLawEvidence, ...]
             Claimed tests or assumptions bound to the requested obligations.
         max_assignments : int
@@ -557,15 +564,37 @@ class Compiler(
             )
         else:
             root = next(item.id for item in module.computations if item.name == name)
+        authored: tuple[tuple[str, FiniteHandlerInterchange], ...] = ()
+        if self._qiec_source is not None:
+            authored = _authored_effect_interchanges(
+                self._qiec_source, module, self._qiec_file_path
+            )
+            obligations = (
+                *_authored_effect_law_obligations(
+                    self._qiec_source, module, self._qiec_file_path
+                ),
+                *obligations,
+            )
         plan = checked_effect_plan(
             EffectLawBundle(module=module, obligations=obligations),
             root,
-            interchanges=interchanges,
+            interchanges=(*(statement for _, statement in authored), *interchanges),
             law_evidence=law_evidence,
             max_assignments=max_assignments,
             max_work=max_work,
             fuel=fuel,
         )
+        if authored:
+            count = len(authored)
+            named_reports = tuple(
+                replace(report, name=name)
+                for (name, _), report in zip(
+                    authored, plan.interchanges[:count], strict=True
+                )
+            )
+            plan = replace(
+                plan, interchanges=(*named_reports, *plan.interchanges[count:])
+            )
         if entry.kind == "program" and self._qiec_source is not None:
             return plan._with_program_source(self._qiec_source)
         return plan

@@ -59,6 +59,7 @@
   "edge_kinds"
   "effect"
   "effect_depth"
+  "effect_law"
   "else"
   "encoder"
   "eps"
@@ -317,6 +318,8 @@
     "cosh"
     "cumsum"
     "digamma"
+    "directed_tree_log_partition"
+    "dpp_log_prob"
     "elu"
     "erf"
     "erfc"
@@ -357,6 +360,7 @@
     "positive_parameter"
     "pow"
     "prod"
+    "projective_tree_partition"
     "real"
     "reciprocal"
     "relu"
@@ -457,6 +461,7 @@
 (effect_decl name: (identifier) @type)
 (qiec_operation_decl name: (identifier) @function.method)
 (effect_instance_decl name: (identifier) @variable)
+(effect_law_decl name: (identifier) @function)
 (handler_decl name: (identifier) @function)
 (qiec_handler_operation_clause operation: (identifier) @function.method)
 (qiec_handler_operation_clause parameters: (qiec_local_binding name: (identifier) @variable.parameter))

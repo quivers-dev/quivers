@@ -31,6 +31,8 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecEffectBinder,
     QiecEffectDecl,
     QiecEffectInstanceDecl,
+    QiecEffectLawDecl,
+    QiecHandlerInterchangeDecl,
     QiecEffectRef,
     QiecEffectRequest,
     QiecEffectRow,
@@ -76,6 +78,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecValue,
     QiecValueParameter,
 )
+from quivers.dsl.ast_nodes._shared import OptionEntry, OptionList, OptionName
 from quivers.dsl.parser._helpers import _field_text, _required_field
 from quivers.dsl.parser.expressions import _walk_let_arith
 from quivers.dsl.parser.options import _walk_option_block
@@ -88,6 +91,7 @@ _QIEC_STATEMENT_KINDS = frozenset(
         "indexed_family_decl",
         "effect_decl",
         "effect_instance_decl",
+        "effect_law_decl",
         "handler_decl",
         "computation_decl",
         "interpretation_decl",
@@ -152,6 +156,8 @@ def _walk_qiec_statement(t: _Tree, vid: str):
             line=line,
             col=col,
         )
+    if kind == "effect_law_decl":
+        return _walk_effect_law(t, vid, docs, line, col)
     if kind == "handler_decl":
         (
             coverage,
@@ -338,6 +344,98 @@ def _walk_qiec_statement(t: _Tree, vid: str):
             col=col,
         )
     raise ParseError(f"unexpected QIEC statement kind {kind!r} at {vid}")
+
+
+def _walk_effect_law(
+    t: _Tree, vid: str, docs: tuple[str, ...], line: int, col: int
+) -> QiecEffectLawDecl | QiecHandlerInterchangeDecl:
+    """Read a nominal equation or finite interchange from the shared option block."""
+    keys = ("instance", "operations", "left", "right", "handlers")
+    options: dict[str, OptionEntry] = {}
+    for entry in _walk_option_block(t, _required_field(t, vid, "options")):
+        if entry.key not in (*keys, "method", "interchange"):
+            raise ParseError(
+                f"unexpected effect law option {entry.key!r} at line "
+                f"{entry.line}, col {entry.col}"
+            )
+        if entry.key in options:
+            raise ParseError(
+                f"duplicate effect law option {entry.key!r} at line "
+                f"{entry.line}, col {entry.col}"
+            )
+        options[entry.key] = entry
+
+    def name(key: str) -> str:
+        """Read one identifier-valued law option."""
+        entry = options[key]
+        if not isinstance(entry.value, OptionName):
+            raise ParseError(
+                f"effect law option {key!r} needs an identifier at line "
+                f"{entry.line}, col {entry.col}"
+            )
+        return entry.value.value
+
+    def names(key: str) -> tuple[str, ...]:
+        """Read a nonempty list of distinct names."""
+        entry = options[key]
+        value = entry.value
+        if isinstance(value, OptionList):
+            identifiers = tuple(
+                item.value for item in value.items if isinstance(item, OptionName)
+            )
+            if identifiers and len(set(identifiers)) == len(value.items):
+                return identifiers
+        raise ParseError(
+            f"effect law option {key!r} needs a nonempty distinct identifier list at "
+            f"line {entry.line}, col {entry.col}"
+        )
+
+    if "interchange" in options:
+        if len(options) != 1:
+            raise ParseError(
+                f"an effect law interchange takes only its interchange option "
+                f"at line {line}, col {col}"
+            )
+        sides = names("interchange")
+        if len(sides) != 2:
+            raise ParseError(
+                f"an effect law interchange needs exactly two wrapper names "
+                f"at line {line}, col {col}"
+            )
+        return QiecHandlerInterchangeDecl(
+            name=_field_text(t, vid, "name"),
+            left=sides[0],
+            right=sides[1],
+            docs=docs,
+            line=line,
+            col=col,
+        )
+
+    missing = tuple(key for key in keys if key not in options)
+    if missing:
+        raise ParseError(
+            f"missing effect law options {', '.join(missing)} at line {line}, col {col}"
+        )
+
+    method = name("method") if "method" in options else "finite"
+    if method not in ("finite", "polynomial", "rational"):
+        entry = options["method"]
+        raise ParseError(
+            f"effect law method {method!r} must be finite, polynomial, or rational "
+            f"at line {entry.line}, col {entry.col}"
+        )
+    return QiecEffectLawDecl(
+        name=_field_text(t, vid, "name"),
+        instance=name("instance"),
+        operations=names("operations"),
+        left=name("left"),
+        right=name("right"),
+        handlers=names("handlers"),
+        docs=docs,
+        line=line,
+        col=col,
+        method=cast(Literal["finite", "polynomial", "rational"], method),
+    )
 
 
 def _walk_relation_decl(

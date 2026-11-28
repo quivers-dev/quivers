@@ -181,6 +181,7 @@ def _node_kind_to_pygments_token(
             "qiec_case_branch",
             "qiec_operation_decl",
             "qiec_handler_application",
+            "effect_law_decl",
             "handler_decl",
             "computation_decl",
         }:

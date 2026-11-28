@@ -68,6 +68,38 @@ def main() -> None:
     if not list(QvrLexer().get_tokens("index Nat = Z | S(Nat)\n")):
         raise SystemExit("installed-wheel highlighter returned no tokens")
 
+    law_source = parse(
+        """\
+effect Read
+    get : Unit -> Bool
+
+instance reader : Read
+
+handler fixed for Read : Bool -> Bool
+    get resumes 1 =>
+        resume(true)
+
+define once() : Bool !{reader} =
+    perform reader.get()
+
+define twice() : Bool !{reader} =
+    let ignored <- perform reader.get()
+    perform reader.get()
+
+define entry() : Bool !{} =
+    handle reader with fixed in
+        once()
+
+effect_law repeat_read [instance=reader, operations=[get], left=once, right=twice, handlers=[fixed]]
+"""
+    )
+    plan = Compiler(law_source, module_name="law-smoke").effect_plan("entry")
+    if len(plan.laws) != 1 or plan.laws[0].status != "checked":
+        raise SystemExit("installed-wheel compiler failed to check the authored law")
+    legacy = b"define effect_law(x : Bool) : Bool !{} =\r\n    return x\r\n"
+    if compose_migration("v0.70.0", "HEAD")(legacy) != legacy:
+        raise SystemExit("installed-wheel migration changed an old law identifier")
+
     qiec_source = parse("define answer() : Int !{} =\n    return 42\n")
     rendered: dict[str, bytes] = {}
     for target in available_targets():

@@ -31,6 +31,17 @@ from quivers.cli.migrations import v0_19_0_to_v0_62_0 as hop_19_62
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+def test_effect_law_keyword_preserves_old_identifier_in_v070_migration() -> None:
+    source = b"define effect_law(x : Bool) : Bool !{} =\r\n    return x\r\n"
+    assert compose_migration("v0.70.0", "HEAD")(source) == source
+    authored = (
+        b"effect_law audit [instance=cell, operations=[read], left=lhs, "
+        b"right=rhs, handlers=[handler_name]]\n"
+    )
+    with pytest.raises(MigrationError, match=r"v0\.70\.0"):
+        compose_migration("v0.70.0", "HEAD")(authored)
+
+
 def test_chain_has_every_release_and_explicit_head_terminus() -> None:
     assert CHAIN[-14:] == (
         "v0.15.0",

@@ -34,6 +34,7 @@ def test_highlight_query_is_generated_and_zed_uses_the_same_bytes() -> None:
     assert zed.read_text(encoding="utf-8") == expected
     assert "(indexed_family_decl name:" in expected
     assert "(effect_decl name:" in expected
+    assert "(effect_law_decl name:" in expected
     assert "(handler_decl name:" in expected
 
 

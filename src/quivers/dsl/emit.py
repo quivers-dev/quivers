@@ -171,6 +171,8 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecEffectBinder,
     QiecEffectDecl,
     QiecEffectInstanceDecl,
+    QiecEffectLawDecl,
+    QiecHandlerInterchangeDecl,
     QiecEffectRef,
     QiecEffectRequest,
     QiecEffectRow,
@@ -1023,6 +1025,24 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         return _emit_qiec_effect_decl(stmt, indent)
     if isinstance(stmt, QiecEffectInstanceDecl):
         return _emit_qiec_effect_instance_decl(stmt, indent)
+    if isinstance(stmt, QiecHandlerInterchangeDecl):
+        lines = _doc_lines(stmt.docs, indent)
+        lines.append(
+            f"{_pad(indent)}effect_law {stmt.name} "
+            f"[interchange=[{stmt.left}, {stmt.right}]]"
+        )
+        return "\n".join(lines)
+    if isinstance(stmt, QiecEffectLawDecl):
+        lines = _doc_lines(stmt.docs, indent)
+        operations = ", ".join(stmt.operations)
+        handlers = ", ".join(stmt.handlers)
+        method = "" if stmt.method == "finite" else f", method={stmt.method}"
+        lines.append(
+            f"{_pad(indent)}effect_law {stmt.name} [instance={stmt.instance}, "
+            f"operations=[{operations}], left={stmt.left}, right={stmt.right}, "
+            f"handlers=[{handlers}]{method}]"
+        )
+        return "\n".join(lines)
     if isinstance(stmt, QiecHandlerDecl):
         return _emit_qiec_handler_decl(stmt, indent)
     if isinstance(stmt, QiecInterpretationDecl):

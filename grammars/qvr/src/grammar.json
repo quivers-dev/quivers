@@ -60,6 +60,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "effect_law_decl"
+        },
+        {
+          "type": "SYMBOL",
           "name": "handler_decl"
         },
         {
@@ -724,6 +728,51 @@
           "content": {
             "type": "SYMBOL",
             "name": "qiec_effect_ref"
+          }
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_newline"
+        }
+      ]
+    },
+    "effect_law_decl": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "docs",
+              "content": {
+                "type": "SYMBOL",
+                "name": "doc_comment_group"
+              }
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "effect_law"
+        },
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "FIELD",
+          "name": "options",
+          "content": {
+            "type": "SYMBOL",
+            "name": "option_block"
           }
         },
         {

@@ -89,6 +89,7 @@ NODE_PATTERNS = """\
 (effect_decl name: (identifier) @type)
 (qiec_operation_decl name: (identifier) @function.method)
 (effect_instance_decl name: (identifier) @variable)
+(effect_law_decl name: (identifier) @function)
 (handler_decl name: (identifier) @function)
 (qiec_handler_operation_clause operation: (identifier) @function.method)
 (qiec_handler_operation_clause parameters: (qiec_local_binding name: (identifier) @variable.parameter))

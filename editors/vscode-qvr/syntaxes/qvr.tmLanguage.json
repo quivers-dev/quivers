@@ -25,6 +25,9 @@
       "include": "#keyword-control"
     },
     {
+      "include": "#effect-law-declaration"
+    },
+    {
       "include": "#keyword-relation-declaration"
     },
     {
@@ -127,6 +130,17 @@
     "keyword-control": {
       "name": "keyword.control.qvr",
       "match": "\\b(sample|observe|marginalize|score|return|let|where|in|from|as|export|perform|handle|case|motive|resumes|resume|lacks|construct|for|with|if|then|else|not)\\b"
+    },
+    "effect-law-declaration": {
+      "match": "^\\s*(effect_law)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\[)",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.qvr"
+        },
+        "2": {
+          "name": "entity.name.function.qvr"
+        }
+      }
     },
     "keyword-relation-declaration": {
       "match": "^\\s*(relation)(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\s*\\[\\s*algebra)",
