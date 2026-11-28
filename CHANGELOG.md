@@ -9,6 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Added
 
 - **Abortable recursive state handlers.** QIEC specializes a checked state-threading handler with tail resumes and aborts. Reached aborts propagate through pending recursive callers, and Pyro uses the checked stage for the admitted fragment.
+- **Variational information bottleneck for parsing.** A runnable QVR example trains a scalar Gaussian encoder, a projective decoder, and both Gaussian KL terms. It checks gradients against enumeration and finite differences.
+- **Language modeling difficulty.** A checked heteroscedastic mixed-effects example fits separate intent and language effects to positive observed surprisals in partially aligned text.
+- **Mention phylogeny.** A runnable example combines a differentiable edit channel with collapsed sampling of latent mention orders and draws a parent block conditional on each order.
 - **Fixed-topology finite-state Dirichlet allocation.** The gallery fits document-specific transition rows linked by a shared prior, using existing epsilon-free marginalized scans and independent value and gradient checks.
 - **Checked normal-form CCG example.** Explicit history tags change proof support on a closed finite category inventory and preserve one derivation per admitted semantic recipe.
 - **Checked minimum-risk annealing example.** An authored QVR schedule reuses sparse path masses, entropies, and expected losses on equal-score path classes with the original live weights.
