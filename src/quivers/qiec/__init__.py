@@ -578,6 +578,7 @@ from quivers.qiec.regular_ep_runtime import (
 from quivers.qiec.contextual_edit_runtime import (
     ContextualEditRuntimeProvider,
     FixedContextualEditRequest,
+    FixedGlobalContextualEditRequest,
 )
 from quivers.qiec.relation_backoff import FixedBackoffRelationRequest
 from quivers.qiec.relation_cascades import RelationCascadeSpec, RelationCascadeStep
@@ -994,6 +995,7 @@ __all__ = [
     "FixedBackoffRelationRequest",
     "ContextualEditRuntimeProvider",
     "FixedContextualEditRequest",
+    "FixedGlobalContextualEditRequest",
     "FixedRankedOTRelationRequest",
     "FixedMinimizedRelationRequest",
     "FixedRelationArcCountsRequest",
