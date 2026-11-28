@@ -1273,6 +1273,71 @@ The errors measure posterior inference on this fixed length-two
 support. Scaling whole-graph inference to longer strings and measuring
 prediction on held-out data are separate benchmark settings.
 
+#### Length scaling on coupled Markov strings
+
+Run `python tools/benchmark_string_message_scaling.py` to compare the
+same four methods on lengths 2, 4, 6, 8, and 10. Both latent variables
+range over all binary strings of length $n$. The two unary factors
+assign positive first-order Markov weights, and a synchronized binary
+relation assigns a positive weight $C_{xy}$ at each aligned symbol
+pair. Each factor has $O(n)$ states and arcs. The factor graph is a
+tree with $2^n$ supported words per variable.
+
+The oracle sums over the four paired symbol states. Its first state
+vector has entries $a_x b_y C_{xy}$, and its transition from $(x,y)$ to
+$(u,v)$ has weight $A_{xu} B_{yv} C_{uv}$. For a marginal word, clamping
+one coordinate at every position gives a two-state recurrence. These
+recurrences use integers and form exact fractions for the normalized
+marginals. Checking every output word at both variables takes
+$O(n 2^n)$ arithmetic operations over integers with $O(n)$ bits. The
+oracle uses the full $4^n$ Cartesian enumeration only at length two.
+That check also tests the swapped off-diagonal coupling weights, which
+change the partition and the marginals. Solver weights are stored as
+float64 log weights. The benchmark compares exact sparse word scores
+with the fraction oracle at absolute tolerance $10^{-12}$ on the
+probability scale.
+
+Regular EP uses unit-weight references, declared unigrams and bigrams,
+and the same backtracking policy at each length. The references impose
+the common length support and leave the factor weights intact. Each
+row starts from unit sites and admits up to eight synchronous sweeps,
+2,048 accepted inner steps per fit, and 100,000 total moment calls.
+The site residual tolerance is $5\times10^{-4}$ and the local projection
+tolerance is $10^{-4}$. The penalty varies from 0 to 0.3 and the
+retained features depend on the fit. A converged row still has a
+measured word-marginal error. This finite synthetic graph tests
+regular message approximation and uses no held-out linguistic data.
+[Dreyer and Eisner (2009)](https://www.cs.jhu.edu/~jason/papers/dreyer%2Beisner.emnlp09.pdf),
+[Cotterell and Eisner (2015)](https://www.cs.jhu.edu/~jason/papers/cotterell%2Beisner.naacl15.pdf).
+
+The production beam keeps at most 16 words per message after building
+its finite factor tables. The two unary tables and one binary table
+request $4^n+2\cdot 2^n$ cells. The declared 5,000-cell cap applies
+before table construction. A refused row leaves the probability and
+construction-work columns empty. Use `--projection-iterations 0` to
+exercise local projection failure separately. That failure can
+return the last accepted belief. The script verifies checked native
+round trips on the same authored graph, including the pruned solver's
+truncation and resource diagnostics at the relevant lengths.
+
+At length six, unpenalized EP has mean word-marginal TV error 0.00818
+with 24 retained features and 6,291 moment evaluations. Penalty 0.025
+retains 20 features and uses 3,628 moment evaluations, with mean TV
+error 0.06113. The beam truncates at the same length and has mean TV
+error 0.76468. At length eight its 66,048 requested cells exceed the
+construction budget. Regular EP still returns word marginals under
+the declared settings.
+
+State and arc counts sum the two returned marginal representations.
+The beam count describes tries of surviving words, while its actual
+schedule retains dense candidate axes. Site features count nonzero
+coefficients across all regular sites. Moment calls and beam build arc
+examinations have different units. Every row excludes static model
+parsing and independent oracle computation from its timing. The wall
+time includes solver preparation and full per-word scoring. The
+separate `tracemalloc` pass reports peak Python allocation and excludes
+native tensor storage.
+
 ### Posteriors on closed productive components
 
 For an explicitly permitted finite star, the prefix weight at a
