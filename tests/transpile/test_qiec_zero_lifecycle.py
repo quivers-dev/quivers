@@ -1,5 +1,6 @@
-"""Keep Python authored zero-grade resources live through their postlude."""
+"""Keep authored zero-grade resources live through their postlude."""
 
+import json
 from textwrap import indent
 
 import pytest
@@ -14,6 +15,7 @@ from quivers.qiec import (
     validate_module,
 )
 from quivers.transpile import transpile
+from tests.transpile.test_qiec_deferred_authored import _run_plain_target
 
 _SOURCE = """\
 effect Cut
@@ -286,7 +288,7 @@ def test_foreign_override_cannot_dispose_the_owned_authored_capture():
     assert events == [(1, "enter"), (1, "drop")]
 
 
-def test_foreign_resume_cannot_return_an_unsettled_authored_capture():
+def _foreign_chain_source():
     source = _SOURCE.replace(
         "introduces=!{audit}", "introduces=!{audit, later}"
     ).replace(
@@ -307,7 +309,11 @@ handler advance for Later : Real -> Real [coverage=total, implementation=foreign
         + "    handle later with advance in\n"
     )
     source += indent("    handle audit with observer in" + protected, "    ")
-    module, namespace = _compile(source)
+    return source
+
+
+def test_foreign_resume_cannot_return_an_unsettled_authored_capture():
+    module, namespace = _compile(_foreign_chain_source())
     bindings, events = _events(module, emitted=True)
     signatures = {handler.name: handler for handler in module.handlers}
 
@@ -338,3 +344,228 @@ handler advance for Later : Real -> Real [coverage=total, implementation=foreign
         (1, "drop"),
         ("foreign caught refusal",),
     ]
+
+
+def _zero_clause_ids(module, name):
+    handler = next(item for item in module.handlers if item.name == name)
+    (clause,) = handler.clauses
+    return json.dumps(str(handler.id)), json.dumps(str(clause.operation))
+
+
+def _zero_observer_scheme(module, case):
+    tracked, touch = _zero_clause_ids(module, "tracked")
+    audit, mark = _zero_clause_ids(module, "observer")
+    script = f"""
+(define live '())
+(define serial 0)
+(define (record event value) (display event) (display " ") (display value) (newline))
+(define (make-tracked)
+  (set! serial (+ serial 1))
+  (let ((owner serial))
+    (define (release event)
+      (unless (memv owner live) (error 'probe "duplicate release" owner))
+      (set! live (remv owner live))
+      (record event owner))
+    (list
+      (cons "operations" (list (cons {touch} (lambda (request resume context)
+        (unless (memv owner live) (error 'probe "released resource touched" owner))
+        (record "touch" owner)
+        (resume (car (_qvr-qiec-get request "arguments")))))))
+      (cons "duplicable_context" #t)
+      (cons "fork_context" (lambda (seed) (display "fork") (newline) (make-tracked)))
+      (cons "on_enter" (lambda () (set! live (cons owner live)) (record "enter" owner)))
+      (cons "on_exit" (lambda () (release "exit")))
+      (cons "on_drop" (lambda () (release "drop"))))))
+(define prototype (_qvr-qiec-set (make-tracked) "context_factory" make-tracked))
+(set! serial 0)
+(define handlers (list (cons {tracked} prototype)))
+"""
+    if case in {"normal", "early"}:
+        invoke = """(let ((active (memv 1 live)))
+    (record "observe" (if active "true" "false"))
+    (resume (if active 1 -1)))"""
+    elif case == "foreign-zero":
+        invoke = '(display "foreign invoked") (newline) 99'
+    elif case == "foreign-chain":
+        invoke = """(display "foreign before") (newline)
+  (guard (err (else (display "foreign caught") (newline) 8))
+    (let ((result (resume 1)))
+      (display "foreign after") (newline) result))"""
+        later, advance = _zero_clause_ids(module, "advance")
+        script += f"""
+(define (later request resume context)
+  (display "later invoked") (newline)
+  (resume (car (_qvr-qiec-get request "arguments"))))
+(set! handlers (cons (cons {later} (list (cons "operations" (list (cons {advance} later))))) handlers))
+"""
+    else:
+        invoke = None
+    if invoke is not None:
+        script += f"""
+(define (observe request resume context) {invoke})
+(set! handlers (cons (cons {audit} (list (cons "operations" (list (cons {mark} observe))))) handlers))
+"""
+    if case == "early":
+        script += """
+(set! _qvr-qiec-complete-zero
+  (lambda (computation original . rest) (_qvr-qiec-drop-request original #t) computation))
+"""
+    elif case == "completion-only":
+        script += """
+(set! _qvr-qiec-complete-zero
+  (lambda (computation original . rest)
+    (_qvr-qiec-bind computation
+      (lambda (value) (_qvr-qiec-drop-request original #t) (_qvr-qiec-pure value)))))
+"""
+    return script + "\n(record \"answer\" (qiec_sense #f '() handlers '()))\n"
+
+
+def _zero_observer_julia(module, case):
+    tracked, touch = _zero_clause_ids(module, "tracked")
+    audit, mark = _zero_clause_ids(module, "observer")
+    script = f"""
+live = Set{{Int}}()
+serial = Ref(0)
+function make_tracked()
+    serial[] += 1
+    owner = serial[]
+    function release(event)
+        @assert owner in live "duplicate release"
+        delete!(live, owner)
+        println(event, " ", owner)
+    end
+    Dict{{String,Any}}(
+        "operations" => Dict({touch} => ((request, resume, context) -> begin
+            @assert owner in live "released resource touched"
+            println("touch ", owner)
+            resume(first(request["arguments"]))
+        end)),
+        "duplicable_context" => true,
+        "fork_context" => (_ -> begin println("fork"); make_tracked() end),
+        "on_enter" => (() -> begin push!(live, owner); println("enter ", owner) end),
+        "on_exit" => (() -> release("exit")),
+        "on_drop" => (() -> release("drop")))
+end
+prototype = make_tracked()
+prototype["context_factory"] = make_tracked
+serial[] = 0
+handlers = Dict{{String,Any}}({tracked} => prototype)
+"""
+    if case in {"normal", "early"}:
+        invoke = """active = 1 in live
+    println("observe ", active)
+    resume(active ? 1 : -1)"""
+    elif case == "foreign-zero":
+        invoke = 'println("foreign invoked")\n    99'
+    elif case == "foreign-chain":
+        invoke = """println("foreign before")
+    try
+        result = resume(1)
+        println("foreign after")
+        result
+    catch
+        println("foreign caught")
+        8
+    end"""
+        later, advance = _zero_clause_ids(module, "advance")
+        script += f"""
+function later(request, resume, context)
+    println("later invoked")
+    resume(first(request["arguments"]))
+end
+handlers[{later}] = Dict("operations" => Dict({advance} => later))
+"""
+    else:
+        invoke = None
+    if invoke is not None:
+        script += f"""
+function observe(request, resume, context)
+    {invoke}
+end
+handlers[{audit}] = Dict("operations" => Dict({mark} => observe))
+"""
+    if case == "early":
+        script += """
+function _qvr_qiec_complete_zero(comp, original, pending=nothing)
+    _qvr_qiec_drop_request(original; abandon_authored_zero=true)
+    comp
+end
+"""
+    elif case == "completion-only":
+        script += """
+function _qvr_qiec_complete_zero(comp, original, pending=nothing)
+    _qvr_qiec_bind(comp, value -> begin
+        _qvr_qiec_drop_request(original; abandon_authored_zero=true)
+        _qvr_qiec_pure(value)
+    end)
+end
+"""
+    return script + '\nprintln("answer ", qiec_sense(qiec_handlers=handlers))\n'
+
+
+@pytest.mark.parametrize("target", ("church", "gen", "turing"))
+@pytest.mark.parametrize(
+    ("case", "expected", "events"),
+    (
+        ("normal", 1, ["enter 1", "observe true", "drop 1"]),
+        ("abort", 99, ["enter 1", "drop 1"]),
+        ("ordered", 99, ["enter 1", "enter 2", "drop 2", "drop 1"]),
+        ("early", -1, ["enter 1", "drop 1", "observe false"]),
+        ("completion-only", 99, ["enter 1", "enter 2", "drop 2"]),
+        ("fork", None, ["enter 1", "enter 2", "drop 2", "drop 1"]),
+        ("affine", None, ["enter 1", "drop 1"]),
+        ("foreign-zero", None, ["enter 1", "drop 1"]),
+        (
+            "foreign-chain",
+            None,
+            ["enter 1", "foreign before", "drop 1", "foreign caught"],
+        ),
+    ),
+)
+def test_plain_targets_preserve_exclusive_zero_grade_lifecycles(
+    tmp_path, target, case, expected, events
+):
+    source = _FORWARDED if case in {"ordered", "fork", "completion-only"} else _SOURCE
+    if case == "foreign-chain":
+        source = _foreign_chain_source()
+    observer = {
+        "abort": _ABORT,
+        "ordered": _ABORT,
+        "completion-only": _ABORT,
+        "fork": _FORK,
+        "affine": _AUTHORED_OBSERVER.replace("GRADE", "aff") + "        resume(1.0)\n",
+        "foreign-zero": _FOREIGN_OBSERVER.replace("resumes 1", "resumes 0"),
+    }.get(case, _FOREIGN_OBSERVER)
+    parsed = parse(source.replace(_FOREIGN_OBSERVER, observer))
+    module = Compiler(parsed).qiec_module
+    assert module is not None
+    if case in {"normal", "abort", "ordered"}:
+        answer, native_events = _native(module)
+        assert answer == expected
+        assert [
+            f"{first} {str(second).lower()}"
+            if first == "observe"
+            else f"{second} {first}"
+            for first, second in native_events
+        ] == events
+    tail = (
+        _zero_observer_scheme(module, case)
+        if target == "church"
+        else _zero_observer_julia(module, case)
+    )
+    completed = _run_plain_target(tmp_path, target, parsed, tail)
+    lines = completed.stdout.splitlines()
+    if expected is None:
+        assert completed.returncode != 0
+        diagnosis = (
+            "foreign resume needs synchronous completion"
+            if case == "foreign-chain"
+            else "pending authored grade-zero capture needs terminal ownership"
+        )
+        assert diagnosis in completed.stderr
+        assert lines == events
+    else:
+        assert completed.returncode == 0, completed.stderr
+        assert lines[:-1] == events
+        action, result = lines[-1].split()
+        assert action == "answer" and float(result) == expected
