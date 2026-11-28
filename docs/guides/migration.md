@@ -199,6 +199,11 @@ A hop that only adds forms, such as the addition of indexed families and effects
 not invent indices, [effect rows](../reference/qvr/effects-and-handlers.md#effect-rows),
 or handlers in older source. `qvr migrate --check` lists every hop.
 
+The v0.64.2 to v0.65.0 hop separates static binders from runtime arguments.
+Versions v0.65.0–v0.67.0 share one parser, and versions v0.68.0–v0.70.0
+share the parser that introduced handler parameters. The hop from v0.70.0
+to `HEAD` validates the source against both parsers and preserves its bytes.
+
 ## `--check` mode: coverage against the VCS
 
 The grammar's history is kept as a [panproto](https://github.com/panproto/panproto)

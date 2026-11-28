@@ -51,7 +51,9 @@ from quivers.cli.migrations import v0_14_0_to_v0_15_0 as _hop_14_15
 from quivers.cli.migrations import v0_18_0_to_v0_19_0 as _hop_18_19
 from quivers.cli.migrations import v0_19_0_to_v0_62_0 as _hop_19_62
 from quivers.cli.migrations import v0_62_0_to_v0_64_2 as _hop_62_64
-from quivers.cli.migrations import v0_64_2_to_head as _hop_64_head
+from quivers.cli.migrations import v0_64_2_to_v0_65_0 as _hop_64_65
+from quivers.cli.migrations import v0_67_0_to_v0_68_0 as _hop_67_68
+from quivers.cli.migrations import v0_70_0_to_head as _hop_70_head
 from quivers.cli.migrations._common import MigrationError
 from quivers.cli.migrations._manifest import SCHEMA_COMMITS, revisions_are_identical
 from quivers.cli.migrations._vcs import (
@@ -85,6 +87,12 @@ CHAIN: tuple[str, ...] = (
     "v0.19.0",
     "v0.62.0",
     "v0.64.2",
+    "v0.65.0",
+    "v0.66.0",
+    "v0.67.0",
+    "v0.68.0",
+    "v0.69.0",
+    "v0.70.0",
     "HEAD",
 )
 """The QVR grammar releases a migration can start or end at, oldest
@@ -172,7 +180,21 @@ MIGRATORS: dict[tuple[str, str], _Migrator] = {
     ("v0.18.0", "v0.19.0"): _hop_18_19.migrate,
     ("v0.19.0", "v0.62.0"): _hop_19_62.migrate,
     ("v0.62.0", "v0.64.2"): _hop_62_64.migrate,
-    ("v0.64.2", "HEAD"): _hop_64_head.migrate,
+    ("v0.64.2", "v0.65.0"): _hop_64_65.migrate,
+    ("v0.65.0", "v0.66.0"): _identity.migrator(
+        "v0.65.0", "v0.66.0", resolve_commit=commit_id
+    ),
+    ("v0.66.0", "v0.67.0"): _identity.migrator(
+        "v0.66.0", "v0.67.0", resolve_commit=commit_id
+    ),
+    ("v0.67.0", "v0.68.0"): _hop_67_68.migrate,
+    ("v0.68.0", "v0.69.0"): _identity.migrator(
+        "v0.68.0", "v0.69.0", resolve_commit=commit_id
+    ),
+    ("v0.69.0", "v0.70.0"): _identity.migrator(
+        "v0.69.0", "v0.70.0", resolve_commit=commit_id
+    ),
+    ("v0.70.0", "HEAD"): _hop_70_head.migrate,
 }
 """The one-hop migrator registered for each adjacent pair of `CHAIN`,
 a ``bytes -> bytes`` rewrite of ``.qvr`` source."""
@@ -194,7 +216,13 @@ COVERAGE: dict[tuple[str, str], frozenset[str]] = {
     ("v0.18.0", "v0.19.0"): _hop_18_19.SOURCE_RULE_COVERAGE,
     ("v0.19.0", "v0.62.0"): _hop_19_62.SOURCE_RULE_COVERAGE,
     ("v0.62.0", "v0.64.2"): _hop_62_64.SOURCE_RULE_COVERAGE,
-    ("v0.64.2", "HEAD"): _hop_64_head.SOURCE_RULE_COVERAGE,
+    ("v0.64.2", "v0.65.0"): _hop_64_65.SOURCE_RULE_COVERAGE,
+    ("v0.65.0", "v0.66.0"): _identity.SOURCE_RULE_COVERAGE,
+    ("v0.66.0", "v0.67.0"): _identity.SOURCE_RULE_COVERAGE,
+    ("v0.67.0", "v0.68.0"): _hop_67_68.SOURCE_RULE_COVERAGE,
+    ("v0.68.0", "v0.69.0"): _identity.SOURCE_RULE_COVERAGE,
+    ("v0.69.0", "v0.70.0"): _identity.SOURCE_RULE_COVERAGE,
+    ("v0.70.0", "HEAD"): _hop_70_head.SOURCE_RULE_COVERAGE,
 }
 """The source-side grammar rules each hop's converters cover, keyed by
 adjacent pair of `CHAIN`. `vcs_coverage_report` checks these against
