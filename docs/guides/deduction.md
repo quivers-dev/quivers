@@ -627,6 +627,16 @@ each finite iterate in an `Unestablished` wrapper with its residual.
 Differentiating that iterate in the host gives the derivative of the
 executed rounds. The settlement report makes no derivative claim.
 
+With tracing, `deduction.settlement` identifies the checked stop and
+records its accuracy contract, report, and last-iterate residual. It is
+emitted before the failure policy is applied, so an observer can also see
+a refused stop. In rounded arithmetic, when the residual meets the
+tolerance while proofs still grow, the report records an unestablished
+value. The lexical search measures the change between consecutive goal
+weights. The chart iteration takes the largest change among item weights.
+A bound on the error to the least fixed point would require additional
+conditions.
+
 The Python `plan` interface accepts the same compiled rule presentations.
 `LinearCyclic` selects the span executor with unary closure. For $r<1$ it
 sums the geometric series to $a/(1-r)$, with log derivatives $1$ and

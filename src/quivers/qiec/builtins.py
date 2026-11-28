@@ -12,6 +12,7 @@ from functools import lru_cache
 
 from collections.abc import Callable, Collection, Iterable, Mapping
 from enum import Enum
+from math import isfinite
 import operator
 from typing import cast
 
@@ -2967,6 +2968,49 @@ def settlement_report(
     )
 
 
+def _settlement_trace(
+    definition: HandlerDef,
+    request: RuntimeRequest,
+    semantics: Settlement,
+    contract: AccuracyContract,
+    report: AccuracyReport,
+    residual: float,
+) -> dict[str, object]:
+    """Describe the actual settlement before applying its failure policy.
+
+    Parameters
+    ----------
+    definition, request
+        The installed handler and the stop request that reached it.
+    semantics
+        The checked semiring and carrier of the returned value.
+    contract, report
+        The requested accuracy and the established or unestablished stop.
+    residual
+        The reported difference of the last two iterates.
+
+    Returns
+    -------
+    dict of str to object
+        The nominal request, its residual and its portable accuracy report.
+    """
+    from quivers.qiec.serialization import dumps
+
+    address = request.address
+    return {
+        "handler": str(definition.id),
+        "operation": str(request.operation),
+        "instance": str(request.instance),
+        "site": address[0],
+        "address": address,
+        "semiring": dumps(semantics.semiring),
+        "certified": isinstance(report.stop, Completed),
+        "iterate_residual": residual if isfinite(residual) else str(residual),
+        "contract": dumps(contract),
+        "report": dumps(report),
+    }
+
+
 def settlement_handler(
     definition: HandlerDef,
     operation: OperationId,
@@ -3017,7 +3061,7 @@ def settlement_handler(
     def stop(
         request: RuntimeRequest,
         _resume: Resumption,
-        _context: ClauseContext,
+        context: ClauseContext,
     ) -> object:
         """Answer a stop.
 
@@ -3028,8 +3072,8 @@ def settlement_handler(
             residual.
         _resume
             The continuation, resumed through the tail.
-        _context
-            Runtime services, unused by this clause.
+        context
+            The optional trace observer for the reached stop.
 
         Returns
         -------
@@ -3059,8 +3103,13 @@ def settlement_handler(
             raise InvalidHandlerError(
                 "a stop carries its value, whether it is certified, and its residual"
             ) from error
-        report = settlement_report(
-            contract, established, host_real(residual, "a settlement's residual")
+        distance = host_real(residual, "a settlement's residual")
+        report = settlement_report(contract, established, distance)
+        context.emit_trace(
+            "deduction.settlement",
+            lambda: _settlement_trace(
+                definition, request, semantics, contract, report, distance
+            ),
         )
         settled = settle(contract, value, report)
         if isinstance(settled, Unestablished):
