@@ -7,24 +7,11 @@ their positional actuals by the same parameter order. Rule variables and schema
 pattern parameters likewise change their delimiters from ``()`` to ``[]``.
 
 Edits operate on the pinned historical CST's named fields and punctuation spans.
-Unchanged source remains byte-identical; partitioned lists retain every item's
-source bytes and comments, with same-line comments traveling with their item. Source
-and assembled target both pass their pinned parse gates. Typed external value
-headers and inferred extents are additive; no released ``data`` step exists.
+Unchanged source remains byte-identical. Partitioned lists retain each item's
+source bytes and comments. Source and assembled target both pass their pinned
+parse gates. Typed external value headers and inferred extents are additive.
 ``FinSet _`` previously parsed as an identifier cardinality, but an unbound
-underscore was not well typed; its inference meaning thus affects no released
-well-typed cardinality declaration.
-Handler parameters are additive likewise: no released source writes ``with``
-after a handler's answer type or after ``resume(...)``, nor parentheses after the
-handler a ``handle`` installs.
-Ground deduction rules and literal application arguments are additive
-too, so existing deduction rules need no rewrite at this hop. The authored
-proof interpretation, sparse relations, and fixed relation and string
-graph score declarations likewise leave prior declarations unchanged.
-Authored binary relation composition, explicit scoped interpretation
-options, string factor graphs, and sparse relation transformations are
-additive at this hop.
-The signed-delay tape-equality recipe adds one sparse transformation.
+underscore was ill typed.
 
 This is a directed migration, not a target-source formatter. Reapplying it to a
 new static telescope fails the historical source gate rather than guessing at
@@ -42,7 +29,7 @@ from quivers.cli.migrations._common import (
 )
 
 _SOURCE_REV = "v0.64.2"
-_TARGET_REV = "HEAD"
+_TARGET_REV = "v0.65.0"
 type _Edit = tuple[int, int, bytes]
 _CALL_FIELDS = {
     "sample_step": "morphism",
@@ -209,7 +196,7 @@ def migrate(source: bytes) -> bytes:
     Returns
     -------
     bytes
-        Source in the current static/value telescope syntax.
+        Source in the v0.65.0 static/value telescope syntax.
 
     Raises
     ------

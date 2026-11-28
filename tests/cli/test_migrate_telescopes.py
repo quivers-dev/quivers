@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from quivers.cli.migrations import MigrationError, compose_migration
-from quivers.cli.migrations import v0_64_2_to_head as telescopes
+from quivers.cli.migrations import v0_64_2_to_v0_65_0 as telescopes
 from quivers.cli.migrations._common import parse_validated_source
 from quivers.dsl import parse
 

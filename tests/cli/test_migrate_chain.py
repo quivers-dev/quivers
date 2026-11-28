@@ -32,7 +32,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_chain_has_every_release_and_explicit_head_terminus() -> None:
-    assert CHAIN[-8:] == (
+    assert CHAIN[-14:] == (
         "v0.15.0",
         "v0.16.0",
         "v0.17.0",
@@ -40,6 +40,12 @@ def test_chain_has_every_release_and_explicit_head_terminus() -> None:
         "v0.19.0",
         "v0.62.0",
         "v0.64.2",
+        "v0.65.0",
+        "v0.66.0",
+        "v0.67.0",
+        "v0.68.0",
+        "v0.69.0",
+        "v0.70.0",
         "HEAD",
     )
     pairs = set(zip(CHAIN, CHAIN[1:]))
@@ -74,6 +80,53 @@ def test_v015_to_v018_aliases_use_one_canonical_regenerated_snapshot() -> None:
 def test_v019_has_the_parser_that_was_head_at_release() -> None:
     assert _manifest.snapshot_for("v0.19.0") == "v0.19.0"
     assert _grammar.grammar_identity("v0.19.0") != _grammar.grammar_identity("HEAD")
+
+
+def test_recent_releases_share_only_their_original_grammar_snapshots() -> None:
+    telescopes = ("v0.65.0", "v0.66.0", "v0.67.0")
+    parameterized_handlers = ("v0.68.0", "v0.69.0", "v0.70.0")
+    assert {_manifest.snapshot_for(rev) for rev in telescopes} == {"v0.65.0"}
+    assert {_manifest.snapshot_for(rev) for rev in parameterized_handlers} == {
+        "v0.68.0"
+    }
+    assert len({commit_id(rev) for rev in telescopes}) == 1
+    assert len({commit_id(rev) for rev in parameterized_handlers}) == 1
+    assert len({commit_id(rev) for rev in ("v0.65.0", "v0.70.0", "HEAD")}) == 3
+    assert (
+        len({_grammar.grammar_identity(rev) for rev in ("v0.65.0", "v0.70.0", "HEAD")})
+        == 3
+    )
+
+
+def test_v070_source_uses_its_released_parser_before_the_additive_hop() -> None:
+    source = """\
+# Keep this comment and the blank line.
+
+effect Read
+    ask : Unit -> Real
+instance read_value : Read
+
+handler answer for Read : Real -> Real with (state : Real) [coverage=total, implementation=authored]
+    return value =>
+        return value
+    ask() resumes 1 =>
+        resume(state)
+
+define run(x : Real) : Real !{} =
+    handle read_value with answer(x) in
+        perform read_value.ask()
+""".encode()
+    with pytest.raises(MigrationError, match="v0.67.0"):
+        compose_migration("v0.67.0", "HEAD")(source)
+    assert compose_migration("v0.70.0", "HEAD")(source) == source
+    assert compose_migration("v0.68.0", "HEAD")(source) == source
+
+
+def test_v070_additive_hop_rejects_a_declaration_added_at_head() -> None:
+    source = b"relation_score score : Real [operation=pair_weight]\n"
+    assert compose_migration("HEAD", "HEAD")(source) == source
+    with pytest.raises(MigrationError, match="v0.70.0"):
+        compose_migration("v0.70.0", "HEAD")(source)
 
 
 def test_hop_composition_is_coherent_across_identity_releases() -> None:
@@ -160,10 +213,13 @@ def test_vcs_coverage_spans_every_chain_edge() -> None:
     assert all(not report.added_rules for report in identity_reports)
     assert all(not report.removed_rules for report in identity_reports)
 
-    head_report = reports[-1]
-    assert (head_report.from_ref, head_report.to_ref) == ("v0.64.2", "HEAD")
-    assert head_report.removed_rules == ("_program_param",)
-    assert ("v0.64.2", "HEAD") not in IDENTITY_PAIRS
+    by_edge = {(report.from_ref, report.to_ref): report for report in reports}
+    telescopes = by_edge["v0.64.2", "v0.65.0"]
+    assert telescopes.removed_rules == ("_program_param",)
+    for edge in (("v0.67.0", "v0.68.0"), ("v0.70.0", "HEAD")):
+        assert edge not in IDENTITY_PAIRS
+        assert by_edge[edge].added_rules
+        assert not by_edge[edge].removed_rules
 
 
 def test_v018_to_v019_additive_hop_is_byte_preserving_and_validated() -> None:
