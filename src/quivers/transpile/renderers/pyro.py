@@ -32,6 +32,7 @@ from quivers.transpile.renderers._python_helpers import (
     factor_tower_names,
     float_literal,
     identifier,
+    import_module,
     marginal_support_size,
     marginal_weight_probs,
     marginalize_body,
@@ -103,7 +104,7 @@ from quivers.transpile.qiec_ir import IRQiecModule
 from quivers.transpile.renderers._qiec import (
     emit_call_python,
     graft_python_statements,
-    qiec_helper_roots,
+    qiec_families_used,
     render_computations_dynamic,
 )
 from quivers.transpile.renderers._subtree import vertex_kinds
@@ -192,6 +193,14 @@ class PyroRenderer(RendererBase):
         )
 
         pctx.v("mod", "module")
+        qiec_families = qiec_families_used(ir)
+        if qiec_families or any(
+            isinstance(node, IRSample | IRObserve | IRScore | IRMarginalize)
+            for node in ir.body
+        ):
+            import_module(pctx, ("pyro",))
+        import_module(pctx, ("torch",))
+
         # Pyro lacks several QVR families as built-ins (`TruncatedNormal`,
         # `LogitNormal`, `HalfStudentT`, `MatrixNormal`,
         # `InverseWishart`); their runtime helpers live at
@@ -201,7 +210,7 @@ class PyroRenderer(RendererBase):
         # so a reader sees the helper classes first (the natural Python
         # idiom: define classes before consumers).
         for helper_name in sorted(
-            _ir_helper_classes_used(ir.body) | qiec_helper_roots(ir, _TARGET)
+            _ir_helper_classes_used(ir.body) | helper_roots(_TARGET, qiec_families)
         ):
             _emit_runtime_helper(pctx, helper_name)
         body = pctx.v(pctx.fresh("body"), "block")
