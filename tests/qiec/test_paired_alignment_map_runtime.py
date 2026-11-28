@@ -12,6 +12,7 @@ from quivers.core.relations import alignment_groups
 from quivers.dsl import Compiler, module_to_source, parse
 from quivers.qiec import (
     ExecutionFailure,
+    JointAlignmentMapFeatureBudgetConfig,
     JointAlignmentMapGapConfig,
     PairedAlignmentMapRequest,
     PairedAlignmentMapRuntimeProvider,
@@ -341,3 +342,50 @@ def test_original_singleton_gap_and_paired_policy_wire_remain_frozen():
     assert sha256(dumps(portable).encode()).hexdigest() == (
         "fb218dd5c219d8d455be092fc1760f0d7a3a662a23949604d697303be75986cd"
     )
+
+
+def test_paired_native_feature_budgets_preserve_the_verified_original_traces():
+    plain, parameters = _fixture()
+    with torch.no_grad():
+        parameters[_owner("prior_0")].fill_(-0.25)
+    local = plain.solver.solver.with_(
+        max_iterations=2, max_ngram_order=1, max_features=1, step_ratio=(3, 4)
+    )
+    policy = JointAlignmentMapFeatureBudgetConfig(
+        solver=local, max_feature_work=22, max_feature_cells=133
+    )
+    original = plain.solver.with_(solver=local).solve(plain.graph, parameters)
+    wrapped = plain.solver.with_(solver=policy)
+    assert wrapped.solve(plain.graph, parameters) == original
+    assert original.search.feature_verification_symbol_visits == 8
+    assert original.search.peak_feature_cells == 133
+    exact, _ = _primitive_oracle(plain.graph, parameters)
+    optimum = max(exact.values())
+    assert optimum == Fraction(7, 4)
+
+    request = plain.with_(solver=wrapped)
+    wire = dumps(request)
+    request = loads(wire)
+    assert isinstance(request, PairedAlignmentMapRequest) and dumps(request) == wire
+    legacy = plain.with_(solver=plain.solver.with_(solver=local))
+    assert request.result_type == legacy.result_type
+    assert request.handler_name != legacy.handler_name
+    report = _run(
+        _module(request), PairedAlignmentMapRuntimeProvider(request, parameters)
+    ).value
+    assert report[0] == "optimal" and report[6].item()
+    assert _read_ratios(report[5]) == (optimum, optimum, Fraction(0), Fraction(0))
+    assert report[-1].tolist() == [[7, 8], [-1, -1], [-1, -1]]
+    assert original.factor_traces is not None
+    assert list(_read_ratios(report[-2])) == [
+        trace.score for trace in original.factor_traces
+    ]
+
+    for field, cap in (("max_feature_work", 21), ("max_feature_cells", 132)):
+        lower = wrapped.with_(solver=policy.with_(**{field: cap}))
+        lower_request = plain.with_(solver=lower)
+        refused = _run(
+            _module(lower_request),
+            PairedAlignmentMapRuntimeProvider(lower_request, parameters),
+        )
+        _check_absent(refused, "resource_limit", field)

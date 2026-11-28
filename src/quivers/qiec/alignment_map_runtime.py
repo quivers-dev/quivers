@@ -25,6 +25,7 @@ from quivers.qiec.relation_runtime import _fixed_compute_definition
 from quivers.qiec.string_graphs import StringFactorGraphSpec
 from quivers.qiec.string_solvers import (
     JointAlignmentMapConfig,
+    JointAlignmentMapFeatureBudgetConfig,
     JointAlignmentMapGapConfig,
 )
 from quivers.qiec.types import (
@@ -65,8 +66,8 @@ class JointAlignmentMapRequest(QiecModel):
     ----------
     graph : StringFactorGraphSpec
         The original nominal tapes, observations, factor occurrences and owners.
-    solver : JointAlignmentMapConfig or JointAlignmentMapGapConfig
-        The exact local decoder policy and optional objective-gap targets.
+    solver : JointAlignmentMapConfig, JointAlignmentMapGapConfig, or JointAlignmentMapFeatureBudgetConfig
+        The exact local policy, optional gap targets, and feature limits.
     word_capacity : int
         Allocated token positions for each variable's returned word.
     max_assignment_cells : int
@@ -77,9 +78,11 @@ class JointAlignmentMapRequest(QiecModel):
     """
 
     graph: StringFactorGraphSpec = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    solver: JointAlignmentMapConfig | JointAlignmentMapGapConfig = dx.field(
-        opaque=True, extras=OPAQUE_BY_VALUE
-    )
+    solver: (
+        JointAlignmentMapConfig
+        | JointAlignmentMapGapConfig
+        | JointAlignmentMapFeatureBudgetConfig
+    ) = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     word_capacity: int
     max_assignment_cells: int
     max_ratio_bits: int
