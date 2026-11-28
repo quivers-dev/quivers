@@ -759,6 +759,30 @@ on the current positive support. Zero-probability choices contribute
 zero. An entropy of paths can differ from an entropy of the output
 words when several paths emit the same word.
 
+A QVR `relation_score` with `operation=expected_path_cost` can
+serve as the loss for repeated parameter updates. Its
+`FixedRelationCostRequest` binds the observed pair and the signed
+initial, arc, and final costs. The provider reuses the fixed-word
+query and its packed charts while reading live weights on each call.
+For an acyclic observation, the chart passes and event reductions take
+linear work in active states, arcs, and boundary marks for scalar costs,
+apart from reading the original slot vector and constructing the
+observation. The gradient applies to the normalized distribution of
+accepting paths on the current positive support. [Li and Eisner (2009), §§6.1–6.2](https://aclanthology.org/D09-1005/)
+
+An authored refit check uses three accepting paths of masses
+$p^2$, $p^2$, and $1-p$, with costs $3$, $1$, and $-1$.
+The two $p^2$ paths retain separate parallel arc occurrences and
+share one live weight. The expected cost is
+$(4p^2-(1-p))/(2p^2+1-p)$. At $p=1/2$ the risk gradient is
+$9/2$, and the negative log pair-weight gradient is $-1$.
+Eight optimizer steps check values, gradients, and new parameters
+against exact path enumeration at the evaluated binary64 weights.
+The same chart is used throughout. Construction visits five
+configurations, examines six candidate arcs, and retains five
+productive arcs. The check concerns fixed-pair path risk with
+additive costs.
+
 ### Packed nonnegative feature moments
 
 `FixedStringQuery.log_feature_moments` runs the packed acyclic executor
