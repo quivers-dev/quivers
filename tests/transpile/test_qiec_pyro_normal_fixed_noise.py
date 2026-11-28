@@ -407,7 +407,7 @@ def _piecewise_trace(pyro, namespace, model, monkeypatch, noise):
     return trace, coords, trace.nodes["x"], branch
 
 
-@pytest.mark.parametrize("z", map(Fraction, (0, "511/1024", "513/1024", 1)))
+@pytest.mark.parametrize("z", tuple(map(Fraction, (0, "511/1024", "513/1024", 1))))
 def test_piecewise_normal_fixed_noise_matches_native_selected_arm(
     piecewise_source_and_artifact, monkeypatch, z
 ):
