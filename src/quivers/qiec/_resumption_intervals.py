@@ -1,9 +1,12 @@
 """Static isolation for native finite resumption intervals."""
 
+from math import isfinite
+
 from quivers.qiec.checking import KernelError
 from quivers.qiec.effects import EMPTY_ROW, _has_resumption_interval
 from quivers.qiec.laws import FiniteLawUnsupported, _shape
 from quivers.qiec.module import QiecModule, installed_handlers
+from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.terms import (
     Bind,
     Computation,
@@ -11,6 +14,7 @@ from quivers.qiec.terms import (
     If,
     LiteralValue,
     Perform,
+    PrimitiveApplication,
     Projection,
     Resume,
     Return,
@@ -18,11 +22,16 @@ from quivers.qiec.terms import (
     Value,
     Var,
 )
-from quivers.qiec.types import TypeExpr
+from quivers.qiec.types import REAL, TypeExpr
+
+
+_REAL_PRIMITIVES = frozenset(
+    PRIMITIVES[name].id for name in ("add_real", "sub_real", "mul_real", "gt_real")
+)
 
 
 def _immutable_type(type_: TypeExpr) -> None:
-    """Require a type of boolean, unit or product values.
+    """Require a Boolean, unit, scalar Real or finite product carrier.
 
     Parameters
     ----------
@@ -34,11 +43,13 @@ def _immutable_type(type_: TypeExpr) -> None:
     KernelError
         If the type is outside the admitted immutable fragment.
     """
+    if type_ == REAL:
+        return
     try:
         _shape(type_)
     except FiniteLawUnsupported as error:
         raise KernelError(
-            f"resumption interval needs immutable finite values: {error}",
+            f"resumption interval needs immutable finite values or scalar Real: {error}",
             "qiec-resumption",
         ) from error
 
@@ -63,6 +74,15 @@ def _transparent(body: Computation | Value, *, allow_resume: bool = False) -> No
         node = pending.pop()
         if isinstance(node, LiteralValue):
             _immutable_type(node.type)
+            if (
+                node.type == REAL
+                and isinstance(node.value, float)
+                and not isfinite(node.value)
+            ):
+                raise KernelError(
+                    "resumption interval needs finite Real literals",
+                    "qiec-resumption",
+                )
         elif isinstance(node, Var):
             _immutable_type(node.local.type)
         elif isinstance(node, TupleValue):
@@ -71,6 +91,12 @@ def _transparent(body: Computation | Value, *, allow_resume: bool = False) -> No
         elif isinstance(node, Projection):
             _immutable_type(node.result_type)
             pending.append(node.value)
+        elif (
+            isinstance(node, PrimitiveApplication)
+            and node.primitive in _REAL_PRIMITIVES
+        ):
+            _immutable_type(node.result_type)
+            pending.extend(node.arguments)
         elif isinstance(node, Return):
             pending.append(node.value)
         elif isinstance(node, Bind):

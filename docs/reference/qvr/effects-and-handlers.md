@@ -220,9 +220,10 @@ quantitative type theory [@atkey2018syntax]:
 Finite intervals require `0 <= lower <= upper` and `upper >= 2`. Their
 native installation handles one nominal operation in a named computation.
 The clause and its resumed continuation can bind and branch on Boolean,
-unit and product values, and the continuation returns without handling
-another request. The [QIEC runtime contract](../../api/qiec/effects.md)
-describes the checks.
+unit and product values. They can also use scalar `Real` values with the
+built-in addition, subtraction, multiplication and greater-than comparison.
+The continuation returns without handling another request. The
+[QIEC runtime contract](../../api/qiec/effects.md) describes the checks.
 
 In a clause of grade `omega`, `traverse(xs, x -> resume(x))` resumes once per entry of a tensor of
 statically known extent and binds the tensor of the answers.

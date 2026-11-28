@@ -228,9 +228,9 @@ def test_static_guard_refuses_unproved_lower_upper_or_isolation(
 def test_immutable_domain_rejects_otherwise_valid_named_installer():
     source = _SOURCE.replace(
         "define example(extra : Bool, flag : Bool)",
-        "define example(extra : Bool, flag : Bool, ignored : Real)",
+        "define example(extra : Bool, flag : Bool, ignored : Int)",
     )
-    source = source.replace("    example(extra, flag)", "    example(extra, flag, 1.0)")
+    source = source.replace("    example(extra, flag)", "    example(extra, flag, 1)")
     assert run_named(_original(source), "alias", (True, True)).value == (True, True)
     with pytest.raises(ExecutionFailure, match="needs immutable finite values"):
         run_named(_bounded(source), "alias", (True, True))
