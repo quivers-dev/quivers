@@ -1468,6 +1468,17 @@ in its tuple payload. The result reports the number of states actually
 evaluated, the helper calls, and the arithmetic in the suffix tables.
 The contraction reports its arithmetic separately.
 
+A factor can also initialize its state and tail-call one recursive callee
+under this handler with a nonnegative `Int` literal rank. The callee tests
+`n <= 0` and calls the terminal helper at zero. Its positive branch has
+one weighted layer and tail-calls the same declaration at `n - 1` with
+the same outer inputs and the new state of the same type. Both branches
+of the request reduce the rank, so the suffix table applies the same
+ordered recurrence at each smaller rank. The planner checks the entire
+cell bound before it iterates the repeated layer. The rank check admits
+this guarded form. The ordinary helpers remain finite, acyclic and pure,
+including through any calls they make.
+
 <!-- python: run -->
 ```python
 chain_source = weighted_source + """

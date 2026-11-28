@@ -2151,3 +2151,236 @@ def test_weighted_state_bound_clips_before_materializing_a_wide_domain(monkeypat
 
     monkeypatch.setattr(elimination, "_values", refuse_enumeration)
     assert elimination._weighted_chain_bound(chain, 65536) == (65537, False)
+
+
+def _ranked_weighted_source(header, depth, *, state, carrier, handler, fixed):
+    return (
+        header
+        + f"""
+define loop(n : Int, {fixed} : Bool, state : {state}) : {carrier} !{{choice}} =
+    if n <= 0 then
+        finish({fixed}, state)
+    else
+        let wl <- weight({fixed}, state, false)
+        let wr <- weight({fixed}, state, true)
+        let b <- perform choice.pick(wl, wr)
+        let next_state <- advance({fixed}, state, b)
+        loop(n - 1, {fixed}, next_state)
+
+define chain({fixed} : Bool) : {carrier} !{{}} =
+    handle choice with {handler} in
+        let state <- initial({fixed})
+        loop({depth}, {fixed}, state)
+"""
+    )
+
+
+def _ranked_product_state_source(depth):
+    header = _product_state_source(2).split("define chain(", 1)[0]
+    return _ranked_weighted_source(
+        header,
+        depth,
+        state="(Bool * Bool)",
+        carrier=_MATRIX,
+        handler="fold",
+        fixed="ordered",
+    )
+
+
+@pytest.mark.parametrize("depth", (0, 2, 4, 8))
+def test_ranked_weighted_chain_preserves_ordered_matrix_words_and_work(depth):
+    original = _compiled(_ranked_product_state_source(depth), "weighted-rank-matrix")
+    wire = dumps(original)
+    module = loads(wire)
+    factors = _source_factors(module, ("chain", ("ordered",)))
+    expected = tuple(_enumerate_matrix_words(depth, x) for x in (False, True))
+    plan = eliminate_finite_source(
+        module,
+        _algebra(module, _EMPTY, _IDENTITY),
+        factors,
+        ("ordered",),
+        discharge_weighted_handlers=True,
+        max_weighted_state_cells=2 * (4 * depth - 1 if depth else 1),
+    )
+    assert plan.result.factor.cells == expected
+    assert plan.result.proof.noncommutative is not None
+    assert plan.weighted_chain_computations == (factors[0].computation,)
+    assert plan.weighted_chain_state_cells == 2 * (3 * depth if depth else 1)
+    assert plan.weighted_chain_helper_calls == 2 * (12 * depth - 8 if depth else 2)
+    nonterminal = 2 * (3 * depth - 3 if depth else 0)
+    assert plan.weighted_chain_work == FiniteEliminationWork(
+        nonterminal, 2 * nonterminal
+    )
+    for x, value in zip((False, True), expected, strict=True):
+        native = run_named(module, "chain", (x,), fuel=1_000_000)
+        assert native.value == value
+        requests = {
+            event.detail["address"]
+            for event in native.trace
+            if event.event == "operation.requested"
+        }
+        assert len(requests) == 2**depth - 1
+        assert sum(
+            event.event == "resumption.invoked" for event in native.trace
+        ) == 2 * len(requests)
+    if depth == 8:
+        (obstacle,) = discharge_module(module).obstacles
+        assert obstacle.kind == "recursion" and "`loop`" in obstacle.reason
+    assert dumps(module) == wire
+
+
+@pytest.mark.parametrize("depth", range(5))
+def test_ranked_weighted_chain_keeps_formal_tangent_of_zero_primal(depth):
+    header = (
+        _WEIGHTED_FACTORS.split("define continuation", 1)[0]
+        + """
+define initial(x : Bool) : Unit !{} =
+    return unit
+
+define weight(x : Bool, state : Unit, b : Bool) : Bool * Bool !{} =
+    if b then
+        return (x, true)
+    else
+        return (true, false)
+
+define advance(x : Bool, state : Unit, b : Bool) : Unit !{} =
+    return unit
+
+define finish(x : Bool, state : Unit) : Bool * Bool !{} =
+    return (true, false)
+"""
+    )
+    source = _ranked_weighted_source(
+        header,
+        depth,
+        state="Unit",
+        carrier="Bool * Bool",
+        handler="sum_weights",
+        fixed="x",
+    )
+    module = _compiled(source, "weighted-rank-dual")
+    plan = eliminate_finite_source(
+        module,
+        _algebra(module, (False, False), (True, False)),
+        _source_factors(module, ("chain", ("x",))),
+        ("x",),
+        discharge_weighted_handlers=True,
+        max_weighted_state_cells=2 * (depth + 1),
+    )
+    # Both branches lead to Unit. Their weight sum is 1+x+epsilon, so
+    # the two coordinates are the constant and linear coefficients of its nth power.
+    expected = tuple(
+        ((1 + x) ** depth % 2, depth * (1 + x) ** (depth - 1) % 2 if depth else 0)
+        for x in (False, True)
+    )
+    assert plan.result.factor.cells == expected
+    assert (
+        tuple(run_named(module, "chain", (x,)).value for x in (False, True)) == expected
+    )
+    assert plan.weighted_chain_state_cells == 2 * (depth + 1)
+    if depth == 1:
+        mutant = _compiled(
+            source.replace("return (x, true)", "return (x, false)"), "rank-drop-tangent"
+        )
+        assert expected[0] == (True, True)
+        assert run_named(mutant, "chain", (False,)).value == (True, False)
+
+
+@pytest.mark.parametrize("depth", (4, (1 << 63) - 1))
+def test_ranked_weighted_chain_caps_work_before_helpers_or_schedule(depth, monkeypatch):
+    module = _compiled(_ranked_product_state_source(depth), "weighted-rank-cap")
+    bound = 2 * (4 * depth - 1)
+
+    def refuse_evaluation(*args):
+        pytest.fail("a rank exceeding the cell bound must start no evaluation")
+
+    monkeypatch.setattr(elimination, "_evaluate_finite", refuse_evaluation)
+    with pytest.raises(FiniteLawLimit, match=f"need a bound of {bound} state cells"):
+        eliminate_finite_source(
+            module,
+            _algebra(module, _EMPTY, _IDENTITY),
+            _source_factors(module, ("chain", ("ordered",))),
+            ("ordered",),
+            discharge_weighted_handlers=True,
+            max_weighted_state_cells=29,
+        )
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    (
+        ("n <= 0", "n < 0"),
+        ("n - 1", "n - 2"),
+        ("n - 1", "n"),
+        ("loop(2, ordered, state)", "loop(1 + 1, ordered, state)"),
+        ("loop(2, ordered, state)", "loop(-1, ordered, state)"),
+        ("loop(2, ordered, state)", "loop(9223372036854775808, ordered, state)"),
+        ("n - 1, ordered, next_state", "n - 1, ordered, state"),
+        ("n - 1, ordered, next_state", "n - 1, false, next_state"),
+        ("loop(n - 1,", "relay(n - 1,"),
+        (
+            "loop(n - 1, ordered, next_state)",
+            "let suffix <- loop(n - 1, ordered, next_state)\n        return suffix",
+        ),
+    ),
+)
+def test_ranked_weighted_chain_refuses_wrong_rank_scope_or_tail_owner(old, new):
+    source = (
+        _ranked_product_state_source(2).replace(old, new)
+        + f"""
+define relay(n : Int, ordered : Bool, state : (Bool * Bool)) : {_MATRIX} !{{choice}} =
+    loop(n, ordered, state)
+"""
+    )
+    module = _compiled(source, "weighted-rank-malformed")
+    with pytest.raises(FiniteLawUnsupported, match="guarded weighted tail recursion"):
+        eliminate_finite_source(
+            module,
+            _algebra(module, _EMPTY, _IDENTITY),
+            _source_factors(module, ("chain", ("ordered",))),
+            ("ordered",),
+            discharge_weighted_handlers=True,
+        )
+
+
+def test_ranked_weighted_chain_refuses_transitive_draw_in_closed_update(monkeypatch):
+    source = (
+        _ranked_product_state_source(2).replace(
+            "let next_state <- advance", "let next_state <- draws_then_updates"
+        )
+        + _DRAW_FACTORS.split("define raw_factor", 1)[0]
+        + """
+define draw_observed() : Bool !{} =
+    handle random with capture in
+        toss()
+
+define draws_then_updates(ordered : Bool, state : (Bool * Bool), b : Bool) : (Bool * Bool) !{} =
+    let observed <- draw_observed()
+    if observed then
+        advance(ordered, state, b)
+    else
+        return state
+"""
+    )
+    module = _compiled(source, "weighted-rank-closed-draw")
+    native = run_named(module, "chain", (True,))
+    samples = tuple(
+        event.detail["address"]
+        for event in native.trace
+        if event.event == "operation.requested"
+        and event.detail["operation"] == str(RANDOM_SAMPLE)
+    )
+    assert len(samples) == len(set(samples)) == 6
+
+    def refuse_evaluation(*args):
+        pytest.fail("a ranked factor with a draw must start no evaluation")
+
+    monkeypatch.setattr(elimination, "_evaluate_finite", refuse_evaluation)
+    with pytest.raises(FiniteLawUnsupported, match="draw_observed.*effect or handler"):
+        eliminate_finite_source(
+            module,
+            _algebra(module, _EMPTY, _IDENTITY),
+            _source_factors(module, ("chain", ("ordered",))),
+            ("ordered",),
+            discharge_weighted_handlers=True,
+        )
