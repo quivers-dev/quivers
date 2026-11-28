@@ -132,10 +132,10 @@ def test_a_run_that_records_no_trace_retains_nothing_per_step(
     _run(program, "aba")
     bounded = _retained_per_step(monkeypatch, program, record_trace=False)
     recorded = _retained_per_step(monkeypatch, program, record_trace=True)
-    # A recorded event takes several blocks; a search holds only its live
-    # state, whose size does not depend on how many steps came before.
+    # A recorded event takes several blocks. A search holds only its live
+    # state, which can shrink when a pending branch finishes.
     assert recorded > 1.0
-    assert abs(bounded) < 0.2
+    assert bounded < 0.2
 
 
 @pytest.mark.parametrize("semiring", ["LogProb", "Viterbi"])
