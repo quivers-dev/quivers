@@ -1114,6 +1114,7 @@ include the final product on the output axes. Reading each factor cell
 also takes work proportional to its arity to form its index. This
 contract on explicit factors assumes that their cells are already given.
 
+<!-- python: run -->
 ```python
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
@@ -1165,10 +1166,10 @@ assert answer.work.multiplications == 8
 computations. Each axis takes the exact type of its parameter and has
 the same type in every factor that names it. Booleans order false before
 true, unit has one value, and products order lexicographically. The last
-parameter varies fastest. Source bodies and their transitive callees
-must be pure finite computations. A local handler can close the type's
-effect row while leaving a draw in its body, so the checker examines the
-reachable bodies before it builds any table.
+parameter varies fastest. By default, source bodies and their transitive
+callees must be pure finite computations. A local handler can close the
+type's effect row while leaving a draw in its body, so the checker
+examines the reachable bodies before it builds any table.
 
 The planner checks source cell counts, factor areas and intermediate
 bag areas before evaluating the factors. `source_evaluations` counts
@@ -1176,6 +1177,7 @@ one reference evaluation per source cell. `result.work` counts the
 operator table lookups used to contract those cells. Continuing the
 example, two unary factors and one constant require five evaluations.
 
+<!-- python: run -->
 ```python
 source_factors = (
     FiniteSourceFactor(("x",), ids["negate"]),
@@ -1185,6 +1187,55 @@ source_factors = (
 compiled = eliminate_finite_source(module, algebra, source_factors, ("y",))
 assert compiled.result.factor.cells == (False, True)
 assert compiled.source_evaluations == 5
+```
+
+### Factors with local linear handlers
+
+Pass `discharge_linear_handlers=True` to tabulate a closed factor after
+checking and discharging its local handlers. This projection requires
+monomorphic custom effects and authored grade-one tail resumptions with
+ordinary prefixes and identity returns. Linearity here means that each
+operation resumes its continuation exactly once. The checker inspects
+transitive callees and requires a pure finite residual factor. It refuses
+stochastic requests, foreign providers and other resumption shapes before
+factor evaluation.
+
+The contraction combines the completed factor values using the checked
+algebra. This includes formal tangent coefficients when the declared
+carrier supplies them. Every handled operation still has its ordinary
+address in an original source run. The table observes only the
+returned carrier value after the handler has been discharged. The
+result's `discharged_computations` lists the original nominal identities
+whose bodies the planner rewrote.
+
+<!-- python: run -->
+```python
+handled_source = source + """
+effect ReadFlag
+    read_flag : Unit -> Bool
+
+instance flag : ReadFlag
+
+handler local_flag for ReadFlag : Bool -> Bool with (saved : Bool) [coverage=total, implementation=authored]
+    return answer =>
+        return answer
+    read_flag resumes 1 =>
+        resume(saved)
+
+define read_local(value : Bool) : Bool !{} =
+    handle flag with local_flag(value) in
+        perform flag.read_flag()
+"""
+handled = Compiler(parse(handled_source), module_name="local-factor").qiec_module
+assert handled is not None
+ids = {item.name: item.id for item in handled.computations}
+local_algebra = FiniteAlgebra(ids["add"], ids["multiply"], zero=False, one=True)
+local = FiniteSourceFactor(("x",), ids["read_local"])
+projected = eliminate_finite_source(
+    handled, local_algebra, (local,), ("x",), discharge_linear_handlers=True
+)
+assert projected.result.factor.cells == (False, True)
+assert projected.discharged_computations == (ids["read_local"],)
 ```
 
 ### Change of base
