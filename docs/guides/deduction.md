@@ -659,6 +659,15 @@ allocating it. This bound covers the matrix order and leaves the number
 of chart cells and the rest of the run's work unconstrained. The run records
 the cap as a control alongside the selected algorithm and arithmetic.
 
+The `deduction.linear_goal.plan` trace records the executed span plan and
+its measured chart work. That plan computes the log mass of each derivable
+item. The native query then scans the chart and sums the selected full-span
+rows. The trace identifies the judgment family, exact endpoints, and
+optional start category. Its selected row count includes any structural
+rows of zero mass. The final sum uses space proportional to the selected
+rows. On an empty selection, reverse accumulation can also allocate an
+adjoint the size of the input weight vector.
+
 Each rule uses its fixed weight or one learned parameter independent
 of the rule's bindings. The entry refuses nullable axioms, logical forms,
 binding-keyed and inherited rule weights, and left-hand-side production
