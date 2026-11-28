@@ -10,6 +10,10 @@ of the class). An empty cell fails. A cell moves to ``pass`` only.
 A problem an executor has no input for is handed to the executor's entry
 point as the plain data of the oracles. The entry point has to raise, so
 no executor answers a question it was not asked.
+
+The roadmap block declares the pairs exercised on typed input. Each
+accepted pair names an executable check. Each refused pair runs an
+operation with an invalid input or an unavailable capability.
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ from quivers.stochastic.recursion import solve_polynomial
 from quivers.stochastic.span import span_grammar
 from quivers.stochastic.semiring import LOG_PROB
 from tests.evidence.checks import deduction, machine, mixture, span, terms
+from tests.evidence.checks import roadmap
 from tests.evidence.checks.deduction import weighted
 from tests.evidence.oracles.paths import Arc, Machine, Mark
 from tests.evidence.problems import DEDUCTIONS, logarithm
@@ -181,6 +186,12 @@ def cells(passing: Mapping[tuple[str, str], int]) -> dict[tuple[str, str], Cell]
                     grid[(row, column)] = Cell(status="pass")
                 else:
                     grid[(row, column)] = Cell(status="refuses")
+    for case in roadmap.CASES:
+        if passing.get(case, 0) == 0:
+            raise ValueError(f"roadmap grid case {case!r} has no registered check")
+        grid[case] = Cell(status="pass")
+    for case in roadmap.REFUSALS:
+        grid[case] = Cell(status="refuses")
     return grid
 
 
@@ -448,6 +459,8 @@ def ask(row: str, column: str) -> HeldValue:
     """
     if row in CONSUMERS:
         return consume(row, CONSUMER_SOURCES[column])
+    if (row, column) in roadmap.REFUSALS:
+        return roadmap.REFUSALS[row, column]()
     if column == "Q9" and row in ("agenda-lifo", "agenda-priority"):
         return _branching(row.removeprefix("agenda-"))
     return ENTRIES[row](SAMPLES[column])

@@ -9,6 +9,7 @@ import pytest
 
 from tests.evidence.catalogue import PINS
 from tests.evidence.checks.all import CHECKS
+from tests.evidence.checks import roadmap
 from tests.evidence.grid import (
     COLUMNS,
     CONSUMER_COLUMNS,
@@ -38,11 +39,23 @@ def test_every_check_is_a_cell() -> None:
 def test_every_cell_has_a_value() -> None:
     """Require a value in every cell of both blocks."""
     rows = {row for row, _ in GRID}
-    assert rows == set(ROWS) | set(CONSUMERS)
+    assert rows == set(ROWS) | set(CONSUMERS) | {row for row, _ in roadmap.CASES}
     for row in ROWS:
         assert all(GRID[(row, column)].status for column in COLUMNS)
     for row in CONSUMERS:
         assert all(GRID[(row, column)].status for column in CONSUMER_COLUMNS)
+
+
+def test_roadmap_cells_use_declared_problems_and_real_refusals() -> None:
+    """Require real checks on admitted cases and separate capability refusals."""
+    assert not (roadmap.CASES.keys() & roadmap.REFUSALS.keys())
+    for key in roadmap.CASES:
+        assert GRID[key].status == "pass"
+    for key in roadmap.REFUSALS:
+        assert GRID[key].status == "refuses"
+    assert {query for _, query in roadmap.CASES.keys() | roadmap.REFUSALS.keys()} <= (
+        COLUMNS.keys() | roadmap.QUESTIONS.keys()
+    )
 
 
 def test_every_ledger_cell_names_entries() -> None:
