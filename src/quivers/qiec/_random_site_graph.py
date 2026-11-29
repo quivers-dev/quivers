@@ -8,7 +8,7 @@ from graphlib import CycleError, TopologicalSorter
 from quivers.qiec.builtins import RANDOM
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.differentiation import JvpUnsupported
-from quivers.qiec.effects import EMPTY_ROW, EffectRequest
+from quivers.qiec.effects import EMPTY_ROW, EffectRequest, ResumptionGrade
 from quivers.qiec.identifiers import (
     ComputationId,
     ConstructorId,
@@ -91,6 +91,7 @@ def _check_first_order_graph(
     allow_closed_cases: bool = False,
     allow_shot_scopes: bool = False,
     allow_authored_control: bool = False,
+    require_linear_control: bool = False,
 ) -> None:
     """Check the reachable graph of a first-order single-instance entry.
 
@@ -115,6 +116,8 @@ def _check_first_order_graph(
     allow_authored_control : bool
         Admit total monomorphic handlers on non-Random instances whose
         clauses introduce no effects, and their discharged shot scopes.
+    require_linear_control : bool
+        Require grade one for every clause of admitted authored control.
 
     Raises
     ------
@@ -217,6 +220,10 @@ def _check_first_order_graph(
                     f"{fragment} needs total authored scalar control on a non-Random "
                     "instance, with no effects introduced by its clauses"
                 )
+            if require_linear_control and any(
+                clause.grade is not ResumptionGrade.LINEAR for clause in handler.clauses
+            ):
+                raise JvpUnsupported(f"{fragment} requires grade-one authored control")
             pending.append((caller, term.computation))
             if handler.id not in seen_handlers:
                 seen_handlers.add(handler.id)
