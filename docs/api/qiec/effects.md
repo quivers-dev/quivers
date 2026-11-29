@@ -1308,21 +1308,32 @@ assert run_named(ratio, "ratio", (2.0, 4.0, 3.0, 2.0)).value == 0.5
 
 `elaborate_reverse_diff` checks a common straight-line graph on a
 named reverse instance. The source seeds its Real inputs in parameter order,
-seeds any constants after those inputs, and adds or multiplies earlier
-vertices. Each vertex has a consecutive integer slot starting at zero.
+seeds any constants after those inputs, and adds, multiplies or divides
+earlier vertices. Each vertex has a consecutive integer slot starting at zero.
 The terminal `stop` names the output vertex. An instance may also declare
 `less : Number * Number -> Bool` and `less resumes 1`. After allocating
 all vertices, the source can bind a comparison of two existing vertices
 and immediately branch on its result. Each arm can perform another such
 comparison or stop on an existing vertex.
 
+The effect may also declare `div : Int * Number * Number -> Number`
+with `div resumes 1`. For the primal $q=x/y$, differentiating $qy=x$
+gives $dq=(dx-q\,dy)/y$. With incoming cotangent $g$, the two increments
+are $g/y$ at the numerator and $-q(g/y)$ at the denominator. The handler
+computes the checked primal before resuming. A reached zero or nonfinite
+divisor fails with `qiec-forward-division-domain` even when the final
+cotangent of the quotient is zero. A nonfinite quotient or quotient
+contribution fails with `qiec-forward-division-range`. An ordinary lazy
+branch that skips the whole call leaves these checks unevaluated.
+Backends that lack `strict-scalar-division` refuse an entry that requires it.
+
 Only reached comparisons are evaluated. Equality or a nonfinite primal
 at a reached comparison raises `qiec-forward-comparison-boundary`.
 In exact real arithmetic, each strict difference of vertex primals has
 a constant sign in some neighborhood of the point. Intersect these
 neighborhoods for the reached comparisons. Throughout that intersection,
-execution selects the same polynomial output, whose derivative the reverse
-sweep computes. The checker admits up to 15 nested and
+execution selects the same output, whose derivative the reverse sweep
+computes wherever the reached divisors remain nonzero. The checker admits up to 15 nested and
 256 total comparisons and reports `qiec-reverse-sink-limit` for larger
 selections. Backends without the partial comparison report
 `strict-scalar-comparison` when the computation requires it.
@@ -1385,20 +1396,21 @@ for graph in (lowered, compiled):
 `compile_reverse_diff` produces a standalone pure QIEC module for the
 same checked graph and supports up to 256 vertices. It retains the entry's
 identity and result type. The source vertex at slot $i$ supplies primal
-binding $i$ and cotangent $i+1$ in the returned tuple. The selected stop
-supplies the first tuple element. Forward arithmetic and comparisons
-retain the origin of their source requests. A multiplication's edge
-contribution uses the origin of the consumer, and an adjoint sum uses
-the origin of its vertex. The pure module emits no named-operation events.
+binding $i$ and cotangent $i+1$ in the returned tuple. The first tuple
+element is the primal at the selected stop. Forward arithmetic and
+comparisons retain the origin of their source requests. Multiplication
+and division edge contributions use the origin of the consumer, and an
+adjoint sum uses the origin of its vertex. The pure module emits no named-operation events.
 The bounded elaboration
 retains those operations and their addresses.
 
 The compiler binds primals in allocation order and completes cotangents
 in reverse order. Each operand occurrence contributes once to its
-predecessor. If the graph has $B$ binary vertices, of which $M$ multiply,
-evaluation performs $B$ primal operations, $2M$ reverse multiplications
-and at most $2B$ adjoint additions. This gives a bound of $5B$ scalar
-operations. A lazy selection adds $H$ reached comparisons and two
+predecessor. For $B$ binary vertices with $M$ multiplications and $D$
+divisions, the sweep uses $B$ primal operations, $2M$ reverse
+multiplications, $4D$ operations for quotient contributions including
+range checks, and at most $2B$ adjoint additions. This gives a bound
+of $5B+2D$ scalar operations. A lazy selection adds $H$ reached comparisons and two
 scalar operations per vertex to seed the reverse pass at the selected
 slot. The compiler uses one sequence of primal bindings and one reverse
 sweep for all choices. The cost counts evaluation of the checked graph.
