@@ -1424,10 +1424,10 @@ the invocation's numeric representation and may round or overflow.
 
 `compile_multishot_reverse_diff` checks a named reverse graph with one
 authored handler that forks in tail position. The fork has an identity
-return, resumes twice with Real literals, combines the two results with
-one named addition or multiplication, and stops on that result. Each
-shot runs the same straight-line suffix of seeds, additions, and
-multiplications. The compiler numbers the common prefix once and gives
+return, resumes twice with Real literals, combines the first and second
+results in that order with one named addition, multiplication or
+division, and stops on the result. Each shot runs the same straight-line
+suffix of seeds and checked arithmetic. The compiler numbers the common prefix once and gives
 each copied suffix its own slots, even when both shots use the same
 literal. It checks the shot ordinals and each substituted operand
 against the discharged requests before assigning the slots.
@@ -1437,8 +1437,12 @@ declares one Real for the primal and $P+2S+1$ Reals for the cotangents.
 The cotangents are ordered by the prefix, first shot, second shot, and
 join. Each shot receives the derivative of the join with respect to its
 own result. For a product of results $a$ and $b$, these coefficients are
-$b$ and $a$. The two contributions to a shared producer are added before
-its adjoint is propagated. At most 256 expanded vertices may be
+$b$ and $a$. For $q=a/b$ they are $1/b$ and $-q/b$. Both shot suffixes
+run in order before the join. A reached quotient in the prefix, in
+either shot or at the join retains the strict scalar division checks,
+even if a cancellation could remove it from a simplified expression.
+The two contributions to a shared producer are added before its
+adjoint is propagated. At most 256 expanded vertices may be
 allocated. The generated graph stores one primal and adjoint per
 vertex and processes each operand occurrence once. The pure result
 has the same source origins as the corresponding arithmetic and
@@ -1458,6 +1462,7 @@ effect Reverse
     seed : Int * Real -> Number
     add : Int * Number * Number -> Number
     mul : Int * Number * Number -> Number
+    div : Int * Number * Number -> Number
     stop : Number -> Number
 
 effect Choice
@@ -1470,6 +1475,7 @@ handler reverse for Reverse : Number -> (Real * Real * Real * Real * Real * Real
     seed resumes 1
     add resumes 1
     mul resumes 1
+    div resumes 1
     stop resumes 1
 
 handler fork_product for Choice : Number -> Number [coverage=total, forwards=none, introduces=!{d}, implementation=authored]
@@ -1491,14 +1497,21 @@ define objective(x : Real) : (Real * Real * Real * Real * Real * Real * Real * R
             let term <- perform d.mul(3, square, weight)
             return term
 """
-module = Compiler(parse(source), module_name="binary-reverse").qiec_module
-assert module is not None
-instance = next(item.entry.instance for item in module.instances if item.name == "d")
-handler = next(item for item in module.handlers if item.name == "reverse")
-(constructor,) = module.constructors
-compiled = compile_multishot_reverse_diff(module, instance, handler.id, constructor.id)
-answer = host_value(run_named(compiled, "objective", (2.0,)).value)
-assert answer == (96.0, 192.0, 48.0, 48.0, 12.0, 32.0, 8.0, 1.0)
+def reverse_at_two(text):
+    module = Compiler(parse(text), module_name="binary-reverse").qiec_module
+    assert module is not None
+    instance = next(item.entry.instance for item in module.instances if item.name == "d")
+    handler = next(item for item in module.handlers if item.name == "reverse")
+    (constructor,) = module.constructors
+    compiled = compile_multishot_reverse_diff(module, instance, handler.id, constructor.id)
+    return host_value(run_named(compiled, "objective", (2.0,)).value)
+
+assert reverse_at_two(source) == (96.0, 192.0, 48.0, 48.0, 12.0, 32.0, 8.0, 1.0)
+quotient_join = source.replace("resume(3.0)", "resume(4.0)").replace(
+    "d.mul(4, left, right)", "d.div(4, left, right)"
+)
+# The quotient of 2*x*x and 4*x*x is locally constant at x=2.
+assert reverse_at_two(quotient_join) == (0.5, 0.0, 0.0, 0.25, 0.0625, -0.125, -0.03125, 1.0)
 ```
 
 ::: quivers.qiec.reverse_diff

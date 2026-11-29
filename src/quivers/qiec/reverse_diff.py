@@ -1195,7 +1195,8 @@ def _multishot_clause(
     handler: HandlerDef,
     fork: OperationDef,
     instance: EffectInstanceId,
-    reverse: dict[str, OperationDef],
+    join_operations: frozenset[OperationId],
+    stop_operation: OperationId,
 ) -> tuple[tuple[Bind, Bind], Bind, Perform]:
     """Check an identity return and two shots joined by one binary operation.
 
@@ -1207,8 +1208,10 @@ def _multishot_clause(
         The nullary operation handled at the fork.
     instance : EffectInstanceId
         The nominal instance that owns the numeric join and stop.
-    reverse : dict
-        The operations registered for that instance.
+    join_operations : frozenset of OperationId
+        The registered nominal binary operations admitted for the ordered join.
+    stop_operation : OperationId
+        The selected instance's nominal stop operation.
 
     Returns
     -------
@@ -1263,13 +1266,13 @@ def _multishot_clause(
         not isinstance(join, Bind)
         or not isinstance(arithmetic := join.first, Perform)
         or arithmetic.request.instance != instance
-        or arithmetic.request.operation not in (reverse["add"].id, reverse["mul"].id)
+        or arithmetic.request.operation not in join_operations
         or arithmetic.request.static_arguments
         or arithmetic.request.arguments[1:]
         != (Var(local=left.binder), Var(local=right.binder))
         or not isinstance(stop := join.then, Perform)
         or stop.request.instance != instance
-        or stop.request.operation != reverse["stop"].id
+        or stop.request.operation != stop_operation
         or stop.request.static_arguments
         or stop.request.arguments != (Var(local=join.binder),)
     ):
@@ -1331,13 +1334,14 @@ def compile_multishot_reverse_diff(
 ) -> QiecModule:
     """Compile a bounded named reverse scope containing one authored binary fork.
 
-    The outer handler has the addition and multiplication signature of
-    :func:`compile_reverse_diff`. A common prefix allocates the input
-    vertices and may allocate more vertices before entering a tail Choice
-    scope. That scope forks once, resumes twice with finite Real literals,
-    and executes the same nonempty straight-line suffix for each shot.
-    The clause combines the two suffix results by one named addition or
-    multiplication and stops on the result.
+    The outer handler has the signature of :func:`compile_reverse_diff`.
+    A common prefix allocates the input vertices and may allocate more
+    vertices before entering a tail Choice scope. That scope forks once,
+    resumes twice with finite Real literals, and executes the same
+    nonempty straight-line suffix for each shot. The clause combines the
+    results in shot order by one named addition, multiplication or
+    division and stops on the result. The prefix, both executed shots
+    and the final join retain the strict checks of every reached division.
 
     The result contains the primal followed by cotangents in occurrence
     order: prefix, first shot, second shot, and clause join. Equal shot
@@ -1397,11 +1401,14 @@ def compile_multishot_reverse_diff(
         )
     numeric = registry.handler(handler)
     reverse = {op.name: op for op in registry.effects[row_entry.effect.id].operations}
-    if "div" in reverse or not {"seed", "add", "mul", "stop"} <= reverse.keys():
+    if not {"seed", "add", "mul", "stop"} <= reverse.keys():
         raise KernelError(
             "binary reverse needs its nominal operations", _MULTISHOT_SHAPE
         )
-    allocation_ops = frozenset(reverse[name].id for name in ("seed", "add", "mul"))
+    join_ops = frozenset(
+        reverse[name].id for name in ("add", "mul", "div") if name in reverse
+    )
+    allocation_ops = join_ops | {reverse["seed"].id}
     prefix, choice = _multishot_allocations(
         outer.computation, instance, allocation_ops, _MAX_COMPILED_VERTICES - 3
     )
@@ -1431,7 +1438,9 @@ def compile_multishot_reverse_diff(
         or fork_handler.introduced != choice_row
     ):
         raise KernelError("binary reverse needs a nominal Real fork", _MULTISHOT_SHAPE)
-    shots, join, stop = _multishot_clause(fork_handler, fork, instance, reverse)
+    shots, join, stop = _multishot_clause(
+        fork_handler, fork, instance, join_ops, reverse["stop"].id
+    )
     maximum_suffix = (_MAX_COMPILED_VERTICES - len(prefix) - 1) // 2
     suffix, answer = _multishot_allocations(
         fork_binding.then, instance, allocation_ops, maximum_suffix
