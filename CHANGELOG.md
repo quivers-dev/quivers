@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Strict nominal reverse division.** Differentiate scalar quotients in both nominal reverse modes, including shared operands, and check reached divisors and cotangents.
 - **Authored implicit derivative checks.** Name a scalar primal and residual, verify their strict rational identity, and check regularity at the requested point.
 - **Authored checkpoint derivatives.** Derive the checkpoint schedule from the checked transition call chain and report the measured replay and storage.
 - **Authored per-site estimator choices.** Bind a checked estimator to the original nominal identity of a literal Random site in QVR source.
