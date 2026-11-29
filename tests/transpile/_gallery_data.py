@@ -23,7 +23,7 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import cast
 
@@ -32,7 +32,15 @@ from torch.distributions import constraints
 
 from quivers.continuous import ContinuousMorphism, Draw, MonadicProgram, Observe
 from quivers.dsl import loads, parse
-from quivers.dsl.ast_nodes import ExportDecl, ExprIdent, ProgramDecl
+from quivers.dsl.ast_nodes import (
+    ExportDecl,
+    ExprIdent,
+    MarginalizeStep,
+    ObserveStep,
+    ProgramDecl,
+    ProgramStep,
+    SampleStep,
+)
 from quivers.dsl.ast_nodes.qiec import QiecTypeName
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.types import IndexLiteral
@@ -336,9 +344,9 @@ class GalleryDataset:
     [`_compiled_param_wires`][tests.transpile._gallery_data._compiled_param_wires]."""
 
     single_row: bool
-    """Whether the exported program declares no plate.
+    """Whether the source draws and observations have no explicit index.
 
-    Such a program denotes one row and every backend emits one, so the
+    In that case the gallery fixture uses one row. The
     fixture carries one. The tensors keep a length-one batch axis for
     the in-process trace, which reads a bare `(16,)` as a 16-row batch
     of scalars; the container wants that axis gone, because the
@@ -366,15 +374,32 @@ def md_path_for(source_qvr: Path) -> Path:
     return _GALLERY_DOCS / f"{md_stem}.md"
 
 
-_OBSERVE_NAME_RE = re.compile(
-    r"^\s*observe\s+([A-Za-z_][A-Za-z_0-9]*)\b",
-    re.MULTILINE,
-)
+type _QvrDraw = SampleStep | ObserveStep
 
-_SAMPLE_NAME_RE = re.compile(
-    r"^\s*sample\s+([A-Za-z_][A-Za-z_0-9]*)\b",
-    re.MULTILINE,
-)
+
+def _direct_draws(steps: tuple[ProgramStep, ...]) -> Iterator[_QvrDraw]:
+    """Yield authored draws and observations in declaration and scope order."""
+    for step in steps:
+        if isinstance(step, ObserveStep) or (
+            isinstance(step, SampleStep) and step.operation == "sample"
+        ):
+            yield step
+        elif isinstance(step, MarginalizeStep):
+            yield from _direct_draws(step.scope)
+
+
+def _qvr_draw_steps(source_qvr: Path) -> tuple[_QvrDraw, ...]:
+    try:
+        text = source_qvr.read_text(encoding="utf-8")
+    except OSError:
+        return ()
+    return tuple(
+        draw
+        for declaration in parse(text).statements
+        if isinstance(declaration, ProgramDecl)
+        for draw in _direct_draws(declaration.draws)
+    )
+
 
 _SCALAR_PARAM_TYPES = frozenset({"Real", "Nat"})
 """Runtime scalar types captured by the gallery probes.
@@ -383,31 +408,28 @@ as in `school_effects[K : FinSet](spread : Real)`; it is not a runtime input."""
 
 
 def _qvr_observe_names(source_qvr: Path) -> list[str]:
-    """Extract every `observe <name>` binder from the QVR source.
-    The conservative regex matches the ``observe IDENT`` prefix and
-    returns no match for an unrecognized form.
-    """
-    try:
-        text = source_qvr.read_text(encoding="utf-8")
-    except OSError:
-        return []
-    return _OBSERVE_NAME_RE.findall(text)
+    """Return source observation labels in order."""
+    return [
+        name
+        for step in _qvr_draw_steps(source_qvr)
+        if isinstance(step, ObserveStep)
+        for name in step.vars
+    ]
 
 
 def _qvr_sample_names(source_qvr: Path) -> list[str]:
-    """Extract every `sample <name>` binder from the QVR source.
+    """Return the source's explicitly bound sample labels in order.
 
-    Used to pair `Point.params` with the program's latent-variable
-    names: a `.md` snippet may bind the ground-truth value to either
-    ``<name>``, ``<name>_true``, or ``true_<name>``, and the loader
-    needs the list of latent names to recognise any of those three
-    spellings as the same parameter.
+    Used to pair `Point.params` with ground-truth values in the gallery's
+    Python namespace, where a value may appear under ``<name>``,
+    ``<name>_true``, or ``true_<name>``.
     """
-    try:
-        text = source_qvr.read_text(encoding="utf-8")
-    except OSError:
-        return []
-    return _SAMPLE_NAME_RE.findall(text)
+    return [
+        name
+        for step in _qvr_draw_steps(source_qvr)
+        if isinstance(step, SampleStep)
+        for name in step.vars
+    ]
 
 
 def _exported_value_parameters(
@@ -566,14 +588,11 @@ def _sample_site_names(
     the compiled
     [`MonadicProgram`][quivers.continuous.programs.MonadicProgram] is
     available it is the authority: template inlining alpha-renames an
-    inner draw (``sample z`` inside a ``let theta <- sample template(...)``
-    step) to ``theta$z``, and folds the outer name into a
-    deterministic ``let``. The compiled step specs carry the
-    post-inline names the trace actually clamps, whereas the raw
-    ``sample <name>`` regex reports the pre-inline source names and so
-    would key the ground truth to a name no site answers to. Falls
-    back to the source-level regex only when no compiled program was
-    captured (the snippet bound neither ``model`` nor ``inner``).
+    inner draw (``let z <- sample ...`` inside an instantiation
+    ``let theta <- program template(...)``) to ``theta$z``. The
+    compiled steps carry the names that the trace clamps after
+    instantiation. When the snippet binds neither ``model`` nor
+    ``inner``, use the explicitly authored sample labels.
     """
     if monadic is not None:
         names: list[str] = []
@@ -1047,23 +1066,15 @@ def target_shapes(
 
 
 def _program_is_plateless(source_qvr: Path) -> bool:
-    """True when the exported program declares no plate.
+    """Apply the gallery's single-row convention to unindexed steps.
 
-    A `sample` / `observe` step carries its plate in an index
-    annotation (`observe y : Resp <- ...`). A program whose steps
-    carry none denotes one row, and that is what every backend emits:
-    a single `vector[16] state`, not an array of them. The in-process
-    trace will happily broadcast such a program over as many rows as
-    the snippet generated, so without this the two sides score
-    different things and no payload can bridge the rank.
+    An explicit index annotation on a draw or observation retains the
+    snippet's rows. Without an annotation the fixture uses one row
+    because the backend emits a single value, such as `vector[16] state`.
+    Options that name event axes are separate from this shape rule.
     """
-    text = source_qvr.read_text(encoding="utf-8")
-    steps = re.findall(
-        r"^\s*(?:sample|observe)\s+[\w$, ]+?(\s*:\s*\w+)?\s*<-",
-        text,
-        re.M,
-    )
-    return bool(steps) and not any(index for index in steps)
+    steps = _qvr_draw_steps(source_qvr)
+    return bool(steps) and all(step.index is None for step in steps)
 
 
 def _first_row(value: torch.Tensor) -> torch.Tensor:
@@ -1110,15 +1121,12 @@ def _compiled_param_wires(
     """
     if monadic is None:
         return {}
-    text = source_qvr.read_text(encoding="utf-8")
-    draws = re.findall(
-        r"^\s*(?:sample|observe)\s+(\w+)[^<]*<-\s*(\w+)",
-        text,
-        re.M,
-    )
     named = dict(monadic.named_parameters())
     wires: dict[str, torch.Tensor] = {}
-    for site, morphism in draws:
+    for step in _qvr_draw_steps(source_qvr):
+        if not step.vars:
+            continue
+        site, morphism = step.vars[0], step.morphism
         for kind in ("weight", "bias"):
             tensor = named.get(f"_step_{site}.param_source.linear.{kind}")
             if tensor is not None:
