@@ -49,6 +49,36 @@ def test_migrated_policies_keep_the_frozen_checked_module_and_order():
     assert _migrate(migrated) == migrated
 
 
+def test_released_source_crosses_the_three_syntax_hops():
+    source = b"""\
+object Out : Real 1
+instance random : Random
+
+define toss(p : Real) : Bool !{random} =
+    perform random.sample[Bool](site("coin"), Bernoulli(p))
+
+effect_law coin_gradient [computation=toss, site="coin", estimator=score]
+
+program normal : Out -> Out
+    sample value <- Normal(loc=0.0, scale=1.0)
+    return value
+export normal
+"""
+    target = compose_migration("v0.71.0", "HEAD")(source)
+    assert target == (
+        source.replace(b"Bernoulli(p)", b"Bernoulli(probs=p)")
+        .replace(
+            b'effect_law coin_gradient [computation=toss, site="coin", estimator=score]',
+            b'effect_law for toss\n    estimator coin_gradient at "coin" = score',
+        )
+        .replace(b"sample value <- Normal", b"let value <- sample Normal")
+    )
+    compiler = Compiler(parse(target), module_name="three-syntax-hops")
+    (policy,) = compiler.authored_site_estimators("toss")
+    assert policy.estimator == "score"
+    assert compiler.qiec_module.entries[0].name == "normal"
+
+
 def test_other_effect_laws_and_contextual_names_are_preserved():
     source = b"""\
 effect_law for [instance=reader, operations=[get], left=read1, right=read2, handlers=[handler1], method=rational]

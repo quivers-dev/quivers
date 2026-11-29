@@ -105,6 +105,20 @@ the `named-law-values` intermediate revision, the Python function
 historical catalog's names through `external_families=frozenset(catalog)`.
 The CLI has no catalog argument.
 
+## Site estimator policies
+
+An `effect_law for` block names the computation that owns the sample sites
+in its estimator rows. The migration groups assignments that share an
+owner while preserving their order, literal site labels, and comments.
+
+```text
+effect_law for toss
+    estimator coin_gradient at "coin" = score
+```
+
+The [computation reference](../reference/qvr/computations.md#site-estimator-policies)
+describes how the checker resolves each row to a sample request.
+
 ## What `qvr migrate` does {#what-qvr-migrate-does}
 
 For each file, the migrator parses the source with the grammar of the source revision,
