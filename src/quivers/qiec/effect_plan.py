@@ -2015,9 +2015,10 @@ class EffectPlan:
         Standalone computations use the registered QIEC projector. A
         compiler-created probabilistic plan uses its bound parsed source
         and the same program preparation as public transpilation. The
-        regular renderer and emitter must accept the result. A supplied
-        rule is checked on the original QIEC source. Emission does not
-        execute the backend derivative.
+        regular renderer and emitter must accept the result. A reachable
+        retained reference stage leaves the staged native derivative
+        unresolved. An explicit derivative rule is checked on the
+        original QIEC source. Emission does not execute the backend derivative.
 
         Parameters
         ----------
@@ -2213,8 +2214,31 @@ class EffectPlan:
                     retain_source_handlers=capabilities.supports("handle"),
                 )
             if selected is not None and arguments is not None and direction is not None:
+                reached = {stage.computation for stage in stages}
+                reached_names = {
+                    item.name for item in source.computations if item.id in reached
+                }
+                retained = next(
+                    (
+                        obstacle
+                        for obstacle in ordinary_discharge.obstacles
+                        if obstacle.computation in reached_names
+                    ),
+                    None,
+                )
                 native_jvp = _compare_jvp(
-                    source, selected, self.computation, arguments, direction, fuel
+                    source,
+                    selected if retained is None else None,
+                    self.computation,
+                    arguments,
+                    direction,
+                    fuel,
+                    unavailable=(
+                        None
+                        if retained is None
+                        else "qiec:target-stage:retained-reference:"
+                        f"{retained.kind}:{retained.computation}"
+                    ),
                 )
 
         external = DerivativeSemantics.none(
