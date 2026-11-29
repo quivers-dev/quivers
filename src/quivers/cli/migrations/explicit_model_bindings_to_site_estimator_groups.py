@@ -104,11 +104,11 @@ def migrate(source: bytes) -> bytes:
         )
     view = SchemaView(schema, source)
     comments = sorted(
-        view.span(vertex.id)
+        (*view.span(vertex.id), vertex.kind)
         for vertex in schema.vertices
         if vertex.kind in {"line_comment", "block_comment"}
     )
-    comment_starts = [start for start, _ in comments]
+    comment_starts = [start for start, _, _ in comments]
     output = bytearray()
     cursor = 0
     previous: _Row | None = None
@@ -128,8 +128,16 @@ def migrate(source: bytes) -> bytes:
             output.extend(b"effect_law for " + row.owner + row.newline)
         first = bisect_left(comment_starts, row.start)
         last = bisect_left(comment_starts, row.end, lo=first)
-        for start, end in comments[first:last]:
-            output.extend(b"    " + source[start:end] + row.newline)
+        for start, end, kind in comments[first:last]:
+            newline = row.newline
+            if kind == "line_comment":
+                # The scanner includes a CR in the line-comment token.
+                # Reuse its source line ending so that CRLF gains no extra CR.
+                if source[end : end + 1] == b"\n":
+                    newline = b"\n"
+                elif source[end : end + 2] == b"\r\n":
+                    newline = b"\r\n"
+            output.extend(b"    " + source[start:end] + newline)
         output.extend(
             b"    estimator " + row.name + b" at " + row.site + b" = " + row.method
         )

@@ -103,6 +103,50 @@ def test_comments_docs_mixed_source_escapes_and_unterminated_crlf():
     assert _migrate(target) == target
 
 
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"])
+@pytest.mark.parametrize("inside_options", [False, True])
+def test_line_comments_keep_their_exact_source_line_endings(newline, inside_options):
+    if inside_options:
+        source = newline.join(
+            (
+                b"effect_law policy [",
+                b"    computation=f, # retain this",
+                b'    site="x",',
+                b"    estimator=score,",
+                b"]",
+                b"",
+            )
+        )
+    else:
+        source = (
+            b'effect_law policy [computation=f, site="x", estimator=score] # retain this'
+            + newline
+        )
+    expected = newline.join(
+        (
+            b"effect_law for f",
+            b"    # retain this",
+            b'    estimator policy at "x" = score',
+            b"",
+        )
+    )
+    assert _migrate(source) == expected
+
+
+def test_crlf_doc_and_block_comments_keep_their_exact_bytes():
+    source = (
+        b"#! A documented policy.\r\n"
+        b'effect_law policy [site="x", #{ A block comment. }# computation=f, estimator=score]\r\n'
+    )
+    expected = (
+        b"#! A documented policy.\r\n"
+        b"effect_law for f\r\n"
+        b"    #{ A block comment. }#\r\n"
+        b'    estimator policy at "x" = score\r\n'
+    )
+    assert _migrate(source) == expected
+
+
 @pytest.mark.parametrize(
     "options",
     [
