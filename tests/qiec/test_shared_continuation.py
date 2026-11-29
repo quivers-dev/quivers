@@ -283,3 +283,43 @@ def test_refuses_nonadmitted_reachable_bodies(unsupported):
         validate_module(source)
     with pytest.raises(SharedForkUnsupported, match="shared fork needs"):
         specialize_shared_fork(source, owner.id)
+
+
+def test_projected_shared_suffixes_execute_in_emitted_pyro(monkeypatch):
+    from quivers.qiec import EffectLawBundle, checked_effect_plan
+    from quivers.transpile import _entry as target_entry
+
+    depth = 10
+    module = _module(_source(depth))
+    owner = _owner(module)
+    shared = specialize_shared_fork(module, owner.id)
+    artifacts = []
+    emit = target_entry._emit_target
+
+    def capture(plan, target):
+        artifact = emit(plan, target)
+        artifacts.append(artifact)
+        return artifact
+
+    monkeypatch.setattr(target_entry, "_emit_target", capture)
+    report = checked_effect_plan(
+        EffectLawBundle(module=shared.module, obligations=()), owner.id
+    ).target_evidence("pyro")
+    assert report.refusals == ()
+    (artifact,) = artifacts
+    assert sha256(artifact).hexdigest() == report.artifact_digest
+    assert report.external_derivative.missing == ("external derivative unverified",)
+    namespace = {}
+    exec(artifact, namespace)
+
+    point = (0.25, -0.125)
+    args = tuple(
+        torch.tensor(x, dtype=torch.float64, requires_grad=True) for x in point
+    )
+    actual = namespace["qiec_subject"](*args)
+    value, dx = _oracle(depth, *point, 1.0, 0.0)
+    _, dbase = _oracle(depth, *point, 0.0, 1.0)
+    assert actual.item() == pytest.approx(value, rel=1e-13)
+    assert tuple(
+        item.item() for item in torch.autograd.grad(actual, args)
+    ) == pytest.approx((dx, dbase), rel=1e-12)
