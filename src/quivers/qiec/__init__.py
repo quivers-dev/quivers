@@ -532,6 +532,11 @@ from quivers.qiec.polynomial_laws import (
     PolynomialLawUnsupported,
     check_polynomial_law,
 )
+from quivers.qiec.ranked_elimination import (
+    FiniteFormalDualValue,
+    RankedWeightedEliminationCheck,
+    check_ranked_weighted_elimination,
+)
 from quivers.qiec.rational_laws import (
     RationalLawDecision,
     RationalLawLimit,
@@ -1501,6 +1506,9 @@ __all__ += [
     "FiniteSourceEliminationResult",
     "FiniteSourceFactor",
     "RankedWeightedAddressEvidence",
+    "FiniteFormalDualValue",
+    "RankedWeightedEliminationCheck",
+    "check_ranked_weighted_elimination",
     "check_finite_algebra",
     "eliminate_finite",
     "eliminate_finite_source",
