@@ -146,7 +146,7 @@
       }
     },
     "effect-law-declaration": {
-      "match": "^\\s*(effect_law)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\[)",
+      "match": "^\\s*(effect_law|scoped_operation)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\[)",
       "captures": {
         "1": {
           "name": "keyword.declaration.qvr"
