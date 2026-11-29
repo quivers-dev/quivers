@@ -108,7 +108,7 @@ def test_compiled_hurdle_keeps_boundary_density(rate: float, literal: bool) -> N
 object Obs : FinSet 2
 object Out : Real 1
 program p : Obs -> Out
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     observe y : Obs <- HurdlePoisson(zero_prob=0.3, rate={argument})
     return a
 export p

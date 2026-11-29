@@ -28,8 +28,8 @@ from quivers.transpile import available_targets, transpile
 _HEAD = (
     "object A : FinSet 3\nobject B : FinSet 2\nobject Row : FinSet 6\n"
     "program p : Row -> Row\n"
-    "    sample a : A <- Normal(loc=0.0, scale=1.0)\n"
-    "    sample b : B <- Normal(loc=0.0, scale=1.0)\n"
+    "    let a : A <- sample Normal(loc=0.0, scale=1.0)\n"
+    "    let b : B <- sample Normal(loc=0.0, scale=1.0)\n"
 )
 _TAIL = "    observe y : Row <- Normal(loc=m, scale=1.0)\n    return y\nexport p\n"
 

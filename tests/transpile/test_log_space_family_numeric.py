@@ -30,8 +30,8 @@ _SOURCE = """\
 object Item : FinSet 4
 
 program log_space : Item -> Item
-    sample log_rate <- LogGamma(concentration=0.002, rate=1.5)
-    sample weight <- LogitBeta(concentration1=0.01, concentration0=2.0)
+    let log_rate <- sample LogGamma(concentration=0.002, rate=1.5)
+    let weight <- sample LogitBeta(concentration1=0.01, concentration0=2.0)
     let centre = sigmoid(weight)
     let spread = exp(log_rate) + 1.0
     observe y : Item <- Normal(loc=centre, scale=spread)

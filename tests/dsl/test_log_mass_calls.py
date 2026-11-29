@@ -18,7 +18,7 @@ define scored(mu : Real) : Real !{{score}} =
     perform score.add(log_mass({expression}))
     return mu
 program model : One -> One
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let m <- scored(a)
     return m
 export model
@@ -99,7 +99,7 @@ def test_mass_reuses_checked_registry_without_claiming_a_real_primitive():
 def test_direct_program_density_query_reuses_the_checked_raw_constructor():
     source = """object One : FinSet 1
 program model : One -> One
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let base = Normal(loc=a, scale=1.0)
     let raw = Restrict(base=base, low=-1.0, high=2.0)
     let density = weight_value(log_prob(raw, 0.5))
@@ -129,7 +129,7 @@ def test_structural_queries_share_completion_catalogues_without_real_overloads()
 def test_authored_program_let_uses_the_same_checked_mass_lowering():
     source = """object One : FinSet 1
 program model : One -> One
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let total = log_mass(Restrict(base=Normal(loc=a, scale=1.0), low=-1.0, high=2.0))
     return a
 export model
@@ -173,7 +173,7 @@ def test_program_distribution_locals_are_shared_checked_constructions(through_ca
 define query(d : Sampleable[Real]) : LogWeight !{{}} =
     return log_mass(d)
 program model : One -> One
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let base = Normal(loc=a, scale=1.0)
     let restricted = Restrict(base=base, low=-1.0, high=2.0)
     {call}

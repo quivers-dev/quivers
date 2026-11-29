@@ -472,7 +472,7 @@ def _auxiliary_draw(
         try:
             module = parse(
                 "program prior : Input -> Output\n"
-                f"    sample prior_value <- {expression}\n"
+                f"    let prior_value <- sample {expression}\n"
                 "    return prior_value\n"
             )
         except ParseError as error:

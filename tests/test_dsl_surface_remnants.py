@@ -246,7 +246,7 @@ def test_doc_comments_attach_to_declarations() -> None:
 
     #! A toy program.
     program p : A -> A
-        sample x <- g
+        let x <- sample g
         return x
     """
     mod = parse(textwrap.dedent(src))

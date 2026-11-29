@@ -4,6 +4,6 @@
 object Obs : Real 4
 morphism cauchy_kernel : Obs -> Obs [role=kernel] ~ Cauchy(loc=0.0, scale=1.0)
 program cauchy_fixture : Obs -> Obs
-    sample x <- cauchy_kernel
+    let x <- sample cauchy_kernel
     return x
 export cauchy_fixture

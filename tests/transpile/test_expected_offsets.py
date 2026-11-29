@@ -156,7 +156,7 @@ _HALF_FAMILY_PROBE_SOURCE = """object Resp : FinSet 3
 object Val : Real 1
 
 program probe : Resp -> Val
-    sample v <- {call}
+    let v <- sample {call}
     observe y : Resp <- Normal(loc=v, scale=1.0)
     return v
 
@@ -240,9 +240,9 @@ object Resp : FinSet 5
 object Weights : Real 3
 
 program probe : Resp -> Weights
-    sample probs <- Dirichlet(concentration=1.0) [over=Component]
-    sample mu : Component <- Normal(loc=0.0, scale=5.0)
-    sample sigma : Component <- HalfNormal(scale=1.0)
+    let probs <- sample Dirichlet(concentration=1.0) [over=Component]
+    let mu : Component <- sample Normal(loc=0.0, scale=5.0)
+    let sigma : Component <- sample HalfNormal(scale=1.0)
     observe r : Resp <- MixtureNormal(weights=probs, loc=mu, scale=sigma)
     return probs
 
@@ -253,8 +253,8 @@ object Batch : FinSet 4
 object Val : Real 1
 
 program probe : Batch -> Val
-    sample conc1 : Arm <- HalfCauchy(scale=2.0)
-    sample conc0 : Arm <- HalfCauchy(scale=2.0)
+    let conc1 : Arm <- sample HalfCauchy(scale=2.0)
+    let conc0 : Arm <- sample HalfCauchy(scale=2.0)
 
     let a = conc1[arm_idx]
     let b = conc0[arm_idx]
@@ -268,8 +268,8 @@ export probe
 object Val : Real 1
 
 program probe : Resp -> Val
-    sample a <- HalfNormal(scale=2.0)
-    sample b <- HalfNormal(scale=2.0)
+    let a <- sample HalfNormal(scale=2.0)
+    let b <- sample HalfNormal(scale=2.0)
     observe y : Resp <- Kumaraswamy(concentration1=a, concentration0=b)
     return a
 
@@ -279,7 +279,7 @@ export probe
 object Val : Real 1
 
 program probe : Resp -> Val
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     score penalty = -0.5 * a * a
     observe y : Resp <- Normal(loc=a, scale=1.0)
     return a
@@ -893,7 +893,7 @@ def _axis_names(step: SampleStep | ObserveStep) -> tuple[str, ...]:
 
         A folded family is scored elementwise, so the folding factor of two
         applies once per coordinate whether the coordinate sits on a batch
-        axis (`sample s : Coef <- HalfCauchy(scale=1.0)`) or on an event axis
+        axis (`let s : Coef <- sample HalfCauchy(scale=1.0)`) or on an event axis
     (`[over=...]`). Both thus multiply the factor count. When an
         `[over=..., iid_over=...]` clause is present it is authoritative and
         the bare index is not counted again, since the index axis reappears

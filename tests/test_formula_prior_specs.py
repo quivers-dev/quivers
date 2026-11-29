@@ -287,7 +287,7 @@ def test_sampled_shrinkage_joint_all_latent_gradients_and_reference_match_torch(
         ).log_joint
         assert reference == pytest.approx(density.item(), abs=2e-11)
         source = module_to_source(module)
-        assert source.count("sample beta_x ") == 1
+        assert source.count("let beta_x <- sample ") == 1
         assert "prior_shared" in source
 
 
@@ -419,7 +419,7 @@ def test_single_coordinate_r2d2_has_no_degenerate_simplex_and_validates_blocks()
     source = formula_to_qvr(
         "y~0+x", data=_frame(), priors=PriorSpec(distribution=R2D2())
     )
-    assert "sample prior_0_allocation" not in source
+    assert "let prior_0_allocation" not in source
     assert "let prior_0_allocation" in source
     with pytest.raises(ValueError, match="cons_D2 must have length 2"):
         formula_to_qvr(

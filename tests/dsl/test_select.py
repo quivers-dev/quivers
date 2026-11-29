@@ -26,8 +26,8 @@ object Row : FinSet 1
 object H : FinSet 4
 object Pos : FinSet 3
 program p : Row -> Row
-    sample v : H <- Normal(loc=0.0, scale=1.0)
-    sample s <- Normal(loc=0.0, scale=1.0)
+    let v : H <- sample Normal(loc=0.0, scale=1.0)
+    let s <- sample Normal(loc=0.0, scale=1.0)
     let clipped = select(v > 0.0, v, 0.1 * v)
     let hinge = select(s < 0.5, s, 1.0 - s)
     let positive = real(v > 0.2)
@@ -163,7 +163,7 @@ def test_the_gradient_is_finite_where_the_untaken_branch_is_finite() -> None:
 object Row : FinSet 1
 object H : FinSet 3
 program p : Row -> Row
-    sample v : H <- Normal(loc=2.0, scale=1.0)
+    let v : H <- sample Normal(loc=2.0, scale=1.0)
     let g = select(v > 2.0, log(v), v * v)
     let total = sum(g)
     observe y <- Normal(loc=total, scale=1.0)
@@ -205,8 +205,8 @@ object Row : FinSet 1
 object H : FinSet 4
 object G : FinSet 3
 program p : Row -> Row
-    sample v : H <- Normal(loc=0.0, scale=1.0)
-    sample w : G <- Normal(loc=0.0, scale=1.0)
+    let v : H <- sample Normal(loc=0.0, scale=1.0)
+    let w : G <- sample Normal(loc=0.0, scale=1.0)
     LET
     observe y <- Normal(loc=0.0, scale=1.0)
     return y

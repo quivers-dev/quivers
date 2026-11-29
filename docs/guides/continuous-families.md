@@ -505,8 +505,8 @@ scale is a `let`:
 object Item : FinSet 20
 
 program sticks : Item -> Item
-    sample weight_logit : Item <- LogitBeta(concentration1=1.0, concentration0=0.01)
-    sample log_rate <- LogGamma(concentration=0.001, rate=1.0)
+    let weight_logit : Item <- sample LogitBeta(concentration1=1.0, concentration0=0.01)
+    let log_rate <- sample LogGamma(concentration=0.001, rate=1.0)
     let weight = sigmoid(weight_logit)
     let rate = exp(log_rate)
     observe y : Item <- Normal(loc=weight, scale=1.0)
@@ -888,7 +888,7 @@ separate named event axes, including rectangular matrices.
 object Row : FinSet 2
 object Col : FinSet 3
 program matrix_prior : Row -> Row
-    sample weights <- MatrixNormal(loc=[[0.0,0.0,0.0],[0.0,0.0,0.0]], row_scale_tril=[[1.2,0.0],[0.3,0.8]], col_scale_tril=[[0.7,0.0,0.0],[-0.2,1.1,0.0],[0.1,0.3,0.9]]) [over=[Row,Col]]
+    let weights <- sample MatrixNormal(loc=[[0.0,0.0,0.0],[0.0,0.0,0.0]], row_scale_tril=[[1.2,0.0],[0.3,0.8]], col_scale_tril=[[0.7,0.0,0.0],[-0.2,1.1,0.0],[0.1,0.3,0.9]]) [over=[Row,Col]]
     return weights
 export matrix_prior
 ```

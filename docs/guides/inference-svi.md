@@ -127,8 +127,8 @@ from quivers.inference import AutoNormalGuide, ELBO, SVI
 model = loads("""
 object Obs : FinSet 3
 program model : Obs -> Obs
-    sample mu <- Normal(loc=0.0, scale=1.0)
-    sample sigma <- HalfNormal(scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    let sigma <- sample HalfNormal(scale=1.0)
     observe y : Obs <- Normal(loc=mu, scale=sigma)
     return mu
 export model
@@ -293,7 +293,7 @@ morphism prior : UnitSpace -> Latent ~ Normal
 morphism decoder : Latent -> ObsSpace [param_source=mlp(32)] ~ Normal
 
 program vae : UnitSpace -> ObsSpace
-    sample z <- prior
+    let z <- sample prior
     observe y <- decoder(z)
     return y
 
@@ -541,7 +541,7 @@ plate's factor alone. A trace records each scaled site's factor as
 object Item : FinSet 40
 
 program mean_model : Item -> Item
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Item <- Normal(loc=mu, scale=1.0)
     return mu
 
@@ -659,7 +659,7 @@ program = loads("""
 object Row : FinSet 100
 object Value : Real 1
 program regression : Row -> Value
-    sample w <- Normal(loc=0.0, scale=1.0)
+    let w <- sample Normal(loc=0.0, scale=1.0)
     let mu = w * predictor
     observe y : Row <- Normal(loc=mu, scale=0.1)
     return y

@@ -4,6 +4,6 @@
 object Obs : Real 4
 morphism chi2_kernel : Obs -> Obs [role=kernel] ~ Chi2(df=3.0)
 program chi2_fixture : Obs -> Obs
-    sample x <- chi2_kernel
+    let x <- sample chi2_kernel
     return x
 export chi2_fixture

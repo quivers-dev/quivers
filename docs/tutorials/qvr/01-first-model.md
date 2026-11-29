@@ -40,9 +40,9 @@ $$
     object Item : FinSet 100
 
     program regression : Item -> Item
-        sample sigma  <- HalfNormal(scale=1.0)
-        sample beta_0 <- Normal(loc=0.0, scale=5.0)
-        sample beta_1 <- Normal(loc=0.0, scale=2.0)
+        let sigma  <- sample HalfNormal(scale=1.0)
+        let beta_0 <- sample Normal(loc=0.0, scale=5.0)
+        let beta_1 <- sample Normal(loc=0.0, scale=2.0)
         let mu = beta_0 + beta_1 * x_design
         observe y : Item <- Normal(loc=mu, scale=sigma)
         return y
@@ -85,7 +85,7 @@ The QVR declarations, in order:
 |---|---|
 | `object Item : FinSet 100` | A finite set `Item` of size 100 that indexes the rows of the data. |
 | `program regression : Item -> Item` | A probabilistic program with domain `Item` and codomain `Item`. |
-| `sample sigma <- HalfNormal(scale=1.0)` | Draw a latent variable, as `pm.HalfNormal(...)` in PyMC or `numpyro.sample(...)` in NumPyro. |
+| `let sigma <- sample HalfNormal(scale=1.0)` | Draw a latent variable, as `pm.HalfNormal(...)` in PyMC or `numpyro.sample(...)` in NumPyro. |
 | `let mu = beta_0 + beta_1 * x_design` | A deterministic binding. `x_design` is bound nowhere in the program, so the compiler records it as a *data input*: a name the program reads but does not bind, given at run time with the observations (Stan's `data` block plays the same part). |
 | `observe y : Item <- Normal(loc=mu, scale=sigma)` | A vectorized observe statement, one draw for each element of `Item`. At inference time `y` takes its observed value, and the step adds its log likelihood to the program's log joint density. |
 
@@ -96,7 +96,7 @@ The compiler infers which of four *effects* a program body performs:
 | Effect | Meaning | Performed by |
 |---|---|---|
 | `Pure` | no draws and no conditioning | `let` only |
-| `Sample` | draws latent variables | `sample v <- F(...)` |
+| `Sample` | draws latent variables | `let v <- sample F(...)` |
 | `Score` | conditions on observations | `observe v <- F(...)` |
 | `Marginal` | sums out a discrete latent variable | `marginalize z : K <- ...` with an indented body |
 
@@ -135,9 +135,9 @@ REGRESSION_SRC = """
 object Item : FinSet 100
 
 program regression : Item -> Item
-    sample sigma  <- HalfNormal(scale=1.0)
-    sample beta_0 <- Normal(loc=0.0, scale=5.0)
-    sample beta_1 <- Normal(loc=0.0, scale=2.0)
+    let sigma <- sample HalfNormal(scale=1.0)
+    let beta_0 <- sample Normal(loc=0.0, scale=5.0)
+    let beta_1 <- sample Normal(loc=0.0, scale=2.0)
     let mu = beta_0 + beta_1 * x_design
     observe y : Item <- Normal(loc=mu, scale=sigma)
     return y

@@ -7,6 +7,7 @@ from typing import cast
 
 import didactic.api as dx
 import torch.nn as nn
+from quivers.dsl.composite_lets import ModelBindError, validate_model_binds
 from quivers.dsl.markov_chains import chain_cells
 from quivers.continuous.deterministic import LearnedFunction
 from quivers.core.algebras import PRODUCT_FUZZY, Algebra
@@ -188,6 +189,10 @@ class Compiler(
         self._family_catalog = families
         self._distribution_families = families if families is not None else FAMILIES
         _check_named_law_calls(module, self._distribution_families, file_path)
+        try:
+            validate_model_binds(module)
+        except ModelBindError as error:
+            raise CompileError(error.explanation, error.step.line, error.step.col) from error
         self._qiec_module: QiecModule | None = None
         self._closed_interpretations: tuple[ClosedInterpretationBinding, ...] = ()
         self._packed_interpretations: tuple[

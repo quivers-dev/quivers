@@ -14,11 +14,11 @@
 # Tier-3 hard-geometry stress.
 object Obs : FinSet 1
 program ill_conditioned_mvn : Obs -> Obs
-    sample x_1 <- Normal(loc=0.0, scale=100.0)
-    sample x_2 <- Normal(loc=0.0, scale=10.0)
-    sample x_3 <- Normal(loc=0.0, scale=1.0)
-    sample x_4 <- Normal(loc=0.0, scale=0.1)
-    sample x_5 <- Normal(loc=0.0, scale=0.01)
+    let x_1 <- sample Normal(loc=0.0, scale=100.0)
+    let x_2 <- sample Normal(loc=0.0, scale=10.0)
+    let x_3 <- sample Normal(loc=0.0, scale=1.0)
+    let x_4 <- sample Normal(loc=0.0, scale=0.1)
+    let x_5 <- sample Normal(loc=0.0, scale=0.01)
     observe y_1 <- Normal(loc=x_1, scale=0.1)
     observe y_2 <- Normal(loc=x_2, scale=0.1)
     observe y_3 <- Normal(loc=x_3, scale=0.1)

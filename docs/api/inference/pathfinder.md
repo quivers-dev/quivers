@@ -34,7 +34,7 @@ from quivers.modeling import Model, PathfinderMethod
 source = """object Row : FinSet _
 object Out : Real 1
 program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
     return b

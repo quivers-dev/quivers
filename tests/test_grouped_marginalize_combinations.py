@@ -42,8 +42,8 @@ class TestSurfaceCombinations:
         object K_inner : FinSet 2
 
         program nested_prod : Resp -> Resp
-            sample probs_outer : K_outer <- HalfNormal(scale=1.0)
-            sample probs_inner : K_inner <- HalfNormal(scale=1.0)
+            let probs_outer : K_outer <- sample HalfNormal(scale=1.0)
+            let probs_inner : K_inner <- sample HalfNormal(scale=1.0)
             marginalize outer : K_outer <- Categorical(probs=probs_outer) [over=Item]
                 marginalize inner : K_inner <- Categorical(probs=probs_inner) [over=[Item, Subj]]
                     observe r : Resp <- HalfNormal(scale=1.0) [via=[item_idx, subj_idx]]
@@ -68,8 +68,8 @@ class TestSurfaceCombinations:
         object K_inner : FinSet 2
 
         program mixed_reds : Resp -> Resp
-            sample probs_outer : K_outer <- HalfNormal(scale=1.0)
-            sample probs_inner : K_inner <- HalfNormal(scale=1.0)
+            let probs_outer : K_outer <- sample HalfNormal(scale=1.0)
+            let probs_inner : K_inner <- sample HalfNormal(scale=1.0)
             marginalize outer : K_outer <- Categorical(probs=probs_outer) [over=Item, reduction=logsumexp]
                 marginalize inner : K_inner <- Categorical(probs=probs_inner) [over=Subj, reduction=sum]
                     observe r : Resp <- HalfNormal(scale=1.0) [via=inner_idx]
@@ -97,10 +97,10 @@ class TestSurfaceCombinations:
         object K_c : FinSet 2
 
         program three_with_cont : Resp -> Resp
-            sample mu_shift <- Normal(loc=0.0, scale=1.0)
-            sample probs_a : K_a <- HalfNormal(scale=1.0)
-            sample probs_b : K_b <- HalfNormal(scale=1.0)
-            sample probs_c : K_c <- HalfNormal(scale=1.0)
+            let mu_shift <- sample Normal(loc=0.0, scale=1.0)
+            let probs_a : K_a <- sample HalfNormal(scale=1.0)
+            let probs_b : K_b <- sample HalfNormal(scale=1.0)
+            let probs_c : K_c <- sample HalfNormal(scale=1.0)
             marginalize a : K_a <- Categorical(probs=probs_a) [over=G_a]
                 marginalize b : K_b <- Categorical(probs=probs_b) [over=G_b]
                     marginalize c : K_c <- Categorical(probs=probs_c) [over=G_c]
@@ -136,10 +136,10 @@ class TestRuntimeCombinations:
         object K_c : FinSet 2
 
         program three_with_cont : Resp -> Resp
-            sample mu_shift <- Normal(loc=0.0, scale=1.0)
-            sample probs_a : K_a <- HalfNormal(scale=1.0)
-            sample probs_b : K_b <- HalfNormal(scale=1.0)
-            sample probs_c : K_c <- HalfNormal(scale=1.0)
+            let mu_shift <- sample Normal(loc=0.0, scale=1.0)
+            let probs_a : K_a <- sample HalfNormal(scale=1.0)
+            let probs_b : K_b <- sample HalfNormal(scale=1.0)
+            let probs_c : K_c <- sample HalfNormal(scale=1.0)
             marginalize a : K_a <- Categorical(probs=probs_a) [over=G_a]
                 marginalize b : K_b <- Categorical(probs=probs_b) [over=G_b]
                     marginalize c : K_c <- Categorical(probs=probs_c) [over=G_c]
@@ -174,8 +174,8 @@ class TestRuntimeCombinations:
         object K_inner : FinSet 2
 
         program nested_prod : Resp -> Resp
-            sample probs_outer : K_outer <- HalfNormal(scale=1.0)
-            sample probs_inner : K_inner <- HalfNormal(scale=1.0)
+            let probs_outer : K_outer <- sample HalfNormal(scale=1.0)
+            let probs_inner : K_inner <- sample HalfNormal(scale=1.0)
             marginalize outer : K_outer <- Categorical(probs=probs_outer) [over=Item]
                 marginalize inner : K_inner <- Categorical(probs=probs_inner) [over=[Item, Subj]]
                     observe r : Resp <- HalfNormal(scale=1.0) [via=[item_idx, subj_idx]]

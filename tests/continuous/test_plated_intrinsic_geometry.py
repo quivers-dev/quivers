@@ -19,7 +19,7 @@ object R : FinSet {rows}
 object C : FinSet {cols}
 object Out : Real 1
 program p(loc:Tensor[Real]([R,C]), U:Tensor[Real]([R,R]), V:Tensor[Real]([C,C])) : Plate -> Out
-    sample M : Plate <- MatrixNormal(loc=loc,row_covariance=U,col_covariance=V) [over=[R,C]]
+    let M : Plate <- sample MatrixNormal(loc=loc,row_covariance=U,col_covariance=V) [over=[R,C]]
     return M
 export p
 """).morphism

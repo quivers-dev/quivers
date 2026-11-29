@@ -72,7 +72,7 @@ export measure
     else:
         definitions = """
 program measure(p : Real) : UnitInput -> Output
-    sample flip <- Bernoulli(probs=p)
+    let flip <- sample Bernoulli(probs=p)
     return flip
 export measure
 """

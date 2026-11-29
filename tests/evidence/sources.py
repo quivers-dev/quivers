@@ -120,7 +120,7 @@ object G : FinSet 2
 object Obs : FinSet 4
 object V : Real 1
 program mixture : Obs -> V
-    sample prior <- Dirichlet(concentration=1.0) [over=K]
+    let prior <- sample Dirichlet(concentration=1.0) [over=K]
     marginalize a : K <- Categorical(probs=prior) [over=G]
         let rate = 0.125 + 0.5 * real(a)
         observe y : Obs <- Bernoulli(probs=rate) [via=idx]
@@ -134,7 +134,7 @@ object K : FinSet 2
 object Obs : FinSet 4
 object V : Real 1
 program mixture : Obs -> V
-    sample prior <- Dirichlet(concentration=1.0) [over=K]
+    let prior <- sample Dirichlet(concentration=1.0) [over=K]
     marginalize a : K <- Categorical(probs=prior) [reduction=logsumexp]
         let rate = 0.125 + 0.5 * real(a)
         observe y : Obs <- Bernoulli(probs=rate)
@@ -153,10 +153,10 @@ program hmm_step(symbol, z_prev) : Symbol * State -> State
     return z
 define chain = scan(hmm_step, init=initial_row)
 program hmm : Symbol -> StateProbs
-    sample initial_row <- Dirichlet(concentration=1.0) [over=State]
-    sample transition_rows : State <- Dirichlet(concentration=1.0) [over=State, iid_over=State]
-    sample emission_rows : State <- Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    sample path <- chain
+    let initial_row <- sample Dirichlet(concentration=1.0) [over=State]
+    let transition_rows : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
+    let emission_rows : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
+    let path <- apply chain
     return initial_row
 export hmm
 """
@@ -166,7 +166,7 @@ CONJUGATE = """
 object Unit : FinSet 1
 object V : Real 1
 program pair : Unit -> V
-    sample t <- Normal(loc=0.5, scale=2.0)
+    let t <- sample Normal(loc=0.5, scale=2.0)
     observe y <- Normal(loc=t, scale=0.5)
     return t
 export pair
@@ -177,7 +177,7 @@ BETA = """
 object Obs : FinSet 4
 object V : Real 1
 program coins : Obs -> V
-    sample theta <- Beta(concentration1=2.0, concentration0=3.0)
+    let theta <- sample Beta(concentration1=2.0, concentration0=3.0)
     observe y : Obs <- Bernoulli(probs=theta)
     return theta
 export coins
@@ -188,7 +188,7 @@ DISCRETE = """
 object Unit : FinSet 1
 object V : Real 1
 program latent : Unit -> V
-    sample a <- Bernoulli(probs=0.25)
+    let a <- sample Bernoulli(probs=0.25)
     let location = 2.0 * real(a)
     observe y <- Normal(loc=location, scale=1.0)
     return location
@@ -209,8 +209,8 @@ deduction G : Term -> Term [semiring=LogProb, start=S, depth=1, normalize=lhs]
         "b" : V = b
         "a" : V = a
 program scored : Term -> Weight
-    sample p_s <- Dirichlet(concentration=[1.0, 1.0, 1.0])
-    sample p_v <- Dirichlet(concentration=[1.0, 1.0])
+    let p_s <- sample Dirichlet(concentration=[1.0, 1.0, 1.0])
+    let p_v <- sample Dirichlet(concentration=[1.0, 1.0])
     let chart = parse(G, corpus, Sentence, ("S", p_s), ("V", p_v))
     score evidence = chart.goal_weight()
     return evidence
@@ -228,7 +228,7 @@ define triangle(n : Int) : Real !{} =
         let rest <- triangle(n - 1)
         return rest + 1.0
 program recursive : Unit -> V
-    sample t <- Normal(loc=0.0, scale=1.0)
+    let t <- sample Normal(loc=0.0, scale=1.0)
     let k <- triangle(3)
     let m = t + k
     observe y <- Normal(loc=m, scale=1.0)
@@ -249,8 +249,8 @@ decoder Dec : Trees [depth=2]
 object Unit : FinSet 1
 object V : Real 2
 program drawn : Unit -> V
-    sample h <- Normal(loc=[0.0, 0.0], scale=[1.0, 1.0])
-    sample t <- Dec(h)
+    let h <- sample Normal(loc=[0.0, 0.0], scale=[1.0, 1.0])
+    let t <- sample Dec(h)
     return h
 export drawn
 """
@@ -272,7 +272,7 @@ define flips(n : Int) : Int !{random, score} =
         else
             return 0
 program counted : Unit -> B
-    sample first <- Bernoulli(probs=0.6)
+    let first <- sample Bernoulli(probs=0.6)
     let heads <- flips(2)
     return first
 export counted
@@ -285,7 +285,7 @@ object V : Real 1
 define affine(v : Real, a : Real) : Real !{} =
     return a * v + 1.0
 program calls : Unit -> V
-    sample t <- Normal(loc=0.0, scale=1.0)
+    let t <- sample Normal(loc=0.0, scale=1.0)
     let u <- affine(t, 2.0)
     let w <- affine(u, 0.5)
     observe y <- Normal(loc=w, scale=1.0)

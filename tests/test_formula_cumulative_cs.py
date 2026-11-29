@@ -247,7 +247,7 @@ def test_grouped_linear_cs_uses_each_group_domain_and_all_profile_coordinates(fa
             **({"hu": 0.25} if family == "hurdle_cumulative" else {}),
         },
     )
-    assert source.count("sample sigma_g_Intercept ") == 1
+    assert source.count("let sigma_g_Intercept <- sample ") == 1
     compiled = loads(source)
     raw_values = {
         "intercept": 0.3,
@@ -379,7 +379,7 @@ def test_threshold_group_location_is_added_once_and_binary_profile_is_supported(
     plain = formula_to_qvr("y~x", data=frame, family=family, thresholds_by="g")
     explicit = formula_to_qvr("y~x+(1|g)", data=frame, family=family, thresholds_by="g")
     assert plain == explicit
-    assert plain.count("sample sigma_g_Intercept ") == 1
+    assert plain.count("let sigma_g_Intercept <- sample ") == 1
     assert "cutpoint_log_spacing" not in plain
     result = fit(
         "y~x",

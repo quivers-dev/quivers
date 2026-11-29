@@ -1,7 +1,7 @@
 """Instantiating a program at a draw from it.
 
-A draw from a program, ``sample theta <- sub(args)`` or
-``sample (u, v) <- sub``, denotes the program's body run in place: the
+A draw from a program, ``let theta <- program sub(args)`` or
+``let (u, v) <- program sub``, denotes the program's body run in place: the
 callee's parameters take the draw's arguments, and its steps join the
 caller's under names of the caller's own. The instantiation is a
 substitution on the callee's source steps followed by an alpha-renaming
@@ -12,7 +12,7 @@ latents.
 
 The renaming follows one convention on every runtime: a local ``z`` of a
 program drawn under the binder ``theta`` becomes ``theta$z``, and the
-name the program returns becomes the binder itself, so ``sample theta <-
+name the program returns becomes the binder itself, so ``let theta <- program
 school_effects[School](0.6)`` binds ``theta`` to the returned value and
 contributes the site ``theta$z``. A parenthesized pattern maps the
 program's returned names onto its own positionally, and a single binder

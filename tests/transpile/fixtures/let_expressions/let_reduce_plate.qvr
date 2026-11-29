@@ -3,7 +3,7 @@
 object Group : FinSet 4
 object Obs : FinSet 3
 program prog : Obs -> Obs
-    sample theta : Group <- Normal(loc=0.0, scale=1.0)
+    let theta : Group <- sample Normal(loc=0.0, scale=1.0)
     let total = sum(theta)
     observe y : Obs <- Normal(loc=total, scale=1.0)
     return y

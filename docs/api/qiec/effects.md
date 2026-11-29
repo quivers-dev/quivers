@@ -352,14 +352,14 @@ program two_shots(p : Real, mu_a : Real, mu_b : Real) : UnitInput -> Output
     return x
 
 program disjoint(p : Real, p_left : Real, p_right : Real) : UnitInput -> Output
-    sample first <- Bernoulli(probs=p)
+    let first <- sample Bernoulli(probs=p)
     let x <- selected_draw(first, p_left, p_right)
     return x
 
 program completed(p : Real, p_left : Real, p_right : Real) : UnitInput -> Output
-    sample first <- Bernoulli(probs=p)
-    sample left <- Bernoulli(probs=p_left)
-    sample right <- Bernoulli(probs=p_right)
+    let first <- sample Bernoulli(probs=p)
+    let left <- sample Bernoulli(probs=p_left)
+    let right <- sample Bernoulli(probs=p_right)
     let x <- selected_value(first, left, right)
     return x
 
@@ -1007,7 +1007,7 @@ source = """
 object Row : FinSet 4
 
 program draws : Row -> Row
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 
 export draws

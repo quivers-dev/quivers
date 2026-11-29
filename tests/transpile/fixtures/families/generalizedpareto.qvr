@@ -4,6 +4,6 @@
 object Obs : Real 4
 morphism generalizedpareto_kernel : Obs -> Obs [role=kernel] ~ GeneralizedPareto(loc=0.0, scale=1.0, concentration=0.5)
 program generalizedpareto_fixture : Obs -> Obs
-    sample x <- generalizedpareto_kernel
+    let x <- sample generalizedpareto_kernel
     return x
 export generalizedpareto_fixture

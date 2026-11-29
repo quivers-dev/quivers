@@ -34,7 +34,7 @@ def test_template_parameters_and_all_draw_calls_partition_in_original_order() ->
     result = telescopes.migrate(SOURCE)
     assert result == expected
     assert b"# Header text p(A, kernel)" in result
-    parse(result.decode())
+    parse(compose_migration("v0.64.2", "HEAD")(SOURCE).decode())
 
 
 def test_static_only_expression_calls_retain_required_runtime_parentheses() -> None:
@@ -91,7 +91,7 @@ program host : A -> Out
     assert result.index(b"K : FinSet") < result.index(b"# Static plate")
     assert result.index(b"scale : Real") < result.index(b"# Scalar setting")
     assert b"    sample z : K <- Normal(loc=0.0, scale=scale)\n    return z\n" in result
-    parse_validated_source("HEAD", result)
+    parse_validated_source("v0.65.0", result)
     assert all(line == line.rstrip(b" \t") for line in result.splitlines())
 
 
@@ -156,7 +156,7 @@ program host : Row -> Out
     return theta
 export host
 """
-    migrated = telescopes.migrate(source)
+    migrated = compose_migration("v0.64.2", "HEAD")(source)
     bound = Model(migrated.decode()).bind({})
     point = torch.tensor([0.25, -0.75])
     actual = bound.trace({"theta": point}).log_joint
@@ -173,4 +173,4 @@ program p(#{ scalar, not a separator }# scale : Real, K : FinSet, f : Mor[K, Out
     migrated = telescopes.migrate(source)
     assert migrated.count(b"#{ scalar, not a separator }#") == 1
     assert migrated.count(b"Mor[K, Out]") == 1
-    parse_validated_source("HEAD", migrated)
+    parse_validated_source("v0.65.0", migrated)

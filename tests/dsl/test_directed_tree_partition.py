@@ -108,7 +108,7 @@ def test_matrix_of_live_scores_contributes_its_exact_partition_to_the_bound_join
 object Result : Real 1
 
 program tree(root : Int, mask : Tensor[Bool]([3, 3])) : Start -> Result
-    sample z <- Normal(loc=0.0, scale=1.0)
+    let z <- sample Normal(loc=0.0, scale=1.0)
     let scores = [[0.1, z, -0.3], [-z, 0.2, 0.4], [0.3, 0.55, 0.25]]
     let mass = directed_tree_log_partition(scores, root, mask)
     let result = weight_value(mass)
@@ -237,7 +237,7 @@ def test_external_target_refusal_is_specific_to_entries_that_reach_the_query():
         SOURCE
         + """
 program ordinary : Start -> Result
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 
 export ordinary

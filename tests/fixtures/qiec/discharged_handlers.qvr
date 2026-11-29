@@ -60,8 +60,8 @@ define judged(a : Real, b : Real, w : Real) : Real !{} =
 object Row : FinSet 4
 
 program judgments : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let m <- judged(a, b, 0.25)
     observe y : Row <- Normal(loc=m, scale=1.0)
     return y

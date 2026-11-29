@@ -25,8 +25,8 @@ object Dim : FinSet 4
 object Factor : Real 4
 
 program correlation_model : Dim -> Factor
-    sample eta <- HalfNormal(scale=2.0)
-    sample chol : Dim <- LKJCholesky(concentration=eta)
+    let eta <- sample HalfNormal(scale=2.0)
+    let chol : Dim <- sample LKJCholesky(concentration=eta)
     return chol
 
 export correlation_model

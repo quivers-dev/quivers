@@ -15,9 +15,9 @@ and scalar parameters become value parameters of the computation.
 object Row : FinSet 100
 
 program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Row [effects=[Sample, Score]]
-    sample sigma <- HalfNormal(scale=1.0)
-    sample intercept <- Normal(loc=0.0, scale=5.0)
-    sample slope <- Normal(loc=0.0, scale=2.0)
+    let sigma <- sample HalfNormal(scale=1.0)
+    let intercept <- sample Normal(loc=0.0, scale=5.0)
+    let slope <- sample Normal(loc=0.0, scale=2.0)
     let mean = intercept + slope * x
     observe y : Row <- Normal(loc=mean, scale=sigma)
     return y
@@ -38,18 +38,34 @@ posterior is computed by an [inference driver](../../guides/inference-foundation
 
 | Step | Checked meaning |
 | --- | --- |
-| `sample x <- FAMILY(...)` | `Random.sample` at site `x` |
-| `sample x : Plate <- FAMILY(...)` | one draw per element of the object `Plate`, as a [plate](https://en.wikipedia.org/wiki/Plate_notation) of conditionally independent draws [@koller2009probabilistic] |
+| `let x <- sample FAMILY(...)` | `Random.sample` at site `x` |
+| `let x : Plate <- sample FAMILY(...)` | one draw per element of the object `Plate`, as a [plate](https://en.wikipedia.org/wiki/Plate_notation) of conditionally independent draws [@koller2009probabilistic] |
 | `observe y <- FAMILY(...)` | `Score.add(log_prob(FAMILY(...), y))` |
 | `score name = expression` | add the `LogWeight` `expression` |
 | `let x = expression` | pure binding |
-| `let x <- computation(args)` | bind the result of a computation call or a program call |
+| `let x <- program template[static](args)` | instantiate a program in the caller and bind its return |
+| `let x <- apply recipe` | apply a static morphism recipe or a morphism parameter |
+| `let x <- computation(args)` | bind the result of an addressed call |
 | `let xs <- traverse(values, x -> computation(x))` | call a computation once per value, in order |
 | `marginalize z : K <- FAMILY(...)` | sum the finite latent `z` out of the weight of the block it scopes |
 | `return expression` | the program's value |
 
 A program body is sequential, and a name is available to the steps after its binding. A name that
-an expression reads but no step binds is a data input of the program, not a global.
+an expression reads but no step binds is a data input of the program.
+
+A `sample` operation checks the distribution in the current model and binds the
+result at the site's address. The name can denote a distribution family or a
+morphism that constructs a law. A `program` operation instantiates a template,
+substitutes its arguments, and renames its bindings at the call site. An
+`apply` operation runs the ordered steps of a static recipe, which can contain
+both pure and probabilistic steps. If the name does not resolve to a static
+recipe, `apply` can use the term passed to a `Mor[A, B]` parameter.
+An addressed call retains a separate call frame.
+
+An `observe` step associates an observation with a checked law and scores that
+value. Its binding identifies the observation in the model’s entry interface.
+A `score` step adds the weight of its expression without introducing an
+observation input.
 
 ## Data inputs {#host-data}
 
@@ -141,7 +157,7 @@ program regression[n : Nat](
     x : Tensor[Real]([n]),
     y : Tensor[Real]([n]),
 ) : n -> Out
-    sample slope <- Normal(loc=0.0, scale=1.0)
+    let slope <- sample Normal(loc=0.0, scale=1.0)
     let mean = slope * x
     observe y : n <- Normal(loc=mean, scale=1.0)
     return slope
@@ -165,7 +181,7 @@ from quivers.dsl import loads
 static_family = loads("""
 object Out : Real 1
 program sub[n : Nat](scale : Real) : n -> Out
-    sample z : n <- Normal(loc=0.0, scale=scale)
+    let z : n <- sample Normal(loc=0.0, scale=scale)
     return z
 export sub
 """)
@@ -301,7 +317,7 @@ program weighted_regression(
     y : Tensor[Real]([Row]),
     w : Tensor[Real]([Row]),
 ) : Row -> Out
-    sample slope <- Normal(loc=0.0, scale=1.0)
+    let slope <- sample Normal(loc=0.0, scale=1.0)
     let mean = slope * x
     observe y : Row <- Normal(loc=mean, scale=1.0) [weights=w]
     return slope
@@ -353,7 +369,7 @@ and an invocation reads the extent from the data:
 object Draw : FinSet 1
 
 program simplex : Draw -> Draw
-    sample probs <- Dirichlet(concentration=alpha)
+    let probs <- sample Dirichlet(concentration=alpha)
     return probs
 
 export simplex
@@ -377,8 +393,8 @@ define standardize(x : Tensor[Real]([8]), location : Real, scale : Real) : Tenso
 object Row : FinSet 8
 
 program standardized : Row -> Row
-    sample location <- Normal(loc=0.0, scale=1.0)
-    sample scale <- HalfNormal(scale=1.0)
+    let location <- sample Normal(loc=0.0, scale=1.0)
+    let scale <- sample HalfNormal(scale=1.0)
     let z <- standardize(x, location, scale)
     observe y : Row <- Normal(loc=z, scale=1.0)
     return y
@@ -395,8 +411,8 @@ error located at the call. A datum with more axes than the parameter it fills is
 runtimes, located at the call that fixes its type. Declare the parameter as a tensor and `map` over
 it inside the computation, as `standardize` does.
 
-A program may also draw from another program with `sample x <- sub(...)`, or destructure a pair
-with `sample (a, b) <- sub(...)`. The callee's sites are prefixed by the caller's binding: `x$z` on
+A program may also draw from another program with `let x <- program sub(...)`, or destructure a pair
+with `let (a, b) <- program sub(...)`. The callee's sites are prefixed by the caller's binding: `x$z` on
 the reference machine and `x__z` in rendered targets. A call that passes only the callee's declared
 domain arguments carries the callee's remaining inputs into the caller as parameters.
 
@@ -445,7 +461,7 @@ from its trace raises an error.
 When the program declares a generative law for an observation, predictive sampling draws from
 that law and prior sampling omits the observation. Tempered inference reads the prior and
 observation contributions separately. A score without a generative law is refused by prior and
-predictive sampling. Draw from a program with `sample y <- sub(...)`.
+predictive sampling. Draw from a program with `let y <- program sub(...)`.
 
 Dynamic transpile targets emit every reachable call. The static targets state an inlined call as
 deterministic statements, Stan also accepts a callee that is a closed, monomorphic scalar
@@ -464,8 +480,8 @@ object Row : FinSet 6
 object Component : FinSet 2
 
 program mixture(x : Tensor[Real]([Item])) : Row -> Row
-    sample probs <- Dirichlet(concentration=2.0) [over=Component]
-    sample mean : Component <- Normal(loc=0.0, scale=3.0)
+    let probs <- sample Dirichlet(concentration=2.0) [over=Component]
+    let mean : Component <- sample Normal(loc=0.0, scale=3.0)
     marginalize z : Component <- Categorical(probs=probs) [over=Item, reduction=logsumexp]
         let center = mean[z] + x
         observe y : Row <- Normal(loc=center, scale=1.0) [via=item_idx]
@@ -559,7 +575,11 @@ open extent:
 
 <!-- compile: false -->
 ```qvr
-sample hidden <- token_embedding >> scan(cell)
+define recurrent = token_embedding >> scan(cell)
+
+program encode : Token -> State
+    let hidden <- apply recurrent
+    return hidden
 ```
 
 The step program takes one position's entry and the previous state, draws the elements of the chain
@@ -664,14 +684,14 @@ morphism transition : Driver * State -> State ~ Normal
 morphism emission : State -> Obs ~ Normal
 
 program step(u_t, s_prev) : Driver * State -> State
-    sample s <- transition(u_t, s_prev)
+    let s <- sample transition(u_t, s_prev)
     observe o <- emission(s)
     return s
 
 define run_all = scan(step)
 
 program ssm : Driver -> State
-    sample h <- run_all
+    let h <- apply run_all
     return h
 
 export ssm
@@ -680,7 +700,7 @@ export ssm
 `ssm.log_joint(u, {"s@0": ..., "s@1": ..., "o": o})` scores a driver sequence `u` of shape
 `(batch, T, 2)` with $T$ latent states and the observations `o` of shape `(batch, T, 2)`.
 
-A program composes with another through `sample y <- p(x)`, or runs at every position as the cell
+A program composes with another through `let y <- program p(x)`, or runs at every position as the cell
 of `scan(p)`. A program used in `>>`, `repeat`, `stack`, `fan`, or `@` is refused on both runtimes,
 since the chain would treat it as a deterministic function of its input.
 
@@ -694,7 +714,7 @@ object Val : Real 1
 
 program sv_step(u_t, h_prev) : Val * Val -> Val
     let m = mu + phi * (h_prev - mu)
-    sample h <- Normal(loc=m, scale=sigma_h)
+    let h <- sample Normal(loc=m, scale=sigma_h)
     let vol = exp(0.5 * h)
     observe r <- Normal(loc=0.0, scale=vol)
     return h
@@ -702,12 +722,12 @@ program sv_step(u_t, h_prev) : Val * Val -> Val
 define run_all = scan(sv_step, init=h0)
 
 program volatility : Val -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
-    sample phi <- Uniform(low=-1.0, high=1.0)
-    sample sigma_h <- HalfNormal(scale=0.5)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    let phi <- sample Uniform(low=-1.0, high=1.0)
+    let sigma_h <- sample HalfNormal(scale=0.5)
     let s0 = sigma_h / sqrt(1.0 - phi * phi)
-    sample h0 <- Normal(loc=mu, scale=s0)
-    sample last <- run_all
+    let h0 <- sample Normal(loc=mu, scale=s0)
+    let last <- apply run_all
     return last
 
 export volatility
@@ -724,17 +744,17 @@ object Pair : Real 2
 
 program forward_cell(x_t, h_prev) : In * State -> State
     let m_f = 0.8 * h_prev + x_t
-    sample f <- Normal(loc=m_f, scale=0.5)
+    let f <- sample Normal(loc=m_f, scale=0.5)
     return f
 
 program backward_cell(x_t, h_prev) : In * State -> State
     let m_g = 0.6 * h_prev - x_t
-    sample g <- Normal(loc=m_g, scale=0.7)
+    let g <- sample Normal(loc=m_g, scale=0.7)
     return g
 
 program tag_cell(p_t, s_prev) : Pair * State -> State
     let m_s = p_t[0] - p_t[1] + 0.3 * s_prev
-    sample s <- Normal(loc=m_s, scale=0.6)
+    let s <- sample Normal(loc=m_s, scale=0.6)
     observe y <- Normal(loc=s, scale=0.3)
     return s
 
@@ -742,7 +762,7 @@ define both = fan(scan(forward_cell, outputs=all), scan(backward_cell, outputs=a
 define tagger = both >> scan(tag_cell, outputs=all)
 
 program bidirectional : In -> State
-    sample tags <- tagger
+    let tags <- apply tagger
     return tags
 
 export bidirectional
@@ -788,10 +808,10 @@ program hmm_step(symbol, z_prev) : Symbol * State -> State
 define chain = scan(hmm_step, init=start)
 
 program hmm : Symbol -> StartProbs
-    sample start <- Dirichlet(concentration=1.0) [over=State]
-    sample transition : State <- Dirichlet(concentration=1.0) [over=State, iid_over=State]
-    sample emission : State <- Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    sample path <- chain
+    let start <- sample Dirichlet(concentration=1.0) [over=State]
+    let transition : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
+    let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
+    let path <- apply chain
     return start
 
 export hmm
@@ -887,8 +907,8 @@ weights given as data. The value is `Real` for a codomain of width one and
 morphism proj : Feature * Feature -> Score [role=function, param_source=mlp(4), output=tanh]
 
 program p : Feature -> Score
-    sample a <- Normal(loc=0.0, scale=1.0) [over=Feature]
-    sample b <- Normal(loc=0.0, scale=1.0) [over=Feature]
+    let a <- sample Normal(loc=0.0, scale=1.0) [over=Feature]
+    let b <- sample Normal(loc=0.0, scale=1.0) [over=Feature]
     let z = 2.0 * proj(a, b) + 1.0
     observe y <- Normal(loc=z, scale=0.5)
     return z
@@ -963,8 +983,8 @@ gains one draw per layer at the head of its body:
 
 <!-- compile: false -->
 ```qvr
-sample net_param_layer0_weight : net__w0_rows <- Normal(loc=0.0, scale=s) [over=net__w0_cols, iid_over=net__w0_rows]
-sample net_param_layer0_bias <- Normal(loc=0.0, scale=s) [over=net__w0_rows]
+let net_param_layer0_weight : net__w0_rows <- sample Normal(loc=0.0, scale=s) [over=net__w0_cols, iid_over=net__w0_rows]
+let net_param_layer0_bias <- sample Normal(loc=0.0, scale=s) [over=net__w0_rows]
 ```
 
 Here `net__w<k>_rows` and `net__w<k>_cols` are finite objects of the layer's height and width. The

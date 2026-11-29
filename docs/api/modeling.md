@@ -43,7 +43,7 @@ from quivers.modeling import Model, SMCMethod
 source = """object One:FinSet 1
 object Out:Real 1
 program model(y:Real):One->Out
-    sample mu <- Normal(loc=0.0,scale=1.0)
+    let mu <- sample Normal(loc=0.0,scale=1.0)
     observe y <- Normal(loc=mu,scale=1.0)
     return mu
 export model
@@ -91,7 +91,7 @@ from quivers.modeling import Model, VariationalMethod, load_fit, save_fit
 
 artifact_source = """object Row:FinSet _
 program regression(y:Tensor[Real]([Row])):Row->Row
-    sample mu <- Normal(loc=0.0,scale=1.0)
+    let mu <- sample Normal(loc=0.0,scale=1.0)
     observe y:Row <- Normal(loc=mu,scale=1.0)
     return mu
 export regression

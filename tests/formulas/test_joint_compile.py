@@ -96,13 +96,13 @@ def test_shared_group_scale_uses_its_response_brms_default(override: bool) -> No
     )
     source = formula_to_qvr(formula, data=frame, default_priors="brms", priors=rule)
     assert (
-        "sample response_narrow__sigma_g_Intercept <- HalfStudentT(df=3.0, scale=2.5)"
+        "let response_narrow__sigma_g_Intercept <- sample HalfStudentT(df=3.0, scale=2.5)"
         in source
     )
     expected = (
         "Exponential(rate=1.5)" if override else "HalfStudentT(df=3.0, scale=14.8)"
     )
-    assert f"sample response_wide__sigma_g_Intercept <- {expected}" in source
+    assert f"let response_wide__sigma_g_Intercept <- sample {expected}" in source
 
 
 def test_joint_ordinal_coefficients_keep_each_responses_threshold_direction() -> None:

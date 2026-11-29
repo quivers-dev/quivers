@@ -44,7 +44,7 @@ def _build_nested_program(num_levels: int, n_resp: int = 8) -> str:
     obj_decls = "\n        ".join(decls)
     prog_lines = [f"program nested_{num_levels} : Resp -> Resp"]
     for i in range(num_levels):
-        prog_lines.append(f"    sample probs_{i} : K_{i} <- HalfNormal(scale=1.0)")
+        prog_lines.append(f"    let probs_{i} : K_{i} <- sample HalfNormal(scale=1.0)")
     # Only the innermost block has an index map into a response
     # plate, host data named by its ``via``; outer levels consume the
     # inner block's already-scattered tensor with identity index map.

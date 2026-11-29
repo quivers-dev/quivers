@@ -12,7 +12,7 @@ from quivers.modeling import Model
 
 SOURCE = """object Out : Real 1
 program regression[n : Nat](x : Tensor[Real]([n]), y : Tensor[Real]([n])) : n -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : n <- Normal(loc=mu, scale=1.0)
     return b
@@ -97,7 +97,7 @@ def test_unresolved_static_arguments_request_binding_evidence():
     source = """object One : FinSet 1
 object Out : Real 1
 program model[n : Nat] : One -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     return b
 export model
 """
@@ -112,7 +112,7 @@ def test_header_roundtrip_and_static_runtime_name_collision():
     with pytest.raises(QiecDiagnosticError, match="duplicate program parameter"):
         Model(SOURCE.replace("(x : Tensor", "(n : Real, x : Tensor"))
     with pytest.raises(ParseError):
-        parse(SOURCE.replace("    sample b", "    data z : Real\n    sample b"))
+        parse(SOURCE.replace("    let b", "    data z : Real\n    let b"))
 
 
 def test_inferred_entry_preserves_generic_calls_without_capturing_global_names():
@@ -121,7 +121,7 @@ def test_inferred_entry_preserves_generic_calls_without_capturing_global_names()
         + SOURCE.replace("export regression", "")
         + """object Row : FinSet 3
 program caller(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
-    sample b <- regression[3](x, y)
+    let b <- program regression[3](x, y)
     return b
 export caller
 """

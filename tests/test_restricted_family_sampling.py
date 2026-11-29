@@ -190,14 +190,14 @@ FAMILIES = {
 def _plated(family: str) -> str:
     return (
         f"object A : FinSet {N}\nobject Val : Real 1\nprogram p : A -> Val\n"
-        f"    sample w : A <- {family}\n    return w\nexport p\n"
+        f"    let w : A <- sample {family}\n    return w\nexport p\n"
     )
 
 
 def _unplated(family: str) -> str:
     return (
         "object A : FinSet 3\nobject Val : Real 1\nprogram p : A -> Val\n"
-        f"    sample w <- {family}\n    return w\nexport p\n"
+        f"    let w <- sample {family}\n    return w\nexport p\n"
     )
 
 
@@ -235,8 +235,8 @@ def test_an_unplated_restricted_site_draws_its_law(family: str) -> None:
 def test_a_plated_half_normal_with_a_sampled_scale_stays_positive() -> None:
     source = (
         "object A : FinSet 500\nobject Val : Real 1\nprogram p : A -> Val\n"
-        "    sample s <- HalfNormal(scale=1.0)\n"
-        "    sample w : A <- HalfNormal(scale=s)\n    return w\nexport p\n"
+        "    let s <- sample HalfNormal(scale=1.0)\n"
+        "    let w : A <- sample HalfNormal(scale=s)\n    return w\nexport p\n"
     )
     torch.manual_seed(0)
     w = trace(loads(source).morphism, torch.zeros(1, 1)).sites["w"].value

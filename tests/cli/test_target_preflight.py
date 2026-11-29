@@ -34,7 +34,7 @@ object Item : FinSet 3
 object Resp : FinSet 6
 object Class : FinSet 4
 program demo : Resp -> Resp
-    sample probs : Class <- HalfNormal(scale=1.0)
+    let probs : Class <- sample HalfNormal(scale=1.0)
     marginalize cls : Class <- Categorical(probs=probs) [over=Item, reduction=sum]
         observe r : Resp <- HalfNormal(scale=1.0) [via=idx]
     return probs
@@ -44,7 +44,7 @@ export demo
 ADMITTED = """\
 object Out : Real 1
 program demo(x : Real) : Out -> Out
-    sample a <- Normal(loc=x, scale=1.0)
+    let a <- sample Normal(loc=x, scale=1.0)
     return a
 export demo
 """

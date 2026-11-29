@@ -318,7 +318,7 @@ number of event dimensions $r_F$, read from the event dimension of its support i
 | 2 | `Wishart`, `InverseWishart`, `LKJCholesky`, `MatrixNormal` | a matrix along two named axes |
 
 A family may be used both as the initializer of a declaration and as an inline draw
-(`sample x <- Family(args)`), with the same parameters, support, and density.
+(`let x <- sample Family(args)`), with the same parameters, support, and density.
 
 In a declaration `morphism f : A -> B [over=E, iid=I] ~ F(args)`, the option `over` states which
 named factors of the domain and codomain are event axes, and `iid` names batch axes. Each takes one
@@ -361,11 +361,11 @@ The clause specifies the distribution of a program draw from $f$, with the event
 axes declared above. It does not place a prior on the learned table used in a morphism
 composition.
 
-A program step `sample v <- f` draws $v$ from `Family(args)` and scores it under that family, on the
+A program step `let v <- sample f` draws $v$ from `Family(args)` and scores it under that family, on the
 [compiled runtime](../guides/dsl-overview.md#compilation-pipeline) (the PyTorch implementation of a
 module), on the reference machine, and on every transpilation target that supports the declaration.
 The clause fixes the
-family's arguments, so a draw that passes arguments, `sample v <- f(x)`, is refused.
+family's arguments, so a draw that passes arguments, `let v <- sample f(x)`, is refused.
 
 Where $f$ appears in a morphism expression, such as the composition `g >> f`, the compiled runtime
 builds the same `LatentMorphism` as for a declaration without a clause: a free table initialized

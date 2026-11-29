@@ -52,8 +52,8 @@ object Token : FinSet 6
 object Mix : Real 2
 
 program lda : Token -> Mix
-    sample theta : Doc <- Dirichlet(concentration=1.0) [over=Topic, iid_over=Doc]
-    sample phi : Topic <- Dirichlet(concentration=0.5) [over=Vocab, iid_over=Topic]
+    let theta : Doc <- sample Dirichlet(concentration=1.0) [over=Topic, iid_over=Doc]
+    let phi : Topic <- sample Dirichlet(concentration=0.5) [over=Vocab, iid_over=Topic]
     let theta_tok = theta[doc_idx]
     marginalize z : Topic <- Categorical(probs=theta_tok) [over=Token]
         observe w : Token <- Categorical(probs=phi[z]) [via=token_idx]
@@ -65,7 +65,7 @@ export lda
 _GROUPED_TEMPLATE = (
     "object K : FinSet 2\nobject G : FinSet 3\nobject N : FinSet 6\n"
     "object M : Real 2\nprogram p : N -> M\n"
-    "    sample mu : K <- Normal(loc=0.0, scale=1.0)\n"
+    "    let mu : K <- sample Normal(loc=0.0, scale=1.0)\n"
     "    {marginalize}\n        {observe}\n    return mu\n"
 )
 
@@ -136,7 +136,7 @@ _CASES: list[tuple[str, str, list[tuple[str, str]]]] = [
         object Y : Real 1
         morphism f : X -> Y [role=function]
         program p : X -> Y
-            sample s <- f(x)
+            let s <- sample f(x)
             return s
         export p
         """,
@@ -146,7 +146,7 @@ _CASES: list[tuple[str, str, list[tuple[str, str]]]] = [
                 "object X : Real 2\nprogram p : X -> X\n    {s}\n    return v\n",
             ),
             (
-                "sample s <- Normal(loc=v, scale=1.0)",
+                "let s <- sample Normal(loc=v, scale=1.0)",
                 "object X : Real 2\nprogram p : X -> X\n    {s}\n    return s\n",
             ),
         ],
@@ -157,8 +157,8 @@ _CASES: list[tuple[str, str, list[tuple[str, str]]]] = [
         + """
 object Code : FinSet 24
 program p : Code -> Code
-    sample h : Code <- Normal(loc=0.0, scale=1.0)
-    sample t <- Dec(h)
+    let h : Code <- sample Normal(loc=0.0, scale=1.0)
+    let t <- sample Dec(h)
     return h
 export p
 """,

@@ -73,13 +73,13 @@ object LeafProb : Real 4
 # of leaf probabilities, one real coordinate per class.
 
 program tree_categorical : Resp -> LeafProb
-    sample a_root <- Normal(loc=0.0, scale=1.5)
-    sample a_left <- Normal(loc=0.0, scale=1.5)
-    sample a_right <- Normal(loc=0.0, scale=1.5)
-    sample sigma_v <- HalfNormal(scale=1.0)
-    sample e_root : Verb <- Normal(loc=0.0, scale=1.0)
-    sample e_left : Verb <- Normal(loc=0.0, scale=1.0)
-    sample e_right : Verb <- Normal(loc=0.0, scale=1.0)
+    let a_root <- sample Normal(loc=0.0, scale=1.5)
+    let a_left <- sample Normal(loc=0.0, scale=1.5)
+    let a_right <- sample Normal(loc=0.0, scale=1.5)
+    let sigma_v <- sample HalfNormal(scale=1.0)
+    let e_root : Verb <- sample Normal(loc=0.0, scale=1.0)
+    let e_left : Verb <- sample Normal(loc=0.0, scale=1.0)
+    let e_right : Verb <- sample Normal(loc=0.0, scale=1.0)
 
     let eta_root = a_root + sigma_v * e_root
     let eta_left = a_left + sigma_v * e_left
@@ -142,7 +142,7 @@ The multi-binder form `factor v_1 : I_1, ..., v_n : I_n in <body>` constructs a 
 
 ### Why factor and not a plate
 
-A plate-bound draw such as `sample e_root : Verb <- Normal(...)` and a factor expression are not interchangeable. The plate draws an `|Verb|`-shaped tensor of independent samples from one [kernel](https://en.wikipedia.org/wiki/Markov_kernel). The factor evaluates a deterministic body once per index and assembles the results. Use `factor` when cells need different expressions in upstream latents, as the four leaves do here.
+A plate-bound draw such as `let e_root : Verb <- sample Normal(...)` and a factor expression are not interchangeable. The plate draws an `|Verb|`-shaped tensor of independent samples from one [kernel](https://en.wikipedia.org/wiki/Markov_kernel). The factor evaluates a deterministic body once per index and assembles the results. Use `factor` when cells need different expressions in upstream latents, as the four leaves do here.
 
 ## Try it
 

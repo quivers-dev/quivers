@@ -344,8 +344,8 @@ def test_a_factor_known_only_at_run_time_is_refused_by_its_keyword(
     source = (
         "object Dim : FinSet 2\nobject One : FinSet 1\n"
         "program p : One -> One\n"
-        "    sample L : Dim <- LKJCholesky(concentration=2.0)\n"
-        f"    sample v <- {draw}\n    return v\nexport p\n"
+        "    let L : Dim <- sample LKJCholesky(concentration=2.0)\n"
+        f"    let v <- sample {draw}\n    return v\nexport p\n"
     )
     with pytest.raises(UnsupportedConstruct) as caught:
         transpile(parse(source), target=backend)
@@ -369,7 +369,7 @@ def test_a_factor_known_only_at_run_time_renders_where_the_library_takes_one(
     source = (
         "object Dim : FinSet 2\nobject One : FinSet 1\n"
         "program p : One -> One\n"
-        "    sample L : Dim <- LKJCholesky(concentration=2.0)\n"
-        f"    sample v <- {draw}\n    return v\nexport p\n"
+        "    let L : Dim <- sample LKJCholesky(concentration=2.0)\n"
+        f"    let v <- sample {draw}\n    return v\nexport p\n"
     )
     assert transpile(parse(source), target=backend)

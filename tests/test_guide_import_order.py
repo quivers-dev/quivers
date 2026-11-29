@@ -25,7 +25,7 @@ from quivers.inference import Guide
 torch.manual_seed(0)
 program = loads("""object One : FinSet 1
 program p : One -> One
-    sample z <- Normal(loc=0.0, scale=1.0)
+    let z <- sample Normal(loc=0.0, scale=1.0)
     observe y : One <- Normal(loc=z, scale=1.0)
     return z
 export p

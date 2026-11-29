@@ -78,7 +78,7 @@ SOURCE = """object Row:FinSet _
 object One:FinSet 1
 object Out:Real 1
 program p(y:Tensor[Real]([Row])) : One -> Out
-    sample b <- Normal(loc=0.0,scale=1.0)
+    let b <- sample Normal(loc=0.0,scale=1.0)
     let tilt = 0.9 * tanh(b)
     observe y:Row <- UserTilted(tilt=tilt)
     return b
@@ -208,7 +208,7 @@ object K:FinSet 3
 object One:FinSet 1
 object Out:Real 1
 program p(loc:Tensor[Real]([Row,K]), chol:Tensor[Real]([K,K]), y:Tensor[Real]([Row,K])) : One -> Out
-    sample b <- Normal(loc=0.0,scale=1.0)
+    let b <- sample Normal(loc=0.0,scale=1.0)
     observe y:Row <- UserVector(loc=loc,scale_tril=chol)[over=K]
     return b
 export p
@@ -330,7 +330,7 @@ def test_custom_signed_integer_and_boolean_parameters_keep_declared_carriers(
     source = """object One:FinSet 1
 object Out:Real 1
 program p(shift:Int,flip:Bool,y:Real) : One -> Out
-    sample b <- Normal(loc=0.0,scale=1.0)
+    let b <- sample Normal(loc=0.0,scale=1.0)
     observe y <- TypedLaw(loc=b,shift=shift,flip=flip)
     return b
 export p
@@ -420,7 +420,7 @@ def test_catalog_domains_share_proposal_rejection_without_hiding_factory_errors(
     source = """object One:FinSet 1
 object Out:Real 1
 program p(y:Real):One->Out
-    sample raw <- Normal(loc=0.0,scale=1.0)
+    let raw <- sample Normal(loc=0.0,scale=1.0)
     let scale = exp(raw)
     observe y <- ProposalNormal(loc=0.0,scale=scale)
     return raw

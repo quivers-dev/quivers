@@ -45,8 +45,8 @@ object Dim : FinSet 4
 object Factor : Real 4
 
 program correlation_model : Dim -> Factor
-    sample eta <- HalfNormal(scale=2.0)
-    sample chol : Dim <- LKJCholesky(concentration=eta)
+    let eta <- sample HalfNormal(scale=2.0)
+    let chol : Dim <- sample LKJCholesky(concentration=eta)
     return chol
 
 export correlation_model
@@ -63,7 +63,7 @@ matrices before adding a likelihood.
 
 ## Walkthrough
 
-`object Dim : FinSet 4` declares the matrix dimension. The `sample chol : Dim <- ...` line carries that as the family's matrix axis, so `LKJCholesky(eta)` produces a $4 \times 4$ lower-triangular Cholesky factor whose rows have unit Euclidean norm. `object Factor : Real 4` is the value space of one row of that factor, and the program's signature `Dim -> Factor` names it as the codomain, since the codomain of a program is the space its returned value lives in rather than an index set. The shape parameter $\eta$ is drawn from a half-Normal, giving a weakly informative prior over how strongly the correlation matrix concentrates around the identity. Downstream consumers reconstruct the correlation matrix as $\Sigma = L L^\top$ when they need the dense form.
+`object Dim : FinSet 4` declares the matrix dimension. The `let chol : Dim <- sample ...` line carries that as the family's matrix axis, so `LKJCholesky(eta)` produces a $4 \times 4$ lower-triangular Cholesky factor whose rows have unit Euclidean norm. `object Factor : Real 4` is the value space of one row of that factor, and the program's signature `Dim -> Factor` names it as the codomain, since the codomain of a program is the space its returned value lives in rather than an index set. The shape parameter $\eta$ is drawn from a half-Normal, giving a weakly informative prior over how strongly the correlation matrix concentrates around the identity. Downstream consumers reconstruct the correlation matrix as $\Sigma = L L^\top$ when they need the dense form.
 
 ## Try it
 

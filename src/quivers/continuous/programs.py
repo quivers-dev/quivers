@@ -12,17 +12,17 @@ Features
 --------
 - Single and tuple returns: ``return x`` or ``return (x, y, z)``
 - Named input parameters for product-domain sub-programs
-- Multi-argument draw steps: ``sample z <- f(x, y)``
+- Multi-argument draw steps: ``let z <- sample f(x, y)``
 - Destructuring draws from tuple-returning sub-programs:
-  ``sample (a, b) <- sub``
+  ``let (a, b) <- sample sub``
 
 Example
 -------
 Given morphisms f : A -> B and g : B -> C, the monadic program::
 
     program p : A -> C
-        sample x <- f
-        sample y <- g(x)
+        let x <- sample f
+        let y <- sample g(x)
         return y
 
 is equivalent to the composition f >> g, but the program form
@@ -32,14 +32,14 @@ non-linear variable dependency graphs.
 A program can draw a tuple from another program and destructure it::
 
     program pair : X -> R * R
-        sample a <- Normal(loc=0.0, scale=1.0)
-        sample b <- Normal(loc=a, scale=1.0)
+        let a <- sample Normal(loc=0.0, scale=1.0)
+        let b <- sample Normal(loc=a, scale=1.0)
         return (a, b)
 
     program main : X -> R
-        sample (u, v) <- pair
+        let (u, v) <- program pair
         let s = u + v
-        sample w <- Normal(loc=s, scale=1.0)
+        let w <- sample Normal(loc=s, scale=1.0)
         return w
 """
 

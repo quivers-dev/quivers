@@ -136,7 +136,7 @@ program bounded_program : Start -> Result
     return out
 
 program ordinary : Start -> Result
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 
 export bounded_program

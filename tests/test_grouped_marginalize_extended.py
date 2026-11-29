@@ -173,9 +173,9 @@ class TestNestedMarginalize:
         object K_inner : FinSet 2
 
         program triple : Resp -> Resp
-            sample probs_a : K_outer <- HalfNormal(scale=1.0)
-            sample probs_b : K_middle <- HalfNormal(scale=1.0)
-            sample probs_c : K_inner <- HalfNormal(scale=1.0)
+            let probs_a : K_outer <- sample HalfNormal(scale=1.0)
+            let probs_b : K_middle <- sample HalfNormal(scale=1.0)
+            let probs_c : K_inner <- sample HalfNormal(scale=1.0)
             marginalize outer : K_outer <- Categorical(probs=probs_a) [over=G_outer]
                 marginalize middle : K_middle <- Categorical(probs=probs_b) [over=G_middle]
                     marginalize inner : K_inner <- Categorical(probs=probs_c) [over=G_inner]
@@ -207,9 +207,9 @@ class TestNestedMarginalize:
         object K_inner : FinSet 2
 
         program triple : Resp -> Resp
-            sample probs_a : K_outer <- HalfNormal(scale=1.0)
-            sample probs_b : K_middle <- HalfNormal(scale=1.0)
-            sample probs_c : K_inner <- HalfNormal(scale=1.0)
+            let probs_a : K_outer <- sample HalfNormal(scale=1.0)
+            let probs_b : K_middle <- sample HalfNormal(scale=1.0)
+            let probs_c : K_inner <- sample HalfNormal(scale=1.0)
             marginalize outer : K_outer <- Categorical(probs=probs_a) [over=G_outer]
                 marginalize middle : K_middle <- Categorical(probs=probs_b) [over=G_middle]
                     marginalize inner : K_inner <- Categorical(probs=probs_c) [over=G_inner]
@@ -247,8 +247,8 @@ class TestNestedMarginalize:
         object K2 : FinSet 3
 
         program demo : Resp -> Resp
-            sample probs_outer : K1 <- HalfNormal(scale=1.0)
-            sample probs_inner : K2 <- HalfNormal(scale=1.0)
+            let probs_outer : K1 <- sample HalfNormal(scale=1.0)
+            let probs_inner : K2 <- sample HalfNormal(scale=1.0)
             marginalize outer : K1 <- Categorical(probs=probs_outer) [over=G1]
                 marginalize inner : K2 <- Categorical(probs=probs_inner) [over=[G1, G2]]
                     observe r : Resp <- HalfNormal(scale=1.0) [via=[outer_idx, inner_idx]]
@@ -280,7 +280,7 @@ class TestProductIndexMapSurface:
         object Class : FinSet 4
 
         program demo : Resp -> Resp
-            sample probs : Class <- HalfNormal(scale=1.0)
+            let probs : Class <- sample HalfNormal(scale=1.0)
             marginalize cls : Class <- Categorical(probs=probs) [over=[Item, Subj]]
                 observe r : Resp <- HalfNormal(scale=1.0) [via=[item_idx, subj_idx]]
             return probs
@@ -302,7 +302,7 @@ class TestProductIndexMapSurface:
         object Class : FinSet 4
 
         program demo : Resp -> Resp
-            sample probs : Class <- HalfNormal(scale=1.0)
+            let probs : Class <- sample HalfNormal(scale=1.0)
             marginalize cls : Class <- Categorical(probs=probs) [over=[Item, Subj]]
                 observe r : Resp <- HalfNormal(scale=1.0) [via=item_idx]
             return probs
@@ -332,7 +332,7 @@ class TestReductionSurface:
         object Class : FinSet 4
 
         program demo : Resp -> Resp
-            sample probs : Class <- HalfNormal(scale=1.0)
+            let probs : Class <- sample HalfNormal(scale=1.0)
             marginalize cls : Class <- Categorical(probs=probs) [over=Item, reduction=sum]
                 observe r : Resp <- HalfNormal(scale=1.0) [via=idx]
             return probs
@@ -353,7 +353,7 @@ class TestReductionSurface:
         object Class : FinSet 4
 
         program demo : Resp -> Resp
-            sample probs : Class <- HalfNormal(scale=1.0)
+            let probs : Class <- sample HalfNormal(scale=1.0)
             marginalize cls : Class <- Categorical(probs=probs) [over=Item, reduction=bogus]
                 observe r : Resp <- HalfNormal(scale=1.0) [via=idx]
             return probs
@@ -410,9 +410,9 @@ class TestSurfaceCompileErrors:
         object Class : FinSet 2
 
         program demo : Resp -> Resp
-            sample probs : Class <- HalfNormal(scale=1.0)
+            let probs : Class <- sample HalfNormal(scale=1.0)
             marginalize cls : Class <- Categorical(probs=probs) [over=Item]
-                sample other : Resp <- HalfNormal(scale=1.0)
+                let other : Resp <- sample HalfNormal(scale=1.0)
             return probs
         export demo
         """
@@ -435,7 +435,7 @@ def test_three_axis_product_index_map_dsl_compiles() -> None:
     object K : FinSet 2
 
     program triple_prod : Resp -> Resp
-        sample probs : K <- HalfNormal(scale=1.0)
+        let probs : K <- sample HalfNormal(scale=1.0)
         marginalize cls : K <- Categorical(probs=probs) [over=[A, B, C]]
             observe r : Resp <- HalfNormal(scale=1.0) [via=[idx_a, idx_b, idx_c]]
         return probs

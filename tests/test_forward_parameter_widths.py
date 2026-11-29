@@ -28,9 +28,9 @@ object Row : FinSet 3
 object Val : Real 1
 
 program p : Row -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
-    sample sig <- HalfNormal(scale=1.0)
-    sample z : Row <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    let sig <- sample HalfNormal(scale=1.0)
+    let z : Row <- sample Normal(loc=0.0, scale=1.0)
 {lets}
     observe y : Row <- Normal(loc={loc}, scale={scale})
     return y
@@ -96,9 +96,9 @@ UNPLATED = """
 object Hidden : Real 2
 
 program p : Hidden -> Hidden
-    sample sigma <- HalfNormal(scale=1.0)
+    let sigma <- sample HalfNormal(scale=1.0)
     let m = base * 2.0
-    sample s <- Normal(loc={loc}, scale={scale})
+    let s <- sample Normal(loc={loc}, scale={scale})
     return s
 
 export p
@@ -147,8 +147,8 @@ object Row : FinSet 3
 object Val : Real 1
 
 program shifted : Row -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
-    sample z : Row <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    let z : Row <- sample Normal(loc=0.0, scale=1.0)
     let m = mu + z
     observe y : Row <- Normal(loc=m, scale=se)
     return y

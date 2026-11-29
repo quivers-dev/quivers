@@ -4,6 +4,6 @@
 object Obs : Real 4
 morphism continuousbernoulli_kernel : Obs -> Obs [role=kernel] ~ ContinuousBernoulli(probs=0.5)
 program continuousbernoulli_fixture : Obs -> Obs
-    sample x <- continuousbernoulli_kernel
+    let x <- sample continuousbernoulli_kernel
     return x
 export continuousbernoulli_fixture

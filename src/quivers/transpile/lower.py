@@ -833,7 +833,7 @@ def _apply_declared_bounds(
     """Narrow a family's support by the ``{low=..., high=...}`` box
     the binding's own axis objects declare.
 
-    ``sample z : Batch <- Normal(0, 1) [over=Rate]`` with
+    ``let z : Batch <- sample Normal(0, 1) [over=Rate]`` with
     ``object Rate : Real 3 {low=0.0, high=1.0}`` draws a value of
     `Rate`, so the value lives in ``[0, 1]^3``: the family's real
     support intersected with the declared box. A box on a support

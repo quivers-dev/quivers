@@ -1,6 +1,6 @@
 """A vector family's index annotation is its event axis unless its arguments fix another.
 
-``sample w : K <- Dirichlet(concentration=2.0)`` is one point of the
+``let w : K <- sample Dirichlet(concentration=2.0)`` is one point of the
 ``K``-simplex on the checked path and on the compiled runtime; a list
 argument of another length makes the annotation a plate. A draw whose
 event size nothing determines is refused at compile time with its
@@ -45,7 +45,7 @@ def _checked_shape(program) -> tuple[int, ...]:  # type: ignore[no-untyped-def]
 def test_an_annotated_dirichlet_is_one_point_of_the_annotated_simplex(
     concentration: str,
 ) -> None:
-    program = _program(f"sample w : K <- Dirichlet(concentration={concentration})")
+    program = _program(f"let w : K <- sample Dirichlet(concentration={concentration})")
     assert _checked_shape(program) == (5,)
     w = trace(program.morphism, torch.zeros(1, 1)).sites["w"].value
     assert w.numel() == 5
@@ -57,7 +57,7 @@ def test_an_annotated_dirichlet_is_one_point_of_the_annotated_simplex(
 
 
 def test_a_list_of_another_length_makes_the_annotation_a_plate() -> None:
-    program = _program("sample w : Item <- Dirichlet(concentration=[1.0, 2.0, 3.0])")
+    program = _program("let w : Item <- sample Dirichlet(concentration=[1.0, 2.0, 3.0])")
     w = trace(program.morphism, torch.zeros(1, 1)).sites["w"].value
     assert tuple(w.shape) == (4, 3)
     torch.testing.assert_close(w.sum(-1), torch.ones(4))
@@ -65,7 +65,7 @@ def test_a_list_of_another_length_makes_the_annotation_a_plate() -> None:
 
 def test_an_annotated_one_hot_categorical_is_one_vector_over_the_classes() -> None:
     program = _program(
-        "sample w : K <- OneHotCategorical(probs=[0.1, 0.2, 0.3, 0.2, 0.2])"
+        "let w : K <- sample OneHotCategorical(probs=[0.1, 0.2, 0.3, 0.2, 0.2])"
     )
     w = trace(program.morphism, torch.zeros(1, 1)).sites["w"].value
     assert w.numel() == 5
@@ -75,7 +75,7 @@ def test_an_annotated_one_hot_categorical_is_one_vector_over_the_classes() -> No
 def test_explicit_one_coordinate_codomain_fixes_the_singleton_simplex() -> None:
     # The declared Real 1 codomain fixes extent 1 on both checked and native
     # paths; it is not an unsized vector or an invented minimum dimension.
-    program = _program("sample w <- Dirichlet(concentration=2.0)")
+    program = _program("let w <- sample Dirichlet(concentration=2.0)")
     point = torch.ones(1)
     torch.testing.assert_close(
         program.morphism.log_joint(torch.zeros(1, 1), {"w": point}).sum(),
@@ -90,16 +90,16 @@ def test_explicit_one_coordinate_codomain_fixes_the_singleton_simplex() -> None:
 
 def test_a_vector_family_the_runtime_cannot_size_is_refused_at_its_draw() -> None:
     with pytest.raises(CompileError, match="one variate over 'K'") as raised:
-        _program("sample w : K <- LogisticNormal(loc=0.0, scale=1.0)")
+        _program("let w : K <- sample LogisticNormal(loc=0.0, scale=1.0)")
     assert "line 7" in str(raised.value)
 
 
 @pytest.mark.parametrize(
     "step",
     [
-        "sample w <- Dirichlet(concentration=[2.0])",
-        "sample w : K <- Dirichlet(concentration=2.0)",
-        "sample w <- Dirichlet(concentration=2.0) [over=K]",
+        "let w <- sample Dirichlet(concentration=[2.0])",
+        "let w : K <- sample Dirichlet(concentration=2.0)",
+        "let w <- sample Dirichlet(concentration=2.0) [over=K]",
     ],
 )
 def test_explicit_singleton_evidence_retains_the_unique_simplex_point(step):

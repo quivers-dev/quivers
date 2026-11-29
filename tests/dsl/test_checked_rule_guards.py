@@ -65,15 +65,15 @@ define mass(rows : Guarded__Outcomes) : Real !{} =
             return exp(weight)
 
 program scalar : Token -> Result
-    sample p_a <- Dirichlet(concentration=[1.0, 1.0])
-    sample p_s <- Dirichlet(concentration=[1.0, 1.0, 1.0])
+    let p_a <- sample Dirichlet(concentration=[1.0, 1.0])
+    let p_s <- sample Dirichlet(concentration=[1.0, 1.0, 1.0])
     let chart = parse(Guarded, sentence, ("A", p_a), ("S", p_s))
     score observed = chart.goal_weight()
     return observed
 
 program packed : Token -> Result
-    sample p_a <- Dirichlet(concentration=[1.0, 1.0])
-    sample p_s <- Dirichlet(concentration=[1.0, 1.0, 1.0])
+    let p_a <- sample Dirichlet(concentration=[1.0, 1.0])
+    let p_s <- sample Dirichlet(concentration=[1.0, 1.0, 1.0])
     let rows = parse_outcomes(Guarded, sentence, "item", ("A", p_a), ("S", p_s))
     let observed <- mass(rows)
     score response = log(observed)
@@ -83,7 +83,7 @@ program packed : Token -> Result
 
 INDEPENDENT = """\
 program independent : Token -> Result
-    sample value <- Normal(loc=0.0, scale=1.0)
+    let value <- sample Normal(loc=0.0, scale=1.0)
     return value
 """
 

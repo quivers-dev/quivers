@@ -49,7 +49,7 @@ instance random : Random
 instance score : Score
 
 program prog : Obs -> Obs
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- shift(a, 2.0)
     let c <- noisy(b)
     observe y : Obs <- Normal(loc=c, scale=0.5)
@@ -208,12 +208,12 @@ _TEMPLATE = """\
 object School : FinSet 8
 object Effect : Real 1
 program school_effects[K : FinSet](spread : Real) : K -> Effect
-    sample z : K <- Normal(loc=0.0, scale=1.0)
+    let z : K <- sample Normal(loc=0.0, scale=1.0)
     let effect = spread * z
     return effect
 program pooled : School -> Effect
-    sample theta <- school_effects[School](0.6)
-    sample sigma <- LogNormal(loc=0.0, scale=0.5)
+    let theta <- program school_effects[School](0.6)
+    let sigma <- sample LogNormal(loc=0.0, scale=0.5)
     observe y : School <- Normal(loc=theta, scale=sigma)
     return theta
 export pooled

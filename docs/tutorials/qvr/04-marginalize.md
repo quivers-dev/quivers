@@ -15,9 +15,9 @@ Each observation comes from one of two Normal components, and the component is u
     object Component : FinSet 2
     object Weights : Real 2
     program gmm : Item -> Weights [effects=[Sample, Score, Marginal]]
-        sample probs <- Dirichlet(concentration=1.0) [over=Component]
-        sample mu_k : Component <- Normal(loc=0.0, scale=5.0)
-        sample sd_k : Component <- HalfNormal(scale=1.0)
+        let probs <- sample Dirichlet(concentration=1.0) [over=Component]
+        let mu_k : Component <- sample Normal(loc=0.0, scale=5.0)
+        let sd_k : Component <- sample HalfNormal(scale=1.0)
 
         marginalize z : Component <- Categorical(probs=probs) [over=Item]
             observe y : Item <- Normal(loc=mu_k[z], scale=sd_k[z]) [via=item_idx]
@@ -81,9 +81,9 @@ object Component : FinSet 2
 object Weights : Real 2
 
 program gmm : Item -> Weights
-    sample probs <- Dirichlet(concentration=1.0) [over=Component]
-    sample mu_k : Component <- Normal(loc=0.0, scale=5.0)
-    sample sd_k : Component <- HalfNormal(scale=1.0)
+    let probs <- sample Dirichlet(concentration=1.0) [over=Component]
+    let mu_k : Component <- sample Normal(loc=0.0, scale=5.0)
+    let sd_k : Component <- sample HalfNormal(scale=1.0)
 
     marginalize z : Component <- Categorical(probs=probs) [over=Item]
         observe y : Item <- Normal(loc=mu_k[z], scale=sd_k[z]) [via=item_idx]
@@ -128,9 +128,9 @@ object Group : FinSet 20
 object Component : FinSet 3
 object Weights : Real 3
 program grouped_mixture : Item -> Weights [effects=[Sample, Score, Marginal]]
-    sample probs : Group <- Dirichlet(concentration=1.0) [over=Component, iid_over=Group]
-    sample mu_k : Component <- Normal(loc=0.0, scale=5.0)
-    sample sd_k : Component <- HalfNormal(scale=1.0)
+    let probs : Group <- sample Dirichlet(concentration=1.0) [over=Component, iid_over=Group]
+    let mu_k : Component <- sample Normal(loc=0.0, scale=5.0)
+    let sd_k : Component <- sample HalfNormal(scale=1.0)
 
     marginalize z : Component <- Categorical(probs=probs) [over=Group]
         observe y : Item <- Normal(loc=mu_k[z], scale=sd_k[z]) [via=group_idx]

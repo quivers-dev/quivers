@@ -15,7 +15,7 @@ _COLLIDING_NAMES = """\
 object Obs : FinSet 4
 program prog : Obs -> Obs
     let __step_1 = 2.0
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     score first = x * x
     let __step_2 = 3.0
     score second = __step_1 + __step_2

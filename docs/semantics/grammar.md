@@ -577,8 +577,11 @@ effect              := 'Sample' | 'Score' | 'Marginal' | 'Pure'
 # External values are parameters of the program, not body steps.
 # Finite object cardinalities may be '_' for inference when data are bound.
 
-sample_step         := 'sample' var_pattern [ ':' type_expr ] '<-' IDENT
-                       [ program_arguments ] [ option_block ]
+sample_step         := 'let' var_pattern [ ':' type_expr ] '<-' model_operation
+                       IDENT [ program_arguments ] [ option_block ]
+model_operation     := 'sample' | 'program' | 'apply'
+# Model operations respectively draw from a law, instantiate a template,
+# and apply a static recipe or morphism parameter.
 # Draw options: over, iid_over.
 
 observe_step        := 'observe' IDENT [ ':' type_expr ]

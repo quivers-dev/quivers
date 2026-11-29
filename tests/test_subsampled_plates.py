@@ -54,8 +54,8 @@ _HIERARCHY = """\
 object Item : FinSet 6
 
 program hierarchy : Item -> Item
-    sample mu <- Normal(loc=0.0, scale=1.0)
-    sample z : Item <- Normal(loc=mu, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    let z : Item <- sample Normal(loc=mu, scale=1.0)
     observe y : Item <- Normal(loc=z, scale=0.5)
     return mu
 
@@ -220,10 +220,10 @@ object Col : FinSet 2
 object One : FinSet 1
 
 program plates : Row -> Row
-    sample mu <- Normal(loc=0.0, scale=1.0)
-    sample w : Row <- Normal(loc=mu, scale=1.0) [over=[Col, One]]
-    sample v : Col <- Normal(loc=mu, scale=2.0)
-    sample u : Row <- Normal(loc=mu, scale=3.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    let w : Row <- sample Normal(loc=mu, scale=1.0) [over=[Col, One]]
+    let v : Col <- sample Normal(loc=mu, scale=2.0)
+    let u : Row <- sample Normal(loc=mu, scale=3.0)
     return mu
 
 export plates
@@ -276,7 +276,7 @@ _CONJUGATE = f"""\
 object Item : FinSet {_CONJUGATE_N}
 
 program mean : Item -> Item
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Item <- Normal(loc=mu, scale=1.0)
     return mu
 
@@ -353,8 +353,8 @@ def test_minibatch_svi_fits_local_latents_in_the_subsampled_plate() -> None:
     program = loads(
         f"object Item : FinSet {size}\n\n"
         "program local : Item -> Item\n"
-        "    sample mu <- Normal(loc=0.0, scale=1.0)\n"
-        "    sample z : Item <- Normal(loc=mu, scale=1.0)\n"
+        "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
+        "    let z : Item <- sample Normal(loc=mu, scale=1.0)\n"
         "    observe y : Item <- Normal(loc=z, scale=1.0)\n"
         "    return mu\n\nexport local\n"
     ).morphism
@@ -471,7 +471,7 @@ _LOCAL = """\
 object Item : FinSet 6
 
 program local : Item -> Item
-    sample z : Item <- Normal(loc=0.0, scale=1.0)
+    let z : Item <- sample Normal(loc=0.0, scale=1.0)
     observe y : Item <- Normal(loc=z, scale=0.5)
     return z
 

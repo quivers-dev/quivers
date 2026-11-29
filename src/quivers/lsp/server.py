@@ -57,7 +57,7 @@ from quivers.dsl.ast_nodes import (
     TypeFromExpr,
     TypeInitializer,
 )
-from quivers.dsl.ast_nodes.program_steps import CallStep
+from quivers.dsl.ast_nodes.program_steps import MODEL_BIND_OPERATIONS, CallStep
 from quivers.dsl.ast_nodes.qiec import (
     QiecBinder,
     QiecComputationDecl,
@@ -436,6 +436,9 @@ def build_server(*, target: str | None = None) -> LanguageServer:
             prefix,
             line=position.line,
             col=position.character,
+        )
+        items.extend(
+            _model_operation_completion_items(doc.source, position.line, position.character)
         )
         local_names = {item.label for item in items}
         items.extend(
@@ -1450,6 +1453,32 @@ def _qiec_local_completion_items(
         )
         for name, local in locals_by_name.items()
         if name.startswith(prefix)
+    ]
+
+
+def _model_operation_completion_items(
+    source: str, line: int, character: int
+) -> list[lsp.CompletionItem]:
+    """Offer contextual operation words while a model binding is incomplete."""
+    lines = source.splitlines()
+    if line >= len(lines):
+        return []
+    binder = re.fullmatch(
+        r"[ \t]+let[ \t]+[^=<>]+<-[ \t]*(?P<word>[a-z]*)",
+        lines[line][:character],
+    )
+    if binder is None:
+        return []
+    owner = next(
+        (text for text in reversed(lines[:line]) if re.match(r"^[A-Za-z_]", text)),
+        "",
+    )
+    if not re.match(r"program[ \t]+", owner):
+        return []
+    return [
+        lsp.CompletionItem(label=operation, kind=lsp.CompletionItemKind.Keyword)
+        for operation in MODEL_BIND_OPERATIONS
+        if operation.startswith(binder["word"])
     ]
 
 

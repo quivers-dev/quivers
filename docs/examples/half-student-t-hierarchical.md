@@ -51,11 +51,11 @@ object Resp : FinSet 120
 object Val : Real 1
 
 program hierarchical_regression : Resp -> Val
-    sample sigma <- HalfStudentT(df=3.0, scale=1.0)
-    sample tau <- HalfStudentT(df=3.0, scale=1.0)
-    sample beta_0 <- Normal(loc=0.0, scale=5.0)
-    sample beta_1 <- Normal(loc=0.0, scale=2.0)
-    sample u : Group <- Normal(loc=0.0, scale=tau)
+    let sigma <- sample HalfStudentT(df=3.0, scale=1.0)
+    let tau <- sample HalfStudentT(df=3.0, scale=1.0)
+    let beta_0 <- sample Normal(loc=0.0, scale=5.0)
+    let beta_1 <- sample Normal(loc=0.0, scale=2.0)
+    let u : Group <- sample Normal(loc=0.0, scale=tau)
 
     let group_effect = u[group_idx]
     let mu = beta_0 + group_effect + beta_1 * x
@@ -84,7 +84,7 @@ gives the residual distribution heavier tails even at a fixed scale
 
 `object Group : FinSet 12` and `object Resp : FinSet 120` are the two plates: twelve groups and 120 responses, ten per group. `object Val : Real 1` is the value space of what the program returns, a real scalar, so the signature reads `Resp -> Val` rather than `Resp -> Resp`. The domain names the [plate](https://en.wikipedia.org/wiki/Plate_notation) the responses are observed over. The codomain names the space the returned value lives in.
 
-`sample sigma <- HalfStudentT(df=3.0, scale=1.0)` draws the residual scale under a half-Student-t with $\nu = 3$ degrees of freedom and unit scale. The small $\nu$ permits substantial prior mass on large scales. `sample tau <- HalfStudentT(df=3.0, scale=1.0)` gives the between-group scale the same treatment. `sample u : Group <- Normal(loc=0.0, scale=tau)` allocates one offset per group under that scale, and `let group_effect = u[group_idx]` gathers each row's offset through the exogenous `group_idx` design vector. `beta_0` and `beta_1` carry weakly informative Normal priors. `let mu = ...` binds the linear predictor. The `observe` clause scores the response under a Normal likelihood. `return sigma` exposes the residual scale.
+`let sigma <- sample HalfStudentT(df=3.0, scale=1.0)` draws the residual scale under a half-Student-t with $\nu = 3$ degrees of freedom and unit scale. The small $\nu$ permits substantial prior mass on large scales. `let tau <- sample HalfStudentT(df=3.0, scale=1.0)` gives the between-group scale the same treatment. `let u : Group <- sample Normal(loc=0.0, scale=tau)` allocates one offset per group under that scale, and `let group_effect = u[group_idx]` gathers each row's offset through the exogenous `group_idx` design vector. `beta_0` and `beta_1` carry weakly informative Normal priors. `let mu = ...` binds the linear predictor. The `observe` clause scores the response under a Normal likelihood. `return sigma` exposes the residual scale.
 
 ## Try it
 

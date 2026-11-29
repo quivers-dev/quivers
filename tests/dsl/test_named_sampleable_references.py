@@ -15,7 +15,7 @@ morphism base:Out->Out ~ Normal(scale=2.0,loc=0.25)
 define alias = base
 define second_alias = alias
 program model:Out->Out
-    sample b <- Restrict(high=1.0,base={reference},low=-1.0)
+    let b <- sample Restrict(high=1.0,base={reference},low=-1.0)
     return b
 export model
 """
@@ -54,7 +54,7 @@ def test_lexical_value_shadowing_global_morphism_is_not_expanded_in_numeric_posi
     source = """object Out:Real 1
 morphism base:Out->Out ~ Normal(scale=2.0,loc=0.25)
 program model(base:Real):Out->Out
-    sample b <- Restrict(base=Normal(loc=base,scale=1.0),low=-1.0,high=1.0)
+    let b <- sample Restrict(base=Normal(loc=base,scale=1.0),low=-1.0,high=1.0)
     return b
 export model
 """
@@ -89,7 +89,7 @@ def test_sampleable_alias_resolution_uses_canonical_source_origin_without_bypass
 morphism base:Out->Out ~ Normal(scale=2.0,loc=0.25)
 define alias = base
 program model:Out->Out
-    sample b <- Restrict(base=alias,low=-1.0,high=1.0)
+    let b <- sample Restrict(base=alias,low=-1.0,high=1.0)
     return b
 export model
 """
@@ -125,7 +125,7 @@ def test_recursive_sampleable_alias_is_a_located_canonical_resolution_error():
     define first = second
     define second = first
     program model:Out->Out
-        sample b <- Restrict(base=first,low=-1.0,high=1.0)
+        let b <- sample Restrict(base=first,low=-1.0,high=1.0)
         return b
     export model
     """

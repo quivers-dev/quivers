@@ -138,11 +138,17 @@ GRAMMAR_ASSETS: dict[str, GrammarAsset] = {
         parser_c_sha256="6309ee9d6a2cbc053abec9a3252189fef0642b32041ad9e8f241583ca4fc0038",
         compiled_inputs_sha256="f775fbac1a768db2f46982630037af24fa39517b3e52fe9bb42d54d1cdd6a23e",
     ),
-    "HEAD": GrammarAsset(
+    "named-law-values": GrammarAsset(
         grammar_json_sha256="4ab3bcccb807e675b6ffcf91feee5a9ad63a60ad90f3d035d648fc81e177bcfa",
         node_types_sha256="852aa8dfc55cb36285dd9f0b1ec3f0a8cfd2ccf11722c17e92341a5f488a5d01",
         parser_c_sha256="530d60ef3453bdc7611ad433ce6b36fccd7b4c92bc98e9a59c92bb26c36c6fb6",
         compiled_inputs_sha256="4d20e42c58fb84cce1c14e8e883917058441554f2995100f38b8511d7d9d5718",
+    ),
+    "HEAD": GrammarAsset(
+        grammar_json_sha256="3b42464b385d042dc0d3090fc9fb791790f7d8df4831b0140cd558f516a3296b",
+        node_types_sha256="c47b3f807df80c68f24b3986f909c872d771b951543ccf3ccdc435a09ed000cb",
+        parser_c_sha256="cd68187477621c39b62ffe2f29b5bfda6916d676382dd28a367ccfbbb78c5327",
+        compiled_inputs_sha256="6c0138554b845e006b4550aee399ef5ffb6297c62d76cabafbdd97a11265c3aa",
     ),
 }
 
@@ -174,6 +180,7 @@ REVISION_SNAPSHOTS: dict[str, str] = {
     "weighted-total-long": "weighted-total-long",
     "legacy-score-heads": "legacy-score-heads",
     "v0.71.0": "v0.71.0",
+    "named-law-values": "named-law-values",
     "HEAD": "HEAD",
 }
 
@@ -205,7 +212,8 @@ SCHEMA_COMMITS: dict[str, str] = {
     "weighted-total-long": "d28058f4a7626aa094633fe3003cb712c6eb978c875daeaffdeba64a03db251f",
     "legacy-score-heads": "81b701e58a6f6fe131de2d7a92a4251b5a33da9615b40a093a7eda1dce91fc17",
     "v0.71.0": "3bdfb7ddf38d1ebec2b533e51540b873952589156e10ba7f2a442cadbb71f250",
-    "HEAD": "ac1198dc8d9e76c5e9615fcbc35d0aa62cc31f29e08c7308099b6439418e457f",
+    "named-law-values": "ac1198dc8d9e76c5e9615fcbc35d0aa62cc31f29e08c7308099b6439418e457f",
+    "HEAD": "c9fa87497f27f0fb862561602731a2c68def76d643616c5777d247354fe0aeb5",
 }
 
 

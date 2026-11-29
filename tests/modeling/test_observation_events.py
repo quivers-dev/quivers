@@ -13,7 +13,7 @@ from quivers.modeling import Model
 SOURCE = """object Row : FinSet 4
 object Out : Real 1
 program regression(y : Tensor[Real]([Row]), c : Tensor[Int]([Row]), u : Tensor[Real]([Row]), w : Tensor[Real]([Row])) : Row -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Normal(loc=b, scale=1.0) [cens=c, cens_upper=u, weights=w]
     return b
 export regression

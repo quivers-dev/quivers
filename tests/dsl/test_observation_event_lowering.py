@@ -14,7 +14,7 @@ from quivers.transpile import transpile, UnsupportedConstruct
 
 NORMAL = """object Row : FinSet 4
 program p(y:Tensor[Real]([Row]),c:Tensor[Int]([Row]),u:Tensor[Real]([Row])) : Row -> Row
-    sample a <- Normal(loc=0.0,scale=2.0)
+    let a <- sample Normal(loc=0.0,scale=2.0)
     observe y:Row <- Normal(loc=a,scale=1.0) [cens=c,cens_upper=u]
     return a
 export p

@@ -220,6 +220,7 @@ from quivers.qiec.types import (
     render_static,
 )
 from quivers.dsl.composite_lets import (
+    ModelBindError,
     expand_composite_lets,
     ScanCall,
     is_learned_scan_init,
@@ -2538,6 +2539,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         try:
             expanded = expand_composite_lets(self.source.syntax)
             self._program_morphisms = morphism_table(expanded)
+        except ModelBindError as error:
+            self._fail(error.step, error.explanation, code="qiec-program")
         except StepResolutionError as error:
             self._fail(
                 declarations[0],
@@ -3510,7 +3513,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
     def _elaborate_sample(
         self: _Elaborator, step: SampleStep, scope: _Scope, state: _ProgramState
     ) -> None:
-        """Elaborate ``sample x <- Family(args)`` to a ``Random.sample``.
+        """Elaborate ``let x <- sample Family(args)`` to a ``Random.sample``.
 
         Parameters
         ----------
@@ -3592,7 +3595,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
     def _elaborate_program_draw(
         self: _Elaborator, step: SampleStep, scope: _Scope, state: _ProgramState
     ) -> None:
-        """Elaborate ``sample x <- sub[statics](values)`` in place.
+        """Elaborate ``let x <- program sub[statics](values)`` in place.
 
         The program's steps join this program's under names of its own:
         each local ``z`` of ``sub`` becomes ``x$z``, the name ``sub``
@@ -8211,7 +8214,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 and not (isinstance(step.index, TypeName) and step.index.name in over)
             ):
                 # The annotation is the plate the event axes' draws are
-                # repeated over: ``sample p : Row <- Dirichlet(1.0)
+                # repeated over: ``let p : Row <- sample Dirichlet(concentration=1.0)
                 # [over=Col]`` draws one simplex point per row. An
                 # annotation naming an event axis restates it.
                 batch_axes = (self._object_axis(step.index, step),)
@@ -8305,9 +8308,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         """Read a ``: Axis`` annotation on a vector family against its arguments.
 
         The annotation names the variate's own axis when nothing else
-        fixes it: ``sample pi : K <- Dirichlet(1.0)`` draws one point of
+        fixes it: ``let pi : K <- sample Dirichlet(concentration=1.0)`` draws one point of
         the ``K``-simplex. When the arguments fix a different event
-        shape, as ``sample pc : Item <- Dirichlet(1.0, 2.0, 3.0)`` does
+        shape, as ``let pc : Item <- sample Dirichlet(concentration=[1.0, 2.0, 3.0])`` does
         with three entries, the annotation is the plate the draws are
         repeated over instead.
 
@@ -9071,7 +9074,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         A family whose only parameter is a vector, such as ``Dirichlet``,
         is written with its entries spread as positional literals:
-        ``Dirichlet(1.0, 2.0, 3.0)`` is the three-simplex with that
+        ``Dirichlet(concentration=[1.0, 2.0, 3.0])`` is the three-simplex with that
         concentration. A single literal, ``Dirichlet(1.0)``, is the
         symmetric concentration on the simplex the step's plate or the
         program's declared codomain fixes the dimension of.

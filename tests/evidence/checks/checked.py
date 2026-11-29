@@ -531,7 +531,7 @@ define repeat(n : Int, v : Real) : Real !{{}} =
         let rest <- repeat(n - 1, w)
         return rest
 program calls : Unit -> V
-    sample t <- Normal(loc=0.0, scale=1.0)
+    let t <- sample Normal(loc=0.0, scale=1.0)
     let k <- repeat({calls}, t)
     observe y <- Normal(loc=k, scale=1.0)
     return t
@@ -592,7 +592,7 @@ object V : Real 1
 define step(v : Real) : Real !{{}} =
     return v + 1.0
 program sequence : Unit -> V
-    sample t <- Normal(loc=0.0, scale=1.0)
+    let t <- sample Normal(loc=0.0, scale=1.0)
 {lets}    observe y <- Normal(loc=a{binds - 1}, scale=1.0)
     return t
 export sequence

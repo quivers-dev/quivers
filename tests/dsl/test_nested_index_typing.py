@@ -22,7 +22,7 @@ object Token : FinSet 6
 object Pos : FinSet 5
 object Emb : FinSet 4
 program p : Pos -> Pos
-    sample E : Token <- Normal(loc=0.0, scale=1.0) [over=Emb, iid_over=Token]
+    let E : Token <- sample Normal(loc=0.0, scale=1.0) [over=Emb, iid_over=Token]
     let X = factor q : Pos, k : Emb in E[tokens[q], k]
     let s = sum(X)
     observe y : Pos <- Normal(loc=s, scale=1.0)

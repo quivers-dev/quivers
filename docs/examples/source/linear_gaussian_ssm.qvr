@@ -13,7 +13,7 @@ morphism emission : State -> Obs [role=function]
 
 program step(u_t, s_prev) : Driver * State -> State
     let mean = transition(u_t, s_prev)
-    sample s <- Normal(loc=mean, scale=q)
+    let s <- sample Normal(loc=mean, scale=q)
     let center = emission(s)
     observe o <- Normal(loc=center, scale=r)
     return s
@@ -21,9 +21,9 @@ program step(u_t, s_prev) : Driver * State -> State
 define run_all = scan(step)
 
 program ssm : Driver -> State
-    sample q <- HalfNormal(scale=1.0)
-    sample r <- HalfNormal(scale=1.0)
-    sample last <- run_all
+    let q <- sample HalfNormal(scale=1.0)
+    let r <- sample HalfNormal(scale=1.0)
+    let last <- apply run_all
     return last
 
 export ssm

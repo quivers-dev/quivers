@@ -29,7 +29,7 @@ from quivers.modeling._artifact_codec import _Codec, _module_state, _restore_mod
 SOURCE = """object Row : FinSet _
 object Out : Real 1
 program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
     return b
@@ -134,8 +134,8 @@ def test_prior_draws_keep_boolean_and_integer_carriers_without_float_conversion(
 ):
     source = """object One:FinSet 1
 program prior(y:Real,n:Int):One->One
-    sample flag <- Bernoulli(probs=0.3)
-    sample count <- Poisson(rate=2.0)
+    let flag <- sample Bernoulli(probs=0.3)
+    let count <- sample Poisson(rate=2.0)
     observe y <- Normal(loc=0.0,scale=1.0)
     return y
 export prior

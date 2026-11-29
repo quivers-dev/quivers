@@ -461,7 +461,7 @@ def test_typed_key_target_refusal_leaves_an_independent_export_available() -> No
         + """\
 
 program independent : Token -> Result
-    sample z <- Normal(loc=0.0, scale=1.0)
+    let z <- sample Normal(loc=0.0, scale=1.0)
     return z
 """
     )

@@ -154,8 +154,8 @@ define robustify(x : Real) : Real !{} =
 object Row : FinSet 8
 
 program observations : Row -> Row
-    sample location <- Normal(loc=0.0, scale=2.0)
-    sample scale <- HalfNormal(scale=1.0)
+    let location <- sample Normal(loc=0.0, scale=2.0)
+    let scale <- sample HalfNormal(scale=1.0)
     let centre <- robustify(location)
     observe y : Row <- Normal(loc=centre, scale=scale)
     return y

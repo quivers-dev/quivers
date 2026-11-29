@@ -157,8 +157,8 @@ assert math.isclose(reference.item(), initial_joint, rel_tol=0.0, abs_tol=2e-12)
 for mutation in (
     source.replace("probs=transition_b[previous]", "probs=transition_a[previous]"),
     source.replace(
-        "sample transition_b : State <- Dirichlet(concentration=alpha)",
-        "sample transition_b : State <- Dirichlet(concentration=1.0)",
+        "let transition_b : State <- sample Dirichlet(concentration=alpha)",
+        "let transition_b : State <- sample Dirichlet(concentration=1.0)",
     ),
 ):
     changed = Compiler(parse(mutation)).qiec_module

@@ -9,8 +9,8 @@ define row_dot(design : Tensor[Real]([4, 3]), coefs : Tensor[Real]([4, 3])) : Te
     return sum(design * coefs)
 
 program regression : Resp -> Val
-    sample sigma <- HalfNormal(scale=1.0)
-    sample w : Design <- Normal(loc=0.0, scale=1.0) [over=Coef, iid_over=Design]
+    let sigma <- sample HalfNormal(scale=1.0)
+    let w : Design <- sample Normal(loc=0.0, scale=1.0) [over=Coef, iid_over=Design]
     let w_row = w[design_idx]
     let mu <- row_dot(X, w_row)
     observe y : Resp <- Normal(loc=mu, scale=sigma)

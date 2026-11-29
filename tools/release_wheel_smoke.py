@@ -164,7 +164,7 @@ define entry() : Bool !{} =
         path.write_text(
             "object Obs : FinSet 4\n\n"
             "program prog : Obs -> Obs\n"
-            "    sample a <- Normal(loc=0.0, scale=1.0)\n"
+            "    let a <- sample Normal(loc=0.0, scale=1.0)\n"
             "    observe y : Obs <- Normal(loc=a, scale=0.5)\n"
             "    return a\n"
             "export prog\n"
@@ -204,7 +204,7 @@ define entry() : Bool !{} =
         dependent = Model(
             "object Out : Real 1\n"
             "program dependent[n : Nat](count : Nat, y : Tensor[Real]([n])) : n -> Out\n"
-            "    sample a <- Normal(loc=0.0, scale=1.0)\n"
+            "    let a <- sample Normal(loc=0.0, scale=1.0)\n"
             "    let mean = a + count\n"
             "    observe y : n <- Normal(loc=mean, scale=1.0)\n"
             "    return a\n"
@@ -286,6 +286,20 @@ export counts
     migrated = compose_migration("v0.14.0", "HEAD")(source)
     if migrated != expected:
         raise SystemExit(f"installed-wheel migration mismatch: {migrated!r}")
+
+    old_model = b"""\
+object Row : FinSet 1
+program p : Row -> Real 1
+    sample z <- Normal(loc=0.0, scale=1.0)
+    return z
+export p
+"""
+    new_model = old_model.replace(b"sample z <- Normal", b"let z <- sample Normal")
+    for revision in ("v0.71.0", "named-law-values"):
+        if compose_migration(revision, "HEAD")(old_model) != new_model:
+            raise SystemExit(f"installed-wheel model binding migration failed from {revision}")
+    if not parse(new_model).statements:
+        raise SystemExit("installed-wheel model binding did not parse")
 
     uncovered = [report for report in vcs_coverage_report() if report.uncovered_removed]
     if uncovered:

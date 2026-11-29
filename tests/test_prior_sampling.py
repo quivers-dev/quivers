@@ -14,7 +14,7 @@ from quivers.continuous.program_steps import Score
 SOURCE = """object Row : FinSet 3
 object Out : Real 1
 program p : Row -> Out
-    sample b <- Normal(loc=0.0,scale=1.0)
+    let b <- sample Normal(loc=0.0,scale=1.0)
     observe y:Row <- Normal(loc=b,scale=1.0) [weights=w]
     score potential = -0.5 * b * b
     return b
@@ -87,8 +87,8 @@ def test_compiler_classifies_marginalized_likelihoods_and_prior_policy_omits_the
         marginal
         if grouped
         else marginal.replace(
-            "sample pi : Group <- Dirichlet(concentration=1.0) [over=Class, iid_over=Group]",
-            "sample pi <- Dirichlet(concentration=1.0) [over=Class]",
+            "let pi : Group <- sample Dirichlet(concentration=1.0) [over=Class, iid_over=Group]",
+            "let pi <- sample Dirichlet(concentration=1.0) [over=Class]",
         )
         .replace(" [over=Group]\n", "\n")
         .replace("via=group, ", "")

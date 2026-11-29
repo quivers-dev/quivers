@@ -47,7 +47,7 @@ def test_poisson_rate_renamed_to_mu() -> None:
     src = (
         "object O : Real 4\n"
         "program g : O -> O\n"
-        "    sample t <- Poisson(rate=3.0)\n"
+        "    let t <- sample Poisson(rate=3.0)\n"
         "    return t\n"
         "export g"
     )
@@ -63,7 +63,7 @@ def test_chi2_df_renamed_to_nu() -> None:
         "object Obs : Real 4\n"
         "morphism k : Obs -> Obs [role=kernel] ~ Chi2(df=3.0)\n"
         "program g : Obs -> Obs\n"
-        "    sample x <- k\n"
+        "    let x <- sample k\n"
         "    return x\n"
         "export g"
     )
@@ -80,7 +80,7 @@ def test_kumaraswamy_concentrations_renamed_to_a_b() -> None:
         "object Obs : Real 4\n"
         "morphism k : Obs -> Obs [role=kernel] ~ Kumaraswamy(concentration1=2.0, concentration0=3.0)\n"
         "program g : Obs -> Obs\n"
-        "    sample x <- k\n"
+        "    let x <- sample k\n"
         "    return x\n"
         "export g"
     )
@@ -110,7 +110,7 @@ def test_geometric_latent_shifted_off_by_one() -> None:
     src = (
         "object O : FinSet 4\n"
         "program g : O -> O\n"
-        "    sample t : O <- Geometric(probs=0.3)\n"
+        "    let t : O <- sample Geometric(probs=0.3)\n"
         "    return t\n"
         "export g"
     )
@@ -164,7 +164,7 @@ def test_wishart_call_site_emits_nu_and_capital_v() -> None:
     src = (
         "object Dim : FinSet 2\n"
         "program g : Dim -> Dim\n"
-        "    sample s : Dim <- Wishart(df=5.0, scale_tril=[[1.0, 0.0], [0.0, 1.0]])\n"
+        "    let s : Dim <- sample Wishart(df=5.0, scale_tril=[[1.0, 0.0], [0.0, 1.0]])\n"
         "    return s\n"
         "export g"
     )
@@ -183,8 +183,8 @@ def test_wishart_call_site_emits_nu_and_capital_v() -> None:
 _LKJ_SOURCE = (
     "object Dim : FinSet 4\n"
     "program correlation_model : Dim -> Dim\n"
-    "    sample eta <- HalfNormal(scale=2.0)\n"
-    "    sample chol : Dim <- LKJCholesky(concentration=eta)\n"
+    "    let eta <- sample HalfNormal(scale=2.0)\n"
+    "    let chol : Dim <- sample LKJCholesky(concentration=eta)\n"
     "    return chol\n"
     "export correlation_model"
 )
@@ -197,7 +197,7 @@ _LKJ_SOURCE = (
 _LKJ_SOURCE_D3 = (
     "object Dim : FinSet 3\n"
     "program correlation_model : Dim -> Dim\n"
-    "    sample chol : Dim <- LKJCholesky(concentration=1.0)\n"
+    "    let chol : Dim <- sample LKJCholesky(concentration=1.0)\n"
     "    return chol\n"
     "export correlation_model"
 )

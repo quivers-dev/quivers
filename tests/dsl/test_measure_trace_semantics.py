@@ -107,8 +107,8 @@ def test_summing_inactive_completion_sites_preserves_mass_and_its_derivative(
 
 def test_a_nonunit_auxiliary_score_changes_the_marginal(module):
     source = _source().replace(
-        "    sample right <- Bernoulli(probs=p_right)\n",
-        "    sample right <- Bernoulli(probs=p_right)\n    score extra = log(2.0)\n",
+        "    let right <- sample Bernoulli(probs=p_right)\n",
+        "    let right <- sample Bernoulli(probs=p_right)\n    score extra = log(2.0)\n",
     )
     changed = load_source(source).qiec
     assert isinstance(changed, QiecModule)

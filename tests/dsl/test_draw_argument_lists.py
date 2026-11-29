@@ -52,14 +52,14 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
     ),
     "Dirichlet": (
         "program p : One -> One\n"
-        "    sample v <- Dirichlet(concentration=[1.0, 2.0, 3.0])\n    return v",
+        "    let v <- sample Dirichlet(concentration=[1.0, 2.0, 3.0])\n    return v",
         {},
         {"v": [0.2, 0.3, 0.5]},
         lambda v: D.Dirichlet(torch.tensor([1.0, 2.0, 3.0])).log_prob(v["v"]),
     ),
     "MultivariateNormal": (
         "program p : One -> One\n"
-        "    sample v <- MultivariateNormal(loc=[0.0, 1.0], scale_tril="
+        "    let v <- sample MultivariateNormal(loc=[0.0, 1.0], scale_tril="
         "[[1.0, 0.0], [0.5, 1.0]]) [over=Two]\n    return v",
         {},
         {"v": [0.3, 0.4]},
@@ -69,8 +69,8 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
     ),
     "MultivariateNormal beside a sampled mean": (
         "program p : One -> One\n"
-        "    sample m <- Normal(loc=0.0, scale=1.0) [over=Two]\n"
-        "    sample v <- MultivariateNormal(loc=m, scale_tril="
+        "    let m <- sample Normal(loc=0.0, scale=1.0) [over=Two]\n"
+        "    let v <- sample MultivariateNormal(loc=m, scale_tril="
         "[[1.0, 0.0], [0.5, 1.0]]) [over=Two]\n    return v",
         {},
         {"m": [0.1, -0.2], "v": [0.3, 0.4]},
@@ -81,7 +81,7 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
     ),
     "LowRankMVN": (
         "program p : One -> One\n"
-        "    sample v <- LowRankMVN(loc=[0.0, 1.0], cov_factor=[[1.0], [0.5]], "
+        "    let v <- sample LowRankMVN(loc=[0.0, 1.0], cov_factor=[[1.0], [0.5]], "
         "cov_diag=[1.0, 2.0]) [over=Two]\n    return v",
         {},
         {"v": [0.3, 0.4]},
@@ -93,7 +93,7 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
     ),
     "MixtureNormal": (
         "program p : One -> One\n"
-        "    sample v <- MixtureNormal(weights=[0.3, 0.7], loc=[-1.0, 1.0], "
+        "    let v <- sample MixtureNormal(weights=[0.3, 0.7], loc=[-1.0, 1.0], "
         "scale=[1.0, 0.5])\n    return v",
         {},
         {"v": 0.4},
@@ -104,8 +104,8 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
     ),
     "MixtureNormal beside sampled locations": (
         "program p : One -> One\n"
-        "    sample m <- Normal(loc=0.0, scale=1.0) [over=Two]\n"
-        "    sample v <- MixtureNormal(weights=[0.3, 0.7], loc=m, "
+        "    let m <- sample Normal(loc=0.0, scale=1.0) [over=Two]\n"
+        "    let v <- sample MixtureNormal(weights=[0.3, 0.7], loc=m, "
         "scale=[1.0, 0.5])\n    return v",
         {},
         {"m": [-1.0, 1.0], "v": 0.4},
@@ -119,7 +119,7 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
     ),
     "Mixture": (
         "program p : One -> One\n"
-        "    sample v <- Mixture(weights=[0.3, 0.7], components="
+        "    let v <- sample Mixture(weights=[0.3, 0.7], components="
         "[Normal(loc=-1.0, scale=1.0), Normal(loc=1.0, scale=0.5)])\n    return v",
         {},
         {"v": 0.4},
@@ -142,7 +142,7 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
     ),
     "OrderedLogistic beside a sampled predictor": (
         "program p : Resp -> Resp\n"
-        "    sample eta <- Normal(loc=0.0, scale=1.0)\n"
+        "    let eta <- sample Normal(loc=0.0, scale=1.0)\n"
         "    observe y : Resp <- OrderedLogistic(predictor=eta, "
         "cutpoints=[-1.5, -0.5, 0.5, 1.5])\n    return y",
         {"y": [0, 1, 4, 2]},
@@ -156,7 +156,7 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
     ),
     "OneHotCategorical": (
         "program p : One -> One\n"
-        "    sample v <- OneHotCategorical(probs=[0.2, 0.3, 0.5]) [over=K]\n"
+        "    let v <- sample OneHotCategorical(probs=[0.2, 0.3, 0.5]) [over=K]\n"
         "    return v",
         {},
         {"v": [0, 1, 0]},
@@ -166,7 +166,7 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
     ),
     "Wishart": (
         "program p : One -> One\n"
-        "    sample v : Two <- Wishart(df=4.0, scale_tril=[[1.0, 0.0], [0.5, 1.0]])\n"
+        "    let v : Two <- sample Wishart(df=4.0, scale_tril=[[1.0, 0.0], [0.5, 1.0]])\n"
         "    return v",
         {},
         {"v": [[2.0, 0.3], [0.3, 1.0]]},
@@ -257,15 +257,15 @@ def test_a_list_literal_scores_the_oracle_on_both_paths(case: str) -> None:
     [
         (
             "program p : One -> One\n"
-            "    sample v <- MultivariateNormal(loc=Normal(loc=0.0, scale=1.0), "
+            "    let v <- sample MultivariateNormal(loc=Normal(loc=0.0, scale=1.0), "
             "scale_tril=[[1.0, 0.0], [0.5, 1.0]]) [over=Two]\n    return v",
             r"a nested distribution \(DrawArgDist\) fills a parameter that takes "
             r"a value",
         ),
         (
             "program p : One -> One\n"
-            "    sample a <- Normal(loc=0.0, scale=1.0)\n"
-            "    sample v <- Dirichlet(concentration=[a, 2.0, 3.0])\n    return v",
+            "    let a <- sample Normal(loc=0.0, scale=1.0)\n"
+            "    let v <- sample Dirichlet(concentration=[a, 2.0, 3.0])\n    return v",
             r"a list literal argument holds numbers or lists of numbers, not a "
             r"DrawArgName",
         ),

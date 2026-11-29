@@ -173,7 +173,7 @@ class TestDSLSurface:
         object Subj : FinSet 5
 
         program demo : Subj -> Subj
-            sample coefs : Subj <- Normal(loc=0.0, scale=1.0)
+            let coefs : Subj <- sample Normal(loc=0.0, scale=1.0)
             let z = coefs
             return z
 
@@ -204,7 +204,7 @@ class TestDSLSurface:
         object Resp : FinSet 20
 
         program demo : Resp -> Resp
-            sample mu : Resp <- Normal(loc=0.0, scale=1.0)
+            let mu : Resp <- sample Normal(loc=0.0, scale=1.0)
             observe r : Resp <- Normal(loc=0.0, scale=1.0)
             return mu
 
@@ -219,7 +219,7 @@ class TestDSLSurface:
         object Cls : FinSet 3
 
         program demo : Item -> Item
-            sample probs : Cls <- Dirichlet(concentration=1.0) [over=Cls]
+            let probs : Cls <- sample Dirichlet(concentration=1.0) [over=Cls]
             marginalize cls : Cls <- Categorical(probs=probs) [over=Item, reduction=logsumexp]
                 observe y : Item <- Categorical(probs=probs) [via=item_idx]
             return probs
@@ -238,13 +238,13 @@ class TestDSLSurface:
         object Verb : FinSet 3
 
         program random_intercepts[G : FinSet](scale : Real) : G -> Real 1
-            sample sigma <- HalfNormal(scale=scale)
-            sample v : G <- Normal(loc=0.0, scale=sigma)
+            let sigma <- sample HalfNormal(scale=scale)
+            let v : G <- sample Normal(loc=0.0, scale=sigma)
             return v
 
         program demo : SubjCloze -> SubjCloze
-            sample by_subj <- random_intercepts[SubjCloze](1.0)
-            sample by_verb <- random_intercepts[Verb](1.0)
+            let by_subj <- program random_intercepts[SubjCloze](1.0)
+            let by_verb <- program random_intercepts[Verb](1.0)
             return by_subj
 
         export demo
@@ -279,11 +279,11 @@ class TestDSLSurface:
         morphism my_prior : Subj -> UnitSpace [role=kernel] ~ Normal(loc=0.0, scale=1.0)
 
         program with_prior[G : FinSet, prior : Mor[Subj, UnitSpace]] : G -> Real 1
-            sample v : G <- prior
+            let v : G <- apply prior
             return v
 
         program demo : Subj -> Subj
-            sample by_subj <- with_prior[Subj, my_prior]()
+            let by_subj <- program with_prior[Subj, my_prior]()
             return by_subj
 
         export demo
@@ -401,8 +401,8 @@ def test_inline_family_response_keeps_its_plate_shape_with_sampled_parameters() 
         "object Cut : FinSet 5\n"
         "object Resp : FinSet 8\n"
         "program ord : Resp -> Resp\n"
-        "    sample eta : Resp <- Normal(loc=0.0, scale=1.0)\n"
-        "    sample cuts <- Normal(loc=0.0, scale=2.0) [over=Cut]\n"
+        "    let eta : Resp <- sample Normal(loc=0.0, scale=1.0)\n"
+        "    let cuts <- sample Normal(loc=0.0, scale=2.0) [over=Cut]\n"
         "    observe y : Resp <- OrderedLogistic(predictor=eta, cutpoints=cuts)\n"
         "    return y\n"
         "export ord\n"

@@ -30,7 +30,7 @@ object Columns : FinSet {columns}
 object Batch : FinSet 2
 object One : FinSet 1
 program matrices : One -> One
-    sample value{binding} <- MatrixNormal(loc={torch.zeros(rows, columns).tolist()}, row_covariance={torch.eye(rows).tolist()}, col_covariance={torch.eye(columns).tolist()}) [over=[Rows, Columns]]
+    let value{binding} <- sample MatrixNormal(loc={torch.zeros(rows, columns).tolist()}, row_covariance={torch.eye(rows).tolist()}, col_covariance={torch.eye(columns).tolist()}) [over=[Rows, Columns]]
     return value
 export matrices
 """
@@ -146,7 +146,7 @@ object Row : FinSet 2
 object Column : FinSet 3
 object One : FinSet 1
 program p : One -> One
-    sample value : Row <- HalfNormal(scale=1.0) [over=[Column,One]]
+    let value : Row <- sample HalfNormal(scale=1.0) [over=[Column,One]]
     return value
 export p
 """).morphism
@@ -201,7 +201,7 @@ object One : FinSet 1
 object Dim : FinSet 2
 object Component : FinSet 3
 program p : One -> One
-    sample value <- {law}
+    let value <- sample {law}
     return value
 export p
 """).morphism
@@ -226,7 +226,7 @@ object Row : FinSet 2
 object Dim : FinSet 2
 object One : FinSet 1
 program p : One -> One
-    sample value <- Wishart(df=4.0,scale_tril=[[1.0,0.0],[0.0,1.0]]) [over=[Dim,Dim]]
+    let value <- sample Wishart(df=4.0,scale_tril=[[1.0,0.0],[0.0,1.0]]) [over=[Dim,Dim]]
     return value
 export p
 """).morphism

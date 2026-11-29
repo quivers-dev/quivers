@@ -181,8 +181,8 @@ def test_brms_keeps_one_threshold_vector_of_its_own_length_per_group():
         assert groups.levels == LEVELS and groups.counts == counts
         assert fitted.posterior_epred(num_samples=1).shape[-1] == max(counts) + 1
     source = formula_to_qvr("y | thres(gr = g) ~ x", data=_frame(), family="cumulative")
-    assert "sample cutpoint_log_spacing : FormulaThresholdShape <- Normal(" in source
-    assert "sample threshold_location : FormulaThresholdLocation <- Normal(" in source
+    assert "let cutpoint_log_spacing : FormulaThresholdShape <- sample Normal(" in source
+    assert "let threshold_location : FormulaThresholdLocation <- sample Normal(" in source
     assert "object FormulaThresholdShape : FinSet 3" in source
     assert "object FormulaThresholdLocation : FinSet 2" in source
 

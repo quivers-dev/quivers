@@ -2,6 +2,6 @@
 # Regenerate via tests/transpile/fixtures/_generate_families.py.
 object Obs : FinSet 8
 program gamma_fixture : Obs -> Obs
-    sample theta <- Gamma(concentration=2.0, rate=1.0)
+    let theta <- sample Gamma(concentration=2.0, rate=1.0)
     return theta
 export gamma_fixture

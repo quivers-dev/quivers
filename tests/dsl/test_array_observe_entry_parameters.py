@@ -26,7 +26,7 @@ object Row : FinSet 4
 object Val : Real 1
 
 program slices : Row -> Val
-    sample a : Group <- Normal(loc=0.0, scale=1.0)
+    let a : Group <- sample Normal(loc=0.0, scale=1.0)
     let table = factor g : Group, p : Part, k : Class in a[g] * real(p + 1) + real(k)
     let spread = factor g : Group, p : Part, k : Class in exp(0.1 * real(k) - 0.2 * real(p))
     let row_slice = table[group_idx]

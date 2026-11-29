@@ -45,7 +45,7 @@ _BACKENDS = sorted(available_targets())
 _FIXTURE = """\
 object Resp : FinSet 4
 program flip : Resp -> Resp
-    sample theta <- Beta(concentration1=2.0, concentration0=2.0)
+    let theta <- sample Beta(concentration1=2.0, concentration0=2.0)
     observe y <- Bernoulli(probs=theta)
     return theta
 export flip

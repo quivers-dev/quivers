@@ -33,7 +33,7 @@ object Step : FinSet 4
 object Val : Real 1
 
 program p : Step -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     let ys = [1.0, 2.0, 3.0, 4.0]
     let zs = [2.5, 0.5, 3.5, 1.0]
     let out = {expression}

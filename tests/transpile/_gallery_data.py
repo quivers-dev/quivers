@@ -566,7 +566,7 @@ def _sample_site_names(
     the compiled
     [`MonadicProgram`][quivers.continuous.programs.MonadicProgram] is
     available it is the authority: template inlining alpha-renames an
-    inner draw (``sample z`` inside a ``sample theta <- template(...)``
+    inner draw (``sample z`` inside a ``let theta <- sample template(...)``
     step) to ``theta$z``, and folds the outer name into a
     deterministic ``let``. The compiled step specs carry the
     post-inline names the trace actually clamps, whereas the raw

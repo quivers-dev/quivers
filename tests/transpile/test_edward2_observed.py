@@ -19,7 +19,7 @@ from tests.transpile.fixtures import _load
 READS_OBSERVATION = """
 object Item : FinSet 4
 program prog : Item -> Item
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Item <- Normal(loc=mu, scale=1.0)
     let resid = y - mu
     score s = sum(resid)

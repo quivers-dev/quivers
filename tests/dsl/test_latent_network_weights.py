@@ -152,7 +152,7 @@ object Feat : Real 3
 object Out : Real 2
 morphism proj : Feat -> Out [role=function, param_source=mlp(4), weights=latent, prior_scale=0.5]
 program p : Feat -> Out
-    sample a <- Normal(loc=0.0, scale=1.0) [over=Feat]
+    let a <- sample Normal(loc=0.0, scale=1.0) [over=Feat]
     let z = proj(a)
     observe y <- Normal(loc=z, scale=0.5)
     return z
@@ -212,7 +212,7 @@ program step(u_t, h_prev) : Driver * Hidden -> Hidden
     return h
 define run_all = scan(step)
 program rnn : Driver -> Hidden
-    sample last <- run_all
+    let last <- apply run_all
     return last
 export rnn
 """

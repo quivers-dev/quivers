@@ -4,6 +4,6 @@
 object Obs : Real 4
 morphism inversegamma_kernel : Obs -> Obs [role=kernel] ~ InverseGamma(concentration=3.0, rate=1.0)
 program inversegamma_fixture : Obs -> Obs
-    sample x <- inversegamma_kernel
+    let x <- sample inversegamma_kernel
     return x
 export inversegamma_fixture

@@ -162,6 +162,7 @@ def test_chain_has_every_release_and_explicit_head_terminus() -> None:
         "weighted-total-long",
         "legacy-score-heads",
         "v0.71.0",
+        "named-law-values",
         "HEAD",
     )
     assert CHAIN[-len(recent_revisions) :] == recent_revisions
@@ -342,7 +343,7 @@ def test_vcs_coverage_spans_every_chain_edge() -> None:
     scores = by_edge["legacy-score-heads", "v0.71.0"]
     assert scores.removed_rules == ("relation_score_decl", "string_graph_score_decl")
     assert not scores.uncovered_removed
-    law_values = by_edge["v0.71.0", "HEAD"]
+    law_values = by_edge["v0.71.0", "named-law-values"]
     assert "let_named_argument" in law_values.added_rules
     assert not law_values.removed_rules
 
@@ -493,7 +494,7 @@ def test_v02_historical_fixture_composes_through_head() -> None:
     assert b"rule app[X, Y] : (X/Y) * Y |- X\n" in migrated
     assert b"morphism c : A -> B [role=kernel] ~ Normal\n" in migrated
     assert b"morphism s : A -> B [role=kernel]\n" in migrated
-    assert b"    sample x <- c\n" in migrated
+    assert b"    let x <- sample c\n" in migrated
     assert migrated.endswith(b"export y\n")
 
 

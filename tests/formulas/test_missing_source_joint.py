@@ -18,7 +18,7 @@ object Seen:FinSet 2
 object Missing:FinSet 2
 program p(x_seen:Tensor[Real]([Seen]),y:Tensor[Real]([Row]),order:Tensor[Int]([Row]),a:Real,b:Real):Row->Row
     observe x_seen:Seen <- Normal(loc=a,scale=1.2)
-    sample x_missing:Missing <- Normal(loc=a,scale=1.2)
+    let x_missing:Missing <- sample Normal(loc=a,scale=1.2)
     let packed = concat(x_seen,x_missing)
     let x = factor i:Row in packed[order[i]]
     let mu=b*x
@@ -31,7 +31,7 @@ MEASUREMENT_SOURCE = """object Row:FinSet 4
 object Truth:FinSet 3
 object Seen:FinSet 2
 program p(x_seen:Tensor[Real]([Seen]),error:Tensor[Real]([Seen]),seen:Tensor[Int]([Seen]),row_index:Tensor[Int]([Row]),y:Tensor[Real]([Row]),a:Real,b:Real):Row->Row
-    sample x:Truth <- Normal(loc=a,scale=1.2)
+    let x:Truth <- sample Normal(loc=a,scale=1.2)
     let measured = factor i:Seen in x[seen[i]]
     observe x_seen:Seen <- Normal(loc=measured,scale=error)
     let row_x = factor i:Row in x[row_index[i]]

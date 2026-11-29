@@ -45,7 +45,7 @@ def test_parser_emits_draw_arg_list_for_vector_literal():
     src = """
         object X : FinSet 3
         program p : X -> X
-            sample y : X <- Categorical(probs=[0.1, 0.2, 0.7])
+            let y : X <- sample Categorical(probs=[0.1, 0.2, 0.7])
             return y
     """
     module = _parse(src)
@@ -63,7 +63,7 @@ def test_parser_emits_nested_draw_arg_list_for_2d_literal():
     src = """
         object X : FinSet 2
         program p : X -> X
-            sample z : X <- MultivariateNormal(loc=[0.0, 0.0], scale_tril=[[1.0, 0.5], [0.5, 1.0]])
+            let z : X <- sample MultivariateNormal(loc=[0.0, 0.0], scale_tril=[[1.0, 0.5], [0.5, 1.0]])
             return z
     """
     module = _parse(src)
@@ -88,7 +88,7 @@ def test_parser_emits_draw_arg_scalar_for_numeric_literal():
     src = """
         object X : FinSet 3
         program p : X -> X
-            sample y : X <- Categorical(probs=0.5)
+            let y : X <- sample Categorical(probs=0.5)
             return y
     """
     module = _parse(src)
@@ -104,7 +104,7 @@ def test_parser_emits_draw_arg_name_for_identifier():
     src = """
         object X : FinSet 3
         program p(probs) : X -> X
-            sample y : X <- Categorical(probs=probs)
+            let y : X <- sample Categorical(probs=probs)
             return y
     """
     module = _parse(src)
@@ -120,7 +120,7 @@ def test_parser_and_emitter_preserve_a_named_logits_argument():
     src = """
         object X : FinSet 3
         program p(logits) : X -> X
-            sample y : X <- Categorical(logits=logits)
+            let y : X <- sample Categorical(logits=logits)
             return y
     """
     module = _parse(src)
@@ -156,7 +156,7 @@ def test_logits_literal_is_not_validated_as_a_probability_simplex():
     src = """
         object X : FinSet 3
         program p : X -> X
-            sample y : X <- Categorical(logits=[-2.0, 0.5, 1.25])
+            let y : X <- sample Categorical(logits=[-2.0, 0.5, 1.25])
             return y
     """
     module = _parse(src)
@@ -167,7 +167,7 @@ def test_positional_categorical_argument_is_rejected_as_ambiguous():
     src = """
         object X : FinSet 3
         program p(probs) : X -> X
-            sample y : X <- Categorical(probs)
+            let y : X <- sample Categorical(probs)
             return y
     """
     diags = validate_family_arg_shapes(_parse(src))
@@ -180,9 +180,9 @@ def test_categorical_rejects_probs_and_logits_together():
     src = """
         object X : FinSet 3
         program p : X -> X
-            sample probs : X <- HalfNormal(scale=1.0)
-            sample logits : X <- Normal(loc=0.0, scale=1.0)
-            sample y : X <- Categorical(probs=probs, logits=logits)
+            let probs : X <- sample HalfNormal(scale=1.0)
+            let logits : X <- sample Normal(loc=0.0, scale=1.0)
+            let y : X <- sample Categorical(probs=probs, logits=logits)
             return y
     """
     diags = validate_family_arg_shapes(_parse(src))
@@ -206,7 +206,7 @@ def test_implicit_family_defaults_emits_warning_diagnostic():
     src = """
         object X : Real 1
         program p : X -> X
-            sample x : X <- Normal
+            let x : X <- sample Normal
             return x
     """
     module = _parse(src)
@@ -220,7 +220,7 @@ def test_family_arg_parameterization_error_for_incomplete_schema():
     src = """
         object X : Real 1
         program p : X -> X
-            sample x : X <- Normal(loc=1)
+            let x : X <- sample Normal(loc=1)
             return x
     """
     module = _parse(src)
@@ -234,7 +234,7 @@ def test_simplex_literal_sum_warning():
     src = """
         object X : FinSet 3
         program p : X -> X
-            sample y : X <- Categorical(probs=[0.1, 0.2, 0.3])
+            let y : X <- sample Categorical(probs=[0.1, 0.2, 0.3])
             return y
     """
     module = _parse(src)
@@ -247,7 +247,7 @@ def test_simplex_literal_valid_no_warning():
     src = """
         object X : FinSet 3
         program p : X -> X
-            sample y : X <- Categorical(probs=[0.1, 0.2, 0.7])
+            let y : X <- sample Categorical(probs=[0.1, 0.2, 0.7])
             return y
     """
     module = _parse(src)

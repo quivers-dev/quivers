@@ -518,7 +518,7 @@ def test_explicit_catalog_factory_retains_contract_and_refuses_semantic_drift(
     if frontend == "source":
         source = """object Out : Real 1
 program p(y:Real) : Out -> Out
-    sample b <- Normal(loc=0.0,scale=1.0)
+    let b <- sample Normal(loc=0.0,scale=1.0)
     observe y <- PortableNormal(loc=b)
     return b
 export p

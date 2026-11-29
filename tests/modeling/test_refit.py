@@ -24,7 +24,7 @@ object Row : FinSet _
 object Other : FinSet 4
 object One : FinSet 1
 program regression(y:Tensor[Real]([Row]), constants:Tensor[Real]([Other])) : One -> One
-    sample mu <- Normal(loc=0.0,scale=1.0)
+    let mu <- sample Normal(loc=0.0,scale=1.0)
     observe y:Row <- Normal(loc=mu,scale=1.0)
     return mu
 export regression
@@ -166,8 +166,8 @@ def test_source_reference_policy_and_explicit_method_override():
 
 def test_update_is_a_fresh_fit_and_does_not_weaken_prediction_rebind():
     source = _SOURCE.replace(
-        "sample mu <-",
-        "sample local:Row <- Normal(loc=0.0,scale=1.0)\n    sample mu <-",
+        "let mu <-",
+        "let local:Row <- sample Normal(loc=0.0,scale=1.0)\n    let mu <-",
     )
     fitted = Model(source).fit(_data(), method=VariationalMethod(num_steps=0))
     replacement = {**_data(), "y": torch.zeros(2)}
@@ -295,7 +295,7 @@ object Row : FinSet _
 object Group : FinSet 2
 object One : FinSet 1
 program grouped[G:FinSet](idx:Tensor[Int]([Row]),y:Tensor[Real]([Row])) : One -> One
-    sample a:G <- Normal(loc=0.0,scale=1.0)
+    let a:G <- sample Normal(loc=0.0,scale=1.0)
     let mu = a[idx]
     observe y:Row <- Normal(loc=mu,scale=1.0)
     return a

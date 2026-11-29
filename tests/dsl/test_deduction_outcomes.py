@@ -124,7 +124,7 @@ PRODUCTION_QUERY = (
     .replace('"form"', '"category"')
     .replace(
         '    let outcomes = parse_normalized_outcomes(Mix, sentence, "category")',
-        "    sample p <- Dirichlet(concentration=[2.0, 3.0])\n"
+        "    let p <- sample Dirichlet(concentration=[2.0, 3.0])\n"
         '    let outcomes = parse_normalized_outcomes(Mix, sentence, "category", ("S", p))',
     )
 )
@@ -141,7 +141,7 @@ define choose_tokens(use_x : Bool) : Tensor[String]([2]) !{} =
 """
     query = PRODUCTION_QUERY.replace(
         "program example : Token -> Result\n"
-        "    sample p <- Dirichlet(concentration=[2.0, 3.0])",
+        "    let p <- sample Dirichlet(concentration=[2.0, 3.0])",
         "program example(p : Tensor[Real]([2]), use_x : Bool) : Token -> Result\n"
         "    let sentence <- choose_tokens(use_x)",
     )
@@ -511,7 +511,7 @@ def test_checked_model_joint_reaches_explicit_production_probabilities() -> None
 def test_explicit_production_zero_is_a_valid_structural_endpoint() -> None:
     """The zeroed rule contributes no key, and the finite rule still scores."""
     query = PRODUCTION_QUERY.replace(
-        "    sample p <- Dirichlet(concentration=[2.0, 3.0])",
+        "    let p <- sample Dirichlet(concentration=[2.0, 3.0])",
         "    let p = [0.0, 1.0]",
     )
     module = lower_qvr_to_qiec(parse(PRODUCTION_GRAMMAR + "\n" + query))
@@ -749,7 +749,7 @@ program takes_readings : Token -> Result
     return answer
 
 program unrelated : Token -> Result
-    sample z <- Normal(loc=0.0, scale=1.0)
+    let z <- sample Normal(loc=0.0, scale=1.0)
     return z
 """
     )

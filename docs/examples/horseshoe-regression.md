@@ -38,11 +38,11 @@ object Resp : FinSet 100
 object Val : Real 1
 
 program horseshoe_regression : Resp -> Val
-    sample tau <- HalfCauchy(scale=1.0)
-    sample lambda_local : Coef <- HalfCauchy(scale=1.0)
-    sample z_raw : Coef <- Normal(loc=0.0, scale=1.0)
-    sample alpha <- Normal(loc=0.0, scale=5.0)
-    sample sigma <- HalfCauchy(scale=2.0)
+    let tau <- sample HalfCauchy(scale=1.0)
+    let lambda_local : Coef <- sample HalfCauchy(scale=1.0)
+    let z_raw : Coef <- sample Normal(loc=0.0, scale=1.0)
+    let alpha <- sample Normal(loc=0.0, scale=5.0)
+    let sigma <- sample HalfCauchy(scale=2.0)
 
     let beta = tau * lambda_local * z_raw
     let signal_a = beta[0] * x_0 + beta[1] * x_1 + beta[2] * x_2 + beta[3] * x_3 + beta[4] * x_4

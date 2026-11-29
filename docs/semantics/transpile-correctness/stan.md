@@ -90,7 +90,7 @@ no discrete parameters, so a drawn class is refused with `sample:discrete-latent
 
 ## Emitted constructs {#per-construct-emit}
 
-**`sample x <- F(args)`.** A declaration of `x` in `parameters`, constrained by the family's support, and
+**`let x <- sample F(args)`.** A declaration of `x` in `parameters`, constrained by the family's support, and
 `target += f_lpdf(x | args);` in `model`, which adds $\log f_{F, \mathsf{Stan}}(x \mid \mathrm{args})$.
 
 **`observe y <- F(args)`.** `y` declared in `data`, and the same term at `y` in `model`.

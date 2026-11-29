@@ -6,7 +6,7 @@ object Row : FinSet 5
 object Val : Real 1
 
 program p : Row -> Val
-    sample probs <- Dirichlet(concentration=1.0) [over=Class]
+    let probs <- sample Dirichlet(concentration=1.0) [over=Class]
     observe y : Row <- Categorical(probs=probs)
     return probs
 

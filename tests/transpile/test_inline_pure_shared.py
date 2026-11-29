@@ -31,7 +31,7 @@ define step(x : Real) : Real !{{}} =
     return v{depth}
 
 program p : Val -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     let out <- step(mu)
     score s = out
     return mu

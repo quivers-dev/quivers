@@ -4,8 +4,8 @@
 object Row : FinSet 3
 object Unit : FinSet 2
 program prog : Row -> Row
-    sample x : Row <- Normal(loc=0.0, scale=1.0)
-    sample w : Unit <- Normal(loc=0.0, scale=1.0)
+    let x : Row <- sample Normal(loc=0.0, scale=1.0)
+    let w : Unit <- sample Normal(loc=0.0, scale=1.0)
     let pre = factor r : Row, u : Unit in x[r] * w[u]
     let mu = sum(pre)
     observe y : Row <- Normal(loc=mu, scale=1.0)

@@ -3,6 +3,6 @@ category S, NP, VP
 rule combine[X, Y] : NP, VP |- S
 object Resp : FinSet 4
 program prog : Resp -> Resp
-    sample x <- Bernoulli(probs=0.5) [learnable]
+    let x <- sample Bernoulli(probs=0.5) [learnable]
     return x
 export prog

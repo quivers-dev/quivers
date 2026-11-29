@@ -47,7 +47,7 @@ _BINDER_FIELDS: dict[str, tuple[str, str]] = {
     "observe_step": ("vars", "observed site"),
     "marginalize_step": ("var", "marginalized variable"),
     "let_step": ("name", "let binding"),
-    "call_step": ("name", "call binding"),
+    "call_step": ("vars", "call binding"),
     "score_step": ("name", "score"),
     "let_factor_binder": ("var", "factor binder"),
     "let_lambda": ("param", "lambda parameter"),

@@ -231,7 +231,7 @@ def test_a_program_vector_parameter_keeps_its_coordinate_axis() -> None:
 
 @pytest.mark.parametrize("with_slope", [False, True])
 def test_a_program_row_draw_can_take_a_regression(with_slope: bool) -> None:
-    source = GAUSS.replace("sample mu <-", "sample mu : Trial <-")
+    source = GAUSS.replace("let mu <-", "let mu : Trial <-")
     rows = frame().assign(y=np.arange(-6, 6) / 8, x=np.arange(12) / 8)
     fitted = fit(
         program=source,
@@ -315,7 +315,7 @@ def test_a_program_count_observation_scales_with_exposure(law: str) -> None:
     source = f"""object Trial : FinSet 6
 
 program unit_count : Trial -> Trial
-    sample mu <- Beta(concentration1=2.0, concentration0=3.0)
+    let mu <- sample Beta(concentration1=2.0, concentration0=3.0)
     observe y : Trial <- {constructor}
     return y
 

@@ -18,9 +18,9 @@ $$
     ```qvr
     object School : FinSet 8
     program eight_schools_centered : School -> School [effects=[Sample, Score]]
-        sample mu  <- Normal(loc=0.0, scale=5.0)
-        sample tau <- HalfNormal(scale=5.0)
-        sample theta : School <- Normal(loc=mu, scale=tau)
+        let mu  <- sample Normal(loc=0.0, scale=5.0)
+        let tau <- sample HalfNormal(scale=5.0)
+        let theta : School <- sample Normal(loc=mu, scale=tau)
         observe y : School <- Normal(loc=theta, scale=sigma_j)
         return theta
 
@@ -38,7 +38,7 @@ $$
             numpyro.sample("y", dist.Normal(theta, sigma_j), obs=y)
     ```
 
-`sample theta : School <- Normal(...)` is a [plate](https://en.wikipedia.org/wiki/Plate_notation): it draws one value for each of the eight elements of `School`, independently given `mu` and `tau`, and later `let` steps may index the result as `theta[j]`. `observe y : School <- ...` observes one value for each school in the same way. The standard errors `sigma_j` are a [data input](01-first-model.md#data-inputs-and-the-observations-dict).
+`let theta : School <- sample Normal(...)` is a [plate](https://en.wikipedia.org/wiki/Plate_notation): it draws one value for each of the eight elements of `School`, independently given `mu` and `tau`, and later `let` steps may index the result as `theta[j]`. `observe y : School <- ...` observes one value for each school in the same way. The standard errors `sigma_j` are a [data input](01-first-model.md#data-inputs-and-the-observations-dict).
 
 ## Centered parameterization and mean-field VI
 
@@ -53,9 +53,9 @@ CENTERED_SRC = """
 object School : FinSet 8
 
 program eight_schools_centered : School -> School
-    sample mu  <- Normal(loc=0.0, scale=5.0)
-    sample tau <- HalfNormal(scale=5.0)
-    sample theta : School <- Normal(loc=mu, scale=tau)
+    let mu <- sample Normal(loc=0.0, scale=5.0)
+    let tau <- sample HalfNormal(scale=5.0)
+    let theta : School <- sample Normal(loc=mu, scale=tau)
     observe y : School <- Normal(loc=theta, scale=sigma_j)
     return theta
 
@@ -89,9 +89,9 @@ The non-centered form draws a standardized effect $\eta_j \sim \mathrm{Normal}(0
 ```qvr
 object School : FinSet 8
 program eight_schools_noncentered : School -> School [effects=[Sample, Score]]
-    sample mu  <- Normal(loc=0.0, scale=5.0)
-    sample tau <- HalfNormal(scale=5.0)
-    sample eta : School <- Normal(loc=0.0, scale=1.0)
+    let mu  <- sample Normal(loc=0.0, scale=5.0)
+    let tau <- sample HalfNormal(scale=5.0)
+    let eta : School <- sample Normal(loc=0.0, scale=1.0)
     let theta = mu + tau * eta
     observe y : School <- Normal(loc=theta, scale=sigma_j)
     return theta

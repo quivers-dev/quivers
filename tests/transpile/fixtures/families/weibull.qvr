@@ -4,6 +4,6 @@
 object Obs : Real 4
 morphism weibull_kernel : Obs -> Obs [role=kernel] ~ Weibull(scale=1.5, concentration=1.0)
 program weibull_fixture : Obs -> Obs
-    sample x <- weibull_kernel
+    let x <- sample weibull_kernel
     return x
 export weibull_fixture

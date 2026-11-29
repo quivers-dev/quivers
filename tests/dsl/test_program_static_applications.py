@@ -13,7 +13,7 @@ from quivers.inference.trace import trace
 
 HEAD = "object Row : FinSet 3\nobject Out : Real 1\n"
 NAT = """program sub[n : Nat](scale : Real) : n -> Out
-    sample z : n <- Normal(loc=0.0, scale=scale)
+    let z : n <- sample Normal(loc=0.0, scale=scale)
     return z
 """
 
@@ -91,7 +91,7 @@ def test_typed_tensor_define_application_has_correct_density_and_gradients() -> 
     source = (
         HEAD
         + """program sub[A : FinSet](x : Tensor[Real]([A]), s : Real) : Row -> Out
-    sample z : A <- Normal(loc=x, scale=s)
+    let z : A <- sample Normal(loc=x, scale=s)
     return z
 
 define applied = sub[Row](features, sigma)
@@ -115,8 +115,8 @@ def test_typed_application_preserves_labeled_tuple_outputs() -> None:
     source = (
         HEAD
         + """program sub[n : Nat] : n -> Out * Out
-    sample a : n <- Normal(loc=0.0, scale=1.0)
-    sample b : n <- Normal(loc=0.0, scale=1.0)
+    let a : n <- sample Normal(loc=0.0, scale=1.0)
+    let b : n <- sample Normal(loc=0.0, scale=1.0)
     return (first: a, second: b)
 define applied = sub[3]()
 export applied
@@ -139,7 +139,7 @@ def test_top_level_application_rejects_misplaced_static_and_runtime_arguments(
     source = (
         HEAD
         + """program sub[A : FinSet](s : Real) : Row -> Out
-    sample z : A <- Normal(loc=0.0, scale=s)
+    let z : A <- sample Normal(loc=0.0, scale=s)
     return z
 """
         + f"define applied = {application}\nexport applied\n"
@@ -164,7 +164,7 @@ def test_an_unused_morphism_actual_still_checks_its_declared_signature(
         head
         + declaration
         + template
-        + "program main : Row -> Out\n    sample result <- sub[wrong]()\n    return result\nexport main\n"
+        + "program main : Row -> Out\n    let result <- program sub[wrong]()\n    return result\nexport main\n"
     )
     with pytest.raises(QiecDiagnosticError, match=f"incompatible {side}"):
         lower_qvr_to_qiec(parse(source))
@@ -184,10 +184,10 @@ def test_a_program_morphism_actual_uses_its_declared_signature() -> None:
     source = (
         HEAD
         + """program prior : Row -> Out
-    sample z <- Normal(loc=0.0, scale=1.0)
+    let z <- sample Normal(loc=0.0, scale=1.0)
     return z
 program sub[p : Mor[Row, Out]] : Row -> Out
-    sample z <- p
+    let z <- apply p
     return z
 define applied = sub[prior]()
 export applied
@@ -235,7 +235,7 @@ def test_bound_scalar_factory_parameters_are_removed_from_external_contract() ->
     source = (
         HEAD
         + """program sub(scale : Real) : Row -> Out
-    sample z <- Normal(loc=0.0, scale=scale)
+    let z <- sample Normal(loc=0.0, scale=scale)
     return z
 export sub
 """
@@ -252,7 +252,7 @@ def test_scalar_source_actual_renames_the_external_input_contract() -> None:
     source = (
         HEAD
         + """program sub(scale : Real) : Row -> Out
-    sample z <- Normal(loc=0.0, scale=scale)
+    let z <- sample Normal(loc=0.0, scale=scale)
     return z
 define applied = sub(sigma)
 export applied
@@ -272,7 +272,7 @@ def test_shared_scalar_actual_appears_once_in_the_external_contract() -> None:
     source = (
         HEAD
         + """program sub(mu : Real, scale : Real) : Row -> Out
-    sample z <- Normal(loc=mu, scale=scale)
+    let z <- sample Normal(loc=mu, scale=scale)
     return z
 define applied = sub(shared, shared)
 export applied

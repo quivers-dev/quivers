@@ -426,7 +426,7 @@ program = loads("""
 object Obs : FinSet 8
 
 program normal_mean : Obs -> Obs
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Obs <- Normal(loc=mu, scale=0.5)
     return y
 

@@ -2,6 +2,6 @@
 object Comp : FinSet 3
 object Obs : FinSet 4
 program prog : Obs -> Obs
-    sample probs <- Dirichlet(concentration=concentration) [over=Comp]
+    let probs <- sample Dirichlet(concentration=concentration) [over=Comp]
     return probs
 export prog

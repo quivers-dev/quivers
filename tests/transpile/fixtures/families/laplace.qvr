@@ -4,6 +4,6 @@
 object Obs : Real 4
 morphism laplace_kernel : Obs -> Obs [role=kernel] ~ Laplace(loc=0.0, scale=1.0)
 program laplace_fixture : Obs -> Obs
-    sample x <- laplace_kernel
+    let x <- sample laplace_kernel
     return x
 export laplace_fixture

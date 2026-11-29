@@ -3,8 +3,8 @@
 # through a sigmoid, so a saturated row keeps its precision.
 object Trial : FinSet 5
 program logit : Trial -> Trial
-    sample a <- Normal(loc=0.0, scale=5.0)
-    sample b <- Normal(loc=0.0, scale=5.0)
+    let a <- sample Normal(loc=0.0, scale=5.0)
+    let b <- sample Normal(loc=0.0, scale=5.0)
     let eta = a + b * x
     observe y : Trial <- Bernoulli(logits=eta)
     return y

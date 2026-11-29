@@ -27,11 +27,11 @@ object Hidden : FinSet 4
 object Target : Real 1
 
 program bnn : Resp -> Target
-    sample w_in : Hidden <- Normal(loc=0.0, scale=2.0)
-    sample b_in : Hidden <- Normal(loc=0.0, scale=2.0)
-    sample w_out : Hidden <- Normal(loc=0.0, scale=1.0)
-    sample b_out <- Normal(loc=0.0, scale=1.0)
-    sample sigma <- HalfNormal(scale=0.5)
+    let w_in : Hidden <- sample Normal(loc=0.0, scale=2.0)
+    let b_in : Hidden <- sample Normal(loc=0.0, scale=2.0)
+    let w_out : Hidden <- sample Normal(loc=0.0, scale=1.0)
+    let b_out <- sample Normal(loc=0.0, scale=1.0)
+    let sigma <- sample HalfNormal(scale=0.5)
 
     let h0 = tanh(w_in[0] * x + b_in[0])
     let h1 = tanh(w_in[1] * x + b_in[1])

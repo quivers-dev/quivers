@@ -199,7 +199,7 @@ def test_native_stage_refusals_and_unrequested_checks_are_distinct():
 object Obs : FinSet 4
 
 program model : Obs -> Obs
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 """)
     ).effect_plan("model")

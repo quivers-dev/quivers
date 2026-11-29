@@ -12,8 +12,8 @@ from quivers.inference import prior_draws
 
 program = loads("""object R : Real 1
 program model : R -> R
-    sample scale <- LogNormal(loc=0.0, scale=0.3)
-    sample b <- Normal(loc=0.0, scale=scale)
+    let scale <- sample LogNormal(loc=0.0, scale=0.3)
+    let b <- sample Normal(loc=0.0, scale=scale)
     observe y <- Normal(loc=b, scale=1.0)
     return b
 export model

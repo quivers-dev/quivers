@@ -18,7 +18,7 @@ from quivers.inference.trace import trace
 
 SOURCE = """object Out:Real 1
 program p:Out->Out
-    sample mu <- Normal(loc=0.0,scale=1.0)
+    let mu <- sample Normal(loc=0.0,scale=1.0)
     observe y <- Normal(loc=mu,scale=1.0)
     return mu
 export p
@@ -151,7 +151,7 @@ def test_initial_particles_use_projected_dependencies_without_likelihood_executi
 
 
 def test_clamped_draw_still_belongs_to_likelihood_not_prior():
-    model = loads(SOURCE.replace("observe y", "sample y")).morphism
+    model = loads(SOURCE.replace("observe y <-", "let y <- sample")).morphism
     registry = _registry(model)
     z = torch.tensor([0.4], dtype=torch.float64)
     prior, likelihood = TemperedPotential(
@@ -206,7 +206,7 @@ def test_likelihood_binding_read_by_conditional_prior_retains_its_value():
     original = loads("""object Out:Real 1
 program p(x:Real):Out->Out
     let shift=x+1.0
-    sample mu <- Normal(loc=shift,scale=1.0)
+    let mu <- sample Normal(loc=shift,scale=1.0)
     return mu
 export p
 """).morphism

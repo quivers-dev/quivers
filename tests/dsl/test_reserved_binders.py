@@ -29,7 +29,7 @@ _HEADER = (
 #: column once the header precedes it.
 BINDERS: dict[str, tuple[str, int, int]] = {
     "sample site": (
-        "    sample NAME : Cell <- Normal(loc=0.0, scale=1.0)\n"
+        "    let NAME : Cell <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let t = NAME * 2.0\n    return t\n",
         5,
         11,
@@ -41,7 +41,7 @@ BINDERS: dict[str, tuple[str, int, int]] = {
         12,
     ),
     "sample site in a tuple": (
-        "    sample (a, NAME) <- pair\n    let t = NAME * 2.0\n    return t\n",
+        "    let (a, NAME) <- sample pair\n    let t = NAME * 2.0\n    return t\n",
         5,
         15,
     ),
@@ -52,7 +52,7 @@ BINDERS: dict[str, tuple[str, int, int]] = {
         16,
     ),
     "let binding": (
-        "    sample v : Cell <- Normal(loc=0.0, scale=1.0)\n"
+        "    let v : Cell <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let NAME = v * 2.0\n    let t = NAME * 2.0\n    return t\n",
         6,
         8,
@@ -63,25 +63,25 @@ BINDERS: dict[str, tuple[str, int, int]] = {
         8,
     ),
     "score": (
-        "    sample v : Cell <- Normal(loc=0.0, scale=1.0)\n"
+        "    let v : Cell <- sample Normal(loc=0.0, scale=1.0)\n"
         "    score NAME = sum(v)\n    return v\n",
         6,
         10,
     ),
     "factor binder": (
-        "    sample v : Cell <- Normal(loc=0.0, scale=1.0)\n"
+        "    let v : Cell <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let t = factor NAME : Cell in v[NAME] * 2.0\n    return t\n",
         6,
         19,
     ),
     "lambda parameter": (
-        "    sample v : Cell <- Normal(loc=0.0, scale=1.0)\n"
+        "    let v : Cell <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let t = map(v, NAME -> NAME * 2.0)\n    return t\n",
         6,
         19,
     ),
     "curried lambda parameter": (
-        "    sample v : Cell <- Normal(loc=0.0, scale=1.0)\n"
+        "    let v : Cell <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let t = fold(v, 0.0, acc -> NAME -> acc + NAME)\n    return t\n",
         6,
         32,
@@ -149,7 +149,7 @@ def test_a_reserved_program_parameter_is_refused(word: str) -> None:
     source = (
         "object Cell : FinSet 2\n\n"
         f"program total({word}) : Cell -> Cell\n"
-        "    sample v <- Normal(loc=0.0, scale=1.0)\n    return v\n\nexport total\n"
+        "    let v <- sample Normal(loc=0.0, scale=1.0)\n    return v\n\nexport total\n"
     )
     with pytest.raises(ParseError, match=rf"at line 3, col 14: {word!r} names"):
         parse(source)
@@ -157,7 +157,7 @@ def test_a_reserved_program_parameter_is_refused(word: str) -> None:
 
 def test_the_reported_binder_is_the_first_in_the_source() -> None:
     source = _HEADER + (
-        "    sample true : Cell <- Normal(loc=0.0, scale=1.0)\n"
+        "    let true : Cell <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let unit = true * 2.0\n    return unit\n\nexport total\n"
     )
     with pytest.raises(ParseError, match=r"line 5, col 11: 'true'"):
@@ -167,7 +167,7 @@ def test_the_reported_binder_is_the_first_in_the_source() -> None:
 def test_the_name_unit_in_a_comment_or_another_word_is_not_a_binder() -> None:
     source = _HEADER + (
         "    # map(xs, unit -> unit) is how a reserved lambda would read\n"
-        "    sample units : Cell <- Normal(loc=0.0, scale=1.0)\n"
+        "    let units : Cell <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let t = fold(units, 0.0, acc -> u -> acc + u)\n    return t\n\n"
         "export total\n"
     )

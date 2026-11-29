@@ -37,9 +37,9 @@ object Item : FinSet 200
 object Val : Real 1
 
 program survival_weibull : Item -> Val
-    sample alpha <- Normal(loc=0.0, scale=5.0)
-    sample beta <- Normal(loc=0.0, scale=5.0)
-    sample k <- Gamma(concentration=2.0, rate=1.0)
+    let alpha <- sample Normal(loc=0.0, scale=5.0)
+    let beta <- sample Normal(loc=0.0, scale=5.0)
+    let k <- sample Gamma(concentration=2.0, rate=1.0)
 
     let eta = alpha + beta * x
     let cumulative_hazard = exp(eta + k * log_t)

@@ -586,11 +586,11 @@ def expand_latent_weights(module: Module, heads: Mapping[str, int]) -> Module:
             lines.append(f"object {row_axis} : FinSet {rows}")
             lines.append(f"object {col_axis} : FinSet {cols}")
             text.append(
-                f"    sample {weight} : {row_axis} <- Normal(loc=0.0, scale={scale!r}) "
+                f"    let {weight} : {row_axis} <- sample Normal(loc=0.0, scale={scale!r}) "
                 f"[over={col_axis}, iid_over={row_axis}]"
             )
             text.append(
-                f"    sample {bias} <- Normal(loc=0.0, scale={scale!r}) [over={row_axis}]"
+                f"    let {bias} <- sample Normal(loc=0.0, scale={scale!r}) [over={row_axis}]"
             )
         steps_text[name] = text
     first_axis = f"{next(iter(layout))}__w0_rows"

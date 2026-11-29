@@ -120,7 +120,7 @@ define g = f.change_base(pipeline)
 
 A *Markov kernel* from $X$ to $Y$ assigns to each $x$ a probability distribution on $Y$. Markov kernels are the morphisms of the [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) of the [Giry monad](https://ncatlab.org/nlab/show/Giry+monad), which sends a space to the space of probability distributions on it [@giry1982categorical]. A `program` without `observe` or `score` denotes such a kernel. `observe` and `score` multiply the result by a density or by $\exp(w)$, which may exceed one, so a program that uses them denotes a kernel into unnormalized measures (an [s-finite kernel](../../semantics/setting.md#4-finite-and-s-finite-kernels)) [@staton2017commutative]. Each step acts on the running set of bindings and its log weight:
 
-- `sample v <- F(args)` draws `v` from `F(args)`.
+- `let v <- sample F(args)` draws `v` from `F(args)`.
 - `observe v <- F(args)` keeps the observed value of `v` and adds its log density to the log weight.
 - `score w = expr` adds `expr` to the log weight.
 - `let v = expr` binds `v` to a deterministic value.

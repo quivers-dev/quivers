@@ -13,9 +13,9 @@ from quivers.inference.trace import trace
 
 SOURCE = """object Out:Real 1
 program model(h:Real):Out->Out
-    sample scale <- LogNormal(loc=0.0,scale=0.3)
+    let scale <- sample LogNormal(loc=0.0,scale=0.3)
     let loc=scale+1.0
-    sample keep <- Normal(loc=loc,scale=scale)
+    let keep <- sample Normal(loc=loc,scale=scale)
     let invalid=log_probability(h)
     observe y <- Normal(loc=invalid,scale=1.0)
     return y
@@ -116,7 +116,7 @@ def test_projection_preserves_scan_feedback_and_original_occurrence_addresses():
     real = Euclidean(name="R", dim=1)
     normal = (
         loads(
-            "object R:Real 1\nprogram p:R->R\n    sample e <- Normal(loc=0.0,scale=1.0)\n    return e\nexport p\n"
+            "object R:Real 1\nprogram p:R->R\n    let e <- sample Normal(loc=0.0,scale=1.0)\n    return e\nexport p\n"
         )
         .morphism.steps[0]
         .morphism

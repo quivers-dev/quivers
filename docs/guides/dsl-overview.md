@@ -29,7 +29,7 @@ optimizer = torch.optim.Adam(prog.parameters())
 
 `load("model.qvr")` reads the same syntax from a file.
 
-Inside a program, `sample x <- F(...)` draws a value, `observe` scores data,
+Inside a program, `let x <- sample F(...)` draws a value, `observe` scores data,
 `marginalize` sums out a discrete latent variable, `let` binds a deterministic
 value, and `return` gives the program's output. Compared with probabilistic
 programming languages such as Stan and Pyro [@carpenter2017stan; @bingham2019pyro],

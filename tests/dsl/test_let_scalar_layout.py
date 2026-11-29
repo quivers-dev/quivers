@@ -24,7 +24,7 @@ object Row : FinSet 1
 object K : FinSet 3
 object V2 : Real 2
 program p : Row -> V2
-    sample h <- Normal(loc=0.0, scale=1.0)
+    let h <- sample Normal(loc=0.0, scale=1.0)
     let packed = [h, 1.0]
     let f = factor k : K in h * real(k)
     let total = sum(packed) + sum(f)
@@ -103,7 +103,7 @@ program cell(x_t, state) : Embedded * Flagged -> Flagged
 define run = tok_embed >> scan(cell)
 
 program lm : Token -> Flagged
-    sample s <- run
+    let s <- apply run
     return s
 
 export lm

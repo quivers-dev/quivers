@@ -21,7 +21,7 @@ _SCALAR = """
 object Item : FinSet 1
 object R : Real 1
 program scored : Item -> R
-    sample z <- Normal(loc=0.0, scale=1.0)
+    let z <- sample Normal(loc=0.0, scale=1.0)
     return z
 program post({parameter}) : Item -> R [effects=[Pure], posterior_of=scored]
     let w = exp({body})
@@ -34,7 +34,7 @@ object Item : FinSet 1
 object K : FinSet 4
 object L4 : Real 4
 program scored : Item -> L4
-    sample raw : K <- Normal(loc=0.0, scale=1.0)
+    let raw : K <- sample Normal(loc=0.0, scale=1.0)
     return raw
 program post(raw) : Item -> L4 [effects=[Pure], posterior_of=scored]
     let p = softmax(raw)

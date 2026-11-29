@@ -27,14 +27,14 @@ morphism transition : Driver * State -> State [param_source=mlp(32)] ~ Normal
 morphism emission : State -> Obs [param_source=mlp(32)] ~ Normal
 
 program step(u_t, s_prev) : Driver * State -> State
-    sample s <- transition(u_t, s_prev)
+    let s <- sample transition(u_t, s_prev)
     observe o <- emission(s)
     return s
 
 define run_all = scan(step)
 
 program deep_markov : Driver -> State
-    sample s_last <- run_all
+    let s_last <- apply run_all
     return s_last
 
 export deep_markov

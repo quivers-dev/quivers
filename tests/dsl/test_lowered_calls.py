@@ -82,8 +82,8 @@ define scaled_bump(x : Real, s : Real) : Real !{} =
 object Row : FinSet 8
 
 program nested : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample s <- Normal(loc=1.0, scale=0.5)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let s <- sample Normal(loc=1.0, scale=0.5)
     let m <- scaled_bump(a, s)
     observe y : Row <- Normal(loc=m, scale=1.0)
     return y
@@ -156,7 +156,7 @@ define line(x : Real) : Real !{} =
 object Row : FinSet 8
 
 program nested_line : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let m <- line(a)
     observe y : Row <- Normal(loc=m, scale=1.0)
     return y
@@ -225,8 +225,8 @@ define clamp(x : Real, low : Real, high : Real) : Real !{} =
 object Row : FinSet 8
 
 program rectified : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let m <- leaky(a)
     let c <- clamp(b, -0.5, 0.5)
     let both = m + c
@@ -304,7 +304,7 @@ define leaky(x : Real) : Real !{} =
 object Row : FinSet 8
 
 program leaky_mean : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let m <- leaky(a)
     observe y : Row <- Normal(loc=m, scale=1.0)
     return y
@@ -348,7 +348,7 @@ define twice_noisy(x : Real) : Real !{random, score} =
     return second
 
 program drawn : Obs -> Obs
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let c <- noisy(a)
     let d <- twice_noisy(c)
     observe y : Obs <- Normal(loc=d, scale=1.0)
@@ -446,7 +446,7 @@ define jitter(x : Real) : Real !{random} =
     return z
 
 program jittered : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let c <- jitter(a)
     observe y : Row <- Normal(loc=c, scale=1.0)
     return y
@@ -498,8 +498,8 @@ define noisy(x : Real) : Real !{random, score} =
     return z
 
 program traversed : Obs -> Obs
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample theta : Obs <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let theta : Obs <- sample Normal(loc=0.0, scale=1.0)
     let bumped <- traverse(theta, t -> bump(t))
     let drawn <- traverse(bumped, t -> noisy(t + a))
     observe y : Obs <- Normal(loc=drawn, scale=1.0)
@@ -615,7 +615,7 @@ define jitter(x : Real) : Real !{random} =
     return z
 
 program grouped : Group -> Group
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let base = factor k : Group in a
     let effects <- traverse(base, t -> jitter(t))
     observe y : Group <- Normal(loc=effects, scale=1.0)
@@ -702,7 +702,7 @@ def _refused(call: str) -> str:
         _REFUSED_HEAD
         + f"""
 program prog : Obs -> Obs
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let k <- {call}
     let m = a + k
     observe y : Obs <- Normal(loc=m, scale=1.0)
@@ -820,13 +820,13 @@ define triangle(n : Int) : Int !{} =
 object Row : FinSet 4
 
 program part (tau : Real) : Row -> Real 1
-    sample effect <- Normal(loc=0.0, scale=tau)
+    let effect <- sample Normal(loc=0.0, scale=tau)
     let k <- triangle(3)
     let lifted = effect + k
     return lifted
 
 program caller : Row -> Row
-    sample a <- part(0.7)
+    let a <- program part(0.7)
     observe y : Row <- Normal(loc=a, scale=1.0)
     return y
 
@@ -852,8 +852,8 @@ define standardize(x : Real, location : Real, scale : Real) : Real !{} =
 object Row : FinSet 8
 
 program standardized : Row -> Row
-    sample location <- Normal(loc=0.0, scale=1.0)
-    sample scale <- HalfNormal(scale=1.0)
+    let location <- sample Normal(loc=0.0, scale=1.0)
+    let scale <- sample HalfNormal(scale=1.0)
     let z <- standardize(x, location, scale)
     observe y : Row <- Normal(loc=z, scale=1.0)
     return y
@@ -933,7 +933,7 @@ def test_a_scalar_column_still_runs_on_both_paths() -> None:
 def test_a_plated_latent_passed_to_a_scalar_parameter_is_refused_when_checked() -> None:
     source = SCALAR_PARAMETER.replace(
         "    let z <- standardize(x, location, scale)",
-        "    sample x : Row <- Normal(loc=0.0, scale=1.0)\n"
+        "    let x : Row <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let z <- standardize(x, location, scale)",
     )
     with pytest.raises(Exception) as raised:
@@ -956,11 +956,11 @@ def test_ordinary_and_static_program_tuple_returns_inline_at_source_binders(
     source = f"""object Row : FinSet 3
 object Out : Real 1
 program pair{header} : Row -> Out
-    sample left <- Normal(loc=0.0, scale=1.0)
-    sample right <- Normal(loc=left, scale=0.5)
+    let left <- sample Normal(loc=0.0, scale=1.0)
+    let right <- sample Normal(loc=left, scale=0.5)
     return (left, right)
 program main : Row -> Out
-    sample (u, v) <- pair{static}()
+    let (u, v) <- program pair{static}()
     let result = u + v
     return result
 export main

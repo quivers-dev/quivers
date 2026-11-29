@@ -132,7 +132,7 @@ def test_resolve_static_program_parameter_keeps_its_declaration():
     session = ReplSession()
     response = session.dispatch(
         "object R:Real 1\nprogram p[n:Nat](x:Tensor[Real]([n])):R->R\n"
-        "    sample b <- Normal(loc=0.0,scale=1.0)\n    return b\nexport p\n"
+        "    let b <- sample Normal(loc=0.0,scale=1.0)\n    return b\nexport p\n"
     )
     assert response.ok, response.diagnostics
     ref = resolve_scoped_path(session._compiler, "p::n")

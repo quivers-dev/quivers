@@ -276,7 +276,7 @@ define count(n : Int) : Int !{} =
         return v + 1
 
 program prog : Obs -> Obs
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let c <- noisy(a)
     observe y : Obs <- Normal(loc=c, scale=0.5)
     return c
@@ -457,17 +457,17 @@ object Pair : Real 2
 
 program cell(u_t, h_prev) : Val * Val -> Val
     let m = 0.8 * h_prev + u_t
-    sample f <- Normal(loc=m, scale=0.5)
+    let f <- sample Normal(loc=m, scale=0.5)
     return f
 
 program back(u_t, h_prev) : Val * Val -> Val
     let n = 0.6 * h_prev - u_t
-    sample b <- Normal(loc=n, scale=0.5)
+    let b <- sample Normal(loc=n, scale=0.5)
     return b
 
 program tag(p_t, s_prev) : Pair * Val -> Val
     let k = p_t[0] - p_t[1] + 0.3 * s_prev
-    sample s <- Normal(loc=k, scale=0.5)
+    let s <- sample Normal(loc=k, scale=0.5)
     observe r <- Normal(loc=s, scale=0.5)
     return s
 
@@ -475,7 +475,7 @@ define both = fan(scan(cell, outputs=all), scan(back, outputs=all, reverse=true)
 define tagger = both >> scan(tag, outputs=all)
 
 program prog : Val -> Val
-    sample tags <- tagger
+    let tags <- apply tagger
     return tags
 
 export prog

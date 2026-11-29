@@ -42,10 +42,10 @@ program hmm_step(symbol, z_prev) : Symbol * State -> State
 define chain = scan(hmm_step, init=initial_row)
 
 program hmm : Symbol -> StateProbs
-    sample initial_row <- Dirichlet(concentration=1.0) [over=State]
-    sample transition_rows : State <- Dirichlet(concentration=1.0) [over=State, iid_over=State]
-    sample emission_rows : State <- Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    sample path <- chain
+    let initial_row <- sample Dirichlet(concentration=1.0) [over=State]
+    let transition_rows : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
+    let emission_rows : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
+    let path <- apply chain
     return initial_row
 
 export hmm

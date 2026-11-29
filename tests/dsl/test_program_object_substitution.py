@@ -123,7 +123,7 @@ def test_static_dimensions_in_constructor_syntax_preserve_density_and_gradient()
 ):
     source = """object Row : FinSet 3
 program sub[n : Nat](scale : Real) : FinSet n -> Real n
-    sample z : FinSet n <- Normal(loc=0.0, scale=scale)
+    let z : FinSet n <- sample Normal(loc=0.0, scale=scale)
     return z
 define applied = sub[3](sigma)
 export applied

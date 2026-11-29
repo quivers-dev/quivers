@@ -34,19 +34,19 @@ object State : Real 2
 
 program lower(x_t, h_prev) : In * State -> State
     let m_lower = 0.5 * h_prev + x_t
-    sample a <- Normal(loc=m_lower, scale=0.5)
+    let a <- sample Normal(loc=m_lower, scale=0.5)
     return a
 
 program upper(a_t, g_prev) : State * State -> State
     let m_upper = 0.4 * g_prev + a_t
-    sample b <- Normal(loc=m_upper, scale=0.4)
+    let b <- sample Normal(loc=m_upper, scale=0.4)
     observe y <- Normal(loc=b, scale=0.3)
     return b
 
 define deep = scan(lower, outputs=all) >> scan(upper)
 
 program model : In -> State
-    sample top <- deep
+    let top <- apply deep
     return top
 
 export model
@@ -139,14 +139,14 @@ object State : Real 1
 
 program cell(x_t, h_prev) : In * State -> State
     let m = 0.8 * h_prev + x_t
-    sample h <- Normal(loc=m, scale=0.5)
+    let h <- sample Normal(loc=m, scale=0.5)
     observe o <- Normal(loc=h, scale=0.3)
     return h
 
 define backward = scan(cell, reverse=true, outputs=all)
 
 program model : In -> State
-    sample hs <- backward
+    let hs <- apply backward
     return hs
 
 export model
@@ -252,17 +252,17 @@ object Pair : Real 2
 
 program forward_cell(x_t, h_prev) : In * State -> State
     let m_f = 0.8 * h_prev + x_t
-    sample f <- Normal(loc=m_f, scale=0.5)
+    let f <- sample Normal(loc=m_f, scale=0.5)
     return f
 
 program backward_cell(x_t, h_prev) : In * State -> State
     let m_g = 0.6 * h_prev - x_t
-    sample g <- Normal(loc=m_g, scale=0.7)
+    let g <- sample Normal(loc=m_g, scale=0.7)
     return g
 
 program tag_cell(p_t, s_prev) : Pair * State -> State
     let m_s = p_t[0] - p_t[1] + 0.3 * s_prev
-    sample s <- Normal(loc=m_s, scale=0.6)
+    let s <- sample Normal(loc=m_s, scale=0.6)
     observe y <- Normal(loc=s, scale=0.3)
     return s
 
@@ -270,7 +270,7 @@ define both = fan(scan(forward_cell, outputs=all), scan(backward_cell, outputs=a
 define tagger = both >> scan(tag_cell, outputs=all)
 
 program model : In -> State
-    sample tags <- tagger
+    let tags <- apply tagger
     return tags
 
 export model
@@ -404,7 +404,7 @@ def _program(define: str) -> str:
         + f"define chain = {define}\n"
         + """
 program lm : Token -> Hidden
-    sample s <- chain
+    let s <- sample chain
     return s
 
 export lm

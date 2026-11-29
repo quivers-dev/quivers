@@ -29,7 +29,7 @@ from tests.dsl.test_packed_boolean_outcomes import EXPLICIT, SOURCE
 
 INDEPENDENT = """\
 program unrelated : Token -> Result
-    sample value <- Normal(loc=0.0, scale=1.0)
+    let value <- sample Normal(loc=0.0, scale=1.0)
     return value
 
 export unrelated

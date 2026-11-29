@@ -211,7 +211,7 @@ _CORPUS = (
     "\n"
     "object Row : FinSet 8\n"
     "program regression : Row -> Row [effects=[Sample, Score]]\n"
-    "    sample location <- Normal(loc=0.0, scale=2.0)\n"
+    "    let location <- sample Normal(loc=0.0, scale=2.0)\n"
     "    observe y : Row <- Normal(loc=location, scale=1.0)\n"
     "    return y\n"
     "\n"

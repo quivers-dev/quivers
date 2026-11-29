@@ -42,8 +42,8 @@ object Token : FinSet 6
 object Mix : Real 2
 
 program lda : Token -> Mix
-    sample theta : Doc <- Dirichlet(concentration=1.0) [over=Topic, iid_over=Doc]
-    sample phi : Topic <- Dirichlet(concentration=1.0) [over=Vocab, iid_over=Topic]
+    let theta : Doc <- sample Dirichlet(concentration=1.0) [over=Topic, iid_over=Doc]
+    let phi : Topic <- sample Dirichlet(concentration=1.0) [over=Vocab, iid_over=Topic]
     let theta_tok = theta[doc_idx]
     marginalize z : Topic <- Categorical(probs=theta_tok) [over=Token, reduction=logsumexp]
         observe w : Token <- Categorical(probs=phi[z]) [via=token_idx]
@@ -57,9 +57,9 @@ object Cls : FinSet 2
 object Obs : FinSet 6
 
 program shared : Obs -> Obs
-    sample pi <- Dirichlet(concentration=1.0) [over=Cls]
-    sample mu_low <- Normal(loc=-2.0, scale=1.0)
-    sample mu_diff <- HalfNormal(scale=1.0)
+    let pi <- sample Dirichlet(concentration=1.0) [over=Cls]
+    let mu_low <- sample Normal(loc=-2.0, scale=1.0)
+    let mu_diff <- sample HalfNormal(scale=1.0)
     let mu = factor c : Cls in mu_low + c * mu_diff
     marginalize c : Cls <- Categorical(probs=pi) [over=Obs, reduction=logsumexp]
         observe y : Obs <- Normal(loc=mu[c], scale=0.5) [via=g]

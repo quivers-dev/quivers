@@ -346,7 +346,7 @@ def test_brms_construction_pins_match_the_emitted_program():
     hetero = mixture("gaussian", "student_t")
     assert same.mixture.order == "mu" and hetero.mixture.order == "none"
     source = formula_to_qvr("y ~ x", data=frame, family=same)
-    assert "sample theta <- Dirichlet(concentration=[1.0, 1.0])" in source
+    assert "let theta <- sample Dirichlet(concentration=[1.0, 1.0])" in source
     assert (
         "let dpar_mu2_intercept = dpar_mu1_intercept + mixture_intercept_spacing[0]"
         in source
@@ -364,7 +364,7 @@ def test_brms_construction_pins_match_the_emitted_program():
         family=mixture("gaussian", "gaussian", equal={"sigma2": "sigma1"}),
     )
     assert "let sigma2 = sigma1" in equal_source
-    assert "sample sigma2" not in equal_source
+    assert "let sigma2" not in equal_source
 
 
 def _classes(targets) -> set[str]:
@@ -791,7 +791,7 @@ def test_group_identifier_shared_across_components_is_one_block():
         num_steps=5,
     )
     source = fitted.qvr_source
-    assert source.count("sample cor_shared_p :") == 1
+    assert source.count("let cor_shared_p :") == 1
     layout = next(
         layout
         for layout in fitted.prediction_plan.group_layouts

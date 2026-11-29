@@ -326,7 +326,7 @@ class TestProgramSurface:
             "object R : Real 2\n"
             "morphism f : X -> R [role=kernel] ~ Normal\n"
             "program p : X -> R\n"
-            "    sample y <- f\n"
+            "    let y <- sample f\n"
             "    return y\n"
         )
         env = Compiler(parse(textwrap.dedent(src))).compile_env()
@@ -342,8 +342,8 @@ class TestProgramSurface:
             "morphism f : X -> R [role=kernel] ~ Normal\n"
             "morphism g : R -> S [role=kernel] ~ Normal\n"
             "program chain : X -> S\n"
-            "    sample y <- f\n"
-            "    sample z <- g(y)\n"
+            "    let y <- sample f\n"
+            "    let z <- sample g(y)\n"
             "    return z\n"
         )
         env = Compiler(parse(textwrap.dedent(src))).compile_env()
@@ -358,7 +358,7 @@ class TestProgramSurface:
             "object R : Real 2\n"
             "morphism f : X -> R [role=kernel] ~ Normal\n"
             "program model : X -> R\n"
-            "    sample y <- f\n"
+            "    let y <- sample f\n"
             "    return y\n"
             "export model\n"
         )
@@ -374,7 +374,7 @@ class TestProgramSurface:
             "object R : Real 2\n"
             "morphism f : X -> R [role=kernel] ~ Normal\n"
             "program p : X -> R\n"
-            "    sample y <- f\n"
+            "    let y <- sample f\n"
             "    return y\n"
         )
         mod = parse(textwrap.dedent(src))

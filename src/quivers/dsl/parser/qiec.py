@@ -1150,6 +1150,24 @@ def _walk_local(t: _Tree, vid: str) -> QiecLocalBinding:
     )
 
 
+def _walk_binding_head(
+    t: _Tree, vid: str, rhs_field: Literal["value", "first", "call"]
+) -> tuple[QiecLocalBinding, str]:
+    """Read the local and RHS of either surface's lexical binding."""
+    binder_vid = t.field(vid, "binder")
+    if binder_vid is not None:
+        binding = _walk_local(t, binder_vid)
+    else:
+        name_vid = t.field(vid, "name") or _required_field(t, vid, "vars")
+        line, col = t.line_col(name_vid)
+        if t.kind(name_vid) != "identifier" or t.field(vid, "index") is not None:
+            raise ParseError(
+                f"line {line}, column {col}: an addressed call binds one bare local"
+            )
+        binding = QiecLocalBinding(name=t.text(name_vid), line=line, col=col)
+    return binding, _required_field(t, vid, rhs_field)
+
+
 def _walk_value(t: _Tree, vid: str) -> QiecValue:
     """Walk a QIEC value: a constructor application or a pure expression.
 
@@ -1220,9 +1238,10 @@ def _walk_computation(t: _Tree, vid: str) -> QiecComputation:
             col=col,
         )
     if kind == "qiec_bind_computation":
+        binder, first_vid = _walk_binding_head(t, vid, "first")
         return QiecBindComputation(
-            binder=_walk_local(t, _required_field(t, vid, "binder")),
-            first=_walk_computation(t, _required_field(t, vid, "first")),
+            binder=binder,
+            first=_walk_computation(t, first_vid),
             then=_walk_computation(t, _required_field(t, vid, "then")),
             line=line,
             col=col,
@@ -1272,9 +1291,10 @@ def _walk_computation(t: _Tree, vid: str) -> QiecComputation:
             col=col,
         )
     if kind == "qiec_pure_binding":
+        binder, value_vid = _walk_binding_head(t, vid, "value")
         return QiecPureBinding(
-            binder=_walk_local(t, _required_field(t, vid, "binder")),
-            value=_walk_value(t, _required_field(t, vid, "value")),
+            binder=binder,
+            value=_walk_value(t, value_vid),
             then=_walk_computation(t, _required_field(t, vid, "then")),
             line=line,
             col=col,

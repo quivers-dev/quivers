@@ -35,7 +35,7 @@ program gru_step(x_t, h_prev) : Vocab * Hidden -> Hidden
 define run_all = scan(gru_step)
 
 program gru_lm : Vocab -> Hidden
-    sample last <- run_all
+    let last <- apply run_all
     return last
 
 export gru_lm

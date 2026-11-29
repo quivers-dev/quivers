@@ -5,7 +5,7 @@
 object Row : FinSet 4
 object One : FinSet 1
 program gate_shared : Row -> One
-    sample eta <- Normal(loc=0.0, scale=2.0)
+    let eta <- sample Normal(loc=0.0, scale=2.0)
     let p = sigmoid(eta)
     marginalize z : Row <- Bernoulli(probs=p)
         let gated_rate = real(z) * 3.0

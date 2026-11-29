@@ -25,8 +25,8 @@ object Resp : FinSet 4
 object U : FinSet 3
 
 program model(left : Tensor[Real]([U, U]), idx : Tensor[Int]([Resp])) : Resp -> Resp
-    sample scale <- HalfNormal(scale=1.0)
-    sample z : U <- Normal(loc=0.0, scale=1.0)
+    let scale <- sample HalfNormal(scale=1.0)
+    let z : U <- sample Normal(loc=0.0, scale=1.0)
     let covariance = scale * scale * left
     let lower = cholesky(covariance)
     let latent = matmul(lower, z)

@@ -155,7 +155,7 @@ define lifted(x : Real) : Real !{} =
     return square(square(x + 1.0))
 
 program prog : Val -> Val
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- lifted(a)
     score s = b
     return a
@@ -187,7 +187,7 @@ object Step : FinSet 3
 object Val : Real 1
 
 program prog : Step -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Step <- Normal(loc=mu, scale=1.0)
     let message = fold(y, [mu, 0.5], m -> x -> map(m, v -> m[0] * 0.5 + m[1] * 0.25 + v * x))
     let rows = map(y, x -> fold(y, x * mu, acc -> z -> acc * acc * 0.1 + z))

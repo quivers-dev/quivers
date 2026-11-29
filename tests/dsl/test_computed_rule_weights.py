@@ -389,7 +389,7 @@ def test_external_target_refuses_only_reached_native_deduction() -> None:
         + """\
 
 program independent : Token -> Result
-    sample number <- Normal(loc=0.0, scale=1.0)
+    let number <- sample Normal(loc=0.0, scale=1.0)
     return number
 
 export independent

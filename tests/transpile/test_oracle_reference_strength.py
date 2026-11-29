@@ -178,7 +178,7 @@ def _reconstruct_vae(
 ) -> dict[str, Tensor]:
     """`vae.qvr`:
 
-        sample z : Row <- Normal(loc=0.0, scale=1.0) [over=Latent]
+        let z : Row <- sample Normal(loc=0.0, scale=1.0) [over=Latent]
         observe y : Row <- decoder(z)
 
     `z` is one standard-Normal code in `Latent : Real 2` per row of the
@@ -258,9 +258,9 @@ def _reconstruct_mixture_model(
 ) -> dict[str, Tensor]:
     """`mixture_model.qvr`, instantiated at `gmm(alpha=2.0)`:
 
-        sample probs <- Dirichlet(concentration=alpha) [over=Component]
-        sample mu    : Component <- Normal(loc=0.0, scale=5.0)
-        sample sigma : Component <- HalfNormal(scale=1.0)
+        let probs <- sample Dirichlet(concentration=alpha) [over=Component]
+        let mu    : Component <- sample Normal(loc=0.0, scale=5.0)
+        let sigma : Component <- sample HalfNormal(scale=1.0)
         observe r    : Resp <- MixtureNormal(weights=probs, loc=mu, scale=sigma)
 
     Wholly reconstructible from the source: every family is named,
@@ -326,9 +326,9 @@ def _reconstruct_parametric_pooling(
 ) -> dict[str, Tensor]:
     """`parametric_pooling.qvr`, exporting the adaptive host `pooled`:
 
-        sample mu <- Normal(loc=0.0, scale=10.0)
-        sample tau <- HalfCauchy(scale=5.0)
-        sample z : K <- Normal(loc=0.0, scale=1.0)   (inside school_effects)
+        let mu <- sample Normal(loc=0.0, scale=10.0)
+        let tau <- sample HalfCauchy(scale=5.0)
+        let z : K <- sample Normal(loc=0.0, scale=1.0)   (inside school_effects)
         let effect = spread * z                       (spread = tau)
         let school_mean = mu + theta
         observe y : School <- Normal(loc=school_mean, scale=se)
@@ -385,9 +385,9 @@ def _reconstruct_pmf(
         object LatentDim : FinSet 2
         object User : FinSet 50
         object Movie : FinSet 40
-        sample sigma <- HalfCauchy(scale=2.5)
-        sample U : User  <- Normal(0, 1) [over=LatentDim, iid_over=User]
-        sample V : Movie <- Normal(0, 1) [over=LatentDim, iid_over=Movie]
+        let sigma <- sample HalfCauchy(scale=2.5)
+        let U : User <- sample Normal(0, 1) [over=LatentDim, iid_over=User]
+        let V : Movie <- sample Normal(0, 1) [over=LatentDim, iid_over=Movie]
         let score = sum(U[user_idx] * V[movie_idx])
         observe r : Rating <- Normal(loc=score, scale=sigma)
 
@@ -517,9 +517,9 @@ def _reconstruct_tree_categorical(
 ) -> dict[str, Tensor]:
     """`tree_categorical.qvr`:
 
-        sample a_root, a_left, a_right <- Normal(loc=0.0, scale=1.5)
-        sample sigma_v <- HalfNormal(scale=1.0)
-        sample e_root, e_left, e_right : Verb <- Normal(loc=0.0, scale=1.0)
+        let a_root, a_left, a_right <- sample Normal(loc=0.0, scale=1.5)
+        let sigma_v <- sample HalfNormal(scale=1.0)
+        let e_root, e_left, e_right : Verb <- sample Normal(loc=0.0, scale=1.0)
         let eta_s = a_s + sigma_v * e_s                  (s = root, left, right)
         let leaf_prob[v, c] = sigmoid(root_side[c] * eta_root[v])
                               * sigmoid(inner_side[c] * eta_inner(c)[v])

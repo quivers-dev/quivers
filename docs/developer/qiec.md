@@ -364,8 +364,8 @@ positions share accounts for it, so one refused position never decides for anoth
 
 #### Calls between programs
 
-A draw from another program, `sample theta <- school_effects[School](0.6)` or
-`sample (u, v) <- sub`, runs that program's steps in place under names of the caller. The objects
+A draw from another program, `let theta <- sample school_effects[School](0.6)` or
+`let (u, v) <- sample sub`, runs that program's steps in place under names of the caller. The objects
 in brackets specialize the callee, and parenthesized values fill its runtime
 parameters. The callee's local `z`
 becomes the site `theta$z`, and the name it returns becomes `theta` itself. This holds on the
@@ -575,7 +575,7 @@ define noisy(x : Real) : Real !{random} =
     return y
 
 program prog : Obs -> Obs
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let c <- noisy(a)
     observe y <- Normal(loc=c, scale=0.5)
     return c
@@ -625,7 +625,7 @@ the step's plate or the program's codomain fixes.
 #### Open extents
 
 An input whose shape nothing in the program fixes, such as the concentration vector of
-`sample probs <- Dirichlet(concentration=alpha)` written without a plate, is typed over an index variable that
+`let probs <- sample Dirichlet(concentration=alpha)` written without a plate, is typed over an index variable that
 the program's computation binds. The computation gains one `Nat` binder per open extent, recorded
 on the entry's `telescope`, and its parameter reads `Tensor[Real]([alpha_extent])`. A run reads
 each extent from the data. A call step from another program takes the extent as its own, and an
@@ -652,7 +652,7 @@ Under a plate, the map applies at every row. An unbound conditioning name of
 index of an embedding becomes a `Tensor[Int]([|Resp|])`, and each head is a comprehension over the
 rows.
 
-A composite drawn in one step, `sample h <- embed >> fan(head) >> out`, expands into one site per
+A composite drawn in one step, `let h <- sample embed >> fan(head) >> out`, expands into one site per
 factor before elaboration:
 
 - `fan` over a `[replicate=k]` morphism draws through each replica `head_0` to `head_{k-1}` and
@@ -681,7 +681,7 @@ through. Each becomes an input of the caller under the callee's name and role.
 #### Scans
 
 A [`scan`](../reference/qvr/probabilistic-programs.md#scans) in a chain,
-`sample h <- tok_embed >> scan(cell)`, expands to two things. The first is a step program
+`let h <- sample tok_embed >> scan(cell)`, expands to two things. The first is a step program
 `<cell>__scan_step(x_t, h_prev)`, which draws the chain's elements before the scan at one
 position's entry and applies the cell to the result and the previous state. The second is
 `let h = scan(<step>, xs)` over the chain's input. The scanned input is a sequence with one entry

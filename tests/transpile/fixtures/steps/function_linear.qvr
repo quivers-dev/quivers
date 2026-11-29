@@ -6,7 +6,7 @@ object Val : Real 1
 morphism shift : Val -> Val [role=function]
 
 program p : Item -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     let m = shift(mu)
     observe y : Item <- Normal(loc=m, scale=1.0)
     return m

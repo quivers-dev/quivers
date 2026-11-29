@@ -22,7 +22,7 @@ HEAD = """
 object Row : FinSet 4
 object Basis : FinSet 2
 program model({inputs}) : Row -> Row
-    sample b : Basis <- Normal(loc=0.0, scale=1.0)
+    let b : Basis <- sample Normal(loc=0.0, scale=1.0)
 {body}
     observe y : Row <- Normal(loc=eta, scale=1.0)
     return y

@@ -29,44 +29,44 @@ object Val : Real 1
 
 #: (step, expected value shape, independent log density of a value)
 CASES: dict[str, tuple[str, tuple[int, ...], str]] = {
-    "scalar-rank-1": ("sample w : B <- Normal(loc=0.0, scale=1.5)", (3,), "normal"),
+    "scalar-rank-1": ("let w : B <- sample Normal(loc=0.0, scale=1.5)", (3,), "normal"),
     "scalar-rank-2-plated": (
-        "sample w : A <- Normal(loc=0.0, scale=1.5) [over=B]",
+        "let w : A <- sample Normal(loc=0.0, scale=1.5) [over=B]",
         (2, 3),
         "normal",
     ),
     "scalar-rank-2": (
-        "sample w <- Normal(loc=0.0, scale=1.5) [over=[B, C]]",
+        "let w <- sample Normal(loc=0.0, scale=1.5) [over=[B, C]]",
         (3, 4),
         "normal",
     ),
     "scalar-rank-3-plated": (
-        "sample w : A <- Normal(loc=0.0, scale=1.5) [over=[B, C]]",
+        "let w : A <- sample Normal(loc=0.0, scale=1.5) [over=[B, C]]",
         (2, 3, 4),
         "normal",
     ),
     "scalar-rank-3": (
-        "sample w <- Normal(loc=0.0, scale=1.5) [over=[A, B, C]]",
+        "let w <- sample Normal(loc=0.0, scale=1.5) [over=[A, B, C]]",
         (2, 3, 4),
         "normal",
     ),
     "vector-rank-1": (
-        "sample w <- Dirichlet(concentration=2.0) [over=K]",
+        "let w <- sample Dirichlet(concentration=2.0) [over=K]",
         (5,),
         "dirichlet",
     ),
     "vector-rank-2-plated": (
-        "sample w : A <- Dirichlet(concentration=2.0) [over=K]",
+        "let w : A <- sample Dirichlet(concentration=2.0) [over=K]",
         (2, 5),
         "dirichlet",
     ),
     "vector-rank-2": (
-        "sample w <- Dirichlet(concentration=2.0) [over=[B, K]]",
+        "let w <- sample Dirichlet(concentration=2.0) [over=[B, K]]",
         (3, 5),
         "dirichlet",
     ),
     "vector-rank-3-plated": (
-        "sample w : A <- Dirichlet(concentration=2.0) [over=[B, K]]",
+        "let w : A <- sample Dirichlet(concentration=2.0) [over=[B, K]]",
         (2, 3, 5),
         "dirichlet",
     ),
@@ -112,7 +112,7 @@ def test_an_independent_array_is_indexed_by_every_listed_axis() -> None:
         HEAD
         + """
 program cube : A -> Val
-    sample w : A <- Normal(loc=0.0, scale=1.0) [over=[B, C]]
+    let w : A <- sample Normal(loc=0.0, scale=1.0) [over=[B, C]]
     let t = factor a : A, b : B, c : C in w[a, b, c] * 2.0
     return t
 
@@ -130,7 +130,7 @@ export cube
 
 def test_an_independent_simplex_array_is_indexed_entrywise() -> None:
     source = _program(
-        "sample w : A <- Dirichlet(concentration=2.0) [over=[B, K]]",
+        "let w : A <- sample Dirichlet(concentration=2.0) [over=[B, K]]",
         "    let t = factor a : A, b : B in w[a, b, 4] - w[a, b, 0]\n",
     )
     model = loads(source).morphism
@@ -140,7 +140,7 @@ def test_an_independent_simplex_array_is_indexed_entrywise() -> None:
 
 def test_the_latent_registry_reports_the_array_shape() -> None:
     model = loads(
-        _program("sample w : A <- Normal(loc=0.0, scale=1.0) [over=[B, C]]")
+        _program("let w : A <- sample Normal(loc=0.0, scale=1.0) [over=[B, C]]")
     ).morphism
     site = LatentRegistry.from_model(model, frozenset()).sites["w"]
     assert site.constrained_shape == (2, 3, 4)
@@ -151,7 +151,7 @@ def test_a_matrix_family_takes_no_independent_axes() -> None:
     source = (
         "object B : FinSet 2\nobject K : FinSet 3\nobject Val : Real 1\n"
         "program p : B -> Val\n"
-        "    sample L <- LKJCholesky(concentration=2.0) [over=[B, K, K]]\n"
+        "    let L <- sample LKJCholesky(concentration=2.0) [over=[B, K, K]]\n"
         "    return L\nexport p\n"
     )
     with pytest.raises(CompileError, match="takes no further independent axes"):

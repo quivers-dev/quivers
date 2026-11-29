@@ -70,7 +70,7 @@ def _program(head: str, lets: str = "", gate: str = "z") -> str:
         "object Resp : FinSet 4\n"
         "object Val : Real 1\n"
         "program p : Resp -> Val\n"
-        "    sample eta <- Normal(loc=0.0, scale=10.0)\n"
+        "    let eta <- sample Normal(loc=0.0, scale=10.0)\n"
         f"{lets}"
         f"    marginalize z : Resp <- {head}\n"
         f"        let gated_rate = {gate} * {_RATE}\n"

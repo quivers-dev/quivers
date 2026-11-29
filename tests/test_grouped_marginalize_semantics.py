@@ -53,10 +53,10 @@ def test_three_level_nested_gradient_flows_to_continuous_latent() -> None:
     object K3 : FinSet 2
 
     program nested : Resp -> Resp
-        sample mu_shift <- Normal(loc=0.0, scale=1.0)
-        sample probs_1 : K1 <- HalfNormal(scale=1.0)
-        sample probs_2 : K2 <- HalfNormal(scale=1.0)
-        sample probs_3 : K3 <- HalfNormal(scale=1.0)
+        let mu_shift <- sample Normal(loc=0.0, scale=1.0)
+        let probs_1 : K1 <- sample HalfNormal(scale=1.0)
+        let probs_2 : K2 <- sample HalfNormal(scale=1.0)
+        let probs_3 : K3 <- sample HalfNormal(scale=1.0)
         marginalize a : K1 <- Categorical(probs=probs_1) [over=G1]
             marginalize b : K2 <- Categorical(probs=probs_2) [over=G2]
                 marginalize c : K3 <- Categorical(probs=probs_3) [over=G3]
@@ -107,10 +107,10 @@ def test_three_level_nested_score_matches_manual_recursion() -> None:
     object K3 : FinSet 3
 
     program nested : Resp -> Resp
-        sample mu_shift <- Normal(loc=0.0, scale=1.0)
-        sample probs_1 : K1 <- HalfNormal(scale=1.0)
-        sample probs_2 : K2 <- HalfNormal(scale=1.0)
-        sample probs_3 : K3 <- HalfNormal(scale=1.0)
+        let mu_shift <- sample Normal(loc=0.0, scale=1.0)
+        let probs_1 : K1 <- sample HalfNormal(scale=1.0)
+        let probs_2 : K2 <- sample HalfNormal(scale=1.0)
+        let probs_3 : K3 <- sample HalfNormal(scale=1.0)
         marginalize a : K1 <- Categorical(probs=probs_1) [over=G1]
             marginalize b : K2 <- Categorical(probs=probs_2) [over=G2]
                 marginalize c : K3 <- Categorical(probs=probs_3) [over=G3]
@@ -168,9 +168,9 @@ def test_nested_product_plate_sums_along_the_projection() -> None:
     object K2 : FinSet 3
 
     program demo : Resp -> Resp
-        sample mu_shift <- Normal(loc=0.0, scale=1.0)
-        sample probs_outer : K1 <- HalfNormal(scale=1.0)
-        sample probs_inner : K2 <- HalfNormal(scale=1.0)
+        let mu_shift <- sample Normal(loc=0.0, scale=1.0)
+        let probs_outer : K1 <- sample HalfNormal(scale=1.0)
+        let probs_inner : K2 <- sample HalfNormal(scale=1.0)
         marginalize outer : K1 <- Categorical(probs=probs_outer) [over=G1]
             marginalize inner : K2 <- Categorical(probs=probs_inner) [over=[G1, G2]]
                 observe r : Resp <- Normal(loc=mu_shift, scale=1.0) [via=[outer_idx, inner_idx]]
@@ -227,8 +227,8 @@ def test_nested_plate_of_another_extent_is_refused() -> None:
     object K2 : FinSet 2
 
     program demo : Resp -> Resp
-        sample probs_outer : K1 <- HalfNormal(scale=1.0)
-        sample probs_inner : K2 <- HalfNormal(scale=1.0)
+        let probs_outer : K1 <- sample HalfNormal(scale=1.0)
+        let probs_inner : K2 <- sample HalfNormal(scale=1.0)
         marginalize outer : K1 <- Categorical(probs=probs_outer) [over=G1]
             marginalize inner : K2 <- Categorical(probs=probs_inner) [over=G2]
                 observe r : Resp <- HalfNormal(scale=1.0) [via=idx]
@@ -259,7 +259,7 @@ def test_body_with_multiple_lets_using_latent() -> None:
     object Class : FinSet 3
 
     program bodylet : Resp -> Resp
-        sample probs : Class <- HalfNormal(scale=1.0)
+        let probs : Class <- sample HalfNormal(scale=1.0)
         marginalize cls : Class <- Categorical(probs=probs) [over=Item]
             observe r : Resp <- HalfNormal(scale=1.0) [via=idx]
         return probs

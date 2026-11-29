@@ -13,6 +13,6 @@ program cell(x_t, h_prev) : In * State -> State
 define run_all = scan(cell)
 
 program prog : In -> State
-    sample h <- run_all
+    let h <- apply run_all
     return h
 export prog

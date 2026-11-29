@@ -26,7 +26,7 @@ object Output:Real {width}
 morphism base:Input->Output [param_source={source_kind}] ~ Normal
 define alias = base
 program model(lower:Real):Input->Output
-    sample b <- {operator}
+    let b <- sample {operator}
     return b
 export model
 """
@@ -92,7 +92,7 @@ object Output:Real 1
 morphism base:Input->Output [param_source=linear] ~ Normal
 define alias = base
 program model:Input->Output
-    sample b <- Mixture(weights=[0.3,0.7],components=[base,alias])
+    let b <- sample Mixture(weights=[0.3,0.7],components=[base,alias])
     return b
 export model
 """
@@ -169,7 +169,7 @@ def test_model_schema_binding_and_inference_retain_native_parameter_ownership(
 object Output:Real 1
 morphism base:Input->Output [param_source=linear] ~ Normal
 program model{header}:Input->Output
-    sample b <- Normal(loc=0.0,scale=1.0)
+    let b <- sample Normal(loc=0.0,scale=1.0)
     observe y <- {constructor}
     return b
 export model
@@ -195,7 +195,7 @@ def test_finite_input_context_retains_lookup_carrier_and_table_gradients():
 object Output:Real 2
 morphism base:Person->Output ~ Normal
 program model:Person->Output
-    sample b <- Restrict(base=base,low=-1.0,high=1.0)
+    let b <- sample Restrict(base=base,low=-1.0,high=1.0)
     return b
 export model
 """

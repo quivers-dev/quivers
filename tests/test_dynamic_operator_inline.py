@@ -20,7 +20,7 @@ def double_literals():
 def _compiled(expression):
     return loads(f"""object Out:Real 1
 program model(location:Real, scale:Real):Out->Out
-    sample b <- {expression}
+    let b <- sample {expression}
     return b
 export model
 """)
@@ -103,7 +103,7 @@ def test_dynamic_independent_zero_preserves_declared_component_axis_and_referenc
     source = loads("""object D:FinSet 3
 object Out:Real 3
 program model(location:Tensor[Real]([D]),scale:Tensor[Real]([D,D])):Out->Out
-    sample b <- Independent(base=MultivariateNormal(loc=location,scale_tril=scale),reinterpreted_batch_ndims=0)
+    let b <- sample Independent(base=MultivariateNormal(loc=location,scale_tril=scale),reinterpreted_batch_ndims=0)
     return b
 export model
 """)
@@ -170,7 +170,7 @@ def test_indexed_dynamic_restriction_uses_declared_coefficient_axis(rows):
     source = loads(f"""object D:FinSet 2
 object Row:FinSet {rows}
 program model(scales:Tensor[Real]([D])):Row->Row
-    sample b:D <- Restrict(base=Normal(loc=0.0,scale=scales),low=-0.5,high=0.8)
+    let b:D <- sample Restrict(base=Normal(loc=0.0,scale=scales),low=-0.5,high=0.8)
     let center = sum(b)
     observe y:Row <- Normal(loc=center,scale=1.0)
     return y
@@ -214,7 +214,7 @@ def test_symbolic_outer_extent_keeps_one_constructor_comprehension():
     from quivers.qiec.serialization import to_data
 
     source = """program model[n:Nat](scales:Tensor[Real]([n])) : n -> n
-    sample b : n <- Restrict(base=Normal(loc=0.0,scale=scales),low=-0.5,high=0.8)
+    let b : n <- sample Restrict(base=Normal(loc=0.0,scale=scales),low=-0.5,high=0.8)
     return b
 export model
 """

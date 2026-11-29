@@ -133,7 +133,7 @@ object Event : FinSet 1
 object Posterior : Real 2
 
 program lexical_uncertainty_rsa : Event -> Posterior
-    sample raw_alpha <- Normal(loc=0.0, scale=1.0)
+    let raw_alpha <- sample Normal(loc=0.0, scale=1.0)
     let alpha = exp(raw_alpha)
     let epsilon = 0.000001
     let posterior <- lexical_listener(alpha, epsilon)

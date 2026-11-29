@@ -534,7 +534,7 @@ contraction op_apply (
 ) : A -> D [rule=product_fuzzy]
 
 program p : A -> A
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     observe r : A <- Normal(loc=x, scale=0.1)
     return r
 
@@ -558,7 +558,7 @@ contraction op_apply (
 ) : A -> D [rule=product_fuzzy, wiring="ab, ac, bcd -> ad"]
 
 program p : A -> A
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     observe r : A <- Normal(loc=x, scale=0.1)
     return r
 
@@ -589,7 +589,7 @@ contraction shared_b (
 ) : (A * C) -> B [rule=product_fuzzy, share=[B]]
 
 program p : A -> A
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     observe r : A <- Normal(loc=x, scale=0.1)
     return r
 

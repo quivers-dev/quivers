@@ -132,7 +132,7 @@ object Trial : FinSet 6
 object Rate : Real 1
 
 program coin : Trial -> Rate
-    sample theta <- Beta(concentration1=2.0, concentration0=2.0)
+    let theta <- sample Beta(concentration1=2.0, concentration0=2.0)
     observe y : Trial <- Bernoulli(probs=theta)
     return theta
 export coin
@@ -151,7 +151,7 @@ define noisy(x : Real) : Real !{random} =
 instance random : Random
 
 program prog : Obs -> Obs
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- shift(a, 2.0)
     let c <- noisy(b)
     observe y <- Normal(loc=c, scale=0.5)

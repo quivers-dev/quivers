@@ -1298,8 +1298,8 @@ class TestFamilyLinkDefaults:
             family="categorical",
             reparameterize="centered",
         )
-        assert "sample centered_alpha_g" in source
-        assert "sample z_g_Intercept" not in source
+        assert "let centered_alpha_g" in source
+        assert "let z_g_Intercept" not in source
         loads(source)
 
     def test_mixture_builds_configurable_component_model(self, mixture_df):
@@ -1555,7 +1555,7 @@ class TestPriorAutoscaling:
         src = formula_to_qvr("y ~ x", data=base_df, family="gaussian")
         rms = float(np.sqrt(np.mean(np.square(base_df["x"].to_numpy()))))
         match = re.search(
-            r"sample beta_x <- Normal\(loc=0\.0, scale=([0-9.eE+-]+)\)", src
+            r"let beta_x <- sample Normal\(loc=0\.0, scale=([0-9.eE+-]+)\)", src
         )
         assert match, f"no autoscaled beta_x prior in:\n{src}"
         assert float(match.group(1)) == pytest.approx(5.0 / rms, rel=1e-6)
@@ -1570,7 +1570,7 @@ class TestPriorAutoscaling:
         scales = [
             float(s)
             for s in re.findall(
-                r"sample beta_poly_x_2_\d <- "
+                r"let beta_poly_x_2_\d <- sample "
                 r"Normal\(loc=0\.0, scale=([0-9.eE+-]+)\)",
                 src,
             )
@@ -1585,7 +1585,7 @@ class TestPriorAutoscaling:
         """The intercept multiplies a column of ones, so there is no
         scale to correct for."""
         src = formula_to_qvr("y ~ x", data=base_df, family="gaussian")
-        assert "sample intercept <- Normal(loc=0.0, scale=5.0)" in src
+        assert "let intercept <- sample Normal(loc=0.0, scale=5.0)" in src
 
     def test_explicit_prior_is_emitted_as_written(self, base_df):
         """An override is the user's statement about that coefficient,
@@ -1596,4 +1596,4 @@ class TestPriorAutoscaling:
             family="gaussian",
             priors={"beta_x": "Normal(loc=0.0, scale=0.25)"},
         )
-        assert "sample beta_x <- Normal(loc=0.0, scale=0.25)" in src
+        assert "let beta_x <- sample Normal(loc=0.0, scale=0.25)" in src

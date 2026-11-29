@@ -22,7 +22,7 @@ object Step : FinSet 4
 object Val : Real 1
 
 program p : Step -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     let below = factor t : Step in real((t - 3) / 2)
     let rest = factor t : Step in real((t - 3) % 2)
     let above = factor t : Step in real((t + 3) / 2)

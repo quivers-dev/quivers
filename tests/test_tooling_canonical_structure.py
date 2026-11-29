@@ -16,7 +16,7 @@ from quivers.modeling import Model
 
 SCALAR = """object R:Real 1
 program p(x:Real,y:Real):R->R
-    sample b <- Normal(loc=x,scale=1.0)
+    let b <- sample Normal(loc=x,scale=1.0)
     observe y <- Normal(loc=b,scale=1.0)
     return b
 export p
@@ -56,7 +56,7 @@ def test_notebook_preserves_hanging_telescope_and_executes_same_source(header):
     source = (
         "object R:Real 1\n"
         + header
-        + "\n    sample b <- Normal(loc=0.0,scale=1.0)\n    return b\nexport p\n"
+        + "\n    let b <- sample Normal(loc=0.0,scale=1.0)\n    return b\nexport p\n"
     )
     parse(source)
     chunks = _split_cell(source + "\n:type p\n")
@@ -163,8 +163,8 @@ def test_cli_and_lsp_validate_exports_through_the_same_compiler(
 @pytest.mark.parametrize(
     "source",
     [
-        "object R:Real 1\nprogram p[n:Nat](x:Tensor[Real]([n])):R->R\n    sample b <- Normal(loc=0.0,scale=1.0)\n    return b\nexport p\n",
-        "object Row:FinSet _\nobject R:Real 1\nprogram p(x:Tensor[Real]([Row])):Row->R\n    sample b <- Normal(loc=0.0,scale=1.0)\n    return b\nexport p\n",
+        "object R:Real 1\nprogram p[n:Nat](x:Tensor[Real]([n])):R->R\n    let b <- sample Normal(loc=0.0,scale=1.0)\n    return b\nexport p\n",
+        "object Row:FinSet _\nobject R:Real 1\nprogram p(x:Tensor[Real]([Row])):Row->R\n    let b <- sample Normal(loc=0.0,scale=1.0)\n    return b\nexport p\n",
     ],
 )
 def test_generic_and_deferred_exports_remain_inspectable(source, tmp_path):

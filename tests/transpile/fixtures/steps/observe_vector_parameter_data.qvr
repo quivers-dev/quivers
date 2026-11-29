@@ -3,7 +3,7 @@
 # datum without the row axis is one vector every row shares.
 object Resp : FinSet 6
 program ord : Resp -> Resp
-    sample eta <- Normal(loc=0.0, scale=1.0)
+    let eta <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- OrderedLogistic(predictor=eta, cutpoints=cuts)
     return y
 export ord

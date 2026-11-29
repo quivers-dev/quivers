@@ -625,7 +625,7 @@ def test_symbolic_checked_probability_branch_is_refused_explicitly_by_pymc():
     source = LAZY_SOURCE.replace(
         "program p(x : Real, y : Real)", "program p(y : Real)"
     ).replace(
-        "    let mu <-", "    sample x <- Normal(loc=0.0, scale=1.0)\n    let mu <-"
+        "    let mu <-", "    let x <- sample Normal(loc=0.0, scale=1.0)\n    let mu <-"
     )
     namespace = {"pymc": pymc, "np": np}
     exec(transpile(parse(source), target="pymc"), namespace)

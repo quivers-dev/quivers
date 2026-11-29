@@ -201,7 +201,7 @@ def test_compiled_truncated_density_preserves_tail_mass(literal: bool) -> None:
 object Resp : FinSet 1
 object Out : Real 1
 program p : Resp -> Out
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- TruncatedNormal({args})
     return a
 export p

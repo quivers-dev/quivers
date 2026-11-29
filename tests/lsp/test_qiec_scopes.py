@@ -174,6 +174,17 @@ def test_lsp_completion_feature_exposes_position_visible_locals() -> None:
     assert "k" not in items
 
 
+def test_model_operation_completions_are_contextual() -> None:
+    from quivers.lsp.server import _model_operation_completion_items
+
+    program = "program p : Row -> Real 1\n    let z <- ap"
+    computation = "define p() : Real !{} =\n    let z <- ap"
+    assert [
+        item.label for item in _model_operation_completion_items(program, 1, 15)
+    ] == ["apply"]
+    assert _model_operation_completion_items(computation, 1, 15) == []
+
+
 def test_references_preserve_static_local_and_operation_identity() -> None:
     document = _doc()
 
@@ -239,12 +250,12 @@ PROGRAM_SOURCE = """\
 object Row : FinSet _
 object Out : Real 1
 program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
     return b
 program second(x : Tensor[Real]([Row])) : Row -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe z : Row <- Normal(loc=mu, scale=1.0)
     return b
@@ -284,7 +295,7 @@ def test_program_parameter_telescope_visibility_follows_source_order() -> None:
         source="""object One : FinSet 1
 object Out : Real 1
 program p[n : Nat](x : Tensor[Real]([n])) : One -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     return b
 export p
@@ -312,7 +323,7 @@ def test_program_static_object_and_runtime_scalar_share_lexical_tools() -> None:
     document.update(
         source="""object Out : Real 1
 program p[K : FinSet](spread : Real) : K -> Out
-    sample z : K <- Normal(loc=0.0, scale=1.0)
+    let z : K <- sample Normal(loc=0.0, scale=1.0)
     let scaled = spread * z
     return scaled
 """,
@@ -327,10 +338,10 @@ program p[K : FinSet](spread : Real) : K -> Out
     assert items["K"].kind == lsp.CompletionItemKind.TypeParameter
     assert items["spread"].detail == "spread : Real"
     assert items["spread"].kind == lsp.CompletionItemKind.Variable
-    assert _reference_positions(document, "K", line=2, col=15) == {
+    assert _reference_positions(document, "K", line=2, col=12) == {
         (1, 10),
         (1, 39),
-        (2, 15),
+        (2, 12),
     }
 
 

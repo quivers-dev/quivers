@@ -1050,7 +1050,7 @@ class CallLowering:
         if step.call.callee in self.entries:
             raise CallNotLowered(
                 f"calls the program `{step.call.callee}` as a computation; draw "
-                f"from it with `sample {step.name} <- {step.call.callee}(...)`, "
+                f"from it with `let {step.name} <- program {step.call.callee}(...)`, "
                 f"which runs it in place"
             )
         callee = self.computations.get(step.call.callee)

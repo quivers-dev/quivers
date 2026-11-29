@@ -167,9 +167,9 @@ from quivers.inference import HMCKernel, MCMC
 model = loads("""
 object Obs : FinSet 3
 program model : Obs -> Obs
-    sample mu <- Normal(loc=0.0, scale=1.0)
-    sample sigma <- HalfNormal(scale=1.0)
-    sample offset : Obs <- Normal(loc=0.0, scale=0.3)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    let sigma <- sample HalfNormal(scale=1.0)
+    let offset : Obs <- sample Normal(loc=0.0, scale=0.3)
     let mean = mu + offset
     observe y : Obs <- Normal(loc=mean, scale=sigma)
     return mu
@@ -255,8 +255,8 @@ from quivers.inference.mcmc import MCMC, AdaptationSchedule, NUTSKernel
 model = loads(
     "object Obs : FinSet 20\n"
     "program p : Obs -> Obs\n"
-    "    sample mu <- Normal(loc=0.0, scale=10.0)\n"
-    "    sample tau <- HalfNormal(scale=0.1)\n"
+    "    let mu <- sample Normal(loc=0.0, scale=10.0)\n"
+    "    let tau <- sample HalfNormal(scale=0.1)\n"
     "    observe y : Obs <- Normal(loc=mu, scale=tau)\n"
     "    return mu\n"
     "export p\n"
@@ -356,8 +356,8 @@ from quivers.inference.mcmc import (
 model = loads(
     "object Obs : FinSet 6\n"
     "program p : Obs -> Obs\n"
-    "    sample loc <- Normal(loc=0.0, scale=3.0)\n"
-    "    sample side <- Categorical(probs=[0.5, 0.5])\n"
+    "    let loc <- sample Normal(loc=0.0, scale=3.0)\n"
+    "    let side <- sample Categorical(probs=[0.5, 0.5])\n"
     "    let m = loc * sign[side]\n"
     "    observe y : Obs <- Normal(loc=m, scale=1.0)\n"
     "    return loc\n"
@@ -439,8 +439,8 @@ from quivers.inference.mcmc import MCMC, MCMCCheckpoint, NUTSKernel
 model = loads(
     "object Obs : FinSet 20\n"
     "program p : Obs -> Obs\n"
-    "    sample mu <- Normal(loc=0.0, scale=1.0)\n"
-    "    sample tau <- HalfNormal(scale=1.0)\n"
+    "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
+    "    let tau <- sample HalfNormal(scale=1.0)\n"
     "    observe y : Obs <- Normal(loc=mu, scale=tau)\n"
     "    return mu\n"
     "export p\n"
@@ -548,7 +548,7 @@ from quivers.inference.mcmc import HMCKernel
 model = loads(
     "object Obs : FinSet 10\n"
     "program p : Obs -> Obs\n"
-    "    sample mu <- Normal(loc=0.0, scale=1.0)\n"
+    "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
     "    observe y : Obs <- Normal(loc=mu, scale=1.0)\n"
     "    return mu\n"
     "export p\n"

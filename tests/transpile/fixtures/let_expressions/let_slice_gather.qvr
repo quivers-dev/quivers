@@ -8,7 +8,7 @@ object Row : FinSet 4
 object Val : Real 1
 
 program slices : Row -> Val
-    sample a : Group <- Normal(loc=0.0, scale=1.0)
+    let a : Group <- sample Normal(loc=0.0, scale=1.0)
     let table = factor g : Group, p : Part, k : Class in a[g] * real(p + 1) + real(k)
     let row_slice = table[group_idx]
     observe y : Row <- Normal(loc=row_slice, scale=1.0) [over=[Part, Class]]

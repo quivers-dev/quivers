@@ -44,6 +44,7 @@ from quivers.dsl._grammar_introspection import (
     KEYWORDS as _GRAMMAR_KEYWORDS,
     OPERATORS as _GRAMMAR_OPERATORS,
 )
+from quivers.dsl.ast_nodes.program_steps import MODEL_BIND_OPERATIONS
 from quivers.dsl.family_schemas import DISTRIBUTION_FAMILIES
 from quivers.dsl.pure_builtins import PURE_BUILTINS
 
@@ -126,6 +127,11 @@ def _node_kind_to_pygments_token(
         # Context-sensitive tagging: identifiers inside type-like
         # productions colour as types; inside constructors as
         # builtin types/functions; the default is a variable.
+        if (
+            parent_kind == "sample_step" and field_name == "operation"
+            and text in MODEL_BIND_OPERATIONS
+        ):
+            return Keyword
         if parent_kind == "qiec_effect_request":
             if field_name == "operation":
                 return Name.Function

@@ -36,9 +36,9 @@ object Resp : FinSet 64
 object Val : Real 1
 
 program bayesian_regression : Resp -> Val
-    sample sigma <- HalfCauchy(scale=2.0)
-    sample beta_0 <- Normal(loc=0.0, scale=5.0)
-    sample beta_1 <- Normal(loc=0.0, scale=2.0)
+    let sigma <- sample HalfCauchy(scale=2.0)
+    let beta_0 <- sample Normal(loc=0.0, scale=5.0)
+    let beta_1 <- sample Normal(loc=0.0, scale=2.0)
 
     let mu = beta_0 + beta_1 * x
 
@@ -65,7 +65,7 @@ alone establishes a causal effect of study time.
 
 `Resp : FinSet 64` indexes the 64 observed responses. The Normal family determines their real-valued type, and `return y` returns those responses. `Val : Real 1` records the scalar type in the declared output annotation. The [program guide](../guides/dsl-programs-and-lets.md) explains how index annotations and value types differ.
 
-The three `sample` lines draw the prior parameters as global scalars: `sample sigma <- HalfCauchy(2.0)` puts a heavy-tailed positive prior on the noise scale, and `sample beta_0 <- Normal(0.0, 5.0)`, `sample beta_1 <- Normal(0.0, 2.0)` give the intercept and slope independent Gaussian priors with a wider spread on the intercept than on the slope.
+The three `sample` lines draw the prior parameters as global scalars: `let sigma <- sample HalfCauchy(2.0)` puts a heavy-tailed positive prior on the noise scale, and `let beta_0 <- sample Normal(0.0, 5.0)`, `let beta_1 <- sample Normal(0.0, 2.0)` give the intercept and slope independent Gaussian priors with a wider spread on the intercept than on the slope.
 
 `let mu = beta_0 + beta_1 * x` builds the linear predictor. `x` is not declared as a [sample site](../guides/inference-foundations.md#trace-and-sample-sites) or a program parameter. It is a free identifier resolved at run time from the host-data channel (the `observations` dict).
 

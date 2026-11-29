@@ -22,7 +22,7 @@ def test_shared_select_preserves_values_and_branch_gradients(checked, integer):
         "    return select(1 < 2, x, -x)\n"
         if checked
         else "object Out:Real 1\nprogram p:Out->Out\n"
-        "    sample x <- Normal(loc=0.0,scale=1.0)\n"
+        "    let x <- sample Normal(loc=0.0,scale=1.0)\n"
         "    let chosen = select(1 < 2,x,-x)\n"
         "    return chosen\nexport p\n"
     )
@@ -60,7 +60,7 @@ def test_shared_select_preserves_values_and_branch_gradients(checked, integer):
 def test_unrolled_comparisons_build_and_score_the_expected_density():
     source = """object Row:FinSet 3
 program p(y:Tensor[Real]([Row])):Row->Row
-    sample x <- Normal(loc=0.0,scale=1.0)
+    let x <- sample Normal(loc=0.0,scale=1.0)
     let selected = factor j:Row in select(j <= 1, x, -x)
     observe y:Row <- Normal(loc=selected,scale=1.0)
     return y

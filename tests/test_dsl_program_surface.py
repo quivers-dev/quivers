@@ -40,13 +40,13 @@ _POOLING_SRC = """
 object School : FinSet 8
 
 program school_effects[K : FinSet](spread : Real) : K -> K
-    sample z : K <- Normal(loc=0.0, scale=1.0)
+    let z : K <- sample Normal(loc=0.0, scale=1.0)
     let effect = spread * z
     return effect
 
 program pooled : School -> School
-    sample theta <- school_effects[School]({spread})
-    sample sigma <- LogNormal(loc=0.0, scale=0.5)
+    let theta <- program school_effects[School]({spread})
+    let sigma <- sample LogNormal(loc=0.0, scale=0.5)
     let total_effect = sum(theta)
     {score_line}
     observe y : School <- Normal(loc=theta, scale=sigma)
@@ -59,7 +59,7 @@ _TEMPLATE_ONLY_SRC = """
 object School : FinSet 8
 
 program school_effects[K : FinSet](spread : Real) : K -> K
-    sample z : K <- Normal(loc=0.0, scale=1.0)
+    let z : K <- sample Normal(loc=0.0, scale=1.0)
     let effect = spread * z
     return effect
 

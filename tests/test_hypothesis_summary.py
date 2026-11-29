@@ -266,7 +266,7 @@ def test_actual_fits_reuse_retained_draws_without_sampling_or_rng_changes(backen
     if backend == "source":
         model = Model("""object Out : Real 1
 program p[n:Nat](x:Tensor[Real]([n]),y:Tensor[Real]([n])) : n -> Out
-    sample a <- Normal(loc=0.0,scale=1.0)
+    let a <- sample Normal(loc=0.0,scale=1.0)
     observe y : n <- Normal(loc=a,scale=1.0)
     return a
 export p

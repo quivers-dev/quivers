@@ -24,9 +24,9 @@ object Step : FinSet 64
 object Val : Real 1
 
 program ar1 : Step -> Val
-    sample alpha <- Normal(loc=0.0, scale=5.0)
-    sample phi <- Uniform(low=-1.0, high=1.0)
-    sample sigma <- HalfCauchy(scale=1.0)
+    let alpha <- sample Normal(loc=0.0, scale=5.0)
+    let phi <- sample Uniform(low=-1.0, high=1.0)
+    let sigma <- sample HalfCauchy(scale=1.0)
 
     let mu = alpha + phi * y_prev
 

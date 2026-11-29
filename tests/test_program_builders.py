@@ -42,8 +42,8 @@ object Row : FinSet 6
 object Val : Real 1
 
 program model : Row -> Val
-    sample mu : Group <- Normal(loc=0.0, scale=1.0)
-    sample sigma <- HalfNormal(scale=1.0)
+    let mu : Group <- sample Normal(loc=0.0, scale=1.0)
+    let sigma <- sample HalfNormal(scale=1.0)
     let m = mu[group]
     observe y : Row <- Normal(loc=m, scale=sigma)
     return y
@@ -279,7 +279,7 @@ object Dim : FinSet 3
 object Factor : Real 3
 
 program prior : Dim -> Factor
-    sample chol : Dim <- LKJCholesky(concentration=2.0)
+    let chol : Dim <- sample LKJCholesky(concentration=2.0)
     return chol
 
 export prior

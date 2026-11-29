@@ -402,8 +402,8 @@ prints the didactic AST `repr()` instead.
 ```
 > :info lda
 program lda(alpha : Real, beta : Real) : Token -> Mix
-    sample theta : Doc <- Dirichlet(concentration=alpha) [over=Topic, iid_over=Doc]
-    sample phi : Topic <- Dirichlet(concentration=beta) [over=Vocab, iid_over=Topic]
+    let theta : Doc <- sample Dirichlet(concentration=alpha) [over=Topic, iid_over=Doc]
+    let phi : Topic <- sample Dirichlet(concentration=beta) [over=Vocab, iid_over=Topic]
 
     marginalize z : Topic <- Categorical(probs=theta) [over=Doc, reduction=logsumexp]
         observe w : Token <- Categorical(probs=phi[z]) [via=word_idx]
@@ -413,7 +413,7 @@ program lda(alpha : Real, beta : Real) : Token -> Mix
 -- declared at docs/examples/source/lda.qvr:24:0
 
 > :info lda::theta
-sample theta : Doc <- Dirichlet(concentration=alpha) [over=Topic, iid_over=Doc]
+let theta : Doc <- sample Dirichlet(concentration=alpha) [over=Topic, iid_over=Doc]
 -- sample-site inside lda at docs/examples/source/lda.qvr:25:4
 ```
 
@@ -448,8 +448,8 @@ spaces:
   Mix : Real 3
 programs:
   lda(alpha : Real, beta : Real) : Token -> Mix
-    sample theta : Doc <- Dirichlet(concentration=alpha)
-    sample phi : Topic <- Dirichlet(concentration=beta)
+    let theta : Doc <- sample Dirichlet(concentration=alpha)
+    let phi : Topic <- sample Dirichlet(concentration=beta)
     marginalize z : Topic <- Categorical(probs=theta)
       observe w : Token <- Categorical(probs=phi)
     return theta
@@ -458,8 +458,8 @@ programs:
 program lda(alpha : Real, beta : Real) : Token -> Mix
   param alpha : Real
   param beta : Real
-  sample theta : Doc <- Dirichlet(concentration=alpha)
-  sample phi : Topic <- Dirichlet(concentration=beta)
+  let theta : Doc <- sample Dirichlet(concentration=alpha)
+  let phi : Topic <- sample Dirichlet(concentration=beta)
   marginalize z : Topic <- Categorical(probs=theta)
   return theta
 
@@ -524,8 +524,8 @@ program lda: Token -> Mix
 
 #  kind          step                                                  parents
 -  ------------  ----------------------------------------------------  -------
-1  latent        sample theta : Doc <- Dirichlet(concentration=alpha)  alpha
-2  latent        sample phi : Topic <- Dirichlet(concentration=beta)   beta
+1  latent        let theta : Doc <- sample Dirichlet(concentration=alpha)  alpha
+2  latent        let phi : Topic <- sample Dirichlet(concentration=beta)   beta
 3  marginalized  marginalize z : Topic <- Categorical(probs=theta)     theta
 4  observed      observe w : Token <- Categorical(probs=phi)           phi, z
 ```
@@ -1202,7 +1202,7 @@ available. Save this source as `regression.qvr`:
 object Row : FinSet _
 object Out : Real 1
 program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
     return b

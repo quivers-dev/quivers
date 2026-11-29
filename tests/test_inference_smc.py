@@ -130,7 +130,7 @@ def _normal_model(n: int = 10) -> MonadicProgram:
     model = loads(
         f"object Obs : FinSet {n}\n"
         "program p : Obs -> Obs\n"
-        "    sample mu <- Normal(loc=0.0, scale=1.0)\n"
+        "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
         "    observe y : Obs <- Normal(loc=mu, scale=1.0)\n"
         "    return mu\n"
         "export p\n"

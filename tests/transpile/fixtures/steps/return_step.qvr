@@ -1,7 +1,7 @@
 # Exercises ReturnStep with multiple variables.
 object Obs : FinSet 4
 program prog : Obs -> Obs
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     return (a, b)
 export prog

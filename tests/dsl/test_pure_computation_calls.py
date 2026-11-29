@@ -31,9 +31,9 @@ define affine(a : Real, b : Real, t : Real) : Real !{} =
 object Row : FinSet 8
 
 program reg : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- Normal(loc=0.0, scale=1.0)
-    sample t <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
+    let t <- sample Normal(loc=0.0, scale=1.0)
     let mu <- affine(a, b, t * 2.0)
     observe y : Row <- Normal(loc=mu, scale=1.0)
     return y
@@ -108,8 +108,8 @@ define line(a : Real, b : Real, t : Tensor[Real]([8])) : Tensor[Real]([8]) !{} =
 object Row : FinSet 8
 
 program regression : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let mu <- line(a, b, t)
     observe y : Row <- Normal(loc=mu, scale=0.5)
     return y
@@ -152,13 +152,13 @@ define standardize(x : Real, location : Real, scale : Real) : Real !{} =
 object Row : FinSet 8
 
 program shifted (prior_scale : Real) : Row -> Real 1
-    sample location <- Normal(loc=0.0, scale=prior_scale)
+    let location <- sample Normal(loc=0.0, scale=prior_scale)
     let z <- standardize(1.0, location, 2.0)
     return z
 
 program outer : Row -> Row
-    sample v <- shifted(3.0)
-    sample w <- shifted(0.5)
+    let v <- program shifted(3.0)
+    let w <- program shifted(0.5)
     let both = v + w
     observe y : Row <- Normal(loc=both, scale=1.0)
     return y
@@ -196,12 +196,12 @@ define twice_bumped(x : Real) : Real !{} =
 object Row : FinSet 4
 
 program part (tau : Real) : Row -> Real 1
-    sample effect <- Normal(loc=0.0, scale=tau)
+    let effect <- sample Normal(loc=0.0, scale=tau)
     let lifted <- twice_bumped(effect)
     return lifted
 
 program caller : Row -> Row
-    sample a <- part(0.7)
+    let a <- program part(0.7)
     observe y : Row <- Normal(loc=a, scale=1.0)
     return y
 
@@ -226,7 +226,7 @@ define half(n : Int) : Int !{} =
 object Row : FinSet 8
 
 program halving : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let k <- half(n0)
     let shift = a + k
     observe y : Row <- Normal(loc=shift, scale=1.0)
@@ -262,7 +262,7 @@ define scaled_sum(x : Real, s : Real) : Real !{} =
 object Row : FinSet 8
 
 program shadowing : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let m <- scaled_sum(a, 2.0)
     let shift = m + w
     observe y : Row <- Normal(loc=shift, scale=1.0)

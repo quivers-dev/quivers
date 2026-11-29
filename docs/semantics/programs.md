@@ -23,7 +23,7 @@ steps and their elaboration to the Quivers Indexed Effect Core (QIEC) are on
 For the program
 
 ```text
-sample z <- Normal(loc=0.0, scale=1.0)
+let z <- sample Normal(loc=0.0, scale=1.0)
 observe y <- Normal(loc=z, scale=0.5)
 return z
 ```
@@ -82,7 +82,7 @@ object Output : Real 3
 morphism base : Input -> Output [param_source=linear] ~ Normal
 define alias = base
 program model : Input -> Output
-    sample value <- Restrict(base=alias, low=-1.0, high=1.0)
+    let value <- sample Restrict(base=alias, low=-1.0, high=1.0)
     return value
 export model
 ```
@@ -117,7 +117,7 @@ object Output : Real 1
 morphism base : Input -> Output [weights=latent, prior_scale=0.5] ~ Normal
 define alias = base
 program model : Input -> Output
-    sample value <- Restrict(base=alias, low=-1.0, high=1.0)
+    let value <- sample Restrict(base=alias, low=-1.0, high=1.0)
     return value
 export model
 ```
@@ -172,7 +172,7 @@ refuse the nested distribution arguments explicitly.
 A draw
 
 ```
-sample v <- F(args)
+let v <- sample F(args)
 ```
 
 extends the context with a value drawn from the family $F$:
@@ -194,7 +194,7 @@ Positional arguments to a family, an incomplete parameterization, a repeated nam
 two parameterizations are compile errors. Calls of computations and morphisms remain positional,
 since their signatures fix the order of their arguments.
 
-A draw may name the components of a product value: `sample (v_1, ..., v_m) <- F(args)` requires
+A draw may name the components of a product value: `let (v_1, ..., v_m) <- sample F(args)` requires
 $\llbracket \mathrm{cod}(F) \rrbracket = K_1 \times \cdots \times K_m$ and has the same denotation as
 the draw of one value $v$, with $v_i$ the $i$-th projection of $v$.
 
@@ -1282,7 +1282,7 @@ A [plate](https://en.wikipedia.org/wiki/Plate_notation) repeats a variable over 
 conditionally independent copies [@koller2009probabilistic]. A draw over a plate
 
 ```
-sample v : A <- F(args)
+let v : A <- sample F(args)
 ```
 
 draws one value $v(a)$ for each $a$ in the finite set $A$, independently given the context:
@@ -1639,7 +1639,7 @@ may do [@lucassen1988polymorphic]. Each step contributes an effect:
 
 | Step | Effect |
 |---|---|
-| `sample v <- F(args)`, `sample v : A <- F(args)` | `Sample` |
+| `let v <- sample F(args)`, `let v : A <- sample F(args)` | `Sample` |
 | `observe v <- F(args)`, `observe r : N <- F(args)`, `score v = expr` | `Score` |
 | `marginalize c <- F(args) ...` | `Marginal` |
 | `let v = expr`, `return e` | none |
@@ -1828,7 +1828,7 @@ at three; its empty `()` passes no runtime values:
 <!-- compile: qiec -->
 ```qvr
 program prior[n : Nat]() : FinSet n -> Real n
-    sample z : FinSet n <- Normal(loc=0.0, scale=1.0)
+    let z : FinSet n <- sample Normal(loc=0.0, scale=1.0)
     return z
 
 define fixed = prior[3]()

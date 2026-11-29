@@ -143,7 +143,7 @@ def test_program_binding_let_composed_chain_compiles_and_runs() -> None:
     define h = f >> g
 
     program p : A -> C
-        sample out <- h
+        let out <- apply h
         return out
 
     export p
@@ -176,7 +176,7 @@ def test_program_binding_let_composed_chain_has_learnable_params() -> None:
     define h = f >> g
 
     program p : A -> C
-        sample out <- h
+        let out <- apply h
         return out
 
     export p
@@ -207,7 +207,7 @@ def test_parametric_program_with_morphism_typed_parameter_compiles() -> None:
     morphism f : A -> B [role=parameter]
 
     program p[k : Mor[A, B]] : A -> B
-        sample out <- k
+        let out <- apply k
         return out
 
     define applied = p[f]()

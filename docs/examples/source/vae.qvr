@@ -38,7 +38,7 @@ morphism decoder : Latent -> ObsSpace [param_source=mlp(32)] ~ Normal
 define reconstruct = encoder >> decoder
 
 program vae : Row -> ObsSpace
-    sample z : Row <- Normal(loc=0.0, scale=1.0) [over=Latent]
+    let z : Row <- sample Normal(loc=0.0, scale=1.0) [over=Latent]
     observe y : Row <- decoder(z)
     return y
 

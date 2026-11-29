@@ -153,7 +153,7 @@ def test_correlated_groups_fit_with_svi_and_hamiltonian_sampling(
             seed=7,
             **counts,
         )
-        assert "sample cor_g" in result.qvr_source
+        assert "let cor_g" in result.qvr_source
 
 
 def test_shared_ids_join_location_and_scale_coefficients(data):

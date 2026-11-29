@@ -4,7 +4,7 @@ object Row : FinSet 4
 object Val : Real 1
 
 program p : Row -> Val
-    sample eta <- Normal(loc=0.0, scale=1.0)
+    let eta <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- OrderedLogistic(predictor=eta, cutpoints=[-1.0, 0.5])
     return eta
 

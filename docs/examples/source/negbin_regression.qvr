@@ -23,9 +23,9 @@ object Resp : FinSet 300
 object Val : Real 1
 
 program negbin_regression : Resp -> Val
-    sample beta_0 : Out <- Normal(loc=0.0, scale=5.0)
-    sample beta_1 : Out <- Normal(loc=0.0, scale=5.0)
-    sample dispersion : Out <- Gamma(concentration=2.0, rate=0.5)
+    let beta_0 : Out <- sample Normal(loc=0.0, scale=5.0)
+    let beta_1 : Out <- sample Normal(loc=0.0, scale=5.0)
+    let dispersion : Out <- sample Gamma(concentration=2.0, rate=0.5)
 
     let b0 = beta_0[out_idx]
     let b1 = beta_1[out_idx]

@@ -142,7 +142,7 @@ object Draw : FinSet 1
 object Val : Real 1
 
 program prog : Draw -> Val
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let message = fold([{items}], [a, a], m -> x -> map([0, 1], j -> m[0] * 0.5 + m[1] * 0.25 + x))
     let total = fold([{items}], a, acc -> x -> acc * acc * 0.1 + acc * 0.2 + x)
     score s = sum(message) + total

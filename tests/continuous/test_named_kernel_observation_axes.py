@@ -16,7 +16,7 @@ object Input : Real 2
 object Output : Real {width}
 morphism decoder : Input -> Output [param_source=mlp(3)] ~ Normal
 program p : Row -> Output
-    sample z : Row <- Normal(loc=0.0,scale=1.0) [over=Input]
+    let z : Row <- sample Normal(loc=0.0,scale=1.0) [over=Input]
     observe y : Row <- decoder(z)
     return y
 export p

@@ -45,7 +45,7 @@ def _nested_source(rank: int, depth: int, builtin: str, *, split: bool) -> str:
     binders = ", ".join(f"i{axis} : A" for axis in range(rank))
     body = " * ".join(f"w{axis}[i{axis}]" for axis in range(rank))
     sites = "".join(
-        f"    sample w{axis} : A <- Normal(loc=0.0, scale=1.0)\n"
+        f"    let w{axis} : A <- sample Normal(loc=0.0, scale=1.0)\n"
         for axis in range(rank)
     )
     if split:

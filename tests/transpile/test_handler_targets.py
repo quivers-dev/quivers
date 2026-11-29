@@ -123,7 +123,7 @@ define called(a : Real) : Real !{} =
 object Row : FinSet 4
 
 program fitted : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let m <- called(a)
     observe y : Row <- Normal(loc=m, scale=1.0)
     return y

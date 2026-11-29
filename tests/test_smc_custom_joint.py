@@ -17,7 +17,7 @@ from quivers.inference import smc as smc_module
 
 SOURCE = """object Out:Real 1
 program p:Out->Out
-    sample mu <- Normal(loc=0.0,scale=1.0)
+    let mu <- sample Normal(loc=0.0,scale=1.0)
     observe y <- Normal(loc=mu,scale=1.0)
     return mu
 export p

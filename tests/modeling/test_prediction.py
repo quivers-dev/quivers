@@ -11,7 +11,7 @@ from quivers.modeling import Model, ModelFit, VariationalMethod
 SOURCE = """object Row : FinSet _
 object Out : Real 1
 program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
     return b
@@ -84,7 +84,7 @@ def test_rebind_retains_template_arguments_and_refuses_changed_latent_layout():
     rebound = bound.rebind({"x": torch.ones(2), "alpha": 2.5})
     assert rebound.data["alpha"] == 2.5
     assert rebound.schema.observations == ("y",)
-    local = Model(SOURCE.replace("sample b <-", "sample b : Row <-")).bind(
+    local = Model(SOURCE.replace("let b <-", "let b : Row <-")).bind(
         {"x": torch.ones(3), "y": torch.zeros(3)}
     )
     with pytest.raises(ValueError, match="latent site layout"):

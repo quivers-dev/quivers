@@ -28,9 +28,9 @@ object H : FinSet 3
 object K : FinSet 2
 object Packed : Real 7
 program p : Row -> Packed
-    sample h : H <- Normal(loc=0.0, scale=1.0)
-    sample c : H <- Normal(loc=0.0, scale=1.0)
-    sample s <- Normal(loc=0.0, scale=1.0)
+    let h : H <- sample Normal(loc=0.0, scale=1.0)
+    let c : H <- sample Normal(loc=0.0, scale=1.0)
+    let s <- sample Normal(loc=0.0, scale=1.0)
     let packed = concat(h, c, [s])
     let back = slice(packed, 3, 3)
     let table = factor k : K, j : H in real(k + 1) * h[j]
@@ -210,8 +210,8 @@ object Row : FinSet 1
 object H : FinSet 3
 object G : FinSet 2
 program p : Row -> Row
-    sample h : H <- Normal(loc=0.0, scale=1.0)
-    sample s <- Normal(loc=0.0, scale=1.0)
+    let h : H <- sample Normal(loc=0.0, scale=1.0)
+    let s <- sample Normal(loc=0.0, scale=1.0)
     LET
     observe y <- Normal(loc=0.0, scale=1.0)
     return y

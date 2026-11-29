@@ -33,8 +33,8 @@ object Batch : FinSet 40
 object Val : Real 1
 
 program ab_test : Batch -> Val
-    sample conc1 : Arm <- HalfCauchy(scale=2.0)
-    sample conc0 : Arm <- HalfCauchy(scale=2.0)
+    let conc1 : Arm <- sample HalfCauchy(scale=2.0)
+    let conc0 : Arm <- sample HalfCauchy(scale=2.0)
 
     let a = conc1[arm_idx]
     let b = conc0[arm_idx]

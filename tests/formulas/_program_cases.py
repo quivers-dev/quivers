@@ -26,8 +26,8 @@ object Res : FinSet 3
 object Val : Real 1
 
 program around : Trial -> Val
-    sample res_logits <- Normal(loc=0.0, scale=1.0) [over=Res]
-    sample noise <- Beta(concentration1=1.0, concentration0=20.0)
+    let res_logits <- sample Normal(loc=0.0, scale=1.0) [over=Res]
+    let noise <- sample Beta(concentration1=1.0, concentration0=20.0)
     let res_probs = softmax(res_logits)
     marginalize r : Res <- Categorical(probs=res_probs) [reduction=logsumexp]
         let inside = real(dist <= halfwidth[r])
@@ -43,8 +43,8 @@ object Res : FinSet 3
 object Val : Real 1
 
 program around_rows(trial_idx : Tensor[Int]([Trial])) : Trial -> Val
-    sample res_logits <- Normal(loc=0.0, scale=1.0) [over=Res]
-    sample noise <- Beta(concentration1=1.0, concentration0=20.0)
+    let res_logits <- sample Normal(loc=0.0, scale=1.0) [over=Res]
+    let noise <- sample Beta(concentration1=1.0, concentration0=20.0)
     let res_probs = softmax(res_logits)
     marginalize r : Res <- Categorical(probs=res_probs) [over=Trial, reduction=logsumexp]
         let inside = real(dist <= halfwidth[r])
@@ -59,8 +59,8 @@ GAUSS = """object Trial : FinSet 6
 object Val : Real 1
 
 program gauss : Trial -> Val
-    sample mu <- Normal(loc=0.0, scale=5.0)
-    sample sigma <- HalfNormal(scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=5.0)
+    let sigma <- sample HalfNormal(scale=1.0)
     observe y : Trial <- Normal(loc=mu, scale=sigma)
     return mu
 
@@ -72,9 +72,9 @@ object Cls : FinSet 2
 object Val : Real 1
 
 program mix2(trial_idx : Tensor[Int]([Trial])) : Trial -> Val
-    sample logits <- Normal(loc=0.0, scale=1.0) [over=Cls]
-    sample centers <- Normal(loc=0.0, scale=2.0) [over=Cls]
-    sample sigma <- HalfNormal(scale=1.0)
+    let logits <- sample Normal(loc=0.0, scale=1.0) [over=Cls]
+    let centers <- sample Normal(loc=0.0, scale=2.0) [over=Cls]
+    let sigma <- sample HalfNormal(scale=1.0)
     let probs = softmax(logits)
     marginalize k : Cls <- Categorical(probs=probs) [over=Trial, reduction=logsumexp]
         let m = centers[k]
@@ -88,9 +88,9 @@ DECAY = """object Trial : FinSet 6
 object Val : Real 1
 
 program decay : Trial -> Val
-    sample a <- Normal(loc=0.0, scale=2.0)
-    sample b <- Normal(loc=0.0, scale=1.0)
-    sample sigma <- HalfNormal(scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=2.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
+    let sigma <- sample HalfNormal(scale=1.0)
     let mu = a * exp(0.0 - b * x)
     observe y : Trial <- Normal(loc=mu, scale=sigma)
     return a
@@ -102,8 +102,8 @@ BOUNDED = """object Trial : FinSet 6
 object Val : Real 1
 
 program bounded : Trial -> Val
-    sample lapse <- Uniform(low=0.0, high=0.5)
-    sample theta <- Normal(loc=0.0, scale=1.0)
+    let lapse <- sample Uniform(low=0.0, high=0.5)
+    let theta <- sample Normal(loc=0.0, scale=1.0)
     let p = lapse + (1.0 - 2.0 * lapse) * sigmoid(theta)
     observe accept : Trial <- Bernoulli(probs=p)
     return lapse
@@ -116,8 +116,8 @@ object Res : FinSet 3
 object Val : Real 1
 
 program simplex(trial_idx : Tensor[Int]([Trial])) : Trial -> Val
-    sample weights <- Dirichlet(concentration=[1.0, 1.0, 1.0]) [over=Res]
-    sample sigma <- HalfNormal(scale=1.0)
+    let weights <- sample Dirichlet(concentration=[1.0, 1.0, 1.0]) [over=Res]
+    let sigma <- sample HalfNormal(scale=1.0)
     marginalize r : Res <- Categorical(probs=weights) [over=Trial, reduction=logsumexp]
         let m = halfwidth[r]
         observe y : Trial <- Normal(loc=m, scale=sigma) [via=trial_idx]

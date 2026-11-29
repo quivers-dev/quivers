@@ -31,7 +31,7 @@ object Row : FinSet 3
 object Val : Real 1
 
 program plain : Row -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Normal(loc=mu, scale=1.0)
     return y
 
@@ -166,7 +166,7 @@ def test_lsp_hover_on_a_program_site_path(source: str) -> None:
         ),
     )
     assert hover is not None
-    assert "sample mu <- Normal" in hover.contents.value
+    assert "let mu <- sample Normal" in hover.contents.value
     assert "sample-site `plain::mu`" in hover.contents.value
 
 

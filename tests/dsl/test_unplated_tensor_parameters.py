@@ -230,7 +230,7 @@ def test_every_tied_extent_is_fixed_and_left_out_of_the_telescope() -> None:
 _UNSIZED = (
     "object One : FinSet 1\n"
     "program p : One -> One\n"
-    "    sample mu <- MultivariateNormal(loc=m0, scale_tril=L)\n"
+    "    let mu <- sample MultivariateNormal(loc=m0, scale_tril=L)\n"
     "    return mu\n"
     "export p\n"
 )
@@ -278,8 +278,8 @@ def test_a_datum_read_at_two_sizes_is_refused_naming_both() -> None:
         "object Two : FinSet 2\n"
         "object Three : FinSet 3\n"
         "program p : One -> One\n"
-        "    sample a <- MultivariateNormal(loc=m0, scale_tril=L) [over=Two]\n"
-        "    sample b <- MultivariateNormal(loc=m1, scale_tril=L) [over=Three]\n"
+        "    let a <- sample MultivariateNormal(loc=m0, scale_tril=L) [over=Two]\n"
+        "    let b <- sample MultivariateNormal(loc=m1, scale_tril=L) [over=Three]\n"
         "    return a\n"
         "export p\n"
     )
@@ -297,7 +297,7 @@ def test_an_open_extent_meeting_another_event_size_is_refused() -> None:
         "object Two : FinSet 2\n"
         "object Row : FinSet 4\n"
         "program p : One -> One\n"
-        "    sample mu <- MultivariateNormal(loc=m0, scale_tril=L) [over=Two]\n"
+        "    let mu <- sample MultivariateNormal(loc=m0, scale_tril=L) [over=Two]\n"
         "    observe y : Row <- MultivariateNormal(loc=mu, scale_tril=[[1.0, 0.0, "
         "0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])\n"
         "    return mu\n"

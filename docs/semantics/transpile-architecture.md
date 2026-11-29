@@ -479,8 +479,8 @@ object Token : FinSet 200
 object Mix : Real 3
 
 program lda(alpha : Real, beta : Real) : Token -> Mix
-    sample theta : Doc <- Dirichlet(concentration=alpha) [over=Topic, iid_over=Doc]
-    sample phi : Topic <- Dirichlet(concentration=beta) [over=Vocab, iid_over=Topic]
+    let theta : Doc <- sample Dirichlet(concentration=alpha) [over=Topic, iid_over=Doc]
+    let phi : Topic <- sample Dirichlet(concentration=beta) [over=Vocab, iid_over=Topic]
 
     marginalize z : Topic <- Categorical(probs=theta) [over=Doc, reduction=logsumexp]
         observe w : Token <- Categorical(probs=phi[z]) [via=word_idx]

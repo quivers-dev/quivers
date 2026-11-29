@@ -55,10 +55,10 @@ define embedded = scan(embed_step, outputs=all)
 define scored = scan(head_step, outputs=all)
 
 program transformer_lm : Vocab -> Model
-    sample e <- embedded
+    let e <- apply embedded
     let u = positions(e)
     let h = u + attn(layer_norm(u))
-    sample out <- scored(h)
+    let out <- apply scored(h)
     return out
 
 export transformer_lm

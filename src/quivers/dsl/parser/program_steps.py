@@ -7,7 +7,7 @@ from typing import Literal, cast
 from quivers.dsl.ast_nodes import (
     AxisSpec,
     CallStep,
-    QiecCallComputation,
+    LetExprNode,
     LetStep,
     MarginalizeStep,
     MorphismParam,
@@ -17,16 +17,18 @@ from quivers.dsl.ast_nodes import (
     OptionName,
     ProgramParam,
     ProgramStep,
+    QiecCallComputation,
     ReturnStep,
     SampleStep,
     ScalarParam,
     ScoreStep,
 )
+from quivers.dsl.ast_nodes.program_steps import MODEL_BIND_OPERATIONS
 from quivers.dsl.parser._helpers import _walk_draw_arg
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_let_arith, _walk_type
 from quivers.dsl.parser.options import _walk_option_block
-from quivers.dsl.parser.qiec import _walk_computation
+from quivers.dsl.parser.qiec import _walk_binding_head, _walk_computation, _walk_value
 
 # ---------------------------------------------------------------------------
 # program step dispatch
@@ -58,6 +60,12 @@ def _walk_sample_step(t: _Tree, vid: str) -> SampleStep:
     if vars_vid is None:
         raise ParseError(f"sample_step missing vars at {vid}")
     vars_t = _walk_var_pattern(t, vars_vid)
+    operation_vid = t.field(vid, "operation")
+    operation = t.text(operation_vid) if operation_vid is not None else None
+    if operation not in MODEL_BIND_OPERATIONS:
+        raise ParseError(
+            f"line {line}, column {col}: a model binding expects sample, program, or apply"
+        )
     morph_vid = t.field(vid, "morphism")
     if morph_vid is None:
         raise ParseError(f"sample_step missing morphism at {vid}")
@@ -71,6 +79,7 @@ def _walk_sample_step(t: _Tree, vid: str) -> SampleStep:
     return SampleStep(
         vars=vars_t,
         morphism=t.text(morph_vid),
+        operation=cast(Literal["sample", "program", "apply"], operation),
         args=args,
         static_args=tuple(
             _walk_draw_arg(t, child) for child in t.fields(vid, "static_args")
@@ -229,13 +238,13 @@ def _extract_marginalize_options(
 
 def _walk_let_step(t: _Tree, vid: str) -> LetStep:
     line, col = t.line_col(vid)
-    name_vid = t.field(vid, "name")
-    value_vid = t.field(vid, "value")
-    if name_vid is None or value_vid is None:
-        raise ParseError(f"let_step missing name/value at {vid}")
+    binder, value_vid = _walk_binding_head(t, vid, "value")
+    value = _walk_value(t, value_vid)
+    if not isinstance(value, LetExprNode):
+        raise ParseError(f"let_step binds a non-model value at {vid}")
     return LetStep(
-        name=t.text(name_vid),
-        value=_walk_let_arith(t, value_vid),
+        name=binder.name,
+        value=value,
         line=line,
         col=col,
     )
@@ -243,14 +252,11 @@ def _walk_let_step(t: _Tree, vid: str) -> LetStep:
 
 def _walk_call_step(t: _Tree, vid: str) -> CallStep:
     line, col = t.line_col(vid)
-    name_vid = t.field(vid, "name")
-    call_vid = t.field(vid, "call")
-    if name_vid is None or call_vid is None:
-        raise ParseError(f"call_step missing name/call at {vid}")
+    binder, call_vid = _walk_binding_head(t, vid, "call")
     call = _walk_computation(t, call_vid)
     if not isinstance(call, QiecCallComputation):
         raise ParseError(f"call_step binds a non-call at {vid}")
-    return CallStep(name=t.text(name_vid), call=call, line=line, col=col)
+    return CallStep(name=binder.name, call=call, line=line, col=col)
 
 
 def _walk_score_step(t: _Tree, vid: str) -> ScoreStep:

@@ -2,6 +2,6 @@
 # Regenerate via tests/transpile/fixtures/_generate_families.py.
 object Obs : FinSet 8
 program loggamma_fixture : Obs -> Obs
-    sample theta <- LogGamma(concentration=0.5, rate=2.0)
+    let theta <- sample LogGamma(concentration=0.5, rate=2.0)
     return theta
 export loggamma_fixture

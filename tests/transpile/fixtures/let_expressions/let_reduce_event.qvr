@@ -4,7 +4,7 @@
 object Dim : FinSet 2
 object Resp : FinSet 3
 program prog : Resp -> Resp
-    sample z : Resp <- Normal(loc=0.0, scale=1.0) [over=Dim, iid_over=Resp]
+    let z : Resp <- sample Normal(loc=0.0, scale=1.0) [over=Dim, iid_over=Resp]
     let s = sum(z)
     observe y : Resp <- Normal(loc=s, scale=1.0)
     return y

@@ -88,7 +88,7 @@ def test_inline_density_preserves_valid_parameters(
 object Resp : FinSet 2
 object Out : Real 1
 program p : Resp -> Out
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- {family}({arguments})
     return a
 export p
@@ -127,7 +127,7 @@ def test_conditioned_funnel_joint_and_gradient(value: float) -> None:
 object Latent : FinSet 9
 object Out : Real 1
 program funnel : Latent -> Out
-    sample v <- Normal(loc=0.0, scale=3.0)
+    let v <- sample Normal(loc=0.0, scale=3.0)
     let sigma = exp(0.5 * v)
     observe x : Latent <- Normal(loc=0.0, scale=sigma)
     return v

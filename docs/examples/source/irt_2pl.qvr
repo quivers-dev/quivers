@@ -25,9 +25,9 @@ object Resp : FinSet 2000
 object Val : Real 1
 
 program irt_2pl : Resp -> Val
-    sample ability : Person <- Normal(loc=0.0, scale=1.0)
-    sample difficulty : Item <- Normal(loc=0.0, scale=1.0)
-    sample discrim : Item <- LogNormal(loc=0.0, scale=1.0)
+    let ability : Person <- sample Normal(loc=0.0, scale=1.0)
+    let difficulty : Item <- sample Normal(loc=0.0, scale=1.0)
+    let discrim : Item <- sample LogNormal(loc=0.0, scale=1.0)
 
     let theta = ability[person_idx]
     let b = difficulty[item_idx]

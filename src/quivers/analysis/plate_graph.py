@@ -12,7 +12,7 @@ ingredients:
   Categorical(probs=theta)`` produces an edge from ``theta`` to ``z``.
 * **Plates**: rectangular regions enclosing groups of nodes that
   share a common indexing axis. A plate is induced by an ``index``
-  annotation on a draw (``sample theta : Doc <- ...`` puts ``theta``
+  annotation on a draw (``let theta : Doc <- sample ...`` puts ``theta``
   on the ``Doc`` plate), by ``iid_over`` on the same step, by the
   ``over`` axis on a marginalize block (which scopes every inner
   observation), or by the grouping index map ``[via=...]`` on an
@@ -224,7 +224,7 @@ def _plates_for_step(
 
     1. The step's enclosing plate stack (from the surrounding
        marginalize / program scope).
-    2. The step's own ``index`` annotation (``sample v : T <-
+    2. The step's own ``index`` annotation (``let v : T <- sample
        ...`` puts ``v`` on the ``T`` plate).
     3. The step's ``iid_over`` axes (each adds a plate).
 

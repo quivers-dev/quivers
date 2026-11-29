@@ -489,7 +489,7 @@ def test_parametric_template_call_from_let() -> None:
     morphism f : A -> B [role=parameter]
 
     program p[k : Mor[A, B]] : A -> B
-        sample out <- k
+        let out <- apply k
         return out
 
     define applied = p[f]()
@@ -508,7 +508,7 @@ def test_parametric_template_call_wrong_arity_errors() -> None:
     morphism f : A -> B [role=parameter]
 
     program p[k : Mor[A, B], j : Mor[A, B]] : A -> B
-        sample out <- k
+        let out <- apply k
         return out
 
     define bad = p[f]()
@@ -525,7 +525,7 @@ def test_parametric_template_call_undefined_morphism_errors() -> None:
     object B : FinSet 2
 
     program p[k : Mor[A, B]] : A -> B
-        sample out <- k
+        let out <- apply k
         return out
 
     define bad = p[undefined]()

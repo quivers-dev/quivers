@@ -7,7 +7,7 @@ object Val : Real 1
 morphism squash : Val -> Val [role=function, param_source=identity, output=tanh]
 
 program p : Item -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     let m = 2.0 * squash(mu)
     observe y : Item <- Normal(loc=m, scale=1.0)
     return m

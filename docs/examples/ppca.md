@@ -40,9 +40,9 @@ object Resp : FinSet 2400
 object Val : Real 1
 
 program ppca : Resp -> Val
-    sample sigma <- HalfCauchy(scale=2.5)
-    sample Z : Item <- Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=Item]
-    sample W : ObsDim <- Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=ObsDim]
+    let sigma <- sample HalfCauchy(scale=2.5)
+    let Z : Item <- sample Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=Item]
+    let W : ObsDim <- sample Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=ObsDim]
 
     let z_row = Z[item_idx]
     let w_row = W[obs_idx]
@@ -66,8 +66,8 @@ The same object declaration can identify an axis in several roles. Read the posi
 
 | Use | Meaning in this model |
 |---|---|
-| `sample Z : Item <- ... [over=LatentDim]` | A table with one row per item and one column per latent coordinate. |
-| `sample W : ObsDim <- ... [over=LatentDim]` | A table with one row per observed coordinate: the transposed loading matrix. |
+| `let Z : Item <- sample ... [over=LatentDim]` | A table with one row per item and one column per latent coordinate. |
+| `let W : ObsDim <- sample ... [over=LatentDim]` | A table with one row per observed coordinate: the transposed loading matrix. |
 | `observe y : Resp <- Normal(...)` | One scored response per cell of the flattened data matrix. |
 | `program ... : Resp -> Val` | A response-indexed program returning real values. `Val` is `Real 1`. |
 

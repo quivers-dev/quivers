@@ -848,6 +848,7 @@ def _emit_draw_head(
     options: tuple[OptionEntry, ...],
     indent: int,
     static_args: tuple[DrawArg, ...] = (),
+    operation: str = "",
 ) -> str:
     static = (
         "[" + ", ".join(_emit_draw_arg(a) for a in static_args) + "]"
@@ -856,8 +857,9 @@ def _emit_draw_head(
     )
     if index is not None:
         binder = f"{binder} : {_emit_object_expr(index)}"
+    operand = f"{operation} {morphism}" if operation else morphism
     return (
-        f"{_pad(indent)}{keyword} {binder} <- {morphism}{static}"
+        f"{_pad(indent)}{keyword} {binder} <- {operand}{static}"
         f"{_emit_draw_args(args) if args else '()' if static_args else ''}{_emit_options(options)}"
     )
 
@@ -867,7 +869,7 @@ def _emit_program_step(step: ProgramStep, indent: int) -> list[str]:
         binder = _emit_var_pattern(step.vars)
         return [
             _emit_draw_head(
-                "sample",
+                "let",
                 binder,
                 step.index,
                 step.morphism,
@@ -875,6 +877,7 @@ def _emit_program_step(step: ProgramStep, indent: int) -> list[str]:
                 step.options,
                 indent,
                 step.static_args,
+                operation=step.operation,
             )
         ]
     if isinstance(step, ObserveStep):

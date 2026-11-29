@@ -502,7 +502,7 @@ class TestDSLObserve(unittest.TestCase):
         """Parser produces a BindStep with mode='score' for observe."""
         src = """
 program test : Unit -> R1
-    sample x <- prior
+    let x <- sample prior
     observe y <- likelihood(x)
     return y
 """
@@ -524,7 +524,7 @@ program test : Unit -> R1
         """Parser handles observe with arguments."""
         src = """
 program test : Unit -> R1
-    sample x <- prior
+    let x <- sample prior
     observe y <- likelihood(x)
     return y
 """
@@ -547,7 +547,7 @@ program test : Unit -> R1
         """Parse distinguishes sample-mode and score-mode binds."""
         src = """
 program test : Unit -> R1
-    sample x <- prior
+    let x <- sample prior
     observe y <- likelihood(x)
     return y
 """
@@ -578,7 +578,7 @@ class TestExpressionLetBindings(unittest.TestCase):
         """Parser handles let z = x * 0.5."""
         src = """
 program test : Unit -> R1
-    sample x <- prior
+    let x <- sample prior
     let z = x * 0.5
     return z
 """
@@ -600,8 +600,8 @@ program test : Unit -> R1
         """Parser handles let z = x + y."""
         src = """
 program test : Unit -> R1
-    sample x <- prior
-    sample y <- prior
+    let x <- sample prior
+    let y <- sample prior
     let z = x + y
     return z
 """
@@ -622,7 +622,7 @@ program test : Unit -> R1
         """Parser handles let z = sigmoid(x)."""
         src = """
 program test : Unit -> R1
-    sample x <- prior
+    let x <- sample prior
     let z = sigmoid(x)
     return z
 """
@@ -643,7 +643,7 @@ program test : Unit -> R1
         """Parser handles let z = sigmoid(x) * 0.5 + 0.25."""
         src = """
 program test : Unit -> R1
-    sample x <- prior
+    let x <- sample prior
     let z = sigmoid(x) * 0.5 + 0.25
     return z
 """
@@ -680,7 +680,7 @@ morphism prior : Unit -> R1 [role=parameter]
 morphism likelihood : R1 -> R1 [role=parameter]
 
 program test : Unit -> R1
-    sample x <- prior
+    let x <- sample prior
     observe y <- likelihood(x)
     return y
 """

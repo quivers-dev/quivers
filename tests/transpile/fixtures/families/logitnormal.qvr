@@ -2,6 +2,6 @@
 # Regenerate via tests/transpile/fixtures/_generate_families.py.
 object Obs : FinSet 8
 program logitnormal_fixture : Obs -> Obs
-    sample theta <- LogitNormal(mu=0.0, sigma=1.0)
+    let theta <- sample LogitNormal(mu=0.0, sigma=1.0)
     return theta
 export logitnormal_fixture

@@ -722,7 +722,7 @@ object K : FinSet 2
 object Obs : FinSet 3
 object V : Real 1
 program nested : Obs -> V
-    sample prior <- Dirichlet(concentration=1.0) [over=K]
+    let prior <- sample Dirichlet(concentration=1.0) [over=K]
     marginalize a : K <- Categorical(probs=prior) [reduction=logsumexp]
         marginalize b : K <- Categorical(probs=prior) [reduction=logsumexp]
             let rate = 0.125 + 0.25 * real(a) + 0.5 * real(b)

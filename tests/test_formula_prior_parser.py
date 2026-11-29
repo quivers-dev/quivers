@@ -27,7 +27,7 @@ def double_literals():
 def _program(prior):
     module = parse("""object Out : Real 1
 program model(center : Real, spread : Real) : Out -> Out
-    sample b <- Normal(loc=0,scale=1)
+    let b <- sample Normal(loc=0,scale=1)
     return b
 export model
 """)
@@ -167,7 +167,7 @@ def test_large_integer_parameter_is_preserved_before_runtime_domain_validation()
         "Normal(0,1,2)",
         "NotAFamily(0,1)",
         "Restrict(Normal(0,1),low=-1,high=1)",
-        "Normal(0,1)\nsample extra <- Normal(0,1)",
+        "Normal(0,1)\nlet extra <- sample Normal(loc=0.0, scale=1.0)",
     ],
 )
 def test_malformed_prior_is_refused_by_the_parser_or_shared_schema(prior):
@@ -218,7 +218,7 @@ def test_explicit_integer_scale_stays_literal_and_default_scale_uses_the_column_
         families["gaussian"], user_priors={"beta_x": "Normal(0,1)"}
     )
     module, _ = explicit.forward(formula)
-    assert "sample beta_x <- Normal(loc=0, scale=1)" in module_to_source(module)
+    assert "let beta_x <- sample Normal(loc=0, scale=1)" in module_to_source(module)
     default = FormulaToQVRModule(families["gaussian"], fixed_prior="Normal(0,1)")
     module, _ = default.forward(formula)
     program = next(item for item in module.statements if isinstance(item, ProgramDecl))

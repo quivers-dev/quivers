@@ -21,7 +21,7 @@ from quivers.modeling import Model, VariationalMethod
 source = """object Row : FinSet _
 object One : FinSet 1
 program regression(x:Tensor[Real]([Row]), y:Tensor[Real]([Row])) : One -> One
-    sample slope <- Normal(loc=0.0,scale=1.0)
+    let slope <- sample Normal(loc=0.0,scale=1.0)
     let mu = slope * x
     observe y:Row <- Normal(loc=mu,scale=1.0)
     return slope

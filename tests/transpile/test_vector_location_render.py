@@ -27,7 +27,7 @@ _FIXTURES = pathlib.Path(__file__).parent / "fixtures" / "steps"
 _REPORTED = """
 object Feat : Real 3
 program p : Feat -> Feat
-    sample a <- Normal(loc=0.0, scale=1.0) [over=Feat]
+    let a <- sample Normal(loc=0.0, scale=1.0) [over=Feat]
     let z = tanh(a)
     observe y <- Normal(loc=z, scale=0.5)
     return z

@@ -19,7 +19,7 @@ from quivers.dsl import loads
 _SOURCE = """
 object Row : FinSet 4
 program p : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0) [over=Row]
+    let a <- sample Normal(loc=0.0, scale=1.0) [over=Row]
     let z = tanh(a)
     let r = exp(a)
     observe y : Row <- Normal(loc=z, scale=0.5)

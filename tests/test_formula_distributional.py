@@ -489,7 +489,7 @@ def test_fixed_quantile_regression_fits_without_quantile_latent(data, method):
         **counts,
     )
     assert "let quantile = 0.8" in result.qvr_source
-    assert "sample quantile" not in result.qvr_source
+    assert "let quantile" not in result.qvr_source
     assert result.fixed_parameters == {"quantile": 0.8}
     loads(result.qvr_source)
 

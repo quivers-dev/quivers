@@ -9,7 +9,7 @@ at generation time and emits one minimal `.qvr` per source-supported family. Eac
 uses whichever of the QVR family-application surfaces actually
 compiles for that family:
 
-- **Inline-sample** (``sample x <- F(literals)``) for the 13 families
+- **Inline-sample** (``let x <- sample F(literals)``) for the 13 families
   in [`_FIXED_FACTORIES`][quivers.continuous.inline._FIXED_FACTORIES].
 - **Inline-observe with variable arg** for `TruncatedNormal` (its
   inline builder requires at least one variable parameter).
@@ -178,9 +178,9 @@ export onehotcategorical_fixture
 object Obs : FinSet 3
 object Comp : FinSet 2
 program mixturenormal_fixture(concentration: Tensor[Real]([Comp])) : Obs -> Obs
-    sample weights <- Dirichlet(concentration=concentration) [over=Comp]
-    sample loc <- Normal(loc=0.0, scale=1.0) [over=Comp]
-    sample scale <- HalfNormal(scale=1.0) [over=Comp]
+    let weights <- sample Dirichlet(concentration=concentration) [over=Comp]
+    let loc <- sample Normal(loc=0.0, scale=1.0) [over=Comp]
+    let scale <- sample HalfNormal(scale=1.0) [over=Comp]
     observe y : Obs <- MixtureNormal(weights=weights, loc=loc, scale=scale)
     return y
 export mixturenormal_fixture
@@ -239,7 +239,7 @@ def _inline_sample_source(family: str, args: str) -> str:
         f"# Regenerate via tests/transpile/fixtures/_generate_families.py.\n"
         f"object Obs : FinSet 8\n"
         f"program {family.lower()}_fixture : Obs -> Obs\n"
-        f"    sample theta <- {family}({args})\n"
+        f"    let theta <- sample {family}({args})\n"
         f"    return theta\n"
         f"export {family.lower()}_fixture\n"
     )
@@ -281,7 +281,7 @@ def _observe_with_var_source(family: str) -> str:
         f"# unavailable for {family}).\n"
         f"object Obs : FinSet 8\n"
         f"program {family.lower()}_fixture : Obs -> Obs\n"
-        f"    sample mu <- Uniform(low=0.0, high=1.0)\n"
+        f"    let mu <- sample Uniform(low=0.0, high=1.0)\n"
         f"    observe y : Obs <- {family}(mu=mu, sigma=0.2, low=0.0, high=1.0)\n"
         f"    return mu\n"
         f"export {family.lower()}_fixture\n"
@@ -307,7 +307,7 @@ def _morphism_kernel_source(family: str) -> str:
         f"object Obs : Real 4\n"
         f"morphism {family.lower()}_kernel : Obs -> Obs [role=kernel] ~ {family}{args_clause}\n"
         f"program {family.lower()}_fixture : Obs -> Obs\n"
-        f"    sample x <- {family.lower()}_kernel\n"
+        f"    let x <- sample {family.lower()}_kernel\n"
         f"    return x\n"
         f"export {family.lower()}_fixture\n"
     )
@@ -351,7 +351,7 @@ _VECTOR_SOURCES: dict[str, str] = {
         "object Item : FinSet 8\n"
         "object Comp : FinSet 4\n"
         "program categorical_fixture : Item -> Item\n"
-        "    sample probs <- Dirichlet(concentration=concentration) [over=Comp]\n"
+        "    let probs <- sample Dirichlet(concentration=concentration) [over=Comp]\n"
         "    observe cls : Item <- Categorical(probs=probs)\n"
         "    marginalize z : Comp <- Categorical(probs=probs) [over=Item, reduction=logsumexp]\n"
         "        observe r : Item <- Normal(loc=0.0, scale=1.0) [via=idx]\n"
@@ -363,7 +363,7 @@ _VECTOR_SOURCES: dict[str, str] = {
         "object Obs : FinSet 4\n"
         "object Comp : FinSet 3\n"
         "program dirichlet_fixture : Obs -> Obs\n"
-        "    sample probs <- Dirichlet(concentration=concentration) [over=Comp]\n"
+        "    let probs <- sample Dirichlet(concentration=concentration) [over=Comp]\n"
         "    return probs\n"
         "export dirichlet_fixture\n"
     ),
@@ -374,7 +374,7 @@ _VECTOR_SOURCES: dict[str, str] = {
         "object Obs : Real 1\n"
         "morphism gp_kernel : Idx -> Obs [role=kernel] ~ GP\n"
         "program gp_fixture : Idx -> Obs\n"
-        "    sample f <- gp_kernel\n"
+        "    let f <- sample gp_kernel\n"
         "    return f\n"
         "export gp_fixture\n"
     ),
@@ -384,7 +384,7 @@ _VECTOR_SOURCES: dict[str, str] = {
         "object Col : FinSet 3\n"
         "object Obs : Real 9\n"
         "program inversewishart_fixture : Obs -> Obs\n"
-        "    sample sigma <- InverseWishart(df=4.0, scale_tril=[[1.0, 0.0, 0.0], [0.5, 1.0, 0.0], [0.0, 0.5, 1.0]]) [over=[Row, Col]]\n"
+        "    let sigma <- sample InverseWishart(df=4.0, scale_tril=[[1.0, 0.0, 0.0], [0.5, 1.0, 0.0], [0.0, 0.5, 1.0]]) [over=[Row, Col]]\n"
         "    return sigma\n"
         "export inversewishart_fixture\n"
     ),
@@ -393,7 +393,7 @@ _VECTOR_SOURCES: dict[str, str] = {
         "object Dim : FinSet 5\n"
         "object Obs : Real 5\n"
         "program lowrankmvn_fixture : Obs -> Obs\n"
-        "    sample x <- LowRankMVN(loc=[0.0, 0.0, 0.0, 0.0, 0.0], cov_factor=[[1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [0.5, 0.5], [0.0, 1.0]], cov_diag=[1.0, 1.0, 1.0, 1.0, 1.0]) [over=Dim]\n"
+        "    let x <- sample LowRankMVN(loc=[0.0, 0.0, 0.0, 0.0, 0.0], cov_factor=[[1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [0.5, 0.5], [0.0, 1.0]], cov_diag=[1.0, 1.0, 1.0, 1.0, 1.0]) [over=Dim]\n"
         "    return x\n"
         "export lowrankmvn_fixture\n"
     ),
@@ -404,7 +404,7 @@ _VECTOR_SOURCES: dict[str, str] = {
         "object Col : FinSet 4\n"
         "morphism mn_kernel : Row * Col -> Row * Col [role=kernel, over=[Row, Col]] ~ MatrixNormal\n"
         "program matrixnormal_fixture : Row * Col -> Row * Col\n"
-        "    sample m <- mn_kernel\n"
+        "    let m <- sample mn_kernel\n"
         "    return m\n"
         "export matrixnormal_fixture\n"
     ),
@@ -414,7 +414,7 @@ _VECTOR_SOURCES: dict[str, str] = {
         "object Obs : Real 4\n"
         "morphism mvn_kernel : Obs -> Obs [role=kernel] ~ MultivariateNormal\n"
         "program multivariatenormal_fixture : Obs -> Obs\n"
-        "    sample x <- mvn_kernel\n"
+        "    let x <- sample mvn_kernel\n"
         "    return x\n"
         "export multivariatenormal_fixture\n"
     ),
@@ -424,7 +424,7 @@ _VECTOR_SOURCES: dict[str, str] = {
         "object Cls : FinSet 4\n"
         "object Obs : Real 4\n"
         "program relaxedonehotcategorical_fixture : Obs -> Obs\n"
-        "    sample z <- RelaxedOneHotCategorical(temperature=0.5, probs=[0.0, 0.0, 0.0, 0.0]) [over=Cls]\n"
+        "    let z <- sample RelaxedOneHotCategorical(temperature=0.5, probs=[0.0, 0.0, 0.0, 0.0]) [over=Cls]\n"
         "    return z\n"
         "export relaxedonehotcategorical_fixture\n"
     ),
@@ -433,7 +433,7 @@ _VECTOR_SOURCES: dict[str, str] = {
         "object Dim : FinSet 3\n"
         "object Obs : Real 9\n"
         "program wishart_fixture : Obs -> Obs\n"
-        "    sample sigma <- Wishart(df=4.0, scale_tril=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]) [over=[Dim, Dim]]\n"
+        "    let sigma <- sample Wishart(df=4.0, scale_tril=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]) [over=[Dim, Dim]]\n"
         "    return sigma\n"
         "export wishart_fixture\n"
     ),

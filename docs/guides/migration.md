@@ -26,7 +26,7 @@ becomes:
 ```text
 program random_intercepts[G : FinSet](prior_scale : Real) : G -> Out
     ...
-sample effects <- random_intercepts[Subject](1.0)
+let effects <- program random_intercepts[Subject](1.0)
 ```
 
 Object and morphism parameters move to the static telescope with their call
@@ -61,6 +61,21 @@ The parameter annotation checks the type of `y`; `observe` determines its
 likelihood role. The [parameter reference](../reference/qvr/index.md#parameter-telescopes)
 explains this separation across language constructs, including the deliberate
 static family-index notation `Vec[A](n)`.
+
+## Model bindings
+
+To migrate a model written for 0.71.0, run `qvr migrate --from v0.71.0`.
+The migration selects the model binding operation from its predecessor scope.
+A direct distribution draw becomes `let z <- sample Normal(...)`. A program
+instantiation becomes `let z <- program prior(...)`, and an application of a
+static recipe becomes `let z <- apply recipe`.
+
+When a direct draw names a law known only to a compilation-local catalog,
+the CLI reports the position of that name. For source already migrated to
+the `named-law-values` intermediate revision, the Python function
+`quivers.cli.migrations.named_law_values_to_model_binds.migrate` accepts the
+historical catalog's names through `external_families=frozenset(catalog)`.
+The CLI has no catalog argument.
 
 ## What `qvr migrate` does {#what-qvr-migrate-does}
 

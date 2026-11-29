@@ -969,7 +969,7 @@ class _ProgramWalk:
                 [
                     f"qiec:call:program:{call.name}:{self.program.name}: a "
                     f"program is called as a computation; draw from it with "
-                    f"`sample {binder.name} <- {call.name}` to run it in place"
+                    f"`let {binder.name} <- program {call.name}` to run it in place"
                 ],
             )
         inlined = self._inlined(callee, call, binder)

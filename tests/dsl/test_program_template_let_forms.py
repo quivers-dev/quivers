@@ -53,8 +53,8 @@ define bump(x : Real) : Real !{} =
 # bound indices, and by a nested index; both factor forms; calls; and
 # arithmetic with a lambda-free body.
 SCORED_LETS = """
-    sample effect : G <- Normal(loc=0.0, scale=tau)
-    sample w : G <- Normal(loc=0.0, scale=1.0) [over=K]
+    let effect : G <- sample Normal(loc=0.0, scale=tau)
+    let w : G <- sample Normal(loc=0.0, scale=1.0) [over=K]
     let row_effect = effect[group_idx]
     let doubled = factor g : G in effect[g] * tau
     let permuted = factor g : G in effect[int(perm[g])]
@@ -66,8 +66,8 @@ SCORED_LETS = """
 
 # The scored forms without host data, for a draw from the template.
 DRAWN_LETS = """
-    sample effect : G <- Normal(loc=0.0, scale=tau)
-    sample w : G <- Normal(loc=0.0, scale=1.0) [over=K]
+    let effect : G <- sample Normal(loc=0.0, scale=tau)
+    let w : G <- sample Normal(loc=0.0, scale=1.0) [over=K]
     let doubled = factor g : G in effect[g] * tau
     let both = factor g : G, k : K in w[g, k] * tau
     let cases = factor g : Group in { 0 -> effect[0], 1 -> -effect[1] }
@@ -78,8 +78,8 @@ DRAWN_LETS = """
 # Every let-expression form the grammar has, over the same parameters. The instantiated right-hand sides
 # are compared structurally with the hand-inlined program's.
 EVERY_FORM_LETS = """
-    sample effect : G <- Normal(loc=0.0, scale=tau)
-    sample w : G <- Normal(loc=0.0, scale=1.0) [over=K]
+    let effect : G <- sample Normal(loc=0.0, scale=tau)
+    let w : G <- sample Normal(loc=0.0, scale=1.0) [over=K]
     let row_effect = effect[group_idx]
     let doubled = factor g : G in effect[g] * tau
     let permuted = factor g : G in effect[int(perm[g])]
@@ -143,7 +143,7 @@ def _drawn(lets: str) -> str:
         + lets
         + "\n    return arith\n"
         + "\nprogram caller : Row -> Val\n"
-        + f"    sample a <- part[Group]({TAU})\n"
+        + f"    let a <- program part[Group]({TAU})\n"
         + OBSERVE.replace("loc=arith", "loc=a")
         + "\nexport caller\n"
     )
@@ -257,7 +257,7 @@ def test_calling_a_numeric_parameter_is_a_located_compile_error() -> None:
         HEAD
         + """
 program bad(tau : Real) : Row -> Val
-    sample effect : Group <- Normal(loc=0.0, scale=1.0)
+    let effect : Group <- sample Normal(loc=0.0, scale=1.0)
     let called = tau(effect)
     observe y : Row <- Normal(loc=called, scale=1.0)
     return y
@@ -274,7 +274,7 @@ CALLING_TEMPLATE = (
     + COMPUTATIONS
     + """
 program part(tau : Real) : Row -> Val
-    sample effect : Group <- Normal(loc=0.0, scale=tau)
+    let effect : Group <- sample Normal(loc=0.0, scale=tau)
     let bumped <- traverse(effect, e -> bump(e))
     let first = bumped[0]
     observe y : Row <- Normal(loc=first, scale=1.0)
@@ -316,7 +316,7 @@ def test_drawing_a_program_that_traverses_a_pure_computation() -> None:
         )
         + """
 program caller : Row -> Val
-    sample a <- part(0.7)
+    let a <- program part(0.7)
     observe y : Row <- Normal(loc=a, scale=1.0)
     return y
 

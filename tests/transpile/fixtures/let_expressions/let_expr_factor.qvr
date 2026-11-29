@@ -2,7 +2,7 @@
 object Comp : FinSet 3
 object Obs : FinSet 4
 program prog : Obs -> Obs
-    sample mu : Comp <- Normal(loc=0.0, scale=1.0)
+    let mu : Comp <- sample Normal(loc=0.0, scale=1.0)
     let scores = factor c : Comp in mu[c] * 2.0
     let cell0 = scores[0]
     observe y <- Normal(loc=cell0, scale=1.0)

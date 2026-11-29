@@ -336,7 +336,7 @@ def test_source_latent_partial_batch_uses_the_same_parameter_packing():
 object A : FinSet 2
 object B : FinSet 3
 program p(x:Tensor[Real]([Row,A,B]),s:Tensor[Real]([Row,B])) : Row -> Row
-    sample y : Row <- Independent(base=Normal(loc=x,scale=s),reinterpreted_batch_ndims=1)
+    let y : Row <- sample Independent(base=Normal(loc=x,scale=s),reinterpreted_batch_ndims=1)
     return y
 export p
 """

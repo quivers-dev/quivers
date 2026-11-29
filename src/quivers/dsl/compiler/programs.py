@@ -2655,7 +2655,7 @@ class _ProgramsMixin:
     ) -> tuple[ProgramStep, ...]:
         """Inline parametric-program-template call sites in a step list.
 
-        A ``sample v <- T[statics](values)`` step whose callee ``T`` is a
+        A ``let v <- program T[statics](values)`` step whose callee ``T`` is a
         registered program supplies static and runtime arguments in
         separate lists. For a parametric program, it instantiates the
         dependent kernel at those arguments. The body of
@@ -3757,6 +3757,7 @@ class _ProgramsMixin:
                 SampleStep(
                     vars=template.return_vars,
                     morphism=expr.callee,
+                    operation="program",
                     static_args=static_arguments,
                     args=arguments,
                     line=expr.line,
@@ -4217,7 +4218,7 @@ class _ProgramsMixin:
     ) -> MonadicProgram | None:
         """Compile a monadic program block into a MonadicProgram.
 
-        A ``sample`` or ``observe`` step that runs a scan is expanded
+        A static application or observation that runs a scan is expanded
         first, as the checked elaboration expands it: into a
         ``let h = scan(step, xs)`` over a step program, which compiles
         to a [`Scan`][quivers.continuous.Scan] step. The step program
@@ -4240,7 +4241,7 @@ class _ProgramsMixin:
         category. Typed runtime parameters alone do not require static
         specialization: their program can compile directly, with scalar
         partial-application metadata retained separately. A call such as
-        ``sample v <- template[Object](value)`` substitutes static actuals,
+        ``let v <- program template[Object](value)`` substitutes static actuals,
         binds runtime values, and renames local latents under the call's
         binding name before composing its steps into the caller. Distinct
         call sites thus contribute distinct factors to the joint kernel.

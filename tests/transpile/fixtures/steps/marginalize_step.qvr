@@ -3,9 +3,9 @@ object Component : FinSet 3
 object Item : FinSet 8
 object Resp : FinSet 100
 program prog : Resp -> Resp
-    sample probs <- Dirichlet(concentration=concentration) [over=Component]
-    sample mu : Component <- Normal(loc=0.0, scale=5.0)
-    sample sigma : Component <- HalfNormal(scale=1.0)
+    let probs <- sample Dirichlet(concentration=concentration) [over=Component]
+    let mu : Component <- sample Normal(loc=0.0, scale=5.0)
+    let sigma : Component <- sample HalfNormal(scale=1.0)
     marginalize cls : Component <- Categorical(probs=probs) [over=Item, reduction=logsumexp]
         observe r : Resp <- Normal(loc=mu[cls], scale=sigma[cls]) [via=idx]
     return probs

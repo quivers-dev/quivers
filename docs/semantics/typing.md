@@ -82,8 +82,8 @@ A program declaration fixes a domain and a codomain and introduces its body:
 object Row : FinSet 8
 
 program regression(offset : Real, y : Tensor[Real]([Row])) : Row -> Row
-    sample location <- Normal(loc=0.0, scale=2.0)
-    sample scale <- HalfNormal(scale=1.0)
+    let location <- sample Normal(loc=0.0, scale=2.0)
+    let scale <- sample HalfNormal(scale=1.0)
     let mean = location + offset
     observe y : Row <- Normal(loc=mean, scale=scale)
     return y
@@ -269,8 +269,8 @@ batch axis of independent draws:
 object Group : FinSet 8
 
 program hierarchical : Group -> Group
-    sample tau <- HalfNormal(scale=1.0)
-    sample group_effect : Group <- Normal(loc=0.0, scale=tau)
+    let tau <- sample HalfNormal(scale=1.0)
+    let group_effect : Group <- sample Normal(loc=0.0, scale=tau)
     observe y : Group <- Normal(loc=group_effect, scale=sigma)
     return y
 ```

@@ -72,7 +72,7 @@ object Output : Real 1
 
 program measured(s : Real, u : Real) : UnitInput -> Output
     let mean <- caller(s, u)
-    sample output <- Normal(loc=mean, scale=1.0)
+    let output <- sample Normal(loc=mean, scale=1.0)
     return output
 
 export measured

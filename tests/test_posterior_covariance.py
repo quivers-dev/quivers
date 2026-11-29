@@ -188,8 +188,8 @@ def test_actual_fits_reuse_one_retained_posterior_without_sampling_again(source)
         model = Model("""object Row : FinSet _
 object Out : Real 1
 program p(x:Tensor[Real]([Row]), y:Tensor[Real]([Row])) : Row -> Out
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = a+b*x
     observe y:Row <- Normal(loc=mu, scale=1.0)
     return a

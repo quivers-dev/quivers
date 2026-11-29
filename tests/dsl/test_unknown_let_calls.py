@@ -16,7 +16,7 @@ from quivers.dsl.compiler import CompileError
 _TEMPLATE = """
 object Row : FinSet 4
 program p : Row -> Row
-    sample v : Row <- Normal(loc=0.0, scale=1.0)
+    let v : Row <- sample Normal(loc=0.0, scale=1.0)
     STEP
     observe y : Row <- Normal(loc=v, scale=1.0)
     return y

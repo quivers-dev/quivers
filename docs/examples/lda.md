@@ -35,8 +35,8 @@ object Token : FinSet 1000
 object Mix : Real 3
 
 program lda(alpha : Real, beta : Real) : Token -> Mix
-    sample theta : Doc <- Dirichlet(concentration=alpha) [over=Topic, iid_over=Doc]
-    sample phi : Topic <- Dirichlet(concentration=beta) [over=Vocab, iid_over=Topic]
+    let theta : Doc <- sample Dirichlet(concentration=alpha) [over=Topic, iid_over=Doc]
+    let phi : Topic <- sample Dirichlet(concentration=beta) [over=Vocab, iid_over=Topic]
     let theta_tok = theta[doc_idx]
 
     marginalize z : Topic <- Categorical(probs=theta_tok) [over=Token, reduction=logsumexp]
@@ -55,7 +55,7 @@ Each word picks its own topic. A document about two subjects can thus draw some 
 
 - `object Doc : FinSet 20`, `object Topic : FinSet 3`, `object Vocab : FinSet 50`, and `object Token : FinSet 1000` are the documents, topics, vocabulary, and corpus positions. `object Mix : Real 3` is the value space of the returned topic weights.
 - `program lda(alpha : Real, beta : Real)` declares runtime scalar parameters. The Python partial application `prog.lda(alpha=1.0, beta=1.0)` fixes their symmetric Dirichlet concentrations while retaining their runtime parameter stage.
-- `sample theta : Doc <- Dirichlet(...) [over=Topic, iid_over=Doc]` draws one row of topic weights per document, and `sample phi : Topic <- Dirichlet(...) [over=Vocab, iid_over=Topic]` one vocabulary distribution per topic.
+- `let theta : Doc <- sample Dirichlet(...) [over=Topic, iid_over=Doc]` draws one row of topic weights per document, and `let phi : Topic <- sample Dirichlet(...) [over=Vocab, iid_over=Topic]` one vocabulary distribution per topic.
 - `let theta_tok = theta[doc_idx]` gathers, for each token, its document's row of topic weights. `doc_idx` is input data holding one document index per token.
 - `marginalize z : Topic <- Categorical(probs=theta_tok) [over=Token, reduction=logsumexp]` gives every token its own topic and sums it out by log-sum-exp: a grouped `marginalize` scores one class per group, and here each group is a single token. `observe w : Token <- Categorical(probs=phi[z]) [via=token_idx]` scores each token's word under its topic, with `token_idx` mapping each observation to its own token row.
 - The [support matrix](../transpile-support.md) records backend coverage for the gathered weights and grouped marginalization.

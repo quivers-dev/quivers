@@ -41,7 +41,7 @@ def _chain(terms: int) -> str:
     return f"""object Step : FinSet 3
 object Val : Real 1
 program p : Step -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Step <- Normal(loc=mu, scale=1.0)
     let c = {calls}
     score s = mu * c

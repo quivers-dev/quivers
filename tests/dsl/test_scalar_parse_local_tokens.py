@@ -32,7 +32,7 @@ LOCAL = (
     GRAMMAR
     + """\
 program fit : Term -> Result
-    sample p_s <- Dirichlet(concentration=[1.0, 1.0])
+    let p_s <- sample Dirichlet(concentration=[1.0, 1.0])
     let words = ["x"]
     let inside = parse(Choice, words, ("S", p_s))
     score observed = inside.goal_weight()

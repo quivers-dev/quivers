@@ -3,7 +3,7 @@
 # scale and as a Poisson's rate.
 object Feat : FinSet 3
 program p : Feat -> Feat
-    sample a <- Normal(loc=0.0, scale=1.0) [over=Feat]
+    let a <- sample Normal(loc=0.0, scale=1.0) [over=Feat]
     let s = exp(a)
     observe y <- Normal(loc=1.0, scale=s)
     observe c <- Poisson(rate=s)

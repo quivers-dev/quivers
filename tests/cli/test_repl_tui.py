@@ -85,7 +85,7 @@ def test_resolve_click_target_skips_category_nodes():
 def test_resolve_click_target_ignores_nested_children():
     # Step / rule / sort children of expandable declarations carry no
     # data; the handler must NOT dispatch :info against their labels.
-    assert _resolve(_FakeNode(data=None, label="sample theta <- Dirichlet")) is None
+    assert _resolve(_FakeNode(data=None, label="let theta <- sample Dirichlet")) is None
 
 
 def test_resolve_click_target_rejects_non_identifier_data():
@@ -575,7 +575,7 @@ def test_symbolic_model_tree_exposes_declared_data():
     result = s.dispatch("""object Row : FinSet _
 object Out : Real 1
 program p(x : Tensor[Real]([Row])) : Row -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
     return b

@@ -1456,7 +1456,7 @@ object Row : FinSet 2
 object Col : FinSet 3
 object Grid : Real 3
 program grid : Row -> Grid
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let m = factor i : Row, j : Col in a + 10.0 * real(i) + real(j)
     observe y : Row <- Normal(loc=a, scale=1.0)
     return m

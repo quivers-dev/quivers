@@ -12,7 +12,7 @@ from quivers.dsl import CompileError, loads
 src = """
 object A : FinSet 3
 program p : A -> A [effects=[Pure]]
-    sample x <- Normal(loc=0, scale=1)  # Sample used in a Pure body
+    let x <- sample Normal(loc=0, scale=1)  # Sample used in a Pure body
     return x
 
 export p
@@ -49,9 +49,9 @@ REGRESSION_SRC = """
 object Item : FinSet 100
 
 program regression : Item -> Item
-    sample sigma  <- HalfNormal(scale=1.0)
-    sample beta_0 <- Normal(loc=0.0, scale=5.0)
-    sample beta_1 <- Normal(loc=0.0, scale=2.0)
+    let sigma <- sample HalfNormal(scale=1.0)
+    let beta_0 <- sample Normal(loc=0.0, scale=5.0)
+    let beta_1 <- sample Normal(loc=0.0, scale=2.0)
     let mu = beta_0 + beta_1 * x_design
     observe y : Item <- Normal(loc=mu, scale=sigma)
     return y

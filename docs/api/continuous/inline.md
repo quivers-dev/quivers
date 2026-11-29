@@ -2,7 +2,7 @@
 
 The DSL compiler emits these morphisms for an
 [inline family call](../../guides/dsl-programs-and-lets.md#inline-distributions) such as
-`sample x <- Normal(loc=mu, scale=1.0)`. A call whose arguments are all literals becomes a
+`let x <- sample Normal(loc=mu, scale=1.0)`. A call whose arguments are all literals becomes a
 [`FixedDistribution`](#quivers.continuous.inline.FixedDistribution), built by a `make_fixed_*`
 factory. A call with at least one bound argument, such as `loc=beta * x`, becomes a
 [`MixedInlineDistribution`](#quivers.continuous.inline.MixedInlineDistribution), which reads the

@@ -106,18 +106,18 @@ program reading_times(concentration : Real) : Trial -> ReadingTime
     let chart = parse(semantic_parser, sentence)
     score syntactic_evidence = chart.goal_weight()
 
-    sample participant_scale <- HalfStudentT(df=3.0, scale=0.5)
-    sample item_scale <- HalfStudentT(df=3.0, scale=0.5)
-    sample residual_scale <- HalfStudentT(df=4.0, scale=0.25)
+    let participant_scale <- sample HalfStudentT(df=3.0, scale=0.5)
+    let item_scale <- sample HalfStudentT(df=3.0, scale=0.5)
+    let residual_scale <- sample HalfStudentT(df=4.0, scale=0.25)
 
-    sample participant_raw : Participant <- Normal(loc=0.0, scale=1.0)
-    sample item_raw : Item <- Normal(loc=0.0, scale=1.0)
-    sample analysis_shift : Analysis <- Normal(loc=0.0, scale=0.5)
-    sample analysis_prob : Item <- Dirichlet(concentration=concentration) [over=Analysis, iid_over=Item]
+    let participant_raw : Participant <- sample Normal(loc=0.0, scale=1.0)
+    let item_raw : Item <- sample Normal(loc=0.0, scale=1.0)
+    let analysis_shift : Analysis <- sample Normal(loc=0.0, scale=0.5)
+    let analysis_prob : Item <- sample Dirichlet(concentration=concentration) [over=Analysis, iid_over=Item]
 
     let participant_effect = participant_scale * participant_raw[participant_idx]
     let item_effect = item_scale * item_raw[item_idx]
-    sample intercept_raw <- Normal(loc=0.0, scale=1.0)
+    let intercept_raw <- sample Normal(loc=0.0, scale=1.0)
     let intercept <- locate_intercept(intercept_raw)
     let mean_log_rt = intercept + participant_effect + item_effect
 

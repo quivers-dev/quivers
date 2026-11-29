@@ -20,7 +20,7 @@ program rnn_step(x_t, h_prev) : Vocab * Hidden -> Hidden
 define run_all = scan(rnn_step)
 
 program rnn_lm : Vocab -> Hidden
-    sample last <- run_all
+    let last <- apply run_all
     return last
 
 export rnn_lm

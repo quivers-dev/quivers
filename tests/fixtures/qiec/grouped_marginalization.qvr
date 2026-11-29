@@ -5,8 +5,8 @@ object Resp : FinSet 6
 object Comp : FinSet 2
 
 program mixture : Resp -> Resp
-    sample probs <- Dirichlet(concentration=2.0) [over=Comp]
-    sample mu : Comp <- Normal(loc=0.0, scale=3.0)
+    let probs <- sample Dirichlet(concentration=2.0) [over=Comp]
+    let mu : Comp <- sample Normal(loc=0.0, scale=3.0)
     marginalize z : Comp <- Categorical(probs=probs) [over=Item]
         observe y : Resp <- Normal(loc=mu[z], scale=1.0) [via=idx]
     return mu

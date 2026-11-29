@@ -315,7 +315,7 @@ dictionary keyed by `state_key` (default `"h"`).
 
 When a program draws a scan, the sites of its cell become sites of the program, visited once per
 position. The joint density is $\sum_t \sum_s \log p(s_t \mid \cdots)$ over the sites $s$ of the
-cell, and the $t$-th visit of a site $s$ has the address `s@t`. `sample h <- scan(cell)` thus scores
+cell, and the $t$-th visit of a site $s$ has the address `s@t`. `let h <- sample scan(cell)` thus scores
 the trajectory at `h@0`, ..., `h@{T-1}`. A reversed scan numbers its visits in the order it makes
 them, so `s@n` is input position $T - n$ (positions counted from 1), while observations are read by
 input position. The [scans reference](../reference/qvr/probabilistic-programs.md#scans) gives the

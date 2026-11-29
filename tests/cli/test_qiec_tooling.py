@@ -595,7 +595,7 @@ object Resp : FinSet 6
 object Class : FinSet 4
 
 program demo : Resp -> Resp
-    sample probs : Class <- HalfNormal(scale=1.0)
+    let probs : Class <- sample HalfNormal(scale=1.0)
     marginalize cls : Class <- Categorical(probs=probs) [over=Item, reduction=sum]
         observe r : Resp <- HalfNormal(scale=1.0) [via=idx]
     return probs
@@ -629,7 +629,7 @@ def test_status_line_shows_program_entries_and_failures(tmp_path: Path) -> None:
     path.write_text(
         "object Obs : FinSet 4\n\n"
         "program prog : Obs -> Obs\n"
-        "    sample a <- Normal(loc=0.0, scale=1.0)\n"
+        "    let a <- sample Normal(loc=0.0, scale=1.0)\n"
         "    observe y : Obs <- Normal(loc=a, scale=0.5)\n"
         "    return a\n"
         "export prog\n\n"

@@ -49,10 +49,10 @@ program hmm_step(symbol, z_prev) : Symbol * State -> State
 define chain = scan(hmm_step, init=start)
 
 program hmm : Symbol -> StartVec
-    sample start <- Dirichlet(concentration=1.0) [over=State]
-    sample transition : State <- Dirichlet(concentration=1.0) [over=State, iid_over=State]
-    sample emission : State <- Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    sample path <- chain
+    let start <- sample Dirichlet(concentration=1.0) [over=State]
+    let transition : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
+    let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
+    let path <- apply chain
     return start
 
 export hmm
@@ -73,10 +73,10 @@ program io_step(u, z_prev) : Cov * State -> State
 define chain = scan(io_step, init=start{REVERSE})
 
 program io_hmm : Cov -> StartVec
-    sample start <- Dirichlet(concentration=1.0) [over=State]
-    sample logits : State <- Normal(loc=0.0, scale=1.0) [over=State, iid_over=State]
-    sample means <- Normal(loc=0.0, scale=2.0) [over=State]
-    sample path <- chain
+    let start <- sample Dirichlet(concentration=1.0) [over=State]
+    let logits : State <- sample Normal(loc=0.0, scale=1.0) [over=State, iid_over=State]
+    let means <- sample Normal(loc=0.0, scale=2.0) [over=State]
+    let path <- apply chain
     return start
 
 export io_hmm
@@ -308,7 +308,7 @@ def test_a_first_state_with_zero_mass_somewhere_is_summed_in_log_space() -> None
     log-sum-exp leaves those states out rather than producing ``nan``.
     """
     source = _hmm(3, 4).replace(
-        "    sample start <- Dirichlet(concentration=1.0) [over=State]\n",
+        "    let start <- sample Dirichlet(concentration=1.0) [over=State]\n",
         "    let start = [0.0, 1.0, 0.0]\n",
     )
     _, transition, emission = _parameters(3, 4, seed=7)
@@ -659,14 +659,14 @@ BASE = _hmm(2, 3)
             (
                 "        observe symbol <- Categorical(probs=emission[z])\n",
                 "        observe symbol <- Categorical(probs=emission[z])\n"
-                "        sample w <- Normal(loc=0.0, scale=1.0)\n",
+                "        let w <- sample Normal(loc=0.0, scale=1.0)\n",
             ),
             "scan:marginal:step:hmm_step",
         ),
         (
             (
                 "    marginalize z : State",
-                "    sample q <- Normal(loc=0.0, scale=1.0)\n    marginalize z : State",
+                "    let q <- sample Normal(loc=0.0, scale=1.0)\n    marginalize z : State",
             ),
             "scan:marginal:step:hmm_step",
         ),
@@ -678,13 +678,13 @@ BASE = _hmm(2, 3)
         ),
         (
             (
-                "    sample path <- chain\n",
-                "    sample path <- chain\n    let twice = 2.0 * path\n",
+                "    let path <- apply chain\n",
+                "    let path <- apply chain\n    let twice = 2.0 * path\n",
             ),
             "scan:marginal:read:path",
         ),
         (
-            ("    sample path <- chain\n", "    observe path <- chain\n"),
+            ("    let path <- apply chain\n", "    observe path <- chain\n"),
             "scan:marginal:observe:hmm_step",
         ),
         (
@@ -695,7 +695,7 @@ BASE = _hmm(2, 3)
             "scan:marginal:chain:hmm_step",
         ),
         (
-            ("    sample path <- chain\n", "    sample path <- hmm_step\n"),
+            ("    let path <- apply chain\n", "    let path <- program hmm_step\n"),
             "scan:marginal:entry:hmm_step",
         ),
         (
@@ -736,8 +736,8 @@ object Class : FinSet 3
 object Weights : Real 3
 
 program mixture : Class -> Weights
-    sample w <- Normal(loc=0.0, scale=1.0) [over=Class]
-    sample means <- Normal(loc=0.0, scale=3.0) [over=Class]
+    let w <- sample Normal(loc=0.0, scale=1.0) [over=Class]
+    let means <- sample Normal(loc=0.0, scale=3.0) [over=Class]
     marginalize c : Class <- Categorical(logits=w)
         let mu = means[c]
         observe y <- Normal(loc=mu, scale=1.0)

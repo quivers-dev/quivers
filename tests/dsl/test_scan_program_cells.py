@@ -146,12 +146,12 @@ object Obs : Real 2
 morphism transition : Driver * State -> State ~ Normal
 morphism emission : State -> Obs ~ Normal
 program step(u_t, s_prev) : Driver * State -> State
-    sample s <- transition(u_t, s_prev)
+    let s <- sample transition(u_t, s_prev)
     observe o <- emission(s)
     return s
 define run_all = scan(step)
 program ssm : Driver -> State
-    sample h <- run_all
+    let h <- apply run_all
     return h
 export ssm
 """
@@ -378,9 +378,9 @@ program rnn_cell(x_t, h_prev) : Embedded * Hidden -> Hidden
 define backbone = tok_embed >> scan(rnn_cell)
 
 program lm : Token -> Token
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- Normal(loc=0.0, scale=1.0)
-    sample h <- backbone
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
+    let h <- apply backbone
     observe next_token : Resp <- Categorical(logits=h)
     return next_token
 
@@ -445,17 +445,17 @@ object Input : Real 2
 object Hidden : Real 2
 program cell(x_t, h_prev) : Input * Hidden -> Hidden
     let m = h_prev * rho + x_t * gain + sigma
-    sample s <- Normal(loc=m, scale=0.5)
+    let s <- sample Normal(loc=m, scale=0.5)
     let total = sum(s)
     score bonus = 0.25 * total
     return s
 define rnn = scan(cell)
 program prog : Input -> Hidden
-    sample rho <- Normal(loc=0.0, scale=1.0)
-    sample sigma <- HalfNormal(scale=1.0)
+    let rho <- sample Normal(loc=0.0, scale=1.0)
+    let sigma <- sample HalfNormal(scale=1.0)
     let m = rho * 10.0
-    sample h <- rnn
-    sample tail <- Normal(loc=m, scale=1.0)
+    let h <- apply rnn
+    let tail <- sample Normal(loc=m, scale=1.0)
     return h
 export prog
 """
@@ -566,12 +566,12 @@ object Hidden : Real 2
         (
             """\
 program cell(x_t, h_prev) : Input * Hidden -> Hidden
-    sample s <- Normal(loc=h_prev, scale=1.0)
+    let s <- sample Normal(loc=h_prev, scale=1.0)
     return s
 define rnn = scan(cell)
 program prog : Input -> Hidden
-    sample s <- Normal(loc=0.0, scale=1.0)
-    sample h <- rnn
+    let s <- sample Normal(loc=0.0, scale=1.0)
+    let h <- apply rnn
     return h
 export prog
 """,
@@ -585,7 +585,7 @@ program cell(x_t, h_prev) : Input * Hidden -> Hidden
 define rnn = scan(cell)
 program prog : Input -> Hidden
     let y = 1.0
-    sample h <- rnn
+    let h <- apply rnn
     return h
 export prog
 """,
@@ -594,11 +594,11 @@ export prog
         (
             """\
 program layer(h_prev) : Hidden -> Hidden
-    sample s <- Normal(loc=h_prev, scale=1.0)
+    let s <- sample Normal(loc=h_prev, scale=1.0)
     return s
 define deep = stack(layer, 2)
 program prog : Hidden -> Hidden
-    sample h <- deep
+    let h <- apply deep
     return h
 export prog
 """,
@@ -607,11 +607,11 @@ export prog
         (
             """\
 program layer(h_prev) : Hidden -> Hidden
-    sample s <- Normal(loc=h_prev, scale=1.0)
+    let s <- sample Normal(loc=h_prev, scale=1.0)
     return s
 define deep = repeat(layer, 2)
 program prog : Hidden -> Hidden
-    sample h <- deep
+    let h <- apply deep
     return h
 export prog
 """,
@@ -620,11 +620,11 @@ export prog
         (
             """\
 program layer(h_prev) : Hidden -> Hidden
-    sample s <- Normal(loc=h_prev, scale=1.0)
+    let s <- sample Normal(loc=h_prev, scale=1.0)
     return s
 define deep = layer >> layer
 program prog : Hidden -> Hidden
-    sample h <- deep
+    let h <- apply deep
     return h
 export prog
 """,
@@ -670,7 +670,7 @@ object Hidden : Real 3
 morphism cell : Input * Hidden -> Hidden ~ Normal
 define rnn = scan(cell)
 program prog : Input -> Hidden
-    sample h <- rnn
+    let h <- apply rnn
     return h
 export prog
 """
@@ -771,7 +771,7 @@ morphism left : Input * Hidden -> Hidden ~ Normal
 morphism right : Input * Hidden -> Hidden ~ Normal
 define both = fan(scan(left), scan(right))
 program prog : Input -> Both
-    sample h <- both
+    let h <- apply both
     return h
 export prog
 """
@@ -837,8 +837,8 @@ object Hidden : Real 3
 morphism cell : Input * Hidden -> Hidden ~ Normal
 define rnn = scan(cell)
 program prog : Input -> Hidden
-    sample state <- rnn
-    sample h <- Normal(loc=state, scale=1.0)
+    let state <- apply rnn
+    let h <- sample Normal(loc=state, scale=1.0)
     return h
 export prog
 """
@@ -898,12 +898,12 @@ def test_two_scans_reaching_one_label_are_refused_on_both_paths() -> None:
 object Input : Real 2
 object Hidden : Real 2
 program cell(x_t, h_prev) : Input * Hidden -> Hidden
-    sample s <- Normal(loc=h_prev, scale=1.0)
+    let s <- sample Normal(loc=h_prev, scale=1.0)
     return s
 define rnn = scan(cell)
 program prog : Input -> Hidden
-    sample first <- rnn
-    sample second <- rnn
+    let first <- apply rnn
+    let second <- apply rnn
     return second
 export prog
 """
@@ -924,12 +924,12 @@ object State : Real 1
 object Obs : Real 1
 program step(u_t, s_prev) : Driver * State -> State
     let m = 0.8 * s_prev + 0.3 * u_t
-    sample s <- Normal(loc=m, scale=0.5)
+    let s <- sample Normal(loc=m, scale=0.5)
     observe o <- Normal(loc=s, scale=0.4)
     return s
 define run_all = scan(step)
 program ssm : Driver -> State
-    sample h <- run_all
+    let h <- apply run_all
     return h
 export ssm
 """

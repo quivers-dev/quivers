@@ -20,7 +20,7 @@ from quivers.transpile.qiec_ir import (
 _OLD_PROGRAM = """\
 object Resp : FinSet 4
 program prog : Resp -> Resp
-    sample x <- Beta(concentration1=2.0, concentration0=2.0)
+    let x <- sample Beta(concentration1=2.0, concentration0=2.0)
     return x
 export prog
 """
@@ -33,7 +33,7 @@ define answer() : Int !{} =
 
 object Resp : FinSet 4
 program prog : Resp -> Resp
-    sample x <- Bernoulli(probs=0.5)
+    let x <- sample Bernoulli(probs=0.5)
     return x
 export prog
 """
@@ -44,7 +44,7 @@ effect Broken
 
 object Resp : FinSet 4
 program prog : Resp -> Resp
-    sample x <- Bernoulli(probs=0.5)
+    let x <- sample Bernoulli(probs=0.5)
     return x
 export prog
 """
@@ -190,13 +190,13 @@ _PROGRAM_CALLING_PROGRAM = """\
 object X : FinSet 2
 object R : FinSet 2
 program sub : X -> R * R
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- Normal(loc=a, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=a, scale=1.0)
     return (a, b)
 program main : X -> R
-    sample (u, v) <- sub
+    let (u, v) <- program sub
     let s = u + v
-    sample w <- Normal(loc=s, scale=1.0)
+    let w <- sample Normal(loc=s, scale=1.0)
     return w
 export main
 """
@@ -216,8 +216,8 @@ def test_a_program_drawn_from_is_planned_in_place(target: str) -> None:
 
 
 _PREFIXED = _PROGRAM_CALLING_PROGRAM.replace(
-    "    sample (u, v) <- sub\n    let s = u + v\n",
-    "    sample pair <- sub\n    let s = pair[0] + pair[1]\n",
+    "    let (u, v) <- program sub\n    let s = u + v\n",
+    "    let pair <- program sub\n    let s = pair[0] + pair[1]\n",
 )
 
 

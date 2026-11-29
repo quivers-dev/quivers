@@ -1,6 +1,6 @@
 """A plated discrete draw holds one class index per row on every path.
 
-`sample z : Row <- Categorical(...)` draws one class per row of `Row`, so
+`let z : Row <- sample Categorical(...)` draws one class per row of `Row`, so
 its density is one family term per row, whatever the class count and
 whether the family's parameters are literals or earlier draws. Each
 program is scored on the compiled runtime (without and with a leading
@@ -24,7 +24,7 @@ _HEAD = (
     "object Class : FinSet 3\nobject Row : FinSet 4\nobject Val : Real 1\n"
     "program p : Row -> Val\n"
 )
-_PROBS_PRIOR = "    sample probs <- Dirichlet(concentration=1.0) [over=Class]\n"
+_PROBS_PRIOR = "    let probs <- sample Dirichlet(concentration=1.0) [over=Class]\n"
 
 _PROBS = torch.tensor([0.2, 0.3, 0.5])
 _LOGITS = torch.tensor([0.1, -0.4, 0.9])
@@ -40,54 +40,54 @@ _CATEGORICAL = D.Categorical(probs=_PROBS).log_prob(_Z).sum()
 #: them, and the independent joint.
 _CASES: dict[str, tuple[str, dict[str, torch.Tensor], frozenset[str], torch.Tensor]] = {
     "categorical-sampled-probs": (
-        _PROBS_PRIOR + "    sample z : Row <- Categorical(probs=probs)\n    return z\n",
+        _PROBS_PRIOR + "    let z : Row <- sample Categorical(probs=probs)\n    return z\n",
         {"probs": _PROBS, "z": _Z},
         frozenset(),
         _DIRICHLET + _CATEGORICAL,
     ),
     "categorical-literal-probs": (
-        "    sample z : Row <- Categorical(probs=[0.2, 0.3, 0.5])\n    return z\n",
+        "    let z : Row <- sample Categorical(probs=[0.2, 0.3, 0.5])\n    return z\n",
         {"z": _Z},
         frozenset(),
         _CATEGORICAL,
     ),
     "categorical-literal-logits": (
-        "    sample z : Row <- Categorical(logits=[0.1, -0.4, 0.9])\n    return z\n",
+        "    let z : Row <- sample Categorical(logits=[0.1, -0.4, 0.9])\n    return z\n",
         {"z": _Z},
         frozenset(),
         D.Categorical(logits=_LOGITS).log_prob(_Z).sum(),
     ),
     "categorical-sampled-logits": (
-        "    sample l <- Normal(loc=0.0, scale=1.0) [over=Class]\n"
-        "    sample z : Row <- Categorical(logits=l)\n    return z\n",
+        "    let l <- sample Normal(loc=0.0, scale=1.0) [over=Class]\n"
+        "    let z : Row <- sample Categorical(logits=l)\n    return z\n",
         {"l": _LOGITS, "z": _Z},
         frozenset(),
         D.Normal(0.0, 1.0).log_prob(_LOGITS).sum()
         + D.Categorical(logits=_LOGITS).log_prob(_Z).sum(),
     ),
     "bernoulli-sampled-probs": (
-        "    sample q <- Beta(concentration1=2.0, concentration0=2.0)\n"
-        "    sample b : Row <- Bernoulli(probs=q)\n    return b\n",
+        "    let q <- sample Beta(concentration1=2.0, concentration0=2.0)\n"
+        "    let b : Row <- sample Bernoulli(probs=q)\n    return b\n",
         {"q": torch.tensor(0.3), "b": _B},
         frozenset(),
         D.Beta(2.0, 2.0).log_prob(torch.tensor(0.3))
         + D.Bernoulli(probs=0.3).log_prob(_B.float()).sum(),
     ),
     "bernoulli-literal-probs": (
-        "    sample b : Row <- Bernoulli(probs=0.3)\n    return b\n",
+        "    let b : Row <- sample Bernoulli(probs=0.3)\n    return b\n",
         {"b": _B},
         frozenset(),
         D.Bernoulli(probs=0.3).log_prob(_B.float()).sum(),
     ),
     "class-read-as-number": (
-        _PROBS_PRIOR + "    sample z : Row <- Categorical(probs=probs)\n"
+        _PROBS_PRIOR + "    let z : Row <- sample Categorical(probs=probs)\n"
         "    let loc = real(z)\n    return z\n",
         {"probs": _PROBS, "z": _Z},
         frozenset(),
         _DIRICHLET + _CATEGORICAL,
     ),
     "class-read-as-number-observed": (
-        _PROBS_PRIOR + "    sample z : Row <- Categorical(probs=probs)\n"
+        _PROBS_PRIOR + "    let z : Row <- sample Categorical(probs=probs)\n"
         "    let loc = real(z)\n"
         "    observe x : Row <- Normal(loc=loc, scale=1.0)\n    return z\n",
         {"probs": _PROBS, "z": _Z, "x": _X},
@@ -95,16 +95,16 @@ _CASES: dict[str, tuple[str, dict[str, torch.Tensor], frozenset[str], torch.Tens
         _DIRICHLET + _CATEGORICAL + D.Normal(_Z.float(), 1.0).log_prob(_X).sum(),
     ),
     "class-as-subscript": (
-        _PROBS_PRIOR + "    sample w : Class <- Normal(loc=0.0, scale=2.0)\n"
-        "    sample z : Row <- Categorical(probs=probs)\n"
+        _PROBS_PRIOR + "    let w : Class <- sample Normal(loc=0.0, scale=2.0)\n"
+        "    let z : Row <- sample Categorical(probs=probs)\n"
         "    let m = w[z]\n    return z\n",
         {"probs": _PROBS, "w": _W, "z": _Z},
         frozenset(),
         _DIRICHLET + D.Normal(0.0, 2.0).log_prob(_W).sum() + _CATEGORICAL,
     ),
     "class-as-subscript-observed": (
-        _PROBS_PRIOR + "    sample w : Class <- Normal(loc=0.0, scale=2.0)\n"
-        "    sample z : Row <- Categorical(probs=probs)\n"
+        _PROBS_PRIOR + "    let w : Class <- sample Normal(loc=0.0, scale=2.0)\n"
+        "    let z : Row <- sample Categorical(probs=probs)\n"
         "    observe x : Row <- Normal(loc=w[z], scale=1.0)\n    return z\n",
         {"probs": _PROBS, "w": _W, "z": _Z, "x": _X},
         frozenset({"x"}),

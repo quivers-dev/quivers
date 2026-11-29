@@ -46,11 +46,11 @@ object Hidden : FinSet 4
 object Target : Real 1
 
 program bnn : Resp -> Target
-    sample w_in : Hidden <- Normal(loc=0.0, scale=2.0)
-    sample b_in : Hidden <- Normal(loc=0.0, scale=2.0)
-    sample w_out : Hidden <- Normal(loc=0.0, scale=1.0)
-    sample b_out <- Normal(loc=0.0, scale=1.0)
-    sample sigma <- HalfNormal(scale=0.5)
+    let w_in : Hidden <- sample Normal(loc=0.0, scale=2.0)
+    let b_in : Hidden <- sample Normal(loc=0.0, scale=2.0)
+    let w_out : Hidden <- sample Normal(loc=0.0, scale=1.0)
+    let b_out <- sample Normal(loc=0.0, scale=1.0)
+    let sigma <- sample HalfNormal(scale=0.5)
 
     let h0 = tanh(w_in[0] * x + b_in[0])
     let h1 = tanh(w_in[1] * x + b_in[1])
@@ -74,7 +74,7 @@ A [posterior prediction](../tutorials/python/08-analysis-pipelines.md#posterior-
 
 `object Resp : FinSet 128` is the [plate](https://en.wikipedia.org/wiki/Plate_notation) of observed rows and `object Hidden : FinSet 4` indexes the hidden units. `object Target : Real 1` is the value space of the response, so `program bnn : Resp -> Target` scores a plate of real responses.
 
-The five `sample` lines are the priors. `sample w_in : Hidden <- Normal(loc=0.0, scale=2.0)` draws one input weight per hidden unit, and likewise for the hidden biases `b_in` and the output weights `w_out`. `b_out` and `sigma` are scalars. Because every weight is a sample site, the [`MonadicProgram`](../api/continuous/programs.md#quivers.continuous.programs.MonadicProgram) this source compiles to has 14 latent coordinates, and every inference driver sees them directly. No Python-side lift is needed to make the network Bayesian.
+The five `sample` lines are the priors. `let w_in : Hidden <- sample Normal(loc=0.0, scale=2.0)` draws one input weight per hidden unit, and likewise for the hidden biases `b_in` and the output weights `w_out`. `b_out` and `sigma` are scalars. Because every weight is a sample site, the [`MonadicProgram`](../api/continuous/programs.md#quivers.continuous.programs.MonadicProgram) this source compiles to has 14 latent coordinates, and every inference driver sees them directly. No Python-side lift is needed to make the network Bayesian.
 
 The `let` lines are the network. `x` is the per-row input provided as input data. `let h0 = tanh(w_in[0] * x + b_in[0])` is the first hidden unit's activation at every row: `w_in[0]` and `b_in[0]` are scalars, so the expression stays on the `Resp` plate. The output layer `mu` weights the four activations by `w_out` and adds `b_out`. One line per unit keeps every product between a scalar and a plated vector. The checked program language has no outer product of the `Resp` and `Hidden` axes, so the hidden layer cannot be written as a single `(row, unit)` matrix.
 

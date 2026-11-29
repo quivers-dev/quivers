@@ -27,7 +27,7 @@ IDENTITY = """define padded[n : Nat](x : Tensor[Real]([nat_add(n, 1)])) : Tensor
 PROGRAM = """object Out : Real 1
 object Row : FinSet 2
 program padded[n : Nat](x : Tensor[Real]([nat_add(n, 1)])) : Row -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     return b
 export padded
 """
@@ -91,7 +91,7 @@ program sums[n : Nat, m : Nat](
     x : Tensor[Real]([nat_add(n, m)]),
     z : Tensor[Real]([nat_add(n, nat_add(m, m))]),
 ) : n -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     return b
 export sums
 """
@@ -144,7 +144,7 @@ def test_global_inferred_finite_object_can_be_solved_from_an_affine_input_shape(
 object Row : FinSet 2
 object Out : Real 1
 program p(x : Tensor[Real]([nat_add(Width, 1)])) : Row -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     return b
 export p
 """

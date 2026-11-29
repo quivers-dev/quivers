@@ -28,8 +28,8 @@ object Token : FinSet 6
 object Mix : Real 2
 
 program lda : Token -> Mix
-    sample theta : Doc <- Dirichlet(concentration=1.0) [over=Topic, iid_over=Doc]
-    sample phi : Topic <- Dirichlet(concentration=0.5) [over=Vocab, iid_over=Topic]
+    let theta : Doc <- sample Dirichlet(concentration=1.0) [over=Topic, iid_over=Doc]
+    let phi : Topic <- sample Dirichlet(concentration=0.5) [over=Vocab, iid_over=Topic]
     let theta_tok = theta[doc_idx]
     marginalize z : Topic <- Categorical(probs=theta_tok) [over=Token, reduction=logsumexp]
         observe w : Token <- Categorical(probs=phi[z]) [via=token_idx]

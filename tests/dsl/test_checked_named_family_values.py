@@ -105,9 +105,9 @@ def test_scan_does_not_discard_argument_names_before_expansion():
         / "docs/examples/source/stochastic_volatility.qvr"
     )
     source = path.read_text()
-    assert source.count("sample h_last <- run_all") == 1
+    assert source.count("let h_last <- sample run_all") == 1
     source = source.replace(
-        "sample h_last <- run_all",
+        "let h_last <- sample run_all",
         "let h_last = scan(unknown=sv_step, wrong=val, ignored=h0)",
     )
     parsed = parse(source)

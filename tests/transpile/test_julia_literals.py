@@ -18,7 +18,7 @@ object Step : FinSet 3
 object Val : Real 1
 
 program p : Step -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     let ys = [1.0, 2.0, 3.0]
     let wide = 3000000000.0 * 4000000000.0 * 1.0e-18
     let lag = factor t : Step in ys[max(t - 1, 0)]

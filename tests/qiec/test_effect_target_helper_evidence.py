@@ -41,7 +41,7 @@ define unavailable(v : Real) : Real !{} =
 object Obs : FinSet 4
 
 program plain : Obs -> Obs
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 """
 )
@@ -294,7 +294,7 @@ define read() : Int !{ask} =
 object Resp : FinSet 4
 
 program prog : Resp -> Resp
-    sample x <- Bernoulli(probs=0.5)
+    let x <- sample Bernoulli(probs=0.5)
     return x
 
 export prog

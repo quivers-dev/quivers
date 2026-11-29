@@ -105,8 +105,8 @@ object Basis:FinSet 2
 object One:FinSet 1
 object Out:Real 1
 program p(Z:Tensor[Real]([Row,Basis]),y:Tensor[Real]([Row])) : One -> Out
-    sample scale <- LogNormal(loc=-0.2,scale=0.5)
-    sample z:Basis <- Normal(loc=0.0,scale=1.0)
+    let scale <- sample LogNormal(loc=-0.2,scale=0.5)
+    let z:Basis <- sample Normal(loc=0.0,scale=1.0)
     let coefficients = scale*z
     let eta = matmul(Z,coefficients)
     observe y:Row <- Normal(loc=eta,scale=0.7)

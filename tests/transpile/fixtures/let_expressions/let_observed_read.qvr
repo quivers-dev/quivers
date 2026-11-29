@@ -5,7 +5,7 @@ object Item : FinSet 4
 object Val : Real 1
 
 program p : Item -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Item <- Normal(loc=mu, scale=1.0)
     let resid = y - mu
     score s = sum(resid * resid) * 0.5

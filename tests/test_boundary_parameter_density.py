@@ -34,7 +34,7 @@ object Resp : FinSet 2
 object Val : Real 1
 
 program p : Resp -> Val
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let gated = scale * exp(a)
     observe y : Resp <- Poisson(rate=gated)
     return a
@@ -47,7 +47,7 @@ object Resp : FinSet 2
 object Val : Real 1
 
 program g : Resp -> Val
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let p = 1.0 - shrink * sigmoid(a)
     observe y : Resp <- Geometric(probs=p)
     return a
@@ -60,7 +60,7 @@ object Resp : FinSet 3
 object Val : Real 1
 
 program zip : Resp -> Val
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let pi_z = sigmoid(a + x)
     let rate = exp(0.5 * x - 2.0)
     marginalize z : Resp <- Bernoulli(probs=pi_z)
@@ -442,7 +442,7 @@ def _observed_program(family_call: str) -> str:
         "object Resp : FinSet 2\n"
         "object Val : Real 1\n\n"
         "program q : Resp -> Val\n"
-        "    sample a <- Normal(loc=0.0, scale=1.0)\n"
+        "    let a <- sample Normal(loc=0.0, scale=1.0)\n"
         f"    observe y : Resp <- {family_call}\n"
         "    return a\n\n"
         "export q\n"
@@ -772,8 +772,8 @@ _GATED = """\
 object Resp : FinSet 3
 object Val : Real 1
 program zip : Resp -> Val
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let pi_z = sigmoid(a + x)
     let rate = exp(b)
     marginalize z : Resp <- Bernoulli(probs=pi_z)

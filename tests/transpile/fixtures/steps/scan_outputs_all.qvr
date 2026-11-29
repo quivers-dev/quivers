@@ -4,18 +4,18 @@ object Val : Real 1
 
 program cell(u_t, h_prev) : Val * Val -> Val
     let m = 0.8 * h_prev + u_t
-    sample h <- Normal(loc=m, scale=0.5)
+    let h <- sample Normal(loc=m, scale=0.5)
     return h
 
 program upper(a_t, g_prev) : Val * Val -> Val
     let n = 0.5 * g_prev + a_t
-    sample g <- Normal(loc=n, scale=0.5)
+    let g <- sample Normal(loc=n, scale=0.5)
     observe r <- Normal(loc=g, scale=0.5)
     return g
 
 define deep = scan(cell, outputs=all) >> scan(upper)
 
 program prog : Val -> Val
-    sample last <- deep
+    let last <- apply deep
     return last
 export prog

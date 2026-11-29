@@ -1,10 +1,10 @@
 object Resp : FinSet 200
 
 program model : Resp -> Resp
-    sample intercept <- Normal(loc=0.0, scale=5.0)
-    sample beta_x <- Normal(loc=0.0, scale=4.883378911472473)
+    let intercept <- sample Normal(loc=0.0, scale=5.0)
+    let beta_x <- sample Normal(loc=0.0, scale=4.883378911472473)
     let beta_x_per_row = beta_x * x
-    sample sigma <- HalfCauchy(scale=2.0)
+    let sigma <- sample HalfCauchy(scale=2.0)
     let eta = intercept + beta_x_per_row
     let mu = eta
     observe y : Resp <- Normal(loc=mu, scale=sigma)

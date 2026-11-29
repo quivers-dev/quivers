@@ -56,16 +56,16 @@ object Dim : FinSet 2
 #: so ``normalize`` and ``prod`` stay well conditioned.
 SHAPES: dict[str, tuple[str, dict[str, list[float] | list[list[float]]]]] = {
     "scalar-plate": (
-        "    sample v : Row <- Normal(loc=0.0, scale=1.0)\n",
+        "    let v : Row <- sample Normal(loc=0.0, scale=1.0)\n",
         {"v": [0.5, 2.0, 1.25]},
     ),
     "vector-event": (
-        "    sample v : Row <- Normal(loc=0.0, scale=1.0) [over=Dim, iid_over=Row]\n",
+        "    let v : Row <- sample Normal(loc=0.0, scale=1.0) [over=Dim, iid_over=Row]\n",
         {"v": [[0.5, 2.0], [1.5, 0.25], [3.0, 1.0]]},
     ),
     "matrix": (
-        "    sample x : Row <- Normal(loc=0.0, scale=1.0)\n"
-        "    sample w : Unit <- Normal(loc=0.0, scale=1.0)\n"
+        "    let x : Row <- sample Normal(loc=0.0, scale=1.0)\n"
+        "    let w : Unit <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let v = factor r : Row, u : Unit in x[r] * w[u]\n",
         {"x": [0.5, 2.0, 1.25], "w": [1.5, 0.75]},
     ),
@@ -361,7 +361,7 @@ object Unit : FinSet 2
 object Target : Real 1
 
 program net : Row -> Target
-    sample w : Unit <- Normal(loc=0.0, scale=1.0)
+    let w : Unit <- sample Normal(loc=0.0, scale=1.0)
     let pre = x[row_idx] * w[unit_idx]
     let mu = sum(pre)
     observe y : Row <- Normal(loc=mu, scale=1.0)

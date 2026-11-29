@@ -29,6 +29,7 @@ from quivers.dsl.ast_nodes import (
     MarginalizeStep,
     Module,
     MorphismDecl,
+    MorphismParam,
     ObjectExpr,
     ObjectProduct,
     ObserveStep,
@@ -106,6 +107,83 @@ class _ParallelLeaf(_ChainElem):
     kind: Literal["parallel"] = "parallel"
 
 
+class ModelBindError(StepResolutionError):
+    """A model bind names a term outside its operation's namespace."""
+
+    def __init__(self, step: SampleStep, expected: str) -> None:
+        self.step = step
+        super().__init__(
+            "qvr-expand",
+            ["program:model-bind"],
+            explanation=(
+                f"{step.morphism!r} requires `<- {expected}` in this scope"
+            ),
+        )
+
+
+def _validate_draw_operations(
+    steps: tuple[ProgramStep, ...],
+    program: _Program,
+    morphism_formals: frozenset[str],
+) -> None:
+    for step in steps:
+        if isinstance(step, MarginalizeStep):
+            _validate_draw_operations(step.scope, program, morphism_formals)
+        if not isinstance(step, SampleStep):
+            continue
+        name = step.morphism
+        if name in morphism_formals or (
+            name in program.lets
+            and _resolve_to_chain(name, morphisms=dict(program.morphisms), lets=program.lets)
+        ):
+            expected = "apply"
+        elif name in program.programs:
+            expected = "program"
+        else:
+            expected = "sample"
+        if step.operation != expected:
+            raise ModelBindError(step, expected)
+
+
+def validate_model_binds(module: Module) -> None:
+    """Check each explicit model operation against its source namespace."""
+    morphisms, lets, programs = _model_tables(module)
+    for declaration in programs.values():
+        program = _Program(morphisms, lets, programs, (), ())
+        _validate_draw_operations(
+            declaration.draws,
+            program,
+            frozenset(
+                parameter.name
+                for parameter in declaration.type_params or ()
+                if isinstance(parameter, MorphismParam)
+            ),
+        )
+
+
+def _model_tables(
+    module: Module,
+) -> tuple[dict[str, MorphismDecl], dict[str, Expr], dict[str, ProgramDecl]]:
+    return (
+        {
+            name: statement
+            for statement in module.statements
+            if isinstance(statement, MorphismDecl)
+            for name in statement.names
+        },
+        {
+            statement.name: statement.expr
+            for statement in module.statements
+            if isinstance(statement, DefineDecl)
+        },
+        {
+            statement.name: statement
+            for statement in module.statements
+            if isinstance(statement, ProgramDecl)
+        },
+    )
+
+
 def expand_composite_lets(
     module: Module,
     *,
@@ -132,18 +210,8 @@ def expand_composite_lets(
     accepted so callers can name the backend they are compiling for
     without the pass branching on it.
     """
-    morphism_table: dict[str, MorphismDecl] = {
-        name: s
-        for s in module.statements
-        if isinstance(s, MorphismDecl)
-        for name in s.names
-    }
-    let_table: dict[str, Expr] = {
-        s.name: s.expr for s in module.statements if isinstance(s, DefineDecl)
-    }
-    program_table: dict[str, ProgramDecl] = {
-        s.name: s for s in module.statements if isinstance(s, ProgramDecl)
-    }
+    validate_model_binds(module)
+    morphism_table, let_table, program_table = _model_tables(module)
 
     del target
     declared = set(morphism_table)
@@ -332,7 +400,7 @@ def expand_program_scans(
 ) -> tuple[tuple[ProgramStep, ...], dict[str, ProgramDecl]]:
     """Expand the draws of one program that run a scan.
 
-    A ``sample`` or ``observe`` step whose morphism resolves to a chain
+    A static application or an observation whose morphism resolves to a chain
     with a ``scan`` is rewritten exactly as
     [`expand_composite_lets`][quivers.dsl.composite_lets.expand_composite_lets]
     rewrites it: a ``let h = scan(step, xs)`` over a step program, with
@@ -355,22 +423,7 @@ def expand_program_scans(
         and the step programs the expansion declared, by
         name, each after the step programs it scans with.
     """
-    morphisms: dict[str, MorphismDecl] = {
-        name: statement
-        for statement in module.statements
-        if isinstance(statement, MorphismDecl)
-        for name in statement.names
-    }
-    lets: dict[str, Expr] = {
-        statement.name: statement.expr
-        for statement in module.statements
-        if isinstance(statement, DefineDecl)
-    }
-    programs: dict[str, ProgramDecl] = {
-        statement.name: statement
-        for statement in module.statements
-        if isinstance(statement, ProgramDecl)
-    }
+    morphisms, lets, programs = _model_tables(module)
     declared = set(programs)
     _refuse_cell_uses(declaration.draws, programs)
     if not _selects(declaration.draws, morphisms, lets, _scans):
@@ -870,7 +923,7 @@ def _refuse_program_leaves(
 ) -> None:
     """Refuse a chain that composes a program other than as a scan's cell.
 
-    A program composes with ``sample y <- p(x)``, or runs at every
+    A program composes with ``let y <- program p(x)``, or runs at every
     position as the cell of ``scan(p)``. Composed with ``>>``, repeated
     with ``repeat``, stacked with ``stack``, or bundled with ``fan`` or
     ``@``, it would be read as a host function of its input, which it
@@ -905,7 +958,7 @@ def _refuse_program_leaves(
                     f"the morphism {step.morphism!r} drawn at line {step.line} "
                     f"composes the program {elem.name!r} with `>>`, `repeat`, "
                     f"`stack`, `fan`, or `@`; a program composes by drawing "
-                    f"from it, `sample y <- {elem.name}(x)`, or runs at every "
+                    f"from it, `let y <- program {elem.name}(x)`, or runs at every "
                     f"position as the cell of `scan({elem.name})`"
                 ),
             )
@@ -956,7 +1009,7 @@ def _refuse_sequence_function_leaves(
                 f"composes {name!r}, which reads a whole sequence at once, in "
                 f"a chain or a scan that applies it one position at a time; "
                 f"bind the sequence and apply it in a let, as in "
-                f"`sample xs <- states` then `let ys = {name}(xs)`"
+                f"`let xs <- apply states` then `let ys = {name}(xs)`"
             ),
         )
 

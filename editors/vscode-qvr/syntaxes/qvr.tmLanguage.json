@@ -25,6 +25,9 @@
       "include": "#keyword-control"
     },
     {
+      "include": "#model-bind-operation"
+    },
+    {
       "include": "#effect-law-declaration"
     },
     {
@@ -135,7 +138,18 @@
     },
     "keyword-control": {
       "name": "keyword.control.qvr",
-      "match": "\\b(sample|observe|marginalize|score|return|let|where|in|from|as|export|perform|handle|case|motive|resumes|resume|lacks|construct|for|with|if|then|else|not)\\b"
+      "match": "\\b(observe|marginalize|score|return|let|where|in|from|as|export|perform|handle|case|motive|resumes|resume|lacks|construct|for|with|if|then|else|not)\\b"
+    },
+    "model-bind-operation": {
+      "match": "(<-)[ \t]+(sample|program|apply)(?=[ \t]+[A-Za-z_])",
+      "captures": {
+        "1": {
+          "name": "keyword.operator.qvr"
+        },
+        "2": {
+          "name": "keyword.control.qvr"
+        }
+      }
     },
     "weighted-total": {
       "begin": "^\\s*(resume)[ \\t]*(?=\\[)",

@@ -20,7 +20,7 @@ morphism f : A -> A [role=parameter]
 define closed = f >> f
 """
 PROGRAMS = """program regression(x : Tensor[Real]([Rows])) : Rows -> A
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     observe y : Rows <- Normal(loc=b, scale=1.0)
     return b
 program concrete : A -> A

@@ -72,7 +72,7 @@ def test_group_conditioning_and_independent_run_axes(runs):
 object Input : Real 1
 object Output : Real 1
 program p(mean : Tensor[Real]([Group]), scale : Tensor[Real]([Group])) : Input -> Output
-    sample coefficients : Group <- Normal(loc=mean, scale=scale)
+    let coefficients : Group <- sample Normal(loc=mean, scale=scale)
     return coefficients
 export p
 """

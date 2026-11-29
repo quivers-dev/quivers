@@ -207,7 +207,7 @@ def test_runtime_header_parameters_are_inspectable_in_shared_session():
     response = session.dispatch("""object Row : FinSet _
 object Out : Real 1
 program p(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
     return b
@@ -228,7 +228,7 @@ def test_static_and_runtime_program_parameters_render_separate_telescopes():
     session = ReplSession()
     response = session.dispatch("""object Out : Real 1
 program p[K : FinSet](spread : Real) : K -> Out
-    sample z : K <- Normal(loc=0.0, scale=1.0)
+    let z : K <- sample Normal(loc=0.0, scale=1.0)
     let scaled = spread * z
     return scaled
 """)
@@ -248,7 +248,7 @@ def test_scoped_draw_inspection_keeps_static_and_runtime_actuals():
     source = """object Row : FinSet 2
 object Out : Real 1
 program host : Row -> Out
-    sample theta <- effects[Row](2.5)
+    let theta <- sample effects[Row](2.5)
     return theta
 """
     program = next(
@@ -256,16 +256,16 @@ program host : Row -> Out
         for statement in parse(source).statements
         if isinstance(statement, ProgramDecl)
     )
-    assert _render_sample_line(program.draws[0]) == "sample theta <- effects[Row](2.5)"
+    assert _render_sample_line(program.draws[0]) == "let theta <- sample effects[Row](2.5)"
     _, children = _children_for_program("host", program)
-    assert children[0][0] == "sample theta <- effects[Row](2.5)"
+    assert children[0][0] == "let theta <- sample effects[Row](2.5)"
 
 
 def test_static_morphism_parameter_inspection_retains_domain_and_codomain():
     session = ReplSession()
     response = session.dispatch("""object Out : Real 1
 program p[K : FinSet, f : Mor[K, Out]] : K -> Out
-    sample z <- f
+    let z <- apply f
     return z
 """)
     assert response.ok, response.diagnostics

@@ -61,7 +61,7 @@ _ERROR_CASES: list[tuple[str, str, tuple[str, ...]]] = [
             "object R : Real 2\n"
             "morphism f : A -> R [role=kernel] ~ Normal\n"
             "program p : A -> R\n"
-            "    sample [x, y] <- f\n"
+            "    let [x, y] <- sample f\n"
             "    return x\n"
             "export p\n"
         ),
@@ -74,7 +74,7 @@ _ERROR_CASES: list[tuple[str, str, tuple[str, ...]]] = [
             "object R : Real 2\n"
             "morphism f : A -> R [role=kernel] ~ Normal\n"
             "program p : A -> R\n"
-            "    sample x <- f\n"
+            "    let x <- sample f\n"
             "    observe (u, v) <- f\n"
             "    return x\n"
             "export p\n"
@@ -127,7 +127,7 @@ _ERROR_CASES: list[tuple[str, str, tuple[str, ...]]] = [
             "object R : Real 2\n"
             "morphism f : A -> R [role=kernel] ~ Normal\n"
             "program p : A -> R\n"
-            "    sample x <- f\n"
+            "    let x <- sample f\n"
             "export p\n"
         ),
         ("return",),
@@ -312,7 +312,7 @@ def test_compound_bracket_index_is_rejected() -> None:
     source = (
         "object P : FinSet 2\n"
         "program q : P -> P [n=1]\n"
-        "    sample x <- f(theta[i * j])\n"
+        "    let x <- sample f(theta[i * j])\n"
         "    return x\n"
     )
     with pytest.raises(ParseError) as excinfo:

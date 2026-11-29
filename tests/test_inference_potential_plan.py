@@ -103,10 +103,10 @@ _HIERARCHICAL = """
 object Group : FinSet 4
 object Obs : FinSet 12
 program hier : Obs -> Obs
-    sample mu <- Normal(loc=0.0, scale=5.0)
-    sample tau <- HalfNormal(scale=2.0)
-    sample sigma <- HalfNormal(scale=2.0)
-    sample alpha : Group <- Normal(loc=mu, scale=tau)
+    let mu <- sample Normal(loc=0.0, scale=5.0)
+    let tau <- sample HalfNormal(scale=2.0)
+    let sigma <- sample HalfNormal(scale=2.0)
+    let alpha : Group <- sample Normal(loc=mu, scale=tau)
     let theta = alpha[group]
     observe y : Obs <- Normal(loc=theta, scale=sigma)
     return y
@@ -117,7 +117,7 @@ _FACTOR = """
 object Step : FinSet 2
 object Val : Real 1
 program p : Val -> Val
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let k = factor t : Step in a * (real(t) + 1.0)
     score s = sum(k)
     return a
@@ -129,8 +129,8 @@ object Resp : FinSet 5
 object K : FinSet 2
 object Val : Real 1
 program p : Resp -> Val
-    sample w <- Dirichlet(concentration=1.0) [over=K]
-    sample m <- Normal(loc=0.0, scale=2.0) [over=K]
+    let w <- sample Dirichlet(concentration=1.0) [over=K]
+    let m <- sample Normal(loc=0.0, scale=2.0) [over=K]
     marginalize c : Resp <- Categorical(probs=w) [reduction=logsumexp]
         let loc = m[c]
         observe y : Resp <- Normal(loc=loc, scale=1.0)
@@ -142,8 +142,8 @@ _LEARNED = """
 object X : Real 1
 morphism f : X -> X ~ Normal
 program p : X -> X
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- f(a)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample f(a)
     return b
 export p
 """
@@ -153,11 +153,11 @@ object Driver : Real 2
 object State : Real 3
 morphism transition : Driver * State -> State ~ Normal
 program step(u_t, s_prev) : Driver * State -> State
-    sample s <- transition(u_t, s_prev)
+    let s <- sample transition(u_t, s_prev)
     return s
 define run_all = scan(step)
 program ssm : Driver -> State
-    sample h <- run_all
+    let h <- apply run_all
     return h
 export ssm
 """
@@ -231,8 +231,8 @@ _PRODUCT = """
 object A : Real 1
 object B : Real 1
 program p(a_in, b_in) : A * B -> A
-    sample m <- Normal(loc=a_in, scale=1.0)
-    sample n <- Normal(loc=b_in, scale=2.0)
+    let m <- sample Normal(loc=a_in, scale=1.0)
+    let n <- sample Normal(loc=b_in, scale=2.0)
     return m
 export p
 """
@@ -606,7 +606,7 @@ def test_new_conditioning_scores_its_own_values_and_layouts() -> None:
     source = """
 object Obs : FinSet 6
 program p : Obs -> Obs
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Obs <- Normal(loc=mu, scale=1.0)
     return mu
 export p
