@@ -206,6 +206,7 @@ from quivers.qiec.handler_interchange import (
 )
 from quivers.qiec.effect_plan import (
     EffectBernoulliBatchCheck,
+    EffectBernoulliTensorReplayCheck,
     EffectExecutionStage,
     EffectInterchangeReport,
     EffectJvpCheck,
@@ -1383,6 +1384,7 @@ __all__ += [
 __all__ += ["ClauseCarrierShape", "HandlerCarrierShape", "classify_handler_carrier"]
 __all__ += [
     "EffectBernoulliBatchCheck",
+    "EffectBernoulliTensorReplayCheck",
     "EffectExecutionStage",
     "EffectInterchangeReport",
     "EffectJvpCheck",
