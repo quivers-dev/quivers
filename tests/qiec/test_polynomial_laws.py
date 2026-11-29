@@ -22,7 +22,6 @@ from quivers.qiec.terms import (
     Handle,
     HandlerReturnAddress,
     InstanceAddress,
-    LetValue,
     Return,
 )
 
@@ -250,10 +249,17 @@ def test_discharge_cannot_hide_an_unread_partial_value(module: QiecModule) -> No
         if item.name == "unused_partial"
     )
     assert isinstance(original.body, Handle)
-    assert isinstance(discharged.body, Return)
-    assert not isinstance(discharged.body.value, LetValue)
-    with pytest.raises(PolynomialLawUnsupported, match="nonzero constant divisor"):
-        check_polynomial_law(module, "unused_partial", "identity")
+    assert isinstance(discharged.body, Bind)
+    assert isinstance(discharged.body.first, Return)
+    transformed = module.with_(
+        computations=tuple(
+            discharged if item.id == discharged.id else item
+            for item in module.computations
+        )
+    )
+    for graph in (module, transformed):
+        with pytest.raises(PolynomialLawUnsupported, match="nonzero constant divisor"):
+            check_polynomial_law(graph, "unused_partial", "identity")
 
 
 def test_polynomial_limits_cannot_certify_a_law(module: QiecModule) -> None:
