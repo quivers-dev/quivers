@@ -1,30 +1,61 @@
-"""Compare actual host routes for one addressed QVR handler computation."""
+"""Compare actual host routes for checked addressed QVR effects."""
 
 from collections.abc import Callable
 from fractions import Fraction
 from functools import partial
 from itertools import product
 from math import log
+from unittest.mock import patch
 
 import torch
 
 from quivers.qiec import (
+    Evaluator,
+    NumberDomain,
+    SCORE_ADD,
     RANDOM_SAMPLE,
     BernoulliTensorAxis,
     ExactJvp,
+    discharge_module,
     eliminate_finite_source,
+    exact_jvp,
     plan_bernoulli_batch,
     plan_bernoulli_gradient,
     run_named,
+    run_program,
     sample_program,
+    specialize_recursive_state,
 )
 from quivers.qiec.finite_marginalization import _prior_histories
 from tests.evidence.checks._registry import Run
 from tests.qiec import test_bernoulli_cases as bernoulli_case
 from tests.qiec import test_finite_elimination as finite_case
+from tests.qiec import test_handled_recursive_value_stop as stop_case
 
 _ROW = "checked-addressed-effects"
 CHECK = f"roadmap/{_ROW}/Q28"
+
+_STATE_ROW = "checked-recursive-value-stop"
+STATE_STOP = f"roadmap/{_STATE_ROW}/Q29"
+_STATE_STOP_SOURCE = (
+    stop_case._SOURCE
+    + """
+object UnitInput : FinSet 1
+object Output : Real 1
+instance score : Score
+
+define suffix(value : Real) : Real !{score} =
+    perform score.add(weight(2.0 * value))
+    return value
+
+program measured(rate : Real, limit : Real, initial : Real) : UnitInput -> Output
+    let answer <- value(rate, limit, initial)
+    let scored <- suffix(answer)
+    return scored
+
+export measured
+"""
+)
 
 
 def _case():
@@ -175,6 +206,117 @@ def _addressed_effects() -> None:
     close(weighted_tangents, tensor(expected_tangents))
 
 
+def _state_stop_observation(graph, point):
+    """Count the full program evaluator's fuel-metered steps and outward score."""
+    inputs = tuple(
+        torch.tensor(float(value), dtype=torch.float64, requires_grad=True)
+        for value in point
+    )
+    steps: list[int] = []
+    evaluate = Evaluator.evaluate_validated
+
+    def count(machine, *args, **kwargs):
+        answer = evaluate(machine, *args, **kwargs)
+        steps.append(machine._steps)
+        return answer
+
+    with patch.object(Evaluator, "evaluate_validated", count):
+        program = run_program(
+            graph,
+            "measured",
+            data=dict(zip(("rate", "limit", "initial"), inputs, strict=True)),
+            sites={},
+            numbers=NumberDomain.of(inputs[0]),
+            fuel=10_000,
+        )
+    (work,) = steps
+    requests = tuple(
+        (event.detail["operation"], event.detail["address"])
+        for event in program.result.trace
+        if event.event == "operation.requested"
+    )
+
+    def adjoint(output):
+        derivatives = torch.autograd.grad(
+            output, inputs, allow_unused=True, retain_graph=True
+        )
+        return tuple(
+            Fraction(value.item()) if value is not None else Fraction()
+            for value in derivatives
+        )
+
+    value, score = program.value, program.log_joint
+    return (
+        (Fraction(value.item()), Fraction(score.item())),
+        (adjoint(value), adjoint(score)),
+        requests,
+        work,
+    )
+
+
+def _recursive_value_stop() -> None:
+    """Check specialization when the updated handler state determines the stop."""
+    raw = stop_case._compile(_STATE_STOP_SOURCE)
+    assert raw is not None
+    owner = next(item for item in raw.computations if item.name == "value")
+    suffix = next(item for item in raw.computations if item.name == "suffix")
+    meter = next(item for item in raw.effects if item.ref.name == "Meter")
+    operations = {item.name: str(item.id) for item in meter.operations}
+    origin = suffix.body.first.request.origin.static_site
+    selected = discharge_module(raw)
+    assert selected.obstacle(owner.name) is None
+    assert any(
+        item.computation == owner.id and item.method == "recursive-state"
+        for item in selected.rewrites
+    )
+    staged = specialize_recursive_state(raw, owner.id)
+    assert staged == selected.module
+
+    for depth in (1, 2, 3, 5):
+        rate, initial = Fraction(2), Fraction(1, 2)
+        state = initial * rate**depth
+        limit = Fraction(3, 4) * state
+        assert initial * rate ** (depth - 1) < limit < state
+        point = rate, limit, initial
+        value = state**2 + 3 * state
+        factor = 2 * state + 3
+        gradient = (
+            factor * depth * initial * rate ** (depth - 1),
+            0,
+            factor * rate**depth,
+        )
+        tangent = sum(
+            derivative * direction
+            for derivative, direction in zip(
+                gradient, stop_case._DIRECTION, strict=True
+            )
+        )
+        score = (
+            str(SCORE_ADD),
+            (
+                str(origin),
+                (("call", "measured#1"), ("call", f"suffix#{depth + 3}")),
+                (),
+            ),
+        )
+        for graph, work in ((raw, 22 + 12 * depth), (staged, 32 + 23 * depth)):
+            values, gradients, requests, steps = _state_stop_observation(graph, point)
+            assert values == (value, 2 * value), (
+                "recursive state value or score differs"
+            )
+            assert gradients == (gradient, tuple(2 * item for item in gradient))
+            assert exact_jvp(
+                graph, owner.name, point, stop_case._DIRECTION
+            ) == ExactJvp(value, tangent)
+            assert requests[-1:] == (score,), "surviving score address differs"
+            internal = (operations["advance"],) * depth + (operations["halt"],)
+            assert tuple(operation for operation, _ in requests[:-1]) == (
+                internal if graph is raw else ()
+            )
+            # Metered evaluator steps include the program wrapper and its suffix.
+            assert steps == work, "recursive program evaluator work differs"
+
+
 def _table_over_draw() -> object:
     """Ask finite elimination to tabulate a closed row containing a draw."""
     module = finite_case._compiled(
@@ -193,11 +335,15 @@ def _table_over_draw() -> object:
     )
 
 
-CASES: dict[tuple[str, str], Run] = {(_ROW, "Q28"): _addressed_effects}
+CASES: dict[tuple[str, str], Run] = {
+    (_ROW, "Q28"): _addressed_effects,
+    (_STATE_ROW, "Q29"): _recursive_value_stop,
+}
 REFUSALS: dict[tuple[str, str], Callable[[], object]] = {
     (_ROW, "Q28-table-draw"): _table_over_draw,
 }
 QUESTIONS = {
     "Q28": "addressed value, measure and derivative of the same finite effect computation",
     "Q28-table-draw": "finite elimination of a source factor reaching a handled draw",
+    "Q29": "recursive value-dependent state stop with a surviving score and measured work",
 }

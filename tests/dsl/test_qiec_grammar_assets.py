@@ -35,6 +35,7 @@ def test_highlight_query_is_generated_and_zed_uses_the_same_bytes() -> None:
     assert "(indexed_family_decl name:" in expected
     assert "(effect_decl name:" in expected
     assert "(effect_law_decl name:" in expected
+    assert "(scoped_operation_decl name:" in expected
     assert "(handler_decl name:" in expected
 
 

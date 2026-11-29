@@ -5,6 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+import didactic.api as dx
+
+from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec.checking import (
     ComputationSignature,
     KernelError,
@@ -17,7 +20,9 @@ from quivers.qiec.effects import ComputationType, EffectRow
 from quivers.qiec.identifiers import (
     ComputationId,
     ConstructorId,
+    EffectInstanceId,
     FamilyId,
+    HandlerId,
     SourceOrigin,
     StaticScopeId,
 )
@@ -41,7 +46,26 @@ from quivers.qiec.terms import (
     Local,
     Var,
 )
-from quivers.qiec.types import IndexVariable, StaticArgument, TypeApplication, TypeExpr
+from quivers.qiec.types import (
+    IndexConstructor,
+    IndexVariable,
+    StaticArgument,
+    TypeApplication,
+    TypeExpr,
+)
+
+
+class PrefoldInterpretationDecl(InterpretationDecl):
+    """An interpretation with one explicitly scoped unary lexical premise.
+
+    The rule removes the named unary category prefix. The effect instance
+    and handler identify the exact installation enclosing its child call.
+    """
+
+    rule: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    prefix: str
+    instance: EffectInstanceId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    handler: HandlerId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
 @dataclass(frozen=True)
@@ -56,11 +80,14 @@ class _RuleOperation:
         The judgment family the constructor proves.
     computation
         The checked computation acting on folded premises and value fields.
+    prefold
+        Whether this operation receives the single raw child proof.
     """
 
     premises: tuple[FamilyId, ...]
     conclusion: FamilyId
     computation: ComputationSignature
+    prefold: bool = False
 
 
 def bind_operands(
@@ -127,6 +154,8 @@ def lower_closed_interpretation(
         If the signature, equation, context, or effect row falls outside this
         fold's contract, or the proof declarations and checked module disagree.
     """
+    if isinstance(interpretation, PrefoldInterpretationDecl):
+        raise KernelError("pre_fold requires an authored lexical interpretation")
     registry = validate_module(module)
     generated = prepare_closed_interpretation(
         registry,
@@ -225,6 +254,19 @@ def prepare_closed_interpretation(
         raise KernelError(
             "a proof fold needs exactly one declared operation per constructor"
         )
+    scoped_rule = None
+    if isinstance(interpretation, PrefoldInterpretationDecl):
+        source = sources.get(interpretation.rule)
+        if (
+            len(families) != 1
+            or families[0].name != f"{presentation.name}__SpanProof"
+            or not isinstance(source, Rule)
+            or not _is_prefold_prefix(source, interpretation.prefix)
+        ):
+            raise KernelError(
+                "pre_fold requires a unary lexical rule removing the named category prefix"
+            )
+        scoped_rule = source.id
 
     operations = {
         identity: _check_operation(
@@ -233,6 +275,7 @@ def prepare_closed_interpretation(
             judgments,
             carriers,
             registry,
+            prefold=identity == scoped_rule,
         )
         for identity, source in sources.items()
     }
@@ -263,6 +306,39 @@ def prepare_closed_interpretation(
     )
 
 
+def _is_prefold_prefix(rule: Rule, prefix: str) -> bool:
+    """Recognize one same-span prefix-removal rule.
+
+    Parameters
+    ----------
+    rule : Rule
+        The checked lexical rule.
+    prefix : str
+        The category constructor the rule removes.
+
+    Returns
+    -------
+    bool
+        Whether the only changed index removes exactly that prefix.
+    """
+    if len(rule.premises) != 1 or rule.values:
+        return False
+    child = rule.premises[0].judgment
+    parent = rule.conclusion
+    if child.family != parent.family or len(child.arguments) != len(parent.arguments):
+        return False
+    if len(child.arguments) not in (3, 4):
+        return False
+    category = child.arguments[2]
+    return (
+        isinstance(category, IndexConstructor)
+        and category.name == prefix
+        and category.arguments == (parent.arguments[2],)
+        and child.arguments[:2] == parent.arguments[:2]
+        and child.arguments[3:] == parent.arguments[3:]
+    )
+
+
 def _carrier_at(
     carrier: TypeExpr, indices: Telescope, arguments: tuple[StaticArgument, ...]
 ) -> TypeExpr:
@@ -289,6 +365,8 @@ def _check_operation(
     judgments: Mapping[FamilyId, JudgmentDecl],
     carriers: Mapping[FamilyId, TypeExpr],
     registry: KernelRegistry,
+    *,
+    prefold: bool = False,
 ) -> _RuleOperation:
     """Check ordinary parameters, result and effect row against a rule.
 
@@ -304,6 +382,8 @@ def _check_operation(
         The carrier types abstracted over those binders.
     registry
         The kernel declarations needed to validate instance references.
+    prefold
+        Whether the operation takes the single child as a checked proof.
 
     Returns
     -------
@@ -346,6 +426,9 @@ def _check_operation(
         ),
         *(value.type for value in source.values),
     )
+    if prefold:
+        (child,) = registry.constructors[source.id].fields
+        expected = (child.type,)
     if (
         signature.effects.tail is not None
         or tuple(substitute_type(type_, substitution) for type_ in signature.parameters)
@@ -361,7 +444,7 @@ def _check_operation(
     for entry in signature.effects.entries:
         registry.validate_static(entry.effect, StaticScope())
     return _RuleOperation(
-        tuple(p.family for p in premises), conclusion.family, signature
+        tuple(p.family for p in premises), conclusion.family, signature, prefold
     )
 
 
@@ -388,7 +471,8 @@ def _fold_rows(
     for operation in operations.values():
         family = operation.conclusion
         direct[family] = direct[family].union(operation.computation.effects)
-        children[family].update(operation.premises)
+        if not operation.prefold:
+            children[family].update(operation.premises)
     rows = {}
     for family in carriers:
         seen: set[FamilyId] = set()
@@ -532,10 +616,10 @@ def _fold_branch(
         Local(name=field.name, type=substitute_type(field.type, substitution))
         for field in constructor.fields
     )
-    arity = len(operation.premises)
+    arity = 0 if operation.prefold else len(operation.premises)
     children = []
     for index, (family, child) in enumerate(
-        zip(operation.premises, fields[:arity], strict=True)
+        zip(operation.premises[:arity], fields[:arity], strict=True)
     ):
         signature = signatures[family]
         assert isinstance(child.type, TypeApplication)

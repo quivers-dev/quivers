@@ -9,10 +9,13 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._lexical_proof_types import export_lexical_proofs
 from quivers.qiec._models import QiecModel
-from quivers.qiec._proof_interpretation import prepare_closed_interpretation
+from quivers.qiec._proof_interpretation import (
+    PrefoldInterpretationDecl,
+    prepare_closed_interpretation,
+)
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.contracts import InterpretationId, ParameterId, PresentationId
-from quivers.qiec.effects import EffectRow
+from quivers.qiec.effects import EMPTY_ROW, EffectRow, ResumptionGrade
 from quivers.qiec.foreign import DeductionOutcomes, DeductionProofs
 from quivers.qiec.identifiers import ComputationId, EffectInstanceId
 from quivers.qiec.module import (
@@ -22,7 +25,8 @@ from quivers.qiec.module import (
     validate_module,
 )
 from quivers.qiec.rules import ORDERED, InterpretationDecl, RuleError, RulePresentation
-from quivers.qiec.types import TypeExpr
+from quivers.qiec.terms import Call, Handle, LiteralValue, Resume, Return, Var
+from quivers.qiec.types import TypeApplication, TypeExpr
 
 
 def _matches_lexical_chart(
@@ -134,6 +138,9 @@ class ClosedInterpretationBinding(QiecModel):
             root,
             {item.entry.instance: item for item in module.instances},
         )
+        self._validate_prefold(
+            registry, {item.id: item for item in module.computations}
+        )
         presentation = self.presentation
         for handler in module.handlers:
             query = handler.foreign
@@ -218,3 +225,77 @@ class ClosedInterpretationBinding(QiecModel):
             raise RuleError(f"invalid closed interpretation: {error}") from error
         if expected != root:
             raise RuleError("closed interpretation differs from its checked fold")
+
+    def _validate_prefold(
+        self,
+        registry: KernelRegistry,
+        computations: Mapping[ComputationId, NamedComputation],
+    ) -> None:
+        """Check the late-bound authored handler and unique raw child call.
+
+        Parameters
+        ----------
+        registry : KernelRegistry
+            The checked declarations, including installed handlers.
+        computations : Mapping
+            The executable computations indexed by their original identities.
+
+        Raises
+        ------
+        RuleError
+            If the selected rule, handler or re-entry differs from the
+            scoped interpretation contract.
+        """
+        policy = self.interpretation
+        if not isinstance(policy, PrefoldInterpretationDecl):
+            return
+        identity = dict(policy.operations).get(policy.rule)
+        operation = computations.get(identity) if identity is not None else None
+        root = computations.get(self.computation)
+        body = operation.body if operation is not None else None
+        if (
+            operation is None
+            or root is None
+            or len(operation.parameters) != 1
+            or not isinstance(body, Handle)
+            or body.handler != policy.handler
+            or body.instance != policy.instance
+            or body.static_arguments
+            or any(
+                not isinstance(argument, LiteralValue) for argument in body.arguments
+            )
+        ):
+            raise RuleError(
+                "pre_fold must install its named handler and instance with literal arguments"
+            )
+        (child,) = operation.parameters
+        call = body.computation
+        if (
+            not isinstance(child.type, TypeApplication)
+            or not isinstance(call, Call)
+            or call.callee != root.id
+            or call.static_arguments != child.type.arguments
+            or call.arguments != (Var(local=child),)
+        ):
+            raise RuleError("pre_fold must interpret the unchanged child once")
+        handler = registry.handler(policy.handler)
+        returned = handler.return_clause
+        if (
+            handler.implementation != "authored"
+            or not handler.total
+            or handler.forwards_unknown
+            or handler.telescope
+            or handler.introduced != EMPTY_ROW
+            or any(
+                clause.grade is not ResumptionGrade.LINEAR
+                or not isinstance(clause.body, Resume)
+                for clause in handler.clauses
+            )
+            or (
+                returned is not None
+                and returned.body != Return(value=Var(local=returned.binder))
+            )
+        ):
+            raise RuleError(
+                "pre_fold requires a total authored one-resumption handler with an identity return"
+            )

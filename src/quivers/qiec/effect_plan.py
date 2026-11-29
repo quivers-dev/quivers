@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from hashlib import sha256
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from quivers.qiec.contracts import DerivativeSemantics, Rational, SiteEstimator
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
@@ -18,7 +18,9 @@ from quivers.qiec.discharge import (
     DischargeObstacle,
     DischargedModule,
     DischargeRewrite,
+    discharge_computation,
     discharge_module,
+    installs_handler,
 )
 from quivers.qiec.effect_law_schema import (
     EffectLawBundle,
@@ -49,6 +51,7 @@ from quivers.qiec.effect_stage_schema import (
     _TargetProjection,
     _validate_claim_limits,
 )
+from quivers.qiec.finite_bernoulli_batch import BernoulliBatchPlan, plan_bernoulli_batch
 from quivers.qiec.finite_elimination import (
     FiniteAlgebra,
     RankedWeightedAddressEvidence,
@@ -60,7 +63,12 @@ from quivers.qiec.handler_interchange import (
     FiniteHandlerInterchange,
     check_finite_handler_interchange,
 )
-from quivers.qiec.laws import FiniteLawDecision, FiniteLawLimit, FiniteLawUnsupported
+from quivers.qiec.laws import (
+    FiniteLawDecision,
+    FiniteLawLimit,
+    FiniteLawUnsupported,
+    _validate_limit,
+)
 from quivers.qiec.module import (
     QiecModule,
     _execution_reachability,
@@ -74,7 +82,17 @@ from quivers.qiec.normal_piecewise_pathwise import (
     plan_normal_piecewise_pathwise,
 )
 from quivers.qiec.polynomial_laws import PolynomialLawLimit, PolynomialLawUnsupported
+from quivers.qiec.ranked_elimination import (
+    RankedWeightedEliminationCheck,
+    check_ranked_weighted_elimination,
+)
 from quivers.qiec.rational_laws import RationalLawLimit, RationalLawUnsupported
+from quivers.qiec.shared_continuation import (
+    SharedForkLimit,
+    SharedForkPlan,
+    SharedForkUnsupported,
+    specialize_shared_fork,
+)
 
 if TYPE_CHECKING:
     from quivers.dsl.ast_nodes import Module
@@ -224,6 +242,34 @@ class EffectJvpCheck:
 
 
 @dataclass(frozen=True, slots=True)
+class EffectOutputJvpCheck:
+    """An output-only scalar comparison and the graph selected for it.
+
+    Parameters
+    ----------
+    comparison : EffectJvpCheck
+        The actual exact source and selected graph observations, or their
+        named refusals, at the requested point and direction.
+    stage : {"ordinary", "shared-fork"} or None
+        The graph used for the staged observation. Ordinary selects the
+        graph of the existing plan, including a retained reference graph
+        when the selected entry does not have a growth obstacle. None
+        means the alternate graph was refused before evaluation.
+    ordinary_growth : DischargeObstacle or None
+        The independently checked growth obstacle of the selected source
+        entry, when it triggered an alternate check.
+    shared_fork : SharedForkPlan or None
+        The freshly checked residual and its nominal fork evidence, when
+        that graph was selected.
+    """
+
+    comparison: EffectJvpCheck
+    stage: Literal["ordinary", "shared-fork"] | None
+    ordinary_growth: DischargeObstacle | None
+    shared_fork: SharedForkPlan | None
+
+
+@dataclass(frozen=True, slots=True)
 class EffectTargetReport:
     """An actual export outcome with scoped derivative evidence.
 
@@ -284,6 +330,34 @@ class EffectTargetReport:
     _helper_stages: tuple[EffectHelperStageRecord, ...] = field(
         default=(), compare=False, repr=False
     )
+
+
+@dataclass(frozen=True, slots=True)
+class EffectBernoulliBatchCheck:
+    """An executed native finite Bernoulli batch on a checked discharged owner.
+
+    The `finite-bernoulli-batch` stage uses exact scalar basis replays.
+
+    Parameters
+    ----------
+    source_digest, discharged_digest : str
+        The canonical source and actual discharged module digests.
+    batch : BernoulliBatchPlan
+        The selected computation's exact batch with its addressed row laws
+        and measured source work.
+    shared_direction, row_directions : tuple
+        The exact shared tangent and the local tangents in row order.
+    exact : tuple[ExactJvp, ...]
+        The expectation and its directional derivative for each row.
+    """
+
+    source_digest: str
+    discharged_digest: str
+    batch: BernoulliBatchPlan
+    shared_direction: tuple[int | Fraction, ...]
+    row_directions: tuple[tuple[int | Fraction, ...], ...]
+    exact: tuple[ExactJvp, ...]
+    stage: str = field(default="finite-bernoulli-batch", init=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -454,6 +528,103 @@ class EffectPlan:
             fuel,
         )
 
+    def check_output_jvp(
+        self,
+        arguments: tuple[int | Fraction, ...],
+        direction: tuple[int | Fraction, ...],
+        *,
+        fuel: int = 65_536,
+        max_terms: int = 2_048,
+        max_shots: int = 65_534,
+    ) -> EffectOutputJvpCheck:
+        """Compare scalar outputs, trying a shared fork after local growth.
+
+        Only the selected source entry's ordinary growth obstacle can
+        select a shared fork. The report compares exact values and
+        tangents at the requested point. This check leaves the ordinary
+        execution stages, trace and target evidence untouched.
+
+        Parameters
+        ----------
+        arguments : tuple[int or Fraction, ...]
+            Exact input coordinates in source order.
+        direction : tuple[int or Fraction, ...]
+            Exact tangent coordinates in that order.
+        fuel : int
+            Reference steps independently allowed in each graph.
+        max_terms : int
+            Bound on the alternative's retained computation nodes.
+        max_shots : int
+            Bound on the alternative's unfolded calls.
+
+        Returns
+        -------
+        EffectOutputJvpCheck
+            The selected observation and exact results or named refusals.
+
+        Raises
+        ------
+        ValueError
+            If inputs or bounds are invalid, or the plan's recorded
+            growth status disagrees with the checked source.
+        """
+        _validate_limit("fuel", fuel)
+        _validate_limit("max_terms", max_terms)
+        _validate_limit("max_shots", max_shots)
+        source = self.bundle.module
+        owner = next(
+            (item for item in source.computations if item.id == self.computation), None
+        )
+        if owner is None:
+            raise ValueError("the effect plan does not name a source computation")
+
+        attested = (
+            discharge_computation(owner, source) if installs_handler(owner) else None
+        )
+        growth = (
+            attested
+            if isinstance(attested, DischargeObstacle) and attested.kind == "growth"
+            else None
+        )
+        recorded = self.discharge.obstacle(owner.name)
+        recorded_growth = (
+            recorded if recorded is not None and recorded.kind == "growth" else None
+        )
+        if growth != recorded_growth:
+            raise ValueError(
+                "the effect plan's growth obstacle differs from checked source"
+            )
+
+        if growth is None:
+            comparison = self.check_jvp(arguments, direction, fuel=fuel)
+            return EffectOutputJvpCheck(comparison, "ordinary", None, None)
+        if owner not in self.discharge.module.computations:
+            raise ValueError(
+                "the effect plan's growth entry differs from checked source"
+            )
+
+        try:
+            shared = specialize_shared_fork(
+                source, self.computation, max_terms=max_terms, max_shots=max_shots
+            )
+        except SharedForkUnsupported as error:
+            reason = "limit" if isinstance(error, SharedForkLimit) else "scope"
+            comparison = _compare_jvp(
+                source,
+                None,
+                self.computation,
+                arguments,
+                direction,
+                fuel,
+                unavailable=f"qiec:shared-fork:{reason}: {error}",
+            )
+            return EffectOutputJvpCheck(comparison, None, growth, None)
+
+        comparison = _compare_jvp(
+            source, shared.module, self.computation, arguments, direction, fuel
+        )
+        return EffectOutputJvpCheck(comparison, "shared-fork", growth, shared)
+
     def check_normal_piecewise_pathwise(
         self,
         arguments: tuple[int | Fraction, ...],
@@ -502,6 +673,84 @@ class EffectPlan:
             direction,
             policies,
             max_work=max_work,
+        )
+
+    def check_bernoulli_batch(
+        self,
+        axis: str,
+        shared: tuple[int | Fraction, ...],
+        rows: tuple[tuple[int | Fraction, ...], ...],
+        policies: tuple[SiteEstimator, ...],
+        *,
+        shared_direction: tuple[int | Fraction, ...],
+        row_directions: tuple[tuple[int | Fraction, ...], ...],
+        max_rows: int = 256,
+        max_paths: int = 256,
+        max_work: int = 1_000_000,
+        fuel: int = 50_000,
+    ) -> EffectBernoulliBatchCheck:
+        """Execute an explicitly requested exact row axis after checked discharge.
+
+        Parameters
+        ----------
+        axis : str
+            The axis label for the original row and draw identities.
+        shared, rows : tuple
+            Exact shared inputs and local inputs in row order.
+        policies : tuple[SiteEstimator, ...]
+            Explicit enumeration policies for the selected source draws.
+        shared_direction, row_directions : tuple
+            Exact tangents matching the shared and local input shapes.
+        max_rows, max_paths, max_work, fuel : int
+            Bounds on rows, complete paths per scalar run, total accepted
+            reference steps, and steps per source replay.
+
+        Returns
+        -------
+        EffectBernoulliBatchCheck
+            A native stage check with the actual row laws and exact
+            expectation JVPs at the requested point and direction.
+
+        Raises
+        ------
+        ValueError
+            If the discharged module disagrees with ordinary discharge
+            or an input, tangent, policy or bound is invalid.
+        JvpUnsupported
+            If the selected graph is outside the checked batch fragment.
+        JvpBoundaryError
+            If the scalar execution reaches an input equality boundary.
+        JvpLimit
+            If a bound on row evaluation or exact arithmetic is exceeded.
+        """
+        source = self.bundle.module
+        discharged = discharge_module(source).module
+        discharged_digest = _module_digest(discharged)
+        if discharged_digest != _module_digest(self.discharge.module):
+            raise ValueError("Bernoulli batch requires the plan's checked discharge")
+        batch = plan_bernoulli_batch(
+            discharged,
+            self.computation,
+            axis,
+            shared,
+            rows,
+            policies,
+            max_rows=max_rows,
+            max_paths=max_paths,
+            max_work=max_work,
+            fuel=fuel,
+        )
+        tangents = batch.expected.jvp(shared_direction, row_directions)
+        return EffectBernoulliBatchCheck(
+            _module_digest(source),
+            discharged_digest,
+            batch,
+            tuple(shared_direction),
+            tuple(map(tuple, row_directions)),
+            tuple(
+                ExactJvp(value, tangent)
+                for value, tangent in zip(batch.expected.values, tangents, strict=True)
+            ),
         )
 
     def check_ranked_weighted_addresses(
@@ -570,6 +819,63 @@ class EffectPlan:
         if observed != evidence:
             raise ValueError("ranked weighted addresses disagree with checked source")
         return observed
+
+    def check_ranked_weighted_elimination(
+        self,
+        algebra: FiniteAlgebra,
+        *,
+        formal_base: FiniteAlgebra | None = None,
+        max_checks: int = 65_536,
+        max_weighted_state_cells: int = 65_536,
+        max_formal_checks: int = 65_536,
+        fuel: int = 65_536,
+    ) -> RankedWeightedEliminationCheck:
+        """Observe the actual bounded finite tabulation for this ranked owner.
+
+        The source addresses and executed factor refer to the same
+        checked computation in the original plan bundle.
+
+        Parameters
+        ----------
+        algebra : FiniteAlgebra
+            The exact named semiring and working units.
+        formal_base : FiniteAlgebra or None
+            An explicit finite base for checking and projecting a dual value.
+        max_checks, max_weighted_state_cells : int
+            The finite operator proof and suffix-state caps.
+        max_formal_checks : int
+            The separate cap for the optional finite dual proof.
+        fuel : int
+            The machine step limit per individual checked call.
+
+        Returns
+        -------
+        RankedWeightedEliminationCheck
+            The source address scope and actual counted finite result.
+
+        Raises
+        ------
+        ValueError
+            If a limit or declaration is invalid.
+        FiniteLawUnsupported
+            If the selected source or its operations leave the fragment.
+        FiniteLawLimit
+            If a proof, weighted table or call exceeds a checked limit.
+        FiniteAlgebraLawError
+            If an exact operator equation fails.
+        RuntimeError
+            If the underlying execution is inconsistent with its proof.
+        """
+        return check_ranked_weighted_elimination(
+            self.bundle.module,
+            self.computation,
+            algebra,
+            formal_base=formal_base,
+            max_checks=max_checks,
+            max_weighted_state_cells=max_weighted_state_cells,
+            max_formal_checks=max_formal_checks,
+            fuel=fuel,
+        )
 
     def check_target(
         self,
@@ -1346,24 +1652,30 @@ def _declared_rule(
 
 def _compare_jvp(
     source: QiecModule,
-    staged: QiecModule,
+    staged: QiecModule | None,
     computation: ComputationId,
     arguments: tuple[int | Fraction, ...],
     direction: tuple[int | Fraction, ...],
     fuel: int,
+    *,
+    unavailable: str | None = None,
 ) -> EffectJvpCheck:
     """Compare exact observations from two graphs of the same checked entry.
 
     Parameters
     ----------
-    source, staged : QiecModule
-        The original source and the selected QIEC graph.
+    source : QiecModule
+        The original source.
+    staged : QiecModule or None
+        The selected QIEC graph, if one was available.
     computation : ComputationId
         The nominal entry identity that both graphs preserve.
     arguments, direction : tuple[int or Fraction, ...]
         The exact input coordinates and tangent in positional order.
     fuel : int
         Steps permitted in each evaluation.
+    unavailable : str or None
+        The named refusal when no alternate graph was available.
 
     Returns
     -------
@@ -1373,21 +1685,26 @@ def _compare_jvp(
     Raises
     ------
     ValueError
-        If either graph lacks the identity or a point or bound is invalid.
+        If the identity, exact inputs, bound, or staged refusal is invalid.
     """
+    if (staged is None) != (unavailable is not None):
+        raise ValueError("an exact comparison needs a staged graph or its refusal")
     owner = next(
         (entry for entry in source.computations if entry.id == computation),
         None,
     )
     if owner is None:
         raise ValueError("the effect plan does not name a source computation")
-    if not any(
+    if staged is not None and not any(
         entry.id == owner.id and entry.name == owner.name
         for entry in staged.computations
     ):
         raise ValueError("the staged graph does not preserve the source identity")
     observations: list[tuple[ExactJvp | None, str | None]] = []
     for graph in (source, staged):
+        if graph is None:
+            observations.append((None, unavailable))
+            continue
         try:
             answer = exact_jvp(graph, owner.name, arguments, direction, fuel=fuel)
         except (JvpUnsupported, JvpLimit) as error:
@@ -1663,10 +1980,12 @@ def _checked_claims(
 
 
 __all__ = [
+    "EffectBernoulliBatchCheck",
     "EffectExecutionStage",
     "EffectInterchangeReport",
     "EffectJvpCheck",
     "EffectLawReport",
+    "EffectOutputJvpCheck",
     "EffectPlan",
     "EffectTargetReport",
     "checked_effect_plan",

@@ -343,9 +343,9 @@ def _check_tensor_terms(
             and any(term is constructor for constructor in case.constructors)
         ):
             pending.extend(term.fields)
-        elif case is not None and isinstance(term, WithTraceAddresses):
+        elif isinstance(term, WithTraceAddresses):
             pending.append(term.body)
-        elif case is not None and isinstance(term, CallAddress):
+        elif isinstance(term, CallAddress):
             continue
         elif not (
             isinstance(term, Var)
@@ -606,6 +606,8 @@ class BernoulliTensorAxis:
     Bernoulli helper may use bounded passes over the reached row subsets.
     Explicit disjoint replay permits one addressed draw per constructor
     and keeps each row's supplied outcome and original request address.
+    A straight-line discharged handler may use fixed resumption scopes.
+    Its shot labels remain part of each row's local address.
     Shared inputs are scalars and local inputs are tensor columns. Draws
     and log scores keep the row axis even when a probability is shared.
 
@@ -659,7 +661,12 @@ class BernoulliTensorAxis:
         self._case = None
         try:
             _check_first_order_graph(
-                module, self._owner, fragment, _check_request, require_acyclic=True
+                module,
+                self._owner,
+                fragment,
+                _check_request,
+                require_acyclic=True,
+                allow_shot_scopes=True,
             )
             _check_tensor_terms(module, self._owner)
         except JvpUnsupported:

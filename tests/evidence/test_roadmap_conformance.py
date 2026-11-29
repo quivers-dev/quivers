@@ -1,6 +1,7 @@
 """Run the roadmap algorithms on the admitted problems registered in the grid."""
 
 from dataclasses import replace
+from fractions import Fraction
 
 import pytest
 import torch
@@ -47,6 +48,28 @@ def test_addressed_replay_refuses_a_lost_call_frame():
         batch.replay(tuple(mutant))
     with pytest.raises(ValueError, match="original request order"):
         axis.replay(shared, rows, tuple(mutant))
+
+
+def test_recursive_stop_rejects_a_wrong_state_with_the_same_outward_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = roadmap_effects._STATE_STOP_SOURCE
+    wrong = original.replace(
+        "resume(updated) with (updated)", "resume(updated) with (updated + 1.0)"
+    )
+    assert wrong != original
+    good_graph = roadmap_effects.stop_case._compile(original)
+    wrong_graph = roadmap_effects.stop_case._compile(wrong)
+    point = Fraction(2), Fraction(3, 2), Fraction(1, 2)
+    actual = roadmap_effects._state_stop_observation(good_graph, point)
+    changed = roadmap_effects._state_stop_observation(wrong_graph, point)
+    assert actual[0] == (10, 20) and changed[0] == (32, 64)
+    assert actual[1] == ((14, 0, 28), (28, 0, 56))
+    assert changed[1] == ((36, 0, 48), (72, 0, 96))
+    assert actual[2] == changed[2] and actual[3] == changed[3]
+    monkeypatch.setattr(roadmap_effects, "_STATE_STOP_SOURCE", wrong)
+    with pytest.raises(AssertionError, match="recursive state value or score differs"):
+        run(roadmap_effects.STATE_STOP)
 
 
 def test_projective_oracle_rejects_unrestricted_tree_kernel(

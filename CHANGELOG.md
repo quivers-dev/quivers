@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Checked normalized branch completion.** Add a fixed inactive Bernoulli draw and verify the original addressed law and derivative under projection.
+- **Authored rational derivative rules.** Name nominal primal, JVP and VJP computations in QVR and use the existing checked derivative evidence request.
+- **Checked ranked elimination evidence.** Bind the ordered native address schedule to the executed finite result, verified algebra and work. An optional exhaustive check verifies formal dual coefficients.
+- **Shared closed two-shot continuations.** Keep a reusable typed suffix for each checked request and execute every original shot in order.
+- **Checked native effect stages.** Effect plans can check an addressed Bernoulli batch or select a compact shared stage for a closed scalar output derivative.
+- **Checked lexical prefix handling.** A unary interpretation can pass its original typed proof child to a checked authored handler before folding it.
+- **Independent score costs.** A checked single Bernoulli site can omit a pure prefix cost from its score contribution while retaining the direct derivative.
+- **Tensor replay of fixed resumptions.** Straight-line discharged Bernoulli programs retain both original call and shot addresses on every row.
+- **Authored static scoped operations.** Name a checked handler and its body's effect row, then declare the lexical values captured by each inline use.
 - **Checked binary relaxation bias.** Compare the exact expected derivative of a unit-temperature relaxed draw with the hard Bernoulli endpoint law at probability one half.
 - **Checked straight-through Bernoulli bias.** Enumerate the original hard draw and report exact signed directional bias using a verified scalar extension.
 - **Residual rows for static scopes.** A checked scope removes its selected nominal Reader instance and leaves the other declared effects for enclosing handlers.

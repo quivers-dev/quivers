@@ -1142,6 +1142,19 @@ class QiecEffectInstanceDecl(Statement):
     kind: Literal["effect_instance_decl"] = "effect_instance_decl"
 
 
+class QiecScopedOperationDecl(Statement):
+    """A named static computation argument and its ordinary elaborator."""
+
+    name: str
+    instance: str
+    elaborator: str
+    body_effects: tuple[str, ...]
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["scoped_operation_decl"] = "scoped_operation_decl"
+
+
 class QiecEffectLawDecl(Statement):
     """One authored nominal equation and its exact handler checks.
 
@@ -1181,6 +1194,37 @@ class QiecEffectLawDecl(Statement):
     col: int = 0
     kind: Literal["effect_law_decl"] = "effect_law_decl"
     method: Literal["finite", "polynomial", "rational"] = "finite"
+
+
+class QiecRationalDerivativeDecl(Statement):
+    """A named claim about a closed scalar computation's derivative.
+
+    Attributes
+    ----------
+    name : str
+        The module-local name of the derivative claim.
+    primal : str
+        The authored scalar computation being differentiated.
+    jvp : str or None
+        The optional forward action's computation name.
+    vjp : tuple of str or None
+        Optional reverse action names in primal parameter order.
+    docs : tuple of str
+        The declaration's doc comments.
+    line, col : int
+        The 1-based source line and 0-based column.
+    kind : str
+        The statement discriminator.
+    """
+
+    name: str
+    primal: str
+    jvp: str | None = None
+    vjp: tuple[str, ...] | None = None
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["rational_derivative_decl"] = "rational_derivative_decl"
 
 
 class QiecHandlerInterchangeDecl(Statement):
@@ -1662,6 +1706,8 @@ __all__ = [
     "QiecEffectDecl",
     "QiecEffectInstanceDecl",
     "QiecEffectLawDecl",
+    "QiecRationalDerivativeDecl",
+    "QiecScopedOperationDecl",
     "QiecHandlerInterchangeDecl",
     "QiecHandlerImplementation",
     "QiecHandlerDecl",

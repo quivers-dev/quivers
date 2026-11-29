@@ -269,6 +269,15 @@ A total handler must remove the scoped instance before control leaves the block,
 reports `qiec-instance-escape`. Two nested `with instance cell ...` blocks create two instances,
 though the inner name shadows the outer.
 
+## Named static operations
+
+A `scoped_operation` names a checked authored handler, the effect instance
+it handles, and the closed row of its inline computation argument. At a use,
+brackets list the local scalar values the body may read, and parentheses pass
+values to the handler. The result row retains the other declared instances.
+The [Reader example](../../api/qiec/effects.md#static-scoped-operations)
+runs the same body with two nominal instances of one effect.
+
 ## Discharged handlers
 
 A handler whose clauses are written in QVR can be *discharged*: a computation that installs it is

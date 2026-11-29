@@ -64,6 +64,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "scoped_operation_decl"
+        },
+        {
+          "type": "SYMBOL",
           "name": "handler_decl"
         },
         {
@@ -758,6 +762,51 @@
         {
           "type": "STRING",
           "value": "effect_law"
+        },
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "FIELD",
+          "name": "options",
+          "content": {
+            "type": "SYMBOL",
+            "name": "option_block"
+          }
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_newline"
+        }
+      ]
+    },
+    "scoped_operation_decl": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "docs",
+              "content": {
+                "type": "SYMBOL",
+                "name": "doc_comment_group"
+              }
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "scoped_operation"
         },
         {
           "type": "FIELD",

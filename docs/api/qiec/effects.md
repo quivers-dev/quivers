@@ -276,6 +276,69 @@ export completed
 
 ::: quivers.qiec.effects
 
+
+### Checked completion of one Bernoulli branch
+
+`plan_bernoulli_completion` verifies one authored scalar entry that draws
+a Boolean selector and then draws at a distinct Bernoulli site in each arm.
+The inactive distribution for each arm coordinate is declared by its
+original static site and a fixed interior probability. The checked
+fragment requires probabilities that Real literals represent exactly.
+
+The ordinary completed QIEC graph evaluates the active arm before
+drawing the inactive coordinate. It keeps the original selector and
+active request addresses and returns the active arm's saved result.
+Each extended history has three coordinates in selector, active and
+inactive order. For a source atom of mass $m$ and directional derivative
+$\dot m$, the two extended atoms have masses $mg(y)$ and directional
+derivatives $\dot m g(y)$. The fixed Bernoulli kernel has
+$g(0)+g(1)=1$. Summing over the inactive coordinate recovers the original
+mass and derivative. The extended trace itself has a different law.
+
+The planner checks four original histories and their eight extensions
+with the existing finite evaluator. It verifies each raw mass and
+directional derivative and each returned scalar before checking the
+projected law. Both per-replay fuel and exact-number limits apply. A
+separately checked completed graph can be verified against the original
+source and the declared auxiliaries.
+
+```python
+from fractions import Fraction
+
+from quivers.dsl import Compiler, parse
+from quivers.qiec import plan_bernoulli_completion
+
+source = """
+instance random : Random
+
+define trial(p : Real, a : Real, b : Real) : Real !{random} =
+    let z <- perform random.sample[Bool](site("selector"), Bernoulli(p))
+    if z then
+        let x <- perform random.sample[Bool](site("left"), Bernoulli(a))
+        return real(x) + a
+    else
+        let y <- perform random.sample[Bool](site("right"), Bernoulli(b))
+        return real(y) - b
+"""
+module = Compiler(parse(source)).qiec_module
+assert module is not None
+entry, = module.computations
+branch = entry.body.then
+left = branch.then.first.request.origin.static_site
+right = branch.otherwise.first.request.origin.static_site
+completion = plan_bernoulli_completion(
+    module,
+    entry.id,
+    (Fraction(3, 8), Fraction(5, 8), Fraction(3, 4)),
+    (1, 0, 0),
+    ((left, Fraction(1, 4)), (right, Fraction(3, 8))),
+)
+assert len(completion.source) == 4 and len(completion.extended) == 8
+assert completion.projected == completion.source
+```
+
+::: quivers.qiec.bernoulli_completion
+
 ## Handler carrier shapes
 
 `classify_handler_carrier` inspects the actual checked clauses of a
@@ -396,6 +459,37 @@ assert tuple(map(float, result.value)) == (12.0, 5.0)
 ```
 
 ::: quivers.qiec.state_specialization
+
+## Shared suffixes for a closed two-shot handler
+
+`specialize_shared_fork` checks one closed scalar computation whose
+total authored handler invokes two ordered unrestricted resumptions at
+each request. The source is a straight sequence of requests on one
+nominal instance. Scalar arguments can read the preceding response and
+the original input values. The return and the handler clause use checked
+scalar arithmetic. Branches, foreign attachments, and surviving requests
+are outside this fragment.
+
+The projected graph has one computation per lexical suffix. Both shots
+call the next suffix independently, carrying its new response and the
+immutable entry inputs. Later clauses combine the two returned values
+with the original answer expression, which can be nonlinear. At depth
+$n$ the graph retains $7n+1$ computation-node occurrences and executes
+$2^{n+1}-2$ calls with $2^n$ terminal returns on a successful run. The
+first count excludes the embedded scalar expressions. With $k$ carried
+inputs and a clause of $a$ scalar syntax nodes, construction and serialized
+size in syntax nodes include $O(n(k+a))$ occurrences in addition to the
+original request and terminal expressions. The two budget checks concern
+retained computation nodes and unfolded shots separately.
+
+The plan records the original site at each depth. The source reference
+execution can observe its original requests and shot paths. The pure
+residual has fresh ordinary calls at each projected occurrence and
+preserves the closed value and its regular derivative. It emits no
+handled request events. The projection is opt-in and leaves the
+ordinary discharge classifier unchanged.
+
+::: quivers.qiec.shared_continuation
 
 ## Finite laws
 
@@ -595,6 +689,15 @@ staged graph. It records their values and tangents at the supplied
 point. A comparison boundary or an exhausted evaluation reports its
 actual obstacle. A checked equality certifies those two observations
 at that point and direction.
+
+Use `plan.check_output_jvp` to permit shared suffixes in a pointwise
+scalar output comparison. If ordinary discharge retained the selected
+entry because of growth, this check independently confirms the obstacle
+and tries the closed two-shot specialization. The comparison records the
+actual selected graph and its observed value and tangent. Scope or
+budget refusal leaves the alternate comparison unresolved. The ordinary
+plan and its source trace and target evidence remain available through
+the existing interfaces.
 
 <!-- python: run -->
 ```python
@@ -832,6 +935,40 @@ Use `EffectPlan.target_claim_evidence(target)` for a portable receipt that inclu
 ::: quivers.qiec.effect_stage_schema
 
 ## Static scoped operations
+
+Declare a static operation with its named instance, its authored
+elaborator, and the closed effect row of its computation argument.
+Use the name in a handler installation. Brackets at that use list the
+lexical scalar values the body may read. The arguments in parentheses
+set the elaborator's handler parameters. The selected elaborator
+determines the scalar types, and the residual row contains every body
+instance except the selected one.
+
+```qvr
+effect Reader
+    read_value : Unit -> Real
+
+instance reader : Reader
+instance other : Reader
+
+handler fixed for Reader : Real -> Real with (value : Real) [coverage=total, forwards=none, implementation=authored]
+    read_value resumes 1 =>
+        resume(value)
+
+scoped_operation local [instance=reader, elaborator=fixed, body_effects=[reader, other]]
+
+define region(inside : Real, outside : Real, captured : Real) : Real !{} =
+    handle other with fixed(outside) in
+        handle reader with local[captured](inside) in
+            let first <- perform reader.read_value()
+            let second <- perform other.read_value()
+            return first + second + captured
+```
+
+At inputs `(5, 11, 7)`, the result is `23`. The installation takes
+an inline computation argument. A named call in that position is
+outside this checked fragment. The elaborated computation uses the
+ordinary target capability checks.
 
 `elaborate_static_scope` checks one computation argument and installs an
 authored handler around it. The operation declares the computation
@@ -1515,6 +1652,28 @@ then uses $m$ multiplications and $m-1$ additions.
 Storing and comparing a product key also takes work in its tuple payload.
 The result reports actual state, helper call, and suffix arithmetic counts.
 The contraction reports its arithmetic separately.
+
+For one closed ranked factor without arguments,
+`EffectPlan.check_ranked_weighted_elimination` checks its original
+static requests and ordered shots and runs the finite tabulation with
+the actual named operators. Its result records the typed algebra proof,
+the output cell, the proof and state caps, and the measured helper and
+arithmetic work. The native address projection describes a source run.
+The suffix table retains finite state values and their arithmetic.
+This report uses the same carrier for weights and answers. Distinct
+answer carriers use the separate `tabulate_ranked_weighted_answers`
+interface.
+
+An optional `formal_base` asks for a separate proof that the executed
+carrier is the nominal pair of that base type and that its units,
+addition and ordered multiplication are those of a square-zero
+extension. The check verifies every operator entry. Its additional
+proof work has a separate cap. A successful report exposes the constant
+and linear coefficients of the weighted expression in its checked
+weights and terminal values. These finite coefficients do not assign
+a Real JVP to the state transitions or their inputs.
+
+::: quivers.qiec.ranked_elimination
 
 A factor can also initialize its state and tail-call one recursive callee
 under this handler with a nonnegative `Int` literal rank. The callee tests
@@ -2749,6 +2908,22 @@ assert audit.tangent_variance == 3
 assert audit.covariance == Fraction(3, 4)
 ```
 
+Pass `omit_independent_cost=True` to the plan or the moment audit to
+exclude a checked additive cost from one Bernoulli score product. The
+entry binds a pure Real cost before its original score draw and returns
+the nominal Real sum of that binding and a pure Real continuation result.
+The audit keeps the full primal and all direct derivatives. It reads the
+cost from the source scope before the request and uses only its primal
+in the score product. The visit records this cost and its direct tangent.
+
+For a draw with probability $p$ and directional derivative $\dot p$,
+the conditional score has mean
+$(1-p)(-\dot p/(1-p)) + p(\dot p/p)=0$. A cost known before the draw
+thus contributes zero in expectation to that score product. Its
+direct derivative still contributes to the derivative of the return.
+The comparison of tangent variances depends on the cost and the chosen
+point. Omitting a cost can increase the variance.
+
 ::: quivers.qiec.finite_estimator_moments
 
 ## Bias of finite gradient clipping
@@ -2945,6 +3120,16 @@ row-local tangents. Its transpose sums adjoints to the shared prefix
 and returns local adjoints in row order. The plan checks this fragment
 by scalar reference runs in basis directions.
 
+For a selected entry, `Compiler.effect_plan(name).check_bernoulli_batch`
+requests the `finite-bernoulli-batch` stage on the checked discharged
+module. The report identifies both executable graphs and retains the
+batch and the exact row expectation JVPs for the explicitly requested
+shared and local directions. The expectation derivative includes changes
+in history mass. The existing batch limits apply to scalar replay work.
+Ordinary discharge and digest construction have separate costs. The
+method selects this native stage only for the explicit request. Physical
+tensor replay and portable target reporting retain their own entry points.
+
 ```python
 from fractions import Fraction
 from quivers.dsl import Compiler, parse
@@ -2988,6 +3173,12 @@ log probability for each row, even when every row has the same
 probability. The tensor pass retains the original request address and adds
 the row ordinal on each tape. The output reports passes, aggregate source
 steps, and lane steps, which weight each pass by its active row count.
+
+For a straight-line discharged handler, the checked tensor pass can also
+restore fixed call and resumption scopes. Each draw retains its original local
+address, including the shot ordinal, inside the row's tape. A replay must
+provide all of these entries in source order. This fragment requires the same
+sequence of local addresses on every admitted row and every replay choice.
 
 The active source uses addition, subtraction, multiplication, negation,
 and conversion of a Boolean to a Real. The evaluator runs only the selected
@@ -3166,9 +3357,16 @@ defined, including at zero seeds. A rule may divide by the square of a
 divisor already checked by the primal. When the checker cannot establish
 domain coverage, it raises `RationalLawUnsupported`.
 
+An `effect_law` declaration with a `primal` names derivative actions in
+QVR. Give a `jvp`, a positional `vjp` list, or both. Each name refers
+to an authored computation. For a closed wrapper around a handled
+operation, the rule concerns that wrapper's denotation with its chosen
+handler. Reverse actions may repeat when coordinates have identical
+derivatives. A nullary primal takes an empty reverse list.
+
 ```python
 from quivers.dsl import Compiler, parse
-from quivers.qiec import check_rational_derivative_rule
+from quivers.qiec import EffectDerivativeRequest, Rational, check_rational_derivative_rule
 
 source = """
 define ratio(x : Real, y : Real) : Real !{} =
@@ -3182,14 +3380,22 @@ define pull_x(x : Real, y : Real, seed : Real) : Real !{} =
 
 define pull_y(x : Real, y : Real, seed : Real) : Real !{} =
     return (0.0 - seed * x) / (y * y)
+
+effect_law ratio_rule [primal=ratio, jvp=push, vjp=[pull_x, pull_y]]
 """
-module = Compiler(parse(source), module_name="checked-ratio-rule").qiec_module
+compiler = Compiler(parse(source), module_name="checked-ratio-rule")
+module = compiler.qiec_module
 assert module is not None
-decision = check_rational_derivative_rule(
-    module, "ratio", jvp="push", vjp=("pull_x", "pull_y")
-)
+rule = compiler.authored_derivative_rule("ratio_rule")
+decision = check_rational_derivative_rule(module, rule)
 assert decision.certified
 assert decision.domain_polynomial == (((0, 1), 1),)
+receipt = compiler.effect_plan("ratio").target_derivative_evidence(
+    EffectDerivativeRequest(target="stan", rule=rule)
+)
+assert receipt.rule_status == "checked"
+assert receipt.rule_domain == (((0, 1), Rational.of(1)),)
+assert not receipt.emission.refusals
 ```
 
 A `RationalDerivativeDeclaration` identifies its primal, forward action,

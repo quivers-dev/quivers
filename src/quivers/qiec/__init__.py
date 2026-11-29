@@ -204,10 +204,12 @@ from quivers.qiec.handler_interchange import (
     check_finite_handler_interchange,
 )
 from quivers.qiec.effect_plan import (
+    EffectBernoulliBatchCheck,
     EffectExecutionStage,
     EffectInterchangeReport,
     EffectJvpCheck,
     EffectLawReport,
+    EffectOutputJvpCheck,
     EffectPlan,
     EffectTargetReport,
     checked_effect_plan,
@@ -250,6 +252,11 @@ from quivers.qiec.mixed_site_gradients import (
 from quivers.qiec.mixed_estimator_moments import (
     MixedSiteGradientMoments,
     audit_mixed_site_gradient_moments,
+)
+from quivers.qiec.bernoulli_completion import (
+    BernoulliCompletion,
+    BernoulliCompletionAtom,
+    plan_bernoulli_completion,
 )
 from quivers.qiec.finite_marginalization import (
     FisherMarginalization,
@@ -525,6 +532,11 @@ from quivers.qiec.polynomial_laws import (
     PolynomialLawUnsupported,
     check_polynomial_law,
 )
+from quivers.qiec.ranked_elimination import (
+    FiniteFormalDualValue,
+    RankedWeightedEliminationCheck,
+    check_ranked_weighted_elimination,
+)
 from quivers.qiec.rational_laws import (
     RationalLawDecision,
     RationalLawLimit,
@@ -698,6 +710,12 @@ from quivers.qiec.serialization import (
     from_data,
     loads,
     to_data,
+)
+from quivers.qiec.shared_continuation import (
+    SharedForkLimit,
+    SharedForkPlan,
+    SharedForkUnsupported,
+    specialize_shared_fork,
 )
 from quivers.qiec.state_specialization import (
     StateSpecializationLimit,
@@ -1362,10 +1380,12 @@ __all__ += [
 ]
 __all__ += ["ClauseCarrierShape", "HandlerCarrierShape", "classify_handler_carrier"]
 __all__ += [
+    "EffectBernoulliBatchCheck",
     "EffectExecutionStage",
     "EffectInterchangeReport",
     "EffectJvpCheck",
     "EffectLawReport",
+    "EffectOutputJvpCheck",
     "EffectPlan",
     "EffectClaimRecord",
     "EffectDerivativeRequest",
@@ -1400,6 +1420,11 @@ __all__ += [
     "plan_mixed_site_gradient",
     "MixedSiteGradientMoments",
     "audit_mixed_site_gradient_moments",
+]
+__all__ += [
+    "BernoulliCompletion",
+    "BernoulliCompletionAtom",
+    "plan_bernoulli_completion",
 ]
 __all__ += ["FisherMarginalization", "FisherOutcome", "marginalize_bernoulli_unit"]
 __all__ += [
@@ -1481,6 +1506,9 @@ __all__ += [
     "FiniteSourceEliminationResult",
     "FiniteSourceFactor",
     "RankedWeightedAddressEvidence",
+    "FiniteFormalDualValue",
+    "RankedWeightedEliminationCheck",
+    "check_ranked_weighted_elimination",
     "check_finite_algebra",
     "eliminate_finite",
     "eliminate_finite_source",
@@ -1489,6 +1517,10 @@ __all__ += [
     "StateSpecializationLimit",
     "StateSpecializationUnsupported",
     "specialize_recursive_state",
+    "SharedForkLimit",
+    "SharedForkPlan",
+    "SharedForkUnsupported",
+    "specialize_shared_fork",
 ]
 __all__ += [
     "PolynomialLawCounterexample",

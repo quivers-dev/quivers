@@ -172,6 +172,8 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecEffectDecl,
     QiecEffectInstanceDecl,
     QiecEffectLawDecl,
+    QiecRationalDerivativeDecl,
+    QiecScopedOperationDecl,
     QiecHandlerInterchangeDecl,
     QiecEffectRef,
     QiecEffectRequest,
@@ -1026,6 +1028,15 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         return _emit_qiec_effect_decl(stmt, indent)
     if isinstance(stmt, QiecEffectInstanceDecl):
         return _emit_qiec_effect_instance_decl(stmt, indent)
+    if isinstance(stmt, QiecRationalDerivativeDecl):
+        options = [f"primal={stmt.primal}"]
+        if stmt.jvp is not None:
+            options.append(f"jvp={stmt.jvp}")
+        if stmt.vjp is not None:
+            options.append(f"vjp=[{', '.join(stmt.vjp)}]")
+        return _with_docs(
+            stmt.docs, indent, f"effect_law {stmt.name} [{', '.join(options)}]"
+        )
     if isinstance(stmt, QiecHandlerInterchangeDecl):
         lines = _doc_lines(stmt.docs, indent)
         lines.append(
@@ -1033,6 +1044,14 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
             f"[interchange=[{stmt.left}, {stmt.right}]]"
         )
         return "\n".join(lines)
+    if isinstance(stmt, QiecScopedOperationDecl):
+        effects = ", ".join(stmt.body_effects)
+        return _with_docs(
+            stmt.docs,
+            indent,
+            f"scoped_operation {stmt.name} [instance={stmt.instance}, "
+            f"elaborator={stmt.elaborator}, body_effects=[{effects}]]",
+        )
     if isinstance(stmt, QiecEffectLawDecl):
         lines = _doc_lines(stmt.docs, indent)
         operations = ", ".join(stmt.operations)
