@@ -58,9 +58,9 @@ result at the site's address. The name can denote a distribution family or a
 morphism that constructs a law. A `program` operation instantiates a template,
 substitutes its arguments, and renames its bindings at the call site. An
 `apply` operation runs the ordered steps of a static recipe, which can contain
-both pure and probabilistic steps. If the name does not resolve to a static
-recipe, `apply` can use the term passed to a `Mor[A, B]` parameter.
-An addressed call retains a separate call frame.
+both pure and probabilistic steps. A direct application of a lexical
+`Mor[A, B]` parameter uses its checked argument, even when a global recipe
+has the same name. An addressed call retains a separate call frame.
 
 An `observe` step associates an observation with a checked law and scores that
 value. Its binding identifies the observation in the model’s entry interface.

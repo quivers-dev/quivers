@@ -70,6 +70,12 @@ A direct distribution draw becomes `let z <- sample Normal(...)`. A program
 instantiation becomes `let z <- program prior(...)`, and an application of a
 static recipe becomes `let z <- apply recipe`.
 
+The migration reports a source location if a draw or observation names
+both a lexical `Mor[A, B]` parameter and a global recipe. The predecessor
+could expand the global recipe at that step. Current syntax resolves a
+direct application of the formal in its lexical scope, so migrating this
+case requires disambiguating the predecessor source.
+
 When a direct draw names a law known only to a compilation-local catalog,
 the CLI reports the position of that name. For source already migrated to
 the `named-law-values` intermediate revision, the Python function

@@ -225,6 +225,7 @@ from quivers.dsl.composite_lets import (
     ScanCall,
     is_learned_scan_init,
     positions_let_call,
+    refuse_program_cell_calls,
     scan_let_call,
 )
 from quivers.dsl.family_schemas import PARAMETER_ALIASES
@@ -3939,6 +3940,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 )
             except TemplateError as error:
                 self._fail(node, error.message, code="qiec-program")
+            try:
+                refuse_program_cell_calls(steps, self._program_declarations)
+            except StepResolutionError as error:
+                self._fail(node, error.detail, code="qiec-program")
             self._elaborate_steps(steps, scope, state)
         finally:
             for name in introduced:
