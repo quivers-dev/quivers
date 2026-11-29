@@ -359,6 +359,49 @@ def test_discharged_fixed_shots_can_run_on_one_physical_tensor_axis():
         accumulated_tangents, tensor(moment.tangent for moment in moments)
     )
 
+    generator = torch.Generator().manual_seed(17)
+    sample = axis.sample(shared, parameters, generator=generator)
+    reference = torch.Generator().manual_seed(17)
+    first_choices = torch.bernoulli(parameters[:, 0], generator=reference).bool()
+    second_choices = torch.bernoulli(1 - parameters[:, 0], generator=reference).bool()
+    assert not torch.equal(first_choices, second_choices)
+    assert torch.equal(generator.get_state(), reference.get_state())
+    sampled_histories = tuple(
+        tuple(zip(addresses, bits, strict=True))
+        for bits in zip(first_choices.tolist(), second_choices.tolist(), strict=True)
+    )
+    assert tuple(tape.choices for tape in sample.tapes) == sampled_histories
+    torch.testing.assert_close(
+        sample.values,
+        tensor(
+            law[history][1].value
+            for law, history in zip(oracles, sampled_histories, strict=True)
+        ),
+    )
+
+    def sampled_replay(rows):
+        result = axis.replay(shared, rows, sample.tapes)
+        return result.values, result.log_scores.sum(dim=1)
+
+    _, transpose = torch.func.vjp(sampled_replay, parameters)
+    return_weights, score_weights = (2, -3), (-1, 4)
+    (adjoints,) = transpose((tensor(return_weights), tensor(score_weights)))
+    expected_adjoints = []
+    for index, (point, history) in enumerate(
+        zip(points, sampled_histories, strict=True)
+    ):
+        (_, first), (_, second) = history
+        key = (((site, (), (0,)), first), ((site, (), (1,)), second))
+        row = []
+        for basis in ((1, 0), (0, 1)):
+            mass, value = _oracle(site, point, basis)[key]
+            row.append(
+                return_weights[index] * value.tangent
+                + score_weights[index] * mass.tangent / mass.value
+            )
+        expected_adjoints.append(tensor(row))
+    torch.testing.assert_close(adjoints, torch.stack(expected_adjoints))
+
     changed = []
     for tape in tapes:
         first, second = tape.choices
