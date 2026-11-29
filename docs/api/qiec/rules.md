@@ -468,6 +468,29 @@ the union of the rows of its reachable constructors. Its checked companion
 retains the chosen rule, effect instance, and handler identities. It
 rechecks the unchanged child call when restored.
 
+### Binding a value across two lexical premises
+
+The same declaration accepts a contiguous binary rule that removes
+the named prefix from its right premise and preserves the result form. For
+instance, `pre_fold=combine(Wrap, cell, thread)` can interpret a rule
+with premises `span(I,K,Intro,lex)` and `span(K,J,Wrap(S),lex)` and
+conclusion `span(I,J,S,lex)`.
+
+The action takes the left premise's interpreted value followed by the
+unchanged indexed proof for the right premise. The fold evaluates the
+left premise once. The action installs the named handler with that
+value as its only argument and interprets the right proof once inside
+the installation. The right premise's requests reach that handler.
+Requests before the installation and after its return keep their
+enclosing scope. The unary form continues to use literal handler
+arguments.
+
+The checked companion reconstructs both calls and verifies the exact
+handler and instance identities. A copied result can be read more than
+once, while reinterpreting an effectful premise would execute its
+requests again. The existing packed-proof provider is available on the
+native execution path.
+
 ## Binding
 
 Terms of a structural signature use de Bruijn indices.

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Ordered lexical binding.** An indexed binary pre-fold can evaluate a left lexical premise and use its value as the handler argument when interpreting the raw right proof.
 - **Checked Normal score estimators.** Use a local domination check for scalar Normal score actions, including bounded models that combine them with finite estimators and reparameterized draws.
 - **Conditioned finite gradient estimators.** Average an exact finite estimator over unretained script choices and report the covariance reduction while preserving its mean.
 - **Exact derivatives of least fixed points.** Certify the least positive solution of a coupled polynomial system and solve its parameter derivative in exact rational arithmetic.
