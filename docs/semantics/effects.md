@@ -640,3 +640,33 @@ The size of a rational coefficient affects arithmetic cost. Exact
 forward differentiation keeps one tangent per scalar and uses the same
 replay schedule. The path cap refuses before adding an alternative
 that exceeds it.
+
+### 8.8 Limits of sampled and logarithmic representations
+
+Suppose an estimator has access to an unknown probability $p$ through at
+most $n$ independent Bernoulli draws and may use independent auxiliary
+randomness. Assume its return has finite absolute expectation.
+Preallocate $n$ draws and ignore the unused suffix if the estimator stops
+early. For each binary draw sequence $b$, let $a_b$ be the estimator's
+conditional mean over the auxiliary randomness, and let $|b|$ count the
+ones. On $0<p<1$ the expected estimate is the polynomial
+
+$$
+\sum_{b\in\{0,1\}^n} a_b\,p^{|b|}(1-p)^{n-|b|}.
+$$
+
+For a Bernoulli draw the logarithm of its expectation is $\log p$.
+Its derivative of order $n+1$ is $(-1)^n n!/p^{n+1}$, which is nonzero
+throughout $(0,1)$. Thus a bounded-draw estimator with sampling-only
+access to the law cannot be unbiased for the logarithm of an
+expectation on an open interval of Bernoulli probabilities. A checked
+finite plan that enumerates a known law can compute the logarithm
+from the resulting positive mass.
+
+A pointwise logarithmic weight also loses linear tangent information at
+zero. For $w_a(t)=at$ with $a>0$ and $t\geq 0$, the stored logarithmic
+weight at $t=0$ is $-\infty$ for every $a$, while the right derivative in
+linear coordinates is $a$. Recovering this derivative requires
+information beyond the stored point value. The signed logarithmic dual
+carrier retains the tangent in its own lane even when the primal weight
+is zero.

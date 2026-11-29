@@ -294,6 +294,10 @@ from quivers.qiec.finite_estimator_moments import (
     FiniteBernoulliEstimatorMoments,
     audit_bernoulli_gradient_moments,
 )
+from quivers.qiec.binary_concrete_bias import (
+    BinaryConcreteBiasAudit,
+    audit_binary_concrete_bias,
+)
 from quivers.qiec.finite_straight_through import (
     FiniteStraightThroughBernoulliAudit,
     audit_straight_through_bernoulli_gradient,
@@ -1433,6 +1437,8 @@ __all__ += [
     "BernoulliEstimatorOutcome",
     "FiniteBernoulliEstimatorMoments",
     "audit_bernoulli_gradient_moments",
+    "BinaryConcreteBiasAudit",
+    "audit_binary_concrete_bias",
     "FiniteStraightThroughBernoulliAudit",
     "audit_straight_through_bernoulli_gradient",
 ]
