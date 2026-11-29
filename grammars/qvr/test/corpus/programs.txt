@@ -3,7 +3,7 @@ minimal program
 ==================
 
 program p : A -> B
-    sample x <- f
+    let x <- sample f
     return x
 
 ---
@@ -17,6 +17,7 @@ program p : A -> B
       (identifier))
     (sample_step
       (identifier)
+      (identifier)
       (identifier))
     (return_step
       (identifier))))
@@ -26,7 +27,7 @@ program with static and typed runtime parameters
 ==================
 
 program q[s : FinSet, sp : Space, ob : Object, m : Mor[A, B * C]](alpha : Real, beta : Real, n : Nat) : A -> B [n_steps=4]
-    sample x <- f
+    let x <- sample f
     return x
 
 ---
@@ -76,6 +77,7 @@ program q[s : FinSet, sp : Space, ob : Object, m : Mor[A, B * C]](alpha : Real, 
           (integer))))
     (sample_step
       (identifier)
+      (identifier)
       (identifier))
     (return_step
       (identifier))))
@@ -85,11 +87,11 @@ sample step forms
 ==================
 
 program draws : A -> B
-    sample x <- f
-    sample (y, z) <- g
-    sample v : Item <- Normal(0.0, 1.0)
-    sample u <- prior(theta[N], -1.0, 2.5e-3) [iid]
-    sample mix <- Mixture([0.3, 0.7], [PointMass(0), Poisson(rate)])
+    let x <- sample f
+    let (y, z) <- sample g
+    let v : Item <- sample Normal(0.0, 1.0)
+    let u <- sample prior(theta[N], -1.0, 2.5e-3) [iid]
+    let mix <- sample Mixture([0.3, 0.7], [PointMass(0), Poisson(rate)])
     return x
 
 ---
@@ -103,22 +105,26 @@ program draws : A -> B
       (identifier))
     (sample_step
       (identifier)
+      (identifier)
       (identifier))
     (sample_step
       (var_tuple
         (identifier)
         (identifier))
+      (identifier)
       (identifier))
     (sample_step
       (identifier)
       (object_atom
         (identifier))
       (identifier)
+      (identifier)
       (signed_number
         (float))
       (signed_number
         (float)))
     (sample_step
+      (identifier)
       (identifier)
       (identifier)
       (bracket_index_arg
@@ -133,6 +139,7 @@ program draws : A -> B
         (option_entry
           (identifier))))
     (sample_step
+      (identifier)
       (identifier)
       (identifier)
       (list_arg
@@ -236,7 +243,7 @@ let and score steps
 ==================
 
 program scored (alpha : Real) : A -> B
-    sample x <- f
+    let x <- sample f
     let logit = log(p) - log(1.0 - p)
     score pen = logit * alpha
     return x
@@ -255,6 +262,7 @@ program scored (alpha : Real) : A -> B
     (object_atom
       (identifier))
     (sample_step
+      (identifier)
       (identifier)
       (identifier))
     (let_step
@@ -286,13 +294,13 @@ return tuple forms
 ==================
 
 program plain_tuple : A -> B * C
-    sample m <- f
-    sample s <- g
+    let m <- sample f
+    let s <- sample g
     return (m, s)
 
 program labeled_tuple : A -> B * C
-    sample m <- f
-    sample s <- g
+    let m <- sample f
+    let s <- sample g
     return (mu: m, sigma: s)
 
 ---
@@ -309,8 +317,10 @@ program labeled_tuple : A -> B * C
         (identifier)))
     (sample_step
       (identifier)
+      (identifier)
       (identifier))
     (sample_step
+      (identifier)
       (identifier)
       (identifier))
     (return_step
@@ -328,8 +338,10 @@ program labeled_tuple : A -> B * C
         (identifier)))
     (sample_step
       (identifier)
+      (identifier)
       (identifier))
     (sample_step
+      (identifier)
       (identifier)
       (identifier))
     (return_step
@@ -346,7 +358,7 @@ call step binding a named computation
 ==================
 
 program calls : A -> B
-    sample m <- f
+    let m <- sample f
     let total <- helper[Real](m, 2.0)
     let plain <- nullary()
     let sized <- padded[3](total)
@@ -362,6 +374,7 @@ program calls : A -> B
     (object_atom
       (identifier))
     (sample_step
+      (identifier)
       (identifier)
       (identifier))
     (call_step

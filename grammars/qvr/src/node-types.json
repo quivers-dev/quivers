@@ -225,12 +225,54 @@
           }
         ]
       },
-      "name": {
+      "index": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "continuous_constructor",
+            "named": true
+          },
+          {
+            "type": "discrete_constructor",
+            "named": true
+          },
+          {
+            "type": "object_atom",
+            "named": true
+          },
+          {
+            "type": "object_coproduct",
+            "named": true
+          },
+          {
+            "type": "object_effect_apply",
+            "named": true
+          },
+          {
+            "type": "object_paren",
+            "named": true
+          },
+          {
+            "type": "object_product",
+            "named": true
+          },
+          {
+            "type": "object_slash",
+            "named": true
+          }
+        ]
+      },
+      "vars": {
         "multiple": false,
         "required": true,
         "types": [
           {
             "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "var_tuple",
             "named": true
           }
         ]
@@ -11042,6 +11084,16 @@
           }
         ]
       },
+      "operation": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
       "options": {
         "multiple": false,
         "required": false,
@@ -13265,10 +13317,6 @@
   },
   {
     "type": "rules",
-    "named": false
-  },
-  {
-    "type": "sample",
     "named": false
   },
   {

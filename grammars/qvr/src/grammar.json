@@ -15743,8 +15743,29 @@
       "members": [
         {
           "type": "STRING",
-          "value": "sample"
+          "value": "let"
         },
+        {
+          "type": "SYMBOL",
+          "name": "_model_draw_binder"
+        },
+        {
+          "type": "FIELD",
+          "name": "operation",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_model_draw_tail"
+        }
+      ]
+    },
+    "_model_draw_binder": {
+      "type": "SEQ",
+      "members": [
         {
           "type": "FIELD",
           "name": "vars",
@@ -15781,7 +15802,12 @@
         {
           "type": "STRING",
           "value": "<-"
-        },
+        }
+      ]
+    },
+    "_model_draw_tail": {
+      "type": "SEQ",
+      "members": [
         {
           "type": "FIELD",
           "name": "morphism",
@@ -16065,16 +16091,8 @@
           "value": "let"
         },
         {
-          "type": "FIELD",
-          "name": "name",
-          "content": {
-            "type": "SYMBOL",
-            "name": "identifier"
-          }
-        },
-        {
-          "type": "STRING",
-          "value": "<-"
+          "type": "SYMBOL",
+          "name": "_model_draw_binder"
         },
         {
           "type": "FIELD",
