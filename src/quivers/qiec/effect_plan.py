@@ -61,6 +61,7 @@ from quivers.qiec.effect_stage_schema import (
     EffectTargetOutputEvidence,
     EffectTargetOutputRecord,
     EffectTargetRankedEvidence,
+    EffectWeightedValueEvidence,
     _ClaimStatus,
     _HELPER_MANIFEST_TARGETS,
     _HelperProjection,
@@ -1610,6 +1611,108 @@ class EffectPlan:
             )
         return expected
 
+    def weighted_value_evidence(
+        self, request: WeightedValueRequest
+    ) -> EffectWeightedValueEvidence:
+        """Record the source-bound selection of an isolated weighted stage.
+
+        Parameters
+        ----------
+        request : WeightedValueRequest
+            The nominal source entry, operators, observation and work limits.
+
+        Returns
+        -------
+        EffectWeightedValueEvidence
+            The detached graph identity, source sites and structural counts.
+
+        Raises
+        ------
+        ValueError
+            If the request names another source computation or has invalid limits.
+        FiniteLawUnsupported
+            If the source or observation is outside the weighted fragment.
+        FiniteLawLimit
+            If selection exceeds a checked construction or occurrence limit.
+        """
+        projection = self.select_weighted_value(request)
+        cost = projection.cost
+        return EffectWeightedValueEvidence(
+            source_digest=projection.source_digest,
+            staged_digest=_module_digest(projection.executable),
+            computation=self.computation,
+            request_digest=_weighted_value_request_digest(request),
+            stage=projection.stage,
+            observation="returned-value",
+            request_sites=projection.request_sites,
+            resume_sites=projection.resume_sites,
+            syntax_nodes=cost.syntax_nodes,
+            operand_slots=cost.operand_slots,
+            outer_operands=cost.outer_operands,
+            requests=cost.requests,
+            occurrences=cost.occurrences,
+            leaves=cost.leaves,
+        )
+
+    def verify_weighted_value_evidence(
+        self,
+        evidence: EffectWeightedValueEvidence,
+        *,
+        request: WeightedValueRequest,
+        executable: QiecModule | None = None,
+    ) -> EffectWeightedValueEvidence:
+        """Rebuild a detached weighted receipt under the verifier's request.
+
+        Parameters
+        ----------
+        evidence : EffectWeightedValueEvidence
+            The inert stage receipt.
+        request : WeightedValueRequest
+            The independently expected entry, operators, scope and limits.
+        executable : QiecModule or None
+            A separately received graph to compare by canonical encoding.
+
+        Returns
+        -------
+        EffectWeightedValueEvidence
+            The freshly rebuilt matching receipt.
+
+        Raises
+        ------
+        ValueError
+            If the source, request, graph or structural observations differ.
+        TypeError
+            If the receipt, request or executable has an unsupported type.
+        FiniteLawUnsupported
+            If the expected source or observation is outside the fragment.
+        FiniteLawLimit
+            If selection exceeds an independently expected limit.
+        """
+        if not isinstance(evidence, EffectWeightedValueEvidence) or not isinstance(
+            request, WeightedValueRequest
+        ):
+            raise TypeError("weighted value verification needs a receipt and request")
+        if executable is not None and not isinstance(executable, QiecModule):
+            raise TypeError("weighted value verification needs a QIEC executable")
+        if (
+            evidence.source_digest != _module_digest(self.bundle.module)
+            or evidence.computation != self.computation
+        ):
+            raise ValueError(
+                "weighted value evidence names a different source or entry"
+            )
+        if evidence.request_digest != _weighted_value_request_digest(request):
+            raise ValueError("weighted value evidence names a different request")
+        expected = self.weighted_value_evidence(request)
+        if evidence != expected:
+            raise ValueError("weighted value evidence disagrees with checked selection")
+        if (
+            executable is not None
+            and _module_digest(executable) != expected.staged_digest
+        ):
+            raise ValueError("weighted value executable differs from checked selection")
+        return expected
+
     def check_ranked_weighted_addresses(
         self, algebra: FiniteAlgebra
     ) -> RankedWeightedAddressEvidence:
@@ -2936,6 +3039,39 @@ def _native_digest(data: object) -> str:
     from quivers.qiec.serialization import dumps
 
     return sha256(dumps(data).encode("utf-8")).hexdigest()
+
+
+def _weighted_value_request_digest(request: WeightedValueRequest) -> str:
+    """Identify the exact weighted stage selection requested by the verifier.
+
+    Parameters
+    ----------
+    request : WeightedValueRequest
+        The nominal entry, operators, observation and work limits.
+
+    Returns
+    -------
+    str
+        The canonical selection digest.
+
+    Raises
+    ------
+    ValueError
+        If either work limit is outside its positive integer carrier.
+    """
+    _validate_limit("max_syntax_nodes", request.max_syntax_nodes)
+    _validate_limit("max_occurrences", request.max_occurrences)
+    return _native_digest(
+        (
+            "weighted-value-request-v1",
+            request.computation,
+            request.addition,
+            request.action,
+            request.observation,
+            format(request.max_syntax_nodes, "x"),
+            format(request.max_occurrences, "x"),
+        )
+    )
 
 
 def _native_rationals(

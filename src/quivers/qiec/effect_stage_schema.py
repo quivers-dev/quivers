@@ -13,7 +13,7 @@ from quivers.qiec.contracts import DerivativeSemantics, Rational
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.effect_law_schema import EffectLawEvidence, EffectLawObligation
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
-from quivers.qiec.identifiers import ComputationId
+from quivers.qiec.identifiers import ComputationId, SiteId
 
 type _Stage = Literal[
     "direct",
@@ -997,6 +997,76 @@ class EffectNativeObservationEvidence(QiecModel):
             )
 
 
+class EffectWeightedValueEvidence(QiecModel):
+    """An inert receipt of selecting a checked weighted returned-value graph.
+
+    Verification selects the graph again from the original source under an
+    independent request. The receipt makes a structural claim about the graph
+    and its complete occurrence schedule. It records no point evaluation.
+
+    Parameters
+    ----------
+    source_digest, staged_digest : str
+        The canonical digests of the checked source and selected graph.
+    computation : ComputationId
+        The original nominal entry.
+    request_digest : str
+        The canonical digest of the entry, operators, scope and exact limits.
+    stage : {"weighted-shared-value"}
+        The checked weighted sharing rule.
+    observation : {"returned-value"}
+        The observation for which the graph was selected.
+    request_sites, resume_sites : tuple of SiteId
+        The original written sites in their selected order.
+    syntax_nodes, operand_slots, outer_operands : int
+        The measured syntax, ordinary call operand slots, and generated slots
+        forwarding unchanged outer arguments.
+    requests, occurrences, leaves : int
+        The complete weighted request, resumption and terminal counts. These
+        exclude the internal execution work of named helpers.
+    """
+
+    source_digest: str
+    staged_digest: str
+    computation: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    request_digest: str
+    stage: Literal["weighted-shared-value"]
+    observation: Literal["returned-value"]
+    request_sites: tuple[SiteId, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    resume_sites: tuple[SiteId, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    syntax_nodes: int
+    operand_slots: int
+    outer_operands: int
+    requests: int
+    occurrences: int
+    leaves: int
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Check the detached digest, ordered source sites and count shapes.
+
+        Raises
+        ------
+        ValueError
+            If a digest, set of written sites or count is malformed.
+        """
+        self._validate_recursive_fields()
+        digests = self.source_digest, self.staged_digest, self.request_digest
+        if any(re.fullmatch(r"[0-9a-f]{64}", digest) is None for digest in digests):
+            raise ValueError("weighted value evidence needs lowercase SHA-256 digests")
+        for sites in (self.request_sites, self.resume_sites):
+            if not sites or len(set(sites)) != len(sites):
+                raise ValueError("weighted value evidence needs distinct written sites")
+        positive = self.syntax_nodes, self.requests, self.occurrences, self.leaves
+        slots = self.operand_slots, self.outer_operands
+        if (
+            any(type(count) is not int or count < 1 for count in positive)
+            or any(type(count) is not int or count < 0 for count in slots)
+            or self.outer_operands > self.operand_slots
+        ):
+            raise ValueError("weighted value evidence has invalid counts")
+
+
 def _validate_claim_limits(max_assignments: int, max_work: int, fuel: int) -> None:
     """Check the bounds used by the exact claim checkers.
 
@@ -1033,4 +1103,5 @@ __all__ = [
     "EffectTargetOutputEvidence",
     "EffectTargetOutputRecord",
     "EffectTargetRankedEvidence",
+    "EffectWeightedValueEvidence",
 ]

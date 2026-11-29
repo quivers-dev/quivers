@@ -236,6 +236,7 @@ from quivers.qiec.effect_stage_schema import (
     EffectTargetOutputEvidence,
     EffectTargetOutputRecord,
     EffectTargetRankedEvidence,
+    EffectWeightedValueEvidence,
 )
 from quivers.qiec.bernoulli_estimators import (
     BernoulliBranch,
@@ -1460,6 +1461,7 @@ __all__ += [
     "EffectTargetOutputRecord",
     "EffectTargetRankedEvidence",
     "EffectTargetReport",
+    "EffectWeightedValueEvidence",
     "checked_effect_plan",
 ]
 __all__ += [
