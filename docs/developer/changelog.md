@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Checked normalized branch completion.** Add a fixed inactive Bernoulli draw and verify the original addressed law and derivative under projection.
+- **Authored rational derivative rules.** Name nominal primal, JVP and VJP computations in QVR and use the existing checked derivative evidence request.
+- **Checked ranked elimination evidence.** Bind the ordered native address schedule to the executed finite result, verified algebra and work. An optional exhaustive check verifies formal dual coefficients.
 - **Shared closed two-shot continuations.** Keep a reusable typed suffix for each checked request and execute every original shot in order.
 - **Checked native effect stages.** Effect plans can check an addressed Bernoulli batch or select a compact shared stage for a closed scalar output derivative.
 - **Checked lexical prefix handling.** A unary interpretation can pass its original typed proof child to a checked authored handler before folding it.
