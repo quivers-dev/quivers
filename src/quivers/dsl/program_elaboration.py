@@ -3535,6 +3535,31 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         state.current_site_cell[0] = name
         state.pending_alphabet_cell[0] = None
         distribution = self._step_distribution(step, scope, state, name)
+        self._bind_sample(step, name, distribution, scope, state)
+
+    def _bind_sample(
+        self: _Elaborator,
+        step: SampleStep,
+        name: str,
+        distribution: DistributionValue,
+        scope: _Scope,
+        state: _ProgramState,
+    ) -> None:
+        """Bind a checked law at the draw's outward Random address.
+
+        Parameters
+        ----------
+        step : SampleStep
+            Source of the outward address.
+        name : str
+            Binder and site label.
+        distribution : DistributionValue
+            The checked law at the site.
+        scope : _Scope
+            The scope receiving the draw.
+        state : _ProgramState
+            The program's Random instance and accumulating site records.
+        """
         if state.pending_alphabet_cell[0] is not None:
             state.alphabets[name] = state.pending_alphabet_cell[0]
         sampled = self._sampled_type(distribution)
@@ -6983,6 +7008,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             support, or the block lies inside a grouped marginalization
             without sharing its group's extent.
         """
+        draw = _marginal_draw(step)
+        if draw is not None:
+            self._elaborate_marginal_draw(step, draw, scope, state)
+            return
         reduction = step.reduction or "logsumexp"
         if reduction not in MARGINAL_REDUCTIONS:
             self._fail(
@@ -7179,6 +7208,147 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         self._add_weight(
             weight_scope.weight_instance_cell[0], marginal_weight, scope, state, step
         )
+
+    def _elaborate_marginal_draw(
+        self: _Elaborator,
+        step: MarginalizeStep,
+        draw: SampleStep,
+        scope: _Scope,
+        state: _ProgramState,
+    ) -> None:
+        """Lower a finite mixture to one outward Random request.
+
+        The components are pure typed values. Normalizing their weighted
+        sum gives the law of the original draw after projecting out the
+        categorical coordinate.
+
+        Parameters
+        ----------
+        step : MarginalizeStep
+            The finite prior and its scope.
+        draw : SampleStep
+            The prior-dependent draw whose binder survives projection.
+        scope : _Scope
+            The enclosing scope receiving the resulting draw.
+        state : _ProgramState
+            The source program's accumulating state.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the source or its checked types leave the scalar
+            Categorical/Normal fragment.
+        """
+        if (
+            scope.outer is not None
+            or state.markov_row_cell[0] is not None
+            or step.index is not None
+            or step.over is not None
+            or step.over_objs
+            or step.reduction is not None
+            or len(draw.vars) != 1
+            or draw.morphism in self._program_declarations
+        ):
+            self._fail(
+                step,
+                "a dependent marginal draw requires a single ungrouped "
+                "probability kernel at the program scope",
+                code="qiec-program",
+            )
+        state.current_site_cell[0] = step.var
+        state.pending_alphabet_cell[0] = None
+        prior = self._step_distribution(step, scope, state, step.var)
+        if (
+            prior.family != FAMILIES["Categorical"].id
+            or self._sampled_type(prior) != INT
+            or len(prior.arguments) != 1
+            or prior.arguments[0][0] not in {"logits", "probs"}
+        ):
+            self._fail(
+                step,
+                "a dependent marginal draw requires a scalar Categorical "
+                "prior with exactly one parameterization",
+                code="qiec-program",
+            )
+        ((parameter, weights),) = prior.arguments
+        shape = tensor_shape(self._value_type(weights, scope.context(), step))
+        if shape is None or shape[0] != REAL or len(shape[1]) != 1:
+            self._fail(
+                step,
+                "a dependent marginal draw requires one finite prior axis",
+                code="qiec-program",
+            )
+        (extent,) = shape[1]
+        if (
+            not isinstance(extent, IndexLiteral)
+            or type(extent.value) is not int
+            or extent.value <= 0
+        ):
+            self._fail(
+                step,
+                "a dependent marginal draw requires a positive known prior extent",
+                code="qiec-program",
+            )
+        (label,) = draw.vars
+        latent = Local(name=step.var, type=INT)
+        component_scope = _Scope(outer=scope, locals={step.var: latent})
+        state.current_site_cell[0] = label
+        state.pending_alphabet_cell[0] = None
+        component = self._step_distribution(draw, component_scope, state, label)
+        if (
+            component.family != FAMILIES["Normal"].id
+            or self._sampled_type(component) != REAL
+        ):
+            self._fail(
+                draw,
+                "a dependent marginal draw requires a scalar Normal component",
+                code="qiec-program",
+            )
+        path = ("programs", state.declaration.name, "sites", label, "distribution")
+        if parameter == "logits":
+            peak = Reduction(operator="max", value=weights, result_type=REAL)
+            centered = self._primitive(
+                "sub_real", (weights, peak), step, (*path, "center-logits"), (extent,)
+            )
+            weights = self._primitive(
+                "exp", (centered,), step, (*path, "prior-weights"), (extent,)
+            )
+        component_arguments = dict(component.arguments)
+        component_arguments["loc"] = self._primitive(
+            "finite_parameter", (component_arguments["loc"],), draw, (*path, "loc")
+        )
+        component_arguments["scale"] = self._primitive(
+            "positive_parameter",
+            (component_arguments["scale"],),
+            draw,
+            (*path, "scale"),
+        )
+        component = component.with_(arguments=tuple(component_arguments.items()))
+        scope.referenced.update(component_scope.referenced - scope.locals.keys())
+        components = Comprehension(
+            binder=latent,
+            extent=extent,
+            body=component,
+            result_type=tensor_type(component.result_type, (extent,)),
+        )
+        mixture = self.distribution_families["Mixture"]
+        measure = DistributionValue(
+            family=mixture.id,
+            name=mixture.name,
+            arguments=(("weights", weights), ("component", components)),
+            result_type=component.result_type,
+            origin=_origin_at(self, (*path, "mixture"), "distribution", draw),
+        )
+        normalize = self.distribution_families["Normalize"]
+        distribution = DistributionValue(
+            family=normalize.id,
+            name=normalize.name,
+            arguments=(("base", measure),),
+            result_type=component.result_type,
+            origin=_origin_at(self, path, "distribution", draw),
+        )
+        self._value_type(distribution, scope.context(), draw)
+        self._bind_sample(draw, label, distribution, scope, state)
 
     def _hoist_draws(
         self: _Elaborator,
@@ -11864,6 +12034,26 @@ def _product_axis(factors: tuple[PlateAxis, ...]) -> PlateAxis:
     return PlateAxis(
         name="x".join(factor.name for factor in factors), size=_extent(extent)
     )
+
+
+def _marginal_draw(step: ProgramStep) -> SampleStep | None:
+    """Identify the outward draw in a single dependent-draw scope.
+
+    Parameters
+    ----------
+    step : ProgramStep
+        A possible marginalization block.
+
+    Returns
+    -------
+    SampleStep or None
+        The sole draw if its law reads the bound latent.
+    """
+    if isinstance(step, MarginalizeStep) and len(step.scope) == 1:
+        (draw,) = step.scope
+        if isinstance(draw, SampleStep) and step.var in _draw_dependencies(draw):
+            return draw
+    return None
 
 
 def _draw_dependencies(step: SampleStep) -> set[str]:

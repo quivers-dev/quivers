@@ -43,7 +43,7 @@ from quivers.continuous.morphisms import (
 from quivers.core.algebras import CompositionRule
 from quivers.core.morphisms import Morphism, ObservedMorphism
 from quivers.dsl._deduction_outcomes import NATIVE_DEDUCTION_CALLS
-from quivers.dsl.program_elaboration import _bound_names
+from quivers.dsl.program_elaboration import _bound_names, _marginal_draw
 
 from quivers.continuous.inline import (
     UnsizedParameterError,
@@ -4320,12 +4320,11 @@ class _ProgramsMixin:
                 set(decl.params or ()) | {p.name for p in decl.value_parameters},
             )
         )
-        if not step_program and _calls_a_computation(
-            decl.draws, getattr(self, "_deductions", None)
+        if not step_program and (
+            any(_marginal_draw(step) is not None for step in decl.draws)
+            or _calls_a_computation(decl.draws, getattr(self, "_deductions", None))
         ):
-            # A program calling a checked computation runs as its core
-            # computation: the callee's body is a term of the module,
-            # which only the reference machine runs.
+            # Named calls and marginal draws execute their checked computation.
             self._bind_checked_program(decl, domain, codomain)
             return None
         bound_vars: dict[str, AnySpace | None] = {}
