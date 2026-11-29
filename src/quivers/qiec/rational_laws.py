@@ -9,7 +9,7 @@ from operator import eq, ge, gt, le, lt, ne
 
 from quivers.qiec.evaluator import EvaluationError, Evaluator, FuelExhaustedError
 from quivers.qiec.laws import _validate_limit
-from quivers.qiec.module import QiecModule, validate_module
+from quivers.qiec.module import NamedComputation, QiecModule, validate_module
 from quivers.qiec.polynomial_laws import (
     _ARITHMETIC,
     _COMPARISONS,
@@ -331,6 +331,87 @@ def _value_at(
         numerator = ring.substitute(numerator, position, coordinate)
         denominator = ring.substitute(denominator, position, coordinate)
     return numerator.get(ring.zero, Fraction()) / denominator[ring.zero]
+
+
+def _check_rational_implicit_identity(
+    module: QiecModule,
+    primal: NamedComputation,
+    residual: NamedComputation,
+    *,
+    max_work: int,
+    fuel: int,
+) -> RationalLawDecision:
+    """Check the actual composition F(G(theta), theta) against strict zero.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module containing both definitions.
+    primal, residual : NamedComputation
+        The checked scalar root computation and its residual.
+    max_work : int
+        One arithmetic budget for both definitions and any witness.
+    fuel : int
+        The reference step limit for each definition.
+
+    Returns
+    -------
+    RationalLawDecision
+        The strict composition domain, residual numerator and any refutation.
+
+    Raises
+    ------
+    RationalLawUnsupported
+        If the source computation lies outside the guarded rational fragment.
+    RationalLawLimit
+        If symbolic evaluation, arithmetic, or witness search exhausts a bound.
+    ValueError
+        If the work or fuel limit is malformed.
+    """
+    _validate_limit("max_work", max_work)
+    _validate_limit("fuel", fuel)
+    registry = validate_module(module)
+    width = len(primal.parameters)
+    ring = _PolynomialRing(width, max_work)
+    evaluator = _RationalEvaluator(module, ring, fuel)
+    try:
+        ring.spend(width * width)
+        symbolic = tuple(
+            evaluator.fraction(
+                {tuple(int(i == j) for i in range(width)): Fraction(1)}, evaluator.one
+            )
+            for j in range(width)
+        )
+        root = evaluator.evaluate_validated(
+            primal.body, registry, dict(zip(primal.parameters, symbolic, strict=True))
+        )
+        value = evaluator.evaluate_validated(
+            residual.body,
+            registry,
+            dict(zip(residual.parameters, (root, *symbolic), strict=True)),
+        )
+        # Both executions contribute guards, including unused divisions.
+        domain = evaluator.domain()
+        assert isinstance(value, _Fraction)
+        numerator = dict(value.numerator)
+        witness = ring.counterexample(ring.multiply(numerator, domain), {})
+        if witness is not None:
+            point = witness.arguments
+            witness = PolynomialLawCounterexample(
+                point, _value_at(ring, value, point), Fraction()
+            )
+    except (FuelExhaustedError, PolynomialLawLimit) as error:
+        raise RationalLawLimit(str(error)) from error
+    except RecursionError as error:
+        raise RationalLawLimit("rational law nesting limit exhausted") from error
+    except (EvaluationError, PolynomialLawUnsupported) as error:
+        raise RationalLawUnsupported(str(error)) from error
+    return RationalLawDecision(
+        tuple(parameter.name for parameter in primal.parameters),
+        tuple(sorted(domain.items())),
+        value.numerator,
+        witness,
+    )
 
 
 def check_rational_law(

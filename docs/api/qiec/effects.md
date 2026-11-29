@@ -139,6 +139,50 @@ assert (result.value, result.gradient) == (3, (Fraction(1, 6),))
 assert result.semantics.kind == "implicit"
 ```
 
+#### Authored implicit derivatives
+
+An authored implicit derivative binds a primal computation $G(\theta)$
+to a residual computation $F(z,\theta)$. The checked declaration requires
+closed scalar real signatures, with the residual taking the root before
+the primal parameters in their declared order.
+
+```python
+from fractions import Fraction
+
+from quivers.dsl import Compiler, parse
+
+source = """
+define equilibrium(rate : Real, cost : Real) : Real !{} =
+    return cost / (1.0 - rate)
+
+define residual(z : Real, rate : Real, cost : Real) : Real !{} =
+    return (1.0 - rate) * z - cost
+
+effect_law equilibrium_gradient [primal=equilibrium, residual=residual]
+"""
+compiler = Compiler(parse(source))
+proof = compiler.authored_implicit_gradient("equilibrium_gradient", (Fraction(1, 2), 1))
+assert (proof.solution.value, proof.solution.gradient) == (2, (4, 2))
+assert proof.solution.state_derivative == Fraction(1, 2)
+```
+
+The request first checks $F(G(\theta),\theta)=0$ symbolically. The domain
+record includes every reached divisor of the composition, including unused
+divisions. Thus the identity holds on an open domain of the primal parameters.
+At the requested point, the evaluator computes the root from $G$ and verifies
+that $F$ is regular in the root and parameter coordinates and has nonzero
+$F_z$. Local uniqueness then identifies the derivative of $G$ with
+$-F_\theta/F_z$. Agreement at one root, even with the same gradient at that
+point, is insufficient to establish the composition identity.
+
+The proof uses the guarded scalar rational fragment and its arithmetic work
+budget. Each symbolic computation, exact primal evaluation, and residual
+gradient evaluation has its own reference step limit. A false identity, a
+reached pole, an unstable comparison in the residual, or a singular root
+refuses the request. The certificate concerns the exact returned scalar and
+its local derivative. Root selection stays in the authored primal, and ordinary
+evaluation and target emission retain their existing behavior.
+
 ::: quivers.qiec.differentiation
 
 ### Checkpointed scalar iterations
@@ -169,6 +213,44 @@ result = exact_checkpointed_gradient(module, "advance", 3, (1, 2), 8)
 assert (result.value, result.gradient) == (19, (1, 80, 8))
 assert (result.replay_steps, result.reverse_steps, result.peak_saved_states) == (12, 8, 4)
 ```
+
+#### Authored checkpoint requests
+
+An authored checkpoint request names a scalar iteration and its transition.
+The checker counts the calls in the compiled iteration. Every call must
+use the named transition, pass the preceding result as its first argument,
+and pass the original shared parameters in order. The result must be the
+final state. An iteration that returns its initial state has zero steps.
+
+```python
+from quivers.dsl import Compiler, parse
+
+source = """
+define advance(state : Real, rate : Real, offset : Real) : Real !{} =
+    return state * rate + offset
+
+define iterate(state : Real, rate : Real, offset : Real) : Real !{} =
+    let first <- advance(state, rate, offset)
+    let second <- advance(first, rate, offset)
+    advance(second, rate, offset)
+
+effect_law iteration_gradient [primal=iterate, checkpoint=advance]
+"""
+compiler = Compiler(parse(source))
+proof = compiler.authored_checkpointed_gradient("iteration_gradient", (3, 1, 2))
+assert proof.steps == 3
+assert (proof.sweep.value, proof.sweep.gradient) == (9, (1, 15, 3))
+assert (proof.sweep.replay_steps, proof.sweep.reverse_steps) == (2, 3)
+assert proof.sweep.peak_saved_states == 3
+```
+
+Each checked call has the form $s_{i+1}=T(s_i,\theta)$, so induction
+identifies the iteration's returned scalar with $T$ applied $n$ times.
+The request differentiates this finite composition using the same regularity
+checks as `exact_checkpointed_gradient`. It counts evaluations and saved
+scalar states in the sweep. Those counts exclude checking the source, the
+size of exact numbers, and the local reverse graph within one transition.
+The certificate concerns the exact returned scalar and its gradient.
 
 ::: quivers.qiec.checkpointing
 
@@ -1226,21 +1308,32 @@ assert run_named(ratio, "ratio", (2.0, 4.0, 3.0, 2.0)).value == 0.5
 
 `elaborate_reverse_diff` checks a common straight-line graph on a
 named reverse instance. The source seeds its Real inputs in parameter order,
-seeds any constants after those inputs, and adds or multiplies earlier
-vertices. Each vertex has a consecutive integer slot starting at zero.
+seeds any constants after those inputs, and adds, multiplies or divides
+earlier vertices. Each vertex has a consecutive integer slot starting at zero.
 The terminal `stop` names the output vertex. An instance may also declare
 `less : Number * Number -> Bool` and `less resumes 1`. After allocating
 all vertices, the source can bind a comparison of two existing vertices
 and immediately branch on its result. Each arm can perform another such
 comparison or stop on an existing vertex.
 
+The effect may also declare `div : Int * Number * Number -> Number`
+with `div resumes 1`. For the primal $q=x/y$, differentiating $qy=x$
+gives $dq=(dx-q\,dy)/y$. With incoming cotangent $g$, the two increments
+are $g/y$ at the numerator and $-q(g/y)$ at the denominator. The handler
+computes the checked primal before resuming. A reached zero or nonfinite
+divisor fails with `qiec-forward-division-domain` even when the final
+cotangent of the quotient is zero. A nonfinite quotient or quotient
+contribution fails with `qiec-forward-division-range`. An ordinary lazy
+branch that skips the whole call leaves these checks unevaluated.
+Backends that lack `strict-scalar-division` refuse an entry that requires it.
+
 Only reached comparisons are evaluated. Equality or a nonfinite primal
 at a reached comparison raises `qiec-forward-comparison-boundary`.
 In exact real arithmetic, each strict difference of vertex primals has
 a constant sign in some neighborhood of the point. Intersect these
 neighborhoods for the reached comparisons. Throughout that intersection,
-execution selects the same polynomial output, whose derivative the reverse
-sweep computes. The checker admits up to 15 nested and
+execution selects the same output, whose derivative the reverse sweep
+computes wherever the reached divisors remain nonzero. The checker admits up to 15 nested and
 256 total comparisons and reports `qiec-reverse-sink-limit` for larger
 selections. Backends without the partial comparison report
 `strict-scalar-comparison` when the computation requires it.
@@ -1303,20 +1396,21 @@ for graph in (lowered, compiled):
 `compile_reverse_diff` produces a standalone pure QIEC module for the
 same checked graph and supports up to 256 vertices. It retains the entry's
 identity and result type. The source vertex at slot $i$ supplies primal
-binding $i$ and cotangent $i+1$ in the returned tuple. The selected stop
-supplies the first tuple element. Forward arithmetic and comparisons
-retain the origin of their source requests. A multiplication's edge
-contribution uses the origin of the consumer, and an adjoint sum uses
-the origin of its vertex. The pure module emits no named-operation events.
+binding $i$ and cotangent $i+1$ in the returned tuple. The first tuple
+element is the primal at the selected stop. Forward arithmetic and
+comparisons retain the origin of their source requests. Multiplication
+and division edge contributions use the origin of the consumer, and an
+adjoint sum uses the origin of its vertex. The pure module emits no named-operation events.
 The bounded elaboration
 retains those operations and their addresses.
 
 The compiler binds primals in allocation order and completes cotangents
 in reverse order. Each operand occurrence contributes once to its
-predecessor. If the graph has $B$ binary vertices, of which $M$ multiply,
-evaluation performs $B$ primal operations, $2M$ reverse multiplications
-and at most $2B$ adjoint additions. This gives a bound of $5B$ scalar
-operations. A lazy selection adds $H$ reached comparisons and two
+predecessor. For $B$ binary vertices with $M$ multiplications and $D$
+divisions, the sweep uses $B$ primal operations, $2M$ reverse
+multiplications, $4D$ operations for quotient contributions including
+range checks, and at most $2B$ adjoint additions. This gives a bound
+of $5B+2D$ scalar operations. A lazy selection adds $H$ reached comparisons and two
 scalar operations per vertex to seed the reverse pass at the selected
 slot. The compiler uses one sequence of primal bindings and one reverse
 sweep for all choices. The cost counts evaluation of the checked graph.
@@ -1330,10 +1424,10 @@ the invocation's numeric representation and may round or overflow.
 
 `compile_multishot_reverse_diff` checks a named reverse graph with one
 authored handler that forks in tail position. The fork has an identity
-return, resumes twice with Real literals, combines the two results with
-one named addition or multiplication, and stops on that result. Each
-shot runs the same straight-line suffix of seeds, additions, and
-multiplications. The compiler numbers the common prefix once and gives
+return, resumes twice with Real literals, combines the first and second
+results in that order with one named addition, multiplication or
+division, and stops on the result. Each shot runs the same straight-line
+suffix of seeds and checked arithmetic. The compiler numbers the common prefix once and gives
 each copied suffix its own slots, even when both shots use the same
 literal. It checks the shot ordinals and each substituted operand
 against the discharged requests before assigning the slots.
@@ -1343,8 +1437,12 @@ declares one Real for the primal and $P+2S+1$ Reals for the cotangents.
 The cotangents are ordered by the prefix, first shot, second shot, and
 join. Each shot receives the derivative of the join with respect to its
 own result. For a product of results $a$ and $b$, these coefficients are
-$b$ and $a$. The two contributions to a shared producer are added before
-its adjoint is propagated. At most 256 expanded vertices may be
+$b$ and $a$. For $q=a/b$ they are $1/b$ and $-q/b$. Both shot suffixes
+run in order before the join. A reached quotient in the prefix, in
+either shot or at the join retains the strict scalar division checks,
+even if a cancellation could remove it from a simplified expression.
+The two contributions to a shared producer are added before its
+adjoint is propagated. At most 256 expanded vertices may be
 allocated. The generated graph stores one primal and adjoint per
 vertex and processes each operand occurrence once. The pure result
 has the same source origins as the corresponding arithmetic and
@@ -1364,6 +1462,7 @@ effect Reverse
     seed : Int * Real -> Number
     add : Int * Number * Number -> Number
     mul : Int * Number * Number -> Number
+    div : Int * Number * Number -> Number
     stop : Number -> Number
 
 effect Choice
@@ -1376,6 +1475,7 @@ handler reverse for Reverse : Number -> (Real * Real * Real * Real * Real * Real
     seed resumes 1
     add resumes 1
     mul resumes 1
+    div resumes 1
     stop resumes 1
 
 handler fork_product for Choice : Number -> Number [coverage=total, forwards=none, introduces=!{d}, implementation=authored]
@@ -1397,14 +1497,21 @@ define objective(x : Real) : (Real * Real * Real * Real * Real * Real * Real * R
             let term <- perform d.mul(3, square, weight)
             return term
 """
-module = Compiler(parse(source), module_name="binary-reverse").qiec_module
-assert module is not None
-instance = next(item.entry.instance for item in module.instances if item.name == "d")
-handler = next(item for item in module.handlers if item.name == "reverse")
-(constructor,) = module.constructors
-compiled = compile_multishot_reverse_diff(module, instance, handler.id, constructor.id)
-answer = host_value(run_named(compiled, "objective", (2.0,)).value)
-assert answer == (96.0, 192.0, 48.0, 48.0, 12.0, 32.0, 8.0, 1.0)
+def reverse_at_two(text):
+    module = Compiler(parse(text), module_name="binary-reverse").qiec_module
+    assert module is not None
+    instance = next(item.entry.instance for item in module.instances if item.name == "d")
+    handler = next(item for item in module.handlers if item.name == "reverse")
+    (constructor,) = module.constructors
+    compiled = compile_multishot_reverse_diff(module, instance, handler.id, constructor.id)
+    return host_value(run_named(compiled, "objective", (2.0,)).value)
+
+assert reverse_at_two(source) == (96.0, 192.0, 48.0, 48.0, 12.0, 32.0, 8.0, 1.0)
+quotient_join = source.replace("resume(3.0)", "resume(4.0)").replace(
+    "d.mul(4, left, right)", "d.div(4, left, right)"
+)
+# The quotient of 2*x*x and 4*x*x is locally constant at x=2.
+assert reverse_at_two(quotient_join) == (0.5, 0.0, 0.0, 0.25, 0.0625, -0.125, -0.03125, 1.0)
 ```
 
 ::: quivers.qiec.reverse_diff
@@ -2403,10 +2510,20 @@ is keyed by its canonical address and the finite choices made before
 it. Branches share the coordinates from their common history and use
 separate coordinates after they diverge.
 
+An `effect_law` estimator assignment names a computation, a literal
+sample label, and a method. The label must identify one direct Random
+request in that computation's body. The compiler binds the assignment
+to the request's original static site ID. Use `enumerate`, `score`, or
+`measure` for a checked Bernoulli request and `reparam` for a checked
+Normal request. All occurrences of that
+site use the same policy when the caller passes it to a planner, with
+each occurrence keeping its own address. The planner checks its
+reached sites, support, and arithmetic at the requested point.
+
 ```python
 from fractions import Fraction
 from quivers.dsl import Compiler, parse
-from quivers.qiec import Bind, Perform, SiteEstimator, plan_mixed_site_gradient
+from quivers.qiec import plan_mixed_site_gradient
 
 source = """
 instance random : Random
@@ -2418,18 +2535,17 @@ define signed_reward(p : Real, s : Real) : Real !{random} =
         return x * x
     else
         return -x * x
+
+effect_law normal_pathwise [computation=signed_reward, site="x", estimator=reparam]
+effect_law finite_score [computation=signed_reward, site="positive", estimator=score]
 """
-module = Compiler(parse(source), module_name="mixed-estimator").qiec_module
+compiler = Compiler(parse(source), module_name="mixed-estimator")
+module = compiler.qiec_module
 assert module is not None
 owner = next(item for item in module.computations if item.name == "signed_reward")
-first = owner.body
-assert isinstance(first, Bind) and isinstance(first.first, Perform)
-second = first.then
-assert isinstance(second, Bind) and isinstance(second.first, Perform)
-normal = SiteEstimator(site=first.first.request.origin.static_site, estimator="reparam")
-finite = SiteEstimator(site=second.first.request.origin.static_site, estimator="score")
 plan = plan_mixed_site_gradient(
-    module, owner.id, (Fraction(3, 4), 2), (1, 1), (normal, finite),
+    module, owner.id, (Fraction(3, 4), 2), (1, 1),
+    compiler.authored_site_estimators("signed_reward"),
 )
 assert (plan.exact.value, plan.exact.tangent) == (2, 10)
 assert len(plan.normal_visits) == 1
@@ -3165,6 +3281,19 @@ assert replay.linearization.jvp((1,), ((0, 0), (0, 0))) == (0, 4)
 ::: quivers.qiec.finite_bernoulli_batch
 
 ### Tensor replay and sampling
+
+`EffectPlan.check_bernoulli_tensor_replay` applies a JVP to one actual
+physical replay on the independently checked discharge with the default
+common-address tensor axis. Provide one
+complete addressed tape per row and directions in the same floating
+domain as the shared and local inputs. The report records the original
+and discharged identities, detached copies of that point and direction,
+the actual tapes, and the physical evaluator passes, steps and lane
+steps. Those counts describe source execution. It returns the values and per-request log scores with their
+working-precision fixed-tape JVPs. A nonfinite observation refuses.
+The numerical observation concerns this native execution at the
+recorded point and direction. The scalar batch check reports expectation
+JVPs.
 
 `BernoulliTensorAxis` runs the literal-branch fragment through one QIEC
 evaluator pass using Torch tensors. Shared inputs stay scalar until an operation

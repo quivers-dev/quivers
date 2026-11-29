@@ -66,6 +66,9 @@ _MULTISHOT_SHAPE = "qiec-reverse-multishot-shape"
 _MULTISHOT_LIMIT = "qiec-reverse-multishot-limit"
 
 
+type _BinaryOperation = Literal["add", "mul", "div"]
+
+
 @dataclass(frozen=True)
 class _SeedVertex:
     """One checked input or literal and the source request that binds it.
@@ -88,7 +91,7 @@ class _BinaryVertex:
 
     Parameters
     ----------
-    operation : {"add", "mul"}
+    operation : {"add", "mul", "div"}
         The arithmetic used at this vertex.
     left, right : int
         The two operand slots in source order, possibly equal.
@@ -96,7 +99,7 @@ class _BinaryVertex:
         The source arithmetic request's origin.
     """
 
-    operation: Literal["add", "mul"]
+    operation: _BinaryOperation
     left: int
     right: int
     origin: SourceOrigin
@@ -279,6 +282,12 @@ def _source_vertices(
     term = term.computation
     positions: dict[Local, int] = {}
     vertices: list[_ReverseVertex] = []
+    binary: dict[OperationId, _BinaryOperation] = {
+        operations["add"].id: "add",
+        operations["mul"].id: "mul",
+    }
+    if (division := operations.get("div")) is not None:
+        binary[division.id] = "div"
     while isinstance(term, Bind):
         node = term.first
         if not isinstance(node, Perform) or node.request.instance != instance:
@@ -289,12 +298,10 @@ def _source_vertices(
             break
         if len(vertices) == maximum:
             raise KernelError(f"reverse source exceeds {maximum} vertices", limit_code)
-        if name not in (
-            operations["seed"].id,
-            operations["add"].id,
-            operations["mul"].id,
-        ):
-            raise KernelError("a reverse vertex must be seeded, added or multiplied")
+        if name != operations["seed"].id and name not in binary:
+            raise KernelError(
+                "a reverse vertex must be seeded or use checked arithmetic"
+            )
         slot, *operands = request.arguments
         position = len(vertices)
         if (
@@ -339,7 +346,7 @@ def _source_vertices(
                 )
             vertices.append(
                 _BinaryVertex(
-                    "add" if name == operations["add"].id else "mul",
+                    binary[name],
                     positions[left.local],
                     positions[right.local],
                     origin,
@@ -539,19 +546,22 @@ class _ReverseHandler:
         output_slot: Var,
         left: tuple[Var, Var],
         right: tuple[Var, Var],
+        quotient: Var | None = None,
     ) -> Return:
         """Accumulate both edges in the answer of the already-resumed continuation.
 
         Parameters
         ----------
-        name : {"add", "mul"}
-            The vertex's own polynomial primitive.
+        name : {"add", "mul", "div"}
+            The vertex's own arithmetic primitive.
         previous : Local
             The immutable answer returned by the continuation.
         output_slot : Var
             The index of the current vertex.
         left, right : tuple[Var, Var]
             The primal and slot of each incoming operand edge.
+        quotient : Var or None, optional
+            The checked primal quotient already evaluated before resumption.
 
         Returns
         -------
@@ -574,16 +584,22 @@ class _ReverseHandler:
         weight_value = Var(local=weight)
         x, x_slot = left
         y, y_slot = right
-        dx = (
-            weight_value
-            if name == "add"
-            else self.primitive("mul_real", weight_value, y)
-        )
-        dy = (
-            weight_value
-            if name == "add"
-            else self.primitive("mul_real", weight_value, x)
-        )
+        if quotient is not None:
+            dx: Value = self.primitive("strict_div_real", weight_value, y)
+            # Check the denominator contribution at working precision.
+            dy: Value = self.primitive(
+                "strict_div_real",
+                self.primitive(
+                    "neg_real",
+                    self.primitive("mul_real", quotient, Var(local=left_weight)),
+                ),
+                _ONE,
+            )
+        elif name == "add":
+            dx = dy = weight_value
+        else:
+            dx = self.primitive("mul_real", weight_value, y)
+            dy = self.primitive("mul_real", weight_value, x)
         additions = tuple(
             self.primitive(
                 "add_real",
@@ -644,13 +660,26 @@ class _ReverseHandler:
                 )
             else:
                 slot = Var(local=parameters[0])
-                primal = self.primitive(f"{name}_real", x, y)
+                quotient: Var | None = None
+                if name == "div":
+                    quotient = Var(local=Local(name="quotient", type=REAL))
+                    primal: Value = quotient
+                else:
+                    primal = self.primitive(f"{name}_real", x, y)
                 previous = Local(name="answer", type=self.handler.output_type)
                 continuation = Bind(
                     first=Resume(value=self.number(primal, slot), origin=resume),
                     binder=previous,
-                    then=self.update(name, previous, slot, (x, x_slot), (y, y_slot)),
+                    then=self.update(
+                        name, previous, slot, (x, x_slot), (y, y_slot), quotient
+                    ),
                 )
+                if quotient is not None:
+                    continuation = Bind(
+                        first=Return(value=self.primitive("strict_div_real", x, y)),
+                        binder=quotient.local,
+                        then=continuation,
+                    )
             body = self.split(
                 name,
                 parameters[-2],
@@ -733,6 +762,8 @@ def _checked_reverse_graph(
         "mul": ((INT, number, number), number),
         "stop": ((number,), number),
     }
+    if "div" in operations:
+        expected["div"] = ((INT, number, number), number)
     if "less" in operations:
         expected["less"] = ((number, number), BOOL)
     actual = {
@@ -785,12 +816,15 @@ def elaborate_reverse_diff(
     """Fill a named reverse handler with a bounded immutable cotangent sweep.
 
     The source seeds its Real parameters in order, can seed Real constants
-    thereafter, and adds or multiplies earlier vertices. A terminal stop
+    thereafter, and adds, multiplies or divides earlier vertices. Division
+    requires a nominal `div` operation with the same carrier and grade as
+    `mul`. Each reached divisor must be finite and nonzero, and each
+    quotient and quotient contribution must be finite. A terminal stop
     chooses the output vertex. Optional named comparisons may choose
     between stops on that same graph. Each reached comparison needs finite
     distinct primals and resumes once with its Boolean result. Arithmetic
-    clauses first resume once and update both operand slots in the returned
-    answer. The answer consists of the primal followed by one cotangent
+    clauses resume once with the primal, then update both operand slots in
+    the returned answer. The answer consists of the primal followed by one cotangent
     per vertex in source order. Parameter cotangents come first.
 
     Parameters
@@ -952,7 +986,9 @@ def _compiled_body(
             vertex.value
             if isinstance(vertex, _SeedVertex)
             else _scalar_operation(
-                f"{vertex.operation}_real",
+                "strict_div_real"
+                if vertex.operation == "div"
+                else f"{vertex.operation}_real",
                 vertex.origin,
                 primals[vertex.left],
                 primals[vertex.right],
@@ -985,7 +1021,23 @@ def _compiled_body(
             total = bind(_scalar_operation("add_real", vertex.origin, total, term))
         cotangent = bind(total)
         adjoints.append(cotangent)
-        if isinstance(vertex, _BinaryVertex):
+        if isinstance(vertex, _BinaryVertex) and vertex.operation == "div":
+            origin = vertex.origin
+            left = bind(
+                _scalar_operation(
+                    "strict_div_real", origin, cotangent, primals[vertex.right]
+                )
+            )
+            pending[vertex.left].append(left)
+            right = _scalar_operation(
+                "neg_real",
+                origin,
+                _scalar_operation("mul_real", origin, primals[slot], left),
+            )
+            pending[vertex.right].append(
+                bind(_scalar_operation("strict_div_real", origin, right, _ONE))
+            )
+        elif isinstance(vertex, _BinaryVertex):
             # The two positions are separate edges even when their slots agree.
             for predecessor, other in (
                 (vertex.left, vertex.right),
@@ -1023,13 +1075,15 @@ def compile_reverse_diff(
     Each binary vertex adds one primal operation and sends a contribution
     along each ordered operand edge, including two uses of the same
     operand. All contributions to a vertex are added before its adjoint is
-    passed down. With B binary vertices the computation executes at most
-    5B scalar arithmetic operations. Lazy sink selection adds one
+    passed down. With B binary vertices and D divisions the computation
+    executes at most 5B + 2D scalar arithmetic operations, including the
+    range checks on quotient contributions. Lazy sink selection adds one
     comparison per reached test and two scalar operations per vertex to
     seed the one shared backward sweep. The bound excludes parsing and
-    validation. The recurrence gives the exact selected polynomial
-    derivative where the reached comparisons are strict. Runtime Real
-    values can round or overflow.
+    validation. The recurrence gives the exact selected derivative
+    where the reached comparisons are strict and the divisors are nonzero.
+    Runtime Real values can round or overflow. Division refuses a reached
+    invalid divisor or a nonfinite quotient or quotient contribution.
 
     Parameters
     ----------
@@ -1141,7 +1195,8 @@ def _multishot_clause(
     handler: HandlerDef,
     fork: OperationDef,
     instance: EffectInstanceId,
-    reverse: dict[str, OperationDef],
+    join_operations: frozenset[OperationId],
+    stop_operation: OperationId,
 ) -> tuple[tuple[Bind, Bind], Bind, Perform]:
     """Check an identity return and two shots joined by one binary operation.
 
@@ -1153,8 +1208,10 @@ def _multishot_clause(
         The nullary operation handled at the fork.
     instance : EffectInstanceId
         The nominal instance that owns the numeric join and stop.
-    reverse : dict
-        The operations registered for that instance.
+    join_operations : frozenset of OperationId
+        The registered nominal binary operations admitted for the ordered join.
+    stop_operation : OperationId
+        The selected instance's nominal stop operation.
 
     Returns
     -------
@@ -1209,13 +1266,13 @@ def _multishot_clause(
         not isinstance(join, Bind)
         or not isinstance(arithmetic := join.first, Perform)
         or arithmetic.request.instance != instance
-        or arithmetic.request.operation not in (reverse["add"].id, reverse["mul"].id)
+        or arithmetic.request.operation not in join_operations
         or arithmetic.request.static_arguments
         or arithmetic.request.arguments[1:]
         != (Var(local=left.binder), Var(local=right.binder))
         or not isinstance(stop := join.then, Perform)
         or stop.request.instance != instance
-        or stop.request.operation != reverse["stop"].id
+        or stop.request.operation != stop_operation
         or stop.request.static_arguments
         or stop.request.arguments != (Var(local=join.binder),)
     ):
@@ -1277,13 +1334,14 @@ def compile_multishot_reverse_diff(
 ) -> QiecModule:
     """Compile a bounded named reverse scope containing one authored binary fork.
 
-    The outer handler has the same nominal signature as
-    :func:`compile_reverse_diff`. A common prefix allocates the input
-    vertices and may allocate more vertices before entering a tail Choice
-    scope. That scope forks once, resumes twice with finite Real literals,
-    and executes the same nonempty straight-line suffix for each shot.
-    The clause combines the two suffix results by one named addition or
-    multiplication and stops on the result.
+    The outer handler has the signature of :func:`compile_reverse_diff`.
+    A common prefix allocates the input vertices and may allocate more
+    vertices before entering a tail Choice scope. That scope forks once,
+    resumes twice with finite Real literals, and executes the same
+    nonempty straight-line suffix for each shot. The clause combines the
+    results in shot order by one named addition, multiplication or
+    division and stops on the result. The prefix, both executed shots
+    and the final join retain the strict checks of every reached division.
 
     The result contains the primal followed by cotangents in occurrence
     order: prefix, first shot, second shot, and clause join. Equal shot
@@ -1347,7 +1405,10 @@ def compile_multishot_reverse_diff(
         raise KernelError(
             "binary reverse needs its nominal operations", _MULTISHOT_SHAPE
         )
-    allocation_ops = frozenset(reverse[name].id for name in ("seed", "add", "mul"))
+    join_ops = frozenset(
+        reverse[name].id for name in ("add", "mul", "div") if name in reverse
+    )
+    allocation_ops = join_ops | {reverse["seed"].id}
     prefix, choice = _multishot_allocations(
         outer.computation, instance, allocation_ops, _MAX_COMPILED_VERTICES - 3
     )
@@ -1377,7 +1438,9 @@ def compile_multishot_reverse_diff(
         or fork_handler.introduced != choice_row
     ):
         raise KernelError("binary reverse needs a nominal Real fork", _MULTISHOT_SHAPE)
-    shots, join, stop = _multishot_clause(fork_handler, fork, instance, reverse)
+    shots, join, stop = _multishot_clause(
+        fork_handler, fork, instance, join_ops, reverse["stop"].id
+    )
     maximum_suffix = (_MAX_COMPILED_VERTICES - len(prefix) - 1) // 2
     suffix, answer = _multishot_allocations(
         fork_binding.then, instance, allocation_ops, maximum_suffix

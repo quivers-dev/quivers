@@ -5,8 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from hashlib import sha256
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
+import torch
+
+from quivers.qiec.bernoulli_tensor_axis import (
+    BernoulliTensorAxis,
+    BernoulliTensorResult,
+)
 from quivers.qiec.contracts import DerivativeSemantics, Rational, SiteEstimator
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.derivative_rules import (
@@ -51,7 +57,12 @@ from quivers.qiec.effect_stage_schema import (
     _TargetProjection,
     _validate_claim_limits,
 )
-from quivers.qiec.finite_bernoulli_batch import BernoulliBatchPlan, plan_bernoulli_batch
+from quivers.qiec.execution import ExecutionResult, run_named
+from quivers.qiec.finite_bernoulli_batch import (
+    BernoulliBatchPlan,
+    BernoulliRowReplay,
+    plan_bernoulli_batch,
+)
 from quivers.qiec.finite_elimination import (
     FiniteAlgebra,
     RankedWeightedAddressEvidence,
@@ -67,6 +78,7 @@ from quivers.qiec.laws import (
     FiniteLawDecision,
     FiniteLawLimit,
     FiniteLawUnsupported,
+    FiniteValue,
     _validate_limit,
 )
 from quivers.qiec.module import (
@@ -93,6 +105,8 @@ from quivers.qiec.shared_continuation import (
     SharedForkUnsupported,
     specialize_shared_fork,
 )
+from quivers.qiec.terms import LiteralValue, Return, TupleValue
+from quivers.qiec.types import BOOL, UNIT, product_type
 
 if TYPE_CHECKING:
     from quivers.dsl.ast_nodes import Module
@@ -358,6 +372,46 @@ class EffectBernoulliBatchCheck:
     row_directions: tuple[tuple[int | Fraction, ...], ...]
     exact: tuple[ExactJvp, ...]
     stage: str = field(default="finite-bernoulli-batch", init=False)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class EffectBernoulliTensorReplayCheck:
+    """One physical tensor replay and its working-precision fixed-tape JVP.
+
+    The native observation has stage `bernoulli-tensor-replay`.
+
+    Parameters
+    ----------
+    source_digest, discharged_digest : str
+        The canonical source and the recomputed discharged module digests.
+    computation : ComputationId
+        The nominal source entry preserved by discharge.
+    shared, rows : torch.Tensor
+        Detached copies of the shared and local working-precision inputs.
+    shared_direction, row_directions : torch.Tensor
+        Detached copies of the matching directional inputs.
+    replay : BernoulliTensorResult
+        The observed row values, per-occurrence log scores, complete
+        addressed tapes and native evaluator counters.
+    value_jvp, log_score_jvp : torch.Tensor
+        The observed directional derivatives with the tapes held fixed.
+    max_rows, fuel : int
+        The configured row and physical evaluator step caps.
+    """
+
+    source_digest: str
+    discharged_digest: str
+    computation: ComputationId
+    shared: torch.Tensor
+    rows: torch.Tensor
+    shared_direction: torch.Tensor
+    row_directions: torch.Tensor
+    replay: BernoulliTensorResult
+    value_jvp: torch.Tensor
+    log_score_jvp: torch.Tensor
+    max_rows: int
+    fuel: int
+    stage: str = field(default="bernoulli-tensor-replay", init=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -753,6 +807,140 @@ class EffectPlan:
             ),
         )
 
+    def check_bernoulli_tensor_replay(
+        self,
+        axis: str,
+        shared: torch.Tensor,
+        rows: torch.Tensor,
+        tapes: tuple[BernoulliRowReplay, ...],
+        *,
+        shared_direction: torch.Tensor,
+        row_directions: torch.Tensor,
+        max_rows: int = 256,
+        fuel: int = 50_000,
+    ) -> EffectBernoulliTensorReplayCheck:
+        """Observe a fixed-tape JVP produced by native physical replay.
+
+        The transform runs the regular tensor axis on the independently
+        checked discharge. It observes finite values and per-request log
+        scores and their directional derivatives in the tensor domain.
+        Both tapes and dtype stay fixed in this observation. The scalar
+        expectation comparison and portable target reports are separate.
+
+        Parameters
+        ----------
+        axis : str
+            The nominal row-axis label held by each tape.
+        shared, rows : torch.Tensor
+            The shared prefix and rows by local input coordinate.
+        tapes : tuple of BernoulliRowReplay
+            A complete addressed tape for each input row.
+        shared_direction, row_directions : torch.Tensor
+            Dense, finite directions in the matching dtype, shape and device.
+        max_rows, fuel : int
+            The physical maximum row count and aggregate replay step cap.
+
+        Returns
+        -------
+        EffectBernoulliTensorReplayCheck
+            The actual working-precision observation and physical work.
+
+        Raises
+        ------
+        ValueError
+            If the discharge, inputs, working domain or tapes are invalid.
+        JvpUnsupported
+            If the source is outside the tensor fragment or a directional
+            result is nonfinite at working precision.
+        JvpLimit
+            If physical replay exceeds its row or step limit.
+        """
+        source = self.bundle.module
+        discharged = discharge_module(source).module
+        digest = _module_digest(discharged)
+        if digest != _module_digest(self.discharge.module):
+            raise ValueError(
+                "Bernoulli tensor replay requires the plan's checked discharge"
+            )
+
+        physical = BernoulliTensorAxis(
+            discharged,
+            self.computation,
+            axis,
+            shared.numel(),
+            max_rows=max_rows,
+            fuel=fuel,
+        )
+        physical._inputs(shared, rows)
+        for value, direction in ((shared, shared_direction), (rows, row_directions)):
+            if (
+                direction.shape != value.shape
+                or direction.dtype != value.dtype
+                or direction.device != value.device
+                or direction.layout != torch.strided
+                or not bool(torch.isfinite(direction.detach()).all())
+            ):
+                raise ValueError(
+                    "Bernoulli tensor replay directions must be finite and match the input domain"
+                )
+
+        observed: tuple[tuple[BernoulliRowReplay, ...], int, int, int] | None = None
+
+        def execute(
+            shared_input: torch.Tensor, row_input: torch.Tensor
+        ) -> tuple[torch.Tensor, torch.Tensor]:
+            """Return the actual physical primal outputs for forward AD.
+
+            Parameters
+            ----------
+            shared_input, row_input : torch.Tensor
+                The working shared prefix and local inputs of this run.
+
+            Returns
+            -------
+            tuple of torch.Tensor
+                The working value and per-occurrence log score arrays.
+            """
+            nonlocal observed
+            result = physical.replay(shared_input, row_input, tapes)
+            observed = (
+                result.tapes,
+                result.source_passes,
+                result.source_steps,
+                result.lane_steps,
+            )
+            return result.values, result.log_scores
+
+        primal, tangent = cast(
+            tuple[tuple[torch.Tensor, torch.Tensor], tuple[torch.Tensor, torch.Tensor]],
+            torch.func.jvp(execute, (shared, rows), (shared_direction, row_directions)),
+        )
+        if any(not bool(torch.isfinite(item.detach()).all()) for item in primal):
+            raise JvpUnsupported(
+                "Bernoulli tensor replay output is outside working precision"
+            )
+        if any(not bool(torch.isfinite(item.detach()).all()) for item in tangent):
+            raise JvpUnsupported(
+                "Bernoulli tensor replay JVP is outside working precision"
+            )
+        assert observed is not None
+        values, log_scores = (item.detach().clone() for item in primal)
+        value_jvp, log_score_jvp = (item.detach().clone() for item in tangent)
+        return EffectBernoulliTensorReplayCheck(
+            source_digest=_module_digest(source),
+            discharged_digest=digest,
+            computation=self.computation,
+            shared=shared.detach().clone(),
+            rows=rows.detach().clone(),
+            shared_direction=shared_direction.detach().clone(),
+            row_directions=row_directions.detach().clone(),
+            replay=BernoulliTensorResult(values, log_scores, *observed),
+            value_jvp=value_jvp,
+            log_score_jvp=log_score_jvp,
+            max_rows=max_rows,
+            fuel=fuel,
+        )
+
     def check_ranked_weighted_addresses(
         self, algebra: FiniteAlgebra
     ) -> RankedWeightedAddressEvidence:
@@ -819,6 +1007,211 @@ class EffectPlan:
         if observed != evidence:
             raise ValueError("ranked weighted addresses disagree with checked source")
         return observed
+
+    def check_ranked_weighted_observation(
+        self,
+        algebra: FiniteAlgebra,
+        *,
+        observation: Literal["finite-answer", "addressed-trace"],
+        formal_base: FiniteAlgebra | None = None,
+        max_checks: int = 65_536,
+        max_weighted_state_cells: int = 65_536,
+        max_formal_checks: int = 65_536,
+        fuel: int = 65_536,
+    ) -> (
+        tuple[
+            Literal["ranked-weighted-state-tabulation"], RankedWeightedEliminationCheck
+        ]
+        | tuple[Literal["reference"], ExecutionResult]
+    ):
+        """Select and execute the ranked stage for the requested observation.
+
+        A finite answer uses the certified ordered arithmetic of the ranked
+        state table. An addressed trace uses the original checked source to
+        observe every dynamic event, including calls and resumption paths.
+
+        Parameters
+        ----------
+        algebra : FiniteAlgebra
+            The named operations of the ranked weighted handler. The
+            finite-answer query also checks the declared algebra and units.
+        observation : {"finite-answer", "addressed-trace"}
+            The exact finite answer or the original addressed execution.
+        formal_base : FiniteAlgebra or None
+            An optional base for a finite-answer query's formal dual proof.
+        max_checks, max_weighted_state_cells, max_formal_checks : int
+            The operator proof, state-cell and formal dual budgets for a
+            finite-answer query.
+        fuel : int
+            The step limit for the complete reference invocation or for
+            each checked call in finite tabulation.
+
+        Returns
+        -------
+        tuple
+            The selected stage and its actual result.
+
+        Raises
+        ------
+        ValueError
+            If the observation, options or a relevant limit is invalid.
+        FiniteLawUnsupported
+            If the selected source is outside the checked ranked fragment.
+        FiniteAlgebraLawError
+            If a finite answer requires an algebra equation that fails.
+        FiniteLawLimit
+            If finite proof or tabulation exceeds its bound.
+        ExecutionFailure
+            If the addressed reference invocation fails or exhausts its fuel.
+        """
+        if observation == "finite-answer":
+            result = self.check_ranked_weighted_elimination(
+                algebra,
+                formal_base=formal_base,
+                max_checks=max_checks,
+                max_weighted_state_cells=max_weighted_state_cells,
+                max_formal_checks=max_formal_checks,
+                fuel=fuel,
+            )
+            return result.stage, result
+        if observation != "addressed-trace":
+            raise ValueError(f"unknown ranked weighted observation {observation!r}")
+        if formal_base is not None:
+            raise ValueError(
+                "formal dual reporting requires the finite-answer observation"
+            )
+
+        if not isinstance(algebra, FiniteAlgebra):
+            raise FiniteLawUnsupported(
+                "ranked observation needs a declared finite algebra"
+            )
+        _validate_limit("fuel", fuel)
+        self.check_ranked_weighted_addresses(algebra)
+        source = self.bundle.module
+        owner = next(
+            item for item in source.computations if item.id == self.computation
+        )
+        return "reference", run_named(source, owner.name, fuel=fuel, record_trace=True)
+
+    def emit_ranked_weighted_observation(
+        self,
+        target: str,
+        algebra: FiniteAlgebra,
+        *,
+        observation: Literal["finite-answer", "addressed-trace"],
+        formal_base: FiniteAlgebra | None = None,
+        max_checks: int = 65_536,
+        max_weighted_state_cells: int = 65_536,
+        max_formal_checks: int = 65_536,
+        fuel: int = 65_536,
+    ) -> tuple[RankedWeightedEliminationCheck, bytes]:
+        """Emit the certified finite answer of a selected standalone entry.
+
+        The ranked stage evaluates the closed finite answer before emission.
+        The target receives one checked constant definition with the
+        original computation identity. This artifact represents the
+        returned value. Complete addressed execution belongs to the
+        original source machine.
+
+        Parameters
+        ----------
+        target : str
+            The public backend key for the selected answer definition.
+        algebra : FiniteAlgebra
+            The exact semiring for the source's weighted clause.
+        observation : {"finite-answer", "addressed-trace"}
+            The artifact can answer a finite-answer observation. An
+            addressed-trace request receives a target-stage refusal.
+        formal_base : FiniteAlgebra or None
+            An optional base for the finite answer's checked formal coefficients.
+        max_checks, max_weighted_state_cells, max_formal_checks : int
+            The operator proof, state-cell and formal dual bounds.
+        fuel : int
+            The machine step bound per checked call during tabulation.
+
+        Returns
+        -------
+        tuple[RankedWeightedEliminationCheck, bytes]
+            The selected finite stage and its emitted answer definition.
+            Formal coefficients describe the finite algebra observation.
+
+        Raises
+        ------
+        ValueError
+            If the source identity, observation or a bound is invalid.
+        UnsupportedConstruct
+            If the requested stage or definition cannot be emitted.
+        FiniteLawUnsupported
+            If the selected factor is outside the supported ranked fragment.
+        FiniteAlgebraLawError
+            If the requested finite proof has an exact counterexample.
+        FiniteLawLimit
+            If tabulation or its proof exhausts a bound.
+        """
+        from panproto import PanprotoError
+
+        from quivers.transpile._api import UnsupportedConstruct
+        from quivers.transpile._entry import _emit_target, available_targets
+        from quivers.transpile.ir import IRProgram
+        from quivers.transpile.qiec_ir import project_for_target
+
+        source = self.bundle.module
+        owner = next(
+            (item for item in source.computations if item.id == self.computation), None
+        )
+        if owner is None:
+            raise ValueError("the effect plan does not name a source computation")
+        targets = available_targets()
+        if target not in targets:
+            raise UnsupportedConstruct(
+                target, [f"target:unknown:{target}:{','.join(targets)}"]
+            )
+        if observation == "addressed-trace":
+            raise UnsupportedConstruct(
+                f"qvr-{target}",
+                [f"qiec:target-stage:ranked-addressed-trace:{owner.name}"],
+            )
+        if observation != "finite-answer":
+            raise ValueError(f"unknown ranked weighted observation {observation!r}")
+        if source.entries or source.gap:
+            raise UnsupportedConstruct(
+                f"qvr-{target}",
+                [f"qiec:target-stage:ranked-answer-standalone:{owner.name}"],
+            )
+
+        proof = self.check_ranked_weighted_elimination(
+            algebra,
+            formal_base=formal_base,
+            max_checks=max_checks,
+            max_weighted_state_cells=max_weighted_state_cells,
+            max_formal_checks=max_formal_checks,
+            fuel=fuel,
+        )
+        (answer,) = proof.tabulation.result.factor.cells
+        returned = owner.with_(body=Return(value=_ranked_answer_value(answer)))
+        projected = QiecModule(
+            module=source.module,
+            source_protocol=source.source_protocol,
+            computations=(returned,),
+        )
+        discharge = discharge_module(projected)
+        ir = project_for_target(projected, discharge, target)
+        target_plan = IRProgram(name=ir.module, inputs=(), body=(), module=ir)
+        if target not in _HELPER_MANIFEST_TARGETS or tuple(
+            row.computation
+            for row in _emitted_helper_stages(target_plan, target, projected, discharge)
+        ) != (self.computation,):
+            raise UnsupportedConstruct(
+                f"qvr-{target}",
+                [f"qiec:target-stage:ranked-answer-not-defined:{owner.name}"],
+            )
+        try:
+            artifact = _emit_target(target_plan, target)
+        except PanprotoError as error:
+            raise UnsupportedConstruct(
+                f"qvr-{target}", [f"qiec:target-emission:{type(error).__name__}"]
+            ) from error
+        return proof, artifact
 
     def check_ranked_weighted_elimination(
         self,
@@ -1466,6 +1859,33 @@ class EffectPlan:
         return request
 
 
+def _ranked_answer_value(answer: FiniteValue) -> LiteralValue | TupleValue:
+    """Reify an exact finite value with its canonical QIEC type.
+
+    Parameters
+    ----------
+    answer : FiniteValue
+        A cell in the checked Boolean, unit or product carrier.
+
+    Returns
+    -------
+    LiteralValue or TupleValue
+        The closed scalar or product value for target projection.
+    """
+    if isinstance(answer, tuple):
+        items = tuple(_ranked_answer_value(item) for item in answer)
+        return TupleValue(
+            items=items,
+            result_type=product_type(
+                *(
+                    item.type if isinstance(item, LiteralValue) else item.result_type
+                    for item in items
+                )
+            ),
+        )
+    return LiteralValue(value=answer, type=UNIT if answer is None else BOOL)
+
+
 def _native_jvp_outcome(
     result: ExactJvp | None, obstacle: str | None
 ) -> _NativeJvpOutcome:
@@ -1981,6 +2401,7 @@ def _checked_claims(
 
 __all__ = [
     "EffectBernoulliBatchCheck",
+    "EffectBernoulliTensorReplayCheck",
     "EffectExecutionStage",
     "EffectInterchangeReport",
     "EffectJvpCheck",

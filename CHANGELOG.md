@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Checked ranked finite-answer export.** Run finite tabulation, then emit its typed result using the original entry identity. Addressed-trace export refuses.
+- **Ordered two-shot reverse quotients.** Differentiate strict scalar division within the selected shots and at their join while preserving reached failures and operand order.
+- **Ranked stage selection by observation.** A finite-answer query executes checked tabulation, and an addressed-trace query executes the source with dynamic call and resumption addresses.
+- **Strict nominal reverse division.** Differentiate scalar quotients in both nominal reverse modes, including shared operands, and check reached divisors and cotangents.
+- **Authored implicit derivative checks.** Name a scalar primal and residual, verify their strict rational identity, and check regularity at the requested point.
+- **Authored checkpoint derivatives.** Derive the checkpoint schedule from the checked transition call chain and report the measured replay and storage.
+- **Authored per-site estimator choices.** Bind a checked estimator to the original nominal identity of a literal Random site in QVR source.
+- **Physical Bernoulli replay checks.** Record full tapes, observed values and fixed-tape JVPs, arithmetic dtype, and measured tensor execution.
 - **Checked normalized branch completion.** Add a fixed inactive Bernoulli draw and verify the original addressed law and derivative under projection.
 - **Authored rational derivative rules.** Name nominal primal, JVP and VJP computations in QVR and use the existing checked derivative evidence request.
 - **Checked ranked elimination evidence.** Bind the ordered native address schedule to the executed finite result, verified algebra and work. An optional exhaustive check verifies formal dual coefficients.

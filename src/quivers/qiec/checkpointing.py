@@ -9,12 +9,16 @@ from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.contracts import DerivativeSemantics
 from quivers.qiec.differentiation import (
     JvpLimit,
+    JvpUnsupported,
     _bound,
     _fraction,
     _prepare_scalar,
     _ReverseEvaluator,
 )
+from quivers.qiec.identifiers import ComputationId
 from quivers.qiec.module import NamedComputation, QiecModule
+from quivers.qiec.polynomial_laws import PolynomialLawUnsupported, _scalar
+from quivers.qiec.terms import Bind, Call, Return, Var
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +58,85 @@ class ExactCheckpointedGradient:
         if self.reverse_steps:
             return DerivativeSemantics.unrolled_iterations(self.reverse_steps)
         return DerivativeSemantics.exact()
+
+
+@dataclass(frozen=True, slots=True)
+class ExactCheckpointCertificate:
+    """The checkpointed derivative of a verified source iteration.
+
+    Parameters
+    ----------
+    primal, transition : ComputationId
+        The checked iteration and the computation it calls at each step.
+    arguments : tuple[Fraction, ...]
+        The initial state followed by the shared parameters.
+    steps : int
+        The count derived from the checked iteration body.
+    sweep : ExactCheckpointedGradient
+        The exact final value, ordered gradient and measured replay counts.
+    """
+
+    primal: ComputationId
+    transition: ComputationId
+    arguments: tuple[Fraction, ...]
+    steps: int
+    sweep: ExactCheckpointedGradient
+
+
+def _checkpoint_chain_length(
+    primal: NamedComputation, transition: NamedComputation
+) -> int:
+    """Verify a straight chain of nominal calls in a checked body.
+
+    Parameters
+    ----------
+    primal : NamedComputation
+        The named iteration from the checked module.
+    transition : NamedComputation
+        The named transition whose result is the next state.
+
+    Returns
+    -------
+    int
+        The number of checked transition applications.
+
+    Raises
+    ------
+    JvpUnsupported
+        If a signature, callee, operand or return does not fit the chain.
+    """
+    try:
+        _scalar(primal)
+        _scalar(transition)
+    except PolynomialLawUnsupported as error:
+        raise JvpUnsupported(str(error)) from error
+    if not primal.parameters or len(primal.parameters) != len(transition.parameters):
+        raise JvpUnsupported(
+            "needs matching scalar signatures with a state in the first position"
+        )
+
+    body = primal.body
+    state, *parameters = primal.parameters
+    shared = tuple(Var(local=parameter) for parameter in parameters)
+    steps = 0
+    while isinstance(body, (Bind, Call)):
+        call = body.first if isinstance(body, Bind) else body
+        position = steps + 1
+        if not isinstance(call, Call) or call.callee != transition.id:
+            raise JvpUnsupported(f"step {position} must call the declared transition")
+        if call.arguments != (Var(local=state), *shared):
+            raise JvpUnsupported(
+                f"step {position} must pass the current state and unchanged "
+                "parameters in order"
+            )
+        steps = position
+        if isinstance(body, Call):
+            return steps
+        state = body.binder
+        body = body.then
+    if not isinstance(body, Return) or body.value != Var(local=state):
+        raise JvpUnsupported("must return the final state of the transition chain")
+    return steps
 
 
 class _CheckpointSweep:
@@ -262,4 +345,64 @@ def exact_checkpointed_gradient(
     )
 
 
-__all__ = ["ExactCheckpointedGradient", "exact_checkpointed_gradient"]
+def _certify_checkpoint_gradient(
+    module: QiecModule,
+    primal: NamedComputation,
+    transition: NamedComputation,
+    steps: int,
+    arguments: tuple[int | Fraction, ...],
+    *,
+    max_work: int,
+    fuel: int,
+) -> ExactCheckpointCertificate:
+    """Differentiate the verified iteration at an exact argument point.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked owner of the iteration and transition.
+    primal, transition : NamedComputation
+        The verified iteration and transition.
+    steps : int
+        The number of calls derived from the checked iteration.
+    arguments : tuple of int or Fraction
+        The initial state and shared parameters in declared order.
+    max_work : int
+        The bound on all transition evaluations.
+    fuel : int
+        The reference step limit for each transition evaluation.
+
+    Returns
+    -------
+    ExactCheckpointCertificate
+        The checked source identities, argument point and measured sweep.
+
+    Raises
+    ------
+    ValueError
+        If the argument point or limits are malformed.
+    JvpUnsupported
+        If a reached transition is outside the regular derivative fragment.
+    JvpLimit
+        If the sweep exhausts a resource limit.
+    """
+    if len(arguments) != len(primal.parameters):
+        raise ValueError("arguments must match the checkpoint primal's arity")
+    point = tuple(map(_fraction, arguments))
+    result = exact_checkpointed_gradient(
+        module,
+        transition.name,
+        point[0],
+        point[1:],
+        steps,
+        max_work=max_work,
+        fuel=fuel,
+    )
+    return ExactCheckpointCertificate(primal.id, transition.id, point, steps, result)
+
+
+__all__ = [
+    "ExactCheckpointCertificate",
+    "ExactCheckpointedGradient",
+    "exact_checkpointed_gradient",
+]

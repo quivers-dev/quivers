@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
 from typing import cast
 
 import didactic.api as dx
@@ -31,6 +32,7 @@ from quivers.dsl.ast_nodes import (
     MorphismDecl,
     MorphismInitFamily,
     ProgramDecl,
+    QiecComputationDecl,
     RuleDecl,
     SchemaDecl,
     SignatureDecl,
@@ -54,10 +56,13 @@ from quivers.dsl.compiler.resolution import _ResolutionMixin
 from quivers.dsl.compiler.expressions import _ExpressionsMixin
 from quivers.dsl.program_elaboration import GAP_CODE
 from quivers.dsl._effect_law_declarations import (
+    _authored_checkpoint_derivatives,
     _authored_derivative_rules,
     _authored_effect_interchanges,
     _authored_effect_law_obligations,
+    _authored_implicit_derivatives,
 )
+from quivers.dsl._site_estimator_declarations import _authored_site_estimators
 from quivers.dsl.qiec_lowering import (
     CheckedQvrQiec,
     QiecDiagnosticError,
@@ -71,7 +76,16 @@ from quivers.qiec import (
     PackedBooleanInterpretationBinding,
     QiecModule,
 )
+from quivers.qiec.contracts import SiteEstimator
+from quivers.qiec.checkpointing import (
+    ExactCheckpointCertificate,
+    _certify_checkpoint_gradient,
+)
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
+from quivers.qiec.differentiation import (
+    ExactImplicitCertificate,
+    _certify_implicit_gradient,
+)
 from quivers.qiec.effect_law_schema import (
     EffectLawBundle,
     EffectLawEvidence,
@@ -509,6 +523,112 @@ class Compiler(
             )
         return entry_point(module, name)
 
+    def authored_checkpointed_gradient(
+        self,
+        name: str,
+        arguments: tuple[int | Fraction, ...],
+        *,
+        max_work: int = 65_536,
+        fuel: int = 65_536,
+    ) -> ExactCheckpointCertificate:
+        """Differentiate a named source iteration using checkpoint replay.
+
+        Parameters
+        ----------
+        name : str
+            The module-local checkpoint derivative declaration.
+        arguments : tuple of int or Fraction
+            The exact initial state and shared parameters in declared order.
+        max_work : int
+            The bound on transition evaluations, including replay.
+        fuel : int
+            The reference step budget per transition evaluation.
+
+        Returns
+        -------
+        ExactCheckpointCertificate
+            The checked source identities, derived step count and measured result.
+
+        Raises
+        ------
+        ValueError
+            If the declaration is absent or the request arguments are malformed.
+        QiecDiagnosticError
+            If the source fails the checkpoint call-chain check.
+        JvpUnsupported
+            If a reached transition fails the regular scalar derivative check.
+        JvpLimit
+            If evaluation exhausts a resource limit.
+        """
+        module = self.qiec_module
+        if self._qiec_source is not None and module is not None:
+            claims = _authored_checkpoint_derivatives(
+                self._qiec_source, module, self._qiec_file_path
+            )
+            if name in claims:
+                primal, transition, steps = claims[name]
+                return _certify_checkpoint_gradient(
+                    module,
+                    primal,
+                    transition,
+                    steps,
+                    arguments,
+                    max_work=max_work,
+                    fuel=fuel,
+                )
+        raise ValueError(f"unknown authored checkpoint derivative `{name}`")
+
+    def authored_implicit_gradient(
+        self,
+        name: str,
+        arguments: tuple[int | Fraction, ...],
+        *,
+        max_work: int = 65_536,
+        fuel: int = 65_536,
+    ) -> ExactImplicitCertificate:
+        """Check a named source computation's implicit derivative.
+
+        Parameters
+        ----------
+        name : str
+            The module-local implicit derivative claim.
+        arguments : tuple of int or Fraction
+            The exact point in the primal's parameter order.
+        max_work : int
+            The arithmetic budget for the rational composition proof.
+        fuel : int
+            The reference evaluator step budget per run.
+
+        Returns
+        -------
+        ExactImplicitCertificate
+            The named definitions, strict domain, and local derivative.
+
+        Raises
+        ------
+        ValueError
+            If the claim is missing or the request arguments are malformed.
+        QiecDiagnosticError
+            If a definition in the declaration fails nominal resolution.
+        ImplicitRootError
+            If the identity is false or the reached root is singular.
+        JvpUnsupported
+            If an exact rational proof or a regular scalar evaluation is unavailable.
+        JvpLimit
+            If the proof or evaluation exhausts a bound.
+        """
+        module = self.qiec_module
+        if self._qiec_source is not None and module is not None:
+            claims = _authored_implicit_derivatives(
+                self._qiec_source, module, self._qiec_file_path
+            )
+            if name in claims:
+                primal, residual = claims[name]
+                return _certify_implicit_gradient(
+                    module, primal, residual, arguments, max_work=max_work, fuel=fuel
+                )
+        raise ValueError(f"unknown authored implicit derivative `{name}`")
+
     def authored_derivative_rule(self, name: str) -> RationalDerivativeDeclaration:
         """Resolve a source claim's scalar derivative actions by checked identity.
 
@@ -538,6 +658,42 @@ class Compiler(
             if name in rules:
                 return rules[name]
         raise ValueError(f"unknown authored derivative rule `{name}`")
+
+    def authored_site_estimators(self, computation: str) -> tuple[SiteEstimator, ...]:
+        """Return the explicit estimator policies for one lexical computation.
+
+        Parameters
+        ----------
+        computation : str
+            The name of the authored computation containing the sample requests.
+
+        Returns
+        -------
+        tuple of SiteEstimator
+            The policies in source order, bound to the original static
+            sites. A computation with no assignments has an empty tuple.
+            The estimator planner checks which sites execute at its point.
+
+        Raises
+        ------
+        ValueError
+            If the source has no authored computation of this name.
+        QiecDiagnosticError
+            If the checked source or an estimator assignment fails to lower.
+        """
+        module, source = self.qiec_module, self._qiec_source
+        if (
+            module is not None
+            and source is not None
+            and any(
+                isinstance(item, QiecComputationDecl) and item.name == computation
+                for item in source.statements
+            )
+        ):
+            return _authored_site_estimators(source, module, self._qiec_file_path).get(
+                computation, ()
+            )
+        raise ValueError(f"unknown authored site-estimator computation `{computation}`")
 
     def effect_plan(
         self,

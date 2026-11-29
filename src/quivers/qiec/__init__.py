@@ -86,6 +86,7 @@ from quivers.qiec.canonical import (
     tensor_type,
 )
 from quivers.qiec.checkpointing import (
+    ExactCheckpointCertificate,
     ExactCheckpointedGradient,
     exact_checkpointed_gradient,
 )
@@ -141,6 +142,7 @@ from quivers.qiec.discharge import (
 )
 from quivers.qiec.differentiation import (
     ExactGradient,
+    ExactImplicitCertificate,
     ExactImplicitGradient,
     ExactJvp,
     ExactMixedDerivative,
@@ -205,6 +207,7 @@ from quivers.qiec.handler_interchange import (
 )
 from quivers.qiec.effect_plan import (
     EffectBernoulliBatchCheck,
+    EffectBernoulliTensorReplayCheck,
     EffectExecutionStage,
     EffectInterchangeReport,
     EffectJvpCheck,
@@ -928,8 +931,10 @@ __all__ = [
     "Evaluator",
     "EvidenceValue",
     "ExecutionDiagnostic",
+    "ExactCheckpointCertificate",
     "ExactCheckpointedGradient",
     "ExactGradient",
+    "ExactImplicitCertificate",
     "ExactImplicitGradient",
     "ExactJvp",
     "ExactMixedDerivative",
@@ -1381,6 +1386,7 @@ __all__ += [
 __all__ += ["ClauseCarrierShape", "HandlerCarrierShape", "classify_handler_carrier"]
 __all__ += [
     "EffectBernoulliBatchCheck",
+    "EffectBernoulliTensorReplayCheck",
     "EffectExecutionStage",
     "EffectInterchangeReport",
     "EffectJvpCheck",

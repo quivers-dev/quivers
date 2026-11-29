@@ -1196,6 +1196,59 @@ class QiecEffectLawDecl(Statement):
     method: Literal["finite", "polynomial", "rational"] = "finite"
 
 
+class QiecCheckpointDerivativeDecl(Statement):
+    """A checkpoint request for a named finite scalar iteration.
+
+    Attributes
+    ----------
+    name : str
+        The module-local name of the request.
+    primal, transition : str
+        The iteration and the single computation called at each step.
+    docs : tuple of str
+        The attached doc comments.
+    line, col : int
+        The 1-based source line and 0-based column.
+    kind : str
+        The statement discriminator.
+    """
+
+    name: str
+    primal: str
+    transition: str
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["checkpoint_derivative_decl"] = "checkpoint_derivative_decl"
+
+
+class QiecImplicitDerivativeDecl(Statement):
+    """A named claim that a computation solves a scalar residual.
+
+    Attributes
+    ----------
+    name : str
+        The module-local name of the claim.
+    primal, residual : str
+        The computation that returns a root and the residual
+        computation with the root argument in the first position.
+    docs : tuple of str
+        The attached doc comments.
+    line, col : int
+        The 1-based source line and 0-based column.
+    kind : str
+        The statement discriminator.
+    """
+
+    name: str
+    primal: str
+    residual: str
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["implicit_derivative_decl"] = "implicit_derivative_decl"
+
+
 class QiecRationalDerivativeDecl(Statement):
     """A named claim about a closed scalar computation's derivative.
 
@@ -1225,6 +1278,37 @@ class QiecRationalDerivativeDecl(Statement):
     line: int = 0
     col: int = 0
     kind: Literal["rational_derivative_decl"] = "rational_derivative_decl"
+
+
+class QiecSiteEstimatorDecl(Statement):
+    """An estimator choice for one literal sample site in an authored computation.
+
+    Attributes
+    ----------
+    name : str
+        The module-local name of the assignment.
+    computation : str
+        The computation that lexically owns the sample request.
+    site : str
+        The literal label of the sample request's site value.
+    estimator : str
+        The named method to check on that request.
+    docs : tuple of str
+        The declaration's doc comments.
+    line, col : int
+        The 1-based source line and 0-based column.
+    kind : str
+        The statement discriminator.
+    """
+
+    name: str
+    computation: str
+    site: str
+    estimator: str
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["site_estimator_decl"] = "site_estimator_decl"
 
 
 class QiecHandlerInterchangeDecl(Statement):
@@ -1706,7 +1790,10 @@ __all__ = [
     "QiecEffectDecl",
     "QiecEffectInstanceDecl",
     "QiecEffectLawDecl",
+    "QiecCheckpointDerivativeDecl",
+    "QiecImplicitDerivativeDecl",
     "QiecRationalDerivativeDecl",
+    "QiecSiteEstimatorDecl",
     "QiecScopedOperationDecl",
     "QiecHandlerInterchangeDecl",
     "QiecHandlerImplementation",
