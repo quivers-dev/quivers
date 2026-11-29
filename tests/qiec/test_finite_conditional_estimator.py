@@ -23,14 +23,14 @@ _SOURCE = """
 instance random : Random
 
 define reward(q : Real, s : Real) : Real !{random} =
-    let bit <- perform random.sample[Bool](site("child"), Bernoulli(q))
+    let bit <- perform random.sample[Bool](site("child"), Bernoulli(probs=q))
     if bit then
         return q + 2.0 * s
     else
         return q - s
 
 define game(p : Real, q : Real, s : Real) : Real !{random} =
-    let arm <- perform random.sample[Bool](site("root"), Bernoulli(p))
+    let arm <- perform random.sample[Bool](site("root"), Bernoulli(probs=p))
     if arm then
         reward(1.0 - q, 3.0 * s)
     else
@@ -282,7 +282,7 @@ def test_three_finite_policies_share_one_checked_conditional_law():
         _SOURCE
         + """
 define combined(p : Real, q : Real, s : Real, r : Real) : Real !{random} =
-    let side <- perform random.sample[Bool](site("both"), Bernoulli(r))
+    let side <- perform random.sample[Bool](site("both"), Bernoulli(probs=r))
     if side then
         game(p, q, s)
     else

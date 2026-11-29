@@ -28,11 +28,31 @@ export model
 @pytest.mark.parametrize(
     "measure,low,high,normalized",
     [
-        ("Restrict(Normal(mu, 1.0), -1.0, 2.0)", -1.0, 2.0, False),
-        ("Restrict(Restrict(Normal(mu, 1.0), -1.0, 2.0), -0.5, 1.0)", -0.5, 1.0, False),
-        ("Normalize(Restrict(Normal(mu, 1.0), -1.0, 2.0))", -1.0, 2.0, True),
-        ("Truncated(Normal(mu, 1.0), -1.0, 2.0)", -1.0, 2.0, True),
-        ("Normal(mu, 1.0)", -math.inf, math.inf, True),
+        (
+            "Restrict(base=Normal(loc=mu, scale=1.0), low=-1.0, high=2.0)",
+            -1.0,
+            2.0,
+            False,
+        ),
+        (
+            "Restrict(base=Restrict(base=Normal(loc=mu, scale=1.0), low=-1.0, high=2.0), low=-0.5, high=1.0)",
+            -0.5,
+            1.0,
+            False,
+        ),
+        (
+            "Normalize(base=Restrict(base=Normal(loc=mu, scale=1.0), low=-1.0, high=2.0))",
+            -1.0,
+            2.0,
+            True,
+        ),
+        (
+            "Truncated(base=Normal(loc=mu, scale=1.0), low=-1.0, high=2.0)",
+            -1.0,
+            2.0,
+            True,
+        ),
+        ("Normal(loc=mu, scale=1.0)", -math.inf, math.inf, True),
     ],
 )
 def test_native_and_reference_mass_match_independent_cdf_and_two_derivatives(
@@ -80,8 +100,8 @@ def test_direct_program_density_query_reuses_the_checked_raw_constructor():
     source = """object One : FinSet 1
 program model : One -> One
     sample a <- Normal(loc=0.0, scale=1.0)
-    let base = Normal(a, 1.0)
-    let raw = Restrict(base, -1.0, 2.0)
+    let base = Normal(loc=a, scale=1.0)
+    let raw = Restrict(base=base, low=-1.0, high=2.0)
     let density = weight_value(log_prob(raw, 0.5))
     return a
 export model
@@ -110,7 +130,7 @@ def test_authored_program_let_uses_the_same_checked_mass_lowering():
     source = """object One : FinSet 1
 program model : One -> One
     sample a <- Normal(loc=0.0, scale=1.0)
-    let total = log_mass(Restrict(Normal(a, 1.0), -1.0, 2.0))
+    let total = log_mass(Restrict(base=Normal(loc=a, scale=1.0), low=-1.0, high=2.0))
     return a
 export model
 """
@@ -126,7 +146,7 @@ export model
 def test_helper_distribution_locals_use_capture_avoiding_construction_substitution():
     source = _source("restricted").replace(
         "    perform score.add(log_mass(restricted))",
-        "    let base = Normal(mu, 1.0)\n    let restricted = Restrict(base, -1.0, 2.0)\n    perform score.add(log_mass(restricted))",
+        "    let base = Normal(loc=mu, scale=1.0)\n    let restricted = Restrict(base=base, low=-1.0, high=2.0)\n    perform score.add(log_mass(restricted))",
     )
     mu = torch.tensor([0.3], dtype=torch.float64, requires_grad=True)
     compiled = loads(source).morphism
@@ -154,8 +174,8 @@ define query(d : Sampleable[Real]) : LogWeight !{{}} =
     return log_mass(d)
 program model : One -> One
     sample a <- Normal(loc=0.0, scale=1.0)
-    let base = Normal(a, 1.0)
-    let restricted = Restrict(base, -1.0, 2.0)
+    let base = Normal(loc=a, scale=1.0)
+    let restricted = Restrict(base=base, low=-1.0, high=2.0)
     {call}
     return a
 export model
@@ -171,7 +191,9 @@ export model
 @pytest.mark.parametrize("closed,expected", [(True, 0.0), (False, -math.inf)])
 def test_source_mass_preserves_boolean_endpoint_flags_and_atoms(closed, expected):
     text = "true" if closed else "false"
-    source = _source(f"Restrict(PointMass(mu), mu, mu, {text}, true)")
+    source = _source(
+        f"Restrict(base=PointMass(value=mu), low=mu, high=mu, lower_closed={text}, upper_closed=true)"
+    )
     compiled = loads(source).morphism
     mu = torch.tensor([0.3], dtype=torch.float64)
     joint = compiled.log_joint(torch.zeros(1, 1), {"a": mu})

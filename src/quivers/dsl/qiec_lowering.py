@@ -26,8 +26,9 @@ from didactic.gadt import (
 from panproto import GatError
 
 from quivers._family_schemas import (
+    PARAMETER_ALIASES,
+    family_parameterizations,
     _select_parameterization,
-    _semantic_parameterizations,
 )
 from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.qiec._models import QiecModel
@@ -54,7 +55,7 @@ from quivers.qiec.canonical import (
     tensor_type,
 )
 from quivers.qiec.builtins import BUILTIN_EFFECTS
-from quivers.qiec.families import FAMILIES, DistributionFamily
+from quivers.qiec.families import FAMILIES, DistributionFamily, FamilyParameter
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec._closed_interpretation_binding import ClosedInterpretationBinding
 from quivers.qiec._packed_boolean_interpretation import (
@@ -537,7 +538,7 @@ def _call_operand(
         The application when it calls a computation. Other expressions use
         the existing value lowering.
     """
-    if not isinstance(value, surface.LetExprCall):
+    if not isinstance(value, surface.LetExprCall) or value.arg_names:
         return None
     name = value.func
     if (
@@ -660,6 +661,11 @@ class QvrQiecLowerer:
         KernelError
             If the lowered module fails its independent recheck.
         """
+        _check_named_law_calls(
+            source.syntax,
+            FAMILIES.keys() | {family.name for family in source.distribution_families},
+            source.file_path,
+        )
         elaborator = _Elaborator(source)
         module = elaborator.elaborate()
         registry = validate_module(module)
@@ -1160,6 +1166,31 @@ def _lower_qvr_with_companions(
     return lowerer.result
 
 
+def _check_named_law_calls(
+    syntax: surface.Module, families: Container[str], file_path: str
+) -> None:
+    """Refuse names outside the family catalog before specialized consumers run."""
+    pending: list[HeldValue] = [syntax]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, surface.LetExprCall) and node.arg_names:
+            if node.func not in families:
+                raise QiecDiagnosticError(
+                    f"named arguments require a distribution family, got {node.func!r}",
+                    code="qiec-distribution",
+                    file=file_path,
+                    line=node.line,
+                    column=node.col,
+                )
+        if isinstance(node, dx.Model):
+            pending.extend(
+                getattr(node, name)
+                for name in reversed(tuple(type(node).__field_specs__))
+            )
+        elif isinstance(node, tuple):
+            pending.extend(reversed(node))
+
+
 def _authored_strings(syntax: surface.Module) -> frozenset[str]:
     """Reserve source strings when choosing generated local names.
 
@@ -1182,7 +1213,11 @@ def _authored_strings(syntax: surface.Module) -> frozenset[str]:
         elif isinstance(value, tuple):
             pending.extend(value)
         elif isinstance(value, dx.Model):
-            pending.extend(getattr(value, name) for name in type(value).__field_specs__)
+            pending.extend(
+                getattr(value, name)
+                for name in type(value).__field_specs__
+                if not (isinstance(value, surface.LetExprCall) and name == "arg_names")
+            )
     return frozenset(strings)
 
 
@@ -3901,6 +3936,12 @@ class _Elaborator(
                 return self._lower_family_application(
                     authored, scope, context, static_bindings, path, expected
                 )
+            if authored.arg_names:
+                self._fail(
+                    authored,
+                    "named arguments are only admitted for distribution families",
+                    code="qiec-distribution",
+                )
             if authored.func == "site":
                 return self._lower_site(authored, expected)
             if authored.func == "log_prob":
@@ -4843,6 +4884,31 @@ class _Elaborator(
             self._lower_value(first, scope, context, static_bindings), context, first
         )
 
+    def _family_application_parameters(
+        self, authored: surface.LetExprCall, record: DistributionFamily
+    ) -> tuple[FamilyParameter, ...]:
+        """Check a complete schema and return its fields in evaluation order."""
+        try:
+            names = authored.arg_names
+            if (authored.args and not names) or "" in names:
+                raise TypeError(
+                    f"family {record.name!r} requires one complete schema of named arguments"
+                )
+            if len(names) != len(authored.args):
+                raise TypeError("each family argument must have one source name")
+            # A first-class GP binds a materialized mean and kernel.
+            # The model-morphism recipe builds those values from its grid.
+            schemas = (
+                (record.parameter_names,)
+                if record.name == "GP"
+                else family_parameterizations(authored.func, record.parameter_names)
+            )
+            _select_parameterization(authored.func, names, schemas)
+            aliases = PARAMETER_ALIASES.get(authored.func, {})
+            return tuple(record.parameter(aliases.get(name, name)) for name in names)
+        except (KeyError, TypeError) as error:
+            self._fail(authored, str(error), code="qiec-distribution")
+
     def _lower_family_application(
         self,
         authored: surface.LetExprCall,
@@ -4855,8 +4921,8 @@ class _Elaborator(
     ) -> DistributionValue:
         """Lower ``Family(args...)`` to a distribution construction.
 
-        Positional arguments fill the family's parameters in registry
-        order, so ``Normal(0.0, 1.0)`` supplies ``loc`` and ``scale``.
+        Named arguments select one complete family schema. A checked
+        distribution records semantic names in evaluation order.
 
         Parameters
         ----------
@@ -4884,32 +4950,20 @@ class _Elaborator(
         Raises
         ------
         QiecDiagnosticError
-            If more arguments are given than the family has parameters,
-            or the construction fails to check.
+            If the arguments do not match one complete named schema or
+            the construction fails to check.
         """
         record = self.distribution_families[authored.func]
-        if len(authored.args) > len(record.parameters):
-            self._fail(
-                authored,
-                f"family {record.name!r} takes at most {len(record.parameters)} "
-                f"parameters ({', '.join(record.parameter_names)})",
-                code="qiec-distribution",
-            )
-        try:
-            _select_parameterization(
-                record.name,
-                record.parameter_names[: len(authored.args)],
-                _semantic_parameterizations(record.name, record.parameter_names),
-            )
-        except TypeError as error:
-            self._fail(authored, str(error), code="qiec-distribution")
+        parameters = self._family_application_parameters(authored, record)
         reserve = reserved_batch_ndims
         if record.name == "Independent":
             from quivers._independent import independent_ndims
 
-            count_argument = authored.args[
-                record.parameter_names.index("reinterpreted_batch_ndims")
-            ]
+            count_argument = next(
+                argument
+                for parameter, argument in zip(parameters, authored.args, strict=True)
+                if parameter.name == "reinterpreted_batch_ndims"
+            )
             count = self._lower_value(count_argument, scope, context, static_bindings)
             if not isinstance(count, LiteralValue):
                 self._fail(
@@ -4924,7 +4978,7 @@ class _Elaborator(
         arguments: list[tuple[str, Value]] = []
         intrinsic_batch: tuple[IndexTerm, ...] = ()
         for position, (parameter, argument) in enumerate(
-            zip(record.parameters, authored.args, strict=False)
+            zip(parameters, authored.args, strict=True)
         ):
             numeric = (
                 parameter.constraint
@@ -7468,10 +7522,13 @@ class _Elaborator(
                 "traverse's second argument must be a lambda",
                 code="qiec-primitive",
             )
-        if not isinstance(function.body, surface.LetExprCall):
+        if (
+            not isinstance(function.body, surface.LetExprCall)
+            or function.body.arg_names
+        ):
             self._fail(
                 function.body,
-                "traverse's lambda body must call a named computation or resume",
+                "traverse's lambda body must call a named computation or resume positionally",
                 code="qiec-primitive",
             )
 

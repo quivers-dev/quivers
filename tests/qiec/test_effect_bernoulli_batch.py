@@ -33,7 +33,7 @@ handler adjust for Gate : Real -> Real [coverage=total, forwards=none, implement
 
 define inner(p : Real, w : Real) : Real !{gate, random} =
     let chance <- perform gate.tune(p)
-    let coin <- perform random.sample[Bool](site("coin"), Bernoulli(chance))
+    let coin <- perform random.sample[Bool](site("coin"), Bernoulli(probs=chance))
     if coin then
         return p + w
     else
@@ -92,7 +92,7 @@ def _expectations(dp_mass: Fraction) -> tuple[ExactJvp, ...]:
 def test_effect_plan_checks_actual_discharged_axis_and_expected_jvp():
     plan, policy = _plan(_SOURCE)
     mutant, mutant_policy = _plan(
-        _SOURCE.replace("Bernoulli(chance)", "Bernoulli(0.25)")
+        _SOURCE.replace("Bernoulli(probs=chance)", "Bernoulli(probs=0.25)")
     )
     assert any(
         rewrite.computation == plan.computation for rewrite in plan.discharge.rewrites
@@ -194,7 +194,7 @@ def test_effect_plan_axis_enforces_ownership_exact_budget_and_effect_fragment():
 
     other, other_policy = _plan(
         _SOURCE.replace("sample[Bool]", "sample[Real]")
-        .replace("Bernoulli(chance)", "Normal(chance, 1.0)")
+        .replace("Bernoulli(probs=chance)", "Normal(loc=chance, scale=1.0)")
         .replace("if coin then", "if coin > 0.0 then")
     )
     with pytest.raises(JvpUnsupported, match=r"requires Random.sample\[Bool\]"):

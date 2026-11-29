@@ -439,10 +439,10 @@ instance score : Score
         + """
 define drawn(a : Real) : Real !{random} =
     handle st with cell(a) in
-        let z <- perform random.sample[Real](site("z"), Normal(a, 1.0))
+        let z <- perform random.sample[Real](site("z"), Normal(loc=a, scale=1.0))
         let s <- perform st.get()
         perform st.put(s + z)
-        let w <- perform random.sample[Real](site("w"), Normal(s, 2.0))
+        let w <- perform random.sample[Real](site("w"), Normal(loc=s, scale=2.0))
         let t <- perform st.get()
         return t + w
 

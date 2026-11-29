@@ -263,7 +263,7 @@ define identity[A : Type](value : A) : A !{} =
     return value
 
 define noisy(x : Real) : Real !{random, score} =
-    let y <- perform random.sample[Real](site("noise"), Normal(x, 0.1))
+    let y <- perform random.sample[Real](site("noise"), Normal(loc=x, scale=0.1))
     perform score.add(weight(-0.25 * y * y))
     return y
 

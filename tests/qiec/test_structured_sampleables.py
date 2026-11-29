@@ -93,7 +93,7 @@ handler exact for Random : (Real * LogWeight) -> LogWeight [coverage=total, impl
 define integrate(law : Sampleable[Meaning], response : Real) : LogWeight !{} =
     handle random with exact in
         let code <- encode_sample(law)
-        return (code, log_prob(Normal(code, 1.0), response))
+        return (code, log_prob(Normal(loc=code, scale=1.0), response))
 
 define density(law : Sampleable[Meaning], term : Meaning) : LogWeight !{} =
     return log_prob(law, term)

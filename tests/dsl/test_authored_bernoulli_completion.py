@@ -25,17 +25,17 @@ instance random : Random
 instance backup : Random
 
 define trial(p : Real, a : Real, b : Real) : Real !{random} =
-    let choice <- perform random.sample[Bool](site("choice"), Bernoulli(p))
+    let choice <- perform random.sample[Bool](site("choice"), Bernoulli(probs=p))
     if choice then
-        let value <- perform random.sample[Bool](site("left"), Bernoulli(a))
+        let value <- perform random.sample[Bool](site("left"), Bernoulli(probs=a))
         return 2.0 * real(value) + a
     else
-        let value <- perform random.sample[Bool](site("right"), Bernoulli(b))
+        let value <- perform random.sample[Bool](site("right"), Bernoulli(probs=b))
         return 3.0 * real(value) - b
 
 define decoy(a : Real) : Real !{backup} =
-    let first <- perform backup.sample[Bool](site("left"), Bernoulli(a))
-    let second <- perform backup.sample[Bool](site("foreign"), Bernoulli(a))
+    let first <- perform backup.sample[Bool](site("left"), Bernoulli(probs=a))
+    let second <- perform backup.sample[Bool](site("foreign"), Bernoulli(probs=a))
     return real(first) + real(second)
 
 program answered(p : Real, a : Real, b : Real) : Input -> Output

@@ -139,7 +139,7 @@ program model[k:Nat](a:Tensor[Real]([k]),b:Tensor[Real]([8])):Out->Out
 
 def test_ordinary_computation_uses_the_same_affine_sample_signature():
     source = """define law[d:Nat](loc:Tensor[Real]([d]),chol:Tensor[Real]([d,d])) : Sampleable[Tensor[Real]([nat_add(d,1)])] !{} =
-    return AdditiveLogRatioNormal(loc, chol)
+    return AdditiveLogRatioNormal(loc=loc, scale_tril=chol)
 """
     Compiler(parse(source)).qiec_module
     with pytest.raises(QiecDiagnosticError, match="returns.*nat_add.*expected"):
@@ -171,10 +171,10 @@ program model(a:Tensor[Real]([5]),b:Tensor[Real]([8])):Out->Out
 @pytest.mark.parametrize(
     "expression",
     [
-        "Restrict(Poisson(2.3),1.,3.)",
-        "Normalize(Restrict(Poisson(2.3),1.,3.))",
-        "Truncated(Poisson(2.3),1.,3.)",
-        "PointMass(2)",
+        "Restrict(base=Poisson(rate=2.3),low=1.,high=3.)",
+        "Normalize(base=Restrict(base=Poisson(rate=2.3),low=1.,high=3.))",
+        "Truncated(base=Poisson(rate=2.3),low=1.,high=3.)",
+        "PointMass(value=2)",
     ],
 )
 def test_pure_compositions_preserve_integer_sample_carriers(expression):

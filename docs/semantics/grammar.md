@@ -759,11 +759,25 @@ target. The builtins `real`, `int`, `exp`, `log`, `sqrt`, `pow`, `abs`, `min`, a
 way. A tuple `(a, b)` builds a finite product, and `t[i]` with an integer literal selects a component. A
 list literal `[a, b, c]` is a `Tensor` whose leading dimension is its number of entries and whose entries
 share one type, so `[[1.0, 2.0], [3.0, 4.0]]` is a `Tensor[Real]([2, 2])`, and a numeric list with any
-fractional entry is real. Applying a distribution family, `Normal(mu, 1.0)` or `Dirichlet([1.0, 2.0])`,
-fills the family's parameters in registry order and builds a `Sampleable`. `site("x")` is a `Site` at the
+fractional entry is real. A family application such as `Normal(loc=mu, scale=1.0)` or
+`Dirichlet(concentration=[1.0, 2.0])` selects a complete parameterization by name and evaluates
+the arguments in source order to build a `Sampleable`. `site("x")` is a `Site` at the
 type its position expects, and `log_prob(d, x)` is the `LogWeight` of `d` at `x`.
 `log_mass(d)` is a pure structural query returning its total `LogWeight`;
 its argument has type `Sampleable[A]` for any checked outcome type `A`.
+
+The migration from v0.71.0 reads the predecessor's checked value fields and
+family schemas. If the predecessor matched its $i$th operand to the semantic
+field $p_i$, the migration inserts the corresponding source name immediately
+before that operand. The checker then reads the same ordered sequence of
+semantic fields and expressions. This preserves the checked family identity,
+each operand's evaluation, and the first error in that sequence.
+
+The outer call in a `traverse` callback resolves in the computation namespace.
+Its arguments still resolve in the value namespace. If a stored callback uses
+one call as both a computation and a family value, the migration reports the
+call's location for a source-level split into two callbacks.
+
 `if COND then ... else
 ...` branches on a Boolean in a computation, so the untaken branch is never entered, and a recursive
 computation can stop.

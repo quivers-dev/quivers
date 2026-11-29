@@ -691,9 +691,25 @@ def _walk_let_arith(t: _Tree, vid: str) -> LetExprNode:
         func_vid = t.field(vid, "func")
         if func_vid is None:
             raise ParseError(f"let_call missing func at {vid}")
+        args = []
+        names = []
+        for argument in t.fields(vid, "args"):
+            if t.kind(argument) == "let_named_argument":
+                name = t.field(argument, "name")
+                value = t.field(argument, "value")
+                if name is None or value is None:
+                    raise ParseError(
+                        f"let_named_argument missing required field at {argument}"
+                    )
+                names.append(t.text(name))
+                args.append(_walk_let_arith(t, value))
+            else:
+                names.append("")
+                args.append(_walk_let_arith(t, argument))
         return LetExprCall(
             func=t.text(func_vid),
-            args=tuple(_walk_let_arith(t, av) for av in t.fields(vid, "args")),
+            args=tuple(args),
+            arg_names=tuple(names) if any(names) else (),
             line=line,
             col=col,
         )

@@ -17,8 +17,8 @@ _SOURCE = """\
 instance random : Random
 
 define objective(theta : Real, p : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("noise"), Normal(theta, 1.0))
-    let bit <- perform random.sample[Bool](site("coin"), Bernoulli(p))
+    let x <- perform random.sample[Real](site("noise"), Normal(loc=theta, scale=1.0))
+    let bit <- perform random.sample[Bool](site("coin"), Bernoulli(probs=p))
     if bit then
         return 3.0 + theta
     else

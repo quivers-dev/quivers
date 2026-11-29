@@ -42,12 +42,12 @@ handler select_path for Route : Real -> Real with (offset : Real) [coverage=tota
             return 2.0 - offset
 
 define subject(p : Real, q : Real, c : Real, s : Real) : Real !{random} =
-    let go <- perform random.sample[Bool](site("outer"), Bernoulli(p))
+    let go <- perform random.sample[Bool](site("outer"), Bernoulli(probs=p))
     handle route with select_path(c) in
         let loc <- perform route.take(go)
-        let square <- perform random.sample[Bool](site("inner"), Bernoulli(q))
+        let square <- perform random.sample[Bool](site("inner"), Bernoulli(probs=q))
         if square then
-            let x <- perform random.sample[Real](site("normal"), Normal(loc, s))
+            let x <- perform random.sample[Real](site("normal"), Normal(loc=loc, scale=s))
             return x * x
         else
             return loc + 1.0

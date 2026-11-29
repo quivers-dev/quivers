@@ -34,12 +34,12 @@ handler combine for Split : Real -> Real with (p : Real) [coverage=total, forwar
 define interior(p : Real) : Real !{{random, score}} =
     handle split with combine(p) in
         let chance <- perform split.split({select})
-        let bit <- perform random.sample[Bool](site("interior"), Bernoulli(chance))
+        let bit <- perform random.sample[Bool](site("interior"), Bernoulli(probs=chance))
         perform score.add(weight(chance))
         return chance * real(bit)
 
 define subject(p : Real) : Real !{{random, score}} =
-    let exterior <- perform random.sample[Bool](site("exterior"), Bernoulli(p))
+    let exterior <- perform random.sample[Bool](site("exterior"), Bernoulli(probs=p))
     let inner <- interior(p)
     perform score.add(weight(p))
     return inner + real(exterior)

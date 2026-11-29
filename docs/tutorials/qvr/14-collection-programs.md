@@ -9,7 +9,7 @@ When a parameter takes finitely many values, its posterior can be computed exact
 <!-- compile: qiec-cumulative -->
 ```qvr
 define point_log_likelihood(theta : Real, observation : Real, sigma : Real) : Real !{} =
-    return weight_value(log_prob(Normal(theta, sigma), observation))
+    return weight_value(log_prob(Normal(loc=theta, scale=sigma), observation))
 ```
 
 The computation is pure even though it uses a distribution: it evaluates the Normal log density at a value, and it neither samples nor adds to the weight of an enclosing program.

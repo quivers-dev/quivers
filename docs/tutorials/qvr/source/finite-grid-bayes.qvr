@@ -1,7 +1,7 @@
 # Exact inference on a finite grid of candidate locations.
 
 define point_log_likelihood(theta : Real, observation : Real, sigma : Real) : Real !{} =
-    return weight_value(log_prob(Normal(theta, sigma), observation))
+    return weight_value(log_prob(Normal(loc=theta, scale=sigma), observation))
 
 define dataset_log_likelihood(theta : Real, observations : Tensor[Real]([4]), sigma : Real) : Real !{} =
     let contributions <- traverse(

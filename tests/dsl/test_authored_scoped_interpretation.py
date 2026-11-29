@@ -171,7 +171,7 @@ handler collect for Score : Real -> (Real * LogWeight) [coverage=total, implemen
     .replace(" !{}", " !{score}")
     .replace(
         "    return 10.0 * first + second",
-        "    perform score.add(log_prob(Normal(0.0, 1.0), first))\n"
+        "    perform score.add(log_prob(Normal(loc=0.0, scale=1.0), first))\n"
         "    return 10.0 * first + second",
     )
     + """

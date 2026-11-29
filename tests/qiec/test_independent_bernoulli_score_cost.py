@@ -30,7 +30,7 @@ define signal(b : Bool, p : Real, x : Real) : Real !{} =
 
 define objective(p : Real, x : Real) : Real !{random} =
     let c <- cost(x)
-    let b <- perform random.sample[Bool](site("pick"), Bernoulli(p))
+    let b <- perform random.sample[Bool](site("pick"), Bernoulli(probs=p))
     let s <- signal(b, p, x)
     return c + s
 """
@@ -157,7 +157,7 @@ def test_same_sampler_mean_and_exact_variance(offset, unadjusted_variance, monke
 def test_prefix_cost_can_also_determine_the_conditional_probability():
     source = _source(
         _SOURCE.replace("OFFSET", "0").replace(
-            "Bernoulli(p)", "Bernoulli(p * (c / 4.0))"
+            "Bernoulli(probs=p)", "Bernoulli(probs=p * (c / 4.0))"
         )
     )
     audit = _audit(source, omit=True)
@@ -208,8 +208,8 @@ def test_opt_in_requires_an_actual_pre_draw_binding_and_additive_return():
     text = _SOURCE.replace("OFFSET", "0")
     redraw_cost = text.replace(
         "    let c <- cost(x)\n"
-        '    let b <- perform random.sample[Bool](site("pick"), Bernoulli(p))',
-        '    let b <- perform random.sample[Bool](site("pick"), Bernoulli(p))\n'
+        '    let b <- perform random.sample[Bool](site("pick"), Bernoulli(probs=p))',
+        '    let b <- perform random.sample[Bool](site("pick"), Bernoulli(probs=p))\n'
         "    let c <- signal(b, p, x)",
     )
     for source, diagnostic in (

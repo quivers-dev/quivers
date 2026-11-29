@@ -17,10 +17,10 @@ define indicator(bit : Bool) : Real !{} =
         return 0.0
 
 define objective(p : Real, q : Real, r : Real, mean : Real, scale : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("normal"), Normal(mean, scale))
-    let a <- perform random.sample[Bool](site("a"), Bernoulli(p))
-    let b <- perform random.sample[Bool](site("b"), Bernoulli(q))
-    let c <- perform random.sample[Bool](site("c"), Bernoulli(r))
+    let x <- perform random.sample[Real](site("normal"), Normal(loc=mean, scale=scale))
+    let a <- perform random.sample[Bool](site("a"), Bernoulli(probs=p))
+    let b <- perform random.sample[Bool](site("b"), Bernoulli(probs=q))
+    let c <- perform random.sample[Bool](site("c"), Bernoulli(probs=r))
     let u <- indicator(a)
     let v <- indicator(b)
     let w <- indicator(c)
@@ -115,7 +115,9 @@ def test_all_unbiased_site_policies_share_one_checked_objective():
         dm + 2 * dp + 3 * dq + 5 * dr + 7 * (dp * q * r + p * dq * r + p * q * dr),
     )
     for numerator, factor in (("1.0 / 3.0", 0), ("2.0 * q - 1.0 / 3.0", 2)):
-        mutant = _audit(_SOURCE.replace("Bernoulli(q)", f"Bernoulli({numerator})"))
+        mutant = _audit(
+            _SOURCE.replace("Bernoulli(probs=q)", f"Bernoulli(probs={numerator})")
+        )
         changed, _, _ = _oracle(score_factor=factor)
         assert mutant.mean == changed
         assert changed.value == expected.value and changed.tangent != expected.tangent

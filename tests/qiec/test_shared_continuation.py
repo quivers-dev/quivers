@@ -258,7 +258,7 @@ def test_refuses_nonadmitted_reachable_bodies(unsupported):
             "define subject(x : Real, base : Real) : Real !{random}",
         ).replace(
             "        return (state_2",
-            '        let draw <- perform random.sample[Bool](site("live"), Bernoulli(0.5))\n'
+            '        let draw <- perform random.sample[Bool](site("live"), Bernoulli(probs=0.5))\n'
             "        return (state_2",
         )
     elif unsupported == "old-response":

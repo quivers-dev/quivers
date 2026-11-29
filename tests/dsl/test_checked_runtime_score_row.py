@@ -17,7 +17,7 @@ instance random : Random
 
 define maybe_draw(p : Real) : Real !{random} =
     if p > 0.0 then
-        let x <- perform random.sample[Bool](site("x"), Bernoulli(p))
+        let x <- perform random.sample[Bool](site("x"), Bernoulli(probs=p))
         return real(x)
     else
         return 0.0

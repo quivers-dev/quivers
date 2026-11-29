@@ -36,7 +36,7 @@ handler combine for Split : Real -> Real [coverage=total, forwards=none, impleme
         return left + 2.0 * right
 
 define flip(p : Real) : Bool !{random} =
-    perform random.sample[Bool](site("same"), Bernoulli(p))
+    perform random.sample[Bool](site("same"), Bernoulli(probs=p))
 
 define subject(s : Real, p : Real, x : Real) : Real !{random} =
     handle split with combine in

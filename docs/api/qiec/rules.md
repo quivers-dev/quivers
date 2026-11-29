@@ -330,7 +330,7 @@ define preserve(value : Real) : Real !{} =
 define read_token(token : String) : Real !{cell, random} =
     let setting <- perform cell.read()
     if token == "x" then
-        let bit <- perform random.sample[Bool](site("lexical"), Bernoulli(setting))
+        let bit <- perform random.sample[Bool](site("lexical"), Bernoulli(probs=setting))
         return setting + real(bit)
     else
         return setting + 1.0
@@ -434,7 +434,7 @@ define combine_meanings(left : Real, right : Real) : Real !{} =
 define read_token(token : String) : Real !{cell, random} =
     let setting <- perform cell.read()
     if token == "x" then
-        let bit <- perform random.sample[Bool](site("lexical"), Bernoulli(setting))
+        let bit <- perform random.sample[Bool](site("lexical"), Bernoulli(probs=setting))
         return setting + real(bit)
     else
         return setting + 1.0

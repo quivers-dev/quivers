@@ -16,7 +16,9 @@ from tests.transpile._webppl import run_webppl
 ROOT = Path(__file__).parents[2] / "src/quivers/transpile"
 DYNAMIC = ("pyro", "numpyro", "pymc", "edward2", "turing", "gen", "webppl", "church")
 STATIC = ("stan", "bugs", "jags")
-SOURCE = "define mass() : LogWeight !{} =\n    return log_mass(Normal(0.0, 1.0))\n"
+SOURCE = (
+    "define mass() : LogWeight !{} =\n    return log_mass(Normal(loc=0.0, scale=1.0))\n"
+)
 
 
 @pytest.mark.parametrize("target", DYNAMIC)
@@ -37,7 +39,10 @@ def test_static_targets_refuse_mass_query_by_name(target):
 
 @pytest.mark.parametrize("target", (*DYNAMIC, *STATIC))
 def test_unmapped_raw_measure_is_an_explicit_refusal(target):
-    raw = SOURCE.replace("Normal(0.0, 1.0)", "Restrict(Normal(0.0, 1.0), -1.0, 2.0)")
+    raw = SOURCE.replace(
+        "Normal(loc=0.0, scale=1.0)",
+        "Restrict(base=Normal(loc=0.0, scale=1.0), low=-1.0, high=2.0)",
+    )
     with pytest.raises(UnsupportedConstruct):
         transpile(parse(raw), target=target)
 

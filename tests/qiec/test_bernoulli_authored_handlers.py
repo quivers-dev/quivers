@@ -47,7 +47,7 @@ handler combine for Fork : Real -> Real [coverage=total, forwards=none, implemen
 define subject(p : Real, q : Real) : Real !{random} =
     handle branch with combine in
         let v <- perform branch.split(p)
-        let coin <- perform random.sample[Bool](site("coin"), Bernoulli(v))
+        let coin <- perform random.sample[Bool](site("coin"), Bernoulli(probs=v))
         if coin then
             return q + v
         else
@@ -249,11 +249,11 @@ def test_discharged_fixed_shots_can_run_on_one_physical_tensor_axis():
         .replace(
             "define subject(",
             "define flip(v : Real) : Bool !{random} =\n"
-            '    perform random.sample[Bool](site("coin"), Bernoulli(v))\n\n'
+            '    perform random.sample[Bool](site("coin"), Bernoulli(probs=v))\n\n'
             "define subject(",
         )
         .replace(
-            '        let coin <- perform random.sample[Bool](site("coin"), Bernoulli(v))',
+            '        let coin <- perform random.sample[Bool](site("coin"), Bernoulli(probs=v))',
             "        let coin <- flip(v)",
         )
     )

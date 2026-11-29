@@ -25,7 +25,7 @@ _SOURCE = """
 instance random : Random
 
 define likelihood(p : Real) : Real !{random} =
-    let selected <- perform random.sample[Bool](site("weight"), Bernoulli(p))
+    let selected <- perform random.sample[Bool](site("weight"), Bernoulli(probs=p))
     if selected then
         return 3.0
     else

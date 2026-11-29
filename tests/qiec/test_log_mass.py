@@ -139,10 +139,10 @@ def test_reference_mass_rejects_invalid_retained_rank(rank):
 
 def test_source_mass_is_a_pure_structural_query_with_shared_normalization():
     source = """define mass() : LogWeight !{} =
-    let base = Uniform(0.0, 1.0)
-    return log_mass(Restrict(base, 0.2, 0.7))
+    let base = Uniform(low=0.0, high=1.0)
+    return log_mass(Restrict(base=base, low=0.2, high=0.7))
 define normalized() : LogWeight !{} =
-    return log_mass(Normalize(Restrict(Uniform(0.0, 1.0), 0.2, 0.7)))
+    return log_mass(Normalize(base=Restrict(base=Uniform(low=0.0, high=1.0), low=0.2, high=0.7)))
 """
     module = lower_qvr_to_qiec(parse(source), file_path="mass.qvr")
     assert host_value(run_named(module, "mass").value) == pytest.approx(math.log(0.5))
@@ -150,7 +150,8 @@ define normalized() : LogWeight !{} =
 
 
 @pytest.mark.parametrize(
-    "expression", ["log_mass()", "log_mass(1.0)", "log_mass(Normal(0.0, 1.0), 0.0)"]
+    "expression",
+    ["log_mass()", "log_mass(1.0)", "log_mass(Normal(loc=0.0, scale=1.0), 0.0)"],
 )
 def test_source_mass_rejects_arity_and_carrier(expression):
     source = f"define invalid() : LogWeight !{{}} =\n    return {expression}\n"

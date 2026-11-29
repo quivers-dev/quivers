@@ -312,7 +312,9 @@ def test_refuted_axis_and_unresolved_scalar_never_produce_a_receipt(monkeypatch)
     source = _INLINE.replace("return p + w", "return p")
     plan, request = _selected(source)
     verified = plan.native_observation_evidence(request)
-    mutant, _ = _selected(source.replace("Bernoulli(chance)", "Bernoulli(0.25)"))
+    mutant, _ = _selected(
+        source.replace("Bernoulli(probs=chance)", "Bernoulli(probs=0.25)")
+    )
     changed = _use_staged(monkeypatch, plan, mutant.discharge)
     with pytest.raises(ValueError, match="refuted: qiec:native-axis:mass-jvp:0"):
         changed.native_observation_evidence(request)

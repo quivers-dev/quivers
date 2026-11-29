@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Changed
+
+- **Named QVR law constructors.** Value expressions use complete named parameterizations for distribution and measure values. The structural migration from v0.71.0 labels earlier positional family arguments in their original evaluation order.
+
 ### Fixed
 
 - **Reference measure normalization.** Reject zero or nonfinite base mass when sampling or scoring a normalized measure or querying its mass. Check mass in log space so positive measures that underflow in real space can still be normalized.

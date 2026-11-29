@@ -41,7 +41,7 @@ _INLINE = (
 define row(p : Real, w : Real) : Real !{random} =
     handle gate with adjust in
         let chance <- perform gate.tune(p)
-        let coin <- perform random.sample[Bool](site("coin"), Bernoulli(chance))
+        let coin <- perform random.sample[Bool](site("coin"), Bernoulli(probs=chance))
         if coin then
             return p + w
         else
@@ -141,7 +141,7 @@ def test_equal_expectation_and_fixed_tape_jvps_cannot_hide_a_wrong_mass_tangent(
     plan, request = _selected(source)
     original = plan.check_native_observation(request)
     mutant, other_request = _selected(
-        source.replace("Bernoulli(chance)", "Bernoulli(0.25)")
+        source.replace("Bernoulli(probs=chance)", "Bernoulli(probs=0.25)")
     )
     assert request == other_request and plan.computation == mutant.computation
     assert isinstance(original, EffectBernoulliAxisObservation)

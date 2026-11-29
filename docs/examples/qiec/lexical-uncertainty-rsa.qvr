@@ -58,7 +58,7 @@ instance random : Random
 instance score : Score
 
 define interpret[e : Evidence](response : Interpretation(e), p_all : Real, p_not_all : Real) : Int !{random, score} =
-    let listener = Categorical([p_all, p_not_all])
+    let listener = Categorical(probs=[p_all, p_not_all])
     case response motive (t : Evidence) => Int
         Chose(world) =>
             perform score.add(log_prob(listener, world))

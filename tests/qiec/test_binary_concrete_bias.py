@@ -33,11 +33,11 @@ define payoff(x : Real) : Real !{} =
     return x * x * x
 
 define soft(p : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("soft"), RelaxedBernoulli(1.0, p))
+    let x <- perform random.sample[Real](site("soft"), RelaxedBernoulli(temperature=1.0, probs=p))
     payoff(x)
 
 define hard(p : Real) : Real !{random} =
-    let x <- perform random.sample[Bool](site("hard"), Bernoulli(p))
+    let x <- perform random.sample[Bool](site("hard"), Bernoulli(probs=p))
     if x then
         payoff(1.0)
     else
@@ -137,13 +137,17 @@ def test_checked_loss_can_mix_constant_linear_and_cubic_terms():
 @pytest.mark.parametrize(
     ("old", "new", "reason"),
     [
-        ("RelaxedBernoulli(1.0, p)", "RelaxedBernoulli(2.0, p)", "temperature"),
         (
-            "RelaxedBernoulli(1.0, p)",
-            "RelaxedBernoulli(1.0, 1.0 - p)",
+            "RelaxedBernoulli(temperature=1.0, probs=p)",
+            "RelaxedBernoulli(temperature=2.0, probs=p)",
+            "temperature",
+        ),
+        (
+            "RelaxedBernoulli(temperature=1.0, probs=p)",
+            "RelaxedBernoulli(temperature=1.0, probs=1.0 - p)",
             "directly as probs",
         ),
-        ("Bernoulli(p)", "Bernoulli(1.0 - p)", "directly as probs"),
+        ("Bernoulli(probs=p)", "Bernoulli(probs=1.0 - p)", "directly as probs"),
         ("payoff(1.0)", "payoff(0.0)", "same nominal loss at one and zero"),
         ("return x * x * x", "return exp(x)", "closed unary Real polynomial"),
         (

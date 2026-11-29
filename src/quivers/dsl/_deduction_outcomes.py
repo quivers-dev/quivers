@@ -155,6 +155,7 @@ def outcome_call_sites(elaborator: _Elaborator) -> tuple[LetExprCall, ...]:
         if isinstance(statement, ProgramDecl)
         for step in statement.draws
         if isinstance(value := getattr(step, "value", None), LetExprCall)
+        and not value.arg_names
         and value.func in NATIVE_DEDUCTION_CALLS
         and value.args
         and isinstance(value.args[0], LetExprVar)

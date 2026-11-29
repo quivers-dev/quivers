@@ -83,6 +83,7 @@ def _refuse_scans(steps: tuple[ProgramStep, ...]) -> None:
         elif (
             isinstance(step, LetStep)
             and isinstance(step.value, LetExprCall)
+            and not step.value.arg_names
             and step.value.func == "scan"
         ):
             scan = scan_let_call(step.value)

@@ -41,7 +41,7 @@ handler identity for Relay : Real -> Real [coverage=total, forwards=none, implem
         resume(x)
 
 define draw(p : Real) : Bool !{random} =
-    perform random.sample[Bool](site("b"), Bernoulli(p))
+    perform random.sample[Bool](site("b"), Bernoulli(probs=p))
 
 define subject(p : Real) : Real !{random, score} =
     handle relay with identity in

@@ -21,16 +21,16 @@ _SOURCE = """
 instance random : Random
 
 define rare(p : Real, reward : Real) : Real !{random} =
-    let bit <- perform random.sample[Bool](site("rare"), Bernoulli(p))
+    let bit <- perform random.sample[Bool](site("rare"), Bernoulli(probs=p))
     if bit then
         return reward
     else
         return 0.0
 
 define adaptive(p : Real, q : Real, s : Real) : Real !{random} =
-    let b <- perform random.sample[Bool](site("outer"), Bernoulli(p))
+    let b <- perform random.sample[Bool](site("outer"), Bernoulli(probs=p))
     if b then
-        let c <- perform random.sample[Bool](site("inner"), Bernoulli(q))
+        let c <- perform random.sample[Bool](site("inner"), Bernoulli(probs=q))
         if c then
             return 2.0 * s
         else

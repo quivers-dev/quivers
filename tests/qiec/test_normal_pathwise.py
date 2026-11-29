@@ -35,61 +35,61 @@ handler replayed for Random : Real -> Real [coverage=total, implementation=forei
     sample resumes 1
 
 define affine_pair(m : Real, s : Real, t : Real, k : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(m, s))
-    let y <- perform random.sample[Real](site("y"), Normal(k * x, t))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=m, scale=s))
+    let y <- perform random.sample[Real](site("y"), Normal(loc=k * x, scale=t))
     return x * y + y * y
 
 define regular_branch(theta : Real, s : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(0.0, s))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=0.0, scale=s))
     if theta > 0.0 then
         return (x * x) / (theta + 1.0)
     else
         return x / 2.0
 
 define indicator(theta : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(theta, 1.0))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=theta, scale=1.0))
     if x > 0.0 then
         return 1.0
     else
         return 0.0
 
 define locally_cancelled_guard(theta : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(0.0, 1.0))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=0.0, scale=1.0))
     if theta * theta * x > 0.0 then
         return 1.0
     else
         return 0.0
 
 define random_scale(theta : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(theta, 1.0))
-    perform random.sample[Real](site("y"), Normal(0.0, x * x + 1.0))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=theta, scale=1.0))
+    perform random.sample[Real](site("y"), Normal(loc=0.0, scale=x * x + 1.0))
 
 define random_divisor(theta : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(theta, 1.0))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=theta, scale=1.0))
     return 1.0 / (1.0 + x * x)
 
 define zero_divisor(theta : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(theta, 1.0))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=theta, scale=1.0))
     return x / theta
 
 define moments(m : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(m, 1.0))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=m, scale=1.0))
     return pow(x, 4.0) + pow(x, 3.0)
 
 define reciprocal(theta : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(0.0, 1.0))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=0.0, scale=1.0))
     return pow(theta, -2.0) * x * x
 
 define negative_noise_power(theta : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(theta, 1.0))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=theta, scale=1.0))
     return pow(1.0 + x * x, -1.0)
 
 define dynamic_power(theta : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(0.0, 1.0))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=0.0, scale=1.0))
     return pow(x, theta)
 
 define draw(m : Real, s : Real) : Real !{random} =
-    perform random.sample[Real](site("both"), Normal(m, s))
+    perform random.sample[Real](site("both"), Normal(loc=m, scale=s))
 
 define difference(m : Real, s : Real) : Real !{random} =
     let x <- draw(m, s)
@@ -97,10 +97,10 @@ define difference(m : Real, s : Real) : Real !{random} =
     return (x - y) * (x - y)
 
 define wrong_family(theta : Real) : Real !{random} =
-    perform random.sample[Real](site("uniform"), Uniform(0.0, theta))
+    perform random.sample[Real](site("uniform"), Uniform(low=0.0, high=theta))
 
 define non_scalar_request(p : Real) : Real !{random} =
-    let chosen <- perform random.sample[Bool](site("bool"), Bernoulli(p))
+    let chosen <- perform random.sample[Bool](site("bool"), Bernoulli(probs=p))
     if chosen then
         return 1.0
     else

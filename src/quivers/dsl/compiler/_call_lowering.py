@@ -892,6 +892,7 @@ def has_structural_lets(steps: tuple[ProgramStep, ...]) -> bool:
             isinstance(step, LetStep)
             and any(
                 isinstance(node, LetExprCall)
+                and not node.arg_names
                 and (spec := BUILTIN_REGISTRY.get(node.func)) is not None
                 and spec.qiec_form == "measure-query"
                 for node in walk_let_expr(step.value)

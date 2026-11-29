@@ -45,32 +45,32 @@ define site_probability(x : Bool, q : Real) : Real !{} =
 
 define joint(p : Real, q : Real) : LogWeight !{} =
     handle random with exact in
-        let x <- perform random.sample[Bool](site("x"), Bernoulli(p))
+        let x <- perform random.sample[Bool](site("x"), Bernoulli(probs=p))
         let probability <- site_probability(x, q)
-        let y <- perform random.sample[Bool](site("y"), Bernoulli(probability))
+        let y <- perform random.sample[Bool](site("y"), Bernoulli(probs=probability))
         if x then
-            return log_prob(Bernoulli(0.875), y)
+            return log_prob(Bernoulli(probs=0.875), y)
         else
-            return log_prob(Bernoulli(0.25), y)
+            return log_prob(Bernoulli(probs=0.25), y)
 
 define impossible(p : Real) : LogWeight !{} =
     handle random with exact in
-        let x <- perform random.sample[Bool](site("x"), Bernoulli(p))
-        return log_prob(Bernoulli(0.0), true)
+        let x <- perform random.sample[Bool](site("x"), Bernoulli(probs=p))
+        return log_prob(Bernoulli(probs=0.0), true)
 
 define unreachable() : LogWeight !{} =
     handle random with exact in
-        let x <- perform random.sample[Bool](site("x"), Bernoulli(0.0))
+        let x <- perform random.sample[Bool](site("x"), Bernoulli(probs=0.0))
         if x then
-            let y <- perform random.sample[Real](site("unsupported"), Normal(0.0, 1.0))
-            return log_prob(Normal(0.0, 1.0), y)
+            let y <- perform random.sample[Real](site("unsupported"), Normal(loc=0.0, scale=1.0))
+            return log_prob(Normal(loc=0.0, scale=1.0), y)
         else
-            return log_prob(Bernoulli(0.25), false)
+            return log_prob(Bernoulli(probs=0.25), false)
 
 define continuous() : LogWeight !{} =
     handle random with exact in
-        let y <- perform random.sample[Real](site("unsupported"), Normal(0.0, 1.0))
-        return log_prob(Normal(0.0, 1.0), y)
+        let y <- perform random.sample[Real](site("unsupported"), Normal(loc=0.0, scale=1.0))
+        return log_prob(Normal(loc=0.0, scale=1.0), y)
 """
 
 
@@ -168,7 +168,7 @@ define joint_structured(law : Sampleable[Meaning], response : Real) : LogWeight 
     handle random with exact in
         let first <- encode_sample(law)
         let second <- encode_sample(law)
-        return log_prob(Normal(first + second, 1.0), response)
+        return log_prob(Normal(loc=first + second, scale=1.0), response)
 """
     )
     weights = nn.Parameter(

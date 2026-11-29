@@ -265,7 +265,7 @@ define flips(n : Int) : Int !{random, score} =
     if n <= 0 then
         return 0
     else
-        let c <- perform random.sample[Bool](site("coin"), Bernoulli(0.3))
+        let c <- perform random.sample[Bool](site("coin"), Bernoulli(probs=0.3))
         if c then
             let rest <- flips(n - 1)
             return rest + 1

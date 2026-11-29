@@ -753,7 +753,7 @@ handler capture for Random : Bool -> Bool [coverage=total, forwards=none, implem
         return true
 
 define toss() : Bool !{random} =
-    perform random.sample[Bool](site("table-draw"), Bernoulli(0.5))
+    perform random.sample[Bool](site("table-draw"), Bernoulli(probs=0.5))
 
 define raw_factor(x : Bool) : Bool !{random} =
     if x then

@@ -37,25 +37,25 @@ handler replayed for Random : Real -> Real [coverage=total, implementation=forei
     sample resumes 1
 
 define adaptive(p : Real, q : Real) : Real !{random} =
-    let outer <- perform random.sample[Bool](site("outer"), Bernoulli(p))
+    let outer <- perform random.sample[Bool](site("outer"), Bernoulli(probs=p))
     if outer then
-        let right <- perform random.sample[Bool](site("right"), Bernoulli(p * q))
+        let right <- perform random.sample[Bool](site("right"), Bernoulli(probs=p * q))
         if right then
             return p + 3.0 * q
         else
             return 2.0 * p
     else
-        let left <- perform random.sample[Bool](site("left"), Bernoulli((1.0 - p) * q))
+        let left <- perform random.sample[Bool](site("left"), Bernoulli(probs=(1.0 - p) * q))
         if left then
             return q - p
         else
             return p * q
 
 define flip(p : Real) : Bool !{random} =
-    perform random.sample[Bool](site("shared"), Bernoulli(p))
+    perform random.sample[Bool](site("shared"), Bernoulli(probs=p))
 
 define single(p : Real) : Real !{random} =
-    let selected <- perform random.sample[Bool](site("single"), Bernoulli(p))
+    let selected <- perform random.sample[Bool](site("single"), Bernoulli(probs=p))
     if selected then
         return 1.0
     else
@@ -83,18 +83,18 @@ define early_exit(remaining : Real, p : Real) : Real !{random} =
         return 0.0
 
 define uncertain_sign(p : Real) : Real !{random} =
-    let value <- perform random.sample[Bool](site("value"), Bernoulli(p))
+    let value <- perform random.sample[Bool](site("value"), Bernoulli(probs=p))
     if p > 0.5 then
         return p
     else
         return -p
 
 define non_boolean(p : Real) : Real !{random} =
-    perform random.sample[Real](site("continuous"), Normal(p, 1.0))
+    perform random.sample[Real](site("continuous"), Normal(loc=p, scale=1.0))
 
 define duplicate(p : Real) : Real !{random} =
-    let first <- perform random.sample[Bool](site("first"), Bernoulli(p))
-    let second <- perform random.sample[Bool](site("second"), Bernoulli(p))
+    let first <- perform random.sample[Bool](site("first"), Bernoulli(probs=p))
+    let second <- perform random.sample[Bool](site("second"), Bernoulli(probs=p))
     if first && second then
         return 1.0
     else

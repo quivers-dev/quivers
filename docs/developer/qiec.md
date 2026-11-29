@@ -511,8 +511,8 @@ handler accumulate for Score : Real -> (Real * LogWeight) [coverage=total, imple
     add resumes 1
 
 define model(mu : Real) : Real !{random, score} =
-    let x <- perform random.sample[Real](site("x"), Normal(mu, 1.0))
-    perform score.add(log_prob(Categorical([0.2, 0.8]), 1))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=mu, scale=1.0))
+    perform score.add(log_prob(Categorical(probs=[0.2, 0.8]), 1))
     return x
 
 define run(mu : Real) : Real * LogWeight !{} =
@@ -571,7 +571,7 @@ at fixed parameters. Weighting an observation does not alter prior scores.
 object Obs : FinSet 4
 
 define noisy(x : Real) : Real !{random} =
-    let y <- perform random.sample[Real](site("noise"), Normal(x, 0.1))
+    let y <- perform random.sample[Real](site("noise"), Normal(loc=x, scale=0.1))
     return y
 
 program prog : Obs -> Obs
@@ -673,9 +673,9 @@ by family:
 - a probability passes through a sigmoid;
 - the logits of `Categorical` or `Bernoulli` are one row over the codomain's elements.
 
-A scalar family applied to a vector, `Normal(mu, 0.5)` with `mu` a `Tensor[Real]([3])`, draws one
-coordinate per entry, and the argument's axes act as the plate. A program that calls a program
-with its domain arguments alone, `let y <- inner(x)`, passes the callee's remaining inputs
+A scalar family applied to a vector, `Normal(loc=mu, scale=0.5)` with `mu` a `Tensor[Real]([3])`,
+uses the argument's axes as the plate and draws one coordinate per entry when sampled. A program
+that calls a program with its domain arguments alone, `let y <- inner(x)`, passes the callee's remaining inputs
 through. Each becomes an input of the caller under the callee's name and role.
 
 #### Scans

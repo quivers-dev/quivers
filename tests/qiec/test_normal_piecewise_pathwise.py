@@ -44,21 +44,21 @@ handler replayed for Random : Real -> Real [coverage=total, implementation=forei
     sample resumes 1
 
 define relu(location : Real, scale : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(location, scale))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=location, scale=scale))
     if x > 0.0 then
         return x
     else
         return 0.0
 
 define shifted(location : Real, scale : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(location, scale))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=location, scale=scale))
     if x > 2.0 then
         return 1.0 + 3.0 * (x - 2.0)
     else
         return 1.0 + 0.5 * (x - 2.0)
 
 define step(location : Real, scale : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(location, scale))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=location, scale=scale))
     if x > 0.0 then
         return 1.0
     else
@@ -316,7 +316,9 @@ def test_proof_is_recomputed_for_changed_terms_under_the_same_owner(module):
     ("wrong_source", "reason"),
     (
         (
-            _SOURCE.replace("Normal(location, scale)", "Normal(scale, location)"),
+            _SOURCE.replace(
+                "Normal(loc=location, scale=scale)", "Normal(loc=scale, scale=location)"
+            ),
             "location and scale inputs",
         ),
         (_SOURCE.replace("if x > 0.0", "if location > 0.0"), "compare its draw"),

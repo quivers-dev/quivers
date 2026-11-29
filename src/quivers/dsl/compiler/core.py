@@ -67,6 +67,7 @@ from quivers.dsl._site_estimator_declarations import _authored_site_estimators
 from quivers.dsl.qiec_lowering import (
     CheckedQvrQiec,
     QiecDiagnosticError,
+    _check_named_law_calls,
     has_qiec_surface,
     _lower_qvr_with_companions,
     non_qiec_projection,
@@ -186,6 +187,7 @@ class Compiler(
     ) -> None:
         self._family_catalog = families
         self._distribution_families = families if families is not None else FAMILIES
+        _check_named_law_calls(module, self._distribution_families, file_path)
         self._qiec_module: QiecModule | None = None
         self._closed_interpretations: tuple[ClosedInterpretationBinding, ...] = ()
         self._packed_interpretations: tuple[

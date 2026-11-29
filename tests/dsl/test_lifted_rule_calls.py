@@ -36,7 +36,7 @@ define coin(probability : Real) : Bool !{weighted_coin} =
     perform weighted_coin.toss(probability)
 
 define draw(probability : Real) : Bool !{random} =
-    perform random.sample[Bool](site("coin"), Bernoulli(probability))
+    perform random.sample[Bool](site("coin"), Bernoulli(probs=probability))
 
 define mark(bit : Bool) : Bool !{} =
     return bit

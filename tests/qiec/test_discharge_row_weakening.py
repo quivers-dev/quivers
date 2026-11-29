@@ -45,7 +45,7 @@ handler abort for Stop : Real -> Real [coverage=total, forwards=none, implementa
 define subject(p : Real) : Real !{random, score} =
     handle stop with abort in
         let probability <- perform stop.stop(p)
-        let atom <- perform random.sample[Bool](site("dead"), Bernoulli(probability))
+        let atom <- perform random.sample[Bool](site("dead"), Bernoulli(probs=probability))
         perform score.add(weight(probability * probability))
         if atom then
             return probability + 1.0

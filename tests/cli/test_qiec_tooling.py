@@ -499,7 +499,7 @@ _DIAGNOSTIC_SOURCES: dict[str, tuple[str, str, int, int]] = {
     "row": (
         "instance random : Random\n\n"
         "define draws(x : Real) : Real !{} =\n"
-        '    let y <- perform random.sample[Real](site("y"), Normal(x, 1.0))\n'
+        '    let y <- perform random.sample[Real](site("y"), Normal(loc=x, scale=1.0))\n'
         "    return y\n",
         "qiec-row",
         3,
@@ -664,7 +664,7 @@ def test_repl_introspects_prelude_effects_and_qualified_operations(
         "instance random : Random\n"
         "instance score : Score\n\n"
         "define noisy(x : Real) : Real !{random, score} =\n"
-        '    let y <- perform random.sample[Real](site("noise"), Normal(x, 0.1))\n'
+        '    let y <- perform random.sample[Real](site("noise"), Normal(loc=x, scale=0.1))\n'
         "    perform score.add(weight(-0.25 * y * y))\n"
         "    return y\n\n"
         "define shift(x : Real) : Real !{} =\n"

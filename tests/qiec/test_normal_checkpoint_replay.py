@@ -31,7 +31,7 @@ handler replayed for Random : Real -> Real [coverage=total, implementation=forei
     sample resumes 1
 
 define advance(state : Real, rate : Real, offset : Real) : Real !{random} =
-    let draw <- perform random.sample[Real](site("step"), Normal(rate * state, offset + state * state))
+    let draw <- perform random.sample[Real](site("step"), Normal(loc=rate * state, scale=offset + state * state))
     return draw + offset
 """
 _POINT = Q(1, 2), Q(1, 4), Q(3, 2)
@@ -345,14 +345,14 @@ def test_invalid_scale_boundary_and_stale_replay_keys_refuse():
         (
             _source().replace(
                 "return draw + offset",
-                'let again <- perform random.sample[Real](site("second"), Normal(draw, offset))\n    return again',
+                'let again <- perform random.sample[Real](site("second"), Normal(loc=draw, scale=offset))\n    return again',
             ),
             "local scalar control",
         ),
         (
             _source().replace(
-                "Normal(rate * state, offset + state * state)",
-                "Uniform(rate * state, offset + state * state)",
+                "Normal(loc=rate * state, scale=offset + state * state)",
+                "Uniform(low=rate * state, high=offset + state * state)",
             ),
             "unplated Normal",
         ),

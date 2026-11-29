@@ -132,16 +132,16 @@ def test_structural_constructor_accepts_exactly_one_rate_parameter(parameter, nu
     "expression",
     [
         "Normal()",
-        "Normal(0.)",
-        "Normal(0.,1.,2.)",
-        "Bernoulli(0.5,0.)",
-        "COMPoisson(1.,0.,1.)",
-        "BernsteinHazard([0.,1.],[[1.,1.]])",
-        "BernsteinHazard([0.,1.],[[1.,1.]],1.,0.)",
-        "MultivariateNormal([0.],[[1.]],[[1.]])",
+        "Normal(loc=0.)",
+        "Normal(loc=0.,scale=1.,extra=2.)",
+        "Bernoulli(probs=0.5,logits=0.)",
+        "COMPoisson(rate=1.,log_rate=0.,dispersion=1.)",
+        "BernsteinHazard(breaks=[0.,1.],controls=[[1.,1.]])",
+        "BernsteinHazard(breaks=[0.,1.],controls=[[1.,1.]],rate=1.,log_rate=0.)",
+        "MultivariateNormal(loc=[0.],covariance_matrix=[[1.]],precision_matrix=[[1.]])",
     ],
 )
-def test_source_constructor_arity_is_checked_before_execution(route, expression):
+def test_source_constructor_schema_is_checked_before_execution(route, expression):
     source = f"define law() : Sampleable[Real] !{{}} =\n    return {expression}\n"
     with pytest.raises(QiecDiagnosticError, match="complete parameter schema|at most"):
         if route == "checked":
@@ -153,8 +153,8 @@ def test_source_constructor_arity_is_checked_before_execution(route, expression)
 @pytest.mark.parametrize(
     "expression,expected",
     [
-        ("Normal(0.,1.)", -0.5 * math.log(2 * math.pi)),
-        ("BernsteinHazard([0.,1.],[[1.,1.]],2.)", math.log(2)),
+        ("Normal(loc=0.,scale=1.)", -0.5 * math.log(2 * math.pi)),
+        ("BernsteinHazard(breaks=[0.,1.],controls=[[1.,1.]],rate=2.)", math.log(2)),
     ],
 )
 def test_complete_pure_constructors_execute_after_source_roundtrip(

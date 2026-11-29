@@ -69,7 +69,7 @@ instance score : Score
 
 define penalize(x : Real) : Real !{score} =
     let squared = x * x
-    perform score.add(log_prob(Normal(0.0, 1.0), x))
+    perform score.add(log_prob(Normal(loc=0.0, scale=1.0), x))
     return squared
 ```
 
@@ -113,7 +113,7 @@ expression still use the rules for [values](#built-in-values-and-distributions).
 instance random : Random
 
 define flip(probability : Real) : Bool !{random} =
-    perform random.sample[Bool](site("flip"), Bernoulli(probability))
+    perform random.sample[Bool](site("flip"), Bernoulli(probs=probability))
 
 define agrees(left : Bool, right : Bool) : Bool !{} =
     return left == right
@@ -185,7 +185,7 @@ A request names an instance and an operation and may give the operation's static
 instance random : Random
 
 define draw_normal(location : Real, scale : Real) : Real !{random} =
-    let value <- perform random.sample[Real](site("x"), Normal(location, scale))
+    let value <- perform random.sample[Real](site("x"), Normal(loc=location, scale=scale))
     return value
 ```
 
@@ -247,37 +247,35 @@ An operation without its instance, or a constructor, is thus never resolved as a
 
 A `define` body and a `program` share one registry of pure primitives
 ([pure expressions](types-and-indexed-families.md#pure-expressions)). A distribution application
-such as `Normal(mu, sigma)`, `Dirichlet([1.0, 2.0])`, `PointMass(0)`, or
-`Mixture([0.3, 0.7], [PointMass(0), Poisson(rate)])` builds a typed `Sampleable` value. The
-constructions on distributions are families as well, so they stay explicit in the checked term:
-`Restrict` (or `Truncate`) restricts a distribution to an interval, `Normalize` rescales a measure
-to total mass one, `Transformed` (or `Pushforward`) takes the
-[pushforward](https://en.wikipedia.org/wiki/Pushforward_measure) along a bijection, and
-`Independent` reinterprets batch axes as event axes.
+such as `Normal(loc=mu, scale=sigma)`, `Dirichlet(concentration=[1.0, 2.0])`, or
+`PointMass(value=0)` builds a typed `Sampleable` value. The checked term also identifies the family
+when an application takes another distribution as an argument.
 
-`Independent(base, n)` requires an actual nonnegative integer literal `n`,
-no larger than the base batch rank. It reserves those trailing base batch axes
+`Restrict` restricts a measure to an interval, and `Normalize` rescales a measure of positive finite
+mass to total mass one. `Independent` reinterprets batch axes as event axes. `Transformed` takes
+the [pushforward along a bijection](https://en.wikipedia.org/wiki/Pushforward_measure).
+
+`Independent(base=d, reinterpreted_batch_ndims=n)` requires a nonnegative integer literal `n` no
+larger than the base batch rank. It reserves those trailing base batch axes
 before an enclosing program consumes its row axes. Zero retains the base
 partition. This rule also applies in pure computations:
 
 <!-- compile: qiec -->
 ```qvr
 define product_law() : Sampleable[Tensor[Real]([2])] !{} =
-    return Independent(Normal([0.0, 0.3], 0.8), 1)
+    return Independent(base=Normal(loc=[0.0, 0.3], scale=0.8), reinterpreted_batch_ndims=1)
 ```
 
-This computation constructs a two-coordinate event; it performs no sampling
-or scoring. A declaration's static `[...]` telescope and runtime `(...)`
-parameters retain their ordinary staging rules. The integer argument here is
-a distribution-constructor argument, rather than a new binder form.
+This computation returns the law of a two-coordinate event with an empty effect row. The integer
+in `reinterpreted_batch_ndims` is an argument to the family, and the declaration's static `[...]`
+telescope and runtime `(...)` parameters retain their ordinary staging rules.
 
-A constructor must give one complete parameter schema. Pure computation
-calls use positional arguments in the semantic registry's order; draw and
-observe constructors use named arguments. Both routes check the same complete
-alternatives. Thus `Normal(0.0)` is a compile error, and a Bernstein hazard must
-give exactly one of `rate` and `log_rate`. Optional parameters are accepted
-only where the family declares an alternative schema; host-library defaults
-do not fill in missing arguments in a checked program.
+A family application names the fields of one complete parameterization. Thus `Normal(loc=0.0)`
+is a compile error, and a Bernstein hazard must give exactly one of `rate` and `log_rate`.
+The family specifies which fields may be omitted. In a pure computation, the arguments are
+evaluated in source order before a target adapts them to the surrounding family's distribution
+interface. A law constructed inside an argument is subject to the target's own validation when
+that argument is evaluated.
 
 `log_mass(d)` returns the total log mass of a `Sampleable` value as a
 `LogWeight`. This **mass query** is pure: returning a mass does not score
@@ -288,22 +286,19 @@ in particular, querying a raw restriction preserves its normalizer.
 <!-- compile: qiec -->
 ```qvr
 define restricted_mass() : LogWeight !{} =
-    let restricted = Restrict(Uniform(0.0, 1.0), 0.2, 0.7)
+    let restricted = Restrict(base=Uniform(low=0.0, high=1.0), low=0.2, high=0.7)
     return log_mass(restricted)
 
 define probability_mass() : LogWeight !{} =
-    return log_mass(Normalize(Restrict(Uniform(0.0, 1.0), 0.2, 0.7)))
+    return log_mass(Normalize(base=Restrict(base=Uniform(low=0.0, high=1.0), low=0.2, high=0.7)))
 ```
 
-The first computation returns `log(0.5)`; the second returns zero.
+The first computation returns `log(0.5)`, and the second returns zero.
 Ordinary probability distributions also have zero log mass. Empty
 restrictions have negative infinite log mass. Bounds are inclusive by
-default. The optional fourth and fifth positional arguments of a pure
-`Restrict` expression set `lower_closed` and `upper_closed`: for instance,
-`Restrict(PointMass(0.0), 0.0, 0.0, false, true)` excludes the atom and
-has zero mass. Endpoint policy matters for discrete and mixed laws as
-well as for point masses. Named arguments remain the syntax of draw
-statements; pure expression calls take positional arguments.
+default, and `lower_closed` and `upper_closed` set their endpoint policy.
+For instance, `Restrict(base=PointMass(value=0.0), low=0.0, high=0.0, lower_closed=false)`
+excludes the atom and has zero mass.
 
 The checked core also represents mass queries retaining declared batch
 axes. It sums independent event axes and preserves intrinsic vector or

@@ -337,8 +337,8 @@ instance random : Random
 instance score : Score
 
 define noisy(x : Real) : Real !{random, score} =
-    let z <- perform random.sample[Real](site("noise"), Normal(x, 0.5))
-    perform score.add(log_prob(Gamma(2.0, 1.0), z * z))
+    let z <- perform random.sample[Real](site("noise"), Normal(loc=x, scale=0.5))
+    perform score.add(log_prob(Gamma(concentration=2.0, rate=1.0), z * z))
     perform score.add(weight(-0.25 * x * x))
     return z
 
@@ -442,7 +442,7 @@ object Row : FinSet 8
 instance random : Random
 
 define jitter(x : Real) : Real !{random} =
-    let z <- perform random.sample[Real](site("z"), Normal(x, 0.5))
+    let z <- perform random.sample[Real](site("z"), Normal(loc=x, scale=0.5))
     return z
 
 program jittered : Row -> Row
@@ -493,8 +493,8 @@ define bump(x : Real) : Real !{} =
     return x + 1.0
 
 define noisy(x : Real) : Real !{random, score} =
-    let z <- perform random.sample[Real](site("noise"), Normal(x, 0.5))
-    perform score.add(log_prob(Gamma(2.0, 1.0), z * z))
+    let z <- perform random.sample[Real](site("noise"), Normal(loc=x, scale=0.5))
+    perform score.add(log_prob(Gamma(concentration=2.0, rate=1.0), z * z))
     return z
 
 program traversed : Obs -> Obs
@@ -611,7 +611,7 @@ object Group : FinSet 4
 instance random : Random
 
 define jitter(x : Real) : Real !{random} =
-    let z <- perform random.sample[Real](site("z"), Normal(x, 0.5))
+    let z <- perform random.sample[Real](site("z"), Normal(loc=x, scale=0.5))
     return z
 
 program grouped : Group -> Group
@@ -676,7 +676,7 @@ define triangle(n : Int) : Int !{} =
 
 define branchy(x : Real) : Real !{random} =
     if x > 0.0 then
-        let z <- perform random.sample[Real](site("z"), Normal(x, 1.0))
+        let z <- perform random.sample[Real](site("z"), Normal(loc=x, scale=1.0))
         return z
     else
         return x

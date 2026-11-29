@@ -1,0 +1,54 @@
+{
+  "predecessor_checker_revision": "c77cc99ebe3d9c74ecf75139103cb0c448ac1300",
+  "source_grammar": "v0.71.0",
+  "excluded_source_origin_fields": [
+    "line",
+    "column"
+  ],
+  "cases": {
+    "reserved_axes": {
+      "source": "define product_law() : Sampleable[Tensor[Real]([2])] !{} =\n    return Independent(Normal([0.0, 0.3], 0.8), 1)\nexport product_law\n",
+      "checked_sha256": "017642175faf468def65c1db0f85e84355b6b732e3ceb230be3e6c55298baed3"
+    },
+    "partial_arguments": {
+      "source": "define partial_law() : Sampleable[Real] !{} =\n    return Normal(log(-1.0), sqrt(-2.0))\nexport partial_law\n",
+      "checked_sha256": "2f45214238dd43048634678ec6ae7d75f4dc57c7c774294479568c61df63ff77"
+    },
+    "unnormalized_restriction": {
+      "source": "define restricted_mass() : LogWeight !{} =\n    return log_mass(Restrict(Normal(0.0, 1.0), 1.0, 1.0))\nexport restricted_mass\n",
+      "checked_sha256": "501e19a012f6693f6690d20c84c76038da31ef675bd62feaf346bbfd07304baa"
+    },
+    "non_family": {
+      "source": "define caller() : Real !{} =\n    let shift = x -> x + 1.0\n    return shift(0.25)\nexport caller\n",
+      "checked_sha256": "93068dce285bc950eb499410e6654111b5137c60b6f94848c4a6cde9ee20d5c0"
+    },
+    "distinct_namespace": {
+      "source": "define Normal(x : Real) : Real !{} =\n    return x + 1.0\ndefine caller() : Real !{} =\n    Normal(0.25)\nexport caller\n",
+      "checked_sha256": "90e7099bae49ea71396fa209ab1c0d0b131c3441e076aefe9d73a5d5ef714855"
+    },
+    "materialized_gp": {
+      "source": "define gp() : Sampleable[Tensor[Real]([2])] !{} =\n    return GP([0.0, 0.0], [[1.0, 0.1], [0.1, 1.0]])\nexport gp\n",
+      "checked_sha256": "0202657db78c83a1ebc71be209d1b1cf5e8bd87993b40f93bbb19dab12ad2ec0"
+    },
+    "hmm": {
+      "source": "# Hidden Markov Model\n#\n# A K-state hidden Markov model over a discrete alphabet. The hidden\n# chain z_0, z_1, ..., z_T starts from initial_row and moves by\n# transition_rows; each z_t (t >= 1) emits the symbol o_t from its row of\n# emission_rows. The cell marginalizes the next state and returns it, so\n# the scan sums every path of states out: the library computes the\n# likelihood, a sum over K^(T+1) paths, by the forward algorithm in\n# O(T K^2), in log space, and adds it to the joint under `path`.\n#\n# Generative structure:\n#\n#   initial_row          ~ Dirichlet(1)            p(z_0)\n#   transition_rows[i]   ~ Dirichlet(1)            p(z_t | z_{t-1} = i)\n#   emission_rows[k]     ~ Dirichlet(1)            p(o_t | z_t = k)\n#   z_0 ~ initial_row,  z_t ~ transition_rows[z_{t-1}],  o_t ~ emission_rows[z_t]\n#\n# The scanned sequence is the observed symbols: the block observes the\n# cell's entry `symbol`, which scores the symbol at the state the chain\n# moves to. The state before the first symbol, z_0, emits nothing.\n#\n# Reference: [Rabiner 1989](https://doi.org/10.1109/5.18626).\n\nobject State : FinSet 2\nobject Symbol : FinSet 4\nobject StateProbs : Real 2\n\nprogram hmm_step(symbol, z_prev) : Symbol * State -> State\n    marginalize z : State <- Categorical(probs=transition_rows[z_prev])\n        observe symbol <- Categorical(probs=emission_rows[z])\n    return z\n\ndefine chain = scan(hmm_step, init=initial_row)\n\nprogram hmm : Symbol -> StateProbs\n    sample initial_row <- Dirichlet(concentration=1.0) [over=State]\n    sample transition_rows : State <- Dirichlet(concentration=1.0) [over=State, iid_over=State]\n    sample emission_rows : State <- Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]\n    sample path <- chain\n    return initial_row\n\nexport hmm\n",
+      "checked_sha256": "f54e835e779179b79fa0ba994188af0149f0ca5c6b84736637280d70cd574641"
+    },
+    "lda": {
+      "source": "# Latent Dirichlet Allocation\n#\n# Each document draws topic weights theta_d, each topic draws a\n# vocabulary distribution phi_k, and each token draws its own topic\n# from its document's weights and then its word from that topic. The\n# per-token topic is summed out, one marginalization per token:\n#\n#   p(w | theta, phi) = prod_n sum_k theta[d(n), k] * phi[k, w_n].\n#\n# doc_idx maps each token to its document, so theta_tok gathers one\n# row of topic weights per token. Token indexes the corpus positions;\n# Vocab indexes the values a token takes.\n#\n# Reference: [Blei, Ng, and Jordan 2003](https://www.jmlr.org/papers/v3/blei03a.html).\n\nobject Doc : FinSet 20\nobject Topic : FinSet 3\nobject Vocab : FinSet 50\nobject Token : FinSet 1000\nobject Mix : Real 3\n\nprogram lda(alpha : Real, beta : Real) : Token -> Mix\n    sample theta : Doc <- Dirichlet(concentration=alpha) [over=Topic, iid_over=Doc]\n    sample phi : Topic <- Dirichlet(concentration=beta) [over=Vocab, iid_over=Topic]\n    let theta_tok = theta[doc_idx]\n\n    marginalize z : Topic <- Categorical(probs=theta_tok) [over=Token, reduction=logsumexp]\n        observe w : Token <- Categorical(probs=phi[z]) [via=token_idx]\n\n    return theta\n\nexport lda\n",
+      "checked_sha256": "ed9b96a7b36151956d8b694703a37b5a26d20346acc15b616d67f1bd86984560"
+    },
+    "stochastic_volatility": {
+      "source": "# Stochastic Volatility\n#\n# The canonical log-volatility model of Kim, Shephard, and Chib. Returns\n# are mean-zero Normal with scale exp(h_t / 2), and the log-volatility\n# h_t is a stationary AR(1) process around mu. The trajectory starts at\n# h_0, drawn from the chain's stationary distribution, and every later\n# h_t is drawn given the one before it, so the program infers one\n# coupled latent trajectory.\n#\n# Generative structure:\n#\n#   mu       ~ Normal(0, 10)                          log-vol mean\n#   phi      ~ Uniform(-1, 1)                         AR(1) coefficient\n#   sigma_h  ~ HalfCauchy(2.5)                        log-vol noise\n#   h_0      ~ Normal(mu, sigma_h / sqrt(1 - phi^2))  stationary start\n#   h_t      ~ Normal(mu + phi * (h_{t-1} - mu), sigma_h)\n#   r_t      ~ Normal(0, exp(h_t / 2))                observed return\n#\n# scan(sv_step, init=h0) runs the step at every position of the input\n# sequence (one entry per return; the entries themselves are unused),\n# starting from h_0. The step draws h at every position, addressed h@0,\n# h@1, ..., and observes the return r there.\n#\n# Reference: [Kim, Shephard, and Chib 1998](https://doi.org/10.1111/1467-937X.00050).\n\nobject Val : Real 1\n\nprogram sv_step(u_t, h_prev) : Val * Val -> Val\n    let h_mean = mu + phi * (h_prev - mu)\n    sample h <- Normal(loc=h_mean, scale=sigma_h)\n    let scale = exp(0.5 * h)\n    observe r <- Normal(loc=0.0, scale=scale)\n    return h\n\ndefine run_all = scan(sv_step, init=h0)\n\nprogram stochastic_volatility : Val -> Val\n    sample mu <- Normal(loc=0.0, scale=10.0)\n    sample phi <- Uniform(low=-1.0, high=1.0)\n    sample sigma_h <- HalfCauchy(scale=2.5)\n    let stationary_scale = sigma_h / sqrt(1.0 - phi * phi)\n    sample h0 <- Normal(loc=mu, scale=stationary_scale)\n    sample h_last <- run_all\n    return h_last\n\nexport stochastic_volatility\n",
+      "checked_sha256": "5089377d2682165fbebdfb6a3bef62cee1d36b478a7c0d75a86e1f0a45c13bf5"
+    },
+    "mixture_model": {
+      "source": "# Bayesian Gaussian Mixture Model\n#\n# A finite Gaussian mixture with K components. Per-component means,\n# scales, and mixing weights are latents on the Component plate; each\n# observed row is drawn from the resulting mixture. The per-row\n# component assignment is integrated out in closed form by the\n# MixtureNormal likelihood, so the model carries no discrete latent.\n#\n# Generative structure:\n#\n#   probs    ~ Dirichlet(alpha)                    Component-simplex mixing weights\n#   mu_k     ~ Normal(0, 5)                        per-component mean\n#   sigma_k  ~ HalfNormal(1)                       per-component scale\n#   r_n      ~ MixtureNormal(probs, mu, sigma)     observed row\n#\n# Per-row marginal likelihood (closed form):\n#\n#   p(r_n) = sum_k probs[k] * Normal(r_n; mu[k], sigma[k]).\n#\n# MixtureNormal takes three per-component vector parameters (the\n# mixing weights, the locations, and the scales), each shared across\n# every row of the Resp plate, and scores each row against the\n# K-component mixture they define.\n#\n# Resp is the plate the rows are observed over; Weights is the\n# value space of the returned mixing weights, a point of the\n# Component simplex embedded in R^K.\n\ncomposition log_prob [level=algebra]\n\nobject Component : FinSet 3\nobject Resp : FinSet 200\nobject Weights : Real 3\n\nprogram gmm(alpha : Real) : Resp -> Weights\n    sample probs <- Dirichlet(concentration=alpha) [over=Component]\n    sample mu : Component <- Normal(loc=0.0, scale=5.0)\n    sample sigma : Component <- HalfNormal(scale=1.0)\n\n    observe r : Resp <- MixtureNormal(weights=probs, loc=mu, scale=sigma)\n\n    return probs\n\nexport gmm\n",
+      "checked_sha256": "5a3d9bdb917fdacfb73885188da0e6a36121db6a21e87b73a978708f133f30b9"
+    },
+    "formula_gaussian": {
+      "source": "object Resp : FinSet 3\n\nprogram model : Resp -> Resp\n    sample intercept <- Normal(loc=0.0, scale=5.0)\n    sample beta_x <- Normal(loc=0.0, scale=5.694947974514993)\n    let beta_x_per_row = beta_x * x\n    sample sigma <- HalfCauchy(scale=2.0)\n    let eta = intercept + beta_x_per_row\n    let mu = eta\n    observe y : Resp <- Normal(loc=mu, scale=sigma)\n    return y\n\nexport model\n",
+      "checked_sha256": "1b56dae9cb2ca450510ae9f5dc2ee7546050bbab0ea4cbfcf3b118ab929491ad"
+    }
+  }
+}

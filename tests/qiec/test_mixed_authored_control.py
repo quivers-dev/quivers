@@ -39,11 +39,11 @@ handler change_location for Adjust : Real -> Real with (bias : Real) [coverage=t
         resume(v + bias)
 
 define subject(p : Real, m : Real, s : Real, c : Real) : Real !{random} =
-    let keep <- perform random.sample[Bool](site("coin"), Bernoulli(p))
+    let keep <- perform random.sample[Bool](site("coin"), Bernoulli(probs=p))
     if keep then
         handle adjust with change_location(c) in
             let location <- perform adjust.shift(m)
-            let y <- perform random.sample[Real](site("noise"), Normal(location, s))
+            let y <- perform random.sample[Real](site("noise"), Normal(loc=location, scale=s))
             return y * y
     else
         return m
@@ -304,9 +304,9 @@ def test_local_handler_cannot_hide_a_noise_dependent_comparison():
     ).replace(
         "        handle adjust with change_location(c) in\n"
         "            let location <- perform adjust.shift(m)\n"
-        '            let y <- perform random.sample[Real](site("noise"), Normal(location, s))\n'
+        '            let y <- perform random.sample[Real](site("noise"), Normal(loc=location, scale=s))\n'
         "            return y * y",
-        '        let y <- perform random.sample[Real](site("noise"), Normal(m, s))\n'
+        '        let y <- perform random.sample[Real](site("noise"), Normal(loc=m, scale=s))\n'
         "        handle adjust with change_location(c) in\n"
         "            let location <- perform adjust.shift(y)\n"
         "            return location * location",
