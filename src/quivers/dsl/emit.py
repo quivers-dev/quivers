@@ -187,6 +187,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecInstanceComputation,
     QiecPureBinding,
     QiecResumeComputation,
+    QiecWeightedTotal,
     QiecHandlerApplication,
     QiecHandlerDecl,
     QiecIndexApplication,
@@ -1583,6 +1584,15 @@ def _emit_qiec_handler_application(handler: QiecHandlerApplication) -> str:
 
 def _emit_qiec_computation(computation: QiecComputation, indent: int) -> list[str]:
     pad = _pad(indent)
+    if isinstance(computation, QiecWeightedTotal):
+        weights = ", ".join(computation.weights)
+        responses = ", ".join(_emit_qiec_value(item) for item in computation.responses)
+        return [
+            f"{pad}total {computation.index} : {computation.count} of "
+            f"[{weights}][{computation.weight_index}] * "
+            f"resume([{responses}][{computation.response_index}]) "
+            f"using ({computation.addition}, {computation.action})"
+        ]
     if isinstance(computation, QiecReturnComputation):
         return [f"{pad}return {_emit_qiec_value(computation.value)}"]
     if isinstance(computation, QiecPerformComputation):

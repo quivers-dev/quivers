@@ -100,6 +100,38 @@ effect_law repeat_read [instance=reader, operations=[get], left=once, right=twic
     if compose_migration("v0.70.0", "HEAD")(legacy) != legacy:
         raise SystemExit("installed-wheel migration changed an old law identifier")
 
+    total_source = parse(
+        """\
+define either(a : Bool, b : Bool) : Bool !{} =
+    if a then
+        return true
+    else
+        return b
+
+define both(a : Bool, b : Bool) : Bool !{} =
+    if a then
+        return b
+    else
+        return false
+
+effect Branch
+    select : Bool * Bool -> Bool
+
+instance branch : Branch
+
+handler sum_branch for Branch : Bool -> Bool [coverage=total]
+    select(a : Bool, b : Bool) resumes omega =>
+        total i : 2 of [a, b][i] * resume([false, true][i]) using (either, both)
+
+define entry() : Bool !{} =
+    handle branch with sum_branch in
+        perform branch.select(false, true)
+"""
+    )
+    total_module = Compiler(total_source, module_name="total-smoke").qiec_module
+    if total_module is None:
+        raise SystemExit("installed-wheel compiler failed to lower weighted total")
+
     qiec_source = parse("define answer() : Int !{} =\n    return 42\n")
     rendered: dict[str, bytes] = {}
     for target in available_targets():

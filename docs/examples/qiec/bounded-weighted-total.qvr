@@ -1,0 +1,34 @@
+define xor_bit(a : Bool, b : Bool) : Bool !{} =
+    if a then
+        if b then
+            return false
+        else
+            return true
+    else
+        return b
+
+define plus(u : (Bool * Bool), v : (Bool * Bool)) : (Bool * Bool) !{} =
+    let a <- xor_bit(u[0], v[0])
+    let b <- xor_bit(u[1], v[1])
+    return (a, b)
+
+define act(weight : Bool, v : (Bool * Bool)) : (Bool * Bool) !{} =
+    if weight then
+        return v
+    else
+        return (false, false)
+
+effect WeightedBranches
+    pick : Bool * Bool * Bool -> Bool
+
+instance choices : WeightedBranches
+
+handler fold for WeightedBranches : (Bool * Bool) -> (Bool * Bool) [coverage=total]
+    pick(w0 : Bool, w1 : Bool, w2 : Bool) resumes omega =>
+        total i : 3 of [w0, w1, w2][i] * resume([false, true, true][i]) using (plus, act)
+
+define weighted(include : Bool) : (Bool * Bool) !{} =
+    handle choices with fold in
+        let x <- perform choices.pick(true, true, include)
+        let y <- perform choices.pick(x, false, include)
+        return (x, y)
