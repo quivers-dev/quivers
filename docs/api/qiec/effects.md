@@ -3210,6 +3210,19 @@ assert replay.linearization.jvp((1,), ((0, 0), (0, 0))) == (0, 4)
 
 ### Tensor replay and sampling
 
+`EffectPlan.check_bernoulli_tensor_replay` applies a JVP to one actual
+physical replay on the independently checked discharge with the default
+common-address tensor axis. Provide one
+complete addressed tape per row and directions in the same floating
+domain as the shared and local inputs. The report records the original
+and discharged identities, detached copies of that point and direction,
+the actual tapes, and the physical evaluator passes, steps and lane
+steps. Those counts describe source execution. It returns the values and per-request log scores with their
+working-precision fixed-tape JVPs. A nonfinite observation refuses.
+The numerical observation concerns this native execution at the
+recorded point and direction. The scalar batch check reports expectation
+JVPs.
+
 `BernoulliTensorAxis` runs the literal-branch fragment through one QIEC
 evaluator pass using Torch tensors. Shared inputs stay scalar until an operation
 needs the row axis. Each Bernoulli request produces a separate choice and

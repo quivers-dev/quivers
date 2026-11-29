@@ -5,8 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from hashlib import sha256
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
+import torch
+
+from quivers.qiec.bernoulli_tensor_axis import (
+    BernoulliTensorAxis,
+    BernoulliTensorResult,
+)
 from quivers.qiec.contracts import DerivativeSemantics, Rational, SiteEstimator
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.derivative_rules import (
@@ -51,7 +57,11 @@ from quivers.qiec.effect_stage_schema import (
     _TargetProjection,
     _validate_claim_limits,
 )
-from quivers.qiec.finite_bernoulli_batch import BernoulliBatchPlan, plan_bernoulli_batch
+from quivers.qiec.finite_bernoulli_batch import (
+    BernoulliBatchPlan,
+    BernoulliRowReplay,
+    plan_bernoulli_batch,
+)
 from quivers.qiec.finite_elimination import (
     FiniteAlgebra,
     RankedWeightedAddressEvidence,
@@ -358,6 +368,46 @@ class EffectBernoulliBatchCheck:
     row_directions: tuple[tuple[int | Fraction, ...], ...]
     exact: tuple[ExactJvp, ...]
     stage: str = field(default="finite-bernoulli-batch", init=False)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class EffectBernoulliTensorReplayCheck:
+    """One physical tensor replay and its working-precision fixed-tape JVP.
+
+    The native observation has stage `bernoulli-tensor-replay`.
+
+    Parameters
+    ----------
+    source_digest, discharged_digest : str
+        The canonical source and the recomputed discharged module digests.
+    computation : ComputationId
+        The nominal source entry preserved by discharge.
+    shared, rows : torch.Tensor
+        Detached copies of the shared and local working-precision inputs.
+    shared_direction, row_directions : torch.Tensor
+        Detached copies of the matching directional inputs.
+    replay : BernoulliTensorResult
+        The observed row values, per-occurrence log scores, complete
+        addressed tapes and native evaluator counters.
+    value_jvp, log_score_jvp : torch.Tensor
+        The observed directional derivatives with the tapes held fixed.
+    max_rows, fuel : int
+        The configured row and physical evaluator step caps.
+    """
+
+    source_digest: str
+    discharged_digest: str
+    computation: ComputationId
+    shared: torch.Tensor
+    rows: torch.Tensor
+    shared_direction: torch.Tensor
+    row_directions: torch.Tensor
+    replay: BernoulliTensorResult
+    value_jvp: torch.Tensor
+    log_score_jvp: torch.Tensor
+    max_rows: int
+    fuel: int
+    stage: str = field(default="bernoulli-tensor-replay", init=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -751,6 +801,140 @@ class EffectPlan:
                 ExactJvp(value, tangent)
                 for value, tangent in zip(batch.expected.values, tangents, strict=True)
             ),
+        )
+
+    def check_bernoulli_tensor_replay(
+        self,
+        axis: str,
+        shared: torch.Tensor,
+        rows: torch.Tensor,
+        tapes: tuple[BernoulliRowReplay, ...],
+        *,
+        shared_direction: torch.Tensor,
+        row_directions: torch.Tensor,
+        max_rows: int = 256,
+        fuel: int = 50_000,
+    ) -> EffectBernoulliTensorReplayCheck:
+        """Observe a fixed-tape JVP produced by native physical replay.
+
+        The transform runs the regular tensor axis on the independently
+        checked discharge. It observes finite values and per-request log
+        scores and their directional derivatives in the tensor domain.
+        Both tapes and dtype stay fixed in this observation. The scalar
+        expectation comparison and portable target reports are separate.
+
+        Parameters
+        ----------
+        axis : str
+            The nominal row-axis label held by each tape.
+        shared, rows : torch.Tensor
+            The shared prefix and rows by local input coordinate.
+        tapes : tuple of BernoulliRowReplay
+            A complete addressed tape for each input row.
+        shared_direction, row_directions : torch.Tensor
+            Dense, finite directions in the matching dtype, shape and device.
+        max_rows, fuel : int
+            The physical maximum row count and aggregate replay step cap.
+
+        Returns
+        -------
+        EffectBernoulliTensorReplayCheck
+            The actual working-precision observation and physical work.
+
+        Raises
+        ------
+        ValueError
+            If the discharge, inputs, working domain or tapes are invalid.
+        JvpUnsupported
+            If the source is outside the tensor fragment or a directional
+            result is nonfinite at working precision.
+        JvpLimit
+            If physical replay exceeds its row or step limit.
+        """
+        source = self.bundle.module
+        discharged = discharge_module(source).module
+        digest = _module_digest(discharged)
+        if digest != _module_digest(self.discharge.module):
+            raise ValueError(
+                "Bernoulli tensor replay requires the plan's checked discharge"
+            )
+
+        physical = BernoulliTensorAxis(
+            discharged,
+            self.computation,
+            axis,
+            shared.numel(),
+            max_rows=max_rows,
+            fuel=fuel,
+        )
+        physical._inputs(shared, rows)
+        for value, direction in ((shared, shared_direction), (rows, row_directions)):
+            if (
+                direction.shape != value.shape
+                or direction.dtype != value.dtype
+                or direction.device != value.device
+                or direction.layout != torch.strided
+                or not bool(torch.isfinite(direction.detach()).all())
+            ):
+                raise ValueError(
+                    "Bernoulli tensor replay directions must be finite and match the input domain"
+                )
+
+        observed: tuple[tuple[BernoulliRowReplay, ...], int, int, int] | None = None
+
+        def execute(
+            shared_input: torch.Tensor, row_input: torch.Tensor
+        ) -> tuple[torch.Tensor, torch.Tensor]:
+            """Return the actual physical primal outputs for forward AD.
+
+            Parameters
+            ----------
+            shared_input, row_input : torch.Tensor
+                The working shared prefix and local inputs of this run.
+
+            Returns
+            -------
+            tuple of torch.Tensor
+                The working value and per-occurrence log score arrays.
+            """
+            nonlocal observed
+            result = physical.replay(shared_input, row_input, tapes)
+            observed = (
+                result.tapes,
+                result.source_passes,
+                result.source_steps,
+                result.lane_steps,
+            )
+            return result.values, result.log_scores
+
+        primal, tangent = cast(
+            tuple[tuple[torch.Tensor, torch.Tensor], tuple[torch.Tensor, torch.Tensor]],
+            torch.func.jvp(execute, (shared, rows), (shared_direction, row_directions)),
+        )
+        if any(not bool(torch.isfinite(item.detach()).all()) for item in primal):
+            raise JvpUnsupported(
+                "Bernoulli tensor replay output is outside working precision"
+            )
+        if any(not bool(torch.isfinite(item.detach()).all()) for item in tangent):
+            raise JvpUnsupported(
+                "Bernoulli tensor replay JVP is outside working precision"
+            )
+        assert observed is not None
+        values, log_scores = (item.detach().clone() for item in primal)
+        value_jvp, log_score_jvp = (item.detach().clone() for item in tangent)
+        return EffectBernoulliTensorReplayCheck(
+            source_digest=_module_digest(source),
+            discharged_digest=digest,
+            computation=self.computation,
+            shared=shared.detach().clone(),
+            rows=rows.detach().clone(),
+            shared_direction=shared_direction.detach().clone(),
+            row_directions=row_directions.detach().clone(),
+            replay=BernoulliTensorResult(values, log_scores, *observed),
+            value_jvp=value_jvp,
+            log_score_jvp=log_score_jvp,
+            max_rows=max_rows,
+            fuel=fuel,
         )
 
     def check_ranked_weighted_addresses(
@@ -1981,6 +2165,7 @@ def _checked_claims(
 
 __all__ = [
     "EffectBernoulliBatchCheck",
+    "EffectBernoulliTensorReplayCheck",
     "EffectExecutionStage",
     "EffectInterchangeReport",
     "EffectJvpCheck",
