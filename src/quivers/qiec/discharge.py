@@ -36,7 +36,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, HeldValue
 from quivers.qiec._models import QiecModel
-from quivers.qiec.canonical import tensor_shape, tensor_type
+from quivers.qiec.canonical import sampled_element, tensor_shape, tensor_type
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.declarations import ConstructorDecl
 from quivers.qiec.effects import (
@@ -66,6 +66,7 @@ from quivers.qiec.module import (
     NamedComputation,
     QiecModule,
     _WeakenedComputation,
+    _children,
     _infer_named_body,
     _return_observes_address,
     _strict_closed_subrow,
@@ -92,6 +93,7 @@ from quivers.qiec.terms import (
     CaseMotive,
     Comprehension,
     Computation,
+    ConditionalValue,
     ConstructorValue,
     EvidenceValue,
     Gather,
@@ -147,7 +149,13 @@ The bound stops a reduction whose copies produce no statement of their own.
 """
 
 type ObstacleKind = Literal[
-    "foreign", "forwarding", "recursion", "case", "growth", "address"
+    "foreign",
+    "forwarding",
+    "recursion",
+    "case",
+    "growth",
+    "address",
+    "resumption-grade",
 ]
 """What stops a handler from being discharged."""
 
@@ -167,8 +175,13 @@ class DischargeObstacle(QiecModel):
         ``"case"`` for a case analysis on a value known only at run time
         whose branches do not meet in one continuation, ``"growth"`` for a
         rewriting past the size bounds, and ``"address"`` when a surviving
-        operation can open a runtime shot inside one being discharged or a
-        residual effectful call needs its original clause scope.
+        operation can open a runtime shot inside one being discharged, a
+        residual effectful call needs its original clause scope, or a shared
+        resumption needs its original counter for a surviving address.
+        ``"resumption-grade"`` means discharge cannot preserve a clause's
+        usage check or the runtime's copy permission. Several shots can
+        reach the same unspent one-shot token, and a captured opaque
+        sampleable can require permission to copy.
     reason
         The obstacle as a clause naming the handler and the clause, to
         follow "the computation".
@@ -389,6 +402,8 @@ class _ClauseFrame(_Frame):
     captured
         The continuation from the request to the handler, the handler's
         frame last.
+    origin
+        The request that entered this clause.
     answer
         The type the clause answers.
     serial
@@ -401,7 +416,11 @@ class _ClauseFrame(_Frame):
     outside_resumptions
         The shot path outside the captured continuation.
     next_shot
-        The ordinal of the next shot of this invocation.
+        The number of preceding invocations for a one-shot or addressed
+        multi-shot clause. It also gives the next ordinal for a shot.
+    shared_by_shots
+        Whether another multi-shot clause can share this live token.
+        Separate symbolic copies cannot establish its next shot ordinal.
     clause_path
         The active clause ancestry in the clause body.
     captured_clauses
@@ -409,12 +428,14 @@ class _ClauseFrame(_Frame):
     """
 
     captured: tuple[_Frame, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    origin: SourceOrigin = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     answer: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     serial: int
     grade: ResumptionGrade = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     resumptions: tuple[int, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     outside_resumptions: tuple[int, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     next_shot: int = 0
+    shared_by_shots: bool = False
     clause_path: _ClausePath = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     captured_clauses: _ClausePath = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
@@ -726,6 +747,95 @@ def _read(value: Value) -> frozenset[str]:
         elif isinstance(item, QiecModel):
             pending.extend(getattr(item, name) for name in type(item).__field_specs__)
     return frozenset(found)
+
+
+def _opaque_sampleable(value: Value) -> bool:
+    """Identify direct opaque sampleable bindings among symbolic values.
+
+    Parameters
+    ----------
+    value : Value
+        A value from the symbolic environment or a handler's parameters.
+        Discharge binds a computed sampleable to a typed variable.
+
+    Returns
+    -------
+    bool
+        Whether the atom has the nominal type `Sampleable[A]`, whose runtime
+        value can depend on a provider's explicit copy permission.
+    """
+    if isinstance(value, Var):
+        return sampled_element(value.local.type) is not None
+    return isinstance(value, AttachmentRef) and sampled_element(value.type) is not None
+
+
+def _pending_sampleable(frame: _BindFrame) -> str | None:
+    """Find a direct opaque resource that the bind can read after resuming.
+
+    Parameters
+    ----------
+    frame : _BindFrame
+        A pending bind within the selected handler's captured continuation.
+
+    Returns
+    -------
+    str or None
+        The name of a captured direct sampleable, if one can be read.
+    """
+    names = {
+        name
+        for name, value in frame.environment.items()
+        if name != frame.binder.name and _opaque_sampleable(value)
+    }
+    if not names:
+        return None
+    # Checked lexical binders cannot shadow the names already in scope.
+    pending: list[object] = [frame.then]
+    while pending:
+        term = pending.pop()
+        if isinstance(term, Var) and term.local.name in names:
+            return term.local.name
+        if (
+            isinstance(term, If | ConditionalValue)
+            and isinstance(term.condition, LiteralValue)
+            and type(term.condition.value) is bool
+        ):
+            pending.append(term.then if term.condition.value else term.otherwise)
+        else:
+            pending.extend(_children(term))
+    return None
+
+
+def _opaque_capture(environment: _Environment, stack: tuple[_Frame, ...]) -> str | None:
+    """Find a direct captured sampleable whose copy permission is unresolved.
+
+    Parameters
+    ----------
+    environment : _Environment
+        The locals active at the reached request.
+    stack : tuple[_Frame, ...]
+        The owned continuation through the selected handler.
+
+    Returns
+    -------
+    str or None
+        The role and name of the first direct opaque sampleable found.
+    """
+    for name, value in environment.items():
+        if _opaque_sampleable(value):
+            return f"local {name!r}"
+    for frame in stack:
+        if isinstance(frame, _BindFrame):
+            name = _pending_sampleable(frame)
+            if name is not None:
+                return f"local {name!r} in a pending bind"
+        elif isinstance(frame, _HandlerFrame):
+            for parameter, value in zip(
+                frame.handler.parameters, frame.arguments, strict=True
+            ):
+                if _opaque_sampleable(value):
+                    return f"parameter {parameter.name!r} of handler {frame.handler.name!r}"
+    return None
 
 
 def _computation_reads(term: Computation) -> frozenset[str]:
@@ -1345,6 +1455,12 @@ class _Discharger:
                             )
                         state = substitute_computation(answer.body, frame.statics)
                 elif isinstance(frame, _ClauseFrame):
+                    if frame.grade is ResumptionGrade.LINEAR and frame.next_shot != 1:
+                        raise _Undischarged(
+                            "resumption-grade",
+                            "can complete a grade-1 clause without invoking its resumption",
+                            frame.origin,
+                        )
                     resumptions = frame.outside_resumptions
                 elif isinstance(frame, _ShotFrame):
                     resumptions = frame.resumptions
@@ -1527,6 +1643,36 @@ class _Discharger:
                 answering = cast(_HandlerFrame, stack[position])
                 clause = answering.handler.clause(request.operation)
                 assert clause is not None
+                captured = stack[: position + 1]
+                if clause.grade is ResumptionGrade.UNRESTRICTED and any(
+                    isinstance(frame, _ClauseFrame)
+                    and frame.grade in (ResumptionGrade.AFFINE, ResumptionGrade.LINEAR)
+                    and frame.next_shot == 0
+                    for frame in captured
+                ):
+                    raise _Undischarged(
+                        "resumption-grade",
+                        f"captures a pending one-shot clause under the multi-shot "
+                        f"handler `{answering.handler.name}`, whose shots can share its resumption",
+                        request.origin.origin,
+                    )
+                if clause.grade is ResumptionGrade.UNRESTRICTED:
+                    resource = _opaque_capture(environment, captured)
+                    if resource is not None:
+                        raise _Undischarged(
+                            "resumption-grade",
+                            f"requires runtime copy permission for captured {resource}",
+                            request.origin.origin,
+                        )
+                if self.track_shots and clause.grade is ResumptionGrade.UNRESTRICTED:
+                    captured = tuple(
+                        frame.with_(shared_by_shots=True)
+                        if isinstance(frame, _ClauseFrame)
+                        and frame.grade is ResumptionGrade.UNRESTRICTED
+                        and not frame.shared_by_shots
+                        else frame
+                        for frame in captured
+                    )
                 if self.track_shots:
                     clause_path = (
                         *clause_path,
@@ -1545,7 +1691,6 @@ class _Discharger:
                         )
                 bound, environment, state = self.clause(request, answering, clause)
                 made.extend(bound)
-                captured = stack[: position + 1]
                 # Unwinding the captured frames ends at their outermost
                 # path boundary. Frames outside the handler remain live.
                 outside_resumptions = resumptions
@@ -1559,6 +1704,7 @@ class _Discharger:
                 stack = (
                     _ClauseFrame(
                         captured=captured,
+                        origin=request.origin.origin,
                         answer=substitute_type(
                             answering.handler.output_type, answering.statics
                         ),
@@ -1828,11 +1974,29 @@ class _Discharger:
             value, and the captured continuation with the handler at those
             parameters. The final items are the active shot path and the
             awaited joins skipped by a tail resumption.
+        Raises
+        ------
+        _Undischarged
+            If the current path would invoke a one-shot resumption again,
+            or its address would depend on a shared multi-shot counter.
         """
         position = next(
             i for i, item in enumerate(stack) if isinstance(item, _ClauseFrame)
         )
         frame = cast(_ClauseFrame, stack[position])
+        if frame.shared_by_shots:
+            raise _Undischarged(
+                "address",
+                "invokes a shared multi-shot resumption whose counter can affect a surviving request",
+                term.origin,
+            )
+        one_shot = frame.grade in (ResumptionGrade.AFFINE, ResumptionGrade.LINEAR)
+        if one_shot and frame.next_shot:
+            raise _Undischarged(
+                "resumption-grade",
+                f"can invoke a grade-{frame.grade.value} resumption more than once",
+                term.origin,
+            )
         handler = cast(_HandlerFrame, frame.captured[-1])
         made: list[tuple[Local, Computation]] = []
         arguments: list[Value] = []
@@ -1853,9 +2017,9 @@ class _Discharger:
         if multiple:
             shot_path = (*shot_path, frame.next_shot)
         if beyond is stack:
-            if multiple:
-                # The enclosing clause keeps its next ordinal. Captured frames
-                # and sibling branches retain the count they were given.
+            if one_shot or multiple:
+                # The enclosing clause keeps the count after this invocation.
+                # Sibling alternatives retain the count they were given.
                 beyond = (
                     *stack[:position],
                     frame.with_(next_shot=frame.next_shot + 1),
@@ -2814,6 +2978,7 @@ def _same(left: tuple[_Frame, ...], right: tuple[_Frame, ...]) -> bool:
             and isinstance(b, _ClauseFrame)
             and a.serial == b.serial
             and a.next_shot == b.next_shot
+            and a.shared_by_shots == b.shared_by_shots
         )
         or (
             isinstance(a, _ShotFrame)

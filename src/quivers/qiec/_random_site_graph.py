@@ -9,7 +9,12 @@ from quivers.qiec.builtins import RANDOM
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.differentiation import JvpUnsupported
 from quivers.qiec.effects import EMPTY_ROW, EffectRequest
-from quivers.qiec.identifiers import ComputationId, ConstructorId, EffectInstanceId
+from quivers.qiec.identifiers import (
+    ComputationId,
+    ConstructorId,
+    EffectInstanceId,
+    HandlerId,
+)
 from quivers.qiec.module import NamedComputation, QiecModule, validate_module
 from quivers.qiec.terms import (
     Bind,
@@ -17,8 +22,10 @@ from quivers.qiec.terms import (
     CallAddress,
     Case,
     Computation,
+    Handle,
     If,
     Perform,
+    Resume,
     Return,
     WithTraceAddresses,
     _CALL_ADDRESS,
@@ -82,6 +89,7 @@ def _check_first_order_graph(
     *,
     require_acyclic: bool = False,
     allow_closed_cases: bool = False,
+    allow_authored_control: bool = False,
 ) -> None:
     """Check the reachable graph of a first-order single-instance entry.
 
@@ -100,6 +108,9 @@ def _check_first_order_graph(
     allow_closed_cases : bool
         Admit monomorphic constructor data with scalar fields and the
         linear call-address scopes of handler discharge.
+    allow_authored_control : bool
+        Admit total monomorphic handlers on non-Random instances whose
+        clauses introduce no effects, and their discharged shot scopes.
 
     Raises
     ------
@@ -107,6 +118,7 @@ def _check_first_order_graph(
         If a reachable declaration, term or operation leaves the fragment.
     """
     declarations = {item.id: item for item in module.computations}
+    handlers = {item.id: item for item in module.handlers}
     row = owner.type.effects
     instance = row.entries[0].instance
     types: set[TypeExpr] = {REAL, BOOL, UNIT}
@@ -128,6 +140,7 @@ def _check_first_order_graph(
                 types.add(TypeApplication(constructor=family.type_constructor))
                 case_constructors.update(family.constructors)
     seen = {owner.id}
+    seen_handlers: set[HandlerId] = set()
     pending: list[tuple[ComputationId, Computation]] = [(owner.id, owner.body)]
     edges: dict[ComputationId, set[ComputationId]] = {}
     while pending:
@@ -153,15 +166,18 @@ def _check_first_order_graph(
         elif allow_closed_cases and isinstance(term, WithTraceAddresses):
             if (
                 term.previous is not None
-                or term.resumptions
+                or (term.resumptions and not allow_authored_control)
                 or term.clauses
                 or any(
                     address.local.type != _CALL_ADDRESS for address in term.addresses
                 )
             ):
-                raise JvpUnsupported(
-                    f"{fragment} can only restore linear call addresses"
+                accepted = (
+                    "call and shot addresses"
+                    if allow_authored_control
+                    else "linear call addresses"
                 )
+                raise JvpUnsupported(f"{fragment} can only restore {accepted}")
             pending.append((caller, term.body))
         elif (
             allow_closed_cases
@@ -170,7 +186,41 @@ def _check_first_order_graph(
         ):
             continue
         elif isinstance(term, Perform):
-            check_request(term.request, instance)
+            # Module validation closes all other instances at the entry.
+            # Those requests run through the checked authored handlers.
+            if not allow_authored_control or term.request.effect == RANDOM:
+                check_request(term.request, instance)
+        elif allow_authored_control and isinstance(term, Handle):
+            handler = handlers[term.handler]
+            if (
+                handler.implementation != "authored"
+                or not handler.total
+                or handler.effect == RANDOM
+                or handler.telescope
+                or handler.introduced != EMPTY_ROW
+                or handler.input_type not in types
+                or handler.output_type not in types
+                or any(parameter.type not in types for parameter in handler.parameters)
+                or any(
+                    parameter.type not in types
+                    for clause in handler.clauses
+                    for parameter in clause.parameters
+                )
+            ):
+                raise JvpUnsupported(
+                    f"{fragment} needs total authored scalar control on a non-Random "
+                    "instance, with no effects introduced by its clauses"
+                )
+            pending.append((caller, term.computation))
+            if handler.id not in seen_handlers:
+                seen_handlers.add(handler.id)
+                for clause in handler.clauses:
+                    assert clause.body is not None
+                    pending.append((caller, clause.body))
+                if handler.return_clause is not None:
+                    pending.append((caller, handler.return_clause.body))
+        elif allow_authored_control and isinstance(term, Resume):
+            continue
         elif isinstance(term, Call):
             target = declarations[term.callee]
             if (

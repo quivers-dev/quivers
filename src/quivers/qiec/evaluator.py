@@ -23,6 +23,7 @@ from __future__ import annotations
 from functools import cached_property, lru_cache
 from types import MappingProxyType
 import weakref
+from collections import OrderedDict
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from typing import cast
 
@@ -133,7 +134,12 @@ from quivers.qiec.substitution import (
     substitute_type,
 )
 from quivers.qiec.checking import CheckContext, KernelRegistry, infer_computation
-from quivers.qiec.module import NamedComputation, QiecModule, _return_observes_address
+from quivers.qiec.module import (
+    NamedComputation,
+    QiecModule,
+    _children,
+    _return_observes_address,
+)
 from quivers.qiec.types import (
     EffectVariable,
     IndexLiteral,
@@ -2504,6 +2510,9 @@ class Evaluator:
         self.numbers = self.attachments.numbers
         self.distributions = self.attachments.distributions
         self._literals: dict[LiteralValue, object] = {}
+        self._bind_reads: OrderedDict[int, tuple[Computation, tuple[Local, ...]]] = (
+            OrderedDict()
+        )
         self.handler_manifest = handler_manifest
         self.trace_hook = trace_hook
         self.fuel = fuel
@@ -4352,6 +4361,10 @@ class Evaluator:
                     f"unrestricted resumption captures nonduplicable local {local.name!r}"
                 )
         for frame in stack:
+            # Returning through a call only restores its caller's environment.
+            # A pending bind actually reads its own environment for the suffix.
+            if isinstance(frame, _BindFrame):
+                self._check_pending_bind_capture(frame)
             if (
                 isinstance(frame, _HandlerFrame)
                 and not frame.handler.duplicable_context
@@ -4370,6 +4383,91 @@ class Evaluator:
                             f"parameter {local.name!r} of handler "
                             f"{frame.definition.name!r}"
                         )
+
+    def _check_pending_bind_capture(self, frame: _BindFrame) -> None:
+        """Refuse nonduplicable locals read by a copied pending computation.
+
+        Parameters
+        ----------
+        frame
+            The bind whose first computation is suspended at the request.
+            Its second computation receives a fresh value for its binder.
+
+        Raises
+        ------
+        NonDuplicableContinuationError
+            If the deferred computation can read a nonduplicable binding
+            from the frame's environment. Lexical shadowing drops that binding
+            from the candidate reads for the shadowing scope.
+        """
+        key = id(frame.then)
+        cached = self._bind_reads.get(key)
+        if cached is None:
+            reads = self._pending_bind_reads(frame.then)
+            if len(self._bind_reads) == 512:
+                self._bind_reads.popitem(last=False)
+            # Retain the immutable term so its identity cannot be reused.
+            self._bind_reads[key] = (frame.then, reads)
+        else:
+            reads = cached[1]
+            self._bind_reads.move_to_end(key)
+        for local in reads:
+            if local != frame.binder and not self._duplicable_value(
+                frame.environment.get(local)
+            ):
+                raise NonDuplicableContinuationError(
+                    f"unrestricted resumption captures nonduplicable local "
+                    f"{local.name!r} in a pending bind"
+                )
+
+    @staticmethod
+    def _pending_bind_reads(suffix: Computation) -> tuple[Local, ...]:
+        """Find free locals of the suffix in structural visit order.
+
+        Parameters
+        ----------
+        suffix
+            The immutable checked continuation after a pending bind.
+
+        Returns
+        -------
+        tuple of Local
+            The free reads in the live literal branches and the possible
+            dynamic branches. The caller excludes the pending bind's
+            own binder and checks the values in the current environment.
+        """
+        reads: dict[Local, None] = {}
+        pending: list[tuple[object, frozenset[Local]]] = [(suffix, frozenset())]
+        while pending:
+            term, shadowed = pending.pop()
+            if isinstance(term, Var):
+                if term.local not in shadowed:
+                    reads[term.local] = None
+            elif (
+                isinstance(term, If | ConditionalValue)
+                and isinstance(term.condition, LiteralValue)
+                and type(term.condition.value) is bool
+            ):
+                pending.append(
+                    (term.then if term.condition.value else term.otherwise, shadowed)
+                )
+            elif isinstance(term, Bind | Comprehension):
+                if isinstance(term, Bind):
+                    pending.append((term.first, shadowed))
+                    body = term.then
+                else:
+                    body = term.body
+                pending.append((body, shadowed | {term.binder}))
+            elif isinstance(term, CaseBranch):
+                pending.append((term.body, shadowed.union(term.fields)))
+            elif isinstance(term, LetValue):
+                for binding in term.bindings:
+                    pending.append((binding.value, shadowed))
+                    shadowed = shadowed | {binding.binder}
+                pending.append((term.body, shadowed))
+            else:
+                pending.extend((child, shadowed) for child in _children(term))
+        return tuple(reads)
 
     def _duplicable_value(self, value: object) -> bool:
         """Whether one captured value may be copied for another shot.

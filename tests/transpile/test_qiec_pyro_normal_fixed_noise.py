@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 from fractions import Fraction
 from hashlib import sha256
-from math import log, pi
+from math import erf, log, pi, sqrt
 
 import pytest
 import torch
@@ -16,9 +16,12 @@ from quivers.qiec import (
     RANDOM_SAMPLE,
     SCORE_ADD,
     ExactJvp,
+    JvpBoundaryError,
+    JvpUnsupported,
     NumberDomain,
     SiteEstimator,
     SiteId,
+    exact_jvp,
     plan_normal_pathwise,
     run_program,
     sample_program,
@@ -68,6 +71,43 @@ _CASES = (
         tuple(map(Fraction, ("1/2", -2))),
     ),
 )
+_PIECEWISE_SOURCE = """\
+object UnitInput : FinSet 1
+object Output : Real 1
+
+instance random : Random
+
+define shifted(location : Real, scale : Real) : Real !{random} =
+    let x <- perform random.sample[Real](site("x"), Normal(location, scale))
+    if x > 2.0 then
+        return 1.0 + 3.0 * (x - 2.0)
+    else
+        return 1.0 + 0.5 * (x - 2.0)
+
+define step(location : Real, scale : Real) : Real !{random} =
+    let x <- perform random.sample[Real](site("x"), Normal(location, scale))
+    if x > 0.0 then
+        return 1.0
+    else
+        return 0.0
+
+program payoff(location : Real, scale : Real) : UnitInput -> Output
+    let answer <- shifted(location, scale)
+    return answer
+
+export payoff
+"""
+_PIECEWISE_EXACT_SOURCE = """\
+define payoff(location : Real, scale : Real, z : Real) : Real !{} =
+    let x = location + scale * z
+    if x > 2.0 then
+        return 1.0 + 3.0 * (x - 2.0)
+    else
+        return 1.0 + 0.5 * (x - 2.0)
+"""
+_PIECEWISE_POINT = (1, 2)
+_PIECEWISE_DIRECTION = (3, -2)
+_PIECEWISE_PATH = ("computations", "shifted", "body", "first")
 
 
 def _site(path, role="effect-request"):
@@ -321,3 +361,206 @@ def test_normal_fixed_noise_preserves_addressed_draws_scores_and_directional_act
                 sites["reading"]["value"].detach(),
                 sites["reading@1"]["value"].detach(),
             )
+
+
+@pytest.fixture(scope="module")
+def piecewise_source_and_artifact():
+    pyro = pytest.importorskip("pyro")
+    parsed = parse(_PIECEWISE_SOURCE)
+    compiler = Compiler(parsed)
+    code = transpile(parsed, target="pyro")
+    receipt = compiler.effect_plan("payoff").target_evidence("pyro")
+    assert receipt.artifact_digest == sha256(code).hexdigest()
+    assert (receipt.projection, receipt.helper_projection) == ("program-plan", "source")
+    assert receipt.external_derivative.missing == ("external derivative unverified",)
+    namespace = {}
+    exec(compile(code, "<standalone piecewise Normal Pyro>", "exec"), namespace)
+    exact = Compiler(parse(_PIECEWISE_EXACT_SOURCE)).qiec_module
+    assert exact is not None
+    return compiler, exact, pyro, namespace
+
+
+def _piecewise_trace(pyro, namespace, model, monkeypatch, noise):
+    coords = _inputs(_PIECEWISE_POINT)
+    reached = []
+    choose = namespace["_qvr_qiec_if"]
+
+    def mark(branch, thunk):
+        def observed():
+            reached.append(branch)
+            return thunk()
+
+        return observed
+
+    def observe(condition, upper, lower):
+        return choose(condition, mark("upper", upper), mark("lower", lower))
+
+    with monkeypatch.context() as installed:
+        installed.setitem(namespace, "_qvr_qiec_if", observe)
+        with _standard_normals(installed, noise):
+            trace = pyro.poutine.trace(model).get_trace(*coords)
+    trace.compute_log_prob()
+    assert tuple(
+        name for name, node in trace.nodes.items() if node["type"] == "sample"
+    ) == ("x",)
+    (branch,) = reached
+    return trace, coords, trace.nodes["x"], branch
+
+
+@pytest.mark.parametrize("z", tuple(map(Fraction, (0, "511/1024", "513/1024", 1))))
+def test_piecewise_normal_fixed_noise_matches_native_selected_arm(
+    piecewise_source_and_artifact, monkeypatch, z
+):
+    compiler, exact, pyro, namespace = piecewise_source_and_artifact
+    point, direction = _PIECEWISE_POINT, _PIECEWISE_DIRECTION
+    location, scale = point
+    location_tangent, scale_tangent = direction
+    draw = location + scale * z
+    draw_tangent = location_tangent + scale_tangent * z
+    upper = draw > 2
+    slope = Fraction(3) if upper else Fraction(1, 2)
+    expected = ExactJvp(1 + slope * (draw - 2), slope * draw_tangent)
+    log_score = -log(scale) - (log(2 * pi) + float(z * z)) / 2
+    log_tangent = Fraction(-scale_tangent, scale)
+
+    site = _site(_PIECEWISE_PATH)
+    plan = compiler.effect_plan("shifted")
+    policy = SiteEstimator(site=site, estimator="reparam")
+    license = plan.check_normal_piecewise_pathwise(point, direction, (policy,))
+    assert license.visit.address == _address(site)
+    assert license.at_noise((z,)) == expected
+    assert exact_jvp(exact, "payoff", (*point, z), (*direction, 0)) == expected
+
+    trace, target, sample, branch = _piecewise_trace(
+        pyro, namespace, namespace["model"], monkeypatch, (z,)
+    )
+    assert branch == ("upper" if upper else "lower")
+    assert sample["fn"].has_rsample and not sample["is_observed"]
+    assert sample["infer"]["qiec_address"] == license.visit.address
+    _assert_action(sample["value"], target, direction, (draw, draw_tangent))
+    _assert_action(
+        trace.nodes["_RETURN"]["value"],
+        target,
+        direction,
+        (expected.value, expected.tangent),
+    )
+    _assert_action(trace.log_prob_sum(), target, direction, (log_score, log_tangent))
+
+    module = plan.bundle.module
+    native_coords = _inputs(point)
+    backend = _WitnessBackend()
+    with _standard_normals(monkeypatch, (z,)):
+        native = sample_program(
+            module,
+            "payoff",
+            data=dict(zip(("location", "scale"), native_coords, strict=True)),
+            distributions=backend,
+            numbers=NumberDomain.of(native_coords[0]),
+        )
+    instances = {item.name: str(item.entry.instance) for item in module.instances}
+    density = _site((*_PIECEWISE_PATH, "generated", "draw-score"), "draw-score")
+    frames = ("payoff#1", "shifted#2")
+    assert [
+        (event.detail["operation"], event.detail["instance"], event.detail["address"])
+        for event in native.result.trace
+        if event.event == "operation.requested"
+        and event.detail["operation"] in (str(RANDOM_SAMPLE), str(SCORE_ADD))
+    ] == [
+        (str(RANDOM_SAMPLE), instances["random"], _address(site, *frames)),
+        (str(SCORE_ADD), instances["score"], _address(density, *frames)),
+    ]
+    (sampled,) = backend.draws
+    _assert_action(sampled, native_coords, direction, (draw, draw_tangent))
+    _assert_action(
+        native.value, native_coords, direction, (expected.value, expected.tangent)
+    )
+    _assert_action(native.log_joint, native_coords, direction, (log_score, log_tangent))
+
+
+def test_piecewise_normal_value_replay_and_boundary_are_distinct(
+    piecewise_source_and_artifact, monkeypatch
+):
+    compiler, _, pyro, namespace = piecewise_source_and_artifact
+    point, direction = _PIECEWISE_POINT, _PIECEWISE_DIRECTION
+    model = namespace["model"]
+    site = _site(_PIECEWISE_PATH)
+    plan = compiler.effect_plan("shifted")
+    policy = SiteEstimator(site=site, estimator="reparam")
+    license = plan.check_normal_piecewise_pathwise(point, direction, (policy,))
+    source_trace, _, _, _ = _piecewise_trace(pyro, namespace, model, monkeypatch, (1,))
+
+    # Replay fixes the same x for fresh location and scale inputs. It takes no
+    # base noise and has no path from those inputs to the returned payoff.
+    replay = pyro.poutine.replay(model, trace=source_trace)
+    trace, coords, sample, branch = _piecewise_trace(
+        pyro, namespace, replay, monkeypatch, ()
+    )
+    assert branch == "upper" and sample["infer"]["qiec_address"] == _address(site)
+    assert license.at_noise((1,)) == ExactJvp(Fraction(4), Fraction(3))
+    _assert_action(sample["value"], coords, direction, (3, 0))
+    _assert_action(trace.nodes["_RETURN"]["value"], coords, direction, (4, 0))
+    _assert_action(
+        trace.log_prob_sum(),
+        coords,
+        direction,
+        (-log(2) - (log(2 * pi) + 1) / 2, Fraction(3, 2)),
+    )
+
+    step_site = _site(("computations", "step", "body", "first"))
+    step_policy = SiteEstimator(site=step_site, estimator="reparam")
+    with pytest.raises(JvpUnsupported, match="boundary: 0 != 1"):
+        compiler.effect_plan("step").check_normal_piecewise_pathwise(
+            point, direction, (step_policy,)
+        )
+    instances = {
+        item.name: str(item.entry.instance) for item in plan.bundle.module.instances
+    }
+
+    def step(location, scale):
+        operations = namespace["_qvr_qiec_native_operations"](
+            instances["random"],
+            str(RANDOM_SAMPLE),
+            instances["score"],
+            str(SCORE_ADD),
+        )
+        return namespace["qiec_step"](location, scale, qiec_operations=operations)
+
+    for z, expected in ((-1, 0), (1, 1)):
+        step_trace, coords, sample, branch = _piecewise_trace(
+            pyro, namespace, step, monkeypatch, (z,)
+        )
+        assert branch == ("upper" if expected else "lower")
+        assert sample["infer"]["qiec_address"] == _address(step_site)
+        _assert_action(
+            torch.as_tensor(step_trace.nodes["_RETURN"]["value"]),
+            coords,
+            direction,
+            (expected, 0),
+        )
+
+    # The step expectation is Phi(location / scale) and has a nonzero slope.
+    h = 1e-5
+    shifted_ratios = tuple(
+        (point[0] + t * direction[0]) / (point[1] + t * direction[1]) for t in (-h, h)
+    )
+    lower, upper = (erf(ratio / sqrt(2)) / 2 for ratio in shifted_ratios)
+    assert (upper - lower) / (2 * h) == pytest.approx(0.704130653528599)
+
+    # The two computations have a public site named x and distinct addresses.
+    # Replaying the step's x even preserves the payoff's tested primal at z=1.
+    wrong_site = pyro.poutine.replay(model, trace=step_trace)
+    trace, coords, sample, _ = _piecewise_trace(
+        pyro, namespace, wrong_site, monkeypatch, ()
+    )
+    assert _address(step_site) != _address(site)
+    assert sample["infer"]["qiec_address"] == _address(step_site)
+    _assert_action(trace.nodes["_RETURN"]["value"], coords, direction, (4, 0))
+
+    with pytest.raises(JvpBoundaryError, match="reaches the payoff boundary"):
+        license.at_noise((Fraction(1, 2),))
+    trace, coords, sample, branch = _piecewise_trace(
+        pyro, namespace, model, monkeypatch, (Fraction(1, 2),)
+    )
+    assert branch == "lower" and sample["infer"]["qiec_address"] == _address(site)
+    _assert_action(sample["value"], coords, direction, (2, 2))
+    _assert_action(trace.nodes["_RETURN"]["value"], coords, direction, (1, 1))

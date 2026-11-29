@@ -7,7 +7,7 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import TYPE_CHECKING, Literal
 
-from quivers.qiec.contracts import DerivativeSemantics
+from quivers.qiec.contracts import DerivativeSemantics, SiteEstimator
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.derivative_rules import (
     RationalDerivativeDecision,
@@ -39,6 +39,11 @@ from quivers.qiec.effect_stage_schema import (
     _Stage,
     _TargetProjection,
 )
+from quivers.qiec.finite_elimination import (
+    FiniteAlgebra,
+    RankedWeightedAddressEvidence,
+    _ranked_weighted_address_evidence,
+)
 from quivers.qiec.handler_carriers import HandlerCarrierShape, classify_handler_carrier
 from quivers.qiec.identifiers import ComputationId
 from quivers.qiec.handler_interchange import (
@@ -53,6 +58,10 @@ from quivers.qiec.module import (
     program_computations,
     reached_handlers,
     validate_module,
+)
+from quivers.qiec.normal_piecewise_pathwise import (
+    NormalPiecewisePathwisePlan,
+    plan_normal_piecewise_pathwise,
 )
 from quivers.qiec.polynomial_laws import PolynomialLawLimit, PolynomialLawUnsupported
 from quivers.qiec.rational_laws import RationalLawLimit, RationalLawUnsupported
@@ -375,6 +384,123 @@ class EffectPlan:
             direction,
             fuel,
         )
+
+    def check_normal_piecewise_pathwise(
+        self,
+        arguments: tuple[int | Fraction, ...],
+        direction: tuple[int | Fraction, ...],
+        policies: tuple[SiteEstimator, ...],
+        *,
+        max_work: int = 65_536,
+    ) -> NormalPiecewisePathwisePlan:
+        """Check the continuous Normal pathwise derivative of the selected source.
+
+        The check uses the original QIEC computation selected by the
+        effect plan. It reports the expected return and directional
+        derivative for one checked Normal site and affine payoff at the
+        given point. The result concerns the source's Normal
+        denotation and has the planner's exact fixed-noise action.
+
+        Parameters
+        ----------
+        arguments, direction : tuple of int or Fraction
+            The exact location and scale and their directional tangents,
+            in source parameter order.
+        policies : tuple of SiteEstimator
+            One explicit reparam policy for the actual source site.
+        max_work : int
+            The exact polynomial work budget for checking both arms.
+
+        Returns
+        -------
+        NormalPiecewisePathwisePlan
+            The freshly checked source boundary, symbolic mean and
+            directional derivative, and fixed-noise action.
+
+        Raises
+        ------
+        ValueError
+            If the source owner, exact inputs or bound are invalid.
+        JvpUnsupported
+            If the source or policy fails the continuous Normal check.
+        JvpLimit
+            If the exact coefficient or proof budget is exceeded.
+        """
+        return plan_normal_piecewise_pathwise(
+            self.bundle.module,
+            self.computation,
+            arguments,
+            direction,
+            policies,
+            max_work=max_work,
+        )
+
+    def check_ranked_weighted_addresses(
+        self, algebra: FiniteAlgebra
+    ) -> RankedWeightedAddressEvidence:
+        """Check the static-site and shot-path projection of the source.
+
+        This opt-in check uses the weighted factor recognizer on one
+        closed entry without arguments. Its result describes the
+        request and shot order of an ordinary native invocation.
+        Dynamic frames and derivative evidence have separate contracts.
+
+        Parameters
+        ----------
+        algebra : FiniteAlgebra
+            The named addition and multiplication in the authored clause.
+            The address check uses their identities and the pure helper
+            graph. Algebra law verification belongs to finite elimination.
+
+        Returns
+        -------
+        RankedWeightedAddressEvidence
+            The verified source digest, nominal owners, sites, and rank.
+
+        Raises
+        ------
+        FiniteLawUnsupported
+            If the entry or its request lies outside the ranked source scope.
+        """
+        return _ranked_weighted_address_evidence(
+            self.bundle.module, self.computation, algebra
+        )
+
+    def verify_ranked_weighted_address_evidence(
+        self, evidence: RankedWeightedAddressEvidence, algebra: FiniteAlgebra
+    ) -> RankedWeightedAddressEvidence:
+        """Recompute a host address observation from its checked source owner.
+
+        Parameters
+        ----------
+        evidence : RankedWeightedAddressEvidence
+            The projected address description to verify.
+        algebra : FiniteAlgebra
+            The ordinary named operators in the source's weighted clause.
+
+        Returns
+        -------
+        RankedWeightedAddressEvidence
+            The freshly checked matching observation.
+
+        Raises
+        ------
+        ValueError
+            If the source, selected entry or recorded address facts differ.
+        FiniteLawUnsupported
+            If the entry is outside the checked ranked source scope.
+        """
+        observed = self.check_ranked_weighted_addresses(algebra)
+        if (observed.source_digest, observed.computation) != (
+            evidence.source_digest,
+            evidence.computation,
+        ):
+            raise ValueError(
+                "ranked weighted addresses name a different source or entry"
+            )
+        if observed != evidence:
+            raise ValueError("ranked weighted addresses disagree with checked source")
+        return observed
 
     def check_target(
         self,

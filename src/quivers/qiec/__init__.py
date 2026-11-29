@@ -223,6 +223,11 @@ from quivers.qiec.normal_pathwise import (
     NormalVisit,
     plan_normal_pathwise,
 )
+from quivers.qiec.normal_piecewise_pathwise import (
+    NormalPiecewisePathwisePlan,
+    NormalTailMoment,
+    plan_normal_piecewise_pathwise,
+)
 from quivers.qiec.mixed_site_gradients import (
     MixedNormalPath,
     MixedNormalVisit,
@@ -300,6 +305,14 @@ from quivers.qiec.reverse_diff import (
     compile_reverse_diff,
     elaborate_reverse_diff,
 )
+from quivers.qiec.finite_answer_module import (
+    FiniteAnswerEliminationResult,
+    FiniteAnswerModule,
+    FiniteAnswerModuleProof,
+    FiniteWeightedAnswerResult,
+    eliminate_finite_answer_module,
+    tabulate_ranked_weighted_answers,
+)
 from quivers.qiec.finite_elimination import (
     FiniteAlgebra,
     FiniteAlgebraLawError,
@@ -312,6 +325,7 @@ from quivers.qiec.finite_elimination import (
     FiniteFactor,
     FiniteSourceEliminationResult,
     FiniteSourceFactor,
+    RankedWeightedAddressEvidence,
     check_finite_algebra,
     eliminate_finite,
     eliminate_finite_source,
@@ -1343,6 +1357,11 @@ __all__ += [
 ]
 __all__ += ["NormalPathwisePlan", "NormalVisit", "plan_normal_pathwise"]
 __all__ += [
+    "NormalPiecewisePathwisePlan",
+    "NormalTailMoment",
+    "plan_normal_piecewise_pathwise",
+]
+__all__ += [
     "MixedNormalPath",
     "MixedNormalVisit",
     "MixedSiteGradientPlan",
@@ -1410,6 +1429,12 @@ __all__ += [
     "FiniteAlgebra",
     "FiniteAlgebraLawError",
     "FiniteAlgebraProof",
+    "FiniteAnswerEliminationResult",
+    "FiniteAnswerModule",
+    "FiniteAnswerModuleProof",
+    "FiniteWeightedAnswerResult",
+    "eliminate_finite_answer_module",
+    "tabulate_ranked_weighted_answers",
     "FiniteBaseChange",
     "FiniteBaseChangeProof",
     "FiniteEliminationResult",
@@ -1418,6 +1443,7 @@ __all__ += [
     "FiniteFactor",
     "FiniteSourceEliminationResult",
     "FiniteSourceFactor",
+    "RankedWeightedAddressEvidence",
     "check_finite_algebra",
     "eliminate_finite",
     "eliminate_finite_source",

@@ -1437,32 +1437,55 @@ assert weighted_table.result.factor.cells == (False, True, True, True)
 assert weighted_table.source_evaluations == 4
 ```
 
-### Weighted chains with a Boolean state
+### Weighted chains with a finite state
 
 The same weighted opt-in accepts a fixed sequence of requests when the
-source carries one Boolean state. A named pure initializer takes the
-factor inputs. At each layer, two named pure calls take those inputs,
-the current state, and `false` or `true` to form the weights. The request
-uses those exact weights on the installed instance. Its response is the
-last argument to a named pure call that computes the next state from the
-same inputs and state. The terminal call sees the factor inputs and final
-state. Each helper has an acyclic pure finite call graph.
+source carries a state of type `Bool`, `Unit`, or a finite product of
+these types. A named pure initializer takes the factor inputs. Each
+transition returns that same checked state type. The binary clause resumes
+with `false` and then `true`. A multiway chain can use an authored clause
+with three or more explicit literal responses of one finite type. Each
+response occurrence has a corresponding weight and left product. The
+clause adds the products from left to right with the declared algebra.
 
-Write $s_b=T_i(a,s,b)$ for the response-dependent transition at layer $i$,
+At each layer, one named pure call per occurrence takes the fixed inputs,
+current state, and the corresponding response literal to form its weight.
+The request uses those weights in order on the installed instance. A
+named pure transition uses the fixed inputs, state, and actual response.
+The terminal call sees the factor inputs and final state. Each helper has
+an acyclic pure finite call graph.
+
+Write $s_j=T_i(a,s,c_j)$ for the transition at layer $i$ on response $c_j$,
 with fixed factor input $a$. The table shares the suffix value for
-histories with the same layer and state. It still computes both terms
-of $V_i(s)=w_{i,0}(a,s)V_{i+1}(s_0)+w_{i,1}(a,s)V_{i+1}(s_1)$, even if both
-terms reach the same state. This keeps the order of multiplication and
+histories with the same layer and state. The ordered sum
+$V_i(s)=\sum_j w_{i,j}(a,s)V_{i+1}(s_j)$ retains every term, including terms
+with equal responses or successors. This keeps the order of multiplication and
 works for noncommutative products. Request addresses and individual shot
 visits remain observable in a source run. The projected table records
 the completed carrier value, including any formal tangent coefficients.
 
-Each factor cell has one initial state and at most two reached states
-per subsequent layer, including the terminal layer. The planner checks
-the sum of these upper bounds across factor cells against
-`max_weighted_state_cells` before evaluating cells. The result reports
-the states actually evaluated, the helper calls and the arithmetic in
-the suffix tables. The contraction reports its arithmetic separately.
+For a state type with $D$ inhabitants and $U$ distinct response literals,
+layer $i$ reaches at most $\min(D,U^i)$ states, including the terminal layer
+at the chain's depth.
+The planner sums these bounds over all layers and factor cells against
+`max_weighted_state_cells` before evaluating helpers. The bound counts
+logical state cells. For $m$ written occurrences, each reached nonterminal
+cell retains $m$ edges. It makes $m$ weight calls and $m$ transition calls,
+then uses $m$ multiplications and $m-1$ additions.
+Storing and comparing a product key also takes work in its tuple payload.
+The result reports actual state, helper call, and suffix arithmetic counts.
+The contraction reports its arithmetic separately.
+
+A factor can also initialize its state and tail-call one recursive callee
+under this handler with a nonnegative `Int` literal rank. The callee tests
+`n <= 0` and calls the terminal helper at zero. Its positive branch has
+one weighted layer and tail-calls the same declaration at `n - 1` with
+the same outer inputs and the new state of the same type. All branches
+of the request reduce the rank, so the suffix table applies the same
+ordered recurrence at each smaller rank. The planner checks the entire
+cell bound before it iterates the repeated layer. The rank check admits
+this guarded form. The ordinary helpers remain finite, acyclic and pure,
+including through any calls they make.
 
 <!-- python: run -->
 ```python
@@ -1509,6 +1532,262 @@ assert chain_table.weighted_chain_state_cells == 10
 assert chain_table.weighted_chain_computations == (ids["chain"],)
 ```
 
+#### Ranked multiway example
+
+With two requests and three written responses per request, there are nine
+response words. Eight contain at least one `true`, so their sum under XOR
+is `false`. Dropping one of the two `true` occurrences leaves three
+accepted words, which sum to `true`. The table reaches five cells, of
+which three are nonterminal. Each nonterminal cell retains all three
+weighted edges.
+
+<!-- python: run -->
+```python
+from quivers.qiec import FiniteEliminationWork, run_named
+
+ranked_source = source + """
+define parity(a : Bool, b : Bool) : Bool !{} =
+    if a then
+        negate(b)
+    else
+        return b
+
+effect WeightedThree
+    pick : Bool * Bool * Bool -> Bool
+
+instance branches : WeightedThree
+
+handler sum_three for WeightedThree : Bool -> Bool [coverage=total, forwards=none, implementation=authored]
+    pick(w0 : Bool, w1 : Bool, w2 : Bool) resumes omega =>
+        let v0 <- resume(false)
+        let v1 <- resume(true)
+        let v2 <- resume(true)
+        let p0 <- multiply(w0, v0)
+        let p1 <- multiply(w1, v1)
+        let p2 <- multiply(w2, v2)
+        let subtotal <- parity(p0, p1)
+        parity(subtotal, p2)
+
+define initial() : Bool !{} =
+    return false
+
+define weight(seen : Bool, response : Bool) : Bool !{} =
+    return true
+
+define loop(n : Int, seen : Bool) : Bool !{branches} =
+    if n <= 0 then
+        indicator(seen)
+    else
+        let w0 <- weight(seen, false)
+        let w1 <- weight(seen, true)
+        let w2 <- weight(seen, true)
+        let response <- perform branches.pick(w0, w1, w2)
+        let next_seen <- add(seen, response)
+        loop(n - 1, next_seen)
+
+define ranked() : Bool !{} =
+    handle branches with sum_three in
+        let seen <- initial()
+        loop(2, seen)
+"""
+ranked_module = Compiler(parse(ranked_source), module_name="ranked-multiway").qiec_module
+assert ranked_module is not None
+ids = {item.name: item.id for item in ranked_module.computations}
+ranked_algebra = FiniteAlgebra(ids["parity"], ids["multiply"], zero=False, one=True)
+ranked_factor = FiniteSourceFactor((), ids["ranked"])
+ranked_table = eliminate_finite_source(
+    ranked_module, ranked_algebra, (ranked_factor,), (),
+    discharge_weighted_handlers=True, max_weighted_state_cells=5,
+)
+expected = bool((3**2 - 1) % 2)
+assert ranked_table.result.factor.cells == (expected,)
+assert bool(run_named(ranked_module, "ranked").value) == expected
+assert ranked_table.weighted_chain_state_cells == 5
+assert ranked_table.weighted_chain_work == FiniteEliminationWork(6, 9)
+```
+
+For a closed ranked factor without arguments,
+`EffectPlan.check_ranked_weighted_addresses` checks a source digest,
+the nominal installation and request site, and the written `resume`
+sites in shot order. After projecting a native run to its static site and
+shot path, request words have length less than the rank. Each request
+visits its shots in the written depth-first order. Both `true` responses
+above have separate ordinals. Full dynamic frames, including call
+activations, remain observable in the native run. Address and derivative
+checks have separate scope.
+
+<!-- python: run -->
+```python
+ranked_plan = Compiler(parse(ranked_source), module_name="ranked-multiway").effect_plan("ranked")
+addresses = ranked_plan.check_ranked_weighted_addresses(ranked_algebra)
+assert addresses.rank == 2
+assert len(set(addresses.resume_sites)) == 3
+assert ranked_plan.verify_ranked_weighted_address_evidence(addresses, ranked_algebra) == addresses
+```
+
+### Ranked handlers with a finite answer module
+
+`tabulate_ranked_weighted_answers` specializes one checked ranked handler
+whose scalar type $K$ may differ from its answer type $A$. It verifies the
+actual named scalar operations, a commutative additive monoid on $A$, and
+a left action $K \times A \to A$. The action respects both sums, the scalar
+product and unit, and both zeros. Every check ranges over the complete
+finite carriers of the named operations. An answer multiplication is
+unnecessary.
+
+For fixed outer inputs, let $V_i(s)$ be the value from state $s$ at layer
+$i$. The terminal helper defines $V_n$. Each nonterminal cell applies
+the checked left action to its ordered resumption occurrences and adds
+their answers.
+
+$$
+V_i(s) = \bigoplus_j w_{ij}(s) \cdot V_{i+1}(t_{ij}(s)).
+$$
+
+The table equals the native clause value by induction from the terminal
+helper. Distribution over answer addition and composition of the action
+give the equivalent sum over response words, with scalar multiplication
+in written order. Distinct resume occurrences contribute separately
+when their successors coincide. Native execution retains each request
+and its shots. The table retains their combined answer value.
+
+With rank $n$, state domain size $D$, and $U$ distinct literal responses,
+the preflight bounds the number of layer-state cells by
+$\sum_{i=0}^{n}\min(D,U^i)$ per outer input. If the table reaches $N$
+nonterminal cells and the clause writes $m$ resumes, it performs $mN$
+action lookups and $(m-1)N$ answer additions. Its reached transition rows
+contain $mN$ edges and answer reduction uses the current and next
+frontiers. These counts exclude tuple representation and hashing costs,
+operator preparation, and the cost of the checked helper calls. The
+separate proof budget counts both operator tables and equality checks.
+For $k=|K|$ and $a=|A|$, the scalar proof has $4k^3+4k^2+6k$ checks.
+Answer addition contributes $a^2$ table entries and $a^3+a^2+2a$
+comparisons. The action contributes $ka$ entries and
+$2k^2a+ka^2+2a+k$ comparisons. The operator tables store
+$2k^2+a^2+ka$ entries during the proof.
+
+The [matrix-action example](../../examples/qiec/ranked-weighted-answer-module.qvr)
+uses $2\times2$ matrices over $\mathbb{F}_2$ acting on Boolean columns.
+Two of its three tags have the same successor. At rank six, native
+execution visits 364 requests and 1,092 shots per input. The table
+uses 26 state cells across both inputs. With the third branch's weight
+zero, seven response words contribute the first basis vector and the
+rest contribute zero. With the third weight present, 64 words contribute
+the first basis vector and 63 contribute the second. Addition in
+$\mathbb{F}_2$ gives the first and second basis vectors, respectively.
+
+<!-- python: run -->
+```python
+from pathlib import Path
+
+from quivers.dsl import Compiler, parse
+from quivers.qiec import (
+    FiniteAlgebra, FiniteAnswerModule, FiniteSourceFactor,
+    run_named, tabulate_ranked_weighted_answers,
+)
+
+matrix_source = Path("docs/examples/qiec/ranked-weighted-answer-module.qvr").read_text(encoding="utf-8")
+matrix_module = Compiler(parse(matrix_source), module_name="matrix-action").qiec_module
+assert matrix_module is not None
+ids = {item.name: item.id for item in matrix_module.computations}
+scalars = FiniteAlgebra(
+    ids["add"], ids["multiply"], (False,) * 4, (True, False, False, True),
+)
+answers = FiniteAnswerModule(scalars, ids["plus"], (False, False), ids["act"])
+ranked_factor = FiniteSourceFactor(("include",), ids["chain"])
+matrix_table = tabulate_ranked_weighted_answers(
+    matrix_module, answers, ranked_factor, max_checks=20_000,
+    max_weighted_state_cells=26,
+)
+assert matrix_table.table.cells == ((True, False), (False, True))
+assert matrix_table.state_cells == 26
+assert matrix_table.actions == 66
+assert matrix_table.additions == 44
+assert run_named(matrix_module, "chain", (True,), fuel=2_000_000).value == (False, True)
+```
+
+### Variables shared by scalar and answer factors
+
+`eliminate_finite_answer_module` takes scalar tables $f_i$ and one
+distinguished answer table $g$. For fixed retained coordinates $x$, its
+value is the following sum over the eliminated coordinates $z$.
+
+$$
+F(x)=\bigoplus_z\left(\prod_i f_i(x,z)\right)\cdot g(x,z).
+$$
+
+The default `permute=True` requires proved commutative scalar
+multiplication. Its buckets collect the factors that contain the
+eliminated axis and can move them together. With `permute=False` the
+planner uses contiguous intervals, including any intervening factors
+that lack the eliminated axis. Every active table then represents a
+consecutive interval of the original factor list and the sums already
+taken within it. The single answer table starts at the right end. A
+mixed interval is thus a suffix, and its replacement remains rightmost.
+
+For a scalar interval, both distributive laws move the sum into that
+interval under the fixed factors on either side. For a mixed suffix,
+each scalar product acts on the answer on its right. Composition of
+left actions preserves the scalar order, and the outside prefix action
+distributes over the suffix's answer sum. Every occurrence of the
+eliminated axis is in the selected interval. The two zero-action laws
+give the same interpretation for empty summation domains.
+
+The planner checks the largest logical input, bag, kept table and
+output area for the selected strategy before evaluating the operators.
+The ordered strategy chooses a smallest current interval bag, with ties
+broken by first axis occurrence. Finding a globally optimal interval
+order is a separate problem. With $c$ assignments in a bucket and $d$
+scalar factors, the contraction uses $cd$ scalar products and $c$
+sums. A scalar bucket adds in $K$. A mixed bucket applies $c$ actions
+and adds in $A$. The final retained-coordinate pass is another mixed
+contraction. The cell bound concerns the largest logical area. The
+shape of each factor determines the separate cost of looking up its
+entries.
+
+The [Boolean-column example](../../examples/qiec/finite-answer-elimination.qvr)
+uses XOR and AND on Boolean scalars and coordinatewise XOR on answers.
+Eliminating `x` in the first scalar bucket leaves a nonzero coefficient
+only when `p` is false. The second bucket eliminates `z` and returns a
+column. Its coefficient forces `z` to be true at `p=false`, so `q`
+selects between the two coordinate vectors.
+
+<!-- python: run -->
+```python
+from itertools import product
+from pathlib import Path
+
+from quivers.dsl import Compiler, parse
+from quivers.qiec import (
+    FiniteAlgebra, FiniteAnswerModule, FiniteEliminationWork, FiniteFactor,
+    eliminate_finite_answer_module, host_value, run_named,
+)
+
+bucket_path = Path("docs/examples/qiec/finite-answer-elimination.qvr")
+bucket_module = Compiler(parse(bucket_path.read_text(encoding="utf-8"))).qiec_module
+assert bucket_module is not None
+ids = {entry.name: entry.id for entry in bucket_module.computations}
+bit_algebra = FiniteAlgebra(ids["add"], ids["multiply"], False, True)
+columns = FiniteAnswerModule(bit_algebra, ids["plus"], (False, False), ids["scale"])
+bit_factors = (
+    FiniteFactor(("p", "x"), (False, True, True, False)),
+    FiniteFactor(("x",), (False, True)),
+    FiniteFactor(("z", "p"), (False, True, True, False)),
+)
+column_factor = FiniteFactor(("z", "q"), tuple(
+    host_value(run_named(bucket_module, "answer", (z, q)).value)
+    for z, q in product((False, True), repeat=2)
+))
+eliminated = eliminate_finite_answer_module(
+    bucket_module, columns, bit_factors, column_factor, ("q", "p"),
+    dict.fromkeys(("p", "q", "x", "z"), 2), max_cells=8,
+)
+assert eliminated.factor.cells == ((True, False), (False, False), (False, True), (False, False))
+assert eliminated.largest == 8
+assert eliminated.scalar_work == FiniteEliminationWork(4, 20)
+assert (eliminated.answer_additions, eliminated.actions) == (12, 12)
+```
+
 ### Change of base
 
 `FiniteBaseChange` names a closed QIEC map from the input carrier to a
@@ -1532,6 +1811,8 @@ cardinalities applies to the target contraction.
 
 ::: quivers.qiec.finite_elimination
 
+::: quivers.qiec.finite_answer_module
+
 ## Finite Bernoulli estimators
 
 `plan_bernoulli_gradient` checks a named scalar computation that performs
@@ -1542,11 +1823,20 @@ distinct request addresses. At an adaptive site, the report gives the
 conditional probability and its derivative for each preceding history.
 
 The scalar check admits runtime cases over closed monomorphic data
-with Real, Bool, or Unit fields. A successfully discharged graph can
-also have linear call-address scopes. The evaluator enters the selected
-branch and uses the request's original address. An inactive branch
-contributes no draw or probability factor. Each point needs policies
-for exactly the sites reached across its complete histories.
+with Real, Bool, or Unit fields. Total monomorphic authored handlers
+may handle a separate effect instance with scalar parameters and an
+empty introduced row. The reference machine runs their actual clauses.
+An admitted discharged graph can restore call addresses and shot
+ordinals. Each reached shot contributes its own Bernoulli factor.
+An inactive branch or a discarded continuation contributes no draw.
+Each point needs policies for exactly the sites reached across its
+complete histories.
+
+For a complete history, the probability is the ordered product of
+conditional Bernoulli factors evaluated at its successive prefixes.
+The plan differentiates that product and the final return in exact
+rational arithmetic. For $B$ complete histories it runs $2B-1$
+complete or suspended replays, at most `fuel` steps each.
 
 The plan enumerates the finite source traces at the supplied point. Its
 exact result is the expected return and its directional derivative.
@@ -1762,6 +2052,86 @@ assert (action.value, action.tangent) == (25, 30)
 ```
 
 ::: quivers.qiec.normal_pathwise
+
+### Continuous affine payoffs
+
+`plan_normal_piecewise_pathwise` checks a computation with location and
+scale parameters, one direct Normal draw, and a final greater-than
+comparison of that draw to a fixed real threshold. The two pure return
+expressions must be affine in the draw. The planner normalizes the
+actual arms with the exact polynomial checker and requires the same
+value at the threshold. A step with differing boundary values is
+refused. The plan retains the original site's explicit `reparam`
+policy and request address.
+
+For $X=\mu+\sigma Z$ with $\sigma>0$ and standard Normal $Z$, let $c$
+be the threshold, $b$ the common boundary value, and $s_-,s_+$ the two
+slopes. The continuous payoff is globally Lipschitz with constant
+$L=\max(|s_-|,|s_+|)$. Its difference quotients in direction $(u,v)$
+are bounded by the integrable function $L(|u|+|v|\,|Z|)$. The threshold
+has probability zero, so the expected derivative integrates the
+ordinary derivative of the selected arm.
+
+Write $a=(\mu-c)/\sigma$ and $\Delta=s_+-s_-$. For the standard Normal
+CDF $\Phi$ and density $\varphi$, the mean and directional derivative are
+$b+s_-(\mu-c)+\Delta[(\mu-c)\Phi(a)+\sigma\varphi(a)]$
+and $(s_-+\Delta\Phi(a))u+\Delta\varphi(a)v$. The plan retains their
+exact rational coefficients and $\Phi(a),\varphi(a)$ as analytic terms.
+`evaluate()` evaluates these expressions in binary64. At a given
+exact noise coordinate, `at_noise` returns a rational JVP and refuses
+a coordinate on the boundary.
+
+From a compiler-owned plan, `check_normal_piecewise_pathwise` checks
+the selected original computation with the same explicit policy,
+point, direction, and work budget. Its result concerns the source
+expectation. `check_jvp` continues to compare deterministic scalar
+JVPs. A successful target receipt describes emission and records
+external derivatives as unverified.
+
+The Pyro conformance test fixes the base Normal coordinate before the
+sampler applies location and scale. At the tested strict-side points,
+the emitted branch, return, and directional derivative agree with
+the checked source. The native trace includes the program call frames.
+The emitted trace identifies the draw relative to its helper. Pyro's
+ordinary replay holds the sampled value fixed and matches sites by
+name, so it can carry the address of a different same-named draw.
+At equality the emitted program takes its else branch. The checked
+fixed-noise action reports the boundary.
+
+<!-- python: run -->
+```python
+from fractions import Fraction
+
+from quivers.dsl import Compiler, parse
+from quivers.qiec import (
+    ExactJvp,
+    NormalTailMoment,
+    SiteEstimator,
+)
+
+source = """
+instance random : Random
+
+define payoff(location : Real, scale : Real) : Real !{random} =
+    let x <- perform random.sample[Real](site("value"), Normal(location, scale))
+    if x > 0.0 then
+        return x
+    else
+        return 0.0
+"""
+compiler = Compiler(parse(source), module_name="continuous-payoff")
+effect_plan = compiler.effect_plan("payoff")
+(owner,) = effect_plan.bundle.module.computations
+site = owner.body.first.request.origin.static_site
+plan = effect_plan.check_normal_piecewise_pathwise(
+    (1, 2), (1, 0), (SiteEstimator(site=site, estimator="reparam"),)
+)
+assert plan.expected_value == NormalTailMoment(Fraction(1, 2), 0, 1, 2)
+assert plan.expected_tangent == NormalTailMoment(Fraction(1, 2), 0, 1, 0)
+assert plan.at_noise((0,)) == ExactJvp(Fraction(1), Fraction(1))
+```
+
+::: quivers.qiec.normal_piecewise_pathwise
 
 ## Mixed Bernoulli and Normal estimators
 
