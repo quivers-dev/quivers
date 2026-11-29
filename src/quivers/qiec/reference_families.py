@@ -4488,6 +4488,37 @@ def _restrict_log_mass(a: Mapping[str, object]) -> float:
     )
 
 
+def _normalizable_base(a: Mapping[str, object]) -> tuple[object, float]:
+    """Read the base law and its finite log mass.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters at one position.
+
+    Returns
+    -------
+    tuple[object, float]
+        The unnormalized law and its log mass.
+
+    Raises
+    ------
+    DistributionError
+        If the base mass is zero or nonfinite.
+    """
+    base = _sampleable(a, "base", "Normalize")
+    log_mass = _log_mass_of(base)
+    if not math.isfinite(log_mass):
+        raise DistributionError("Normalize requires a finite positive measure mass")
+    return base, log_mass
+
+
+def _normalize_log_mass(a: Mapping[str, object]) -> float:
+    """Return the log mass of an admitted probability law."""
+    _normalizable_base(a)
+    return 0.0
+
+
 def _normalize_sample(a: Mapping[str, object], rng: random.Random) -> object:
     """Draw one value from ``Normalize``.
 
@@ -4504,7 +4535,8 @@ def _normalize_sample(a: Mapping[str, object], rng: random.Random) -> object:
         A draw of the base, whose sampler already draws from the
         normalized measure.
     """
-    return _sampleable(a, "base", "Normalize").sample(rng)  # type: ignore[attr-defined]
+    base, _ = _normalizable_base(a)
+    return base.sample(rng)  # type: ignore[attr-defined]
 
 
 def _normalize_density(a: Mapping[str, object], value: object) -> float:
@@ -4522,11 +4554,9 @@ def _normalize_density(a: Mapping[str, object], value: object) -> float:
     float
         The base's log density less its log mass.
     """
-    base = _sampleable(a, "base", "Normalize")
+    base, log_mass = _normalizable_base(a)
     log_density = float(base.log_prob(value))  # type: ignore[attr-defined]
-    if log_density == -math.inf:
-        return log_density
-    return log_density - _log_mass_of(base)
+    return log_density - log_mass
 
 
 def _pointmass_sample(a: Mapping[str, object], rng: random.Random) -> object:
@@ -4606,6 +4636,7 @@ def _independent_log_mass(a: Mapping[str, object]) -> float:
 #: has mass one.
 LOG_MASSES: Mapping[str, Callable[[Mapping[str, object]], float]] = {
     "Restrict": _restrict_log_mass,
+    "Normalize": _normalize_log_mass,
     "Mixture": _mixture_log_mass,
     "Transformed": _transformed_log_mass,
     "Independent": _independent_log_mass,
