@@ -152,9 +152,9 @@ def test_program_builder_renders_full_signature(lda_session):
     # First three children are the two sample sites + the marginalize block.
     # The marginalize child has its own nested observe child.
     assert children, children
-    sample_labels = [c[0] for c in children if c[0].startswith("sample")]
-    assert any("sample theta" in lbl for lbl in sample_labels)
-    assert any("sample phi" in lbl for lbl in sample_labels)
+    sample_labels = [c[0] for c in children if "<- sample " in c[0]]
+    assert any("let theta" in lbl for lbl in sample_labels)
+    assert any("let phi" in lbl for lbl in sample_labels)
     marg = next((c for c in children if c[0].startswith("marginalize")), None)
     assert marg is not None
     marg_head, marg_kids = marg
@@ -312,8 +312,8 @@ def test_browse_includes_program_and_nested_steps(lda_session):
     assert "programs:" in body
     assert "lda(alpha : Real, beta : Real) : Token -> Mix" in body
     for needle in (
-        "sample theta",
-        "sample phi",
+        "let theta",
+        "let phi",
         "marginalize z",
         "observe w",
         "return theta",

@@ -414,7 +414,12 @@ def _textmate_classes() -> dict[tuple[int, str], str]:
         "type": ("builtin-type", "distribution-family"),
     }
     out: dict[tuple[int, str], str] = {}
-    for (line, text), expected in _EXPECTED.items():
+    source_lines = _CORPUS.splitlines()
+    operation = re.compile(repository["model-bind-operation"]["match"])
+    for line, text in _EXPECTED:
+        if any(match.group(2) == text for match in operation.finditer(source_lines[line])):
+            out[(line, text)] = "keyword"
+            continue
         word = text.lstrip("[")
         for name, rule_names in rules.items():
             if any(

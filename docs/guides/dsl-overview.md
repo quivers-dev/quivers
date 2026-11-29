@@ -264,10 +264,12 @@ program_static := IDENT ':' static_kind
 static_kind    := 'FinSet' | 'Space' | 'Object' | 'Nat' | 'Type' | 'Effect' | IDENT
                 | 'Mor' '[' object_expr ',' object_expr ']'
 program_step   := sample_step | observe_step | marginalize_step
-                | let_step | score_step
+                | let_step | call_step | score_step
 
-sample_step    := 'sample' var_pattern [':' object_expr]
-                  '<-' IDENT [program_arguments] [option_block]
+sample_step    := 'let' var_pattern [':' object_expr]
+                  '<-' model_operation IDENT [program_arguments] [option_block]
+model_operation := 'sample' | 'program' | 'apply'
+call_step      := 'let' IDENT '<-' qiec_call
 observe_step   := 'observe' IDENT [':' object_expr]
                   '<-' IDENT [program_arguments] [option_block]
 marginalize_step

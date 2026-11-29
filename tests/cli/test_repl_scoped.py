@@ -104,7 +104,7 @@ def test_type_bare_name_still_works(lda):
 def test_info_scoped_sample_site(lda):
     r = lda.info("lda::theta")
     assert r.ok
-    assert "sample theta" in r.body
+    assert "let theta" in r.body
     assert "sample-site inside lda" in r.body
 
 
@@ -161,8 +161,8 @@ def test_browse_scoped_lists_program_children(lda):
     for needle in (
         "param alpha",
         "param beta",
-        "sample theta",
-        "sample phi",
+        "let theta",
+        "let phi",
         "marginalize z",
         "return theta",
     ):
@@ -248,7 +248,7 @@ def test_scoped_draw_inspection_keeps_static_and_runtime_actuals():
     source = """object Row : FinSet 2
 object Out : Real 1
 program host : Row -> Out
-    let theta <- sample effects[Row](2.5)
+    let theta <- program effects[Row](2.5)
     return theta
 """
     program = next(
@@ -256,9 +256,9 @@ program host : Row -> Out
         for statement in parse(source).statements
         if isinstance(statement, ProgramDecl)
     )
-    assert _render_sample_line(program.draws[0]) == "let theta <- sample effects[Row](2.5)"
+    assert _render_sample_line(program.draws[0]) == "let theta <- program effects[Row](2.5)"
     _, children = _children_for_program("host", program)
-    assert children[0][0] == "let theta <- sample effects[Row](2.5)"
+    assert children[0][0] == "let theta <- program effects[Row](2.5)"
 
 
 def test_static_morphism_parameter_inspection_retains_domain_and_codomain():

@@ -65,8 +65,8 @@ The global scale has a half-Cauchy prior with scale 1. Scaling it by the observa
 
 ## Walkthrough
 
-`tau ~ HalfCauchy(1)` is the global scale. `lambda_local : Coef <- HalfCauchy(1)`
-is the [plate](https://en.wikipedia.org/wiki/Plate_notation) of twenty local scales and `z_raw : Coef <- Normal(0, 1)` the plate
+`let tau <- sample HalfCauchy(scale=1.0)` is the global scale. `let lambda_local : Coef <- sample HalfCauchy(scale=1.0)`
+is the [plate](https://en.wikipedia.org/wiki/Plate_notation) of twenty local scales and `let z_raw : Coef <- sample Normal(loc=0.0, scale=1.0)` the plate
 of standard-Normal raw draws. The deterministic product `beta = tau * lambda * z`
 gives the twenty coefficients. The design matrix arrives as its twenty columns
 `x_0`, ..., `x_19`, each a host vector over the 100 response rows, and the

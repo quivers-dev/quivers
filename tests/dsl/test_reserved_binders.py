@@ -32,7 +32,7 @@ BINDERS: dict[str, tuple[str, int, int]] = {
         "    let NAME : Cell <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let t = NAME * 2.0\n    return t\n",
         5,
-        11,
+        8,
     ),
     "observed site": (
         "    observe NAME : Cell <- Normal(loc=0.0, scale=1.0)\n"
@@ -43,7 +43,7 @@ BINDERS: dict[str, tuple[str, int, int]] = {
     "sample site in a tuple": (
         "    let (a, NAME) <- sample pair\n    let t = NAME * 2.0\n    return t\n",
         5,
-        15,
+        12,
     ),
     "marginalized variable": (
         "    marginalize NAME : Cell <- Categorical(probs=[0.5, 0.5])\n"
@@ -160,7 +160,7 @@ def test_the_reported_binder_is_the_first_in_the_source() -> None:
         "    let true : Cell <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let unit = true * 2.0\n    return unit\n\nexport total\n"
     )
-    with pytest.raises(ParseError, match=r"line 5, col 11: 'true'"):
+    with pytest.raises(ParseError, match=r"line 5, col 8: 'true'"):
         parse(source)
 
 

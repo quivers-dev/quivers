@@ -29,7 +29,7 @@ $$
 \Gamma ; \Phi \vdash s \dashv \Phi',
 $$
 
-which states that the step $s$, checked with the bindings $\Phi$, leaves the bindings $\Phi'$: a `sample x`
+which states that the step $s$, checked with the bindings $\Phi$, leaves the bindings $\Phi'$: a `let x <- sample F(...)`
 adds $x$, and an `observe` adds nothing. The semicolon separates the two contexts.
 
 The QIEC judgment

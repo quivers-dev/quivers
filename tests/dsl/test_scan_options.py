@@ -404,7 +404,7 @@ def _program(define: str) -> str:
         + f"define chain = {define}\n"
         + """
 program lm : Token -> Hidden
-    let s <- sample chain
+    let s <- apply chain
     return s
 
 export lm
