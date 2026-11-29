@@ -32,6 +32,7 @@ from quivers.dsl.ast_nodes import (
     MorphismDecl,
     MorphismInitFamily,
     ProgramDecl,
+    QiecComputationDecl,
     RuleDecl,
     SchemaDecl,
     SignatureDecl,
@@ -60,6 +61,7 @@ from quivers.dsl._effect_law_declarations import (
     _authored_effect_law_obligations,
     _authored_implicit_derivatives,
 )
+from quivers.dsl._site_estimator_declarations import _authored_site_estimators
 from quivers.dsl.qiec_lowering import (
     CheckedQvrQiec,
     QiecDiagnosticError,
@@ -73,6 +75,7 @@ from quivers.qiec import (
     PackedBooleanInterpretationBinding,
     QiecModule,
 )
+from quivers.qiec.contracts import SiteEstimator
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.differentiation import (
     ExactImplicitCertificate,
@@ -595,6 +598,42 @@ class Compiler(
             if name in rules:
                 return rules[name]
         raise ValueError(f"unknown authored derivative rule `{name}`")
+
+    def authored_site_estimators(self, computation: str) -> tuple[SiteEstimator, ...]:
+        """Return the explicit estimator policies for one lexical computation.
+
+        Parameters
+        ----------
+        computation : str
+            The name of the authored computation containing the sample requests.
+
+        Returns
+        -------
+        tuple of SiteEstimator
+            The policies in source order, bound to the original static
+            sites. A computation with no assignments has an empty tuple.
+            The estimator planner checks which sites execute at its point.
+
+        Raises
+        ------
+        ValueError
+            If the source has no authored computation of this name.
+        QiecDiagnosticError
+            If the checked source or an estimator assignment fails to lower.
+        """
+        module, source = self.qiec_module, self._qiec_source
+        if (
+            module is not None
+            and source is not None
+            and any(
+                isinstance(item, QiecComputationDecl) and item.name == computation
+                for item in source.statements
+            )
+        ):
+            return _authored_site_estimators(source, module, self._qiec_file_path).get(
+                computation, ()
+            )
+        raise ValueError(f"unknown authored site-estimator computation `{computation}`")
 
     def effect_plan(
         self,

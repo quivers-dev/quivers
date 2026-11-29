@@ -34,6 +34,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecEffectLawDecl,
     QiecImplicitDerivativeDecl,
     QiecRationalDerivativeDecl,
+    QiecSiteEstimatorDecl,
     QiecScopedOperationDecl,
     QiecHandlerInterchangeDecl,
     QiecEffectRef,
@@ -82,7 +83,12 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecWeightedTotal,
     QiecValueParameter,
 )
-from quivers.dsl.ast_nodes._shared import OptionEntry, OptionList, OptionName
+from quivers.dsl.ast_nodes._shared import (
+    OptionEntry,
+    OptionList,
+    OptionName,
+    OptionString,
+)
 from quivers.dsl.parser._helpers import _field_text, _required_field
 from quivers.dsl.parser.expressions import _walk_let_arith
 from quivers.dsl.parser.options import _walk_option_block
@@ -407,6 +413,7 @@ def _walk_effect_law(
     | QiecHandlerInterchangeDecl
     | QiecImplicitDerivativeDecl
     | QiecRationalDerivativeDecl
+    | QiecSiteEstimatorDecl
 ):
     """Read a nominal claim from the shared effect law option block.
 
@@ -423,8 +430,8 @@ def _walk_effect_law(
 
     Returns
     -------
-    QiecEffectLawDecl or QiecHandlerInterchangeDecl or QiecImplicitDerivativeDecl or QiecRationalDerivativeDecl
-        The equation, interchange, or derivative claim in authored order.
+    Statement
+        The equation, interchange, derivative claim, or site assignment.
 
     Raises
     ------
@@ -433,11 +440,13 @@ def _walk_effect_law(
     """
     keys = ("instance", "operations", "left", "right", "handlers")
     derivative_keys = ("primal", "jvp", "vjp")
+    estimator_keys = ("computation", "site", "estimator")
     options: dict[str, OptionEntry] = {}
     for entry in _walk_option_block(t, _required_field(t, vid, "options")):
         if entry.key not in (
             *keys,
             *derivative_keys,
+            *estimator_keys,
             "method",
             "interchange",
             "residual",
@@ -518,6 +527,28 @@ def _walk_effect_law(
             primal=name("primal"),
             jvp=name("jvp") if "jvp" in options else None,
             vjp=vjp,
+            docs=docs,
+            line=line,
+            col=col,
+        )
+
+    if any(key in options for key in estimator_keys):
+        if set(options) != set(estimator_keys):
+            raise ParseError(
+                "an effect law estimator needs computation, site, and estimator, "
+                f"with no other options, at line {line}, col {col}"
+            )
+        entry = options["site"]
+        if not isinstance(entry.value, OptionString):
+            raise ParseError(
+                "effect law option 'site' needs a literal label "
+                f"at line {entry.line}, col {entry.col}"
+            )
+        return QiecSiteEstimatorDecl(
+            name=_field_text(t, vid, "name"),
+            computation=name("computation"),
+            site=entry.value.value,
+            estimator=name("estimator"),
             docs=docs,
             line=line,
             col=col,
