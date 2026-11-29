@@ -520,6 +520,168 @@ class EffectTargetDerivativeEvidence(QiecModel):
         return self.emission.external_derivative
 
 
+class EffectTargetOutputRecord(QiecModel):
+    """One logical program output and its observed backend coordinates.
+
+    Parameters
+    ----------
+    ordinal : int
+        The zero-based source return ordinal.
+    local : str
+        The checked local returned at this ordinal.
+    label : str or None
+        The logical source label when the return pattern is labelled.
+    coordinate : tuple of int or None
+        The empty path for a single returned value, a one-element positional
+        path for an element of a tuple or array, or an unverified path.
+    native_obstacle : str or None
+        The reason a requested native action is unverified. An absent
+        reason means no native action was requested.
+    external_obstacle : str
+        The reason an external derivative is unavailable.
+    """
+
+    ordinal: int
+    local: str
+    label: str | None
+    coordinate: tuple[int, ...] | None = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    native_obstacle: str | None
+    external_obstacle: str
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Validate an individual output item structurally.
+
+        Raises
+        ------
+        ValueError
+            If the ordinal, local, label, coordinate or reason is malformed.
+        """
+        self._validate_recursive_fields()
+        if type(self.ordinal) is not int or self.ordinal < 0 or not self.local.strip():
+            raise ValueError(
+                "an output needs a nonnegative ordinal and a checked local"
+            )
+        if self.label is not None and not self.label.strip():
+            raise ValueError("an output label must be nonempty")
+        if self.coordinate is not None and (
+            any(type(part) is not int for part in self.coordinate)
+            or self.coordinate not in ((), (self.ordinal,))
+        ):
+            raise ValueError("an output coordinate must select its source ordinal")
+        if not self.external_obstacle.strip() or (
+            self.native_obstacle is not None and not self.native_obstacle.strip()
+        ):
+            raise ValueError("an unverified derivative needs a reason")
+
+
+class EffectTargetOutputEvidence(QiecModel):
+    """Bind logical program returns to the target renderer's result layout.
+
+    The existing derivative receipt attests the whole target artifact and
+    request. The rows identify separate outputs with their own scope.
+    This observation does not establish external differentiation.
+
+    Parameters
+    ----------
+    observation : EffectTargetEvidence or EffectTargetDerivativeEvidence
+        The selected emission with any independently requested derivative checks.
+    outputs : tuple of EffectTargetOutputRecord
+        The checked program's outputs in source return order.
+    layout : {"single", "tuple", "array"} or None
+        The actual result layout of an admitted renderer, if verified.
+    coordinate_obstacle : str or None
+        The reason coordinates cannot be verified, when there is no layout.
+    """
+
+    observation: EffectTargetEvidence | EffectTargetDerivativeEvidence = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    outputs: tuple[EffectTargetOutputRecord, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    layout: Literal["single", "tuple", "array"] | None
+    coordinate_obstacle: str | None
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Validate a single ordered program return with its requested scope.
+
+        Raises
+        ------
+        ValueError
+            If outputs, coordinates or derivative scopes disagree.
+        """
+        self._validate_recursive_fields()
+        derivative = self.derivative
+        emission = self.emission
+        if emission.projection not in ("program-plan", None) or not self.outputs:
+            raise ValueError("output evidence needs a checked program return")
+        labels = tuple(row.label for row in self.outputs if row.label is not None)
+        if labels and (
+            len(labels) != len(self.outputs) or len(set(labels)) != len(labels)
+        ):
+            raise ValueError("program output labels must be complete and distinct")
+        if tuple(row.ordinal for row in self.outputs) != tuple(
+            range(len(self.outputs))
+        ):
+            raise ValueError("program outputs must follow consecutive source ordinals")
+        if self.layout is None:
+            if self.coordinate_obstacle is None or not self.coordinate_obstacle.strip():
+                raise ValueError("unverified output coordinates need a reason")
+        else:
+            shaped = (
+                "single"
+                if len(self.outputs) == 1
+                else {"pyro": "tuple", "webppl": "array"}.get(emission.target)
+            )
+            if (
+                self.coordinate_obstacle is not None
+                or emission.projection is None
+                or emission.target not in ("pyro", "webppl")
+                or self.layout != shaped
+            ):
+                raise ValueError("output layout disagrees with the emitted program")
+        (external,) = emission.external_derivative.missing
+        native = derivative.native_obstacle if derivative is not None else None
+        for row in self.outputs:
+            coordinate = (
+                None
+                if self.layout is None
+                else (() if self.layout == "single" else (row.ordinal,))
+            )
+            if row.coordinate != coordinate:
+                raise ValueError("output coordinate disagrees with the emitted layout")
+            if row.native_obstacle != native or (row.external_obstacle != external):
+                raise ValueError("output derivative scope disagrees with the artifact")
+
+    @property
+    def emission(self) -> EffectTargetEvidence:
+        """Read the underlying selected artifact or refusal.
+
+        Returns
+        -------
+        EffectTargetEvidence
+            The original target emission receipt.
+        """
+        if isinstance(self.observation, EffectTargetDerivativeEvidence):
+            return self.observation.emission
+        return self.observation
+
+    @property
+    def derivative(self) -> EffectTargetDerivativeEvidence | None:
+        """Read the whole-program derivative request, when present.
+
+        Returns
+        -------
+        EffectTargetDerivativeEvidence or None
+            The existing scoped derivative report.
+        """
+        if isinstance(self.observation, EffectTargetDerivativeEvidence):
+            return self.observation
+        return None
+
+
 class EffectClaimRecord(QiecModel):
     """One requested returned-value check with its independently observed status.
 
@@ -868,5 +1030,7 @@ __all__ = [
     "EffectTargetDerivativeEvidence",
     "EffectTargetEvidence",
     "EffectTargetHelperEvidence",
+    "EffectTargetOutputEvidence",
+    "EffectTargetOutputRecord",
     "EffectTargetRankedEvidence",
 ]

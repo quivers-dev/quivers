@@ -93,6 +93,7 @@ from quivers.transpile.renderers._base import (
     BlockKind,
     IRMarginalAtom,
     RendererBase,
+    _ProgramReturnLayout,
     SchemaFragment,
     RenderContext,
     assert_no_dropped_param_map,
@@ -154,6 +155,7 @@ class PyroRenderer(RendererBase):
         panproto.Schema
             The target program, in the target grammar's theory.
         """
+        self._program_return_layout = None
         assert_no_dropped_param_map(ir, self.target)
         proto = self.target_protocol()
         sb = proto.schema()
@@ -1474,8 +1476,10 @@ class PyroRenderer(RendererBase):
             return
         rs = pctx.v(pctx.fresh("ret"), "return_statement")
         if len(names) == 1:
+            self._program_return_layout = _ProgramReturnLayout(names, "single")
             pctx.e(rs, identifier(pctx, names[0]), "child_of")
         else:
+            self._program_return_layout = _ProgramReturnLayout(names, "tuple")
             elist = pctx.v(pctx.fresh("elist"), "expression_list")
             for var in names:
                 pctx.e(elist, identifier(pctx, var), "child_of")

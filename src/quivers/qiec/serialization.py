@@ -145,6 +145,8 @@ from quivers.qiec.effect_stage_schema import (
     EffectTargetDerivativeEvidence,
     EffectTargetEvidence,
     EffectTargetHelperEvidence,
+    EffectTargetOutputEvidence,
+    EffectTargetOutputRecord,
     EffectTargetRankedEvidence,
 )
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
@@ -588,6 +590,8 @@ _NODE_CLASSES = (
     EffectTargetDerivativeEvidence,
     EffectTargetEvidence,
     EffectTargetHelperEvidence,
+    EffectTargetOutputEvidence,
+    EffectTargetOutputRecord,
     EffectTargetRankedEvidence,
     FiniteHandlerInterchange,
     RationalDerivativeDeclaration,

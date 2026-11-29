@@ -18,8 +18,9 @@ from quivers.transpile._api import (
 from quivers.transpile._expand_composites import expand_composite_lets
 from quivers.transpile._pipeline import parser_registry
 from quivers.transpile._support import unsupported_for
-from quivers.transpile.ir import IRProgram
+from quivers.transpile.ir import IRProgram, IRReturn
 from quivers.transpile.plan import Lower, _TargetPreparation
+from quivers.transpile.renderers._base import _ProgramReturnLayout
 from quivers.transpile.renderers import (
     BUGSRenderer,
     ChurchRenderer,
@@ -149,8 +150,35 @@ def _emit_target(ir: IRProgram, target: str) -> bytes:
     bytes
         Source emitted by the target grammar.
     """
+    artifact, _ = _render_target(ir, target)
+    return artifact
+
+
+def _render_target(
+    ir: IRProgram, target: str
+) -> tuple[bytes, _ProgramReturnLayout | None]:
+    """Observe the result coordinates from the renderer that emits the artifact."""
     renderer_cls, grammar, _ = _RENDERERS[target]
-    return bytes(parser_registry().emit_pretty(grammar, renderer_cls().render(ir)))
+    renderer = renderer_cls()
+    artifact = bytes(parser_registry().emit_pretty(grammar, renderer.render(ir)))
+    return artifact, renderer._program_return_layout
+
+
+def _emit_target_with_return_layout(
+    ir: IRProgram, target: str
+) -> tuple[bytes, _ProgramReturnLayout | None]:
+    """Require the observed model return to match a unique terminal IR return."""
+    artifact, layout = _render_target(ir, target)
+    body = ir.body
+    returns = tuple(node for node in body if isinstance(node, IRReturn))
+    if (
+        layout is None
+        or len(returns) != 1
+        or body[-1] is not returns[0]
+        or returns[0].names != layout.names
+    ):
+        return artifact, None
+    return artifact, layout
 
 
 def available_targets() -> list[str]:

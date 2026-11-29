@@ -58,6 +58,8 @@ from quivers.qiec.effect_stage_schema import (
     EffectTargetDerivativeEvidence,
     EffectTargetEvidence,
     EffectTargetHelperEvidence,
+    EffectTargetOutputEvidence,
+    EffectTargetOutputRecord,
     EffectTargetRankedEvidence,
     _ClaimStatus,
     _HELPER_MANIFEST_TARGETS,
@@ -343,6 +345,8 @@ class EffectTargetReport:
         SHA-256 of successfully emitted bytes for a target receipt.
     _helper_stages : tuple of EffectHelperStageRecord
         Emitted helper stages when requested by the portable helper receipt.
+    _output_layout : tuple or None
+        The emitted locals and result layout when output evidence is requested.
     """
 
     target: str
@@ -363,6 +367,9 @@ class EffectTargetReport:
     _helper_stages: tuple[EffectHelperStageRecord, ...] = field(
         default=(), compare=False, repr=False
     )
+    _output_layout: (
+        tuple[tuple[str, ...], Literal["single", "tuple", "array"]] | None
+    ) = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2009,6 +2016,7 @@ class EffectPlan:
         fuel: int = 65_536,
         max_rule_work: int = 65_536,
         _include_helper_stages: bool = False,
+        _include_output_layout: bool = False,
     ) -> EffectTargetReport:
         """Report the actual target export stage of the selected entry.
 
@@ -2036,6 +2044,8 @@ class EffectPlan:
             The symbolic work limit of the rule check.
         _include_helper_stages : bool
             Collect the opted-in definition manifest after emission.
+        _include_output_layout : bool
+            Collect model return coordinates when the emitter records them.
 
         Returns
         -------
@@ -2054,6 +2064,7 @@ class EffectPlan:
         from quivers.transpile._api import UnsupportedConstruct
         from quivers.transpile._entry import (
             _emit_target,
+            _emit_target_with_return_layout,
             _prepare_target_with_qiec,
             available_targets,
         )
@@ -2084,6 +2095,7 @@ class EffectPlan:
         )
         stages: tuple[EffectExecutionStage, ...] = ()
         helper_stages: tuple[EffectHelperStageRecord, ...] = ()
+        output_layout = None
         native_jvp = None
         selected: QiecModule | None = None
         program_preparation = None
@@ -2154,7 +2166,14 @@ class EffectPlan:
                         [f"qiec:target-stage:entry-not-projected:{owner.name}"],
                     )
                 target_plan = IRProgram(name=ir.module, inputs=(), body=(), module=ir)
-            artifact = _emit_target(target_plan, target)
+            if _include_output_layout and target in ("pyro", "webppl"):
+                artifact, returned = _emit_target_with_return_layout(
+                    target_plan, target
+                )
+                if returned is not None:
+                    output_layout = (returned.names, returned.kind)
+            else:
+                artifact = _emit_target(target_plan, target)
         except UnsupportedConstruct as error:
             refusals = tuple(error.kinds)
             detail = str(error)
@@ -2261,6 +2280,7 @@ class EffectPlan:
             native_obstacle,
             artifact_digest,
             helper_stages,
+            output_layout,
         )
 
     def target_evidence(self, target: str) -> EffectTargetEvidence:
@@ -2357,7 +2377,31 @@ class EffectPlan:
         ValueError
             If the checked source is stale or the coordinates are malformed.
         """
-        emission, report = self._target_receipt(request.target, derivative=request)
+        derivative, _ = self._target_derivative_receipt(request)
+        return derivative
+
+    def _target_derivative_receipt(
+        self, request: EffectDerivativeRequest, *, include_output_layout: bool = False
+    ) -> tuple[EffectTargetDerivativeEvidence, EffectTargetReport]:
+        """Observe the requested derivative and retain its live emission details.
+
+        Parameters
+        ----------
+        request : EffectDerivativeRequest
+            The target and the exact derivative checks to perform.
+        include_output_layout : bool
+            Retain the model return coordinates if the renderer records them.
+
+        Returns
+        -------
+        tuple of EffectTargetDerivativeEvidence and EffectTargetReport
+            The portable derivative receipt and live emission report.
+        """
+        emission, report = self._target_receipt(
+            request.target,
+            derivative=request,
+            include_output_layout=include_output_layout,
+        )
         native = report.native_jvp
         source = staged = None
         obstacle = report.native_obstacle
@@ -2378,7 +2422,7 @@ class EffectPlan:
             )
         elif request.rule is not None:
             status = "unresolved"
-        return EffectTargetDerivativeEvidence(
+        derivative = EffectTargetDerivativeEvidence(
             emission=emission,
             request=request,
             native_source=source,
@@ -2388,6 +2432,7 @@ class EffectPlan:
             rule_domain=domain,
             rule_obstacle=report.rule_obstacle,
         )
+        return derivative, report
 
     def verify_target_derivative_evidence(
         self,
@@ -2432,12 +2477,151 @@ class EffectPlan:
             _verify_target_artifact(observed.emission, artifact)
         return observed
 
+    def target_output_evidence(
+        self, target: str, *, request: EffectDerivativeRequest | None = None
+    ) -> EffectTargetOutputEvidence:
+        """Bind a checked program's output ordinals to emitted coordinates.
+
+        Pyro and WebPPL expose coordinates for a unique terminal model
+        return. Other successful exports report a named coordinate
+        obstacle. Any requested native action retains the program's
+        existing refusal. The receipt establishes no external derivative.
+
+        Parameters
+        ----------
+        target : str
+            The requested backend key.
+        request : EffectDerivativeRequest or None
+            Optional exact coordinates, a nominal rule and their bounds.
+
+        Returns
+        -------
+        EffectTargetOutputEvidence
+            Ordered output observations or named coordinate obstacles.
+
+        Raises
+        ------
+        ValueError
+            If the plan has no checked program entry, has duplicate labels,
+            or disagrees with its independently checked source.
+        """
+        if request is not None and request.target != target:
+            raise ValueError("target output evidence needs a matching target request")
+        program = next(
+            (
+                entry
+                for entry in self.bundle.module.entries
+                if entry.computation == self.computation
+            ),
+            None,
+        )
+        if program is None or not program.return_names:
+            raise ValueError("qiec:target-output:program-return-required")
+        labels = program.return_labels
+        if labels is not None:
+            if len(labels) != len(program.return_names):
+                raise ValueError("qiec:target-output:incomplete-labels")
+            if len(set(labels)) != len(labels):
+                raise ValueError("qiec:target-output:duplicate-labels")
+
+        observation: EffectTargetEvidence | EffectTargetDerivativeEvidence
+        if request is None:
+            emission, report = self._target_receipt(target, include_output_layout=True)
+            observation = emission
+            native_obstacle = None
+        else:
+            derivative, report = self._target_derivative_receipt(
+                request, include_output_layout=True
+            )
+            emission = derivative.emission
+            observation = derivative
+            native_obstacle = derivative.native_obstacle
+        layout = None
+        obstacle = None
+        if emission.refusals:
+            obstacle = "qiec:target-output:export-refused"
+        elif target not in ("pyro", "webppl"):
+            obstacle = f"qiec:target-output:coordinates-unavailable:{target}"
+        elif (
+            report._output_layout is None
+            or report._output_layout[0] != program.return_names
+        ):
+            obstacle = "qiec:target-output:terminal-return-unverified"
+        else:
+            _, layout = report._output_layout
+
+        (external,) = emission.external_derivative.missing
+        outputs = tuple(
+            EffectTargetOutputRecord(
+                ordinal=ordinal,
+                local=name,
+                label=None if labels is None else labels[ordinal],
+                coordinate=None
+                if layout is None
+                else (() if layout == "single" else (ordinal,)),
+                native_obstacle=native_obstacle,
+                external_obstacle=external,
+            )
+            for ordinal, name in enumerate(program.return_names)
+        )
+        return EffectTargetOutputEvidence(
+            observation=observation,
+            outputs=outputs,
+            layout=layout,
+            coordinate_obstacle=obstacle,
+        )
+
+    def verify_target_output_evidence(
+        self,
+        evidence: EffectTargetOutputEvidence,
+        *,
+        target: str,
+        request: EffectDerivativeRequest | None = None,
+        artifact: bytes | None = None,
+    ) -> EffectTargetOutputEvidence:
+        """Repeat program emission and verify the ordered output projection.
+
+        Parameters
+        ----------
+        evidence : EffectTargetOutputEvidence
+            The detached output receipt.
+        target : str
+            The independently expected backend key.
+        request : EffectDerivativeRequest or None
+            The independently expected derivative request, if any.
+        artifact : bytes or None
+            Optional exact artifact bytes intended for use.
+
+        Returns
+        -------
+        EffectTargetOutputEvidence
+            The freshly observed matching receipt.
+
+        Raises
+        ------
+        ValueError
+            If the request, source, coordinates, or artifact differ.
+        TypeError
+            If the provided artifact is outside the immutable bytes type.
+        """
+        derivative = evidence.derivative
+        observed_request = derivative.request if derivative is not None else None
+        if evidence.emission.target != target or observed_request != request:
+            raise ValueError("target output evidence names a different request")
+        observed = self.target_output_evidence(target, request=request)
+        if evidence != observed:
+            raise ValueError("target output evidence disagrees with checked emission")
+        if artifact is not None:
+            _verify_target_artifact(observed.emission, artifact)
+        return observed
+
     def _target_receipt(
         self,
         target: str,
         *,
         include_helpers: bool = False,
         derivative: EffectDerivativeRequest | None = None,
+        include_output_layout: bool = False,
     ) -> tuple[EffectTargetEvidence, EffectTargetReport]:
         """Observe the rechecked target and its optional helper selection.
 
@@ -2449,6 +2633,8 @@ class EffectPlan:
             Collect the supported renderer's helper manifest.
         derivative : EffectDerivativeRequest or None
             The optional exact derivative request for this target.
+        include_output_layout : bool
+            Retain the supported renderer's returned result coordinates.
 
         Returns
         -------
@@ -2480,9 +2666,14 @@ class EffectPlan:
                 derivative_rule=derivative.rule,
                 fuel=derivative.fuel,
                 max_rule_work=derivative.max_rule_work,
+                _include_output_layout=include_output_layout,
             )
-        elif include_helpers:
-            report = plan.check_target(target, _include_helper_stages=True)
+        elif include_helpers or include_output_layout:
+            report = plan.check_target(
+                target,
+                _include_helper_stages=include_helpers,
+                _include_output_layout=include_output_layout,
+            )
         else:
             report = plan.check_target(target)
         receipt = EffectTargetEvidence(
