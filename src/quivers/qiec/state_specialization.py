@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from quivers.qiec._models import QiecModel
-from quivers.qiec._pure_application import _address_inert
+from quivers.qiec._pure_application import _address_inert, _pure_type
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effects import (
     EMPTY_ROW,
@@ -280,7 +280,7 @@ class _Specialization:
     max_terms : int
         The bound on constructed computation terms.
     shared_operations : frozenset of OperationId
-        Directly repeated grade-one clauses eligible to share a pure definition.
+        Directly repeated tail or abort clauses selected to share a definition.
     """
 
     def __init__(
@@ -461,19 +461,40 @@ class _Specialization:
         Return
             A product return, or a tagged continued return for an abortable handler.
         """
-        fields = (value, *state)
         if self.has_abort:
             outcome = self.outcome(result)
             return Return(
                 value=ConstructorValue(
                     constructor=outcome.continued,
                     static_arguments=(),
-                    fields=fields,
+                    fields=(value, *state),
                     result_type=outcome.type,
                 )
             )
+        return self._state_product(result, value, state)
+
+    def _state_product(
+        self, result: TypeExpr, value: Value, state: tuple[Value, ...]
+    ) -> Return:
+        """Return the raw reply and state without a tagged outcome.
+
+        Parameters
+        ----------
+        result : TypeExpr
+            The reply type.
+        value, state
+            The reply and the simultaneous new state, in evaluation order.
+
+        Returns
+        -------
+        Return
+            The ordinary product accepted by a pure transition definition.
+        """
         return Return(
-            value=TupleValue(items=fields, result_type=self.result_type(result))
+            value=TupleValue(
+                items=(value, *state),
+                result_type=product_type(result, *self.state_types),
+            )
         )
 
     def aborted(self, result: TypeExpr, answer: Value) -> Return:
@@ -667,7 +688,9 @@ class _Specialization:
             return term.with_(first=self.pure(term.first), then=self.pure(term.then))
         return term
 
-    def transition(self, term: Computation, result: TypeExpr) -> Computation:
+    def transition(
+        self, term: Computation, result: TypeExpr, *, raw_product: bool = False
+    ) -> Computation:
         """Replace a clause's terminal resume by its reply and simultaneous update.
 
         Parameters
@@ -676,6 +699,8 @@ class _Specialization:
             A recognized tail-position clause term.
         result : TypeExpr
             The original reply type of the operation.
+        raw_product : bool
+            Whether to leave outcome tagging to the site of a pure application.
 
         Returns
         -------
@@ -690,18 +715,23 @@ class _Specialization:
         if isinstance(term, If):
             branches = _branches(term)
             if len(branches) == 1:
-                return self.transition(branches[0], result)
+                return self.transition(branches[0], result, raw_product=raw_product)
             self.spend(1)
             return term.with_(
-                then=self.transition(term.then, result),
-                otherwise=self.transition(term.otherwise, result),
+                then=self.transition(term.then, result, raw_product=raw_product),
+                otherwise=self.transition(
+                    term.otherwise, result, raw_product=raw_product
+                ),
             )
         self.spend(1)
         if isinstance(term, Bind):
             return term.with_(
-                first=self.pure(term.first), then=self.transition(term.then, result)
+                first=self.pure(term.first),
+                then=self.transition(term.then, result, raw_product=raw_product),
             )
         if isinstance(term, Resume):
+            if raw_product:
+                return self._state_product(result, term.value, term.arguments)
             return self.completed(result, term.value, term.arguments)
         raise StateSpecializationUnsupported(
             "an operation clause does not resume in tail position"
@@ -746,20 +776,28 @@ class _Specialization:
                 aborts,
             )
             if operation.id in self.shared_operations:
-                if aborts:
-                    raise StateSpecializationUnsupported(
-                        "a shared state transition needs a grade-one clause"
-                    )
                 transition = self.operations[operation.id]
-                body = self.transition(transition.body, transition.result)
-                if not _address_inert(body):
+                if aborts:
+                    body = self.pure(transition.body)
+                    result = self.handler.output_type
+                else:
+                    body = self.transition(
+                        transition.body, transition.result, raw_product=True
+                    )
+                    result = product_type(transition.result, *self.state_types)
+                if (
+                    not _pure_type(result)
+                    or any(
+                        not _pure_type(parameter.type)
+                        for parameter in transition.parameters
+                    )
+                    or not _address_inert(body)
+                ):
                     raise StateSpecializationUnsupported(
                         f"operation {operation.name!r} has no address-inert transition"
                     )
                 self.spend(1)
-                companion = self.allocate(
-                    "pure-transition", operation.id, self.result_type(transition.result)
-                )
+                companion = self.allocate("pure-transition", operation.id, result)
                 self.transitions[operation.id] = companion
                 self.generated.append(
                     companion.declaration(
@@ -930,11 +968,27 @@ class _Specialization:
             shared = self.transitions.get(request.operation)
             if shared is not None:
                 self.spend(1)
-                return ApplyPure(
+                application = ApplyPure(
                     callee=shared.id,
                     arguments=(*request.arguments, *state),
                     result_type=shared.result,
                     origin=request.origin.origin,
+                )
+                if not self.has_abort:
+                    return application
+                self.spend(2)
+                bound = names.fresh(shared.result)
+                if clause.aborts:
+                    return Bind(
+                        binder=bound,
+                        first=application,
+                        then=self.aborted(clause.result, Var(local=bound)),
+                    )
+                value, next_state = self.split(bound, clause.result)
+                return Bind(
+                    binder=bound,
+                    first=application,
+                    then=self.completed(clause.result, value, next_state),
                 )
             if clause.aborts:
                 self.spend(2)
@@ -1192,7 +1246,7 @@ def _specialize_state(
     max_terms : int
         The bound on constructed terms.
     shared_operations : frozenset of OperationId
-        Grade-one clauses selected for shared pure applications.
+        Tail or abort clauses selected for shared pure applications.
 
     Returns
     -------

@@ -3238,7 +3238,7 @@ def _discharged(
 def _shared_transition_operations(
     computation: NamedComputation, tables: _Tables
 ) -> frozenset[OperationId]:
-    """Find repeated direct requests whose grade-one clauses have a prefix.
+    """Find repeated direct requests whose state or abort clauses have a prefix.
 
     Parameters
     ----------
@@ -3265,9 +3265,13 @@ def _shared_transition_operations(
     if (
         not handler.parameters
         or _handler_obstacle(handler) is not None
-        or any(clause.grade is not ResumptionGrade.LINEAR for clause in handler.clauses)
+        or any(
+            clause.grade not in (ResumptionGrade.LINEAR, ResumptionGrade.ZERO)
+            for clause in handler.clauses
+        )
     ):
         return frozenset()
+    has_abort = any(clause.grade is ResumptionGrade.ZERO for clause in handler.clauses)
     requests: Counter[OperationId] = Counter()
     for term in _subterms(installation.computation):
         if isinstance(term, Perform):
@@ -3277,7 +3281,9 @@ def _shared_transition_operations(
             ):
                 return frozenset()
             requests[term.request.operation] += 1
-        elif not isinstance(term, Bind | Return):
+        elif not isinstance(term, Bind | Return) and (
+            not has_abort or not isinstance(term, If)
+        ):
             return frozenset()
     return frozenset(
         clause.operation

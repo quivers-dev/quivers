@@ -2895,16 +2895,7 @@ def _target_discharge(
 ) -> DischargedModule | None:
     """Select the checked discharge rewrites actually rendered by a target."""
     if not capabilities.supports("handle"):
-        companion_owners = {
-            row.computation for row in discharged.rewrites if row.companions
-        }
-        if any(
-            item.id in companion_owners
-            and any(isinstance(term, tm.ApplyPure) for term in _subterms(item.body))
-            for item in discharged.module.computations
-        ):
-            return _discharge_module(module, share_pure_transitions=False)
-        return discharged
+        return _bounded_pure_transition_projection(module, discharged)
     if target.removeprefix("qvr-") != "pyro" or not capabilities.supports("case"):
         return None
     abortable = {
@@ -2918,6 +2909,7 @@ def _target_discharge(
         if isinstance(computation.body, tm.Handle)
         and computation.body.handler in abortable
     }
+    discharged = _bounded_pure_transition_projection(module, discharged, owners)
     rewrites = tuple(
         rewrite
         for rewrite in discharged.rewrites
@@ -2954,6 +2946,26 @@ def _target_discharge(
         ),
     )
     return DischargedModule(module=selected, obstacles=(), rewrites=rewrites)
+
+
+def _bounded_pure_transition_projection(
+    module: QiecModule,
+    discharged: DischargedModule,
+    eligible: set[ids.ComputationId] | None = None,
+) -> DischargedModule:
+    """Use the ordinary bounded projection for a selected native pure rewrite."""
+    companion_owners = {
+        row.computation
+        for row in discharged.rewrites
+        if row.companions and (eligible is None or row.computation in eligible)
+    }
+    if any(
+        item.id in companion_owners
+        and any(isinstance(term, tm.ApplyPure) for term in _subterms(item.body))
+        for item in discharged.module.computations
+    ):
+        return _discharge_module(module, share_pure_transitions=False)
+    return discharged
 
 
 def _is_deduction_origin(origin: SourceOrigin | IRQiecSourceOrigin) -> bool:
