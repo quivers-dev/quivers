@@ -946,7 +946,7 @@ effect Branch
 
 handler fold for Branch : Bool -> Bool [coverage=total]
     pick(w0 : Bool, w1 : Bool, w2 : Bool) resumes omega =>
-        total i : 3 of [w0, w1, w2][i] * resume([false, true, true][i]) using (plus, act)
+        resume [false, true, true] using (plus, act)
 
 define call_total() : Bool !{} =
     total()
@@ -997,16 +997,9 @@ handler legacy for Branch : Bool -> Bool [coverage=total]
           (identifier)))
       (qiec_resumption_grade)
       (qiec_weighted_total
-        (qiec_weighted_total_head)
-        (integer)
-        (identifier)
-        (identifier)
-        (identifier)
-        (identifier)
         (let_bool)
         (let_bool)
         (let_bool)
-        (identifier)
         (identifier)
         (identifier))))
   (computation_decl

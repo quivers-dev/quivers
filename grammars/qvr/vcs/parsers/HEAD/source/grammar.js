@@ -109,6 +109,7 @@ module.exports = grammar({
       $.relation_compose_decl,
       $.relation_transform_decl,
       $.relation_score_decl,
+      $.score_binding_decl,
       $.string_graph_decl,
       $.string_graph_score_decl,
       $.composition_decl,
@@ -369,20 +370,11 @@ module.exports = grammar({
       ),
     ),
 
-    // This index selects source occurrences at elaboration. It is not a
-    // run-time product or tensor index.
     qiec_weighted_total: $ => seq(
-      field('head', $.qiec_weighted_total_head), field('count', $.integer), 'of',
-      '[', optional(commaSep1(field('weights', $.identifier))), ']',
-      '[', field('weight_index', $.identifier), ']', '*', 'resume', '(',
-      '[', optional(commaSep1(field('responses', $._qiec_value))), ']',
-      '[', field('response_index', $.identifier), ']', ')',
+      'resume', '[', optional(commaSep1(field('responses', $._qiec_value))), ']',
       'using', '(', field('addition', $.identifier), ',', field('action', $.identifier), ')',
       $._newline,
     ),
-
-    // The complete prefix keeps total(...) a normal call at clause entry.
-    qiec_weighted_total_head: _ => token(/total[ \t]+[a-zA-Z_][a-zA-Z0-9_]*[ \t]*:/),
 
     qiec_resumption_grade: _ => choice('0', 'aff', '1', 'omega'),
     qiec_resumption_interval: $ => seq(
@@ -604,6 +596,29 @@ module.exports = grammar({
     ),
 
     string_graph_score_operation: _ => choice('tree_partition', 'tree_log_prob'),
+
+    // A typed binding elaborates a fixed query to a checked computation.
+    // A morphism binding has no result annotation; an authored computation
+    // must declare an effect row before its indented body.
+    score_binding_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'define',
+      field('name', $.identifier),
+      ':',
+      field('result', $.qiec_type_name),
+      '=',
+      choice(
+        seq(
+          field('relation_operation', $.relation_score_operation),
+          '(', optional(field('relation', $.identifier)), ')',
+        ),
+        seq(
+          field('graph_operation', $.string_graph_score_operation),
+          '(', optional(field('graph', $.identifier)), ')',
+        ),
+      ),
+      $._newline,
+    ),
 
     _qiec_value_parameters: $ => parenthesizedList($, field('parameters', $.qiec_value_parameter)),
 
