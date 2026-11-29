@@ -80,7 +80,7 @@ def _pure_type(type_: object, records: _RecordLayouts | None = None) -> bool:
 def _record_layouts(
     families: Iterable[FamilyDecl],
     constructors: Mapping[ConstructorId, ConstructorDecl],
-) -> _RecordLayouts:
+) -> dict[TypeConstructorRef, ConstructorDecl]:
     """Recognize closed singleton records over the original ordinary types.
 
     Parameters

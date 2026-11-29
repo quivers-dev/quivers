@@ -13,6 +13,7 @@ from quivers.qiec import (
     ApplyPure,
     Bind,
     Call,
+    CheckContext,
     Case,
     ComputationId,
     ComputationType,
@@ -25,6 +26,7 @@ from quivers.qiec import (
     FamilyId,
     If,
     KernelError,
+    KernelRegistry,
     LiteralValue,
     Local,
     NamedComputation,
@@ -37,6 +39,7 @@ from quivers.qiec import (
     discharge_module,
     dumps,
     exact_jvp,
+    infer_value,
     loads,
     run_named,
     sampleable_type,
@@ -617,3 +620,42 @@ def test_unchanged_resume_forwards_the_existing_state_value():
     expected = _oracle(1, width, -3, tagged=False)
     for graph in (raw, module):
         assert exact_jvp(graph, "caller", _point(width, -3), _vector(width)) == expected
+
+
+def test_warm_registry_adds_a_layout_without_discarding_prepopulated_records():
+    raw, discharge = _prepared(_source(3, 3, tagged=False))
+    module = loads(dumps(discharge.module))
+    (family,) = module.families[len(raw.families) :]
+    (constructor,) = (
+        item for item in module.constructors if item.id in family.constructors
+    )
+    registry = KernelRegistry(
+        families={family.id: family},
+        constructors={constructor.id: constructor},
+        type_constructors={family.type_constructor.id: family.type_constructor},
+    )
+    layouts = registry._pure_records
+    assert layouts == {family.type_constructor: constructor}
+
+    identity = FamilyId.derive("second singleton layout")
+    second_id = ConstructorId.derive(identity, "state")
+    second = family.with_(id=identity, name="Second", constructors=(second_id,))
+    second_constructor = constructor.with_(
+        id=second_id, family=identity, name="SecondState"
+    )
+    registry.register_family(second)
+    assert registry._pure_records is layouts
+    assert second.type_constructor not in layouts
+    registry.register_constructor(second_constructor)
+    assert registry._pure_records is layouts
+    assert layouts == {
+        family.type_constructor: constructor,
+        second.type_constructor: second_constructor,
+    }
+
+    for declaration in (family, second):
+        local = Local(
+            name="state", type=TypeApplication(constructor=declaration.type_constructor)
+        )
+        projection = Projection(value=Var(local=local), position=0, result_type=REAL)
+        assert infer_value(projection, registry, CheckContext().extend(local)) == REAL

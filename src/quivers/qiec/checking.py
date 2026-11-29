@@ -16,7 +16,6 @@ from quivers._family_schemas import (
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec._pure_application import (
-    _RecordLayouts,
     _address_inert,
     _product_application,
     _pure_type,
@@ -470,7 +469,7 @@ class KernelRegistry(QiecModel):
     )
 
     @cached_property
-    def _pure_records(self) -> _RecordLayouts:
+    def _pure_records(self) -> dict[TypeConstructorRef, ConstructorDecl]:
         """Index the registered singleton record layouts once.
 
         Returns
@@ -730,7 +729,7 @@ class KernelRegistry(QiecModel):
         )
         self._record_type_constructor(family.type_constructor)
         self.families[family.id] = family
-        self.__dict__.pop("_pure_records", None)
+        self._pure_records.update(_record_layouts((family,), self.constructors))
 
     def register_constructor(self, constructor: ConstructorDecl) -> None:
         """Record a constructor against the family that declares it.
@@ -795,7 +794,7 @@ class KernelRegistry(QiecModel):
                 subject=f"result index of constructor {constructor.name!r}",
             )
         self.constructors[constructor.id] = constructor
-        self.__dict__.pop("_pure_records", None)
+        self._pure_records.update(_record_layouts((family,), self.constructors))
 
     def register_effect(self, effect: EffectDef) -> None:
         """Record an effect interface and index its operations.
