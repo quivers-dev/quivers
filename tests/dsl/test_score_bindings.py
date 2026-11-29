@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 import torch
 
+from quivers.cli.migrations import compose_migration
 from quivers.dsl import Compiler, module_to_source, parse
 from quivers.dsl.ast_nodes import DefineDecl, QiecRelationScoreDecl
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
@@ -56,7 +57,8 @@ def _trace(execution):
 
 
 def test_typed_score_bindings_keep_wire_trace_providers_and_gradients():
-    legacy = _TOPOLOGY + _LEGACY
+    migrate = compose_migration("legacy-score-heads", "HEAD")
+    legacy = migrate((_TOPOLOGY + _LEGACY).encode()).decode()
     aliases = _SOURCE
     assert module_to_source(parse(aliases)) == module_to_source(parse(legacy))
 
@@ -172,7 +174,8 @@ export old
     assert tuple(
         param.name for param in program.morphism.input_contract.parameters
     ) == ("channel",)
-    old = _compiler(source + legacy)
+    migrate = compose_migration("legacy-score-heads", "HEAD")
+    old = _compiler(migrate((source + legacy).encode()).decode())
     assert dumps(new.qiec_module) == dumps(old.qiec_module)
 
 
@@ -217,7 +220,10 @@ define separate_graph : Real = tree_partition()
     ),
 )
 def test_all_other_score_operations_normalize_to_the_same_source(old, new):
-    assert module_to_source(parse(old + "\n")) == module_to_source(parse(new + "\n"))
+    migrate = compose_migration("legacy-score-heads", "HEAD")
+    migrated = migrate((old + "\n").encode()).decode()
+    assert module_to_source(parse(migrated)) == module_to_source(parse(new + "\n"))
+    assert module_to_source(parse(migrated)) == new + "\n"
 
 
 @pytest.mark.parametrize(

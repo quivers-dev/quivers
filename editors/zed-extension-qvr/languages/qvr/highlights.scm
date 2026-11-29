@@ -74,7 +74,6 @@
   "forwards"
   "freeze"
   "from"
-  "graph"
   "handle"
   "handler"
   "if"
@@ -111,7 +110,6 @@
   "observed"
   "omega"
   "op"
-  "operation"
   "ops"
   "output"
   "outputs"
@@ -126,7 +124,6 @@
   "recurrent"
   "recursive"
   "relation"
-  "relation_score"
   "resume"
   "resumes"
   "return"
@@ -142,7 +139,6 @@
   "start"
   "states"
   "string_graph"
-  "string_graph_score"
   "structure"
   "terminal"
   "then"
@@ -493,8 +489,6 @@
 (relation_boundary_decl weight: (identifier) @variable.parameter)
 (relation_arc_decl weight: (identifier) @variable.parameter)
 (relation_label "eps" @constant.builtin)
-(relation_score_decl relation: (identifier) @type)
-(relation_score_decl name: (identifier) @function)
 (relation_score_operation) @keyword
 (string_graph_decl "string_graph" @keyword)
 (string_graph_decl name: (identifier) @type)
@@ -504,8 +498,6 @@
 (string_graph_factor "factor" @keyword)
 (string_graph_factor relation: (identifier) @type)
 (string_graph_factor scope: (identifier) @variable)
-(string_graph_score_decl graph: (identifier) @type)
-(string_graph_score_decl name: (identifier) @function)
 (string_graph_score_operation) @keyword
 (score_binding_decl name: (identifier) @function)
 (score_binding_decl relation: (identifier) @type)

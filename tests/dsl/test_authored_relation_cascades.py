@@ -35,7 +35,7 @@ _CASCADE_DECLARATIONS = """relation cascade = compose(reverse, pair)
 relation reverse = invert(duplicate)
 relation duplicate = union(pair, pair)
 relation pair = compose(base, link)
-relation_score cascade_weight : Real [operation=pair_weight, relation=cascade]
+define cascade_weight : Real = pair_weight(cascade)
 """
 _CASCADE = _SOURCE + "\n" + _CASCADE_DECLARATIONS
 _WORDS = ((0,), (0,))
@@ -208,7 +208,7 @@ def test_cascade_state_cycles_follow_native_finite_closure_contract():
     source = """object Alphabet : FinSet 2
 relation answer = trim(fixed)
 relation fixed = condition(repeater, 0, ())
-relation_score answer_weight : Real [operation=pair_weight, relation=answer]
+define answer_weight : Real = pair_weight(answer)
 
 relation repeater [algebra=markov, states=1]
     input Alphabet

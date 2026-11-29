@@ -8,7 +8,7 @@ relation identical = auto_intersect(base, 0, 2)
 relation reverse = invert(base)
 relation together = union(base, base)
 relation synced = join(base, cover, 1, 0, keep_shared=true)
-relation_score alignment : Real [operation=pair_weight, relation=synced]
+define alignment : Real = pair_weight(synced)
 
 ---
 
@@ -50,7 +50,7 @@ relation_score alignment : Real [operation=pair_weight, relation=synced]
       (integer)
       (integer)
       (let_bool)))
-  (relation_score_decl
+  (score_binding_decl
     (identifier)
     (qiec_type_name (identifier))
     (relation_score_operation)

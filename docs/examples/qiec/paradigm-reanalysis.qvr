@@ -26,14 +26,14 @@ relation past [algebra=markov, states=3]
     arc 1 -> 2 [labels=(eps, 2), weight=one]
     final 2 [weight=one]
 
-relation_score present_00 : LogWeight [operation=conditional_log_prob, relation=present]
-relation_score present_01 : LogWeight [operation=conditional_log_prob, relation=present]
-relation_score present_10 : LogWeight [operation=conditional_log_prob, relation=present]
-relation_score present_11 : LogWeight [operation=conditional_log_prob, relation=present]
-relation_score past_00 : LogWeight [operation=conditional_log_prob, relation=past]
-relation_score past_01 : LogWeight [operation=conditional_log_prob, relation=past]
-relation_score past_10 : LogWeight [operation=conditional_log_prob, relation=past]
-relation_score past_11 : LogWeight [operation=conditional_log_prob, relation=past]
+define present_00 : LogWeight = conditional_log_prob(present)
+define present_01 : LogWeight = conditional_log_prob(present)
+define present_10 : LogWeight = conditional_log_prob(present)
+define present_11 : LogWeight = conditional_log_prob(present)
+define past_00 : LogWeight = conditional_log_prob(past)
+define past_01 : LogWeight = conditional_log_prob(past)
+define past_10 : LogWeight = conditional_log_prob(past)
+define past_11 : LogWeight = conditional_log_prob(past)
 
 define spellings() : Tensor[Real]([2, 2, 2]) !{} =
     let present_zero_zero <- present_00()

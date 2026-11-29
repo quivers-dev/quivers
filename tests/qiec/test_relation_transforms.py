@@ -28,7 +28,7 @@ from tests.qiec.test_relation_runtime import _request
 
 def _execute(request, parameters):
     type_name = "LogWeight" if request.result_type == LOG_WEIGHT else "Real"
-    source = f"relation_score score : {type_name} [operation=pair_weight]\n"
+    source = f"define score : {type_name} = pair_weight()\n"
     compiler = Compiler(parse(source), module_name="checked-unary-transform")
     compiler.compile()
     assert compiler.qiec_module is not None
@@ -157,7 +157,7 @@ def test_projected_log_score_keeps_underflowed_parallel_alignments_and_zero_supp
 
 def test_transform_score_declaration_refuses_native_foreign_capability():
     compiler = Compiler(
-        parse("relation_score weighted : Real [operation=pair_weight]"),
+        parse("define weighted : Real = pair_weight()"),
         module_name="transformed_score",
     )
     compiler.compile()

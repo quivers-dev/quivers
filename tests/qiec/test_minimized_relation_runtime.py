@@ -38,8 +38,8 @@ relation acceptor [algebra=markov, states=3]
     final 1 [weight=half]
     final 2 [weight=quarter]
 
-relation_score observe : Real [operation=pair_weight, relation=acceptor]
-relation_score unbound : Real [operation=pair_weight]
+define observe : Real = pair_weight(acceptor)
+define unbound : Real = pair_weight()
 """
 _MODULE = "static_minimization_test"
 _LEGACY_OBSERVATION_DIGEST = (

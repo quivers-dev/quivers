@@ -227,8 +227,8 @@ def _fixture(length: int, coupling: _Matrix = _COUPLING) -> _Model:
     factor left_prior(x)
     factor right_prior(y)
 
-string_graph_score partition : LogWeight [operation=tree_partition, graph=aligned]
-string_graph_score word_score : LogWeight [operation=tree_log_prob, graph=aligned]
+define partition : LogWeight = tree_partition(aligned)
+define word_score : LogWeight = tree_log_prob(aligned)
 """)
     authored = "\n\n".join(source)
     compiler = Compiler(parse(authored), module_name=_MODULE)

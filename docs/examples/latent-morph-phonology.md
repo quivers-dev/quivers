@@ -138,8 +138,8 @@ define {export} : {result} !{{}} =
 forest_source, forest_support = graph_source("forest", training)
 cycle_source, cycle_support = graph_source("cycle", loopy_data)
 source = relations + forest_source + cycle_source + """
-string_graph_score partition : Real [operation=tree_partition, graph=forest]
-string_graph_score suffix : LogWeight [operation=tree_log_prob, graph=forest]
+define partition : Real = tree_partition(forest)
+define suffix : LogWeight = tree_log_prob(forest)
 
 define log_evidence : Real !{} =
     let mass <- partition()

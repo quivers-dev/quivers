@@ -821,10 +821,10 @@ their dependency graph is acyclic.
 A `string_graph` declares nominal variables and ordered occurrences
 of sparse factors. A variable can supply a fixed word, including the
 empty word. Each factor names a primitive or derived relation and lists
-one distinct variable per tape. A `string_graph_score` can bind the
-resulting graph identity.
+one distinct variable per tape. A typed score binding can name this
+graph as the operand of a tree query.
 
-A closed `relation_score` may specify the authored relation it uses.
+A typed score binding may name the authored relation it uses.
 Its identity then binds the ordered topology, scalar algebra, and
 weight identities. The host supplies the observation and a checked
 binding of those parameters. Path entropy and additive expected loss
@@ -833,8 +833,8 @@ when that distribution has positive finite mass.
 
 ### String graph scores
 
-A `string_graph_score` declares a closed scalar computation. Its attached
-graph has a weight $F_f(\mathbf{w}_f)$ for each factor $f$ and a partial
+A typed binding for a tree query declares a closed scalar computation.
+Its attached graph has a weight $F_f(\mathbf{w}_f)$ for each factor $f$ and a partial
 assignment $e$ of observed words. The exact tree request computes
 
 $$

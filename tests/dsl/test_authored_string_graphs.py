@@ -41,9 +41,9 @@ string_graph chain
     factor edit(left, middle)
     factor edit(middle, right)
 
-string_graph_score partition : Real [operation=tree_partition, graph=chain]
-string_graph_score normalized : LogWeight [operation=tree_log_prob, graph=chain]
-string_graph_score generic : Real [operation=tree_partition]
+define partition : Real = tree_partition(chain)
+define normalized : LogWeight = tree_log_prob(chain)
+define generic : Real = tree_partition()
 
 relation edit [algebra=markov, states=2]
     input Letters
@@ -175,7 +175,11 @@ def test_authored_graph_round_trips_and_reuses_original_relation_and_parameters(
             "factor edit(left, left)",
             "one distinct variable",
         ),
-        ("graph=chain]", "graph=absent]", "unknown authored string graph"),
+        (
+            "tree_partition(chain)",
+            "tree_partition(absent)",
+            "unknown authored string graph",
+        ),
         ("partition : Real", "partition : LogWeight", "partition requires Real"),
     ),
 )

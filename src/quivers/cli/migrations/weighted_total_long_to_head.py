@@ -10,6 +10,10 @@ from quivers.cli.migrations._common import (
     parse_validated_source,
 )
 
+from quivers.cli.migrations.legacy_score_heads_to_head import (
+    SOURCE_REVISION as TARGET_REVISION,
+)
+
 if TYPE_CHECKING:
     import panproto
 
@@ -122,7 +126,7 @@ def migrate(source: bytes) -> bytes:
     """Rewrite checked legacy syntax and validate the resulting grammar."""
     original = parse_validated_source(SOURCE_REVISION, source)
     target = _rewrite(source, original)
-    parse_validated_source("HEAD", target, role="weighted-total target")
+    parse_validated_source(TARGET_REVISION, target, role="weighted-total target")
     return target
 
 

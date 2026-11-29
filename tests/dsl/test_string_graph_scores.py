@@ -50,7 +50,7 @@ def test_authored_graph_score_round_trips_and_uses_current_parameters(
     return value
 
 #! A bounded tree query.
-string_graph_score graph_query : {name} [operation={operation}]
+define graph_query : {name} = {operation}()
 """
     printed = module_to_source(parse(source))
     declaration = next(
@@ -95,9 +95,7 @@ string_graph_score graph_query : {name} [operation={operation}]
 
 
 def test_authored_handler_identity_checks_the_objective_and_target():
-    module = _module(
-        "string_graph_score query : LogWeight [operation=tree_partition]\n"
-    )
+    module = _module("define query : LogWeight = tree_partition()\n")
     wrong = _request(LOG_PROB, (0,))
     provider = TreeStringGraphRuntimeProvider.for_score(
         "query", wrong, {_TIED: torch.tensor(-1.0), _UNIT: torch.tensor(0.0)}
@@ -125,16 +123,16 @@ def test_authored_handler_identity_checks_the_objective_and_target():
     ("source", "diagnostic"),
     (
         (
-            "string_graph_score bad : Real [operation=tree_log_prob]\n",
+            "define bad : Real = tree_log_prob()\n",
             "tree word score requires a LogWeight",
         ),
         (
-            "string_graph_score bad : Bool [operation=tree_partition]\n",
+            "define bad : Bool = tree_partition()\n",
             "string graph score requires a Real or LogWeight",
         ),
         (
-            "relation_score same : Real [operation=pair_weight]\n"
-            "string_graph_score same : Real [operation=tree_partition]\n",
+            "define same : Real = pair_weight()\n"
+            "define same : Real = tree_partition()\n",
             "duplicate computation",
         ),
     ),

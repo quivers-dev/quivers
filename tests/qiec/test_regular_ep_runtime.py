@@ -172,7 +172,7 @@ string_graph latent
     factor left_prior(x)
     factor right_prior(y)
 
-string_graph_score partition : LogWeight [operation=tree_partition, graph=latent]
+define partition : LogWeight = tree_partition(latent)
 """
 
 

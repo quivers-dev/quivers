@@ -71,12 +71,12 @@ relation aligner [algebra=logprob, states=4]
     final 2 [weight=unit_weight]
     final 3 [weight=bonus]
 
-relation_score left_partition : LogWeight [operation=pair_weight, relation=aligner]
-relation_score right_partition : LogWeight [operation=pair_weight, relation=aligner]
-relation_score left_entropy : Real [operation=path_entropy, relation=aligner]
-relation_score right_entropy : Real [operation=path_entropy, relation=aligner]
-relation_score left_loss : Real [operation=expected_path_cost, relation=aligner]
-relation_score right_loss : Real [operation=expected_path_cost, relation=aligner]
+define left_partition : LogWeight = pair_weight(aligner)
+define right_partition : LogWeight = pair_weight(aligner)
+define left_entropy : Real = path_entropy(aligner)
+define right_entropy : Real = path_entropy(aligner)
+define left_loss : Real = expected_path_cost(aligner)
+define right_loss : Real = expected_path_cost(aligner)
 
 define temper(log_mass : LogWeight, entropy : Real, gamma : Real) : Real !{} =
     return exp(gamma * (weight_value(log_mass) - entropy) + entropy)

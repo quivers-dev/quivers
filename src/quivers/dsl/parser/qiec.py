@@ -110,10 +110,8 @@ _QIEC_STATEMENT_KINDS = frozenset(
         "relation_decl",
         "relation_compose_decl",
         "relation_transform_decl",
-        "relation_score_decl",
         "score_binding_decl",
         "string_graph_decl",
-        "string_graph_score_decl",
     }
 )
 
@@ -282,29 +280,38 @@ def _walk_qiec_statement(t: _Tree, vid: str):
             line=line,
             col=col,
         )
-    relation_operation = (
-        t.field(vid, "relation_operation") if kind == "score_binding_decl" else None
-    )
-    if kind == "relation_score_decl" or relation_operation is not None:
-        relation = t.field(vid, "relation")
-        operation = (
-            _field_text(t, vid, "operation")
-            if relation_operation is None
-            else t.text(relation_operation)
-        )
-        return QiecRelationScoreDecl(
-            name=_field_text(t, vid, "name"),
-            result_type=_walk_type(t, _required_field(t, vid, "result")),
+    if kind == "score_binding_decl":
+        name = _field_text(t, vid, "name")
+        result_type = _walk_type(t, _required_field(t, vid, "result"))
+        relation_operation = t.field(vid, "relation_operation")
+        if relation_operation is not None:
+            relation = t.field(vid, "relation")
+            return QiecRelationScoreDecl(
+                name=name,
+                result_type=result_type,
+                operation=cast(
+                    Literal[
+                        "pair_weight",
+                        "conditional_log_prob",
+                        "path_entropy",
+                        "expected_path_cost",
+                    ],
+                    t.text(relation_operation),
+                ),
+                relation=None if relation is None else t.text(relation),
+                docs=docs,
+                line=line,
+                col=col,
+            )
+        graph = t.field(vid, "graph")
+        return QiecStringGraphScoreDecl(
+            name=name,
+            result_type=result_type,
             operation=cast(
-                Literal[
-                    "pair_weight",
-                    "conditional_log_prob",
-                    "path_entropy",
-                    "expected_path_cost",
-                ],
-                operation,
+                Literal["tree_partition", "tree_log_prob"],
+                _field_text(t, vid, "graph_operation"),
             ),
-            relation=None if relation is None else t.text(relation),
+            graph=None if graph is None else t.text(graph),
             docs=docs,
             line=line,
             col=col,
@@ -334,23 +341,6 @@ def _walk_qiec_statement(t: _Tree, vid: str):
                 )
                 for child in t.fields(vid, "factors")
             ),
-            docs=docs,
-            line=line,
-            col=col,
-        )
-    if kind in ("string_graph_score_decl", "score_binding_decl"):
-        graph = t.field(vid, "graph")
-        operation_field = (
-            "graph_operation" if kind == "score_binding_decl" else "operation"
-        )
-        return QiecStringGraphScoreDecl(
-            name=_field_text(t, vid, "name"),
-            result_type=_walk_type(t, _required_field(t, vid, "result")),
-            operation=cast(
-                Literal["tree_partition", "tree_log_prob"],
-                _field_text(t, vid, operation_field),
-            ),
-            graph=None if graph is None else t.text(graph),
             docs=docs,
             line=line,
             col=col,

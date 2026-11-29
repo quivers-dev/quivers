@@ -38,8 +38,8 @@ string_graph model
     variable output_word : Letters
     factor channel(input_word, output_word)
 
-relation_score conditional : LogWeight [operation=conditional_log_prob, relation=channel]
-string_graph_score posterior : LogWeight [operation=tree_log_prob, graph=model]
+define conditional : LogWeight = conditional_log_prob(channel)
+define posterior : LogWeight = tree_log_prob(model)
 """
 
 
