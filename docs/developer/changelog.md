@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Byte-bound target evidence.** Verify the artifact presented for execution against fresh canonical emission and the existing target receipt.
+- **Affine mixed inference.** Execute local zero-or-one-shot scalar control, retain only reached sample sites, and differentiate the resulting weighted histories.
 - **Mixed gradient through authored scalar control.** Replay a finite Bernoulli gate and evaluate the regular Normal pathwise draw through a checked local linear handler.
 - **Checked ranked finite-answer export.** Run finite tabulation, then emit its typed result using the original entry identity. Addressed-trace export refuses.
 - **Ordered two-shot reverse quotients.** Differentiate strict scalar division within the selected shots and at their join while preserving reached failures and operand order.

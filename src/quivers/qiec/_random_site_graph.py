@@ -34,6 +34,12 @@ from quivers.qiec.types import BOOL, REAL, UNIT, TypeApplication, TypeExpr
 
 type _Address = tuple[str, tuple[tuple[str, str | int], ...], tuple[int, ...]]
 
+_AT_MOST_ONE_RESUME = (
+    ResumptionGrade.ZERO,
+    ResumptionGrade.AFFINE,
+    ResumptionGrade.LINEAR,
+)
+
 
 def _random_computation(
     module: QiecModule,
@@ -91,7 +97,7 @@ def _check_first_order_graph(
     allow_closed_cases: bool = False,
     allow_shot_scopes: bool = False,
     allow_authored_control: bool = False,
-    require_linear_control: bool = False,
+    require_at_most_one_resume: bool = False,
 ) -> None:
     """Check the reachable graph of a first-order single-instance entry.
 
@@ -116,8 +122,8 @@ def _check_first_order_graph(
     allow_authored_control : bool
         Admit total monomorphic handlers on non-Random instances whose
         clauses introduce no effects, and their discharged shot scopes.
-    require_linear_control : bool
-        Require grade one for every clause of admitted authored control.
+    require_at_most_one_resume : bool
+        Limit each admitted authored clause to grade zero, affine or one.
 
     Raises
     ------
@@ -220,10 +226,12 @@ def _check_first_order_graph(
                     f"{fragment} needs total authored scalar control on a non-Random "
                     "instance, with no effects introduced by its clauses"
                 )
-            if require_linear_control and any(
-                clause.grade is not ResumptionGrade.LINEAR for clause in handler.clauses
+            if require_at_most_one_resume and any(
+                clause.grade not in _AT_MOST_ONE_RESUME for clause in handler.clauses
             ):
-                raise JvpUnsupported(f"{fragment} requires grade-one authored control")
+                raise JvpUnsupported(
+                    f"{fragment} requires at most one resumption per authored clause"
+                )
             pending.append((caller, term.computation))
             if handler.id not in seen_handlers:
                 seen_handlers.add(handler.id)
