@@ -395,19 +395,70 @@ the named prefix. Its action takes the original typed child proof. The
 action installs the named handler on the named instance around one call
 of the same interpretation on that child.
 
-In the previous example, the following interpretation and action can replace
-`meaning` and the explicit child scope. The caller interprets the
-`unprefix` proof directly in place of calling `reflect_child`.
+This version fixes the inner setting at 0.25. The caller passes the
+`unprefix` proof directly to `meaning`, and the selected action installs
+the handler before interpreting the child.
 
 ```qvr
+object Token : FinSet 2
+object Result : Real 1
+
+deduction Prefix : Token -> Token [semiring=LogProb, start=S]
+    atoms span, A, B, S, Wrap, lex
+    rule combine : span(I, K, Wrap(A), lex), span(K, J, Wrap(B), lex) |- span(I, J, Wrap(S), lex)
+    rule unprefix : span(I, J, Wrap(S), lex) |- span(I, J, S, lex)
+    lexicon
+        "x" : Wrap(A) = lex
+        "y" : Wrap(B) = lex
+
+effect Inspect
+    read : Unit -> Real
+
+instance cell : Inspect
+instance random : Random
+
+handler read_env for Inspect : Real -> Real with (setting : Real) [coverage=total, forwards=none, implementation=authored]
+    return value =>
+        return value
+    read resumes 1 =>
+        resume(setting)
+
 interpret meaning [pre_fold=unprefix(Wrap, cell, read_env)] : Prefix -> Real
     rule combine = combine_meanings
     rule unprefix = close_meaning
     axiom span = read_token
 
+define combine_meanings(left : Real, right : Real) : Real !{} =
+    return left + 2.0 * right
+
+define read_token(token : String) : Real !{cell, random} =
+    let setting <- perform cell.read()
+    if token == "x" then
+        let bit <- perform random.sample[Bool](site("lexical"), Bernoulli(setting))
+        return setting + real(bit)
+    else
+        return setting + 1.0
+
 define close_meaning[a : Nat, b : Nat](child : Prefix__SpanProof(a, b, Wrap(S), lex)) : Real !{random} =
     handle cell with read_env(0.25) in
         meaning[a, b, Wrap(S), lex](child)
+
+define collect(rows : Prefix__Proofs, outside : Real) : Real !{random} =
+    handle cell with read_env(outside) in
+        case rows motive => Real
+            Prefix__proof_end =>
+                return 0.0
+            Prefix__proof_entry[i, j, category, form](proof, weight, tail) =>
+                let exterior <- perform cell.read()
+                let first <- meaning[i, j, category, form](proof)
+                return 10.0 * exterior + first + 1.0
+
+program read_prefix(outside : Real) : Token -> Result
+    let proofs = parse_proofs(Prefix, sentence, 1)
+    let result <- collect(proofs, outside)
+    return result
+
+export read_prefix
 ```
 
 This form checks literal handler arguments, total coverage, one tail
