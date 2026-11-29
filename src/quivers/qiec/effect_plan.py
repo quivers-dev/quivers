@@ -57,6 +57,7 @@ from quivers.qiec.effect_stage_schema import (
     _TargetProjection,
     _validate_claim_limits,
 )
+from quivers.qiec.execution import ExecutionResult, run_named
 from quivers.qiec.finite_bernoulli_batch import (
     BernoulliBatchPlan,
     BernoulliRowReplay,
@@ -1003,6 +1004,91 @@ class EffectPlan:
         if observed != evidence:
             raise ValueError("ranked weighted addresses disagree with checked source")
         return observed
+
+    def check_ranked_weighted_observation(
+        self,
+        algebra: FiniteAlgebra,
+        *,
+        observation: Literal["finite-answer", "addressed-trace"],
+        formal_base: FiniteAlgebra | None = None,
+        max_checks: int = 65_536,
+        max_weighted_state_cells: int = 65_536,
+        max_formal_checks: int = 65_536,
+        fuel: int = 65_536,
+    ) -> (
+        tuple[
+            Literal["ranked-weighted-state-tabulation"], RankedWeightedEliminationCheck
+        ]
+        | tuple[Literal["reference"], ExecutionResult]
+    ):
+        """Select and execute the ranked stage for the requested observation.
+
+        A finite answer uses the certified ordered arithmetic of the ranked
+        state table. An addressed trace uses the original checked source to
+        observe every dynamic event, including calls and resumption paths.
+
+        Parameters
+        ----------
+        algebra : FiniteAlgebra
+            The named operations of the ranked weighted handler. The
+            finite-answer query also checks the declared algebra and units.
+        observation : {"finite-answer", "addressed-trace"}
+            The exact finite answer or the original addressed execution.
+        formal_base : FiniteAlgebra or None
+            An optional base for a finite-answer query's formal dual proof.
+        max_checks, max_weighted_state_cells, max_formal_checks : int
+            The operator proof, state-cell and formal dual budgets for a
+            finite-answer query.
+        fuel : int
+            The step limit for the complete reference invocation or for
+            each checked call in finite tabulation.
+
+        Returns
+        -------
+        tuple
+            The selected stage and its actual result.
+
+        Raises
+        ------
+        ValueError
+            If the observation, options or a relevant limit is invalid.
+        FiniteLawUnsupported
+            If the selected source is outside the checked ranked fragment.
+        FiniteAlgebraLawError
+            If a finite answer requires an algebra equation that fails.
+        FiniteLawLimit
+            If finite proof or tabulation exceeds its bound.
+        ExecutionFailure
+            If the addressed reference invocation fails or exhausts its fuel.
+        """
+        if observation == "finite-answer":
+            result = self.check_ranked_weighted_elimination(
+                algebra,
+                formal_base=formal_base,
+                max_checks=max_checks,
+                max_weighted_state_cells=max_weighted_state_cells,
+                max_formal_checks=max_formal_checks,
+                fuel=fuel,
+            )
+            return result.stage, result
+        if observation != "addressed-trace":
+            raise ValueError(f"unknown ranked weighted observation {observation!r}")
+        if formal_base is not None:
+            raise ValueError(
+                "formal dual reporting requires the finite-answer observation"
+            )
+
+        if not isinstance(algebra, FiniteAlgebra):
+            raise FiniteLawUnsupported(
+                "ranked observation needs a declared finite algebra"
+            )
+        _validate_limit("fuel", fuel)
+        self.check_ranked_weighted_addresses(algebra)
+        source = self.bundle.module
+        owner = next(
+            item for item in source.computations if item.id == self.computation
+        )
+        return "reference", run_named(source, owner.name, fuel=fuel, record_trace=True)
 
     def check_ranked_weighted_elimination(
         self,
