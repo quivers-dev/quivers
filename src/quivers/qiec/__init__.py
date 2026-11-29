@@ -524,6 +524,10 @@ from quivers.qiec.kinds import (
     UserIndexSort,
     validate_telescope,
 )
+from quivers.qiec.least_fixed_points import (
+    ExactLeastFixedPointGradient,
+    exact_least_fixed_point_gradient,
+)
 from quivers.qiec.laws import (
     FiniteLawCounterexample,
     FiniteLawDecision,
@@ -941,6 +945,7 @@ __all__ = [
     "ExactGradient",
     "ExactImplicitCertificate",
     "ExactImplicitGradient",
+    "ExactLeastFixedPointGradient",
     "ExactJvp",
     "ExactMixedDerivative",
     "ExecutionFailure",
@@ -1245,6 +1250,7 @@ __all__ = [
     "exact_implicit_gradient",
     "exact_normal_checkpointed_gradient",
     "exact_jvp",
+    "exact_least_fixed_point_gradient",
     "exact_mixed_derivative",
     "family",
     "foreign_handler_configuration",

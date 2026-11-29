@@ -185,6 +185,19 @@ evaluation and target emission retain their existing behavior.
 
 ::: quivers.qiec.differentiation
 
+### Least fixed points of polynomial maps
+
+`exact_least_fixed_point_gradient` checks an exact positive state against a
+tuple of ordinary scalar QVR components. The component polynomials must
+remain nonnegative on the nonnegative orthant for parameters near the
+requested point. A positive vector with $DF(x)v < v$ certifies contraction
+on the order interval below the checked fixed point. The resulting Jacobian
+is the derivative of the least solution and solves
+$(I - DF(x))D_\theta x = D_\theta F(x)$. At criticality this route refuses.
+The candidate state and the vector are inputs to the check.
+
+::: quivers.qiec.least_fixed_points
+
 ### Checkpointed scalar iterations
 
 `exact_checkpointed_gradient` differentiates a finite sequence of

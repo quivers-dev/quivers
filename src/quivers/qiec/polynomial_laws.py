@@ -426,22 +426,26 @@ class _PolynomialRing:
 
 
 class _Normalizer(_PolynomialRing):
-    """Normalize two computations in one polynomial ring.
+    """Normalize checked scalar computations in one polynomial ring.
 
     Parameters
     ----------
-    discharged : DischargedModule
-        The module after supported authored handlers are discharged.
+    source : DischargedModule or QiecModule
+        The checked source and its discharge obstacles, if it was discharged.
+        A bare module must already have pure reachable computation bodies.
     width : int
         The number of scalar variables.
     max_work : int
         The normalization and witness work budget.
     """
 
-    def __init__(self, discharged: DischargedModule, width: int, max_work: int) -> None:
+    def __init__(
+        self, source: DischargedModule | QiecModule, width: int, max_work: int
+    ) -> None:
         super().__init__(width, max_work)
-        self.discharged = discharged
-        self.computations = {item.id: item for item in discharged.module.computations}
+        self.discharged = source if isinstance(source, DischargedModule) else None
+        module = source.module if isinstance(source, DischargedModule) else source
+        self.computations = {item.id: item for item in module.computations}
 
     def check_source(
         self,
@@ -736,7 +740,11 @@ class _Normalizer(_PolynomialRing):
             fragment, or the call would re-enter it recursively.
         """
         _scalar(declaration)
-        obstacle = self.discharged.obstacle(declaration.name)
+        obstacle = (
+            self.discharged.obstacle(declaration.name)
+            if self.discharged is not None
+            else None
+        )
         if obstacle is not None:
             raise PolynomialLawUnsupported(f"`{declaration.name}` {obstacle.reason}")
         if declaration.id in active:
