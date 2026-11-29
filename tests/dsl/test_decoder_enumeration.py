@@ -35,14 +35,14 @@ handler integrate for Random : LogWeight -> LogWeight [coverage=total, implement
 define score_one(code : Tensor[Real]([2]), y : Real) : LogWeight !{random} =
     let point <- draw(code)
     let encoded <- E__encode_value(point)
-    return log_prob(Normal(encoded[0], 1.0), y)
+    return log_prob(Normal(loc=encoded[0], scale=1.0), y)
 
 define score_two(code : Tensor[Real]([2]), y : Real) : LogWeight !{random} =
     let first <- draw(code)
     let second <- draw(code)
     let first_code <- E__encode_value(first)
     let second_code <- E__encode_value(second)
-    return log_prob(Normal(first_code[0] + second_code[0], 1.0), y)
+    return log_prob(Normal(loc=first_code[0] + second_code[0], scale=1.0), y)
 
 define integrate_one(code : Tensor[Real]([2]), y : Real) : LogWeight !{} =
     handle random with integrate in
@@ -55,7 +55,7 @@ define integrate_two(code : Tensor[Real]([2]), y : Real) : LogWeight !{} =
 define score_external(law : Sampleable[Tiny__TermValue], y : Real) : LogWeight !{random} =
     let point <- perform random.sample[Tiny__TermValue](site("given"), law)
     let encoded <- E__encode_value(point)
-    return log_prob(Normal(encoded[0], 1.0), y)
+    return log_prob(Normal(loc=encoded[0], scale=1.0), y)
 
 define integrate_external(law : Sampleable[Tiny__TermValue], y : Real) : LogWeight !{} =
     handle random with integrate in

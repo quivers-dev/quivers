@@ -33,11 +33,11 @@ define payoff(x : Real) : Real !{} =
     return x * x * x
 
 define soft(p : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("soft"), RelaxedBernoulli(1.0, p))
+    let x <- perform random.sample[Real](site("soft"), RelaxedBernoulli(temperature=1.0, probs=p))
     payoff(x)
 
 define hard(p : Real) : Real !{random} =
-    let x <- perform random.sample[Bool](site("hard"), Bernoulli(p))
+    let x <- perform random.sample[Bool](site("hard"), Bernoulli(probs=p))
     if x then
         payoff(1.0)
     else

@@ -161,6 +161,7 @@ def test_chain_has_every_release_and_explicit_head_terminus() -> None:
         "v0.70.0",
         "weighted-total-long",
         "legacy-score-heads",
+        "v0.71.0",
         "HEAD",
     )
     assert CHAIN[-len(recent_revisions) :] == recent_revisions
@@ -338,9 +339,12 @@ def test_vcs_coverage_spans_every_chain_edge() -> None:
         assert not by_edge[edge].removed_rules
     weighted = by_edge["weighted-total-long", "legacy-score-heads"]
     assert weighted.removed_rules == ("qiec_weighted_total_head",)
-    scores = by_edge["legacy-score-heads", "HEAD"]
+    scores = by_edge["legacy-score-heads", "v0.71.0"]
     assert scores.removed_rules == ("relation_score_decl", "string_graph_score_decl")
     assert not scores.uncovered_removed
+    law_values = by_edge["v0.71.0", "HEAD"]
+    assert "let_named_argument" in law_values.added_rules
+    assert not law_values.removed_rules
 
 
 def test_v018_to_v019_additive_hop_is_byte_preserving_and_validated() -> None:

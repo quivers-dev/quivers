@@ -39,11 +39,11 @@ handler change_location for Adjust : Real -> Real with (bias : Real) [coverage=t
         resume(v + bias)
 
 define subject(p : Real, m : Real, s : Real, c : Real) : Real !{random} =
-    let keep <- perform random.sample[Bool](site("coin"), Bernoulli(p))
+    let keep <- perform random.sample[Bool](site("coin"), Bernoulli(probs=p))
     if keep then
         handle adjust with change_location(c) in
             let location <- perform adjust.shift(m)
-            let y <- perform random.sample[Real](site("noise"), Normal(location, s))
+            let y <- perform random.sample[Real](site("noise"), Normal(loc=location, scale=s))
             return y * y
     else
         return m

@@ -33,14 +33,14 @@ _SOURCE = """
 instance random : Random
 
 define kink(location : Real, scale : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("noise"), Normal(location, scale))
+    let x <- perform random.sample[Real](site("noise"), Normal(loc=location, scale=scale))
     if x > 1.0 then
         return 1.0 + 3.0 * (x - 1.0)
     else
         return 1.0 + 0.5 * (x - 1.0)
 
 define subject(p : Real, m : Real, s : Real, c : Real) : Real !{random} =
-    let keep <- perform random.sample[Bool](site("coin"), Bernoulli(p))
+    let keep <- perform random.sample[Bool](site("coin"), Bernoulli(probs=p))
     if keep then
         kink(m + c, s)
     else

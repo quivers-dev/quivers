@@ -30,14 +30,14 @@ define enabled(bit : Bool, weight : Real) : Real !{} =
         return 0.0
 
 define mixed(p : Real, q : Real, r : Real, m : Real, s : Real, t : Real, k : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(m, s))
-    let e <- perform random.sample[Bool](site("e"), Bernoulli(p))
-    let b <- perform random.sample[Bool](site("b"), Bernoulli(q))
-    let c <- perform random.sample[Bool](site("c"), Bernoulli(r))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=m, scale=s))
+    let e <- perform random.sample[Bool](site("e"), Bernoulli(probs=p))
+    let b <- perform random.sample[Bool](site("b"), Bernoulli(probs=q))
+    let c <- perform random.sample[Bool](site("c"), Bernoulli(probs=r))
     let a <- enabled(e, 1.0)
     let f <- enabled(b, 2.0)
     let g <- enabled(c, 4.0)
-    let y <- perform random.sample[Real](site("y"), Normal(k * x, t))
+    let y <- perform random.sample[Real](site("y"), Normal(loc=k * x, scale=t))
     return (a + f + g) * (x * y + k * y * y) + t * x
 
 effect_law continuous_score [computation=mixed, site="x", estimator=score]

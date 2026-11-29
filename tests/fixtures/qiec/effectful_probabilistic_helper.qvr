@@ -11,10 +11,10 @@ instance score : Score
 define account[s : Status](m : Measurement(s), location : Real, spread : Real) : Real !{random, score} =
     case m motive (t : Status) => Real
         Present(value) =>
-            perform score.add(log_prob(Normal(location, spread), value))
+            perform score.add(log_prob(Normal(loc=location, scale=spread), value))
             return value
         Absent =>
-            let drawn <- perform random.sample[Real](site("predicted"), Normal(location, spread))
+            let drawn <- perform random.sample[Real](site("predicted"), Normal(loc=location, scale=spread))
             return drawn
 
 object Group : FinSet 3

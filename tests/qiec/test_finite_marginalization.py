@@ -19,7 +19,7 @@ _SOURCE = """
 instance random : Random
 
 define coin(p : Real) : Bool !{random} =
-    perform random.sample[Bool](site("coin"), Bernoulli(p))
+    perform random.sample[Bool](site("coin"), Bernoulli(probs=p))
 
 define adaptive(p : Real, x : Real) : Real !{random} =
     let selected <- coin(p)

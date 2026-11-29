@@ -22,7 +22,7 @@ _SOURCE = """
 instance random : Random
 
 define coin(p : Real) : Bool !{random} =
-    perform random.sample[Bool](site("coin"), Bernoulli(p))
+    perform random.sample[Bool](site("coin"), Bernoulli(probs=p))
 
 define observed(p : Real, x : Real, tilt : Real) : Real !{random} =
     let a <- coin(p)
@@ -37,13 +37,13 @@ define observed(p : Real, x : Real, tilt : Real) : Real !{random} =
 
 define alternative(p : Real, side : Real) : Real !{random} =
     if side > 0.0 then
-        let bit <- perform random.sample[Bool](site("left"), Bernoulli(p))
+        let bit <- perform random.sample[Bool](site("left"), Bernoulli(probs=p))
         if bit then
             return 3.0
         else
             return 2.0
     else
-        let bit <- perform random.sample[Bool](site("right"), Bernoulli(p))
+        let bit <- perform random.sample[Bool](site("right"), Bernoulli(probs=p))
         if bit then
             return 3.0
         else

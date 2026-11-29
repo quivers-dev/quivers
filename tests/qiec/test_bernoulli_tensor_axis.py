@@ -37,7 +37,7 @@ _SOURCE = """
 instance random : Random
 
 define toss(p : Real) : Bool !{random} =
-    perform random.sample[Bool](site("toss"), Bernoulli(p))
+    perform random.sample[Bool](site("toss"), Bernoulli(probs=p))
 
 define unit(s : Real, p : Real, x : Real) : Real !{random} =
     let earlier <- toss(p)

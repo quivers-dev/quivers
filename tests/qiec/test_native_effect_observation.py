@@ -41,7 +41,7 @@ _INLINE = (
 define row(p : Real, w : Real) : Real !{random} =
     handle gate with adjust in
         let chance <- perform gate.tune(p)
-        let coin <- perform random.sample[Bool](site("coin"), Bernoulli(chance))
+        let coin <- perform random.sample[Bool](site("coin"), Bernoulli(probs=chance))
         if coin then
             return p + w
         else

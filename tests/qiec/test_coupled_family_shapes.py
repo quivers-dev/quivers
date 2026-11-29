@@ -139,7 +139,7 @@ program model[k:Nat](a:Tensor[Real]([k]),b:Tensor[Real]([8])):Out->Out
 
 def test_ordinary_computation_uses_the_same_affine_sample_signature():
     source = """define law[d:Nat](loc:Tensor[Real]([d]),chol:Tensor[Real]([d,d])) : Sampleable[Tensor[Real]([nat_add(d,1)])] !{} =
-    return AdditiveLogRatioNormal(loc, chol)
+    return AdditiveLogRatioNormal(loc=loc, scale_tril=chol)
 """
     Compiler(parse(source)).qiec_module
     with pytest.raises(QiecDiagnosticError, match="returns.*nat_add.*expected"):

@@ -197,3 +197,43 @@ loss grouped
             (identifier))))
       (let_var
         (identifier)))))
+
+==================
+nested named law arguments
+==================
+
+define law() : Sampleable[Real] !{} =
+    return Restrict(base=Normal(scale=1.0, loc=0.0), low=-1.0)
+
+---
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_type_application
+      (identifier)
+      (qiec_static_argument
+        (qiec_type_name
+          (identifier))))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_call
+        (identifier)
+        (let_named_argument
+          (identifier)
+          (let_call
+            (identifier)
+            (let_named_argument
+              (identifier)
+              (let_literal
+                (float)))
+            (let_named_argument
+              (identifier)
+              (let_literal
+                (float)))))
+        (let_named_argument
+          (identifier)
+          (let_unary
+            (let_literal
+              (float))))))))

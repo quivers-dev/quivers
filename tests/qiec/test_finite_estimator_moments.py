@@ -25,21 +25,21 @@ _SOURCE = """\
 instance random : Random
 
 define child(q : Real, s : Real) : Real !{random} =
-    let bit <- perform random.sample[Bool](site("child"), Bernoulli(q))
+    let bit <- perform random.sample[Bool](site("child"), Bernoulli(probs=q))
     if bit then
         return q + 2.0 * s
     else
         return q - s
 
 define rooted(p : Real, q : Real, s : Real) : Real !{random} =
-    let bit <- perform random.sample[Bool](site("root"), Bernoulli(p))
+    let bit <- perform random.sample[Bool](site("root"), Bernoulli(probs=p))
     if bit then
         child(q, 3.0 * s)
     else
         child(q, s)
 
 define rare(p : Real) : Real !{random} =
-    let bit <- perform random.sample[Bool](site("rare"), Bernoulli(p))
+    let bit <- perform random.sample[Bool](site("rare"), Bernoulli(probs=p))
     if bit then
         return 1.0
     else

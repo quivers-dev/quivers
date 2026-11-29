@@ -80,13 +80,13 @@ interpret meaning [pre_fold=diamond(S, S, cell, thread, false)] : chart -> Bool
 define read_word(token : String) : Bool !{cell, bias, random} =
     if token == "verb" then
         let p <- perform bias.rate()
-        let value <- perform random.sample[Bool](site("written"), Bernoulli(p))
+        let value <- perform random.sample[Bool](site("written"), Bernoulli(probs=p))
         perform cell.write(value)
         return value
     else
         let current <- perform cell.read()
         let q = 0.25 + 0.25 * real(current)
-        perform random.sample[Bool](site("interpreted"), Bernoulli(q))
+        perform random.sample[Bool](site("interpreted"), Bernoulli(probs=q))
 
 define combine(left : Bool, right : Bool) : Bool !{} =
     if right then

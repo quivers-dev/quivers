@@ -37,7 +37,7 @@ instance random : Random
 instance score : Score
 
 define draw(m : Real, s : Real) : Real !{random} =
-    perform random.sample[Real](site("reading"), Normal(m, s))
+    perform random.sample[Real](site("reading"), Normal(loc=m, scale=s))
 
 define pathwise(m : Real, s : Real, t : Real, k : Real) : Real !{random} =
     let x <- draw(m, s)
@@ -78,14 +78,14 @@ object Output : Real 1
 instance random : Random
 
 define shifted(location : Real, scale : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(location, scale))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=location, scale=scale))
     if x > 2.0 then
         return 1.0 + 3.0 * (x - 2.0)
     else
         return 1.0 + 0.5 * (x - 2.0)
 
 define step(location : Real, scale : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(location, scale))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=location, scale=scale))
     if x > 0.0 then
         return 1.0
     else

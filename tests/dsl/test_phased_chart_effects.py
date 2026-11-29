@@ -72,7 +72,7 @@ interpret meaning [pre_fold=eject(Dia, cell, thread)] : Phased -> __VALUE__
 define lexical(token : String) : __VALUE__ !{bias, random} =
     if token == "seed" then
         let p <- perform bias.rate()
-        let a <- perform random.sample[Bool](site("lexical"), Bernoulli(p))
+        let a <- perform random.sample[Bool](site("lexical"), Bernoulli(probs=p))
         return (a, false, false, false, false, false, false)
     else
         let e = token == "context_true"

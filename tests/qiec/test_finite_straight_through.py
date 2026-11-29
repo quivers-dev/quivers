@@ -27,7 +27,7 @@ define payoff(x : Real, p : Real, t : Real) : Real !{} =
     return x * x * x + t * x
 
 define subject(p : Real, t : Real) : Real !{random} =
-    let chosen <- perform random.sample[Bool](site("coin"), Bernoulli(p))
+    let chosen <- perform random.sample[Bool](site("coin"), Bernoulli(probs=p))
     payoff(real(chosen), p, t)
 
 define wrong_fixed_value(x : Real, p : Real, t : Real) : Real !{} =

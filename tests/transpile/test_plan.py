@@ -374,7 +374,7 @@ define shift(x : Real, k : Real) : Real !{} =
     return x + k
 
 define noisy(x : Real) : Real !{random} =
-    let y <- perform random.sample[Real](site("noise"), Normal(x, 0.1))
+    let y <- perform random.sample[Real](site("noise"), Normal(loc=x, scale=0.1))
     return y
 
 instance random : Random

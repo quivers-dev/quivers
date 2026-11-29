@@ -31,7 +31,7 @@ handler replayed for Random : Real -> Real [coverage=total, implementation=forei
     sample resumes 1
 
 define toss(p : Real) : Bool !{random} =
-    perform random.sample[Bool](site("toss"), Bernoulli(p))
+    perform random.sample[Bool](site("toss"), Bernoulli(probs=p))
 
 define row(s : Real, p : Real, x : Real) : Real !{random} =
     let a <- toss(p)

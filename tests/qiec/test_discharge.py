@@ -180,25 +180,25 @@ define flat(x : Real) : Real !{random} =
     handle branch with twice in
         let first <- perform branch.split(x)
         let second <- perform branch.split(first)
-        let z <- perform random.sample[Real](site("z"), Normal(second, 1.0))
+        let z <- perform random.sample[Real](site("z"), Normal(loc=second, scale=1.0))
         return z
 
 define branch_shots(x : Real) : Real !{random} =
     handle branch with guarded_shots in
         let v <- perform branch.split(x)
-        let z <- perform random.sample[Real](site("z"), Normal(v, 1.0))
+        let z <- perform random.sample[Real](site("z"), Normal(loc=v, scale=1.0))
         return z
 
 define logged(x : Real) : Real !{random, score} =
     handle branch with logged_shots in
         let v <- perform branch.split(x)
-        let z <- perform random.sample[Real](site("z"), Normal(v, 1.0))
+        let z <- perform random.sample[Real](site("z"), Normal(loc=v, scale=1.0))
         return z
 
 define relay_score(x : Real) : Real !{random, score} =
     handle relay with identity in
         let z <- perform relay.pass(x)
-        let w <- perform random.sample[Real](site("w"), Normal(z, 1.0))
+        let w <- perform random.sample[Real](site("w"), Normal(loc=z, scale=1.0))
         perform score.add(weight(w))
         return w
 
@@ -206,14 +206,14 @@ define mixed_omega(x : Real) : Real !{outside_branch, random} =
     handle branch with guarded_shots in
         let first <- perform branch.split(x)
         let second <- perform outside_branch.split(first)
-        let z <- perform random.sample[Real](site("mixed"), Normal(second, 1.0))
+        let z <- perform random.sample[Real](site("mixed"), Normal(loc=second, scale=1.0))
         return z
 
 define mixed_linear(x : Real) : Real !{relay, random} =
     handle branch with guarded_shots in
         let first <- perform branch.split(x)
         let second <- perform relay.pass(first)
-        let z <- perform random.sample[Real](site("mixed"), Normal(second, 1.0))
+        let z <- perform random.sample[Real](site("mixed"), Normal(loc=second, scale=1.0))
         return z
 
 define flat_run(x : Real) : Real * LogWeight !{} =
@@ -1038,7 +1038,7 @@ define scoped_run(x : Real) : Real * LogWeight !{} =
 
 define scoped_draw(x : Real) : Real !{branch, random} =
     let y <- perform branch.split(x)
-    let z <- perform random.sample[Real](site("inside"), Normal(y, 1.0))
+    let z <- perform random.sample[Real](site("inside"), Normal(loc=y, scale=1.0))
     return z
 
 define scoped_shots(x : Real) : Real !{random} =

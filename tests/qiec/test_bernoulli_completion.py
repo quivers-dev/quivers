@@ -30,12 +30,12 @@ object Output : Real 1
 instance random : Random
 
 define trial(p : Real, a : Real, b : Real) : Real !{random} =
-    let choice <- perform random.sample[Bool](site("choice"), Bernoulli(p))
+    let choice <- perform random.sample[Bool](site("choice"), Bernoulli(probs=p))
     if choice then
-        let x <- perform random.sample[Bool](site("left"), Bernoulli(a))
+        let x <- perform random.sample[Bool](site("left"), Bernoulli(probs=a))
         return 2.0 * real(x) + a
     else
-        let y <- perform random.sample[Bool](site("right"), Bernoulli(b))
+        let y <- perform random.sample[Bool](site("right"), Bernoulli(probs=b))
         return 3.0 * real(y) - b
 
 program tested(p : Real, a : Real, b : Real) : UnitInput -> Output

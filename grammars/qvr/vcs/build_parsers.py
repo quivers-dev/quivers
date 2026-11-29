@@ -50,6 +50,7 @@ def _materialise_tag(tag: str, dest: Path) -> None:
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True, exist_ok=True)
+    # Exclude old snapshots before extracting them into the new snapshot.
     archive = subprocess.run(
         [
             "git",
@@ -59,6 +60,7 @@ def _materialise_tag(tag: str, dest: Path) -> None:
             "--format=tar",
             tag,
             "grammars/qvr",
+            ":(exclude)grammars/qvr/vcs",
         ],
         check=True,
         capture_output=True,
@@ -68,12 +70,6 @@ def _materialise_tag(tag: str, dest: Path) -> None:
         input=archive,
         check=True,
     )
-    # Tagged grammar trees contain the VCS itself.  A parser snapshot
-    # needs only the grammar source; retaining ``vcs/`` recursively
-    # embeds every prior parser and panproto object in each snapshot.
-    nested_vcs = dest / "vcs"
-    if nested_vcs.exists():
-        shutil.rmtree(nested_vcs)
 
 
 def _generate_parser(grammar_dir: Path) -> None:

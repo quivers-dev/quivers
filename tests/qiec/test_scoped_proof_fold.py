@@ -124,7 +124,7 @@ handler accumulate for Score : Real -> (Real * LogWeight) [coverage=total, imple
     add resumes 1
 
 define weighted_leaf(occurrence : String, value : Real) : Real !{score} =
-    perform score.add(log_prob(Normal(0.0, 1.0), value))
+    perform score.add(log_prob(Normal(loc=0.0, scale=1.0), value))
     return value
 """
 _RUNTIME = RuntimeConfiguration(

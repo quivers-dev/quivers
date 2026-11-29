@@ -10,6 +10,7 @@ from quivers.cli.migrations._common import (
 
 
 SOURCE_REVISION = "legacy-score-heads"
+TARGET_REVISION = "v0.71.0"
 
 _SCORE_FIELDS = {
     "relation_score_decl": (b"relation_score", "relation"),
@@ -82,7 +83,7 @@ def _score_edits(
 
 
 def migrate(source: bytes) -> bytes:
-    """Replace only the score heads and option delimiters, then validate HEAD."""
+    """Replace score heads and option delimiters at the frozen successor."""
     original = parse_validated_source(SOURCE_REVISION, source)
     view = SchemaView(original, source)
     edits = []
@@ -99,7 +100,7 @@ def migrate(source: bytes) -> bytes:
         cursor = end
     output.extend(source[cursor:])
     target = bytes(output)
-    parse_validated_source("HEAD", target, role="score-binding target")
+    parse_validated_source(TARGET_REVISION, target, role="score-binding target")
     return target
 
 

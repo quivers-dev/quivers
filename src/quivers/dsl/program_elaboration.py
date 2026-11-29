@@ -4367,6 +4367,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if (
             isinstance(step.value, LetExprCall)
             and step.value.func == "outcome_law"
+            and not step.value.arg_names
             and step.value.func not in self.computation_signatures
         ):
             if len(step.value.args) != 1:
@@ -4449,8 +4450,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             by a variable, or an argument after the input and the
             optional plate is not a pair of a string label and a value.
         """
-        if not isinstance(expr, LetExprCall) or (
-            expr.func != "parse" and expr.func not in NATIVE_DEDUCTION_CALLS
+        if (
+            not isinstance(expr, LetExprCall)
+            or expr.arg_names
+            or (expr.func != "parse" and expr.func not in NATIVE_DEDUCTION_CALLS)
         ):
             return None
         packed_boolean = expr.func in PACKED_BOOLEAN_CALLS
@@ -6299,6 +6302,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             morphism = self._function_morphism(candidate.func)
             if morphism is None:
                 return candidate
+            if candidate.arg_names:
+                self._fail(
+                    candidate,
+                    f"learned function {candidate.func!r} requires positional arguments",
+                    code="qiec-program",
+                )
             value, type_ = self._function_call(morphism, candidate, scope, state, node)
             serial = state.function_calls_cell[0]
             state.function_calls_cell[0] += 1

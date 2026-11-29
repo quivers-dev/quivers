@@ -33,7 +33,7 @@ handler adjust for Gate : Real -> Real [coverage=total, forwards=none, implement
 
 define inner(p : Real, w : Real) : Real !{gate, random} =
     let chance <- perform gate.tune(p)
-    let coin <- perform random.sample[Bool](site("coin"), Bernoulli(chance))
+    let coin <- perform random.sample[Bool](site("coin"), Bernoulli(probs=chance))
     if coin then
         return p + w
     else

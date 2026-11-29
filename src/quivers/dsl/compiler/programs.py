@@ -8372,6 +8372,10 @@ class _ProgramsMixin:
             return _method
         if isinstance(node, LetExprCall):
             func_name = node.func
+            if node.arg_names:
+                raise CompileError(
+                    f"named arguments of {func_name!r} require a checked distribution family"
+                )
             arg_fns = [
                 _ProgramsMixin._compile_let_expr(a, globals_=globals_)
                 for a in node.args

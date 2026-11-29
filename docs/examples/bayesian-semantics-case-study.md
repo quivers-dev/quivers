@@ -97,7 +97,7 @@ instance random : Random
 instance score : Score
 
 define contamination(location : Real, scale : Real) : Sampleable[Real] !{} =
-    return Mixture([0.95, 0.05], [Normal(location, scale), StudentT(3.0, location, scale)])
+    return Mixture(weights=[0.95, 0.05], components=[Normal(loc=location, scale=scale), StudentT(df=3.0, loc=location, scale=scale)])
 
 define complete[s : Availability](measurement : Measurement(s), location : Real, scale : Real) : Real !{random, score} =
     let likelihood <- contamination(location, scale)

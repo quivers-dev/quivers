@@ -1,0 +1,1928 @@
+{
+  "AdditiveLogRatioNormal": {
+    "named": [
+      [
+        "loc",
+        "scale_tril"
+      ],
+      [
+        "loc",
+        "scale_tril",
+        "reference"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "loc",
+          "scale_tril"
+        ],
+        "surface": [
+          "loc",
+          "scale_tril"
+        ]
+      },
+      "3": {
+        "semantic": [
+          "loc",
+          "scale_tril",
+          "reference"
+        ],
+        "surface": [
+          "loc",
+          "scale_tril",
+          "reference"
+        ]
+      }
+    }
+  },
+  "AsymmetricLaplace": {
+    "named": [
+      [
+        "loc",
+        "scale",
+        "quantile"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "loc",
+          "scale",
+          "quantile"
+        ],
+        "surface": [
+          "loc",
+          "scale",
+          "quantile"
+        ]
+      }
+    }
+  },
+  "Bernoulli": {
+    "named": [
+      [
+        "probs"
+      ],
+      [
+        "logits"
+      ]
+    ],
+    "positional": {
+      "1": {
+        "semantic": [
+          "probs"
+        ],
+        "surface": [
+          "probs"
+        ]
+      }
+    }
+  },
+  "BernsteinHazard": {
+    "named": [
+      [
+        "breaks",
+        "controls",
+        "rate"
+      ],
+      [
+        "breaks",
+        "controls",
+        "log_rate"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "breaks",
+          "controls",
+          "rate"
+        ],
+        "surface": [
+          "breaks",
+          "controls",
+          "rate"
+        ]
+      }
+    }
+  },
+  "Beta": {
+    "named": [
+      [
+        "concentration1",
+        "concentration0"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "concentration1",
+          "concentration0"
+        ],
+        "surface": [
+          "concentration1",
+          "concentration0"
+        ]
+      }
+    }
+  },
+  "BetaBinomial": {
+    "named": [
+      [
+        "total_count",
+        "concentration1",
+        "concentration0"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "total_count",
+          "concentration1",
+          "concentration0"
+        ],
+        "surface": [
+          "total_count",
+          "concentration1",
+          "concentration0"
+        ]
+      }
+    }
+  },
+  "Binomial": {
+    "named": [
+      [
+        "total_count",
+        "probs"
+      ],
+      [
+        "total_count",
+        "logits"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "total_count",
+          "probs"
+        ],
+        "surface": [
+          "total_count",
+          "probs"
+        ]
+      }
+    }
+  },
+  "COMPoisson": {
+    "named": [
+      [
+        "rate",
+        "dispersion"
+      ],
+      [
+        "log_rate",
+        "dispersion"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "rate",
+          "dispersion"
+        ],
+        "surface": [
+          "rate",
+          "dispersion"
+        ]
+      }
+    }
+  },
+  "Categorical": {
+    "named": [
+      [
+        "probs"
+      ],
+      [
+        "logits"
+      ]
+    ],
+    "positional": {
+      "1": {
+        "semantic": [
+          "probs"
+        ],
+        "surface": [
+          "probs"
+        ]
+      }
+    }
+  },
+  "Cauchy": {
+    "named": [
+      [
+        "loc",
+        "scale"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "loc",
+          "scale"
+        ],
+        "surface": [
+          "loc",
+          "scale"
+        ]
+      }
+    }
+  },
+  "Chi2": {
+    "named": [
+      [
+        "df"
+      ]
+    ],
+    "positional": {
+      "1": {
+        "semantic": [
+          "df"
+        ],
+        "surface": [
+          "df"
+        ]
+      }
+    }
+  },
+  "ContinuousBernoulli": {
+    "named": [
+      [
+        "probs"
+      ],
+      [
+        "logits"
+      ]
+    ],
+    "positional": {
+      "1": {
+        "semantic": [
+          "probs"
+        ],
+        "surface": [
+          "probs"
+        ]
+      }
+    }
+  },
+  "Dirichlet": {
+    "named": [
+      [
+        "concentration"
+      ]
+    ],
+    "positional": {
+      "1": {
+        "semantic": [
+          "concentration"
+        ],
+        "surface": [
+          "concentration"
+        ]
+      }
+    }
+  },
+  "DirichletMultinomial": {
+    "named": [
+      [
+        "total_count",
+        "concentration"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "total_count",
+          "concentration"
+        ],
+        "surface": [
+          "total_count",
+          "concentration"
+        ]
+      }
+    }
+  },
+  "DiscreteWeibull": {
+    "named": [
+      [
+        "probs",
+        "concentration"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "probs",
+          "concentration"
+        ],
+        "surface": [
+          "probs",
+          "concentration"
+        ]
+      }
+    }
+  },
+  "ExGaussian": {
+    "named": [
+      [
+        "loc",
+        "scale",
+        "rate"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "loc",
+          "scale",
+          "rate"
+        ],
+        "surface": [
+          "loc",
+          "scale",
+          "rate"
+        ]
+      }
+    }
+  },
+  "Exponential": {
+    "named": [
+      [
+        "rate"
+      ]
+    ],
+    "positional": {
+      "1": {
+        "semantic": [
+          "rate"
+        ],
+        "surface": [
+          "rate"
+        ]
+      }
+    }
+  },
+  "ExtendedBeta": {
+    "named": [
+      [
+        "mu",
+        "phi",
+        "kappa"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "mu",
+          "phi",
+          "kappa"
+        ],
+        "surface": [
+          "mu",
+          "phi",
+          "kappa"
+        ]
+      }
+    }
+  },
+  "FisherSnedecor": {
+    "named": [
+      [
+        "df1",
+        "df2"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "df1",
+          "df2"
+        ],
+        "surface": [
+          "df1",
+          "df2"
+        ]
+      }
+    }
+  },
+  "Frechet": {
+    "named": [
+      [
+        "scale",
+        "concentration"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "scale",
+          "concentration"
+        ],
+        "surface": [
+          "scale",
+          "concentration"
+        ]
+      }
+    }
+  },
+  "GP": {
+    "named": [
+      [
+        "mean",
+        "kernel"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "mean",
+          "kernel"
+        ],
+        "surface": [
+          "mean",
+          "kernel"
+        ]
+      }
+    }
+  },
+  "Gamma": {
+    "named": [
+      [
+        "concentration",
+        "rate"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "concentration",
+          "rate"
+        ],
+        "surface": [
+          "concentration",
+          "rate"
+        ]
+      }
+    }
+  },
+  "GeneralizedExtremeValue": {
+    "named": [
+      [
+        "loc",
+        "scale",
+        "concentration"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "loc",
+          "scale",
+          "concentration"
+        ],
+        "surface": [
+          "loc",
+          "scale",
+          "concentration"
+        ]
+      }
+    }
+  },
+  "GeneralizedPareto": {
+    "named": [
+      [
+        "loc",
+        "scale",
+        "concentration"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "loc",
+          "scale",
+          "concentration"
+        ],
+        "surface": [
+          "loc",
+          "scale",
+          "concentration"
+        ]
+      }
+    }
+  },
+  "Geometric": {
+    "named": [
+      [
+        "probs"
+      ],
+      [
+        "logits"
+      ]
+    ],
+    "positional": {
+      "1": {
+        "semantic": [
+          "probs"
+        ],
+        "surface": [
+          "probs"
+        ]
+      }
+    }
+  },
+  "Gumbel": {
+    "named": [
+      [
+        "loc",
+        "scale"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "loc",
+          "scale"
+        ],
+        "surface": [
+          "loc",
+          "scale"
+        ]
+      }
+    }
+  },
+  "HalfCauchy": {
+    "named": [
+      [
+        "scale"
+      ]
+    ],
+    "positional": {
+      "1": {
+        "semantic": [
+          "scale"
+        ],
+        "surface": [
+          "scale"
+        ]
+      }
+    }
+  },
+  "HalfNormal": {
+    "named": [
+      [
+        "scale"
+      ]
+    ],
+    "positional": {
+      "1": {
+        "semantic": [
+          "scale"
+        ],
+        "surface": [
+          "scale"
+        ]
+      }
+    }
+  },
+  "HalfStudentT": {
+    "named": [
+      [
+        "df",
+        "scale"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "df",
+          "scale"
+        ],
+        "surface": [
+          "df",
+          "scale"
+        ]
+      }
+    }
+  },
+  "Horseshoe": {
+    "named": [
+      [
+        "scale"
+      ]
+    ],
+    "positional": {
+      "1": {
+        "semantic": [
+          "scale"
+        ],
+        "surface": [
+          "scale"
+        ]
+      }
+    }
+  },
+  "HurdleGamma": {
+    "named": [
+      [
+        "zero_prob",
+        "concentration",
+        "rate"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "zero_prob",
+          "concentration",
+          "rate"
+        ],
+        "surface": [
+          "zero_prob",
+          "concentration",
+          "rate"
+        ]
+      }
+    }
+  },
+  "HurdleLogNormal": {
+    "named": [
+      [
+        "zero_prob",
+        "loc",
+        "scale"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "zero_prob",
+          "loc",
+          "scale"
+        ],
+        "surface": [
+          "zero_prob",
+          "loc",
+          "scale"
+        ]
+      }
+    }
+  },
+  "HurdleNegativeBinomial": {
+    "named": [
+      [
+        "zero_prob",
+        "total_count",
+        "probs"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "zero_prob",
+          "total_count",
+          "probs"
+        ],
+        "surface": [
+          "zero_prob",
+          "total_count",
+          "probs"
+        ]
+      }
+    }
+  },
+  "HurdlePoisson": {
+    "named": [
+      [
+        "zero_prob",
+        "rate"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "zero_prob",
+          "rate"
+        ],
+        "surface": [
+          "zero_prob",
+          "rate"
+        ]
+      }
+    }
+  },
+  "Independent": {
+    "named": [
+      [
+        "base",
+        "reinterpreted_batch_ndims"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "base",
+          "reinterpreted_batch_ndims"
+        ],
+        "surface": [
+          "base",
+          "reinterpreted_batch_ndims"
+        ]
+      }
+    }
+  },
+  "InverseGamma": {
+    "named": [
+      [
+        "concentration",
+        "rate"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "concentration",
+          "rate"
+        ],
+        "surface": [
+          "concentration",
+          "rate"
+        ]
+      }
+    }
+  },
+  "InverseGaussian": {
+    "named": [
+      [
+        "mu",
+        "shape"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "mu",
+          "shape"
+        ],
+        "surface": [
+          "mu",
+          "shape"
+        ]
+      }
+    }
+  },
+  "InverseWishart": {
+    "named": [
+      [
+        "df",
+        "scale_tril"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "df",
+          "scale_tril"
+        ],
+        "surface": [
+          "df",
+          "scale_tril"
+        ]
+      }
+    }
+  },
+  "Kumaraswamy": {
+    "named": [
+      [
+        "concentration1",
+        "concentration0"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "concentration1",
+          "concentration0"
+        ],
+        "surface": [
+          "concentration1",
+          "concentration0"
+        ]
+      }
+    }
+  },
+  "LKJCholesky": {
+    "named": [
+      [
+        "concentration"
+      ]
+    ],
+    "positional": {
+      "1": {
+        "semantic": [
+          "concentration"
+        ],
+        "surface": [
+          "concentration"
+        ]
+      }
+    }
+  },
+  "LKJCorrelationFactor": {
+    "named": [
+      [
+        "concentration"
+      ]
+    ],
+    "positional": {
+      "1": {
+        "semantic": [
+          "concentration"
+        ],
+        "surface": [
+          "concentration"
+        ]
+      }
+    }
+  },
+  "Laplace": {
+    "named": [
+      [
+        "loc",
+        "scale"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "loc",
+          "scale"
+        ],
+        "surface": [
+          "loc",
+          "scale"
+        ]
+      }
+    }
+  },
+  "LogGamma": {
+    "named": [
+      [
+        "concentration",
+        "rate"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "concentration",
+          "rate"
+        ],
+        "surface": [
+          "concentration",
+          "rate"
+        ]
+      }
+    }
+  },
+  "LogNormal": {
+    "named": [
+      [
+        "loc",
+        "scale"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "loc",
+          "scale"
+        ],
+        "surface": [
+          "loc",
+          "scale"
+        ]
+      }
+    }
+  },
+  "Logistic": {
+    "named": [
+      [
+        "loc",
+        "scale"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "loc",
+          "scale"
+        ],
+        "surface": [
+          "loc",
+          "scale"
+        ]
+      }
+    }
+  },
+  "LogisticNormal": {
+    "named": [
+      [
+        "loc",
+        "scale"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "loc",
+          "scale"
+        ],
+        "surface": [
+          "loc",
+          "scale"
+        ]
+      }
+    }
+  },
+  "LogitBeta": {
+    "named": [
+      [
+        "concentration1",
+        "concentration0"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "concentration1",
+          "concentration0"
+        ],
+        "surface": [
+          "concentration1",
+          "concentration0"
+        ]
+      }
+    }
+  },
+  "LogitNormal": {
+    "named": [
+      [
+        "mu",
+        "sigma"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "loc",
+          "scale"
+        ],
+        "surface": [
+          "mu",
+          "sigma"
+        ]
+      }
+    }
+  },
+  "LowRankMVN": {
+    "named": [
+      [
+        "loc",
+        "cov_factor",
+        "cov_diag"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "loc",
+          "cov_factor",
+          "cov_diag"
+        ],
+        "surface": [
+          "loc",
+          "cov_factor",
+          "cov_diag"
+        ]
+      }
+    }
+  },
+  "MatrixNormal": {
+    "named": [
+      [
+        "loc",
+        "row_covariance",
+        "col_covariance"
+      ],
+      [
+        "loc",
+        "row_scale_tril",
+        "col_covariance"
+      ],
+      [
+        "loc",
+        "row_covariance",
+        "col_scale_tril"
+      ],
+      [
+        "loc",
+        "row_scale_tril",
+        "col_scale_tril"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "loc",
+          "row_covariance",
+          "col_covariance"
+        ],
+        "surface": [
+          "loc",
+          "row_covariance",
+          "col_covariance"
+        ]
+      }
+    }
+  },
+  "Mixture": {
+    "named": [
+      [
+        "weights",
+        "components"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "weights",
+          "component"
+        ],
+        "surface": [
+          "weights",
+          "components"
+        ]
+      }
+    }
+  },
+  "MixtureNormal": {
+    "named": [
+      [
+        "weights",
+        "loc",
+        "scale"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "weights",
+          "loc",
+          "scale"
+        ],
+        "surface": [
+          "weights",
+          "loc",
+          "scale"
+        ]
+      }
+    }
+  },
+  "Multinomial": {
+    "named": [
+      [
+        "total_count",
+        "probs"
+      ],
+      [
+        "total_count",
+        "logits"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "total_count",
+          "probs"
+        ],
+        "surface": [
+          "total_count",
+          "probs"
+        ]
+      }
+    }
+  },
+  "MultivariateNormal": {
+    "named": [
+      [
+        "loc",
+        "scale_tril"
+      ],
+      [
+        "loc",
+        "covariance_matrix"
+      ],
+      [
+        "loc",
+        "precision_matrix"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "loc",
+          "covariance_matrix"
+        ],
+        "surface": [
+          "loc",
+          "covariance_matrix"
+        ]
+      }
+    }
+  },
+  "MultivariateStudentT": {
+    "named": [
+      [
+        "df",
+        "loc",
+        "scale_tril"
+      ],
+      [
+        "df",
+        "loc",
+        "covariance_matrix"
+      ],
+      [
+        "df",
+        "loc",
+        "precision_matrix"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "df",
+          "loc",
+          "covariance_matrix"
+        ],
+        "surface": [
+          "df",
+          "loc",
+          "covariance_matrix"
+        ]
+      }
+    }
+  },
+  "NegativeBinomial": {
+    "named": [
+      [
+        "total_count",
+        "probs"
+      ],
+      [
+        "total_count",
+        "logits"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "total_count",
+          "probs"
+        ],
+        "surface": [
+          "total_count",
+          "probs"
+        ]
+      }
+    }
+  },
+  "Normal": {
+    "named": [
+      [
+        "loc",
+        "scale"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "loc",
+          "scale"
+        ],
+        "surface": [
+          "loc",
+          "scale"
+        ]
+      }
+    }
+  },
+  "Normalize": {
+    "named": [
+      [
+        "base"
+      ]
+    ],
+    "positional": {
+      "1": {
+        "semantic": [
+          "base"
+        ],
+        "surface": [
+          "base"
+        ]
+      }
+    }
+  },
+  "OneHotCategorical": {
+    "named": [
+      [
+        "probs"
+      ],
+      [
+        "logits"
+      ]
+    ],
+    "positional": {
+      "1": {
+        "semantic": [
+          "probs"
+        ],
+        "surface": [
+          "probs"
+        ]
+      }
+    }
+  },
+  "OrderedLogistic": {
+    "named": [
+      [
+        "predictor",
+        "cutpoints"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "eta",
+          "cutpoints"
+        ],
+        "surface": [
+          "predictor",
+          "cutpoints"
+        ]
+      }
+    }
+  },
+  "OrderedProbit": {
+    "named": [
+      [
+        "eta",
+        "cutpoints"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "eta",
+          "cutpoints"
+        ],
+        "surface": [
+          "eta",
+          "cutpoints"
+        ]
+      }
+    }
+  },
+  "Pareto": {
+    "named": [
+      [
+        "scale",
+        "alpha"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "scale",
+          "alpha"
+        ],
+        "surface": [
+          "scale",
+          "alpha"
+        ]
+      }
+    }
+  },
+  "PointMass": {
+    "named": [
+      [
+        "value"
+      ]
+    ],
+    "positional": {
+      "1": {
+        "semantic": [
+          "value"
+        ],
+        "surface": [
+          "value"
+        ]
+      }
+    }
+  },
+  "Poisson": {
+    "named": [
+      [
+        "rate"
+      ]
+    ],
+    "positional": {
+      "1": {
+        "semantic": [
+          "rate"
+        ],
+        "surface": [
+          "rate"
+        ]
+      }
+    }
+  },
+  "RelaxedBernoulli": {
+    "named": [
+      [
+        "temperature",
+        "probs"
+      ],
+      [
+        "temperature",
+        "logits"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "temperature",
+          "probs"
+        ],
+        "surface": [
+          "temperature",
+          "probs"
+        ]
+      }
+    }
+  },
+  "RelaxedOneHotCategorical": {
+    "named": [
+      [
+        "temperature",
+        "probs"
+      ],
+      [
+        "temperature",
+        "logits"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "temperature",
+          "probs"
+        ],
+        "surface": [
+          "temperature",
+          "probs"
+        ]
+      }
+    }
+  },
+  "Restrict": {
+    "named": [
+      [
+        "base",
+        "low",
+        "high"
+      ],
+      [
+        "base",
+        "low",
+        "high",
+        "lower_closed"
+      ],
+      [
+        "base",
+        "low",
+        "high",
+        "upper_closed"
+      ],
+      [
+        "base",
+        "low",
+        "high",
+        "lower_closed",
+        "upper_closed"
+      ],
+      [
+        "base",
+        "low"
+      ],
+      [
+        "base",
+        "low",
+        "lower_closed"
+      ],
+      [
+        "base",
+        "low",
+        "upper_closed"
+      ],
+      [
+        "base",
+        "low",
+        "lower_closed",
+        "upper_closed"
+      ],
+      [
+        "base",
+        "high"
+      ],
+      [
+        "base",
+        "high",
+        "lower_closed"
+      ],
+      [
+        "base",
+        "high",
+        "upper_closed"
+      ],
+      [
+        "base",
+        "high",
+        "lower_closed",
+        "upper_closed"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "base",
+          "low"
+        ],
+        "surface": [
+          "base",
+          "low"
+        ]
+      },
+      "3": {
+        "semantic": [
+          "base",
+          "low",
+          "high"
+        ],
+        "surface": [
+          "base",
+          "low",
+          "high"
+        ]
+      },
+      "4": {
+        "semantic": [
+          "base",
+          "low",
+          "high",
+          "lower_closed"
+        ],
+        "surface": [
+          "base",
+          "low",
+          "high",
+          "lower_closed"
+        ]
+      },
+      "5": {
+        "semantic": [
+          "base",
+          "low",
+          "high",
+          "lower_closed",
+          "upper_closed"
+        ],
+        "surface": [
+          "base",
+          "low",
+          "high",
+          "lower_closed",
+          "upper_closed"
+        ]
+      }
+    }
+  },
+  "ShiftedLogNormal": {
+    "named": [
+      [
+        "loc",
+        "scale",
+        "shift"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "loc",
+          "scale",
+          "shift"
+        ],
+        "surface": [
+          "loc",
+          "scale",
+          "shift"
+        ]
+      }
+    }
+  },
+  "SkewNormal": {
+    "named": [
+      [
+        "loc",
+        "scale",
+        "skewness"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "loc",
+          "scale",
+          "skewness"
+        ],
+        "surface": [
+          "loc",
+          "scale",
+          "skewness"
+        ]
+      }
+    }
+  },
+  "StudentT": {
+    "named": [
+      [
+        "df",
+        "loc",
+        "scale"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "df",
+          "loc",
+          "scale"
+        ],
+        "surface": [
+          "df",
+          "loc",
+          "scale"
+        ]
+      }
+    }
+  },
+  "Transformed": {
+    "named": [
+      [
+        "base",
+        "transforms"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "base",
+          "transforms"
+        ],
+        "surface": [
+          "base",
+          "transforms"
+        ]
+      }
+    }
+  },
+  "Truncated": {
+    "named": [
+      [
+        "base",
+        "low",
+        "high"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "base",
+          "low",
+          "high"
+        ],
+        "surface": [
+          "base",
+          "low",
+          "high"
+        ]
+      }
+    }
+  },
+  "TruncatedNormal": {
+    "named": [
+      [
+        "mu",
+        "sigma",
+        "low",
+        "high"
+      ]
+    ],
+    "positional": {
+      "4": {
+        "semantic": [
+          "loc",
+          "scale",
+          "low",
+          "high"
+        ],
+        "surface": [
+          "mu",
+          "sigma",
+          "low",
+          "high"
+        ]
+      }
+    }
+  },
+  "Uniform": {
+    "named": [
+      [
+        "low",
+        "high"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "low",
+          "high"
+        ],
+        "surface": [
+          "low",
+          "high"
+        ]
+      }
+    }
+  },
+  "VonMises": {
+    "named": [
+      [
+        "loc",
+        "concentration"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "loc",
+          "concentration"
+        ],
+        "surface": [
+          "loc",
+          "concentration"
+        ]
+      }
+    }
+  },
+  "Weibull": {
+    "named": [
+      [
+        "scale",
+        "concentration"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "scale",
+          "concentration"
+        ],
+        "surface": [
+          "scale",
+          "concentration"
+        ]
+      }
+    }
+  },
+  "Wiener": {
+    "named": [
+      [
+        "boundary",
+        "ndt",
+        "bias",
+        "drift"
+      ]
+    ],
+    "positional": {
+      "4": {
+        "semantic": [
+          "boundary",
+          "ndt",
+          "bias",
+          "drift"
+        ],
+        "surface": [
+          "boundary",
+          "ndt",
+          "bias",
+          "drift"
+        ]
+      }
+    }
+  },
+  "Wishart": {
+    "named": [
+      [
+        "df",
+        "scale_tril"
+      ],
+      [
+        "df",
+        "covariance_matrix"
+      ],
+      [
+        "df",
+        "precision_matrix"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "df",
+          "covariance_matrix"
+        ],
+        "surface": [
+          "df",
+          "covariance_matrix"
+        ]
+      }
+    }
+  },
+  "ZeroInflatedAsymmetricLaplace": {
+    "named": [
+      [
+        "zero_prob",
+        "loc",
+        "scale",
+        "quantile"
+      ]
+    ],
+    "positional": {
+      "4": {
+        "semantic": [
+          "zero_prob",
+          "loc",
+          "scale",
+          "quantile"
+        ],
+        "surface": [
+          "zero_prob",
+          "loc",
+          "scale",
+          "quantile"
+        ]
+      }
+    }
+  },
+  "ZeroInflatedBetaBinomial": {
+    "named": [
+      [
+        "zero_prob",
+        "total_count",
+        "concentration1",
+        "concentration0"
+      ]
+    ],
+    "positional": {
+      "4": {
+        "semantic": [
+          "zero_prob",
+          "total_count",
+          "concentration1",
+          "concentration0"
+        ],
+        "surface": [
+          "zero_prob",
+          "total_count",
+          "concentration1",
+          "concentration0"
+        ]
+      }
+    }
+  },
+  "ZeroInflatedBinomial": {
+    "named": [
+      [
+        "zero_prob",
+        "total_count",
+        "probs"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "zero_prob",
+          "total_count",
+          "probs"
+        ],
+        "surface": [
+          "zero_prob",
+          "total_count",
+          "probs"
+        ]
+      }
+    }
+  },
+  "ZeroInflatedNegativeBinomial": {
+    "named": [
+      [
+        "zero_prob",
+        "total_count",
+        "probs"
+      ]
+    ],
+    "positional": {
+      "3": {
+        "semantic": [
+          "zero_prob",
+          "total_count",
+          "probs"
+        ],
+        "surface": [
+          "zero_prob",
+          "total_count",
+          "probs"
+        ]
+      }
+    }
+  },
+  "ZeroInflatedPoisson": {
+    "named": [
+      [
+        "zero_prob",
+        "rate"
+      ]
+    ],
+    "positional": {
+      "2": {
+        "semantic": [
+          "zero_prob",
+          "rate"
+        ],
+        "surface": [
+          "zero_prob",
+          "rate"
+        ]
+      }
+    }
+  },
+  "ZeroOneInflatedBeta": {
+    "named": [
+      [
+        "mu",
+        "phi",
+        "zoi",
+        "coi"
+      ]
+    ],
+    "positional": {
+      "4": {
+        "semantic": [
+          "mu",
+          "phi",
+          "zoi",
+          "coi"
+        ],
+        "surface": [
+          "mu",
+          "phi",
+          "zoi",
+          "coi"
+        ]
+      }
+    }
+  }
+}

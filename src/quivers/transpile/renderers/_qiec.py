@@ -1730,6 +1730,9 @@ def _extent_literal(term: IRQiecStatic) -> int:
     raise UnsupportedConstruct("qvr-lower", ["qiec:open-extent"])
 
 
+_DISTRIBUTION_ARGUMENT = re.compile(r"\b_qvr_qiec_family_operand_([0-9]+)\b")
+
+
 def _spelled(
     target: str,
     node: IRQiecDistributionValue,
@@ -1751,10 +1754,43 @@ def _spelled(
     str
         The host expression.
     """
-    arguments = {argument.name: render(argument.value) for argument in node.arguments}
-    return spell_distribution(
-        target, node.name, arguments, _event_shape(node.result_type)
+    values = tuple(render(argument.value) for argument in node.arguments)
+    operands = tuple(
+        f"_qvr_qiec_family_operand_{index}" for index in range(len(values))
+    )
+    parameters = {
+        argument.name: operand
+        for argument, operand in zip(node.arguments, operands, strict=True)
+    }
+    expression = spell_distribution(
+        target, node.name, parameters, _event_shape(node.result_type)
     ).expression
+    positions = tuple(
+        int(match.group(1)) for match in _DISTRIBUTION_ARGUMENT.finditer(expression)
+    )
+    literals = all(
+        isinstance(parameter.value, IRQiecLiteralValue) for parameter in node.arguments
+    )
+    if literals and positions == tuple(range(len(values))):
+        return _DISTRIBUTION_ARGUMENT.sub(
+            lambda match: values[int(match.group(1))], expression
+        )
+    # Parameter adaptation can run a nested host constructor before a later
+    # operand would be read, even when printed arguments are in order.
+    # Bind each operand before adaptation can fail, permute or repeat it.
+    language = _DYNAMIC_TARGETS[target]
+    bindings = tuple(zip(operands, values, strict=True))
+    if language == "julia":
+        assignments = ", ".join(f"{name} = {value}" for name, value in bindings)
+        return f"(let {assignments}; {expression} end)"
+    if language == "scheme":
+        assignments = " ".join(f"({name} {value})" for name, value in bindings)
+        return f"(let* ({assignments}) {expression})"
+    names = ", ".join(operands)
+    arguments = ", ".join(values)
+    if language == "python":
+        return f"(lambda {names}: {expression})({arguments})"
+    return f"(function({names}) {{ return {expression}; }})({arguments})"
 
 
 def _mass_shape(node: IRQiecLogMass) -> tuple[int, ...]:

@@ -25,8 +25,8 @@ _SOURCE = """\
 instance random : Random
 
 define objective(p : Real, m : Real, s : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("noise"), Normal(m, s))
-    let bit <- perform random.sample[Bool](site("coin"), Bernoulli(p))
+    let x <- perform random.sample[Real](site("noise"), Normal(loc=m, scale=s))
+    let bit <- perform random.sample[Bool](site("coin"), Bernoulli(probs=p))
     if bit then
         return p + x
     else
@@ -43,7 +43,7 @@ export public_model
 """
 _TWIN = """\
 define sibling(p : Real) : Real !{random} =
-    let bit <- perform random.sample[Bool](site("coin"), Bernoulli(p))
+    let bit <- perform random.sample[Bool](site("coin"), Bernoulli(probs=p))
     if bit then
         return 1.0
     else

@@ -61,7 +61,7 @@ def test_emitted_draw_imports_its_host(tmp_path, via_helper):
 instance random : Random
 
 define toss(p : Real) : Real !{random} =
-    let bit <- perform random.sample[Bool](site("flip"), Bernoulli(p))
+    let bit <- perform random.sample[Bool](site("flip"), Bernoulli(probs=p))
     return real(bit)
 
 program measure(p : Real) : UnitInput -> Output

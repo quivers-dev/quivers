@@ -44,20 +44,20 @@ define second_location(flip : Bool, x : Real, m : Real, k : Real) : Real !{} =
         return m - x
 
 define mixed(p : Real, q : Real, m : Real, s : Real, c : Real, k : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("first_normal"), Normal(m, s))
-    let keep <- perform random.sample[Bool](site("outer"), Bernoulli(p))
+    let x <- perform random.sample[Real](site("first_normal"), Normal(loc=m, scale=s))
+    let keep <- perform random.sample[Bool](site("outer"), Bernoulli(probs=p))
     let r <- next_probability(keep, p, q)
-    let flip <- perform random.sample[Bool](site("inner"), Bernoulli(r))
+    let flip <- perform random.sample[Bool](site("inner"), Bernoulli(probs=r))
     let loc <- second_location(flip, x, m, k)
-    let y <- perform random.sample[Real](site("second_normal"), Normal(loc, c))
+    let y <- perform random.sample[Real](site("second_normal"), Normal(loc=loc, scale=c))
     if keep then
         return x * y - y * y
     else
         return (y - m) * (y - m) - x
 
 define cancelled_probability(m : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("first_normal"), Normal(0.0, 1.0))
-    let keep <- perform random.sample[Bool](site("outer"), Bernoulli(0.5 + m * m * x))
+    let x <- perform random.sample[Real](site("first_normal"), Normal(loc=0.0, scale=1.0))
+    let keep <- perform random.sample[Bool](site("outer"), Bernoulli(probs=0.5 + m * m * x))
     if keep then
         return x
     else

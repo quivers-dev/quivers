@@ -17,7 +17,7 @@ object Output : Real 1
 instance random : Random
 
 define choose(p : Real) : Bool !{random} =
-    perform random.sample[Bool](site("outcome"), Bernoulli(p))
+    perform random.sample[Bool](site("outcome"), Bernoulli(probs=p))
 
 program flipped(p : Real) : UnitInput -> Output
     let outcome <- choose(p)
@@ -27,7 +27,7 @@ export flipped
 """
 _DIRECT = _SOURCE.replace(
     "define choose(p : Real) : Bool !{random} =\n"
-    '    perform random.sample[Bool](site("outcome"), Bernoulli(p))\n\n',
+    '    perform random.sample[Bool](site("outcome"), Bernoulli(probs=p))\n\n',
     "",
 ).replace("    let outcome <- choose(p)", "    sample outcome <- Bernoulli(probs=p)")
 

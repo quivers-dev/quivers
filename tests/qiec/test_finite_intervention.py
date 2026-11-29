@@ -41,11 +41,11 @@ define response(c : Bool, treated : Bool, p : Real, b : Real) : Real !{} =
             return b / 4.0
 
 define model(alpha : Real, p : Real, q : Real, b : Real, e : Real) : Real !{random} =
-    let c <- perform random.sample[Bool](site("confounder"), Bernoulli(alpha))
+    let c <- perform random.sample[Bool](site("confounder"), Bernoulli(probs=alpha))
     let propensity_value <- propensity(c, p, q)
-    let t <- perform random.sample[Bool](site("treatment"), Bernoulli(propensity_value))
+    let t <- perform random.sample[Bool](site("treatment"), Bernoulli(probs=propensity_value))
     let response_value <- response(c, t, p, b)
-    let y <- perform random.sample[Bool](site("outcome"), Bernoulli(response_value))
+    let y <- perform random.sample[Bool](site("outcome"), Bernoulli(probs=response_value))
     if y then
         if c then
             return 2.0 + e * p
@@ -58,7 +58,7 @@ define model(alpha : Real, p : Real, q : Real, b : Real, e : Real) : Real !{rand
             return e * p + 1.0
 
 define draw(p : Real) : Bool !{random} =
-    perform random.sample[Bool](site("repeat"), Bernoulli(p))
+    perform random.sample[Bool](site("repeat"), Bernoulli(probs=p))
 
 define repeated(p : Real, q : Real) : Real !{random} =
     let first <- draw(p)
@@ -66,9 +66,9 @@ define repeated(p : Real, q : Real) : Real !{random} =
     return 1.0
 
 define absent(p : Real) : Real !{random} =
-    let earlier <- perform random.sample[Bool](site("earlier"), Bernoulli(p))
+    let earlier <- perform random.sample[Bool](site("earlier"), Bernoulli(probs=p))
     if earlier then
-        let later <- perform random.sample[Bool](site("later"), Bernoulli(p))
+        let later <- perform random.sample[Bool](site("later"), Bernoulli(probs=p))
         return 1.0
     else
         return 1.0

@@ -61,16 +61,16 @@ define ordinary(before : Real, result : Real) : Real !{} =
 define read_word(token : String) : Real !{cell, random} =
     let current <- perform cell.read()
     if token == "name" then
-        let introduced <- perform random.sample[Bool](site("intro"), Bernoulli(current))
+        let introduced <- perform random.sample[Bool](site("intro"), Bernoulli(probs=current))
         if introduced then
             return 0.75
         else
             return 0.25
     else
-        let first <- perform random.sample[Bool](site("first"), Bernoulli(current))
+        let first <- perform random.sample[Bool](site("first"), Bernoulli(probs=current))
         perform cell.write(current)
         let stored <- perform cell.read()
-        let second <- perform random.sample[Bool](site("second"), Bernoulli(stored))
+        let second <- perform random.sample[Bool](site("second"), Bernoulli(probs=stored))
         return real(first) * real(second)
 
 define bind_right[a : Nat, k : Nat, b : Nat](written : Real, child : Scope__SpanProof(k, b, Wrap(S), lex)) : Real !{random} =

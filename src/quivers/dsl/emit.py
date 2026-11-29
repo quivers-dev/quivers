@@ -636,7 +636,13 @@ def _emit_let_expr(e: LetExprNode) -> str:
             return f"not {_emit_let_atom(e.operand)}"
         return f"-{_emit_let_atom(e.operand)}"
     if isinstance(e, LetExprCall):
-        return f"{e.func}(" + ", ".join(_emit_let_expr(a) for a in e.args) + ")"
+        arguments = tuple(_emit_let_expr(argument) for argument in e.args)
+        if e.arg_names:
+            arguments = tuple(
+                f"{name}={argument}" if name else argument
+                for name, argument in zip(e.arg_names, arguments, strict=True)
+            )
+        return f"{e.func}(" + ", ".join(arguments) + ")"
     if isinstance(e, LetExprIndex):
         base = _emit_let_receiver(e.array, context="indexed access")
         return f"{base}[" + ", ".join(_emit_let_expr(i) for i in e.indices) + "]"

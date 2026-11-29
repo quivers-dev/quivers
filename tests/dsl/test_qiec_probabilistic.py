@@ -37,8 +37,8 @@ handler accumulate for Score : Real -> (Real * LogWeight) [coverage=total, imple
     add resumes 1
 
 define model(mu : Real) : Real !{random, score} =
-    let x <- perform random.sample[Real](site("x"), Normal(mu, 1.0))
-    perform score.add(log_prob(Normal(0.0, 2.0), x))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=mu, scale=1.0))
+    perform score.add(log_prob(Normal(loc=0.0, scale=2.0), x))
     return x
 
 define run(mu : Real) : Real * LogWeight !{} =
@@ -103,12 +103,18 @@ def test_a_sampled_and_scored_model_runs_on_the_reference_machine() -> None:
     ("body", "fragment"),
     [
         ("    return Gaussian(0.0, 1.0)\n", "unknown builtin"),
-        ("    return Normal(0.0, 1.0, 2.0)\n", "takes at most 2 parameters"),
-        ("    return Normal(0.0, true)\n", "takes a Real"),
+        (
+            "    return Normal(loc=0.0, scale=1.0, extra=2.0)\n",
+            "complete parameter schema",
+        ),
+        ("    return Normal(loc=0.0, scale=true)\n", "takes a Real"),
         ("    return log_prob(1.0, 2.0)\n", "takes a Sampleable"),
-        ("    return log_prob(Normal(0.0, 1.0), true)\n", "at a value of type"),
+        (
+            "    return log_prob(Normal(loc=0.0, scale=1.0), true)\n",
+            "at a value of type",
+        ),
         ('    return site("x")\n', "fixes its type"),
-        ("    return Bernoulli(0.3)\n", "Sampleable"),
+        ("    return Bernoulli(probs=0.3)\n", "Sampleable"),
     ],
 )
 def test_ill_formed_distribution_values_are_source_located(
@@ -140,10 +146,10 @@ def test_an_annotated_binding_types_a_site() -> None:
 def test_list_literals_lower_to_tensors_and_fix_event_shapes() -> None:
     source = """\
 define probs() : Sampleable[Int] !{} =
-    return Categorical([0.2, 0.8])
+    return Categorical(probs=[0.2, 0.8])
 
 define simplex() : Sampleable[Tensor[Real]([3])] !{} =
-    return Dirichlet([1.0, 2.0, 3])
+    return Dirichlet(concentration=[1.0, 2.0, 3])
 
 define matrix() : Tensor[Real]([2, 2]) !{} =
     return [[1.0, 2.0], [3.0, 4.0]]
@@ -155,11 +161,11 @@ define mixed() : Tensor[Real]([2]) !{} =
     return [1, 2.5]
 
 define scored() : LogWeight !{} =
-    let d = Categorical([0.2, 0.8])
+    let d = Categorical(probs=[0.2, 0.8])
     return log_prob(d, 1)
 
 define correlation() : Sampleable[Tensor[Real]([3, 3])] !{} =
-    return LKJCholesky(2.0)
+    return LKJCholesky(concentration=2.0)
 """
     module = lower_qvr_to_qiec(parse(source), file_path="tensors.qvr")
     assert host_value(run_named(module, "matrix").value) == ((1.0, 2.0), (3.0, 4.0))
@@ -189,7 +195,7 @@ define correlation() : Sampleable[Tensor[Real]([3, 3])] !{} =
     [
         ("    return [1.0, true]\n", "share one type"),
         ("    return []\n", "0 entries"),
-        ("    return Dirichlet([1.0, [2.0]])\n", "share one type"),
+        ("    return Dirichlet(concentration=[1.0, [2.0]])\n", "share one type"),
     ],
 )
 def test_ill_formed_tensor_literals_are_source_located(
@@ -205,7 +211,7 @@ def test_a_tensor_literal_against_the_wrong_expected_shape_is_rejected() -> None
     source = "define probe() : Tensor[Real]([3]) !{} =\n    return [1.0, 2.0]\n"
     with pytest.raises(QiecDiagnosticError, match="2 entries"):
         lower_qvr_to_qiec(parse(source), file_path="probe.qvr")
-    source = "define probe() : Sampleable[Tensor[Real]([2, 2])] !{} =\n    return LKJCholesky(2.0)\n"
+    source = "define probe() : Sampleable[Tensor[Real]([2, 2])] !{} =\n    return LKJCholesky(concentration=2.0)\n"
     module = lower_qvr_to_qiec(parse(source), file_path="probe.qvr")
     assert module.computations[0].type.result == sampleable_type(
         tensor_type(
@@ -216,8 +222,6 @@ def test_a_tensor_literal_against_the_wrong_expected_shape_is_rejected() -> None
             ),
         )
     )
-    source = (
-        "define probe() : Real !{} =\n    let d = LKJCholesky(2.0)\n    return 1.0\n"
-    )
+    source = "define probe() : Real !{} =\n    let d = LKJCholesky(concentration=2.0)\n    return 1.0\n"
     with pytest.raises(QiecDiagnosticError, match="no parameter carries"):
         lower_qvr_to_qiec(parse(source), file_path="probe.qvr")

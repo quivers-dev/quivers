@@ -54,7 +54,7 @@ def test_mixture_event_includes_only_selected_atoms_and_raw_component_mass():
 
 def test_source_can_express_half_open_event_mass():
     source = """define mass() : LogWeight !{} =
-    return log_mass(Restrict(Poisson(2.3), 1.0, 3.0, false, true))
+    return log_mass(Restrict(base=Poisson(rate=2.3), low=1.0, high=3.0, lower_closed=false, upper_closed=true))
 """
     program = lower_qvr_to_qiec(parse(source), file_path="endpoints.qvr")
     base = _distribution("Poisson", rate=2.3)
@@ -64,7 +64,7 @@ def test_source_can_express_half_open_event_mass():
 
 def test_source_checks_boolean_endpoint_flags():
     source = """define mass() : LogWeight !{} =
-    return log_mass(Restrict(Poisson(2.3), 1.0, 3.0, 0, true))
+    return log_mass(Restrict(base=Poisson(rate=2.3), low=1.0, high=3.0, lower_closed=0, upper_closed=true))
 """
     with pytest.raises(QiecDiagnosticError, match="Bool"):
         lower_qvr_to_qiec(parse(source), file_path="endpoints.qvr")

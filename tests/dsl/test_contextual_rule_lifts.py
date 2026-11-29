@@ -50,10 +50,10 @@ handler audit for Journal : Real -> Real [coverage=total, forwards=none, impleme
         resume(0.0)
 
 define picked(p : Real) : Bool !{random} =
-    perform random.sample[Bool](site("frame"), Bernoulli(p))
+    perform random.sample[Bool](site("frame"), Bernoulli(probs=p))
 
 define picked_again(p : Real) : Bool !{random} =
-    perform random.sample[Bool](site("fresh"), Bernoulli(p))
+    perform random.sample[Bool](site("fresh"), Bernoulli(probs=p))
 
 define prepared(xs : Tensor[Real]([2])) : Tensor[Real]([2]) !{journal} =
     let marker <- perform journal.prepare()

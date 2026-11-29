@@ -57,7 +57,7 @@ define mode(s : Real) : Mode !{} =
         return construct Right(s) as Mode
 
 define sample_once(prob : Real) : Bool !{random} =
-    perform random.sample[Bool](site("shared"), Bernoulli(prob))
+    perform random.sample[Bool](site("shared"), Bernoulli(probs=prob))
 
 define choose(route : Mode, p : Real, q : Real) : Real !{gate, random} =
     case route motive => Real

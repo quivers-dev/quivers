@@ -316,7 +316,7 @@ define draw_twice(p : Real, left : Real, right : Real) : Real !{random} =
     handle choice with both in
         let first <- perform choice.split(p)
         let mean <- choose_mean(first, left, right)
-        perform random.sample[Real](site("x"), Normal(mean, 1.0))
+        perform random.sample[Real](site("x"), Normal(loc=mean, scale=1.0))
 
 define lift_truth(flag : Bool) : Real !{} =
     if flag then
@@ -326,10 +326,10 @@ define lift_truth(flag : Bool) : Real !{} =
 
 define selected_draw(first : Bool, p_left : Real, p_right : Real) : Real !{random} =
     if first then
-        let value <- perform random.sample[Bool](site("left"), Bernoulli(p_left))
+        let value <- perform random.sample[Bool](site("left"), Bernoulli(probs=p_left))
         lift_truth(value)
     else
-        let value <- perform random.sample[Bool](site("right"), Bernoulli(p_right))
+        let value <- perform random.sample[Bool](site("right"), Bernoulli(probs=p_right))
         lift_truth(value)
 
 define selected_value(first : Bool, left : Bool, right : Bool) : Real !{} =
@@ -341,7 +341,7 @@ define selected_value(first : Bool, left : Bool, right : Bool) : Real !{} =
 define draw_mixture(p : Real, mu_a : Real, mu_b : Real) : Real !{random} =
     let weights = [p, 1.0 - p]
     let locations = [mu_a, mu_b]
-    perform random.sample[Real](site("x"), MixtureNormal(weights, locations, [1.0, 1.0]))
+    perform random.sample[Real](site("x"), MixtureNormal(weights=weights, loc=locations, scale=[1.0, 1.0]))
 
 program superposed(p : Real, mu_a : Real, mu_b : Real) : UnitInput -> Output
     let x <- draw_mixture(p, mu_a, mu_b)

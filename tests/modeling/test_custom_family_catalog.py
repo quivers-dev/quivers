@@ -238,9 +238,9 @@ def test_custom_sampleable_queries_reuse_mass_and_endpoint_algebra():
     source = """object One:FinSet 1
 object Out:Real 1
 program p(y:Real) : One -> Out
-    let law = UserTilted(0.3)
+    let law = UserTilted(tilt=0.3)
     let density = log_prob(law,y)
-    let restricted = Restrict(law,-0.2,0.7)
+    let restricted = Restrict(base=law,low=-0.2,high=0.7)
     let mass = log_mass(restricted)
     let total = weight_value(density) + weight_value(mass)
     return total

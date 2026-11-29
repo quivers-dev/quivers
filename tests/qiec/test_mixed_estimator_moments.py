@@ -31,10 +31,10 @@ define location(b : Bool, x : Real) : Real !{} =
         return x + 1.0
 
 define mixed(p : Real, m : Real, s : Real, c : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(m, s))
-    let b <- perform random.sample[Bool](site("b"), Bernoulli(p))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=m, scale=s))
+    let b <- perform random.sample[Bool](site("b"), Bernoulli(probs=p))
     let loc <- location(b, x)
-    let y <- perform random.sample[Real](site("y"), Normal(loc, c))
+    let y <- perform random.sample[Real](site("y"), Normal(loc=loc, scale=c))
     if b then
         return y * y - x
     else
@@ -278,10 +278,10 @@ def adaptive():
 instance random : Random
 
 define adaptive(p : Real, q : Real, s : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(0.0, s))
-    let first <- perform random.sample[Bool](site("first"), Bernoulli(p))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=0.0, scale=s))
+    let first <- perform random.sample[Bool](site("first"), Bernoulli(probs=p))
     if first then
-        let second <- perform random.sample[Bool](site("second"), Bernoulli(q))
+        let second <- perform random.sample[Bool](site("second"), Bernoulli(probs=q))
         if second then
             return 2.0 * x
         else

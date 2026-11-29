@@ -33,7 +33,7 @@ handler replayed for Random : Real -> Real [coverage=total, implementation=forei
     sample resumes 1
 
 define normal_draw(m : Real, s : Real) : Real !{random} =
-    perform random.sample[Real](site("draw"), Normal(m, s))
+    perform random.sample[Real](site("draw"), Normal(loc=m, scale=s))
 
 define objective(m : Real, s : Real, a : Real) : Real !{random} =
     let x <- normal_draw(m, s)
@@ -69,7 +69,7 @@ define reaches_twice(m : Real, s : Real) : Real !{random} =
     return x + y
 
 define wrong_support(m : Real, s : Real) : Real !{random} =
-    perform random.sample[Real](site("uniform"), Uniform(m, s))
+    perform random.sample[Real](site("uniform"), Uniform(low=m, high=s))
 """
 _ASSIGNMENT = 'effect_law normal_density [computation=normal_draw, site="draw", estimator=score]\n'
 

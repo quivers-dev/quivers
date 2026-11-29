@@ -143,7 +143,7 @@ define shifted(x : Real) : Real !{} =
     return rectified + 1.0
 
 define jitter(x : Real) : Real !{random} =
-    let z <- perform random.sample[Real](site("z"), Normal(x, 0.5))
+    let z <- perform random.sample[Real](site("z"), Normal(loc=x, scale=0.5))
     return z
 
 program grouped : Group -> Group

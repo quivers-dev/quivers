@@ -88,14 +88,17 @@ class LetExprUnaryOp(LetExprNode):
 
 
 class LetExprCall(LetExprNode):
-    """Built-in function application in an expression.
+    """Function application in an expression.
 
     Parameters
     ----------
     func
-        The builtin's name.
+        The callee's authored name.
     args
         The arguments, in order.
+    arg_names
+        The parallel authored names, or empty for a positional application.
+        An empty name marks a positional argument in a mixed application.
     line
         The 1-based source line, or 0 when unknown.
     col
@@ -106,6 +109,7 @@ class LetExprCall(LetExprNode):
 
     func: str
     args: tuple[LetExprNode, ...]
+    arg_names: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
     kind: Literal["let_expr_call"] = "let_expr_call"
