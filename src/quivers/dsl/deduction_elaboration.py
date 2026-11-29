@@ -1743,8 +1743,26 @@ class _DeductionElaboration:
             if parser.constructors is not None
             else CategorySystem.from_atoms_and_slash_depth(list(atoms), parser.depth)
         )
+        occupied = set(atoms)
+
+        def fresh(stem: str) -> str:
+            candidate = stem
+            suffix = 0
+            while candidate in occupied:
+                suffix += 1
+                candidate = f"{stem}_{suffix}"
+            occupied.add(candidate)
+            return candidate
+
+        # The position variables live in Nat. A generated unit lives in
+        # Term, alongside atoms, and has its own nullary constructor.
+        start_var, split_var, end_var = (fresh(name) for name in ("I", "K", "J"))
+        unit = None
+        if any(isinstance(category, UnitCategory) for category in categories):
+            unit = fresh("QvrSchemaUnit")
+            atoms = (*atoms, unit)
         category_patterns = tuple(
-            self._category_object(category) for category in categories
+            self._category_object(category, unit) for category in categories
         )
         words = self._schema_parser_terminals(definition, parser, objects)
         learnable = (OptionEntry(key="learnable", value=OptionFlag()),)
@@ -1823,10 +1841,12 @@ class _DeductionElaboration:
                 SequentRule(
                     name=f"binary_{index}",
                     premises=(
-                        self._span("I", "K", category_patterns[left]),
-                        self._span("K", "J", category_patterns[right]),
+                        self._span(start_var, split_var, category_patterns[left]),
+                        self._span(split_var, end_var, category_patterns[right]),
                     ),
-                    conclusion=self._span("I", "J", category_patterns[result]),
+                    conclusion=self._span(
+                        start_var, end_var, category_patterns[result]
+                    ),
                     options=learnable,
                     line=definition.line,
                     col=definition.col,
@@ -1836,8 +1856,12 @@ class _DeductionElaboration:
             rules.append(
                 SequentRule(
                     name=f"unary_{index}",
-                    premises=(self._span("I", "J", category_patterns[premise]),),
-                    conclusion=self._span("I", "J", category_patterns[result]),
+                    premises=(
+                        self._span(start_var, end_var, category_patterns[premise]),
+                    ),
+                    conclusion=self._span(
+                        start_var, end_var, category_patterns[result]
+                    ),
                     options=learnable,
                     line=definition.line,
                     col=definition.col,
@@ -1966,29 +1990,32 @@ class _DeductionElaboration:
             args=(TypeName(name=start), TypeName(name=stop), category),
         )
 
-    def _category_object(self: _Elaborator, category: Category) -> ObjectExpr:
-        """Translate a finite category term back to the QVR object AST."""
+    def _category_object(
+        self: _Elaborator, category: Category, unit: str | None
+    ) -> ObjectExpr:
+        """Encode a finite category with the deduction's allocated unit symbol."""
         if isinstance(category, AtomicCategory):
             return TypeName(name=category.name)
         if isinstance(category, SlashCategory):
             return ObjectSlash(
-                result=self._category_object(category.result),
-                argument=self._category_object(category.argument),
+                result=self._category_object(category.result, unit),
+                argument=self._category_object(category.argument, unit),
                 direction=category.direction,
             )
         if isinstance(category, ProductCategory):
             return ObjectProduct(
                 components=(
-                    self._category_object(category.left),
-                    self._category_object(category.right),
+                    self._category_object(category.left, unit),
+                    self._category_object(category.right, unit),
                 )
             )
         if isinstance(category, UnitCategory):
-            return TypeName(name="I")
+            assert unit is not None
+            return TypeName(name=unit)
         if isinstance(category, ModalCategory):
             return ObjectEffectApply(
                 effect=category.modality,
-                args=(self._category_object(category.inner),),
+                args=(self._category_object(category.inner, unit),),
             )
         self._fail(
             self.source.syntax.statements[0],
