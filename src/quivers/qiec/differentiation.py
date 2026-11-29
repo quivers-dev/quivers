@@ -13,9 +13,16 @@ from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.contracts import Condition, DerivativeSemantics
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.evaluator import EvaluationError, Evaluator, FuelExhaustedError
+from quivers.qiec.identifiers import ComputationId
 from quivers.qiec.module import NamedComputation, QiecModule, validate_module
 from quivers.qiec.numbers import decide
 from quivers.qiec.primitives import PRIMITIVES
+from quivers.qiec.rational_laws import (
+    RationalLawDecision,
+    RationalLawLimit,
+    RationalLawUnsupported,
+    _check_rational_implicit_identity,
+)
 from quivers.qiec.terms import (
     ConditionalValue,
     ConstructorValue,
@@ -127,6 +134,29 @@ class ExactImplicitGradient:
             An implicit derivative over the regular zero of the residual.
         """
         return _IMPLICIT_ROOT
+
+
+@dataclass(frozen=True, slots=True)
+class ExactImplicitCertificate:
+    """An exact derivative of a named scalar root computation.
+
+    Parameters
+    ----------
+    primal, residual : ComputationId
+        The checked root and residual identities.
+    arguments : tuple[Fraction, ...]
+        The checked primal parameter point.
+    identity : RationalLawDecision
+        The exact zero identity and strict domain of the composition.
+    solution : ExactImplicitGradient
+        The verified root and local derivative at the requested point.
+    """
+
+    primal: ComputationId
+    residual: ComputationId
+    arguments: tuple[Fraction, ...]
+    identity: RationalLawDecision
+    solution: ExactImplicitGradient
 
 
 @dataclass(frozen=True, slots=True)
@@ -991,6 +1021,69 @@ def exact_implicit_gradient(
     return ExactImplicitGradient(value, gradient, state_derivative)
 
 
+def _certify_implicit_gradient(
+    module: QiecModule,
+    primal: NamedComputation,
+    residual: NamedComputation,
+    arguments: tuple[int | Fraction, ...],
+    *,
+    max_work: int,
+    fuel: int,
+) -> ExactImplicitCertificate:
+    """Prove that the checked primal follows a regular residual root.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked owner of the definitions.
+    primal, residual : NamedComputation
+        The bound scalar definitions, with positional arity already checked.
+    arguments : tuple[int or Fraction, ...]
+        The point at which to verify the derivative.
+    max_work : int
+        The arithmetic work limit for checking the rational identity.
+    fuel : int
+        The execution limit for each symbolic or exact scalar run.
+
+    Returns
+    -------
+    ExactImplicitCertificate
+        The checked identity, source ownership and pointwise derivative.
+
+    Raises
+    ------
+    ImplicitRootError
+        If the composition identity fails or the residual root is singular.
+    JvpUnsupported
+        If one of the symbolic or exact scalar executions is unsupported.
+    JvpLimit
+        If checking the identity or the derivative exhausts a resource bound.
+    ValueError
+        If the parameter values, arity, or limits are malformed.
+    """
+    if len(arguments) != len(primal.parameters):
+        raise ValueError("arguments must match the implicit primal's arity")
+    point = tuple(map(_fraction, arguments))
+    _bound(*point)
+    try:
+        identity = _check_rational_implicit_identity(
+            module, primal, residual, max_work=max_work, fuel=fuel
+        )
+    except RationalLawLimit as error:
+        raise JvpLimit(str(error)) from error
+    except RationalLawUnsupported as error:
+        raise JvpUnsupported(str(error)) from error
+    if identity.counterexample is not None:
+        example = identity.counterexample
+        raise ImplicitRootError(
+            f"implicit root identity is false at {example.arguments}: "
+            f"the residual equals {example.left}"
+        )
+    root = _scalar_value(module, primal.name, point, fuel)
+    solution = exact_implicit_gradient(module, residual.name, root, point, fuel=fuel)
+    return ExactImplicitCertificate(primal.id, residual.id, point, identity, solution)
+
+
 def exact_jvp(
     module: QiecModule,
     computation: str,
@@ -1270,6 +1363,7 @@ def _run_derivative(
 
 __all__ = [
     "ExactGradient",
+    "ExactImplicitCertificate",
     "ExactImplicitGradient",
     "ExactJvp",
     "ExactMixedDerivative",

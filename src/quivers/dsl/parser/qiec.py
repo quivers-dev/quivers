@@ -32,6 +32,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecEffectDecl,
     QiecEffectInstanceDecl,
     QiecEffectLawDecl,
+    QiecImplicitDerivativeDecl,
     QiecRationalDerivativeDecl,
     QiecScopedOperationDecl,
     QiecHandlerInterchangeDecl,
@@ -401,7 +402,12 @@ def _walk_scoped_operation(
 
 def _walk_effect_law(
     t: _Tree, vid: str, docs: tuple[str, ...], line: int, col: int
-) -> QiecEffectLawDecl | QiecHandlerInterchangeDecl | QiecRationalDerivativeDecl:
+) -> (
+    QiecEffectLawDecl
+    | QiecHandlerInterchangeDecl
+    | QiecImplicitDerivativeDecl
+    | QiecRationalDerivativeDecl
+):
     """Read a nominal claim from the shared effect law option block.
 
     Parameters
@@ -417,7 +423,7 @@ def _walk_effect_law(
 
     Returns
     -------
-    QiecEffectLawDecl or QiecHandlerInterchangeDecl or QiecRationalDerivativeDecl
+    QiecEffectLawDecl or QiecHandlerInterchangeDecl or QiecImplicitDerivativeDecl or QiecRationalDerivativeDecl
         The equation, interchange, or derivative claim in authored order.
 
     Raises
@@ -429,7 +435,13 @@ def _walk_effect_law(
     derivative_keys = ("primal", "jvp", "vjp")
     options: dict[str, OptionEntry] = {}
     for entry in _walk_option_block(t, _required_field(t, vid, "options")):
-        if entry.key not in (*keys, *derivative_keys, "method", "interchange"):
+        if entry.key not in (
+            *keys,
+            *derivative_keys,
+            "method",
+            "interchange",
+            "residual",
+        ):
             raise ParseError(
                 f"unexpected effect law option {entry.key!r} at line "
                 f"{entry.line}, col {entry.col}"
@@ -464,6 +476,21 @@ def _walk_effect_law(
         raise ParseError(
             f"effect law option {key!r} needs a nonempty distinct identifier list at "
             f"line {entry.line}, col {entry.col}"
+        )
+
+    if "residual" in options:
+        if set(options) != {"primal", "residual"}:
+            raise ParseError(
+                "an effect law implicit derivative needs only primal and residual "
+                f"at line {line}, col {col}"
+            )
+        return QiecImplicitDerivativeDecl(
+            name=_field_text(t, vid, "name"),
+            primal=name("primal"),
+            residual=name("residual"),
+            docs=docs,
+            line=line,
+            col=col,
         )
 
     if any(key in options for key in derivative_keys):

@@ -139,6 +139,50 @@ assert (result.value, result.gradient) == (3, (Fraction(1, 6),))
 assert result.semantics.kind == "implicit"
 ```
 
+#### Authored implicit derivatives
+
+An authored implicit derivative binds a primal computation $G(\theta)$
+to a residual computation $F(z,\theta)$. The checked declaration requires
+closed scalar real signatures, with the residual taking the root before
+the primal parameters in their declared order.
+
+```python
+from fractions import Fraction
+
+from quivers.dsl import Compiler, parse
+
+source = """
+define equilibrium(rate : Real, cost : Real) : Real !{} =
+    return cost / (1.0 - rate)
+
+define residual(z : Real, rate : Real, cost : Real) : Real !{} =
+    return (1.0 - rate) * z - cost
+
+effect_law equilibrium_gradient [primal=equilibrium, residual=residual]
+"""
+compiler = Compiler(parse(source))
+proof = compiler.authored_implicit_gradient("equilibrium_gradient", (Fraction(1, 2), 1))
+assert (proof.solution.value, proof.solution.gradient) == (2, (4, 2))
+assert proof.solution.state_derivative == Fraction(1, 2)
+```
+
+The request first checks $F(G(\theta),\theta)=0$ symbolically. The domain
+record includes every reached divisor of the composition, including unused
+divisions. Thus the identity holds on an open domain of the primal parameters.
+At the requested point, the evaluator computes the root from $G$ and verifies
+that $F$ is regular in the root and parameter coordinates and has nonzero
+$F_z$. Local uniqueness then identifies the derivative of $G$ with
+$-F_\theta/F_z$. Agreement at one root, even with the same gradient at that
+point, is insufficient to establish the composition identity.
+
+The proof uses the guarded scalar rational fragment and its arithmetic work
+budget. Each symbolic computation, exact primal evaluation, and residual
+gradient evaluation has its own reference step limit. A false identity, a
+reached pole, an unstable comparison in the residual, or a singular root
+refuses the request. The certificate concerns the exact returned scalar and
+its local derivative. Root selection stays in the authored primal, and ordinary
+evaluation and target emission retain their existing behavior.
+
 ::: quivers.qiec.differentiation
 
 ### Checkpointed scalar iterations

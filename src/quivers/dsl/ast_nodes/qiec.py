@@ -1196,6 +1196,33 @@ class QiecEffectLawDecl(Statement):
     method: Literal["finite", "polynomial", "rational"] = "finite"
 
 
+class QiecImplicitDerivativeDecl(Statement):
+    """A named claim that a computation solves a scalar residual.
+
+    Attributes
+    ----------
+    name : str
+        The module-local name of the claim.
+    primal, residual : str
+        The computation that returns a root and the residual
+        computation with the root argument in the first position.
+    docs : tuple of str
+        The attached doc comments.
+    line, col : int
+        The 1-based source line and 0-based column.
+    kind : str
+        The statement discriminator.
+    """
+
+    name: str
+    primal: str
+    residual: str
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["implicit_derivative_decl"] = "implicit_derivative_decl"
+
+
 class QiecRationalDerivativeDecl(Statement):
     """A named claim about a closed scalar computation's derivative.
 
@@ -1706,6 +1733,7 @@ __all__ = [
     "QiecEffectDecl",
     "QiecEffectInstanceDecl",
     "QiecEffectLawDecl",
+    "QiecImplicitDerivativeDecl",
     "QiecRationalDerivativeDecl",
     "QiecScopedOperationDecl",
     "QiecHandlerInterchangeDecl",
