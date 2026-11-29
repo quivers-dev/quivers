@@ -1019,6 +1019,44 @@ assert report.helper_projection == "discharged"
 assert report.external_derivative.missing == ("external derivative unverified",)
 ```
 
+`EffectPlan.classify_targets` runs the registered renderers for one checked
+entry. Each row records the stage selected by the emitter, the independently
+checked law and interchange claims, and the native derivative comparison
+when requested. A refused row retains the backend's diagnostic. The law,
+helper, and derivative receipts in the row use their existing verification
+methods. External derivative status remains unverified after emission alone.
+
+For entries with named returns, each row also reports their checked order,
+optional labels, and any return coordinates identified by the emitter.
+Pyro and WebPPL report coordinates for the eligible return layouts. A
+missing coordinate carries a reason tied to the selected target.
+
+The standalone computation below squares its input. At $x=2$ in direction
+$dx=3$, the value and directional derivative are $4$ and $12$.
+
+<!-- python: run -->
+```python
+from quivers.dsl import Compiler, parse
+from quivers.qiec import EffectDerivativeRequest, Rational
+
+source = """
+define square(x : Real) : Real !{} =
+    return x * x
+"""
+plan = Compiler(parse(source)).effect_plan("square")
+request = EffectDerivativeRequest(
+    target="pyro", arguments=(Rational.of(2),), direction=(Rational.of(3),),
+)
+targets = {
+    row.emission.target: row for row in plan.classify_targets(derivatives=(request,))
+}
+pyro = targets["pyro"]
+assert pyro.derivative is not None
+assert pyro.derivative.native_source == (Rational.of(4), Rational.of(12))
+assert pyro.derivative.native_staged == pyro.derivative.native_source
+assert pyro.external_derivative.missing == ("external derivative unverified",)
+```
+
 ::: quivers.qiec.effect_plan
 
 Use `EffectPlan.target_claim_evidence(target)` for a portable receipt that includes the ordered law and interchange decisions. `verify_target_claim_evidence` rechecks emission and every selected claim against an independently prepared plan, using that plan’s own bounds. The target’s external derivative status stays explicit in the emission receipt.
@@ -2155,6 +2193,15 @@ for include, expected in ((False, (True, False)), (True, (False, True))):
     assert sum(event.event == "resumption.invoked" for event in result.trace) == 12
 ```
 
+For the isolated weighted value observation,
+`EffectPlan.select_weighted_value` can share the continuation before its
+ordered combination. `weighted_value_evidence` records digests of the
+source, request, and selected QIEC graph, together with the checked sites
+and structural counts.
+`verify_weighted_value_evidence` reconstructs the selection from the
+independently expected `WeightedValueRequest`, which names the entry,
+operations, observation and work bounds.
+
 ### Change of base
 
 `FiniteBaseChange` names a closed QIEC map from the input carrier to a
@@ -2175,6 +2222,14 @@ checked calls and $2n^2+2$ comparisons to the two algebra proofs. The
 proof budget counts all three. Mapping factor cells uses a lookup per
 cell in the checked table. The existing bound on factor, bag, and output
 cardinalities applies to the target contraction.
+
+`FiniteAnswerBaseChange` specifies separate maps on the scalar and answer
+carriers. When it is passed as `base_change`, `eliminate_finite_answer_module`
+checks the four scalar laws above and preservation of answer zero, addition,
+and the left action $h_A(k\cdot a)=h_K(k)\cdot h_A(a)$ on the actual finite
+domains. The elimination uses the checked target action and orders products
+according to the target algebra. A map to a commutative target permits exchanging target
+factors even when scalar multiplication in the source depends on order.
 
 ::: quivers.qiec.finite_elimination
 
@@ -3605,6 +3660,157 @@ assert axis.replay(shared, rows, sample.tapes).source_passes == 2
 ```
 
 ::: quivers.qiec.bernoulli_tensor_axis
+
+### Scored Bernoulli replay
+
+`check_scored_bernoulli_tensor_replay` checks a straight-line discharge with one
+original Random instance and one original Score instance against independent
+fixed-tape scalar executions. Each row provides all of its original Bernoulli
+addresses and outcomes. The checked observation retains the ordered sequence of
+outward draws and scores, the separate log-probability and additive-factor
+columns, and their directional derivatives. The joint unnormalized mass of
+a replayed outcome is the exponential of the sum of both columns for that row.
+
+`scored_bernoulli_tensor_evidence` records digests of the source, request,
+selected graph, and measured observation, including its work counts.
+`verify_scored_bernoulli_tensor_evidence` repeats the comparison using the
+verifier’s own binary64 inputs, directions, and tapes. The physical comparison
+uses eight times binary64 epsilon as relative tolerance and zero absolute
+tolerance. Receipt verification requires equality of the observation digest.
+
+In this example, the two Bernoulli outcomes have probabilities $1/4$ and $3/4$ at $p=1/4$.
+In the direction $dp=1$, their log-probability derivatives are $4$ and
+$-4/3$. The extra log factor is $p$ in both rows, with derivative $1$.
+
+<!-- python: run -->
+```python
+import torch
+
+from quivers.dsl import Compiler, parse
+from quivers.qiec import (
+    BernoulliRowReplay,
+    Bind,
+    Perform,
+    ScoredBernoulliTensorEvidenceRequest,
+    check_scored_bernoulli_tensor_replay,
+    scored_bernoulli_tensor_evidence,
+    verify_scored_bernoulli_tensor_evidence,
+)
+
+source = """
+instance random : Random
+instance score : Score
+
+define subject(p : Real) : Real !{random, score} =
+    let b <- perform random.sample[Bool](site("choice"), Bernoulli(p))
+    perform score.add(weight(p))
+    return real(b)
+"""
+plan = Compiler(parse(source), module_name="docs.scored_replay").effect_plan("subject")
+module = plan.bundle.module
+entry = next(c for c in module.computations if c.id == plan.computation)
+assert isinstance(entry.body, Bind) and isinstance(entry.body.first, Perform)
+site = str(entry.body.first.request.origin.static_site)
+tapes = tuple(
+    BernoulliRowReplay("Rows", row, (((site, (), ()), answer),))
+    for row, answer in enumerate((True, False))
+)
+shared = torch.empty(0, dtype=torch.float64)
+points = torch.full((2, 1), 0.25, dtype=torch.float64)
+directions = torch.ones_like(points)
+observed = check_scored_bernoulli_tensor_replay(
+    module, plan.computation, "Rows", shared, points, tapes,
+    shared_direction=shared, row_directions=directions,
+)
+assert observed.replay.values.tolist() == [1.0, 0.0]
+assert observed.factor_scores.tolist() == [[0.25], [0.25]]
+assert observed.factor_score_jvp.tolist() == [[1.0], [1.0]]
+torch.testing.assert_close(
+    observed.log_score_jvp,
+    torch.tensor([[4.0], [-4.0 / 3.0]], dtype=torch.float64),
+)
+request = ScoredBernoulliTensorEvidenceRequest(
+    plan.computation, "Rows", shared, points, tapes, shared, directions,
+)
+evidence = scored_bernoulli_tensor_evidence(module, request)
+assert verify_scored_bernoulli_tensor_evidence(module, evidence, request=request) == evidence
+```
+
+### Declared row-parallel operations
+
+A `RowParallelOperation` names an outward instance, its operation, and a
+closed QIEC computation with the same scalar Real signature. The replay
+checks that the computation uses elementwise primitives and allocates no
+addresses. For each reached operation, it compares the answer and its
+directional derivative against independent scalar execution of the original
+source. The schedule records the nominal instance and operation together
+with the full original address. Each row adds its own axis label and ordinal.
+
+The operation table may include several declarations for one interface or
+distinct instances. Their deterministic interpretations compose with
+addressed Bernoulli draws and additive scores. An empty Bernoulli tape
+specifies a deterministic row with no draws. The replay refuses an
+undeclared reached operation or an installation that would intercept a
+declared outward request. The portable receipt names the ordered
+operation table and axis, binds the original and discharged graphs,
+and verifies all channels against independently supplied replay inputs.
+
+Here the operation computes $x^2$ and the entry returns $x^2+x$. In the two
+rows, the inputs are $2$ and $3$ with directions $1$ and $-1$.
+
+<!-- python: run -->
+```python
+import torch
+
+from quivers.dsl import Compiler, parse
+from quivers.qiec import (
+    BernoulliRowReplay,
+    RowParallelOperation,
+    RowParallelTensorEvidenceRequest,
+    check_row_parallel_tensor_replay,
+    loads,
+    dumps,
+    row_parallel_tensor_evidence,
+    verify_row_parallel_tensor_evidence,
+)
+
+source = """
+effect Step
+    adjust : Real -> Real
+
+instance lane : Step
+
+define square(x : Real) : Real !{} =
+    return x * x
+
+define subject(x : Real) : Real !{lane} =
+    let y <- perform lane.adjust(x)
+    return y + x
+"""
+plan = Compiler(parse(source)).effect_plan("subject")
+module = plan.bundle.module
+instance = next(item.entry for item in module.instances if item.name == "lane")
+effect = next(item for item in module.effects if item.ref == instance.effect)
+operation = next(item.id for item in effect.operations if item.name == "adjust")
+square = next(item.id for item in module.computations if item.name == "square")
+bindings = (RowParallelOperation(instance.instance, operation, square),)
+tapes = tuple(BernoulliRowReplay("Rows", row, ()) for row in range(2))
+shared = torch.empty(0, dtype=torch.float64)
+points = torch.tensor([[2.0], [3.0]], dtype=torch.float64)
+directions = torch.tensor([[1.0], [-1.0]], dtype=torch.float64)
+result = check_row_parallel_tensor_replay(
+    module, plan.computation, bindings, "Rows", shared, points, tapes,
+    shared_direction=shared, row_directions=directions,
+)
+assert result.replay.values.tolist() == [6.0, 12.0]
+assert result.value_jvp.tolist() == [5.0, -7.0]
+assert result.operation_jvp.tolist() == [[4.0], [-6.0]]
+request = RowParallelTensorEvidenceRequest(
+    plan.computation, bindings, "Rows", shared, points, tapes, shared, directions,
+)
+receipt = loads(dumps(row_parallel_tensor_evidence(module, request)))
+assert verify_row_parallel_tensor_evidence(module, receipt, request=request) == receipt
+```
 
 ## Polynomial laws
 
