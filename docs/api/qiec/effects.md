@@ -2495,6 +2495,14 @@ earlier Boolean draws and on the inputs. It must stay strictly between
 zero and one and be independent of Normal noise. Each Normal site
 follows the scalar pathwise rules.
 
+The source may handle local non-Random scalar control. The handler
+must be total, authored and monomorphic. Its clauses have grade one
+and introduce no effects of their own. The reference machine executes
+the clauses, so a handler parameter can affect a reached Normal draw
+and its pathwise derivative. The Random requests keep their original
+addresses. Noise-dependent comparisons and reached parameter-dependent
+equalities still fail the derivative check.
+
 The finite estimator combines the conditional returns and derivatives
 linearly, including negative returns. A Bernoulli action accounts for
 its own changing probability exactly once. A Normal action
@@ -2551,6 +2559,55 @@ assert (plan.exact.value, plan.exact.tangent) == (2, 10)
 assert len(plan.normal_visits) == 1
 assert plan.at_noise((2,)).exact.tangent == 40
 assert len(plan.sample(seed=42).draws) == 1
+```
+
+In this example, a finite draw selects a local location shift. Only its
+true branch draws the Normal. The mean is
+$(1-p)2 + p((2+c)^2+1)$.
+
+<!-- python: run -->
+```python
+from fractions import Fraction
+from quivers.dsl import Compiler, parse
+from quivers.qiec import plan_mixed_site_gradient
+
+source = '''
+effect Adjust
+    shift : Real -> Real
+
+instance adjust : Adjust
+instance random : Random
+
+handler add_bias for Adjust : Real -> Real with (bias : Real) [coverage=total, forwards=none, implementation=authored]
+    return value =>
+        return value
+    shift(value : Real) resumes 1 =>
+        resume(value + bias)
+
+define reward(p : Real, c : Real) : Real !{random} =
+    let choose <- perform random.sample[Bool](site("choose"), Bernoulli(p))
+    if choose then
+        handle adjust with add_bias(c) in
+            let loc <- perform adjust.shift(2.0)
+            let x <- perform random.sample[Real](site("noise"), Normal(loc, 1.0))
+            return x * x
+    else
+        return 2.0
+
+effect_law coin [computation=reward, site="choose", estimator=score]
+effect_law normal [computation=reward, site="noise", estimator=reparam]
+'''
+compiler = Compiler(parse(source), module_name="branch-local-reward")
+module = compiler.qiec_module
+assert module is not None
+(owner,) = module.computations
+plan = plan_mixed_site_gradient(
+    module, owner.id, (Fraction(1, 4), 0), (1, 1),
+    compiler.authored_site_estimators("reward"),
+)
+assert (plan.exact.value, plan.exact.tangent) == (Fraction(11, 4), 4)
+assert [path.coordinates for path in plan.normal_paths] == [(), (0,)]
+assert plan.at_noise((1,)).exact.tangent == Fraction(17, 2)
 ```
 
 ::: quivers.qiec.mixed_site_gradients

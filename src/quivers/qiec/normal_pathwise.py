@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 from math import prod
+from typing import cast
 
 from quivers._values import HeldValue
 from quivers.qiec._random_site_graph import (
@@ -540,7 +541,7 @@ class _NormalEvaluator(_ScalarDerivativeEvaluator):
         stack: list[_Frame],
         search_index: int,
     ) -> _Continue:
-        """Answer a checked site with a fresh independent noise variable.
+        """Run authored control or answer a Normal site with fresh independent noise.
 
         Parameters
         ----------
@@ -565,6 +566,10 @@ class _NormalEvaluator(_ScalarDerivativeEvaluator):
         JvpLimit
             If a new independent noise coordinate exceeds the bound.
         """
+        if request.core.effect != RANDOM:
+            return cast(
+                _Continue, super()._dispatch(request, environment, stack, search_index)
+            )
         site, address = request.core.origin.static_site, request.address
         if site not in self.methods:
             raise JvpUnsupported(f"missing pathwise estimator for reached site {site}")
