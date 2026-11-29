@@ -207,6 +207,9 @@ from quivers.qiec.handler_interchange import (
     check_finite_handler_interchange,
 )
 from quivers.qiec.effect_plan import (
+    EffectBernoulliAxisAtom,
+    EffectBernoulliAxisObservation,
+    EffectBernoulliAxisRequest,
     EffectBernoulliBatchCheck,
     EffectBernoulliTensorReplayCheck,
     EffectExecutionStage,
@@ -215,6 +218,7 @@ from quivers.qiec.effect_plan import (
     EffectLawReport,
     EffectOutputJvpCheck,
     EffectPlan,
+    EffectScalarObservationRequest,
     EffectTargetReport,
     checked_effect_plan,
 )
@@ -222,11 +226,13 @@ from quivers.qiec.effect_stage_schema import (
     EffectClaimRecord,
     EffectDerivativeRequest,
     EffectHelperStageRecord,
+    EffectRankedObservationRequest,
     EffectStageRecord,
     EffectTargetClaimEvidence,
     EffectTargetDerivativeEvidence,
     EffectTargetEvidence,
     EffectTargetHelperEvidence,
+    EffectTargetRankedEvidence,
 )
 from quivers.qiec.bernoulli_estimators import (
     BernoulliBranch,
@@ -242,6 +248,11 @@ from quivers.qiec.normal_pathwise import (
     NormalVisit,
     plan_normal_pathwise,
 )
+from quivers.qiec.normal_score import NormalScorePlan, plan_normal_score
+from quivers.qiec.variational import (
+    SharedScaleNormalElboPlan,
+    plan_shared_scale_normal_elbo,
+)
 from quivers.qiec.normal_piecewise_pathwise import (
     NormalPiecewisePathwisePlan,
     NormalTailMoment,
@@ -249,6 +260,7 @@ from quivers.qiec.normal_piecewise_pathwise import (
 )
 from quivers.qiec.mixed_site_gradients import (
     MixedNormalPath,
+    MixedNormalScoreAction,
     MixedNormalVisit,
     MixedSiteGradientPlan,
     plan_mixed_site_gradient,
@@ -305,9 +317,13 @@ from quivers.qiec.finite_clipping import (
     audit_clipped_bernoulli_gradient,
 )
 from quivers.qiec.finite_estimator_moments import (
+    BernoulliChoiceKey,
     BernoulliEstimatorOutcome,
+    ConditionalBernoulliEstimatorOutcome,
     FiniteBernoulliEstimatorMoments,
+    FiniteConditionalBernoulliEstimator,
     audit_bernoulli_gradient_moments,
+    audit_conditioned_bernoulli_gradient,
 )
 from quivers.qiec.binary_concrete_bias import (
     BinaryConcreteBiasAudit,
@@ -341,6 +357,11 @@ from quivers.qiec.reverse_diff import (
     compile_multishot_reverse_diff,
     compile_reverse_diff,
     elaborate_reverse_diff,
+)
+from quivers.qiec.pullback_execution import (
+    PullbackExecution,
+    PullbackRequest,
+    PullbackTargetArtifact,
 )
 from quivers.qiec.finite_answer_module import (
     FiniteAnswerEliminationResult,
@@ -523,6 +544,10 @@ from quivers.qiec.kinds import (
     TypeKind,
     UserIndexSort,
     validate_telescope,
+)
+from quivers.qiec.least_fixed_points import (
+    ExactLeastFixedPointGradient,
+    exact_least_fixed_point_gradient,
 )
 from quivers.qiec.laws import (
     FiniteLawCounterexample,
@@ -941,6 +966,7 @@ __all__ = [
     "ExactGradient",
     "ExactImplicitCertificate",
     "ExactImplicitGradient",
+    "ExactLeastFixedPointGradient",
     "ExactJvp",
     "ExactMixedDerivative",
     "ExecutionFailure",
@@ -1245,6 +1271,7 @@ __all__ = [
     "exact_implicit_gradient",
     "exact_normal_checkpointed_gradient",
     "exact_jvp",
+    "exact_least_fixed_point_gradient",
     "exact_mixed_derivative",
     "family",
     "foreign_handler_configuration",
@@ -1391,6 +1418,9 @@ __all__ += [
 ]
 __all__ += ["ClauseCarrierShape", "HandlerCarrierShape", "classify_handler_carrier"]
 __all__ += [
+    "EffectBernoulliAxisAtom",
+    "EffectBernoulliAxisObservation",
+    "EffectBernoulliAxisRequest",
     "EffectBernoulliBatchCheck",
     "EffectBernoulliTensorReplayCheck",
     "EffectExecutionStage",
@@ -1399,14 +1429,17 @@ __all__ += [
     "EffectLawReport",
     "EffectOutputJvpCheck",
     "EffectPlan",
+    "EffectScalarObservationRequest",
     "EffectClaimRecord",
     "EffectDerivativeRequest",
     "EffectHelperStageRecord",
+    "EffectRankedObservationRequest",
     "EffectStageRecord",
     "EffectTargetClaimEvidence",
     "EffectTargetDerivativeEvidence",
     "EffectTargetEvidence",
     "EffectTargetHelperEvidence",
+    "EffectTargetRankedEvidence",
     "EffectTargetReport",
     "checked_effect_plan",
 ]
@@ -1420,6 +1453,8 @@ __all__ += [
     "plan_bernoulli_gradient",
 ]
 __all__ += ["NormalPathwisePlan", "NormalVisit", "plan_normal_pathwise"]
+__all__ += ["NormalScorePlan", "plan_normal_score"]
+__all__ += ["SharedScaleNormalElboPlan", "plan_shared_scale_normal_elbo"]
 __all__ += [
     "NormalPiecewisePathwisePlan",
     "NormalTailMoment",
@@ -1427,6 +1462,7 @@ __all__ += [
 ]
 __all__ += [
     "MixedNormalPath",
+    "MixedNormalScoreAction",
     "MixedNormalVisit",
     "MixedSiteGradientPlan",
     "plan_mixed_site_gradient",
@@ -1473,9 +1509,13 @@ __all__ += [
     "ClippedEstimatorOutcome",
     "FiniteClippedEstimatorAudit",
     "audit_clipped_bernoulli_gradient",
+    "BernoulliChoiceKey",
     "BernoulliEstimatorOutcome",
+    "ConditionalBernoulliEstimatorOutcome",
     "FiniteBernoulliEstimatorMoments",
+    "FiniteConditionalBernoulliEstimator",
     "audit_bernoulli_gradient_moments",
+    "audit_conditioned_bernoulli_gradient",
     "BinaryConcreteBiasAudit",
     "audit_binary_concrete_bias",
     "FiniteStraightThroughBernoulliAudit",
@@ -1500,6 +1540,9 @@ __all__ += [
     "compile_multishot_reverse_diff",
     "compile_reverse_diff",
     "elaborate_reverse_diff",
+    "PullbackExecution",
+    "PullbackRequest",
+    "PullbackTargetArtifact",
 ]
 __all__ += [
     "FiniteAlgebra",

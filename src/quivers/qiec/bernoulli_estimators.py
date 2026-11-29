@@ -705,6 +705,25 @@ class _BernoulliEvaluator(_ScalarDerivativeEvaluator):
         )
 
 
+@dataclass(slots=True)
+class _BernoulliWork:
+    """Share a hard evaluator-step budget across exact prefix replays.
+
+    Parameters
+    ----------
+    maximum : int
+        The maximum total evaluator ticks across the selected traversals.
+    label : str
+        The check to name when its shared budget runs out.
+    spent : int
+        The actual number of observed ticks, including an unfinished prefix.
+    """
+
+    maximum: int
+    label: str
+    spent: int = 0
+
+
 def plan_bernoulli_gradient(
     module: QiecModule,
     computation: ComputationId,
@@ -772,6 +791,63 @@ def plan_bernoulli_gradient(
     ValueError
         If an input, declaration name, or resource limit is malformed.
     """
+    return _plan_bernoulli_gradient(
+        module,
+        computation,
+        arguments,
+        direction,
+        policies,
+        max_paths=max_paths,
+        fuel=fuel,
+        omit_independent_cost=omit_independent_cost,
+    )
+
+
+def _plan_bernoulli_gradient(
+    module: QiecModule,
+    computation: ComputationId,
+    arguments: tuple[int | Fraction, ...],
+    direction: tuple[int | Fraction, ...],
+    policies: tuple[SiteEstimator, ...],
+    *,
+    max_paths: int,
+    fuel: int,
+    omit_independent_cost: bool = False,
+    work: _BernoulliWork | None = None,
+) -> BernoulliGradientPlan:
+    """Check and enumerate a finite program, optionally sharing a work cap.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked source.
+    computation : ComputationId
+        Its selected scalar entry.
+    arguments, direction : tuple of int or Fraction
+        The exact source coordinates and direction.
+    policies : tuple of SiteEstimator
+        The selected nominal estimator at each reached static site.
+    max_paths, fuel : int
+        Limits on complete histories and evaluator ticks per prefix.
+    omit_independent_cost : bool
+        Whether to check and use the supported score cost omission.
+    work : _BernoulliWork or None
+        An optional aggregate evaluator-step budget shared with other traversals.
+
+    Returns
+    -------
+    BernoulliGradientPlan
+        The actual enumerated source law and directional action.
+
+    Raises
+    ------
+    ValueError
+        If inputs, policies or limits are malformed.
+    JvpUnsupported
+        If the checked source or a reached operation leaves the fragment.
+    JvpLimit
+        If the path or work budget is exhausted.
+    """
     for name, limit in (("max_paths", max_paths), ("fuel", fuel)):
         if type(limit) is not int or limit < 1:
             raise ValueError(f"{name} must be a positive integer")
@@ -815,8 +891,11 @@ def plan_bernoulli_gradient(
     source_steps = 0
     while pending:
         prefix = pending.pop()
+        remaining = fuel if work is None else work.maximum - work.spent
+        if work is not None and remaining <= 0:
+            raise JvpLimit(f"{work.label} exceeds {work.maximum} reference steps")
         evaluator = _BernoulliEvaluator(
-            module, instance, fuel, prefix, methods, omitted_cost
+            module, instance, min(fuel, remaining), prefix, methods, omitted_cost
         )
         try:
             result = evaluator.evaluate_validated(owner.body, registry, environment)
@@ -830,6 +909,10 @@ def plan_bernoulli_gradient(
                 ) from None
             pending.extend(((*prefix, True), (*prefix, False)))
         except FuelExhaustedError as error:
+            if work is not None and remaining <= fuel:
+                raise JvpLimit(
+                    f"{work.label} exceeds {work.maximum} reference steps"
+                ) from error
             raise JvpLimit(
                 f"Bernoulli replay exceeded its step budget of {fuel} at {prefix!r}"
             ) from error
@@ -838,6 +921,8 @@ def plan_bernoulli_gradient(
             records[prefix] = ExactJvp(result.value, result.tangent)
         finally:
             source_steps += evaluator._steps
+            if work is not None:
+                work.spent += evaluator._steps
     reached = {visit.site for visit in visits}
     unused = sorted(str(site) for site in methods if site not in reached)
     if unused:

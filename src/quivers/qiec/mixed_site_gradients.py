@@ -1,10 +1,11 @@
-"""Compose finite Bernoulli estimators with checked Normal pathwise actions."""
+"""Compose finite Bernoulli estimators with checked Normal actions."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from typing import Literal
 
 from quivers._values import HeldValue
 from quivers.qiec._random_site_graph import (
@@ -23,7 +24,7 @@ from quivers.qiec.bernoulli_estimators import (
     _probability_argument,
 )
 from quivers.qiec.builtins import RANDOM
-from quivers.qiec.contracts import SiteEstimator
+from quivers.qiec.contracts import Condition, SiteEstimator
 from quivers.qiec.differentiation import (
     ExactJvp,
     JvpLimit,
@@ -49,8 +50,15 @@ from quivers.qiec.normal_pathwise import (
     _NoiseDual,
     _normal_path,
     _NormalEvaluator,
+    _NormalNoisePlan,
 )
-from quivers.qiec.polynomial_laws import PolynomialLawLimit, _PolynomialRing
+from quivers.qiec.normal_pathwise import _Terms as _Terms
+from quivers.qiec.normal_score import _score_log_density
+from quivers.qiec.polynomial_laws import (
+    PolynomialLawLimit,
+    _Polynomial,
+    _PolynomialRing,
+)
 from quivers.qiec.scope import Scope
 from quivers.qiec.terms import DistributionValue, Local, Value
 from quivers.qiec.types import BOOL
@@ -66,10 +74,18 @@ class MixedNormalVisit:
         The Bernoulli choices already made when this request is reached.
     visit : NormalVisit
         The canonical source occurrence and its checked scale.
+    estimator : {"reparam", "score"}
+        The Normal rule chosen for the original site.
     """
 
     prefix: tuple[bool, ...]
     visit: NormalVisit
+    estimator: Literal["reparam", "score"] = "reparam"
+
+
+@dataclass(frozen=True, slots=True)
+class MixedNormalScoreAction(_NormalNoisePlan):
+    """The conditional Normal estimator for a history with a scored draw."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,13 +99,13 @@ class MixedNormalPath:
     coordinates : tuple[int, ...]
         Indices into the mixed plan's full Normal-coordinate table, in
         order of the branch's Normal draws.
-    normal : NormalPathwisePlan
+    normal : NormalPathwisePlan or MixedNormalScoreAction
         The checked exact and pointwise action of the actual branch.
     """
 
     prefix: tuple[bool, ...]
     coordinates: tuple[int, ...]
-    normal: NormalPathwisePlan
+    normal: NormalPathwisePlan | MixedNormalScoreAction
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +130,27 @@ class MixedSiteGradientPlan:
     normal_visits: tuple[MixedNormalVisit, ...]
     normal_paths: tuple[MixedNormalPath, ...]
     polynomial_work: int
+
+    @property
+    def normal_score_domination(self) -> Condition | None:
+        """Record domination for the checked histories with score sites.
+
+        Returns
+        -------
+        Condition or None
+            The local Gaussian domination bound whenever a score site is reached.
+        """
+        if not any(item.estimator == "score" for item in self.normal_visits):
+            return None
+        return Condition(
+            name="mixed-normal-polynomial-domination",
+            statement=(
+                "At each finite history, the scored draws have full real support "
+                "and scales bounded away from zero in a neighborhood. The return "
+                "times the joint Gaussian density and its directional derivative "
+                "admit integrable polynomial times Gaussian bounds there."
+            ),
+        )
 
     @property
     def exact(self) -> ExactJvp:
@@ -209,7 +246,9 @@ class _MixedEvaluator(_NormalEvaluator):
     ring : _PolynomialRing
         The bound and arithmetic for the Normal coordinates.
     normal : frozenset[SiteId]
-        The sites with the explicit Normal rule.
+        The sites with an explicit Normal rule.
+    normal_scores : frozenset[SiteId]
+        The Normal sites using the likelihood-ratio rule.
     bernoulli : Mapping[SiteId, _Estimator]
         The finite sites with their declared rules.
     prefix : tuple[bool, ...]
@@ -222,10 +261,14 @@ class _MixedEvaluator(_NormalEvaluator):
         fuel: int,
         ring: _PolynomialRing,
         normal: frozenset[SiteId],
+        normal_scores: frozenset[SiteId],
         bernoulli: Mapping[SiteId, _Estimator],
         prefix: tuple[bool, ...],
     ) -> None:
         super().__init__(module, fuel, ring, normal)
+        self.normal_scores = normal_scores
+        self.reached_score = False
+        self.log_density_tangent: _Polynomial = {}
         self.bernoulli = bernoulli
         self.prefix = prefix
         self.choices: set[_Address] = set()
@@ -252,6 +295,52 @@ class _MixedEvaluator(_NormalEvaluator):
         ):
             return self._value(_probability_argument(value), environment)
         return super()._value(value, environment)
+
+    def _draw_tangent(
+        self,
+        site: SiteId,
+        location: _NoiseDual,
+        scale: Fraction,
+        scale_tangent: Fraction,
+        noise: _Polynomial,
+    ) -> _Polynomial:
+        """Propagate the pathwise action or hold the scored draw fixed.
+
+        Parameters
+        ----------
+        site
+            The nominal draw, which selects the checked estimator.
+        location
+            The polynomial location and its directional action.
+        scale
+            The positive scale of the draw.
+        scale_tangent
+            The directional action of the scale.
+        noise
+            The standard Normal coordinate as a polynomial.
+
+        Returns
+        -------
+        _Polynomial
+            The draw tangent. A score site's tangent is zero, with its likelihood action recorded separately.
+
+        Raises
+        ------
+        JvpUnsupported
+            If the location at a scored draw depends on earlier Normal noise.
+        """
+        if site not in self.normal_scores:
+            return super()._draw_tangent(site, location, scale, scale_tangent, noise)
+        if location.noisy:
+            raise JvpUnsupported("a scored Normal location must be noise-independent")
+        self.reached_score = True
+        self.log_density_tangent = self.ring.add(
+            self.log_density_tangent,
+            _score_log_density(
+                self.ring, self.constant(location.tangent), scale, scale_tangent, noise
+            ),
+        )
+        return {}
 
     def _dispatch(
         self,
@@ -349,8 +438,13 @@ def plan_mixed_site_gradient(
 
     Bernoulli probabilities may use shared inputs and earlier Boolean
     outcomes. Each must be noise-independent and in the open interval
-    from zero to one. The Normal operations must meet the scalar pathwise
-    checks on all finite traces. A total authored monomorphic scalar
+    from zero to one. Every Normal scale must be positive and
+    noise-independent, and the same independence applies to scored Normal
+    locations. On each finite history the return is a polynomial of the
+    physical scored draws and the reparameterized base noises, with locally
+    smooth coefficients. The joint Gaussian density in these coordinates
+    and its directional derivative admit integrable polynomial times
+    Gaussian envelopes. A total authored monomorphic scalar
     handler may handle local non-Random control with zero, affine or
     grade-one clauses that introduce no effects. The reference machine
     executes those clauses. Skipping a resumption skips every Random
@@ -380,7 +474,7 @@ def plan_mixed_site_gradient(
     Returns
     -------
     MixedSiteGradientPlan
-        Both the joint integrated result and conditional pathwise actions.
+        The integrated result and conditional estimator actions.
 
     Raises
     ------
@@ -404,30 +498,56 @@ def plan_mixed_site_gradient(
     declared = {policy.site: policy.estimator for policy in policies}
     if len(declared) != len(policies):
         raise ValueError("duplicate estimator for one mixed site")
-    bernoulli: dict[SiteId, _Estimator] = {}
-    normal: set[SiteId] = set()
-    for site, method in declared.items():
-        if method in ("enumerate", "score", "measure"):
-            bernoulli[site] = method
-        elif method == "reparam":
-            normal.add(site)
-        else:
-            raise JvpUnsupported(f"unsupported mixed site estimator {method!r}")
+    is_bernoulli: dict[SiteId, bool] = {}
+
+    def record_family(request: EffectRequest, instance: EffectInstanceId) -> None:
+        """Check the law at a static site and record its observed family.
+
+        Parameters
+        ----------
+        request
+            The original typed draw request.
+        instance
+            The Random instance expected by the enclosing computation.
+
+        Raises
+        ------
+        JvpUnsupported
+            If the request falls outside the admitted families or the same site has competing families.
+        """
+        _check_request(request, instance)
+        site = request.origin.static_site
+        finite = request.result_type == BOOL
+        if is_bernoulli.setdefault(site, finite) != finite:
+            raise JvpUnsupported(f"conflicting distribution families for site {site}")
+
     _check_first_order_graph(
         module,
         owner,
         "mixed site",
-        _check_request,
+        record_family,
         allow_authored_control=True,
         require_at_most_one_resume=True,
     )
+    bernoulli: dict[SiteId, _Estimator] = {}
+    reparam: set[SiteId] = set()
+    scored: set[SiteId] = set()
+    for site, method in declared.items():
+        if method == "score" and is_bernoulli.get(site) is False:
+            scored.add(site)
+        elif method in ("enumerate", "score", "measure"):
+            bernoulli[site] = method
+        elif method == "reparam":
+            reparam.add(site)
+        else:
+            raise JvpUnsupported(f"unsupported mixed site estimator {method!r}")
     point = tuple(
         (parameter, _fraction(value), _fraction(tangent))
         for parameter, value, tangent in zip(
             owner.parameters, arguments, direction, strict=True
         )
     )
-    normal_sites = frozenset(normal)
+    normal_sites, normal_scores = frozenset(reparam | scored), frozenset(scored)
     width = min(max_sites, max_work, fuel)
     remaining = max_work
     pending: list[tuple[bool, ...]] = [()]
@@ -440,7 +560,9 @@ def plan_mixed_site_gradient(
     while pending:
         prefix = pending.pop()
         ring = _PolynomialRing(width, remaining)
-        evaluator = _MixedEvaluator(module, fuel, ring, normal_sites, bernoulli, prefix)
+        evaluator = _MixedEvaluator(
+            module, fuel, ring, normal_sites, normal_scores, bernoulli, prefix
+        )
         environment = {
             parameter: evaluator.input(value, tangent, parameter=True)
             for parameter, value, tangent in point
@@ -450,7 +572,21 @@ def plan_mixed_site_gradient(
             assert isinstance(result, _NoiseDual) and len(evaluator.choices) == len(
                 prefix
             )
-            leaf = _normal_path(computation, evaluator, result, remaining)
+            if evaluator.reached_score:
+                result = replace(
+                    result,
+                    tangent=ring.add(
+                        result.tangent,
+                        ring.multiply(result.primal, evaluator.log_density_tangent),
+                    ),
+                )
+                leaf = _normal_path(
+                    computation, evaluator, result, remaining, MixedNormalScoreAction
+                )
+            else:
+                leaf = _normal_path(
+                    computation, evaluator, result, remaining, NormalPathwisePlan
+                )
         except _NeedChoice as choice:
             records[prefix] = choice.visit
             visits.append(choice.visit)
@@ -476,7 +612,13 @@ def plan_mixed_site_gradient(
                     (history, visit.address), len(normal_visits)
                 )
                 if coord == len(normal_visits):
-                    normal_visits.append(MixedNormalVisit(history, visit))
+                    normal_visits.append(
+                        MixedNormalVisit(
+                            history,
+                            visit,
+                            "score" if visit.site in normal_scores else "reparam",
+                        )
+                    )
                 indices.append(coord)
             paths.append(MixedNormalPath(prefix, tuple(indices), leaf))
         finally:
@@ -507,6 +649,7 @@ def plan_mixed_site_gradient(
 
 __all__ = [
     "MixedNormalPath",
+    "MixedNormalScoreAction",
     "MixedNormalVisit",
     "MixedSiteGradientPlan",
     "plan_mixed_site_gradient",

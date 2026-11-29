@@ -1196,6 +1196,37 @@ class QiecEffectLawDecl(Statement):
     method: Literal["finite", "polynomial", "rational"] = "finite"
 
 
+class QiecBernoulliCompletionDecl(Statement):
+    """Declare normalized inactive coordinates of a checked Bernoulli branch.
+
+    Attributes
+    ----------
+    name : str
+        The module-local name of the completion.
+    computation : str
+        The authored computation that owns the selector and two arms.
+    sites : tuple of str
+        The two original arm site labels.
+    probabilities : tuple of float
+        The corresponding fixed parsed Real probabilities.
+    docs : tuple of str
+        The attached doc comments.
+    line, col : int
+        The 1-based source line and 0-based column.
+    kind : str
+        The statement discriminator.
+    """
+
+    name: str
+    computation: str
+    sites: tuple[str, ...]
+    probabilities: tuple[float, ...]
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["bernoulli_completion_decl"] = "bernoulli_completion_decl"
+
+
 class QiecCheckpointDerivativeDecl(Statement):
     """A checkpoint request for a named finite scalar iteration.
 
@@ -1789,6 +1820,7 @@ __all__ = [
     "QiecFamilyDecl",
     "QiecEffectDecl",
     "QiecEffectInstanceDecl",
+    "QiecBernoulliCompletionDecl",
     "QiecEffectLawDecl",
     "QiecCheckpointDerivativeDecl",
     "QiecImplicitDerivativeDecl",

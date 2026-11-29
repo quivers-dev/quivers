@@ -13,6 +13,7 @@ from quivers.qiec.bernoulli_tensor_axis import (
     BernoulliTensorAxis,
     BernoulliTensorResult,
 )
+from quivers.qiec.bernoulli_estimators import _BernoulliWork
 from quivers.qiec.contracts import DerivativeSemantics, Rational, SiteEstimator
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.derivative_rules import (
@@ -44,11 +45,13 @@ from quivers.qiec.effect_stage_schema import (
     EffectClaimRecord,
     EffectDerivativeRequest,
     EffectHelperStageRecord,
+    EffectRankedObservationRequest,
     EffectStageRecord,
     EffectTargetClaimEvidence,
     EffectTargetDerivativeEvidence,
     EffectTargetEvidence,
     EffectTargetHelperEvidence,
+    EffectTargetRankedEvidence,
     _ClaimStatus,
     _HELPER_MANIFEST_TARGETS,
     _HelperProjection,
@@ -59,6 +62,7 @@ from quivers.qiec.effect_stage_schema import (
 )
 from quivers.qiec.execution import ExecutionResult, run_named
 from quivers.qiec.finite_bernoulli_batch import (
+    BernoulliBatchLinearization,
     BernoulliBatchPlan,
     BernoulliRowReplay,
     plan_bernoulli_batch,
@@ -68,6 +72,7 @@ from quivers.qiec.finite_elimination import (
     RankedWeightedAddressEvidence,
     _ranked_weighted_address_evidence,
 )
+from quivers.qiec.finite_marginalization import _checked_finite_unit, _prior_histories
 from quivers.qiec.handler_carriers import HandlerCarrierShape, classify_handler_carrier
 from quivers.qiec.identifiers import ComputationId
 from quivers.qiec.handler_interchange import (
@@ -104,6 +109,12 @@ from quivers.qiec.shared_continuation import (
     SharedForkPlan,
     SharedForkUnsupported,
     specialize_shared_fork,
+)
+from quivers.qiec.pullback_execution import (
+    PullbackExecution,
+    PullbackRequest,
+    PullbackTargetArtifact,
+    _select_pullback,
 )
 from quivers.qiec.terms import LiteralValue, Return, TupleValue
 from quivers.qiec.types import BOOL, UNIT, product_type
@@ -372,6 +383,129 @@ class EffectBernoulliBatchCheck:
     row_directions: tuple[tuple[int | Fraction, ...], ...]
     exact: tuple[ExactJvp, ...]
     stage: str = field(default="finite-bernoulli-batch", init=False)
+
+
+@dataclass(frozen=True, slots=True)
+class EffectScalarObservationRequest:
+    """Select an exact scalar returned-value and JVP comparison.
+
+    Parameters
+    ----------
+    arguments, direction : tuple of int or Fraction
+        The exact point and tangent in source parameter order.
+    allow_shared_fork : bool
+        Allow shared suffixes when the selected entry exceeds ordinary
+        discharge growth. The observation concerns the scalar output.
+    fuel : int
+        Evaluator steps per source or staged run.
+    max_terms, max_shots : int
+        Retained terms and unfolded calls allowed in the shared stage.
+    """
+
+    arguments: tuple[int | Fraction, ...]
+    direction: tuple[int | Fraction, ...]
+    allow_shared_fork: bool = False
+    fuel: int = 65_536
+    max_terms: int = 2_048
+    max_shots: int = 65_534
+
+
+@dataclass(frozen=True, slots=True)
+class EffectBernoulliAxisRequest:
+    """Select the addressed law and exact first action of a Bernoulli row axis.
+
+    Parameters
+    ----------
+    axis : str
+        The namespace of the independent row histories.
+    shared, rows : tuple
+        Exact shared and row-local coordinates in source and row order.
+    policies : tuple of SiteEstimator
+        The original nominal enumeration policies.
+    shared_direction, row_directions : tuple
+        Exact tangents in the same order as their coordinates.
+    max_rows, max_paths : int
+        Row cap and complete history cap per scalar traversal.
+    max_work, max_comparison_work : int
+        Hard evaluator-step caps for the staged basis schedule and
+        the extra source and staged directional replay schedules.
+    fuel : int
+        Evaluator steps per replay prefix, including partial histories.
+    """
+
+    axis: str
+    shared: tuple[int | Fraction, ...]
+    rows: tuple[tuple[int | Fraction, ...], ...]
+    policies: tuple[SiteEstimator, ...]
+    shared_direction: tuple[int | Fraction, ...]
+    row_directions: tuple[tuple[int | Fraction, ...], ...]
+    max_rows: int = 256
+    max_paths: int = 256
+    max_work: int = 1_000_000
+    max_comparison_work: int = 1_000_000
+    fuel: int = 50_000
+
+
+@dataclass(frozen=True, slots=True)
+class EffectBernoulliAxisAtom:
+    """One complete outward Random history and its exact directional data.
+
+    Parameters
+    ----------
+    tape : BernoulliRowReplay
+        The axis, original ordinal, full Random addresses and outcomes.
+    mass : ExactJvp
+        The probability and its derivative at the requested input.
+    payoff : ExactJvp
+        The returned value and its derivative with those choices fixed.
+    """
+
+    tape: BernoulliRowReplay
+    mass: ExactJvp
+    payoff: ExactJvp
+
+
+@dataclass(frozen=True, slots=True)
+class EffectBernoulliAxisObservation:
+    """Compare the original Random law to the actual exact discharged axis.
+
+    The source and staged histories concern the selected Random instance.
+    The scalar and axis comparisons make no claim about external targets.
+
+    Parameters
+    ----------
+    axis : EffectBernoulliBatchCheck
+        The selected exact staged basis computation and its row JVPs.
+    source, staged : tuple of tuple of EffectBernoulliAxisAtom
+        Complete ordered atom observations from the two separate executions.
+    source_exact, staged_exact : tuple of ExactJvp
+        The two scalar schedules' row expectations and directional actions.
+    source_steps, staged_steps : int
+        Reference ticks counted in the extra directional traversals.
+        The staged basis schedule has a separate count in axis.batch.
+    difference : str or None
+        The first named difference, including the row ordinal.
+    """
+
+    axis: EffectBernoulliBatchCheck
+    source: tuple[tuple[EffectBernoulliAxisAtom, ...], ...]
+    staged: tuple[tuple[EffectBernoulliAxisAtom, ...], ...]
+    source_exact: tuple[ExactJvp, ...]
+    staged_exact: tuple[ExactJvp, ...]
+    source_steps: int
+    staged_steps: int
+    difference: str | None
+
+    @property
+    def status(self) -> Literal["checked", "refuted"]:
+        """Give the result of comparing the observed addressed laws.
+
+        Returns
+        -------
+        {"checked", "refuted"}
+            Whether the actual observations agree.
+        """
+        return "checked" if self.difference is None else "refuted"
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -683,6 +817,227 @@ class EffectPlan:
         )
         return EffectOutputJvpCheck(comparison, "shared-fork", growth, shared)
 
+    def check_native_observation(
+        self,
+        request: EffectScalarObservationRequest | EffectBernoulliAxisRequest,
+    ) -> EffectOutputJvpCheck | EffectBernoulliAxisObservation:
+        """Execute the native comparison selected by an explicit request.
+
+        A scalar request compares only returned values and directional
+        actions. An addressed axis request compares original and selected
+        Random histories through exact scalar and staged basis execution.
+        Each request has its own stages, observations and resource bounds.
+
+        Parameters
+        ----------
+        request : EffectScalarObservationRequest or EffectBernoulliAxisRequest
+            The selected observation and its independently chosen inputs.
+
+        Returns
+        -------
+        EffectOutputJvpCheck or EffectBernoulliAxisObservation
+            The executed scope and its exact comparison results.
+
+        Raises
+        ------
+        ValueError
+            If arguments, bounds or the plan's checked discharge are invalid.
+        TypeError
+            If the observation request has an unsupported type.
+        JvpUnsupported
+            If an addressed graph, operation or regularity condition is outside
+            the finite axis fragment.
+        JvpLimit
+            If the addressed axis or directional comparison reaches a limit.
+        """
+        if isinstance(request, EffectBernoulliAxisRequest):
+            return self._check_bernoulli_axis_observation(request)
+        if not isinstance(request, EffectScalarObservationRequest):
+            raise TypeError(
+                "a native observation needs a scalar or Bernoulli axis request"
+            )
+        if type(request.allow_shared_fork) is not bool:
+            raise ValueError("shared-fork selection must be Boolean")
+        _validate_limit("fuel", request.fuel)
+        fresh = discharge_module(self.bundle.module)
+        if fresh != self.discharge or _module_digest(fresh.module) != _module_digest(
+            self.discharge.module
+        ):
+            raise ValueError("native observation needs the plan's checked discharge")
+        if request.allow_shared_fork:
+            return self.check_output_jvp(
+                request.arguments,
+                request.direction,
+                fuel=request.fuel,
+                max_terms=request.max_terms,
+                max_shots=request.max_shots,
+            )
+        return EffectOutputJvpCheck(
+            self.check_jvp(request.arguments, request.direction, fuel=request.fuel),
+            "ordinary",
+            None,
+            None,
+        )
+
+    def _check_bernoulli_axis_observation(
+        self, request: EffectBernoulliAxisRequest
+    ) -> EffectBernoulliAxisObservation:
+        """Execute independent raw and staged directional Bernoulli witnesses.
+
+        Parameters
+        ----------
+        request : EffectBernoulliAxisRequest
+            The exact addressed row request and distinct evaluator bounds.
+
+        Returns
+        -------
+        EffectBernoulliAxisObservation
+            The actual side observations and first disagreement, if any.
+
+        Raises
+        ------
+        ValueError
+            If an input, policy, shape, bound or checked owner is invalid.
+        JvpUnsupported
+            If either graph or an active operation leaves the checked fragment.
+        JvpLimit
+            If the axis or one of the separately charged traversals is too large.
+        """
+        _validate_limit("max_comparison_work", request.max_comparison_work)
+        axis = self.check_bernoulli_batch(
+            request.axis,
+            request.shared,
+            request.rows,
+            request.policies,
+            shared_direction=request.shared_direction,
+            row_directions=request.row_directions,
+            max_rows=request.max_rows,
+            max_paths=request.max_paths,
+            max_work=request.max_work,
+            fuel=request.fuel,
+        )
+        source_atoms: list[tuple[EffectBernoulliAxisAtom, ...]] = []
+        staged_atoms: list[tuple[EffectBernoulliAxisAtom, ...]] = []
+        source_exact: list[ExactJvp] = []
+        staged_exact: list[ExactJvp] = []
+        work = _BernoulliWork(request.max_comparison_work, "Bernoulli axis comparison")
+        source_steps = staged_steps = 0
+        difference = None
+        for ordinal, (row, direction, support, expected) in enumerate(
+            zip(
+                axis.batch.row_points,
+                axis.row_directions,
+                axis.batch.paths,
+                axis.exact,
+                strict=True,
+            )
+        ):
+            point = (*axis.batch.shared_point, *row)
+            seed = (*axis.shared_direction, *direction)
+            source = _checked_finite_unit(
+                self.bundle.module,
+                self.computation,
+                point,
+                seed,
+                request.policies,
+                request.max_paths,
+                request.fuel,
+                work=work,
+            )
+            source_steps += source.source_steps
+            staged = _checked_finite_unit(
+                self.discharge.module,
+                self.computation,
+                point,
+                seed,
+                request.policies,
+                request.max_paths,
+                request.fuel,
+                work=work,
+            )
+            staged_steps += staged.source_steps
+
+            before, after = (
+                tuple(
+                    EffectBernoulliAxisAtom(
+                        BernoulliRowReplay(request.axis, ordinal, history), mass, payoff
+                    )
+                    for history, mass, payoff in _prior_histories(witness.tree)
+                )
+                for witness in (source, staged)
+            )
+            source_atoms.append(before)
+            staged_atoms.append(after)
+            source_exact.append(source.exact)
+            staged_exact.append(staged.exact)
+            if difference is None:
+                fixed = BernoulliBatchLinearization(
+                    len(axis.batch.shared_point), tuple(path.action for path in support)
+                )
+                tangents = fixed.jvp(axis.shared_direction, (direction,) * len(support))
+                axis_payoff = tuple(
+                    ExactJvp(path.action.value, tangent)
+                    for path, tangent in zip(support, tangents, strict=True)
+                )
+                observations = (
+                    (
+                        "address",
+                        tuple(atom.tape for atom in before),
+                        tuple(atom.tape for atom in after),
+                    ),
+                    (
+                        "axis-address",
+                        tuple(atom.tape for atom in after),
+                        tuple(path.tape for path in support),
+                    ),
+                    (
+                        "mass",
+                        tuple(atom.mass.value for atom in before),
+                        tuple(atom.mass.value for atom in after),
+                    ),
+                    (
+                        "mass-jvp",
+                        tuple(atom.mass.tangent for atom in before),
+                        tuple(atom.mass.tangent for atom in after),
+                    ),
+                    (
+                        "axis-mass",
+                        tuple(atom.mass.value for atom in after),
+                        tuple(path.probability for path in support),
+                    ),
+                    (
+                        "payoff",
+                        tuple(atom.payoff.value for atom in before),
+                        tuple(atom.payoff.value for atom in after),
+                    ),
+                    (
+                        "payoff-jvp",
+                        tuple(atom.payoff.tangent for atom in before),
+                        tuple(atom.payoff.tangent for atom in after),
+                    ),
+                    ("axis-payoff", tuple(atom.payoff for atom in after), axis_payoff),
+                    ("expectation", source.exact, staged.exact),
+                    ("axis-expectation", staged.exact, expected),
+                )
+                difference = next(
+                    (
+                        f"qiec:native-axis:{name}:{ordinal}"
+                        for name, left, right in observations
+                        if left != right
+                    ),
+                    None,
+                )
+        return EffectBernoulliAxisObservation(
+            axis,
+            tuple(source_atoms),
+            tuple(staged_atoms),
+            tuple(source_exact),
+            tuple(staged_exact),
+            source_steps,
+            staged_steps,
+            difference,
+        )
+
     def check_normal_piecewise_pathwise(
         self,
         arguments: tuple[int | Fraction, ...],
@@ -950,6 +1305,77 @@ class EffectPlan:
             fuel=fuel,
             allow_disjoint_replay=allow_disjoint_replay,
         )
+
+    def select_pullback(self, request: PullbackRequest) -> PullbackExecution:
+        """Select the returned primal and cotangent graph of this source entry.
+
+        Parameters
+        ----------
+        request : PullbackRequest
+            The original named reverse instance, handler and carrier, with an
+            explicit returned-value observation and reverse mode.
+
+        Returns
+        -------
+        PullbackExecution
+            The independently checked graph for native or target execution.
+
+        Raises
+        ------
+        ValueError
+            If the request names a different entry or has an unknown mode.
+        KernelError
+            If the requested observation or source leaves the reverse fragment.
+        """
+        if (
+            not isinstance(request, PullbackRequest)
+            or request.computation != self.computation
+        ):
+            raise ValueError("pullback request must name this checked source entry")
+        return _select_pullback(self.bundle.module, request)
+
+    def verify_pullback_target(
+        self, request: PullbackRequest, target: str, observed: PullbackTargetArtifact
+    ) -> PullbackTargetArtifact:
+        """Repeat source selection and emission under the caller's request.
+
+        The artifact must bind the same source and selected graph, and carry
+        exactly the emitted bytes.
+
+        Parameters
+        ----------
+        request : PullbackRequest
+            The caller's original source request.
+        target : str
+            The independently selected target.
+        observed : PullbackTargetArtifact
+            The artifact to check against that request and target.
+
+        Returns
+        -------
+        PullbackTargetArtifact
+            The independently selected and emitted artifact.
+
+        Raises
+        ------
+        ValueError
+            If the artifact does not match the source, request or output.
+        KernelError
+            If the request is outside the checked pullback domain.
+        UnsupportedConstruct
+            If the target cannot emit the checked graph.
+        """
+        if (
+            type(observed) is not PullbackTargetArtifact
+            or type(observed.code) is not bytes
+        ):
+            raise ValueError("an observed pullback artifact must carry emitted bytes")
+        expected = self.select_pullback(request).emit_target(target)
+        if observed != expected:
+            raise ValueError(
+                "pullback artifact differs from the checked source, request or bytes"
+            )
+        return expected
 
     def check_ranked_weighted_addresses(
         self, algebra: FiniteAlgebra
@@ -1222,6 +1648,146 @@ class EffectPlan:
                 f"qvr-{target}", [f"qiec:target-emission:{type(error).__name__}"]
             ) from error
         return proof, artifact
+
+    def target_ranked_weighted_evidence(
+        self,
+        request: EffectRankedObservationRequest,
+        algebra: FiniteAlgebra,
+        *,
+        formal_base: FiniteAlgebra | None = None,
+    ) -> EffectTargetRankedEvidence:
+        """Record actual ranked target emission under a finite observation.
+
+        Parameters
+        ----------
+        request : EffectRankedObservationRequest
+            The target, observation and bounds.
+        algebra : FiniteAlgebra
+            The exact nominal finite operations and units.
+        formal_base : FiniteAlgebra or None
+            The optional independent algebra of the formal coefficients.
+
+        Returns
+        -------
+        EffectTargetRankedEvidence
+            The checked emission or its named target refusal.
+
+        Raises
+        ------
+        ValueError
+            If the source owner or algebra is invalid.
+        FiniteLawUnsupported
+            If the selected source leaves the ranked fragment.
+        FiniteLawLimit
+            If tabulation or its proof exhausts a bound.
+        FiniteAlgebraLawError
+            If a required algebraic equation fails.
+        """
+        from quivers.transpile._api import UnsupportedConstruct
+
+        source = self.bundle.module
+        validate_module(source)
+        algebra_digest = _ranked_algebra_digest(algebra)
+        formal_base_digest = (
+            _ranked_algebra_digest(formal_base) if formal_base is not None else None
+        )
+        stage = tabulation_digest = artifact_digest = None
+        refusals: tuple[str, ...] = ()
+        try:
+            proof, artifact = self.emit_ranked_weighted_observation(
+                request.target,
+                algebra,
+                observation=request.observation,
+                formal_base=formal_base,
+                max_checks=request.max_checks,
+                max_weighted_state_cells=request.max_weighted_state_cells,
+                max_formal_checks=request.max_formal_checks,
+                fuel=request.fuel,
+            )
+        except UnsupportedConstruct as error:
+            refusals = tuple(error.kinds)
+        else:
+            stage = proof.stage
+            tabulation_digest = _ranked_tabulation_digest(proof)
+            artifact_digest = sha256(artifact).hexdigest()
+        return EffectTargetRankedEvidence(
+            source_digest=_module_digest(source),
+            computation=self.computation,
+            request=request,
+            algebra_digest=algebra_digest,
+            formal_base_digest=formal_base_digest,
+            stage=stage,
+            tabulation_digest=tabulation_digest,
+            artifact_digest=artifact_digest,
+            refusals=refusals,
+        )
+
+    def verify_target_ranked_weighted_evidence(
+        self,
+        evidence: EffectTargetRankedEvidence,
+        *,
+        request: EffectRankedObservationRequest,
+        algebra: FiniteAlgebra,
+        formal_base: FiniteAlgebra | None = None,
+        artifact: bytes | None = None,
+    ) -> EffectTargetRankedEvidence:
+        """Repeat ranked observation under the independently expected request.
+
+        Parameters
+        ----------
+        evidence : EffectTargetRankedEvidence
+            The detached receipt to verify.
+        request : EffectRankedObservationRequest
+            The verifier's expected target, observation and bounds.
+        algebra : FiniteAlgebra
+            The verifier's expected finite operations and units.
+        formal_base : FiniteAlgebra or None
+            The verifier's expected formal coefficient algebra, if requested.
+        artifact : bytes or None
+            The immutable bytes presented for use, if any.
+
+        Returns
+        -------
+        EffectTargetRankedEvidence
+            The freshly checked matching receipt.
+
+        Raises
+        ------
+        ValueError
+            If the request, checked owner, observation, or emitted bytes differ.
+        TypeError
+            If the artifact is outside the immutable bytes type.
+        FiniteLawUnsupported
+            If the selected source leaves the ranked fragment.
+        FiniteLawLimit
+            If tabulation or its proof exhausts a bound.
+        FiniteAlgebraLawError
+            If a required algebraic equation fails.
+        """
+        if (
+            evidence.request != request
+            or evidence.algebra_digest != _ranked_algebra_digest(algebra)
+            or evidence.formal_base_digest
+            != (
+                _ranked_algebra_digest(formal_base) if formal_base is not None else None
+            )
+        ):
+            raise ValueError("ranked target evidence names a different request")
+        if (
+            evidence.source_digest != _module_digest(self.bundle.module)
+            or evidence.computation != self.computation
+        ):
+            raise ValueError(
+                "ranked target evidence names a different checked source or entry"
+            )
+        observed = self.target_ranked_weighted_evidence(
+            request, algebra, formal_base=formal_base
+        )
+        if observed != evidence:
+            raise ValueError("ranked target evidence disagrees with checked emission")
+        if artifact is not None:
+            _verify_target_artifact(observed, artifact)
+        return observed
 
     def check_ranked_weighted_elimination(
         self,
@@ -1886,12 +2452,14 @@ class EffectPlan:
         return request
 
 
-def _verify_target_artifact(observed: EffectTargetEvidence, artifact: bytes) -> None:
+def _verify_target_artifact(
+    observed: EffectTargetEvidence | EffectTargetRankedEvidence, artifact: bytes
+) -> None:
     """Bind the artifact presented for use to an independently checked emission.
 
     Parameters
     ----------
-    observed : EffectTargetEvidence
+    observed : EffectTargetEvidence or EffectTargetRankedEvidence
         The freshly checked target receipt from the actual source owner.
     artifact : bytes
         The immutable bytes presented for use by the caller.
@@ -1909,6 +2477,90 @@ def _verify_target_artifact(observed: EffectTargetEvidence, artifact: bytes) -> 
         raise ValueError("a refused target has no emitted artifact to verify")
     if sha256(artifact).hexdigest() != observed.artifact_digest:
         raise ValueError("target artifact bytes differ from checked emission")
+
+
+def _ranked_algebra_digest(algebra: FiniteAlgebra) -> str:
+    """Bind a ranked request to its nominal operations and exact units.
+
+    Parameters
+    ----------
+    algebra : FiniteAlgebra
+        The independently declared finite algebra.
+
+    Returns
+    -------
+    str
+        SHA-256 of the canonical ordered operation IDs and values.
+
+    Raises
+    ------
+    FiniteLawUnsupported
+        If the request does not name a finite algebra.
+    """
+    from quivers.qiec.serialization import dumps
+
+    if not isinstance(algebra, FiniteAlgebra):
+        raise FiniteLawUnsupported(
+            "ranked target evidence needs a declared finite algebra"
+        )
+    data = (
+        "ranked-target-algebra-v1",
+        algebra.addition,
+        algebra.multiplication,
+        algebra.zero,
+        algebra.one,
+    )
+    return sha256(dumps(data).encode("utf-8")).hexdigest()
+
+
+def _ranked_tabulation_digest(proof: RankedWeightedEliminationCheck) -> str:
+    """Bind actual ranked returned values, source sites and measured work.
+
+    Parameters
+    ----------
+    proof : RankedWeightedEliminationCheck
+        The bounded tabulation used for the actual target emission.
+
+    Returns
+    -------
+    str
+        SHA-256 of the canonical exact answer, proof identities and counts.
+    """
+    from quivers.qiec.serialization import dumps
+
+    addresses = proof.addresses
+    tabulation = proof.tabulation
+    result = tabulation.result
+    dual = proof.formal_dual
+    data = (
+        "ranked-target-tabulation-v1",
+        proof.stage,
+        (
+            addresses.source_digest,
+            addresses.computation,
+            addresses.callee,
+            addresses.handler,
+            addresses.instance,
+            addresses.operation,
+            addresses.request_site,
+            addresses.resume_sites,
+            addresses.rank,
+        ),
+        (result.proof.fingerprint, result.proof.checks, result.factor.cells),
+        (
+            tabulation.source_evaluations,
+            tabulation.weighted_chain_state_cells,
+            tabulation.weighted_chain_helper_calls,
+            tabulation.weighted_chain_work.additions,
+            tabulation.weighted_chain_work.multiplications,
+            result.work.additions,
+            result.work.multiplications,
+        ),
+        None
+        if dual is None
+        else (dual.base.fingerprint, dual.primal, dual.tangent, dual.checks),
+    )
+    return sha256(dumps(data).encode("utf-8")).hexdigest()
 
 
 def _ranked_answer_value(answer: FiniteValue) -> LiteralValue | TupleValue:
@@ -2452,6 +3104,9 @@ def _checked_claims(
 
 
 __all__ = [
+    "EffectBernoulliAxisAtom",
+    "EffectBernoulliAxisObservation",
+    "EffectBernoulliAxisRequest",
     "EffectBernoulliBatchCheck",
     "EffectBernoulliTensorReplayCheck",
     "EffectExecutionStage",
@@ -2460,6 +3115,7 @@ __all__ = [
     "EffectLawReport",
     "EffectOutputJvpCheck",
     "EffectPlan",
+    "EffectScalarObservationRequest",
     "EffectTargetReport",
     "checked_effect_plan",
 ]

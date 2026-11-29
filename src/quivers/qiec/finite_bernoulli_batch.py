@@ -12,7 +12,7 @@ from quivers.qiec._random_site_graph import (
     _check_first_order_graph,
     _random_computation,
 )
-from quivers.qiec.bernoulli_estimators import _check_request
+from quivers.qiec.bernoulli_estimators import _BernoulliWork, _check_request
 from quivers.qiec.contracts import SiteEstimator
 from quivers.qiec.differentiation import (
     ExactGradient,
@@ -386,8 +386,8 @@ def plan_bernoulli_batch(
     policies : tuple[SiteEstimator, ...]
         The explicit enumeration policies for the common static sites.
     max_rows, max_paths, max_work, fuel : int
-        Bounds on row count, complete paths per scalar run, cumulative
-        reference steps accepted, and steps per source replay.
+        Bounds on row count, complete paths per scalar run, aggregate
+        reference steps, and steps per replay prefix.
 
     Returns
     -------
@@ -436,7 +436,7 @@ def plan_bernoulli_batch(
     batches: list[tuple[BernoulliBatchPath, ...]] = []
     expectations: list[ExactGradient] = []
     selectors: list[tuple[Fraction, ...]] = []
-    source_steps = 0
+    work = _BernoulliWork(max_work, "Bernoulli batch")
     for ordinal, row in enumerate(row_points):
         point = (*shared_point, *row)
         results: list[ExactJvp] = []
@@ -444,11 +444,8 @@ def plan_bernoulli_batch(
         for index in range(max(1, arity)):
             seed = tuple(int(position == index) for position in range(arity))
             finite = _checked_finite_unit(
-                module, computation, point, seed, policies, max_paths, fuel
+                module, computation, point, seed, policies, max_paths, fuel, work=work
             )
-            source_steps += finite.source_steps
-            if source_steps > max_work:
-                raise JvpLimit(f"Bernoulli batch exceeds {max_work} reference steps")
             results.append(finite.exact)
             support = tuple(_prior_histories(finite.tree))
             for history, _, _ in support:
@@ -494,7 +491,7 @@ def plan_bernoulli_batch(
         shape,
         BernoulliBatchLinearization(len(shared_point), tuple(expectations)),
         tuple(batches),
-        source_steps,
+        work.spent,
         tuple(selectors),
     )
 

@@ -11,6 +11,7 @@ from quivers.qiec._lexical_proof_types import export_lexical_proofs
 from quivers.qiec._models import QiecModel
 from quivers.qiec._proof_interpretation import (
     PrefoldInterpretationDecl,
+    _prefold_arity,
     prepare_closed_interpretation,
 )
 from quivers.qiec.checking import KernelError, KernelRegistry
@@ -249,6 +250,13 @@ class ClosedInterpretationBinding(QiecModel):
         policy = self.interpretation
         if not isinstance(policy, PrefoldInterpretationDecl):
             return
+        source = next(
+            (rule for rule in self.presentation.rules if rule.id == policy.rule),
+            None,
+        )
+        arity = _prefold_arity(source, policy.prefix) if source is not None else None
+        if arity is None:
+            raise RuleError("pre_fold has no matching lexical prefix rule")
         identity = dict(policy.operations).get(policy.rule)
         operation = computations.get(identity) if identity is not None else None
         root = computations.get(self.computation)
@@ -256,19 +264,28 @@ class ClosedInterpretationBinding(QiecModel):
         if (
             operation is None
             or root is None
-            or len(operation.parameters) != 1
+            or len(operation.parameters) != arity + 1
             or not isinstance(body, Handle)
             or body.handler != policy.handler
             or body.instance != policy.instance
             or body.static_arguments
-            or any(
-                not isinstance(argument, LiteralValue) for argument in body.arguments
+            or (
+                not arity
+                and any(
+                    not isinstance(argument, LiteralValue)
+                    for argument in body.arguments
+                )
             )
         ):
+            detail = "" if arity else " with literal arguments"
             raise RuleError(
-                "pre_fold must install its named handler and instance with literal arguments"
+                f"pre_fold must install its named handler and instance{detail}"
             )
-        (child,) = operation.parameters
+        if arity and body.arguments != (Var(local=operation.parameters[0]),):
+            raise RuleError(
+                "binary pre_fold must initialize its handler with the folded left premise"
+            )
+        child = operation.parameters[-1]
         call = body.computation
         if (
             not isinstance(child.type, TypeApplication)

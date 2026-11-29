@@ -10,7 +10,8 @@ from quivers.qiec._random_site_graph import _Address
 from quivers.qiec.bernoulli_estimators import (
     BernoulliBranch,
     BernoulliGradientPlan,
-    plan_bernoulli_gradient,
+    _BernoulliWork,
+    _plan_bernoulli_gradient,
 )
 from quivers.qiec.contracts import SiteEstimator
 from quivers.qiec.differentiation import ExactJvp, JvpUnsupported, _bound
@@ -85,6 +86,8 @@ def _checked_finite_unit(
     policies: tuple[SiteEstimator, ...],
     max_paths: int,
     fuel: int,
+    *,
+    work: _BernoulliWork | None = None,
 ) -> BernoulliGradientPlan:
     """Build an exact, exhaustively checked unit from nominal source.
 
@@ -100,6 +103,8 @@ def _checked_finite_unit(
         The explicit enumeration policies.
     max_paths, fuel : int
         The bounds on complete histories and steps per replay.
+    work : _BernoulliWork or None
+        An optional hard step budget shared across exact traversals.
 
     Returns
     -------
@@ -113,7 +118,7 @@ def _checked_finite_unit(
     """
     if any(policy.estimator != "enumerate" for policy in policies):
         raise JvpUnsupported("finite inference requires enumeration at every site")
-    return plan_bernoulli_gradient(
+    return _plan_bernoulli_gradient(
         module,
         computation,
         arguments,
@@ -121,6 +126,7 @@ def _checked_finite_unit(
         policies,
         max_paths=max_paths,
         fuel=fuel,
+        work=work,
     )
 
 

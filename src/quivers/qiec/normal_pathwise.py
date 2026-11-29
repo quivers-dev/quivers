@@ -68,7 +68,7 @@ class NormalVisit:
     Parameters
     ----------
     site : SiteId
-        The static site carrying the explicit reparameterization policy.
+        The static site carrying the explicit Normal estimator policy.
     address : tuple
         Its full request address in the reference machine.
     scale : Fraction
@@ -84,8 +84,8 @@ class NormalVisit:
 
 
 @dataclass(frozen=True, slots=True)
-class NormalPathwisePlan:
-    """A checked scalar Normal derivative represented by noise polynomials.
+class _NormalNoisePlan:
+    """A checked Normal estimator action represented by noise polynomials.
 
     Parameters
     ----------
@@ -113,7 +113,7 @@ class NormalPathwisePlan:
     polynomial_work: int
 
     def at_noise(self, noise: tuple[int | Fraction, ...]) -> ExactJvp:
-        """Evaluate the pathwise action at given base-noise coordinates.
+        """Evaluate the estimator at given base-noise coordinates.
 
         Parameters
         ----------
@@ -123,9 +123,8 @@ class NormalPathwisePlan:
         Returns
         -------
         ExactJvp
-            The return and local directional derivative for those fixed
-            coordinates. The plan's `exact` field integrates over standard
-            normals instead.
+            The return and directional estimator at those fixed coordinates.
+            The plan's `exact` field integrates over standard normals instead.
 
         Raises
         ------
@@ -142,6 +141,11 @@ class NormalPathwisePlan:
             _evaluate_terms(self.primal, coordinates),
             _evaluate_terms(self.tangent, coordinates),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class NormalPathwisePlan(_NormalNoisePlan):
+    """A checked Normal derivative using only reparameterized draws."""
 
 
 def _evaluate_terms(terms: _Terms, coordinates: tuple[Fraction, ...]) -> Fraction:
@@ -279,6 +283,8 @@ class _NormalEvaluator(_ScalarDerivativeEvaluator):
         The static sites explicitly licensed for reparameterization.
     """
 
+    _method = "pathwise"
+
     def __init__(
         self,
         module: QiecModule,
@@ -384,7 +390,7 @@ class _NormalEvaluator(_ScalarDerivativeEvaluator):
             and term.result_type == BOOL
         ):
             raise JvpUnsupported(
-                f"primitive `{term.name}` leaves the Normal pathwise fragment"
+                f"primitive `{term.name}` leaves the Normal {self._method} fragment"
             )
         operands = tuple(
             self._value(operand, environment) for operand in term.arguments
@@ -403,7 +409,7 @@ class _NormalEvaluator(_ScalarDerivativeEvaluator):
         if compare is not None:
             if left.noisy or right.noisy:
                 raise JvpUnsupported(
-                    "a noise-dependent comparison cannot license a pathwise derivative"
+                    f"a noise-dependent comparison cannot license a {self._method} derivative"
                 )
             a, b = self.constant(left.primal), self.constant(right.primal)
             if a == b and (left.parameter or right.parameter):
@@ -461,12 +467,12 @@ class _NormalEvaluator(_ScalarDerivativeEvaluator):
         elif name == "div_real":
             if right.noisy:
                 raise JvpUnsupported(
-                    "pathwise polynomial division requires a noise-independent divisor"
+                    f"{self._method} polynomial division requires a noise-independent divisor"
                 )
             divisor = self.constant(b)
             if divisor == 0:
                 raise JvpUnsupported(
-                    "division by zero is outside the Normal pathwise domain"
+                    f"division by zero is outside the Normal {self._method} domain"
                 )
             primal = ring.scale(a, 1 / divisor)
             correction = ring.scale(primal, self.constant(db))
@@ -507,11 +513,11 @@ class _NormalEvaluator(_ScalarDerivativeEvaluator):
         power = self.constant(exponent.primal)
         if exponent.noisy or exponent.parameter or power.denominator != 1:
             raise JvpUnsupported(
-                "a Normal pathwise power needs a fixed integral exponent"
+                f"a Normal {self._method} power needs a fixed integral exponent"
             )
         n = power.numerator
         if abs(n) > _MAX_POWER:
-            raise JvpLimit("Normal pathwise power exceeds its exponent bound")
+            raise JvpLimit(f"Normal {self._method} power exceeds its exponent bound")
         if n == 0:
             # Preserve syntactic dependence; it cannot certify a later decision.
             return _NoiseDual(
@@ -533,6 +539,36 @@ class _NormalEvaluator(_ScalarDerivativeEvaluator):
             slope = self.ring.scale(self.ring.power(base.primal, n - 1), Fraction(n))
             tangent = self.ring.multiply(slope, base.tangent)
         return _NoiseDual(primal, tangent, base.noisy, base.parameter)
+
+    def _draw_tangent(
+        self,
+        _site: SiteId,
+        location: _NoiseDual,
+        _scale: Fraction,
+        scale_tangent: Fraction,
+        noise: _Polynomial,
+    ) -> _Polynomial:
+        """Differentiate the draw with its standard Normal coordinate fixed.
+
+        Parameters
+        ----------
+        _site
+            The nominal draw whose fixed-noise action is being computed.
+        location
+            The polynomial location and its directional action.
+        _scale
+            The positive scale, which the pathwise action does not need.
+        scale_tangent
+            The directional action of the scale.
+        noise
+            The standard Normal coordinate as a polynomial.
+
+        Returns
+        -------
+        _Polynomial
+            The location tangent plus noise times the scale tangent.
+        """
+        return self.ring.add(location.tangent, self.ring.scale(noise, scale_tangent))
 
     def _dispatch(
         self,
@@ -572,7 +608,9 @@ class _NormalEvaluator(_ScalarDerivativeEvaluator):
             )
         site, address = request.core.origin.static_site, request.address
         if site not in self.methods:
-            raise JvpUnsupported(f"missing pathwise estimator for reached site {site}")
+            raise JvpUnsupported(
+                f"missing {self._method} estimator for reached site {site}"
+            )
         if address in self.seen:
             raise JvpUnsupported(f"repeated Normal address along a trace {address!r}")
         _, operands = request.arguments
@@ -587,7 +625,7 @@ class _NormalEvaluator(_ScalarDerivativeEvaluator):
         width = len(self.ring.zero)
         if position == width:
             raise JvpLimit(
-                f"Normal pathwise evaluation exceeds {width} noise coordinates"
+                f"Normal {self._method} evaluation exceeds {width} noise coordinates"
             )
         powers = tuple(int(index == position) for index in range(width))
         self.ring.spend()
@@ -595,7 +633,7 @@ class _NormalEvaluator(_ScalarDerivativeEvaluator):
         loc = operands.location
         value = _NoiseDual(
             self.ring.add(loc.primal, self.ring.scale(noise, scale)),
-            self.ring.add(loc.tangent, self.ring.scale(noise, scale_tangent)),
+            self._draw_tangent(site, loc, scale, scale_tangent, noise),
             True,
             loc.parameter or operands.scale.parameter,
         )
@@ -637,12 +675,13 @@ def _gaussian_expectation(polynomial: _Polynomial, ring: _PolynomialRing) -> Fra
     return exact
 
 
-def _normal_path(
+def _normal_path[Action: _NormalNoisePlan](
     computation: ComputationId,
     evaluator: _NormalEvaluator,
     result: _NoiseDual,
     work: int,
-) -> NormalPathwisePlan:
+    action: type[Action],
+) -> Action:
     """Integrate one completed path and retain its pointwise action.
 
     Parameters
@@ -655,10 +694,12 @@ def _normal_path(
         The actual scalar return of that path.
     work : int
         The polynomial budget available before the replay began.
+    action : type of _NormalNoisePlan
+        The record for the estimator used in this path.
 
     Returns
     -------
-    NormalPathwisePlan
+    _NormalNoisePlan
         The visited request order, exact polynomials and their integrals.
     """
     exact = ExactJvp(
@@ -666,7 +707,7 @@ def _normal_path(
         _gaussian_expectation(result.tangent, evaluator.ring),
     )
     width = len(evaluator.visits)
-    return NormalPathwisePlan(
+    return action(
         computation,
         exact,
         tuple(evaluator.visits),
@@ -767,7 +808,9 @@ def plan_normal_pathwise(
     try:
         result = evaluator.evaluate_validated(owner.body, registry, environment)
         assert isinstance(result, _NoiseDual)
-        path = _normal_path(computation, evaluator, result, max_work)
+        path = _normal_path(
+            computation, evaluator, result, max_work, NormalPathwisePlan
+        )
     except FuelExhaustedError as error:
         raise JvpLimit(
             f"Normal pathwise run exceeded its step budget of {fuel}"

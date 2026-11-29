@@ -356,7 +356,12 @@ def test_joint_refusals_do_not_erase_noise_or_missing_policies(module):
         plan_mixed_site_gradient(module, wrong.id, (0,), (0,), declared)
     owner, policies = _policies(module, "mixed")
     call = (module, owner.id, _POINT, _DIRECTION)
-    for index, wrong in ((0, "score"), (1, "reparam"), (2, "reparam"), (3, "measure")):
+    for index, wrong in (
+        (0, "enumerate"),
+        (1, "reparam"),
+        (2, "reparam"),
+        (3, "measure"),
+    ):
         bad = list(policies)
         bad[index] = bad[index].with_(estimator=wrong)
         with pytest.raises(JvpUnsupported, match="missing .*estimator"):

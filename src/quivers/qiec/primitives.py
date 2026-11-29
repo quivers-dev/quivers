@@ -920,6 +920,33 @@ def interval_upper(lower: torch.Tensor, upper: torch.Tensor) -> torch.Tensor:
     return upper if upper.shape == shape else upper.expand(shape)
 
 
+def _finite_parameter(value: torch.Tensor) -> torch.Tensor:
+    """Check a finite real parameter and retain its original tangent.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The candidate real parameter.
+
+    Returns
+    -------
+    torch.Tensor
+        The validated value, unchanged.
+
+    Raises
+    ------
+    ValueError
+        If an entry is infinite or NaN or the dtype is not real.
+    """
+    if not value.is_floating_point():
+        raise ValueError("finite_parameter requires real values")
+    demand(
+        torch.isfinite(value),
+        lambda: ValueError("finite_parameter requires finite real values"),
+    )
+    return value
+
+
 def positive_parameter(value: torch.Tensor) -> torch.Tensor:
     """Validate a positive real parameter without changing it.
 
@@ -1207,6 +1234,9 @@ _ENTRIES: tuple[tuple[PrimitiveSignature, Implementation], ...] = (
     ),
     _signature(
         "positive_parameter", (REAL,), REAL, "probability", _total(positive_parameter)
+    ),
+    _signature(
+        "finite_parameter", (REAL,), REAL, "probability", _total(_finite_parameter)
     ),
     _signature(
         "observation_status", (INT,), INT, "probability", _total(observation_status)

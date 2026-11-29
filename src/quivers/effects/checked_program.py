@@ -48,7 +48,11 @@ from quivers.effects.base import (
     fixed_site_values,
     handle_chain,
 )
-from quivers.effects._observation_laws import ScoreRoles, observation_variant
+from quivers.effects._observation_laws import (
+    ObservationLaws,
+    ScoreRoles,
+    observation_variant,
+)
 from quivers.effects.observation_scoring import observations_scored
 from quivers.effects.program_module import PARAM_INSTANCE, ProgramKernel
 from quivers.effects.trace_handler import TraceHandler
@@ -740,9 +744,10 @@ class CheckedProgram(MonadicProgram):
         run: RunContext,
         stack: list[EffectHandler],
         numbers: NumberDomain,
+        statics: tuple[StaticArgument, ...],
         *,
         joint: bool,
-    ) -> tuple[list[Installation], ScoreAccumulator]:
+    ) -> tuple[list[Installation], ScoreAccumulator, ObservationLaws]:
         """The installations of one run, outermost first.
 
         Parameters
@@ -753,18 +758,17 @@ class CheckedProgram(MonadicProgram):
             The handlers on the stack, outermost first.
         numbers : NumberDomain
             The run's numbers.
+        statics : tuple of StaticArgument
+            The actual extents at which the selected computation runs.
         joint : bool
             Whether the run scores given values only: a site no handler
             answers is then refused rather than drawn.
 
         Returns
         -------
-        tuple[list[Installation], ScoreAccumulator]
-            The accumulator, the stack's score handlers, the drawing
-            handler (unless ``joint``), the conditioning on the given
-            sites, the stack's random handlers, the parameter store and the
-            stack's parameter handlers, each on an instance the program
-            performs; and the accumulator the run's total reaches.
+        tuple[list[Installation], ScoreAccumulator, ObservationLaws]
+            The selected installations, their score accumulator, and the
+            program variant under the stack's observation policy.
 
         Raises
         ------
@@ -773,7 +777,6 @@ class CheckedProgram(MonadicProgram):
             not serve.
         """
         result_type = run.result_type
-        performed = {entry.instance for entry in self._computation.type.effects.entries}
 
         def record(request: RuntimeRequest, weight: object) -> None:
             """Record a contribution reaching the accumulator.
@@ -888,19 +891,29 @@ class CheckedProgram(MonadicProgram):
                 )
             )
         params.extend(stack_params)
-        installations = [
-            *(scores if self._score.entry.instance in performed else ()),
-            *(randoms if self._random.entry.instance in performed else ()),
-            *(
-                params
-                if self._param is not None and self._param.entry.instance in performed
-                else ()
-            ),
-        ]
-        return [
-            installation.named(f"{installation.runtime.definition.name}#{position}")
-            for position, installation in enumerate(installations)
-        ], total
+        laws = self._laws if observations_scored(run) else self._unscored
+        substitute = instantiate_telescope(laws.computation.telescope, statics)
+        row = substitute_row(laws.computation.type.effects, substitute)
+        installations: list[Installation] = []
+        # Mirror Handle's row rule from the body outward. For instance, a
+        # replay handler can introduce Score in a program that only drew.
+        for installation in reversed([*scores, *randoms, *params]):
+            instance = installation.instance.entry.instance
+            if not row.contains(instance):
+                continue
+            declaration = installation.runtime.definition
+            if declaration.total:
+                row = row.without(instance)
+            row = row.union(declaration.introduced)
+            installations.append(installation)
+        return (
+            [
+                installation.named(f"{installation.runtime.definition.name}#{position}")
+                for position, installation in enumerate(reversed(installations))
+            ],
+            total,
+            laws,
+        )
 
     def _run(
         self,
@@ -951,8 +964,9 @@ class CheckedProgram(MonadicProgram):
             select_run=partial(_at_run, row=row, runs=runs),
         )
         stack = list(_handler_stack())
-        installations, total = self._installations(run, stack, numbers, joint=joint)
-        laws = self._laws if observations_scored(run) else self._unscored
+        installations, total, laws = self._installations(
+            run, stack, numbers, statics, joint=joint
+        )
         if laws.unremoved:
             raise ValueError(_unremoved(self._name, laws.unremoved))
         module, registry, wrapper = self._run_module(

@@ -3531,8 +3531,12 @@ def _mixture_weights(a: Mapping[str, object]) -> Vector:
         If a weight is negative or every weight is zero.
     """
     weights = vector_parameter(a, "weights", "Mixture")
-    if any(weight < 0.0 for weight in weights) or not any(weights):
-        raise DistributionError("Mixture weights must be nonnegative and not all zero")
+    if any(not math.isfinite(weight) or weight < 0.0 for weight in weights) or not any(
+        weights
+    ):
+        raise DistributionError(
+            "Mixture weights must be finite, nonnegative and not all zero"
+        )
     return weights
 
 
@@ -3562,15 +3566,21 @@ def _mixture_sample(a: Mapping[str, object], rng: random.Random) -> object:
     components = _components(a, "Mixture")
     if len(components) != len(weights):
         raise DistributionError("Mixture weights and components differ in number")
-    masses = [
-        weight * math.exp(_log_mass_of(component))
+    log_masses = tuple(
+        math.log(weight) + _log_mass_of(component) if weight > 0.0 else -math.inf
         for weight, component in zip(weights, components, strict=True)
-    ]
-    uniform = rng.random() * sum(masses)
+    )
+    probabilities = simplex({"logits": log_masses}, "Mixture component masses")
+    uniform = rng.random()
     total = 0.0
-    chosen = len(weights) - 1
-    for index, mass in enumerate(masses):
-        total += mass
+    # A rounded-down CDF can leave residual mass at the final live component.
+    chosen = max(
+        index
+        for index, mass_fraction in enumerate(probabilities)
+        if mass_fraction > 0.0
+    )
+    for index, mass_fraction in enumerate(probabilities):
+        total += mass_fraction
         if uniform < total:
             chosen = index
             break

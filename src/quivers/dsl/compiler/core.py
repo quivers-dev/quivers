@@ -56,6 +56,7 @@ from quivers.dsl.compiler.resolution import _ResolutionMixin
 from quivers.dsl.compiler.expressions import _ExpressionsMixin
 from quivers.dsl.program_elaboration import GAP_CODE
 from quivers.dsl._effect_law_declarations import (
+    _authored_bernoulli_completions,
     _authored_checkpoint_derivatives,
     _authored_derivative_rules,
     _authored_effect_interchanges,
@@ -75,6 +76,10 @@ from quivers.qiec import (
     ClosedInterpretationBinding,
     PackedBooleanInterpretationBinding,
     QiecModule,
+)
+from quivers.qiec.bernoulli_completion import (
+    BernoulliCompletion,
+    plan_bernoulli_completion,
 )
 from quivers.qiec.contracts import SiteEstimator
 from quivers.qiec.checkpointing import (
@@ -658,6 +663,63 @@ class Compiler(
             if name in rules:
                 return rules[name]
         raise ValueError(f"unknown authored derivative rule `{name}`")
+
+    def authored_bernoulli_completion(
+        self,
+        name: str,
+        arguments: tuple[int | Fraction, ...],
+        direction: tuple[int | Fraction, ...],
+        *,
+        completed_module: QiecModule | None = None,
+        fuel: int = 65_536,
+    ) -> BernoulliCompletion:
+        """Check a named source completion at an exact point and direction.
+
+        Parameters
+        ----------
+        name : str
+            The named completion in the checked source.
+        arguments, direction : tuple of int or Fraction
+            The original computation's arguments and an exact direction.
+        completed_module : QiecModule or None
+            An optional completed graph to verify against the declaration.
+        fuel : int
+            The step limit for each ordinary replay.
+
+        Returns
+        -------
+        BernoulliCompletion
+            The completed graph and the exact original, extended and
+            projected addressed histories at the requested point.
+
+        Raises
+        ------
+        ValueError
+            If the completion does not exist or the arguments are invalid.
+        QiecDiagnosticError
+            If the parsed source or completion fails to lower.
+        JvpUnsupported
+            If the point or completed graph leaves the checked fragment.
+        JvpLimit
+            If the exact replay exhausts its bound.
+        """
+        module, source = self.qiec_module, self._qiec_source
+        if module is not None and source is not None:
+            claims = _authored_bernoulli_completions(
+                source, module, self._qiec_file_path
+            )
+            if name in claims:
+                computation, auxiliaries = claims[name]
+                return plan_bernoulli_completion(
+                    module,
+                    computation,
+                    arguments,
+                    direction,
+                    auxiliaries,
+                    completed_module=completed_module,
+                    fuel=fuel,
+                )
+        raise ValueError(f"unknown authored Bernoulli completion `{name}`")
 
     def authored_site_estimators(self, computation: str) -> tuple[SiteEstimator, ...]:
         """Return the explicit estimator policies for one lexical computation.
