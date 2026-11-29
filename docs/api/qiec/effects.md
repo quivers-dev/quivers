@@ -2842,6 +2842,26 @@ assert audit.signed_bias == Fraction(-1, 4)
 
 ::: quivers.qiec.finite_straight_through
 
+## Binary Concrete relaxation bias
+
+`audit_binary_concrete_bias` compares two checked source computations that
+use the same closed unary polynomial loss with no named callees. One passes a scalar
+`RelaxedBernoulli` draw to the loss. The other calls the loss with one or
+zero according to a scalar `Bernoulli` draw. Each uses its original nominal
+Random site and takes the probability directly from its sole argument.
+The audit accepts literal temperature one, probability one half, and an
+explicit `relaxation` policy at the relaxed site.
+
+For the cubic loss and unit probability direction, the relaxed objective has
+expected value $1/4$ and derivative $3/5$. The hard objective has expected
+value $1/2$ and derivative $1$. The signed derivative bias is thus $-2/5$.
+The report records the exact probability and direction alongside both
+objectives. Its bias bound concerns the ideal laws at this point and
+direction. A finite-precision sampler can be compared to the pointwise
+pathwise formula using fixed interior uniform noise.
+
+::: quivers.qiec.binary_concrete_bias
+
 ## Finite continuation selection
 
 `finite_selection_jvp` binds two operations on an authored entry's
