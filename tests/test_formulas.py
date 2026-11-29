@@ -1537,7 +1537,10 @@ class TestCategoricalAndMixtureInference:
             num_steps=1,
             seed=0,
         )
-        assert "dpar_mu1_intercept <- sample Normal(loc=0.0, scale=3.0)" in result.qvr_source
+        assert (
+            "dpar_mu1_intercept <- sample Normal(loc=0.0, scale=3.0)"
+            in result.qvr_source
+        )
         assert "sigma3 <- sample HalfNormal(scale=0.75)" in result.qvr_source
 
 

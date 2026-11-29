@@ -210,7 +210,10 @@ MIGRATORS: dict[tuple[str, str], _Migrator] = {
         _hop_score_heads.SOURCE_REVISION,
         _hop_law_values.SOURCE_REVISION,
     ): _hop_score_heads.migrate,
-    (_hop_law_values.SOURCE_REVISION, _hop_law_values.TARGET_REVISION): _hop_law_values.migrate,
+    (
+        _hop_law_values.SOURCE_REVISION,
+        _hop_law_values.TARGET_REVISION,
+    ): _hop_law_values.migrate,
     (_hop_model_binds.SOURCE_REVISION, "HEAD"): _hop_model_binds.migrate,
 }
 """The one-hop migrator registered for each adjacent pair of `CHAIN`,
@@ -247,7 +250,10 @@ COVERAGE: dict[tuple[str, str], frozenset[str]] = {
     (_hop_score_heads.SOURCE_REVISION, _hop_law_values.SOURCE_REVISION): (
         _hop_score_heads.SOURCE_RULE_COVERAGE
     ),
-    (_hop_law_values.SOURCE_REVISION, _hop_law_values.TARGET_REVISION): _hop_law_values.SOURCE_RULE_COVERAGE,
+    (
+        _hop_law_values.SOURCE_REVISION,
+        _hop_law_values.TARGET_REVISION,
+    ): _hop_law_values.SOURCE_RULE_COVERAGE,
     (_hop_model_binds.SOURCE_REVISION, "HEAD"): _hop_model_binds.SOURCE_RULE_COVERAGE,
 }
 """The source-side grammar rules each hop's converters cover, keyed by

@@ -129,7 +129,8 @@ GATHERED = (
     "    observe x : Row <- Normal(loc=mu[z], scale=1.0)\n    return z\nexport p\n"
 )
 DRAWN_CLASSES = (
-    CLASSES + "    let z : Row <- sample Categorical(probs=probs)\n    return z\nexport p\n"
+    CLASSES
+    + "    let z : Row <- sample Categorical(probs=probs)\n    return z\nexport p\n"
 )
 
 

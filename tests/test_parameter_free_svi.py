@@ -74,7 +74,8 @@ def test_empty_optimizer_policy_excludes_frozen_parameters_and_deduplicates_trai
 
 def test_omitting_optimizer_for_a_trainable_guide_is_refused():
     source = SOURCE.replace(
-        "    observe y", "    let theta <- sample Normal(loc=0.,scale=1.)\n    observe y"
+        "    observe y",
+        "    let theta <- sample Normal(loc=0.,scale=1.)\n    observe y",
     )
     bound = Model(source).bind({"y": torch.zeros(2)})
     program = bound.require_tensor_program()

@@ -81,7 +81,9 @@ def test_nested_morphism_actual_shadows_global_recipe(
     addresses = []
     for version in (source, source.replace(_CHAIN, "")):
         core = lower_qvr_to_qiec(parse(version), module_name="shadow")
-        assert tuple(site.name for site in program_entry(core, "caller").sites) == ("x",)
+        assert tuple(site.name for site in program_entry(core, "caller").sites) == (
+            "x",
+        )
         replay = run_program(core, "caller", data={}, sites={"x": value})
         assert replay.value.tolist() == value
         assert float(replay.log_joint) == pytest.approx(log_joint)
@@ -143,7 +145,9 @@ def test_marginalized_cell_check_uses_the_resolved_operand() -> None:
     assert tuple(site.name for site in program_entry(core, "caller").sites) == ("x",)
 
     with pytest.raises(QiecDiagnosticError, match="scan:marginal:entry:p"):
-        lower_qvr_to_qiec(parse(_CELL.replace("ACTUAL", "p")), module_name="cell_shadow")
+        lower_qvr_to_qiec(
+            parse(_CELL.replace("ACTUAL", "p")), module_name="cell_shadow"
+        )
 
     addressed = _CELL.replace("ACTUAL", "prior").replace("apply p", "p()")
     with pytest.raises(QiecDiagnosticError, match="scan:marginal:entry:p"):

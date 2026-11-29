@@ -480,7 +480,9 @@ def test_a_program_draw_under_one_name_prefixes_the_program_locals() -> None:
 
 
 def test_a_pattern_of_the_wrong_arity_is_reported_at_the_step() -> None:
-    source = _PAIRED.replace("let (u, v) <- program sub", "let (u, v, t) <- program sub")
+    source = _PAIRED.replace(
+        "let (u, v) <- program sub", "let (u, v, t) <- program sub"
+    )
     with pytest.raises(QiecDiagnosticError) as captured:
         _module(source)
     assert captured.value.code == "qiec-program"

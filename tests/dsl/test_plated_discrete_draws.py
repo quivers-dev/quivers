@@ -40,7 +40,8 @@ _CATEGORICAL = D.Categorical(probs=_PROBS).log_prob(_Z).sum()
 #: them, and the independent joint.
 _CASES: dict[str, tuple[str, dict[str, torch.Tensor], frozenset[str], torch.Tensor]] = {
     "categorical-sampled-probs": (
-        _PROBS_PRIOR + "    let z : Row <- sample Categorical(probs=probs)\n    return z\n",
+        _PROBS_PRIOR
+        + "    let z : Row <- sample Categorical(probs=probs)\n    return z\n",
         {"probs": _PROBS, "z": _Z},
         frozenset(),
         _DIRICHLET + _CATEGORICAL,

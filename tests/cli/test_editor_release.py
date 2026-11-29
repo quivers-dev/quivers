@@ -417,7 +417,9 @@ def _textmate_classes() -> dict[tuple[int, str], str]:
     source_lines = _CORPUS.splitlines()
     operation = re.compile(repository["model-bind-operation"]["match"])
     for line, text in _EXPECTED:
-        if any(match.group(2) == text for match in operation.finditer(source_lines[line])):
+        if any(
+            match.group(2) == text for match in operation.finditer(source_lines[line])
+        ):
             out[(line, text)] = "keyword"
             continue
         word = text.lstrip("[")

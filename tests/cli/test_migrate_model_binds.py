@@ -71,7 +71,7 @@ def test_morphism_formal_migration_preserves_a_scored_actual_program() -> None:
     ast = parse(expected)
     assert "let z <- apply formal" in module_to_source(ast)
     checked = lower_qvr_to_qiec(ast)
-    site, = program_entry(checked, "p").sites
+    (site,) = program_entry(checked, "p").sites
     assert (site.name, site.kind, site.family) == ("z", "sample", "Normal")
     assert program_entry(checked, "p").parameters == ()
     result = run_program(checked, "p", data={}, sites={"z": 0.25})
@@ -84,7 +84,9 @@ def test_morphism_formal_migration_preserves_a_scored_actual_program() -> None:
         for event in result.result.trace
         if event.event == "operation.requested"
     ]
-    (draw_address,) = tuple(address for operation, address in requests if operation == str(RANDOM_SAMPLE))
+    (draw_address,) = tuple(
+        address for operation, address in requests if operation == str(RANDOM_SAMPLE)
+    )
     latent_density, factor = (
         address for operation, address in requests if operation == str(SCORE_ADD)
     )
@@ -113,8 +115,12 @@ def test_static_recipe_apply_has_no_sample_or_score_sites() -> None:
 
 
 @pytest.mark.parametrize("operation", ["sample", "program"])
-def test_static_recipe_rejects_the_wrong_operation_in_both_compilers(operation: str) -> None:
-    ast = parse(migrate(_PURE_RECIPE).replace(b"apply alias", f"{operation} alias".encode()))
+def test_static_recipe_rejects_the_wrong_operation_in_both_compilers(
+    operation: str,
+) -> None:
+    ast = parse(
+        migrate(_PURE_RECIPE).replace(b"apply alias", f"{operation} alias".encode())
+    )
     with pytest.raises(QiecDiagnosticError, match="requires `<- apply`"):
         lower_qvr_to_qiec(ast)
     with pytest.raises(CompileError, match="requires `<- apply`"):

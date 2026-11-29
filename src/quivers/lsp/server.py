@@ -438,7 +438,9 @@ def build_server(*, target: str | None = None) -> LanguageServer:
             col=position.character,
         )
         items.extend(
-            _model_operation_completion_items(doc.source, position.line, position.character)
+            _model_operation_completion_items(
+                doc.source, position.line, position.character
+            )
         )
         local_names = {item.label for item in items}
         items.extend(

@@ -57,7 +57,9 @@ def test_an_annotated_dirichlet_is_one_point_of_the_annotated_simplex(
 
 
 def test_a_list_of_another_length_makes_the_annotation_a_plate() -> None:
-    program = _program("let w : Item <- sample Dirichlet(concentration=[1.0, 2.0, 3.0])")
+    program = _program(
+        "let w : Item <- sample Dirichlet(concentration=[1.0, 2.0, 3.0])"
+    )
     w = trace(program.morphism, torch.zeros(1, 1)).sites["w"].value
     assert tuple(w.shape) == (4, 3)
     torch.testing.assert_close(w.sum(-1), torch.ones(4))

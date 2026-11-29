@@ -115,9 +115,7 @@ class ModelBindError(StepResolutionError):
         super().__init__(
             "qvr-expand",
             ["program:model-bind"],
-            explanation=(
-                f"{step.morphism!r} requires `<- {expected}` in this scope"
-            ),
+            explanation=(f"{step.morphism!r} requires `<- {expected}` in this scope"),
         )
 
 
@@ -134,7 +132,9 @@ def _validate_draw_operations(
         name = step.morphism
         if name in morphism_formals or (
             name in program.lets
-            and _resolve_to_chain(name, morphisms=dict(program.morphisms), lets=program.lets)
+            and _resolve_to_chain(
+                name, morphisms=dict(program.morphisms), lets=program.lets
+            )
         ):
             expected = "apply"
         elif name in program.programs:
