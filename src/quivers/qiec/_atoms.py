@@ -127,12 +127,13 @@ def log_atom_mass(distribution, value):
     """
     from quivers.qiec import reference_families as rf
 
-    if not atom_reference(distribution, value):
-        return -math.inf
+    has_atom = atom_reference(distribution, value)
     name, arguments = distribution.family, distribution.arguments
     if name == "Normalize":
-        base = arguments["base"]
-        return log_atom_mass(base, value) - rf._log_mass_of(base)
+        base, log_mass = rf._normalizable_base(arguments)
+        return log_atom_mass(base, value) - log_mass if has_atom else -math.inf
+    if not has_atom:
+        return -math.inf
     if name == "Mixture":
         return rf._logsumexp(
             [

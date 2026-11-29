@@ -143,7 +143,10 @@ def log_interval_mass(base, low, high, *, lower_closed=True, upper_closed=True):
     DistributionError
         If endpoints are invalid or a finite summation budget is exhausted.
     """
+    from itertools import product
+
     from quivers.qiec import reference_families as rf
+    from quivers.qiec.distributions import HostLaw
 
     if type(lower_closed) is not bool or type(upper_closed) is not bool:
         raise DistributionError("interval endpoint membership must be Boolean")
@@ -152,9 +155,9 @@ def log_interval_mass(base, low, high, *, lower_closed=True, upper_closed=True):
     lower = -math.inf if low is None else low
     upper = math.inf if high is None else high
     if lower > upper or lower == upper and not (lower_closed and upper_closed):
+        if isinstance(base, HostLaw) and base.family == "Normalize":
+            base.log_mass()
         return -math.inf
-    from itertools import product
-    from quivers.qiec.distributions import HostLaw
 
     if isinstance(base, HostLaw) and base.plated:
         return sum(
@@ -213,13 +216,15 @@ def log_interval_mass(base, low, high, *, lower_closed=True, upper_closed=True):
             )
         return mass
     if family == "Normalize":
-        return log_interval_mass(
-            arguments["base"],
+        underlying, log_mass = rf._normalizable_base(arguments)
+        event_log_mass = log_interval_mass(
+            underlying,
             low,
             high,
             lower_closed=lower_closed,
             upper_closed=upper_closed,
-        ) - rf._log_mass_of(arguments["base"])
+        )
+        return event_log_mass - log_mass
     if family == "Mixture":
         weights, components = (
             rf._mixture_weights(arguments),
