@@ -184,7 +184,9 @@ def lower_closed_interpretation(
         If the signature, equation, context, or effect row falls outside this
         fold's contract, or the proof declarations and checked module disagree.
     """
-    if isinstance(interpretation, PrefoldInterpretationDecl):
+    if isinstance(
+        interpretation, (PrefoldInterpretationDecl, PrefixScopeInterpretationDecl)
+    ):
         raise KernelError("pre_fold requires an authored lexical interpretation")
     registry = validate_module(module)
     generated = prepare_closed_interpretation(

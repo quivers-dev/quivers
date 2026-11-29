@@ -13,7 +13,10 @@ from quivers.dsl import loads as load_source
 from quivers.dsl.emit import module_to_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.discharge import _subterms
+from quivers.qiec._proof_interpretation import lower_closed_interpretation
+from quivers.qiec.checking import KernelError
 from quivers.qiec import (
+    BOOL,
     RANDOM_SAMPLE,
     Bind,
     Call,
@@ -358,6 +361,42 @@ def test_closed_action_cannot_perform_an_extra_handled_request():
     )
     with pytest.raises(QiecDiagnosticError, match="pure finite actions"):
         _compile(_PARSER + effectful)
+
+
+def test_detached_lowering_refuses_a_decoded_scope_with_changed_return():
+    changed_handler = """\
+handler bad for Cell : Bool -> Bool with (current : Bool) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return false
+    read resumes 1 =>
+        resume(current)
+    write(x : Bool) resumes 1 =>
+        resume() with (x)
+
+"""
+    source = _PARSER + _SCOPE.replace(
+        "handler measure_bias", changed_handler + "handler measure_bias"
+    )
+    compiler, module = _compile(source)
+    good = _binding(compiler)
+    good.validate(module)
+    bad = next(handler for handler in module.handlers if handler.name == "bad")
+    changed = good.interpretation.with_(handler=bad.id)
+    detached = loads(dumps(changed))
+    assert detached == changed
+    (judgment,) = good.presentation.judgments
+    with pytest.raises(
+        KernelError, match="pre_fold requires an authored lexical interpretation"
+    ):
+        lower_closed_interpretation(
+            module,
+            good.presentation,
+            detached,
+            name="detached",
+            carriers={judgment.id: BOOL},
+        )
+    with pytest.raises(QiecDiagnosticError, match="identity return"):
+        _compile(source.replace("cell, thread, false)", "cell, bad, false)"))
 
 
 def test_normal_source_loader_reaches_the_scoped_program():
