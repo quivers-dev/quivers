@@ -2447,10 +2447,20 @@ is keyed by its canonical address and the finite choices made before
 it. Branches share the coordinates from their common history and use
 separate coordinates after they diverge.
 
+An `effect_law` estimator assignment names a computation, a literal
+sample label, and a method. The label must identify one direct Random
+request in that computation's body. The compiler binds the assignment
+to the request's original static site ID. Use `enumerate`, `score`, or
+`measure` for a checked Bernoulli request and `reparam` for a checked
+Normal request. All occurrences of that
+site use the same policy when the caller passes it to a planner, with
+each occurrence keeping its own address. The planner checks its
+reached sites, support, and arithmetic at the requested point.
+
 ```python
 from fractions import Fraction
 from quivers.dsl import Compiler, parse
-from quivers.qiec import Bind, Perform, SiteEstimator, plan_mixed_site_gradient
+from quivers.qiec import plan_mixed_site_gradient
 
 source = """
 instance random : Random
@@ -2462,18 +2472,17 @@ define signed_reward(p : Real, s : Real) : Real !{random} =
         return x * x
     else
         return -x * x
+
+effect_law normal_pathwise [computation=signed_reward, site="x", estimator=reparam]
+effect_law finite_score [computation=signed_reward, site="positive", estimator=score]
 """
-module = Compiler(parse(source), module_name="mixed-estimator").qiec_module
+compiler = Compiler(parse(source), module_name="mixed-estimator")
+module = compiler.qiec_module
 assert module is not None
 owner = next(item for item in module.computations if item.name == "signed_reward")
-first = owner.body
-assert isinstance(first, Bind) and isinstance(first.first, Perform)
-second = first.then
-assert isinstance(second, Bind) and isinstance(second.first, Perform)
-normal = SiteEstimator(site=first.first.request.origin.static_site, estimator="reparam")
-finite = SiteEstimator(site=second.first.request.origin.static_site, estimator="score")
 plan = plan_mixed_site_gradient(
-    module, owner.id, (Fraction(3, 4), 2), (1, 1), (normal, finite),
+    module, owner.id, (Fraction(3, 4), 2), (1, 1),
+    compiler.authored_site_estimators("signed_reward"),
 )
 assert (plan.exact.value, plan.exact.tangent) == (2, 10)
 assert len(plan.normal_visits) == 1

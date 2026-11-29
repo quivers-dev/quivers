@@ -1254,6 +1254,37 @@ class QiecRationalDerivativeDecl(Statement):
     kind: Literal["rational_derivative_decl"] = "rational_derivative_decl"
 
 
+class QiecSiteEstimatorDecl(Statement):
+    """An estimator choice for one literal sample site in an authored computation.
+
+    Attributes
+    ----------
+    name : str
+        The module-local name of the assignment.
+    computation : str
+        The computation that lexically owns the sample request.
+    site : str
+        The literal label of the sample request's site value.
+    estimator : str
+        The named method to check on that request.
+    docs : tuple of str
+        The declaration's doc comments.
+    line, col : int
+        The 1-based source line and 0-based column.
+    kind : str
+        The statement discriminator.
+    """
+
+    name: str
+    computation: str
+    site: str
+    estimator: str
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["site_estimator_decl"] = "site_estimator_decl"
+
+
 class QiecHandlerInterchangeDecl(Statement):
     """One named finite observation of two checked handler installation orders.
 
@@ -1735,6 +1766,7 @@ __all__ = [
     "QiecEffectLawDecl",
     "QiecImplicitDerivativeDecl",
     "QiecRationalDerivativeDecl",
+    "QiecSiteEstimatorDecl",
     "QiecScopedOperationDecl",
     "QiecHandlerInterchangeDecl",
     "QiecHandlerImplementation",

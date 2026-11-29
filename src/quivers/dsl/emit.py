@@ -174,6 +174,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecEffectLawDecl,
     QiecImplicitDerivativeDecl,
     QiecRationalDerivativeDecl,
+    QiecSiteEstimatorDecl,
     QiecScopedOperationDecl,
     QiecHandlerInterchangeDecl,
     QiecEffectRef,
@@ -1043,6 +1044,13 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
             options.append(f"vjp=[{', '.join(stmt.vjp)}]")
         return _with_docs(
             stmt.docs, indent, f"effect_law {stmt.name} [{', '.join(options)}]"
+        )
+    if isinstance(stmt, QiecSiteEstimatorDecl):
+        return _with_docs(
+            stmt.docs,
+            indent,
+            f"effect_law {stmt.name} [computation={stmt.computation}, "
+            f"site={_emit_string(stmt.site)}, estimator={stmt.estimator}]",
         )
     if isinstance(stmt, QiecHandlerInterchangeDecl):
         lines = _doc_lines(stmt.docs, indent)
