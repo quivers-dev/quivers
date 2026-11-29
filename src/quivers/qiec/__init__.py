@@ -89,6 +89,7 @@ from quivers.qiec.checkpointing import (
     ExactCheckpointCertificate,
     ExactCheckpointedGradient,
     exact_checkpointed_gradient,
+    exact_normal_checkpointed_gradient,
 )
 from quivers.qiec.checking import (
     CheckContext,
@@ -1242,6 +1243,7 @@ __all__ = [
     "exact_checkpointed_gradient",
     "exact_gradient",
     "exact_implicit_gradient",
+    "exact_normal_checkpointed_gradient",
     "exact_jvp",
     "exact_mixed_derivative",
     "family",
