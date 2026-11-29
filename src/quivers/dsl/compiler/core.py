@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
 from typing import cast
 
 import didactic.api as dx
@@ -57,6 +58,7 @@ from quivers.dsl._effect_law_declarations import (
     _authored_derivative_rules,
     _authored_effect_interchanges,
     _authored_effect_law_obligations,
+    _authored_implicit_derivatives,
 )
 from quivers.dsl.qiec_lowering import (
     CheckedQvrQiec,
@@ -72,6 +74,10 @@ from quivers.qiec import (
     QiecModule,
 )
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
+from quivers.qiec.differentiation import (
+    ExactImplicitCertificate,
+    _certify_implicit_gradient,
+)
 from quivers.qiec.effect_law_schema import (
     EffectLawBundle,
     EffectLawEvidence,
@@ -508,6 +514,57 @@ class Compiler(
                 )
             )
         return entry_point(module, name)
+
+    def authored_implicit_gradient(
+        self,
+        name: str,
+        arguments: tuple[int | Fraction, ...],
+        *,
+        max_work: int = 65_536,
+        fuel: int = 65_536,
+    ) -> ExactImplicitCertificate:
+        """Check a named source computation's implicit derivative.
+
+        Parameters
+        ----------
+        name : str
+            The module-local implicit derivative claim.
+        arguments : tuple of int or Fraction
+            The exact point in the primal's parameter order.
+        max_work : int
+            The arithmetic budget for the rational composition proof.
+        fuel : int
+            The reference evaluator step budget per run.
+
+        Returns
+        -------
+        ExactImplicitCertificate
+            The named definitions, strict domain, and local derivative.
+
+        Raises
+        ------
+        ValueError
+            If the claim is missing or the request arguments are malformed.
+        QiecDiagnosticError
+            If a definition in the declaration fails nominal resolution.
+        ImplicitRootError
+            If the identity is false or the reached root is singular.
+        JvpUnsupported
+            If an exact rational proof or a regular scalar evaluation is unavailable.
+        JvpLimit
+            If the proof or evaluation exhausts a bound.
+        """
+        module = self.qiec_module
+        if self._qiec_source is not None and module is not None:
+            claims = _authored_implicit_derivatives(
+                self._qiec_source, module, self._qiec_file_path
+            )
+            if name in claims:
+                primal, residual = claims[name]
+                return _certify_implicit_gradient(
+                    module, primal, residual, arguments, max_work=max_work, fuel=fuel
+                )
+        raise ValueError(f"unknown authored implicit derivative `{name}`")
 
     def authored_derivative_rule(self, name: str) -> RationalDerivativeDeclaration:
         """Resolve a source claim's scalar derivative actions by checked identity.

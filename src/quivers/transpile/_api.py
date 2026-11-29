@@ -129,6 +129,7 @@ QIEC_SURFACE: frozenset[str] = frozenset(
         "rational_derivative_decl",
         "scoped_operation_decl",
         "handler_interchange_decl",
+        "implicit_derivative_decl",
         "handler_decl",
         "computation_decl",
         "interpretation_decl",
@@ -137,7 +138,7 @@ QIEC_SURFACE: frozenset[str] = frozenset(
 """QIEC declaration kinds admitted once the shared boundary has checked the module.
 
 These forms need no accompanying ``program_decl``. Lowering checks the
-nominal laws, interchanges and static scope declarations alongside the
+nominal laws, interchanges, derivative declarations and static scopes alongside the
 executable QIEC module. Each renderer applies its capability policy to the lowered
 computations.
 """

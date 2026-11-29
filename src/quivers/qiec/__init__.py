@@ -141,6 +141,7 @@ from quivers.qiec.discharge import (
 )
 from quivers.qiec.differentiation import (
     ExactGradient,
+    ExactImplicitCertificate,
     ExactImplicitGradient,
     ExactJvp,
     ExactMixedDerivative,
@@ -930,6 +931,7 @@ __all__ = [
     "ExecutionDiagnostic",
     "ExactCheckpointedGradient",
     "ExactGradient",
+    "ExactImplicitCertificate",
     "ExactImplicitGradient",
     "ExactJvp",
     "ExactMixedDerivative",
