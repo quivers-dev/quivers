@@ -3026,6 +3026,16 @@ row-local tangents. Its transpose sums adjoints to the shared prefix
 and returns local adjoints in row order. The plan checks this fragment
 by scalar reference runs in basis directions.
 
+For a selected entry, `Compiler.effect_plan(name).check_bernoulli_batch`
+requests the `finite-bernoulli-batch` stage on the checked discharged
+module. The report identifies both executable graphs and retains the
+batch and the exact row expectation JVPs for the explicitly requested
+shared and local directions. The expectation derivative includes changes
+in history mass. The existing batch limits apply to scalar replay work.
+Ordinary discharge and digest construction have separate costs. The
+method selects this native stage only for the explicit request. Physical
+tensor replay and portable target reporting retain their own entry points.
+
 ```python
 from fractions import Fraction
 from quivers.dsl import Compiler, parse
