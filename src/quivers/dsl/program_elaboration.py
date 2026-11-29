@@ -7028,8 +7028,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         QiecDiagnosticError
             If the reduction is not one of ``logsumexp``, ``sum``, and
             ``mean``, a reduction is written on a latent with no finite
-            support, or the block lies inside a grouped marginalization
-            without sharing its group's extent.
+            support, the product group exceeds the signed index range,
+            or the block lies inside a grouped marginalization without
+            sharing its group's extent.
         """
         draw = _marginal_draw(step)
         if draw is not None:
@@ -7054,6 +7055,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         elif step.over_objs:
             factors = tuple(self._axis(name, step) for name in step.over_objs)
             group = factors[0] if len(factors) == 1 else _product_axis(factors)
+            if len(factors) > 1:
+                assert isinstance(group.size, IndexLiteral)
+                if group.size.value >= 1 << 63:
+                    self._fail(
+                        step,
+                        "product group extent exceeds the signed index range",
+                        code="qiec-program",
+                    )
         elif step.index is not None:
             # An annotated axis that is not the family's support
             # replicates the latent: one marginal per element, which is
@@ -10493,8 +10502,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 code="qiec-program",
             )
         index_type = tensor_type(INT, (rows,))
-        flat: Value | None = None
-        for name, factor in zip(via, factors, strict=True):
+        entries: list[Value] = []
+        for name in via:
             bound = scope.lookup(name)
             if bound is not None and bound.type != index_type:
                 self._fail(
@@ -10510,22 +10519,48 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     name, index_type, "index_map", scope, state, node, axes=(rows_name,)
                 )
                 entry = Var(local=parameter)
-            if flat is None:
-                flat = entry
-                continue
+            entries.append(entry)
+        if len(entries) == 1:
+            return entries[0]
+
+        radices: list[int] = []
+        for factor in factors:
             assert isinstance(factor.size, IndexLiteral)
-            path = ("programs", state.declaration.name, "index_maps", name)
+            radices.append(factor.size.value)
+        assert isinstance(grouped.group.size, IndexLiteral)
+        path = ("programs", state.declaration.name, "index_maps")
+
+        def checked(position: int) -> Value:
+            return self._primitive(
+                "check_index_range",
+                (entries[position], LiteralValue(value=radices[position], type=INT)),
+                node,
+                (*path, via[position], "bounds", str(position)),
+                shape=(rows,),
+            )
+
+        if grouped.group.size.value == 0:
+            # A map into an empty product exists exactly when it has no rows.
+            # No other factor range or radix can distinguish those cases.
+            return checked(radices.index(0))
+        flat = checked(0)
+        for position, (name, size) in enumerate(
+            zip(via[1:], radices[1:], strict=True), 1
+        ):
             scaled = self._primitive(
                 "mul_int",
-                (flat, LiteralValue(value=factor.size.value, type=INT)),
+                (flat, LiteralValue(value=size, type=INT)),
                 node,
-                (*path, "scale"),
+                (*path, name, "scale"),
                 shape=(rows,),
             )
             flat = self._primitive(
-                "add_int", (scaled, entry), node, (*path, "offset"), shape=(rows,)
+                "add_int",
+                (scaled, checked(position)),
+                node,
+                (*path, name, "offset"),
+                shape=(rows,),
             )
-        assert flat is not None
         return flat
 
     def _widen_alphabet(

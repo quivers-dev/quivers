@@ -28,6 +28,7 @@ from quivers.continuous.measure import Independent, Mixture, truncated_law
 from quivers.continuous.morphisms import BoundEvent, ContinuousMorphism
 from quivers.continuous.plate import (
     VectorisedObserve,
+    _checked_product_indices,
     _flatten_product_indices,
     marginalize_grouped,
 )
@@ -523,7 +524,9 @@ class GroupedObservation(ValueModel):
             )
         )
         if any(grouped):
-            indices = self.index_tensors(env)
+            indices, _ = _checked_product_indices(
+                self.index_tensors(env), self.group_sizes
+            )
             parts = [
                 part[
                     (
