@@ -3736,6 +3736,8 @@ evidence = scored_bernoulli_tensor_evidence(module, request)
 assert verify_scored_bernoulli_tensor_evidence(module, evidence, request=request) == evidence
 ```
 
+::: quivers.qiec.scored_bernoulli_tensor_evidence.scored_bernoulli_tensor_evidence
+
 ### Declared row-parallel operations
 
 A `RowParallelOperation` names an outward instance, its operation, and a
@@ -3811,6 +3813,8 @@ request = RowParallelTensorEvidenceRequest(
 receipt = loads(dumps(row_parallel_tensor_evidence(module, request)))
 assert verify_row_parallel_tensor_evidence(module, receipt, request=request) == receipt
 ```
+
+::: quivers.qiec.row_parallel_tensor_evidence.row_parallel_tensor_evidence
 
 ## Polynomial laws
 
