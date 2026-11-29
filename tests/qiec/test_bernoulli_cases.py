@@ -879,3 +879,195 @@ def test_disjoint_replay_keeps_the_selected_partial_branch_lazy():
     _, _, module, identity = _compile(duplicate)
     with pytest.raises(JvpUnsupported):
         BernoulliTensorAxis(module, identity, "Items", 0, allow_disjoint_replay=True)
+
+
+# The first parameter is shared. The other two are physical row inputs.
+_PLAN_DISJOINT = (
+    _DISJOINT.replace('site("left")', 'site("reading")')
+    .replace('site("right")', 'site("reading")')
+    .replace("(s : Real, p : Real, q : Real)", "(p : Real, s : Real, q : Real)")
+    .replace("selected(s, p, q)", "selected(p, s, q)")
+)
+_SHARED_POINT = Fraction(1, 4)
+_LOCAL_POINTS = ((Fraction(1, 2), Fraction(1, 4)), (Fraction(-1, 2), Fraction(3, 4)))
+_SHARED_DOT = -1
+_LOCAL_DOTS = ((2, 3), (-3, -2))
+
+
+def _plan_disjoint_replay(source):
+    parsed = parse(source)
+    compiler = Compiler(parsed)
+    plan = compiler.effect_plan("selected")
+    policies = _source_policies(plan.bundle.module, True)
+    addresses = tuple(
+        (str(policy.site), (("call", "choose#2"),), ()) for policy in policies
+    )
+    assert addresses[0][0] != addresses[1][0]
+    return compiler, plan, addresses
+
+
+def _plan_replay(plan, tapes, **options):
+    return plan.check_bernoulli_tensor_replay(
+        "Items",
+        _tensor((_SHARED_POINT,)),
+        _tensor(_LOCAL_POINTS),
+        tapes,
+        shared_direction=_tensor((_SHARED_DOT,)),
+        row_directions=_tensor(_LOCAL_DOTS),
+        **options,
+    )
+
+
+def _emitted_disjoint_model(compiler, source):
+    program = compiler.effect_plan("picked")
+    artifact = transpile(parse(source), target="pyro")
+    receipt = program.target_evidence("pyro")
+    assert program.verify_target_evidence(receipt, artifact=artifact) == receipt
+    assert (receipt.projection, receipt.helper_projection) == ("program-plan", "source")
+    assert receipt.external_derivative.missing == ("external derivative unverified",)
+    namespace = {}
+    exec(artifact, namespace)
+    return namespace["model"]
+
+
+def _external_replay(pyro, model, point, bit):
+    args = _inputs(point)
+    selection = {"reading": args[0].new_tensor(float(bit))}
+    trace = pyro.poutine.trace(pyro.poutine.condition(model, data=selection)).get_trace(
+        *args
+    )
+    assert [name for name, node in trace.nodes.items() if node["type"] == "sample"] == [
+        "reading"
+    ]
+    site = trace.nodes["reading"]
+    assert site["is_observed"] and site["value"].item() == bit
+    return (
+        args,
+        trace.nodes["_RETURN"]["value"],
+        trace.log_prob_sum(),
+        site["infer"]["qiec_address"],
+    )
+
+
+def _directional(value, inputs, direction):
+    return _dot(direction, _gradient(value, inputs))
+
+
+def test_disjoint_effect_plan_matches_source_and_target_for_every_joint_tape():
+    pyro = pytest.importorskip("pyro")
+    compiler, plan, addresses = _plan_disjoint_replay(_PLAN_DISJOINT)
+    model = _emitted_disjoint_model(compiler, _PLAN_DISJOINT)
+    points = tuple((_SHARED_POINT, s, q) for s, q in _LOCAL_POINTS)
+    directions = tuple((_SHARED_DOT, ds, dq) for ds, dq in _LOCAL_DOTS)
+    outer = (("call", "picked#1"), ("call", "selected#2"), ("call", "choose#4"))
+    expected_value = [Fraction(), Fraction()]
+    expected_jvp = [Fraction(), Fraction()]
+    joint_mass = Fraction()
+    for bits in product((False, True), repeat=2):
+        tapes = _disjoint_tapes(addresses, bits)
+        checked = _plan_replay(plan, tapes, allow_disjoint_replay=True)
+        assert checked.allow_disjoint_replay and checked.computation == plan.computation
+        assert checked.replay.tapes == tapes
+        assert checked.replay.source_passes == 2
+        assert checked.replay.lane_steps == checked.replay.source_steps > 0
+
+        atoms = []
+        for i, (point, direction, bit) in enumerate(
+            zip(points, directions, bits, strict=True)
+        ):
+            p, s, q = point
+            dp, ds, dq = direction
+            mass, value, gradient, score_gradient = _oracle((s, p, q), bit)
+            value_tangent = _dot(gradient, (ds, dp, dq))
+            score_tangent = _dot(score_gradient, (ds, dp, dq))
+            atoms.append((mass, value, value_tangent, score_tangent))
+            assert checked.replay.values[i].item() == value
+            assert checked.value_jvp[i].item() == value_tangent
+            assert checked.replay.log_scores[i, 0].item() == pytest.approx(
+                log(mass), abs=1e-14
+            )
+            assert checked.log_score_jvp[i, 0].item() == pytest.approx(
+                score_tangent, abs=1e-14
+            )
+
+            args, returned, score, address = _external_replay(pyro, model, point, bit)
+            assert address == addresses[i] == tapes[i].choices[0][0]
+            assert returned.item() == value
+            assert score.item() == pytest.approx(log(mass), abs=1e-14)
+            assert _directional(returned, args, direction) == value_tangent
+            assert _directional(score, args, direction) == pytest.approx(
+                score_tangent, abs=1e-14
+            )
+
+            for graph in (plan.bundle.module, plan.discharge.module):
+                args = _inputs(point)
+                backend = _ReplayScores()
+                run = sample_program(
+                    graph,
+                    "picked",
+                    data=dict(zip(("p", "s", "q"), args, strict=True)),
+                    sites={"reading": bit},
+                    distributions=backend,
+                )
+                assert backend.values == [bit]
+                assert _requests(run.result.trace) == [(addresses[i][0], outer, ())]
+                assert run.value.item() == value
+                assert run.log_joint.item() == pytest.approx(log(mass), abs=1e-14)
+                assert _directional(run.value, args, direction) == value_tangent
+                assert _directional(run.log_joint, args, direction) == pytest.approx(
+                    score_tangent, abs=1e-14
+                )
+
+        mass = atoms[0][0] * atoms[1][0]
+        joint_mass += mass
+        joint_score_dot = sum(atom[3] for atom in atoms)
+        for i, (_, value, derivative, _) in enumerate(atoms):
+            expected_value[i] += mass * value
+            expected_jvp[i] += mass * (derivative + value * joint_score_dot)
+
+    # E[s + p + B] and E[s + q + 2B] at Bernoulli rates 3/8 and 5/8.
+    assert joint_mass == 1
+    assert expected_value == [Fraction(9, 8), Fraction(3, 2)]
+    assert expected_jvp == [Fraction(1, 2), Fraction(-7)]
+
+
+def test_disjoint_effect_plan_separates_equal_value_wrong_score_and_tape():
+    pyro = pytest.importorskip("pyro")
+    _, plan, addresses = _plan_disjoint_replay(_PLAN_DISJOINT)
+    tapes = _disjoint_tapes(addresses, (True, True))
+    with pytest.raises(JvpUnsupported, match="cannot enter call"):
+        _plan_replay(plan, tapes)
+    with pytest.raises(ValueError, match="original request order"):
+        _plan_replay(
+            plan,
+            _disjoint_tapes(addresses[::-1], (True, True)),
+            allow_disjoint_replay=True,
+        )
+    with pytest.raises(ValueError, match="allow_disjoint_replay must be a Boolean"):
+        _plan_replay(plan, tapes, allow_disjoint_replay=1)
+
+    source = _PLAN_DISJOINT.replace(
+        "let chance <- perform gate.tune(p)", "let chance <- perform gate.tune(q)", 1
+    )
+    compiler, changed, same_addresses = _plan_disjoint_replay(source)
+    assert same_addresses == addresses
+    original = _plan_replay(plan, tapes, allow_disjoint_replay=True)
+    mutant = _plan_replay(changed, tapes, allow_disjoint_replay=True)
+    torch.testing.assert_close(
+        mutant.replay.values, original.replay.values, atol=0, rtol=0
+    )
+    torch.testing.assert_close(
+        mutant.replay.log_scores, original.replay.log_scores, atol=0, rtol=0
+    )
+    torch.testing.assert_close(mutant.value_jvp, original.value_jvp, atol=0, rtol=0)
+    assert original.log_score_jvp[0, 0].item() == pytest.approx(-Fraction(4, 3))
+    assert mutant.log_score_jvp[0, 0].item() == 4.0
+    assert mutant.log_score_jvp[1, 0] == original.log_score_jvp[1, 0]
+
+    emitted = _emitted_disjoint_model(compiler, source)
+    point = (_SHARED_POINT, *_LOCAL_POINTS[0])
+    args, value, score, address = _external_replay(pyro, emitted, point, True)
+    assert address == addresses[0]
+    assert value.item() == original.replay.values[0].item()
+    assert score.item() == original.replay.log_scores[0, 0].item()
+    assert _directional(score, args, (_SHARED_DOT, *_LOCAL_DOTS[0])) == 4.0

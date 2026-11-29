@@ -397,6 +397,9 @@ class EffectBernoulliTensorReplayCheck:
         The observed directional derivatives with the tapes held fixed.
     max_rows, fuel : int
         The configured row and physical evaluator step caps.
+    allow_disjoint_replay : bool
+        Whether the requested replay permits different original addresses
+        in the two checked constructor cohorts.
     """
 
     source_digest: str
@@ -411,6 +414,7 @@ class EffectBernoulliTensorReplayCheck:
     log_score_jvp: torch.Tensor
     max_rows: int
     fuel: int
+    allow_disjoint_replay: bool = False
     stage: str = field(default="bernoulli-tensor-replay", init=False)
 
 
@@ -818,6 +822,7 @@ class EffectPlan:
         row_directions: torch.Tensor,
         max_rows: int = 256,
         fuel: int = 50_000,
+        allow_disjoint_replay: bool = False,
     ) -> EffectBernoulliTensorReplayCheck:
         """Observe a fixed-tape JVP produced by native physical replay.
 
@@ -839,6 +844,9 @@ class EffectPlan:
             Dense, finite directions in the matching dtype, shape and device.
         max_rows, fuel : int
             The physical maximum row count and aggregate replay step cap.
+        allow_disjoint_replay : bool
+            Allow the checked two-constructor case to replay different
+            original requests in its reached row cohorts.
 
         Returns
         -------
@@ -870,6 +878,7 @@ class EffectPlan:
             shared.numel(),
             max_rows=max_rows,
             fuel=fuel,
+            allow_disjoint_replay=allow_disjoint_replay,
         )
         physical._inputs(shared, rows)
         for value, direction in ((shared, shared_direction), (rows, row_directions)):
@@ -939,6 +948,7 @@ class EffectPlan:
             log_score_jvp=log_score_jvp,
             max_rows=max_rows,
             fuel=fuel,
+            allow_disjoint_replay=allow_disjoint_replay,
         )
 
     def check_ranked_weighted_addresses(
