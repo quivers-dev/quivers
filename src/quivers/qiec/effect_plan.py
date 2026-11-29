@@ -343,7 +343,7 @@ class EffectPlan:
     _program_source : object or None
         The compiler's parsed program source and the digest of the checked
         QIEC module compiled from it. Direct QIEC plans have neither.
-    _claim_request : _ClaimRequest or None
+    _claim_request : object or None
         The independent request and bounds for rechecking all recorded claims.
     """
 
@@ -355,9 +355,7 @@ class EffectPlan:
     interchanges: tuple[EffectInterchangeReport, ...] = ()
     stages: tuple[EffectExecutionStage, ...] = ()
     _program_source: object | None = field(default=None, compare=False, repr=False)
-    _claim_request: _ClaimRequest | None = field(
-        default=None, compare=False, repr=False
-    )
+    _claim_request: object | None = field(default=None, compare=False, repr=False)
 
     def _with_interchange_names(self, names: tuple[str, ...]) -> EffectPlan:
         """Bind source names to the leading authored interchange checks.
@@ -372,8 +370,7 @@ class EffectPlan:
         EffectPlan
             The plan with matching names in its request and live reports.
         """
-        request = self._claim_request
-        assert request is not None
+        request = self._checked_claim_request()
         authored = tuple(
             replace(report, name=name)
             for name, report in zip(names, self.interchanges[: len(names)], strict=True)
@@ -951,7 +948,7 @@ class EffectPlan:
             If the checked request is missing or names another bundle.
         """
         request = self._claim_request
-        if request is None or request.bundle != self.bundle:
+        if not isinstance(request, _ClaimRequest) or request.bundle != self.bundle:
             raise ValueError(
                 "target claim evidence requires the plan's checked claim request"
             )
