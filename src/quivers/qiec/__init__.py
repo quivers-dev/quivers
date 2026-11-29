@@ -207,6 +207,9 @@ from quivers.qiec.handler_interchange import (
     check_finite_handler_interchange,
 )
 from quivers.qiec.effect_plan import (
+    EffectBernoulliAxisAtom,
+    EffectBernoulliAxisObservation,
+    EffectBernoulliAxisRequest,
     EffectBernoulliBatchCheck,
     EffectBernoulliTensorReplayCheck,
     EffectExecutionStage,
@@ -215,6 +218,7 @@ from quivers.qiec.effect_plan import (
     EffectLawReport,
     EffectOutputJvpCheck,
     EffectPlan,
+    EffectScalarObservationRequest,
     EffectTargetReport,
     checked_effect_plan,
 )
@@ -353,6 +357,11 @@ from quivers.qiec.reverse_diff import (
     compile_multishot_reverse_diff,
     compile_reverse_diff,
     elaborate_reverse_diff,
+)
+from quivers.qiec.pullback_execution import (
+    PullbackExecution,
+    PullbackRequest,
+    PullbackTargetArtifact,
 )
 from quivers.qiec.finite_answer_module import (
     FiniteAnswerEliminationResult,
@@ -1409,6 +1418,9 @@ __all__ += [
 ]
 __all__ += ["ClauseCarrierShape", "HandlerCarrierShape", "classify_handler_carrier"]
 __all__ += [
+    "EffectBernoulliAxisAtom",
+    "EffectBernoulliAxisObservation",
+    "EffectBernoulliAxisRequest",
     "EffectBernoulliBatchCheck",
     "EffectBernoulliTensorReplayCheck",
     "EffectExecutionStage",
@@ -1417,6 +1429,7 @@ __all__ += [
     "EffectLawReport",
     "EffectOutputJvpCheck",
     "EffectPlan",
+    "EffectScalarObservationRequest",
     "EffectClaimRecord",
     "EffectDerivativeRequest",
     "EffectHelperStageRecord",
@@ -1527,6 +1540,9 @@ __all__ += [
     "compile_multishot_reverse_diff",
     "compile_reverse_diff",
     "elaborate_reverse_diff",
+    "PullbackExecution",
+    "PullbackRequest",
+    "PullbackTargetArtifact",
 ]
 __all__ += [
     "FiniteAlgebra",
