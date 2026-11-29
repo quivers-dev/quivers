@@ -13,7 +13,7 @@ from quivers.qiec import (
     run_named,
 )
 from quivers.qiec.canonical import sampleable_type
-from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.evaluator import Evaluator, RuntimeConstructor
 from quivers.qiec.identifiers import AttachmentId
 from quivers.qiec.module import validate_module
 from quivers.qiec.structured_sampleables import FiniteSampleable
@@ -58,6 +58,11 @@ define hidden(law : Sampleable[Meaning]) : Real !{} =
         let choice <- nested()
         let term = construct word() as Meaning
         return choice + weight_value(log_prob(law, term))
+
+define repeated(first : Sampleable[Meaning], second : Sampleable[Meaning]) : Real !{} =
+    let first_value <- hidden(first)
+    let second_value <- hidden(second)
+    return first_value + second_value
 
 define direct(law : Sampleable[Meaning]) : Real !{} =
     handle fan with twice in
@@ -184,15 +189,7 @@ def test_unused_outer_and_single_shot_resources_are_admitted(
     )
 
 
-@pytest.mark.parametrize(
-    ("name", "expected"),
-    [("direct", 1 - 2 * log(2)), ("hidden", 1 - 2 * log(2)), ("installed", 1.0)],
-)
-def test_resource_with_a_copy_contract_keeps_both_independent_shots(
-    _model, name, expected
-):
-    module, law = _model
-
+def _runtime_allow_copy(law):
     class DuplicableLaw:
         name = "approved-law"
 
@@ -207,7 +204,18 @@ def test_resource_with_a_copy_contract_keeps_both_independent_shots(
         def validator_for(self, type_):
             return None
 
-    runtime = RuntimeConfiguration(providers=(DuplicableLaw(),))
+    return RuntimeConfiguration(providers=(DuplicableLaw(),))
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [("direct", 1 - 2 * log(2)), ("hidden", 1 - 2 * log(2)), ("installed", 1.0)],
+)
+def test_resource_with_a_copy_contract_keeps_both_independent_shots(
+    _model, name, expected
+):
+    module, law = _model
+    runtime = _runtime_allow_copy(law)
     selected = discharge_module(module)
     assert selected.obstacle(name) is not None
     result = run_named(selected.module, name, (law,), runtime=runtime)
@@ -216,4 +224,38 @@ def test_resource_with_a_copy_contract_keeps_both_independent_shots(
         event.detail["shot"]
         for event in result.trace
         if event.event == "resumption.invoked"
+    ] == [0, 1]
+
+
+def test_repeated_suffix_rechecks_its_live_copy_permission(_model, monkeypatch):
+    module, opaque = _model
+    approved = FiniteSampleable(
+        element=opaque.element,
+        values=opaque.values,
+        log_weights=opaque.log_weights.clone(),
+        registry=opaque.registry,
+    )
+    visited = []
+    walk = Evaluator._pending_bind_reads
+
+    def count_walk(suffix):
+        visited.append(id(suffix))
+        return walk(suffix)
+
+    monkeypatch.setattr(Evaluator, "_pending_bind_reads", staticmethod(count_walk))
+    events = []
+    with pytest.raises(ExecutionFailure, match="nonduplicable local 'law'"):
+        run_named(
+            module,
+            "repeated",
+            (approved, opaque),
+            runtime=_runtime_allow_copy(approved),
+            observer=events.append,
+        )
+
+    assert visited
+    assert len(visited) == len(set(visited))
+    assert sum(event.event == "operation.requested" for event in events) == 2
+    assert [
+        event.detail["shot"] for event in events if event.event == "resumption.invoked"
     ] == [0, 1]
