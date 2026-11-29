@@ -39,6 +39,20 @@ back the stored value. The weighted handler resumes both alternatives and
 sums their answers. The exported `judgment` program observes one
 Bernoulli response at the resulting probability.
 
+The reference machine makes one lexical request, two pronoun requests,
+two writes and four reads before it scores the judgment. The four reads
+have lexical and pronoun resumption paths $(0,0)$, $(0,1)$, $(1,0)$
+and $(1,1)$. Discharge removes the handled requests and preserves the
+address of the single outer score. The ordinary Pyro target executes
+the source helper and exposes one observed site, `truth`. Stan emits
+the discharged probability calculation and the Bernoulli observation.
+
+At $p=1/3$ and $\lambda=3/4$, the returned probability is $71/120$ for
+either observed judgment. The gradients of the observation's log
+likelihood with respect to the lexical and pronoun logits are
+$(16/213,39/284)$ for a positive judgment and
+$(-16/147,-39/196)$ for a negative judgment.
+
 ## Try it
 
 Run this from the repository root. The finite sum over readings gives an
