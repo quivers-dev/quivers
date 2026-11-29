@@ -55,6 +55,7 @@ _COMPARISONS = {
         ("ge_real", ge),
     )
 }
+_STRICT_LESS = PRIMITIVES["strict_lt_real"].id
 _BOOLEANS = {PRIMITIVES[name].id for name in ("and", "or", "not", "eq_bool", "ne_bool")}
 _MAX_POWER = 1_024
 _MAX_COEFFICIENT_BITS = 16_384
@@ -435,7 +436,7 @@ class _ScalarDerivativeEvaluator(Evaluator):
         JvpUnsupported
             If the primitive is unsupported or undefined at the given input.
         JvpBoundaryError
-            If an input-dependent comparison is at equality.
+            If a strict or input-dependent comparison is at equality.
         """
         if term.primitive in _BOOLEANS and term.result_type == BOOL:
             return super()._value(term, environment)
@@ -445,7 +446,8 @@ class _ScalarDerivativeEvaluator(Evaluator):
             # established local stability before they yield a Boolean.
             return self._constant(Fraction(int(decide(value, "a Boolean conversion"))))
         name = _ARITHMETIC.get(term.primitive)
-        compare = _COMPARISONS.get(term.primitive)
+        strict = term.primitive == _STRICT_LESS
+        compare = lt if strict else _COMPARISONS.get(term.primitive)
         if not (
             name is not None
             and term.result_type == REAL
@@ -462,11 +464,16 @@ class _ScalarDerivativeEvaluator(Evaluator):
         scalars = cast(tuple[_Scalar, ...], arguments)
         if compare is not None:
             first, second = scalars
-            dependent = first.dependent or second.dependent
-            if dependent and first.value == second.value:
-                raise JvpBoundaryError(
-                    f"comparison `{term.name}` is at an input-dependent equality boundary"
-                )
+            if first.value == second.value:
+                if strict:
+                    raise JvpBoundaryError(
+                        "qiec-forward-comparison-boundary: strict comparison requires "
+                        "distinct rational primals"
+                    )
+                if first.dependent or second.dependent:
+                    raise JvpBoundaryError(
+                        f"comparison `{term.name}` is at an input-dependent equality boundary"
+                    )
             return self.numbers.number("truth", compare(first.value, second.value))
         assert name is not None
         return self._calculate(name, scalars)
@@ -935,7 +942,7 @@ def exact_gradient(
     JvpUnsupported
         If the computation or a reached operation has no rule.
     JvpBoundaryError
-        If an input-dependent comparison is at equality.
+        If a strict or input-dependent comparison is at equality.
     JvpLimit
         If the evaluation exhausts a bound.
     ValueError
@@ -1003,7 +1010,7 @@ def exact_implicit_gradient(
     JvpUnsupported
         If the residual or a reached operation is unsupported.
     JvpBoundaryError
-        If an input-dependent comparison is at equality.
+        If a strict or input-dependent comparison is at equality.
     JvpLimit
         If the evaluation or exact gradient exhausts a bound.
     ValueError
@@ -1101,7 +1108,9 @@ def exact_jvp(
     admitted primitives. Constructors from closed monomorphic families
     carry exact scalar fields through their selected case arms when the
     constructor application has no static arguments. An input-dependent
-    comparison is admitted only when its operands are unequal.
+    comparison is admitted only when its operands are unequal. A generated
+    nominal strict comparison requires unequal rational primals even when
+    both operands are constants.
 
     Parameters
     ----------
@@ -1131,7 +1140,7 @@ def exact_jvp(
     JvpUnsupported
         If the checked computation or a reached operation has no rule.
     JvpBoundaryError
-        If an input-dependent comparison is at equality.
+        If a strict or input-dependent comparison is at equality.
     JvpLimit
         If the evaluation exhausts a bound.
     ValueError
@@ -1200,7 +1209,7 @@ def exact_mixed_derivative(
     JvpUnsupported
         If the checked computation or a reached operation has no rule.
     JvpBoundaryError
-        If an input-dependent comparison is at equality.
+        If a strict or input-dependent comparison is at equality.
     JvpLimit
         If the evaluation exhausts a bound.
     ValueError
