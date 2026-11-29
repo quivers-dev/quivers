@@ -273,6 +273,119 @@ companions, and inference runs use the already checked declarations.
 
 ::: quivers.qiec._packed_boolean_interpretation.PackedBooleanInterpretationBinding
 
+### Handling a prefixed chart proof
+
+A category prefix can be retained in a lexical proof's indices. In the
+example below, `parse_proofs` returns an `unprefix` proof whose child has
+category `Wrap(S)`. The authored case passes just that child to a handler
+around its interpretation. The handler answers the two lexical reads in
+premise order. The earlier exterior read uses the enclosing handler of
+the same instance.
+
+The proof is data. The named helper runs its fold under the handler.
+An ordinary interpretation rule action receives the already interpreted
+premise values. Placing a handler in that action leaves the earlier premise
+effects outside its scope.
+
+<!-- python: run -->
+```python
+from quivers.dsl import loads
+from quivers.qiec import run_program
+
+source = """
+object Token : FinSet 2
+object Result : Real 1
+
+deduction Prefix : Token -> Token [semiring=LogProb, start=S]
+    atoms span, A, B, S, Wrap, lex
+    rule combine : span(I, K, Wrap(A), lex), span(K, J, Wrap(B), lex) |- span(I, J, Wrap(S), lex)
+    rule unprefix : span(I, J, Wrap(S), lex) |- span(I, J, S, lex)
+    lexicon
+        "x" : Wrap(A) = lex
+        "y" : Wrap(B) = lex
+
+effect Inspect
+    read : Unit -> Real
+
+instance cell : Inspect
+instance random : Random
+
+handler read_env for Inspect : Real -> Real with (setting : Real) [coverage=total, forwards=none, implementation=authored]
+    return value =>
+        return value
+    read resumes 1 =>
+        resume(setting)
+
+interpret meaning : Prefix -> Real
+    rule combine = combine_meanings
+    rule unprefix = preserve
+    axiom span = read_token
+
+define combine_meanings(left : Real, right : Real) : Real !{} =
+    return left + 2.0 * right
+
+define preserve(value : Real) : Real !{} =
+    return value
+
+define read_token(token : String) : Real !{cell, random} =
+    let setting <- perform cell.read()
+    if token == "x" then
+        let bit <- perform random.sample[Bool](site("lexical"), Bernoulli(setting))
+        return setting + real(bit)
+    else
+        return setting + 1.0
+
+define reflect_child[a : Nat, b : Nat](child : Prefix__SpanProof(a, b, Wrap(S), lex), inside : Real) : Real !{random} =
+    handle cell with read_env(inside) in
+        meaning[a, b, Wrap(S), lex](child)
+
+define reflect[i : Nat, j : Nat, c : Prefix__Term, f : Prefix__Term](proof : Prefix__SpanProof(i, j, c, f), inside : Real) : Real !{cell, random} =
+    let exterior <- perform cell.read()
+    case proof motive (start : Nat, end : Nat, category : Prefix__Term, form : Prefix__Term) => Real
+        Prefix__rule_unprefix[a, b](child) =>
+            let first <- reflect_child[a, b](child, inside)
+            let second = first
+            return 10.0 * exterior + first + 1.0 - (first - second) * (first - second)
+        Prefix__rule_combine[a, mid, b](left, right) =>
+            return 0.0
+        Prefix__axiom_span[a, b, cat, lf](token) =>
+            return 0.0
+
+define close_rows(rows : Prefix__Proofs, inside : Real) : Real !{cell, random} =
+    case rows motive => Real
+        Prefix__proof_end =>
+            return 0.0
+        Prefix__proof_entry[i, j, category, form](proof, weight, tail) =>
+            reflect[i, j, category, form](proof, inside)
+
+define collect(rows : Prefix__Proofs, inside : Real, outside : Real) : Real !{random} =
+    handle cell with read_env(outside) in
+        close_rows(rows, inside)
+
+program read_prefix(inside : Real, outside : Real) : Token -> Result
+    let proofs = parse_proofs(Prefix, sentence, 1)
+    let result <- collect(proofs, inside, outside)
+    return result
+
+export read_prefix
+"""
+module = loads(source).qiec
+assert module is not None
+result = run_program(
+    module, "read_prefix",
+    data={"sentence": ("x", "y"), "inside": 0.25, "outside": 4.0},
+    sites={"lexical": False},
+)
+assert float(result.value) == 43.75
+```
+
+The two inner reads use the setting $a$ with $0<a<1$. The first also draws
+$B\sim\mathrm{Bernoulli}(a)$, so its parent's value is $3a+2+B$.
+The second binding in `reflect` copies that value. With exterior
+setting $b$, the expected program return is $10b+4a+3$. Calling the
+same effectful child again would make a second draw and decrease the
+expectation by $2a(1-a)$.
+
 ## Binding
 
 Terms of a structural signature use de Bruijn indices.
