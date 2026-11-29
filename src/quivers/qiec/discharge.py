@@ -132,6 +132,8 @@ from quivers.qiec.terms import (
 )
 from quivers.qiec.types import (
     BOOL,
+    INT,
+    REAL,
     UNIT,
     EffectVariable,
     IndexVariable,
@@ -881,6 +883,31 @@ def _computation_reads(term: Computation) -> frozenset[str]:
     return frozenset(found)
 
 
+def _is_immediate(value: Value) -> bool:
+    """Check whether repeated lookup of this value can suppress no failure.
+
+    Parameters
+    ----------
+    value : Value
+        A checked value considered for atomization.
+
+    Returns
+    -------
+    bool
+        Whether the value is a lookup or a representable literal.
+    """
+    if not isinstance(value, LiteralValue) or not isinstance(value.value, int):
+        return isinstance(value, _ATOMS)
+    if value.type == INT:
+        return -(1 << 63) <= value.value < (1 << 63)
+    if value.type == REAL:
+        try:
+            float(value.value)
+        except OverflowError:
+            return False
+    return True
+
+
 def _value_may_fail(value: Value) -> bool:
     """Recognize checked values whose evaluation may fail.
 
@@ -897,7 +924,7 @@ def _value_may_fail(value: Value) -> bool:
     pending = [value]
     while pending:
         item = pending.pop()
-        if isinstance(item, _ATOMS):
+        if _is_immediate(item):
             continue
         if isinstance(item, PrimitiveApplication):
             signature = PRIMITIVES.get(item.name)
@@ -1375,7 +1402,7 @@ class _Discharger:
         tuple[tuple[tuple[Local, Computation], ...], Value]
             The bindings made, and the value reading them.
         """
-        if isinstance(value, _ATOMS):
+        if _is_immediate(value):
             return (), value
         if isinstance(value, TupleValue):
             statements: list[tuple[Local, Computation]] = []
@@ -2080,7 +2107,13 @@ class _Discharger:
                 term.origin,
             )
         handler = cast(_HandlerFrame, frame.captured[-1])
+        response = self.value(term.value, environment)
         made: list[tuple[Local, Computation]] = []
+        if _value_may_fail(response):
+            bound, response = self.atom(
+                response, "response", self.accepts(frame.captured)
+            )
+            made.extend(bound)
         arguments: list[Value] = []
         for parameter, argument in zip(
             handler.handler.parameters, term.arguments, strict=True
@@ -2116,7 +2149,7 @@ class _Discharger:
             )
         return (
             tuple(made),
-            self.value(term.value, environment),
+            response,
             (*frame.captured[:-1], handler.carrying(tuple(arguments)), *beyond),
             shot_path,
             joins,

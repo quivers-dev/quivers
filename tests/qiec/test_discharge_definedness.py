@@ -50,6 +50,23 @@ define unreachable(x : Real) : Real !{} =
         let unused = 1.0 / value
         return value
 
+define oversized(x : Real) : Real !{} =
+    handle hop with linear in
+        let value <- perform hop.take(x)
+        let unused = 9223372036854775808
+        return value
+
+handler ordered for Hop : Real -> Real with (state : Real) [coverage=total]
+    return value =>
+        return value + state
+    take(x : Real) resumes 1 =>
+        resume(1.0 / x) with (sqrt(x - 1.0))
+
+define resumed(x : Real) : Real !{} =
+    handle hop with ordered(0.0) in
+        let y <- perform hop.take(x)
+        return y
+
 define projected(x : Real) : Real !{} =
     handle hop with linear in
         let value <- perform hop.take(x)
@@ -104,3 +121,24 @@ def test_grade_zero_still_discards_the_unreached_partial_value(module):
     assert discharged.obstacle("unreachable") is None
     for graph in (module, discharged.module):
         assert host_value(run_named(graph, "unreachable", (0.0,)).value) == 0.0
+
+
+def test_discharge_keeps_unrepresentable_int_literal_failure(module):
+    selected = discharge_module(module)
+    assert selected.obstacle("oversized") is None
+    for graph in (module, selected.module):
+        with pytest.raises((ExecutionFailure, ValueError), match="Overflow"):
+            run_named(graph, "oversized", (0.0,))
+
+
+def test_resumption_checks_reply_before_carried_state(module):
+    selected = discharge_module(module)
+    assert selected.obstacle("resumed") is None
+    for graph in (module, selected.module):
+        assert host_value(run_named(graph, "resumed", (2.0,)).value) == 1.5
+        with pytest.raises(ExecutionFailure, match="divides by zero"):
+            run_named(graph, "resumed", (0.0,))
+        with pytest.raises(
+            ExecutionFailure, match="sqrt is applied outside its domain"
+        ):
+            run_named(graph, "resumed", (0.5,))
