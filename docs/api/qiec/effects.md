@@ -1653,6 +1653,28 @@ Storing and comparing a product key also takes work in its tuple payload.
 The result reports actual state, helper call, and suffix arithmetic counts.
 The contraction reports its arithmetic separately.
 
+For one closed ranked factor without arguments,
+`EffectPlan.check_ranked_weighted_elimination` checks its original
+static requests and ordered shots and runs the finite tabulation with
+the actual named operators. Its result records the typed algebra proof,
+the output cell, the proof and state caps, and the measured helper and
+arithmetic work. The native address projection describes a source run.
+The suffix table retains finite state values and their arithmetic.
+This report uses the same carrier for weights and answers. Distinct
+answer carriers use the separate `tabulate_ranked_weighted_answers`
+interface.
+
+An optional `formal_base` asks for a separate proof that the executed
+carrier is the nominal pair of that base type and that its units,
+addition and ordered multiplication are those of a square-zero
+extension. The check verifies every operator entry. Its additional
+proof work has a separate cap. A successful report exposes the constant
+and linear coefficients of the weighted expression in its checked
+weights and terminal values. These finite coefficients do not assign
+a Real JVP to the state transitions or their inputs.
+
+::: quivers.qiec.ranked_elimination
+
 A factor can also initialize its state and tail-call one recursive callee
 under this handler with a nonnegative `Int` literal rank. The callee tests
 `n <= 0` and calls the terminal helper at zero. Its positive branch has

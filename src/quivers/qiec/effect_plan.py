@@ -82,6 +82,10 @@ from quivers.qiec.normal_piecewise_pathwise import (
     plan_normal_piecewise_pathwise,
 )
 from quivers.qiec.polynomial_laws import PolynomialLawLimit, PolynomialLawUnsupported
+from quivers.qiec.ranked_elimination import (
+    RankedWeightedEliminationCheck,
+    check_ranked_weighted_elimination,
+)
 from quivers.qiec.rational_laws import RationalLawLimit, RationalLawUnsupported
 from quivers.qiec.shared_continuation import (
     SharedForkLimit,
@@ -815,6 +819,63 @@ class EffectPlan:
         if observed != evidence:
             raise ValueError("ranked weighted addresses disagree with checked source")
         return observed
+
+    def check_ranked_weighted_elimination(
+        self,
+        algebra: FiniteAlgebra,
+        *,
+        formal_base: FiniteAlgebra | None = None,
+        max_checks: int = 65_536,
+        max_weighted_state_cells: int = 65_536,
+        max_formal_checks: int = 65_536,
+        fuel: int = 65_536,
+    ) -> RankedWeightedEliminationCheck:
+        """Observe the actual bounded finite tabulation for this ranked owner.
+
+        The source addresses and executed factor refer to the same
+        checked computation in the original plan bundle.
+
+        Parameters
+        ----------
+        algebra : FiniteAlgebra
+            The exact named semiring and working units.
+        formal_base : FiniteAlgebra or None
+            An explicit finite base for checking and projecting a dual value.
+        max_checks, max_weighted_state_cells : int
+            The finite operator proof and suffix-state caps.
+        max_formal_checks : int
+            The separate cap for the optional finite dual proof.
+        fuel : int
+            The machine step limit per individual checked call.
+
+        Returns
+        -------
+        RankedWeightedEliminationCheck
+            The source address scope and actual counted finite result.
+
+        Raises
+        ------
+        ValueError
+            If a limit or declaration is invalid.
+        FiniteLawUnsupported
+            If the selected source or its operations leave the fragment.
+        FiniteLawLimit
+            If a proof, weighted table or call exceeds a checked limit.
+        FiniteAlgebraLawError
+            If an exact operator equation fails.
+        RuntimeError
+            If the underlying execution is inconsistent with its proof.
+        """
+        return check_ranked_weighted_elimination(
+            self.bundle.module,
+            self.computation,
+            algebra,
+            formal_base=formal_base,
+            max_checks=max_checks,
+            max_weighted_state_cells=max_weighted_state_cells,
+            max_formal_checks=max_formal_checks,
+            fuel=fuel,
+        )
 
     def check_target(
         self,
