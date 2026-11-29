@@ -44,7 +44,7 @@ string_graph model
     factor visible(x)
     factor visible(x)
 
-string_graph_score partition : LogWeight [operation=tree_partition, graph=model]
+define partition : LogWeight = tree_partition(model)
 
 relation visible = project(joined, (0))
 relation joined = compose(channel, emit)

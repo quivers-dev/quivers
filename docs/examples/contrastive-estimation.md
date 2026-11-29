@@ -128,8 +128,8 @@ relation model [algebra=logprob, states=11]
 
 relation joint = join(neighborhood, model, 1, 0, keep_shared=true)
 relation total = project(joint, (0))
-relation_score observed_weight : LogWeight [operation=pair_weight, relation=joint]
-relation_score neighborhood_weight : LogWeight [operation=pair_weight, relation=total]
+define observed_weight : LogWeight = pair_weight(joint)
+define neighborhood_weight : LogWeight = pair_weight(total)
 
 define objective() : Real !{} =
     let numerator <- observed_weight()

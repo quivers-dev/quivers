@@ -108,10 +108,8 @@ module.exports = grammar({
       $.relation_decl,
       $.relation_compose_decl,
       $.relation_transform_decl,
-      $.relation_score_decl,
       $.score_binding_decl,
       $.string_graph_decl,
-      $.string_graph_score_decl,
       $.composition_decl,
       $.category_decl,
       $.rule_decl,
@@ -537,19 +535,6 @@ module.exports = grammar({
 
     relation_label: $ => choice($.integer, 'eps'),
 
-    relation_score_decl: $ => seq(
-      optional(field('docs', $.doc_comment_group)),
-      'relation_score',
-      field('name', $.identifier),
-      ':',
-      field('result', $.qiec_type_name),
-      '[', 'operation', '=',
-      field('operation', $.relation_score_operation),
-      optional(seq(',', 'relation', '=', field('relation', $.identifier))),
-      ']',
-      $._newline,
-    ),
-
     relation_score_operation: _ => choice(
       'pair_weight', 'conditional_log_prob', 'path_entropy', 'expected_path_cost',
     ),
@@ -579,19 +564,6 @@ module.exports = grammar({
     string_graph_factor: $ => seq(
       'factor', field('relation', $.identifier),
       parenthesizedList($, field('scope', $.identifier)),
-      $._newline,
-    ),
-
-    string_graph_score_decl: $ => seq(
-      optional(field('docs', $.doc_comment_group)),
-      'string_graph_score',
-      field('name', $.identifier),
-      ':',
-      field('result', $.qiec_type_name),
-      '[', 'operation', '=',
-      field('operation', $.string_graph_score_operation),
-      optional(seq(',', 'graph', '=', field('graph', $.identifier))),
-      ']',
       $._newline,
     ),
 

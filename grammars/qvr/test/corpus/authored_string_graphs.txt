@@ -9,7 +9,7 @@ string_graph chain
     variable pair : Letters [observed=(0, 1)]
     factor edit(hidden, pair)
 
-string_graph_score full : Real [operation=tree_partition, graph=chain]
+define full : Real = tree_partition(chain)
 
 ---
 
@@ -35,7 +35,7 @@ string_graph_score full : Real [operation=tree_partition, graph=chain]
       (identifier)
       (identifier)
       (identifier)))
-  (string_graph_score_decl
+  (score_binding_decl
     (identifier)
     (qiec_type_name (identifier))
     (string_graph_score_operation)

@@ -43,8 +43,8 @@ def test_declarations_round_trip_remain_callable_and_keep_live_gradients() -> No
     return score
 
 #! A typed pair score.
-relation_score paired_words : Real [operation=pair_weight]
-relation_score likelihood : LogWeight [operation=conditional_log_prob]
+define paired_words : Real = pair_weight()
+define likelihood : LogWeight = conditional_log_prob()
 """
     ast = parse(source)
     printed = module_to_source(ast)
@@ -82,7 +82,7 @@ relation_score likelihood : LogWeight [operation=conditional_log_prob]
 
 
 def test_declared_operation_is_checked_even_when_the_host_result_type_agrees() -> None:
-    module = _module("relation_score result : LogWeight [operation=pair_weight]\n")
+    module = _module("define result : LogWeight = pair_weight()\n")
     wrong, parameters, _ = _request("conditional_log_prob", LOG_PROB)
     provider = FixedRelationRuntimeProvider.for_score("result", wrong, parameters)
     runtime = RuntimeConfiguration(
@@ -105,14 +105,13 @@ def test_declared_operation_is_checked_even_when_the_host_result_type_agrees() -
 @pytest.mark.parametrize(
     "source, message",
     (
-        ("relation_score bad : Bool [operation=pair_weight]\n", "Real or LogWeight"),
+        ("define bad : Bool = pair_weight()\n", "Real or LogWeight"),
         (
-            "relation_score bad : Real [operation=conditional_log_prob]\n",
+            "define bad : Real = conditional_log_prob()\n",
             "requires a LogWeight",
         ),
         (
-            "relation_score same : Real [operation=pair_weight]\n"
-            "relation_score same : Real [operation=pair_weight]\n",
+            "define same : Real = pair_weight()\ndefine same : Real = pair_weight()\n",
             "duplicate computation",
         ),
     ),

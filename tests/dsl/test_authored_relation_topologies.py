@@ -42,11 +42,11 @@ relation channel [algebra=markov, states=3]
     arc 0 -> 2 [labels=(0, 0), weight=direct]
     final 2 [weight=one]
 
-relation_score pair : Real [operation=pair_weight, relation=channel]
-relation_score entropy : Real [operation=path_entropy, relation=channel]
-relation_score risk : Real [operation=expected_path_cost, relation=channel]
-relation_score conditional : LogWeight [operation=conditional_log_prob, relation=channel]
-relation_score unbound : Real [operation=pair_weight]
+define pair : Real = pair_weight(channel)
+define entropy : Real = path_entropy(channel)
+define risk : Real = expected_path_cost(channel)
+define conditional : LogWeight = conditional_log_prob(channel)
+define unbound : Real = pair_weight()
 """
 
 
@@ -189,7 +189,7 @@ def test_same_typed_substitute_topology_is_rejected_and_unbound_identity_is_stab
             "    output Output\n    input Letters",
             "input relation tapes must precede output",
         ),
-        ("relation=channel]", "relation=Missing]", "unknown authored relation"),
+        ("pair_weight(channel)", "pair_weight(Missing)", "unknown authored relation"),
         ("entropy : Real", "entropy : LogWeight", "path statistics require a Real"),
         ("pair : Real", "pair : LogWeight", "pair weight requires Real"),
     ),

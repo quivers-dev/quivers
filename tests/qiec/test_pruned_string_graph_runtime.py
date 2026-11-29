@@ -41,7 +41,7 @@ string_graph cycle
     factor edge(y, z)
     factor edge(x, z)
 
-string_graph_score partition : Real [operation=tree_partition, graph=cycle]
+define partition : Real = tree_partition(cycle)
 
 relation edge [algebra=markov, states=2]
     input Letters

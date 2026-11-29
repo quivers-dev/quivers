@@ -223,6 +223,12 @@ The three entries return the pair weight, the graph's partition and
 the log conditional probability. The same runtime parameter bindings
 serve all three queries.
 
+To update source written against the development grammar with the old score
+declarations, run `qvr migrate --from legacy-score-heads model.qvr`.
+Use `--from weighted-total-long` for source written before the compact
+resumption syntax. The migration preserves the score operation, result type,
+and any named relation or graph.
+
 <!-- python: run -->
 ```python
 from math import isclose, log
@@ -280,22 +286,18 @@ for name, expected in (("pair", 0.25), ("evidence", 0.75), ("likelihood", log(1 
     assert isclose(host_value(run_named(module, name, runtime=runtime).value), expected)
 ```
 
-The `relation_score` and `string_graph_score` declarations shown
-below also bind these computations. The source emitter uses those
-spellings for both forms.
-
 ## Fixed-word relation scores
 
-A `relation_score` declaration exposes a zero-argument computation for
-a fixed-word relation request. Pair weights have type `Real` for
+A typed binding for a fixed-word relation score exposes a zero-argument
+computation. Pair weights have type `Real` for
 Markov or `LogWeight` for LogProb. A conditional log probability has
 type `LogWeight`. Path entropy and expected additive costs return
 `Real`.
 
 <!-- compile: qiec -->
 ```qvr
-relation_score paired_words : Real [operation=pair_weight]
-relation_score output_likelihood : LogWeight [operation=conditional_log_prob]
+define paired_words : Real = pair_weight()
+define output_likelihood : LogWeight = conditional_log_prob()
 ```
 
 Each declaration elaborates to a checked computation that installs a
@@ -334,8 +336,8 @@ relation deletion [algebra=markov, states=2]
     arc 0 -> 1 [labels=(0, 0), weight=keep]
     final 1 [weight=one]
 
-relation_score uncertainty : Real [operation=path_entropy, relation=deletion]
-relation_score expected_loss : Real [operation=expected_path_cost, relation=deletion]
+define uncertainty : Real = path_entropy(deletion)
+define expected_loss : Real = expected_path_cost(deletion)
 ```
 
 `Compiler.relation_specs["deletion"]` returns its ordinary
@@ -348,15 +350,15 @@ even if the scalar result type agrees.
 
 ## String graph scores
 
-A `string_graph_score` declaration exposes a zero-argument
-computation for a checked tree query. Both declarations below receive
+A typed binding for a string graph score exposes a zero-argument
+computation for a checked tree query. Both bindings below receive
 their graph, observations, and resource limits from a serialized
 `TreeStringGraphRequest`.
 
 <!-- compile: qiec -->
 ```qvr
-string_graph_score full_mass : Real [operation=tree_partition]
-string_graph_score word_probability : LogWeight [operation=tree_log_prob]
+define full_mass : Real = tree_partition()
+define word_probability : LogWeight = tree_log_prob()
 ```
 
 A partition may also use `LogWeight` when its graph uses LogProb.
@@ -375,7 +377,7 @@ operand may appear later in the module.
 object Letters : FinSet 2
 
 relation channel = compose(typo, normalize)
-relation_score pair : Real [operation=pair_weight, relation=channel]
+define pair : Real = pair_weight(channel)
 
 relation typo [algebra=markov, states=2]
     input Letters
@@ -423,7 +425,7 @@ string_graph chain
     factor edit(source, middle)
     factor edit(middle, response)
 
-string_graph_score evidence : Real [operation=tree_partition, graph=chain]
+define evidence : Real = tree_partition(chain)
 
 relation edit [algebra=markov, states=2]
     input Letters
@@ -460,9 +462,9 @@ relation visible_inputs = project(channel, (0))
 relation fixed_input = condition(channel, 0, (1))
 relation response = compose(filtered, channel)
 relation filtered = trim(channel)
-relation_score visible : Real [operation=pair_weight, relation=visible_inputs]
-relation_score fixed : Real [operation=pair_weight, relation=fixed_input]
-relation_score weight : Real [operation=pair_weight, relation=response]
+define visible : Real = pair_weight(visible_inputs)
+define fixed : Real = pair_weight(fixed_input)
+define weight : Real = pair_weight(response)
 
 relation channel [algebra=markov, states=2]
     input Letters

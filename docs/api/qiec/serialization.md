@@ -597,7 +597,7 @@ visits to `max_work`, after the linear structural trim. Productive paths
 with opposite-sign cycles fail the applicability check. The budget
 applies to the exact transformation and carries no approximation claim.
 In ordinary QVR, write `relation synced = auto_intersect(original, 0, 1)`.
-An authored `relation_score` can use that recipe directly or use a
+A typed score binding can use that recipe directly or use a
 cascade that projects away the synchronized tapes. The score owner
 includes the authored tape positions and operand identity.
 
@@ -617,7 +617,7 @@ original live parameters. A productive cycle needs a declared
 closure bound up to the limit supported by the scalar algebra.
 
 This request supports a linear Compute pair weight, including an
-unbound QVR `relation_score` declaration. Native targets identify
+typed QVR binding that calls `pair_weight()`. Native targets identify
 the foreign handler as a required runtime capability.
 
 ::: quivers.qiec.relation_transforms.UnaryRelationTransformSpec
@@ -745,8 +745,8 @@ QVR can name these queries as ordinary scalar computations.
 
 <!-- compile: qiec -->
 ```qvr
-string_graph_score log_evidence : LogWeight [operation=tree_partition]
-string_graph_score reading : LogWeight [operation=tree_log_prob]
+define log_evidence : LogWeight = tree_partition()
+define reading : LogWeight = tree_log_prob()
 ```
 
 Bind each declaration with `TreeStringGraphRuntimeProvider.for_score`.

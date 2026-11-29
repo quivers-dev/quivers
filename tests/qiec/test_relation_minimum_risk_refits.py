@@ -38,8 +38,8 @@ relation aligner [algebra=markov, states=5]
     final 3 [weight=one]
     final 4 [weight=one]
 
-relation_score risk : Real [operation=expected_path_cost, relation=aligner]
-relation_score pair : Real [operation=pair_weight, relation=aligner]
+define risk : Real = expected_path_cost(aligner)
+define pair : Real = pair_weight(aligner)
 """
 _RATE = Fraction(1, 64)
 _STEPS = 8

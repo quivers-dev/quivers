@@ -888,7 +888,7 @@ on the current positive support. Zero-probability choices contribute
 zero. An entropy of paths can differ from an entropy of the output
 words when several paths emit the same word.
 
-A QVR `relation_score` with `operation=expected_path_cost` can
+A typed QVR binding using `expected_path_cost` can
 serve as the loss for repeated parameter updates. Its
 `FixedRelationCostRequest` binds the observed pair and the signed
 initial, arc, and final costs. The provider reuses the fixed-word

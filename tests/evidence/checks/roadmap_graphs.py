@@ -52,7 +52,7 @@ string_graph choice
     factor left(x)
     factor right(x)
 
-string_graph_score partition : LogWeight [operation=tree_partition, graph=choice]
+define partition : LogWeight = tree_partition(choice)
 
 relation left [algebra=logprob, states=3]
     output Letter

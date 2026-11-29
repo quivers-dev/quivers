@@ -30,7 +30,7 @@ from tests.qiec.test_relation_auto_intersection import (
 
 _DECLARATIONS = """relation report = project(synced, (2))
 relation synced = auto_intersect(original, 0, 1)
-relation_score equality_score : Real [operation=pair_weight, relation=report]
+define equality_score : Real = pair_weight(report)
 """
 _AUTHORED = _DECLARATIONS + "\n" + _SOURCE
 

@@ -160,6 +160,7 @@ def test_chain_has_every_release_and_explicit_head_terminus() -> None:
         "v0.69.0",
         "v0.70.0",
         "weighted-total-long",
+        "legacy-score-heads",
         "HEAD",
     )
     assert CHAIN[-len(recent_revisions) :] == recent_revisions
@@ -238,7 +239,7 @@ define run(x : Real) : Real !{} =
 
 
 def test_v070_additive_hop_rejects_a_declaration_added_at_head() -> None:
-    source = b"relation_score score : Real [operation=pair_weight]\n"
+    source = b"define score : Real = pair_weight()\n"
     assert compose_migration("HEAD", "HEAD")(source) == source
     with pytest.raises(MigrationError, match="v0.70.0"):
         compose_migration("v0.70.0", "HEAD")(source)
@@ -335,8 +336,11 @@ def test_vcs_coverage_spans_every_chain_edge() -> None:
         assert edge not in IDENTITY_PAIRS
         assert by_edge[edge].added_rules
         assert not by_edge[edge].removed_rules
-    weighted = by_edge["weighted-total-long", "HEAD"]
+    weighted = by_edge["weighted-total-long", "legacy-score-heads"]
     assert weighted.removed_rules == ("qiec_weighted_total_head",)
+    scores = by_edge["legacy-score-heads", "HEAD"]
+    assert scores.removed_rules == ("relation_score_decl", "string_graph_score_decl")
+    assert not scores.uncovered_removed
 
 
 def test_v018_to_v019_additive_hop_is_byte_preserving_and_validated() -> None:
