@@ -3,6 +3,7 @@
 from fractions import Fraction
 
 import pytest
+import torch
 
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
@@ -17,6 +18,7 @@ from quivers.qiec import (
     exact_mixed_derivative,
     loads,
 )
+from quivers.transpile import transpile
 
 _SOURCE = """\
 define stable(x : Real) : Real !{} =
@@ -75,3 +77,39 @@ def test_identical_comparison_does_not_erase_reached_partial_operands(module):
     assert exact_jvp(module, "undefined", (2,), (3,)) == ExactJvp(4, 12)
     with pytest.raises(JvpUnsupported, match="denominator|division"):
         exact_jvp(module, "undefined", (0,), (3,))
+
+
+def test_handled_stable_guard_agrees_with_independent_compiled_execution():
+    parsed = parse("""
+effect Echo
+    echo : Real -> Real
+
+instance feedback : Echo
+
+handler pass_value for Echo : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    echo(v : Real) resumes 1 =>
+        resume(v)
+
+define guarded(x : Real) : Real !{} =
+    handle feedback with pass_value in
+        let y <- perform feedback.echo(x)
+        if y > y then
+            return 0.0
+        else
+            return y * y
+""")
+    plan = Compiler(parsed, module_name="handled-stable-equality").effect_plan(
+        "guarded"
+    )
+    assert plan.discharge.module is not plan.bundle.module
+    report = plan.check_target("pyro", arguments=(2,), direction=(3,))
+    assert report.native_jvp is not None and report.native_jvp.status == "checked"
+    assert report.native_jvp.source == report.native_jvp.staged == ExactJvp(4, 12)
+    assert report.external_derivative.missing == ("external derivative unverified",)
+
+    namespace = {}
+    exec(transpile(parsed, target="pyro"), namespace)
+    point = torch.tensor(2.0, dtype=torch.float64, requires_grad=True)
+    result = namespace["qiec_guarded"](point)
+    (gradient,) = torch.autograd.grad(result, point)
+    assert result.item() == 4.0 and gradient.item() == 4.0
