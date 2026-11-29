@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
+from typing import cast
 
 from quivers._values import HeldValue
 from quivers.qiec._random_site_graph import _Address, _check_first_order_graph
@@ -123,6 +124,8 @@ class _SelectionEvaluator(_ScalarDerivativeEvaluator):
         The checked module containing the entry and its callees.
     fuel : int
         Maximum source steps on this replay.
+    instance : EffectInstanceId
+        The one nominal instance interpreted by the selector and writer.
     choose : OperationId
         The checked operation that asks to select a Boolean answer.
     prefix : tuple[bool, ...]
@@ -133,10 +136,12 @@ class _SelectionEvaluator(_ScalarDerivativeEvaluator):
         self,
         module: QiecModule,
         fuel: int,
+        instance: EffectInstanceId,
         choose: OperationId,
         prefix: tuple[bool, ...],
     ) -> None:
         super().__init__(module=module, fuel=fuel)
+        self.instance = instance
         self.choose = choose
         self.prefix = prefix
         self.position = 0
@@ -150,7 +155,7 @@ class _SelectionEvaluator(_ScalarDerivativeEvaluator):
         stack: list[_Frame],
         search_index: int,
     ) -> _Continue:
-        """Resume a checked request or expose its unresolved choice.
+        """Run local authored control or interpret a selection request.
 
         Parameters
         ----------
@@ -161,13 +166,12 @@ class _SelectionEvaluator(_ScalarDerivativeEvaluator):
         stack : list
             The reference machine's stack, preserved across the reply.
         search_index : int
-            The reference handler search position. This fragment uses
-            its own selection and writer at the boundary.
+            The original handler search position for local authored control.
 
         Returns
         -------
         _Continue
-            The original continuation with the chosen reply or unit.
+            The reference machine state after handling the request.
 
         Raises
         ------
@@ -176,6 +180,10 @@ class _SelectionEvaluator(_ScalarDerivativeEvaluator):
         _Choice
             If the source reaches a choice beyond the replay prefix.
         """
+        if request.instance != self.instance:
+            return cast(
+                _Continue, super()._dispatch(request, environment, stack, search_index)
+            )
         address = request.address
         if address in self.addresses:
             raise JvpUnsupported(f"repeated selection or loss address {address!r}")
@@ -284,8 +292,12 @@ def finite_selection_jvp(
     exact loss. Traversal interprets later decisions before comparing the
     losses offered to an earlier decision. Candidate evaluations have
     private writer state. The returned loss counts the selected writes
-    once. The scalar derivative is exact wherever all explored source
-    comparisons and continuation choices are locally fixed.
+    once. Local control may use total authored monomorphic scalar
+    handlers outside the selected effect, with grade zero, affine or
+    one and no introduced effects. An early return skips the enclosed
+    choices and writes in its abandoned continuation. Writes after the
+    handler remain in scope. The scalar derivative is exact wherever
+    all explored source comparisons and choices are locally fixed.
 
     Parameters
     ----------
@@ -383,7 +395,15 @@ def finite_selection_jvp(
         if request.instance != instance or request.operation not in (choose, loss):
             raise JvpUnsupported("request is outside the finite selection interface")
 
-    _check_first_order_graph(module, owner, "finite selection", check_request)
+    _check_first_order_graph(
+        module,
+        owner,
+        "finite selection",
+        check_request,
+        allow_authored_control=True,
+        require_at_most_one_resume=True,
+    )
+    instance = row.entries[0].instance
     environment = {
         parameter: _dual(_fraction(value), _fraction(tangent), True)
         for parameter, value, tangent in zip(
@@ -396,7 +416,7 @@ def finite_selection_jvp(
     source_steps = 0
     while pending:
         prefix = pending.pop()
-        evaluator = _SelectionEvaluator(module, fuel, choose, prefix)
+        evaluator = _SelectionEvaluator(module, fuel, instance, choose, prefix)
         try:
             value = _run_derivative(evaluator, owner, registry, environment)
         except _Choice as event:
