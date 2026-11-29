@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Fixed-noise Normal checkpoints.** Recompute a checked nominal transition chain with the same addressed Normal base draws and verify the pointwise derivative.
+- **Affine finite selection.** Evaluate checked local affine control during finite continuation selection, preserving the effects reached after a zero-shot return.
+- **Exact scalar selection derivatives.** Differentiate scalar minima and maxima at regular points and optionally select the first operand’s directional action at ties. Emitted Pyro uses the same first-operand rule as native execution.
+- **Disjoint tensor replay.** Replay two checked constructor cohorts with distinct original request addresses through an explicit EffectPlan option.
+- **Regular nested nominal guards.** Differentiate the lowered first tangent through a strict rational comparison at regular points.
+- **Mixed continuous Normal payoffs.** Check a finite Bernoulli choice with a terminal continuous piecewise Normal payoff and report symbolic Gaussian tail moments and their directional derivative.
+- **Byte-bound target evidence.** Verify the artifact presented for execution against fresh canonical emission and the existing target receipt.
+- **Affine mixed inference.** Execute local zero-or-one-shot scalar control, retain only reached sample sites, and differentiate the resulting weighted histories.
+- **Mixed gradient through authored scalar control.** Replay a finite Bernoulli gate and evaluate the regular Normal pathwise draw through a checked local linear handler.
 - **Checked ranked finite-answer export.** Run finite tabulation, then emit its typed result using the original entry identity. Addressed-trace export refuses.
 - **Ordered two-shot reverse quotients.** Differentiate strict scalar division within the selected shots and at their join while preserving reached failures and operand order.
 - **Ranked stage selection by observation.** A finite-answer query executes checked tabulation, and an addressed-trace query executes the source with dynamic call and resumption addresses.

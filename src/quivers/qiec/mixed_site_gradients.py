@@ -22,6 +22,7 @@ from quivers.qiec.bernoulli_estimators import (
     _NeedChoice,
     _probability_argument,
 )
+from quivers.qiec.builtins import RANDOM
 from quivers.qiec.contracts import SiteEstimator
 from quivers.qiec.differentiation import (
     ExactJvp,
@@ -259,12 +260,12 @@ class _MixedEvaluator(_NormalEvaluator):
         stack: list[_Frame],
         search_index: int,
     ) -> _Continue:
-        """Supply the checked Normal or recorded Bernoulli result.
+        """Run local authored control or answer the checked Random request.
 
         Parameters
         ----------
         request : RuntimeRequest
-            The addressed operation on the selected Random row.
+            The canonically addressed source operation.
         environment : Scope[Local, HeldValue]
             The unmodified lexical state for the resumed continuation.
         stack : list[_Frame]
@@ -275,7 +276,7 @@ class _MixedEvaluator(_NormalEvaluator):
         Returns
         -------
         _Continue
-            The same continuation supplied with its licensed result.
+            The reference machine state after handling the operation.
 
         Raises
         ------
@@ -285,6 +286,8 @@ class _MixedEvaluator(_NormalEvaluator):
         _NeedChoice
             If the replay reaches the next unresolved finite draw.
         """
+        if request.core.effect != RANDOM:
+            return super()._dispatch(request, environment, stack, search_index)
         position = len(self.choices)
         if request.core.result_type != BOOL:
             resumed = super()._dispatch(request, environment, stack, search_index)
@@ -347,8 +350,13 @@ def plan_mixed_site_gradient(
     Bernoulli probabilities may use shared inputs and earlier Boolean
     outcomes. Each must be noise-independent and in the open interval
     from zero to one. The Normal operations must meet the scalar pathwise
-    checks on all finite traces. The finite estimator consumes the signed
-    conditional values and their derivatives linearly.
+    checks on all finite traces. A total authored monomorphic scalar
+    handler may handle local non-Random control with zero, affine or
+    grade-one clauses that introduce no effects. The reference machine
+    executes those clauses. Skipping a resumption skips every Random
+    request it would have reached in the abandoned continuation. The
+    finite estimator consumes the reached conditional values and their
+    derivatives linearly.
 
     Parameters
     ----------
@@ -405,7 +413,14 @@ def plan_mixed_site_gradient(
             normal.add(site)
         else:
             raise JvpUnsupported(f"unsupported mixed site estimator {method!r}")
-    _check_first_order_graph(module, owner, "mixed site", _check_request)
+    _check_first_order_graph(
+        module,
+        owner,
+        "mixed site",
+        _check_request,
+        allow_authored_control=True,
+        require_at_most_one_resume=True,
+    )
     point = tuple(
         (parameter, _fraction(value), _fraction(tangent))
         for parameter, value, tangent in zip(

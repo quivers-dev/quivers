@@ -197,8 +197,13 @@ _qvr_qiec_host_math.update(
     {
         "observation_weight": _qvr_qiec_torch_observation_weight,
         "scale_weight": _qvr_qiec_torch_scale_weight,
-        "min_real": _qvr_qiec_torch(_qvr_qiec_torch_module.minimum),
-        "max_real": _qvr_qiec_torch(_qvr_qiec_torch_module.maximum),
+        # Choose the first operand at equality, as the native QIEC evaluator does.
+        "min_real": _qvr_qiec_torch(
+            lambda left, right: _qvr_qiec_torch_module.where(left <= right, left, right)
+        ),
+        "max_real": _qvr_qiec_torch(
+            lambda left, right: _qvr_qiec_torch_module.where(left >= right, left, right)
+        ),
         "pow_real": _qvr_qiec_torch(_qvr_qiec_torch_module.pow),
         "exp": _qvr_qiec_torch(_qvr_qiec_torch_module.exp),
         "log": _qvr_qiec_torch(_qvr_qiec_torch_module.log),

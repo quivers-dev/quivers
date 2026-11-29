@@ -397,6 +397,9 @@ class EffectBernoulliTensorReplayCheck:
         The observed directional derivatives with the tapes held fixed.
     max_rows, fuel : int
         The configured row and physical evaluator step caps.
+    allow_disjoint_replay : bool
+        Whether the requested replay permits different original addresses
+        in the two checked constructor cohorts.
     """
 
     source_digest: str
@@ -411,6 +414,7 @@ class EffectBernoulliTensorReplayCheck:
     log_score_jvp: torch.Tensor
     max_rows: int
     fuel: int
+    allow_disjoint_replay: bool = False
     stage: str = field(default="bernoulli-tensor-replay", init=False)
 
 
@@ -818,6 +822,7 @@ class EffectPlan:
         row_directions: torch.Tensor,
         max_rows: int = 256,
         fuel: int = 50_000,
+        allow_disjoint_replay: bool = False,
     ) -> EffectBernoulliTensorReplayCheck:
         """Observe a fixed-tape JVP produced by native physical replay.
 
@@ -839,6 +844,9 @@ class EffectPlan:
             Dense, finite directions in the matching dtype, shape and device.
         max_rows, fuel : int
             The physical maximum row count and aggregate replay step cap.
+        allow_disjoint_replay : bool
+            Allow the checked two-constructor case to replay different
+            original requests in its reached row cohorts.
 
         Returns
         -------
@@ -870,6 +878,7 @@ class EffectPlan:
             shared.numel(),
             max_rows=max_rows,
             fuel=fuel,
+            allow_disjoint_replay=allow_disjoint_replay,
         )
         physical._inputs(shared, rows)
         for value, direction in ((shared, shared_direction), (rows, row_directions)):
@@ -939,6 +948,7 @@ class EffectPlan:
             log_score_jvp=log_score_jvp,
             max_rows=max_rows,
             fuel=fuel,
+            allow_disjoint_replay=allow_disjoint_replay,
         )
 
     def check_ranked_weighted_addresses(
@@ -1641,6 +1651,7 @@ class EffectPlan:
         evidence: EffectTargetDerivativeEvidence,
         *,
         request: EffectDerivativeRequest,
+        artifact: bytes | None = None,
     ) -> EffectTargetDerivativeEvidence:
         """Repeat the exact checks under the independently expected request.
 
@@ -1650,6 +1661,9 @@ class EffectPlan:
             The detached receipt to verify.
         request : EffectDerivativeRequest
             The verifier's expected target, checks and bounds.
+        artifact : bytes or None
+            The immutable target bytes the caller intends to use.
+            If provided, check them against the independently emitted artifact.
 
         Returns
         -------
@@ -1659,7 +1673,10 @@ class EffectPlan:
         Raises
         ------
         ValueError
-            If the request, artifact or derivative observation differs.
+            If the request, artifact or derivative observation differs, or
+            bytes are provided for a refused export.
+        TypeError
+            If the provided artifact is outside the immutable bytes type.
         """
         if evidence.request != request:
             raise ValueError("target derivative evidence names a different request")
@@ -1668,6 +1685,8 @@ class EffectPlan:
             raise ValueError(
                 "target derivative evidence disagrees with checked emission or derivatives"
             )
+        if artifact is not None:
+            _verify_target_artifact(observed.emission, artifact)
         return observed
 
     def _target_receipt(
@@ -1744,7 +1763,7 @@ class EffectPlan:
         return receipt, report
 
     def verify_target_evidence(
-        self, evidence: EffectTargetEvidence
+        self, evidence: EffectTargetEvidence, *, artifact: bytes | None = None
     ) -> EffectTargetEvidence:
         """Verify a receipt against an independently supplied checked owner.
 
@@ -1752,6 +1771,9 @@ class EffectPlan:
         ----------
         evidence : EffectTargetEvidence
             A receipt to check, for instance after loading it from the wire.
+        artifact : bytes or None
+            The immutable target bytes the caller intends to use.
+            If provided, check their SHA-256 against the fresh emission.
 
         Returns
         -------
@@ -1761,7 +1783,10 @@ class EffectPlan:
         Raises
         ------
         ValueError
-            If the source, selected entry, discharge or target outcome differs.
+            If the source, selected entry, discharge, target outcome or
+            artifact differs, or bytes are provided for a refused export.
+        TypeError
+            If the provided artifact is outside the immutable bytes type.
         """
         if (
             evidence.source_digest != _module_digest(self.bundle.module)
@@ -1778,6 +1803,8 @@ class EffectPlan:
             raise ValueError(
                 f"effect target evidence disagrees with checked emission ({difference})"
             )
+        if artifact is not None:
+            _verify_target_artifact(observed, artifact)
         return observed
 
     def target_claim_evidence(self, target: str) -> EffectTargetClaimEvidence:
@@ -1857,6 +1884,31 @@ class EffectPlan:
                 "target claim evidence requires the plan's checked claim request"
             )
         return request
+
+
+def _verify_target_artifact(observed: EffectTargetEvidence, artifact: bytes) -> None:
+    """Bind the artifact presented for use to an independently checked emission.
+
+    Parameters
+    ----------
+    observed : EffectTargetEvidence
+        The freshly checked target receipt from the actual source owner.
+    artifact : bytes
+        The immutable bytes presented for use by the caller.
+
+    Raises
+    ------
+    TypeError
+        If the presented artifact has a different type.
+    ValueError
+        If the target did not emit or the SHA-256 digest differs.
+    """
+    if not isinstance(artifact, bytes):
+        raise TypeError("target artifact must be immutable bytes")
+    if observed.artifact_digest is None:
+        raise ValueError("a refused target has no emitted artifact to verify")
+    if sha256(artifact).hexdigest() != observed.artifact_digest:
+        raise ValueError("target artifact bytes differ from checked emission")
 
 
 def _ranked_answer_value(answer: FiniteValue) -> LiteralValue | TupleValue:

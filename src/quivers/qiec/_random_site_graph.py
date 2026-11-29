@@ -8,7 +8,7 @@ from graphlib import CycleError, TopologicalSorter
 from quivers.qiec.builtins import RANDOM
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.differentiation import JvpUnsupported
-from quivers.qiec.effects import EMPTY_ROW, EffectRequest
+from quivers.qiec.effects import EMPTY_ROW, EffectRequest, ResumptionGrade
 from quivers.qiec.identifiers import (
     ComputationId,
     ConstructorId,
@@ -33,6 +33,12 @@ from quivers.qiec.terms import (
 from quivers.qiec.types import BOOL, REAL, UNIT, TypeApplication, TypeExpr
 
 type _Address = tuple[str, tuple[tuple[str, str | int], ...], tuple[int, ...]]
+
+_AT_MOST_ONE_RESUME = (
+    ResumptionGrade.ZERO,
+    ResumptionGrade.AFFINE,
+    ResumptionGrade.LINEAR,
+)
 
 
 def _random_computation(
@@ -91,6 +97,7 @@ def _check_first_order_graph(
     allow_closed_cases: bool = False,
     allow_shot_scopes: bool = False,
     allow_authored_control: bool = False,
+    require_at_most_one_resume: bool = False,
 ) -> None:
     """Check the reachable graph of a first-order single-instance entry.
 
@@ -113,8 +120,10 @@ def _check_first_order_graph(
         Admit discharged call and fixed shot address scopes even when
         authored handler control itself is outside the fragment.
     allow_authored_control : bool
-        Admit total monomorphic handlers on non-Random instances whose
-        clauses introduce no effects, and their discharged shot scopes.
+        Admit total monomorphic handlers outside the selected effect
+        whose clauses introduce no effects, and their discharged shot scopes.
+    require_at_most_one_resume : bool
+        Limit each admitted authored clause to grade zero, affine or one.
 
     Raises
     ------
@@ -124,7 +133,7 @@ def _check_first_order_graph(
     declarations = {item.id: item for item in module.computations}
     handlers = {item.id: item for item in module.handlers}
     row = owner.type.effects
-    instance = row.entries[0].instance
+    selected = row.entries[0]
     types: set[TypeExpr] = {REAL, BOOL, UNIT}
     case_constructors: set[ConstructorId] = set()
     if allow_closed_cases:
@@ -194,14 +203,14 @@ def _check_first_order_graph(
         elif isinstance(term, Perform):
             # Module validation closes all other instances at the entry.
             # Those requests run through the checked authored handlers.
-            if not allow_authored_control or term.request.effect == RANDOM:
-                check_request(term.request, instance)
+            if not allow_authored_control or term.request.effect == selected.effect:
+                check_request(term.request, selected.instance)
         elif allow_authored_control and isinstance(term, Handle):
             handler = handlers[term.handler]
             if (
                 handler.implementation != "authored"
                 or not handler.total
-                or handler.effect == RANDOM
+                or handler.effect == selected.effect
                 or handler.telescope
                 or handler.introduced != EMPTY_ROW
                 or handler.input_type not in types
@@ -214,8 +223,14 @@ def _check_first_order_graph(
                 )
             ):
                 raise JvpUnsupported(
-                    f"{fragment} needs total authored scalar control on a non-Random "
-                    "instance, with no effects introduced by its clauses"
+                    f"{fragment} needs total authored scalar control outside the selected "
+                    "effect, with no effects introduced by its clauses"
+                )
+            if require_at_most_one_resume and any(
+                clause.grade not in _AT_MOST_ONE_RESUME for clause in handler.clauses
+            ):
+                raise JvpUnsupported(
+                    f"{fragment} requires at most one resumption per authored clause"
                 )
             pending.append((caller, term.computation))
             if handler.id not in seen_handlers:

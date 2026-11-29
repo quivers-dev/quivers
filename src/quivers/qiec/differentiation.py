@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from math import isfinite
 from operator import eq, ge, gt, le, lt, ne
@@ -54,6 +54,11 @@ _COMPARISONS = {
         ("gt_real", gt),
         ("ge_real", ge),
     )
+}
+_STRICT_LESS = PRIMITIVES["strict_lt_real"].id
+_SELECTORS = {
+    PRIMITIVES["min_real"].id: le,
+    PRIMITIVES["max_real"].id: ge,
 }
 _BOOLEANS = {PRIMITIVES[name].id for name in ("and", "or", "not", "eq_bool", "ne_bool")}
 _MAX_POWER = 1_024
@@ -321,10 +326,19 @@ class _ScalarDerivativeEvaluator(Evaluator):
         The checked declarations used by this derivative run.
     fuel : int
         The allowed number of reference machine steps.
+    choose_first_at_ties : bool
+        Whether equal scalar selector operands use the first action.
     """
 
-    def __init__(self, *, module: QiecModule, fuel: int) -> None:
+    def __init__(
+        self,
+        *,
+        module: QiecModule,
+        fuel: int,
+        choose_first_at_ties: bool = False,
+    ) -> None:
         super().__init__(module=module, fuel=fuel)
+        self.choose_first_at_ties = choose_first_at_ties
         self.case_constructors = frozenset(
             constructor
             for family in module.families
@@ -435,7 +449,8 @@ class _ScalarDerivativeEvaluator(Evaluator):
         JvpUnsupported
             If the primitive is unsupported or undefined at the given input.
         JvpBoundaryError
-            If an input-dependent comparison is at equality.
+            If a strict or input-dependent comparison is at equality,
+            or a scalar selection ties without an explicit branch rule.
         """
         if term.primitive in _BOOLEANS and term.result_type == BOOL:
             return super()._value(term, environment)
@@ -445,9 +460,11 @@ class _ScalarDerivativeEvaluator(Evaluator):
             # established local stability before they yield a Boolean.
             return self._constant(Fraction(int(decide(value, "a Boolean conversion"))))
         name = _ARITHMETIC.get(term.primitive)
-        compare = _COMPARISONS.get(term.primitive)
+        select = _SELECTORS.get(term.primitive)
+        strict = term.primitive == _STRICT_LESS
+        compare = lt if strict else _COMPARISONS.get(term.primitive)
         if not (
-            name is not None
+            (name is not None or select is not None)
             and term.result_type == REAL
             or compare is not None
             and term.result_type == BOOL
@@ -460,16 +477,50 @@ class _ScalarDerivativeEvaluator(Evaluator):
         )
         assert all(isinstance(item, _Dual | _ReverseNumber) for item in arguments)
         scalars = cast(tuple[_Scalar, ...], arguments)
+        if select is not None:
+            first, second = scalars
+            if first.value == second.value:
+                if not self.choose_first_at_ties:
+                    raise JvpBoundaryError(
+                        f"selection `{term.name}` has equal operands"
+                    )
+                # The selected action can be constant even though a later
+                # comparison must still account for the tied input branch.
+                if not first.dependent and second.dependent:
+                    return self._dependent_constant(first)
+                return first
+            return first if select(first.value, second.value) else second
         if compare is not None:
             first, second = scalars
-            dependent = first.dependent or second.dependent
-            if dependent and first.value == second.value:
-                raise JvpBoundaryError(
-                    f"comparison `{term.name}` is at an input-dependent equality boundary"
-                )
+            if first.value == second.value:
+                if strict:
+                    raise JvpBoundaryError(
+                        "qiec-forward-comparison-boundary: strict comparison requires "
+                        "distinct rational primals"
+                    )
+                if first.dependent or second.dependent:
+                    raise JvpBoundaryError(
+                        f"comparison `{term.name}` is at an input-dependent equality boundary"
+                    )
             return self.numbers.number("truth", compare(first.value, second.value))
         assert name is not None
         return self._calculate(name, scalars)
+
+    def _dependent_constant(self, value: _Scalar) -> _Scalar:
+        """Keep guard dependence when a tied selection chooses a constant.
+
+        Parameters
+        ----------
+        value : _Scalar
+            The selected constant with its original directional coefficients.
+
+        Returns
+        -------
+        _Dual
+            The same coefficients with conservative comparison dependence.
+        """
+        assert isinstance(value, _Dual)
+        return replace(value, dependent=True)
 
     def _calculate(self, name: str, operands: tuple[_Scalar, ...]) -> _Scalar:
         """Evaluate arithmetic with the active derivative representation.
@@ -626,10 +677,16 @@ class _ReverseEvaluator(_ScalarDerivativeEvaluator):
         The checked module of this run.
     fuel : int
         The maximum reference machine step count.
+    choose_first_at_ties : bool
+        Whether equal scalar selector operands use the first action.
     """
 
-    def __init__(self, module: QiecModule, fuel: int) -> None:
-        super().__init__(module=module, fuel=fuel)
+    def __init__(
+        self, module: QiecModule, fuel: int, *, choose_first_at_ties: bool = False
+    ) -> None:
+        super().__init__(
+            module=module, fuel=fuel, choose_first_at_ties=choose_first_at_ties
+        )
         self.parents: list[tuple[_ReverseEdge, ...]] = []
 
     def _constant(self, value: Fraction) -> _ReverseNumber:
@@ -729,6 +786,21 @@ class _ReverseEvaluator(_ScalarDerivativeEvaluator):
                 for index, operand in enumerate(operands)
             ),
         )
+
+    def _dependent_constant(self, value: _Scalar) -> _ReverseNumber:
+        """Record comparison dependence without a reverse edge.
+
+        Parameters
+        ----------
+        value : _Scalar
+            The first operand chosen at an explicit tie.
+
+        Returns
+        -------
+        _ReverseNumber
+            A zero-parent graph node after the input leaves.
+        """
+        return self.input(value.value)
 
     def _calculate(self, name: str, operands: tuple[_Scalar, ...]) -> _ReverseNumber:
         """Record one edge per dependent operand occurrence.
@@ -893,6 +965,31 @@ def _scalar_value(
     ).value
 
 
+def _check_selection_policy(
+    choose_first_at_ties: bool, rule: RationalDerivativeDeclaration | None
+) -> None:
+    """Check an opt-in branch convention before choosing the derivative route.
+
+    Parameters
+    ----------
+    choose_first_at_ties : bool
+        Request the reference machine's first scalar operand action.
+    rule : RationalDerivativeDeclaration or None
+        A separately authored action, if requested.
+
+    Raises
+    ------
+    ValueError
+        If the convention is not Boolean.
+    JvpUnsupported
+        If a separately authored action and a selected branch are both requested.
+    """
+    if type(choose_first_at_ties) is not bool:
+        raise ValueError("choose_first_at_ties must be Boolean")
+    if choose_first_at_ties and rule is not None:
+        raise JvpUnsupported("a declared derivative cannot select scalar ties")
+
+
 def exact_gradient(
     module: QiecModule,
     computation: str,
@@ -901,6 +998,7 @@ def exact_gradient(
     fuel: int = 65_536,
     rule: RationalDerivativeDeclaration | None = None,
     max_rule_work: int = 65_536,
+    choose_first_at_ties: bool = False,
 ) -> ExactGradient:
     """Evaluate a checked scalar computation and its exact reverse gradient.
 
@@ -924,6 +1022,9 @@ def exact_gradient(
         If given, certify and execute the corresponding authored action.
     max_rule_work : int
         The symbolic work limit for certifying a supplied rule.
+    choose_first_at_ties : bool
+        Return the first operand's action at a scalar minimum or maximum tie.
+        This is a selected branch action. By default an equal pair refuses.
 
     Returns
     -------
@@ -935,12 +1036,14 @@ def exact_gradient(
     JvpUnsupported
         If the computation or a reached operation has no rule.
     JvpBoundaryError
-        If an input-dependent comparison is at equality.
+        If a strict or input-dependent comparison is at equality,
+        or a scalar selection ties without an explicit branch rule.
     JvpLimit
         If the evaluation exhausts a bound.
     ValueError
         If the point or limit is malformed.
     """
+    _check_selection_policy(choose_first_at_ties, rule)
     registry, declaration = _prepare_scalar(module, computation, fuel)
     parameters = declaration.parameters
     if len(arguments) != len(parameters):
@@ -956,7 +1059,9 @@ def exact_gradient(
             for action in decision.vjp
         )
         return ExactGradient(value, gradient)
-    evaluator = _ReverseEvaluator(module, fuel)
+    evaluator = _ReverseEvaluator(
+        module, fuel, choose_first_at_ties=choose_first_at_ties
+    )
     result = evaluator.run(declaration, registry, arguments, record=True)
     return ExactGradient(result.value, evaluator.gradient(result, len(parameters)))
 
@@ -1003,7 +1108,8 @@ def exact_implicit_gradient(
     JvpUnsupported
         If the residual or a reached operation is unsupported.
     JvpBoundaryError
-        If an input-dependent comparison is at equality.
+        If a strict or input-dependent comparison is at equality,
+        or a scalar selection ties without an explicit branch rule.
     JvpLimit
         If the evaluation or exact gradient exhausts a bound.
     ValueError
@@ -1093,6 +1199,7 @@ def exact_jvp(
     fuel: int = 65_536,
     rule: RationalDerivativeDeclaration | None = None,
     max_rule_work: int = 65_536,
+    choose_first_at_ties: bool = False,
 ) -> ExactJvp:
     """Evaluate a named real computation and its exact forward derivative.
 
@@ -1101,7 +1208,9 @@ def exact_jvp(
     admitted primitives. Constructors from closed monomorphic families
     carry exact scalar fields through their selected case arms when the
     constructor application has no static arguments. An input-dependent
-    comparison is admitted only when its operands are unequal.
+    comparison is admitted only when its operands are unequal. A generated
+    nominal strict comparison requires unequal rational primals even when
+    both operands are constants.
 
     Parameters
     ----------
@@ -1120,6 +1229,9 @@ def exact_jvp(
         If given, certify and execute the corresponding authored action.
     max_rule_work : int
         The symbolic work limit for certifying a supplied rule.
+    choose_first_at_ties : bool
+        Return the first operand's action at a scalar minimum or maximum tie.
+        This is a selected branch action. By default an equal pair refuses.
 
     Returns
     -------
@@ -1131,12 +1243,14 @@ def exact_jvp(
     JvpUnsupported
         If the checked computation or a reached operation has no rule.
     JvpBoundaryError
-        If an input-dependent comparison is at equality.
+        If a strict or input-dependent comparison is at equality,
+        or a scalar selection ties without an explicit branch rule.
     JvpLimit
         If the evaluation exhausts a bound.
     ValueError
         If the supplied arguments, direction, or limit is malformed.
     """
+    _check_selection_policy(choose_first_at_ties, rule)
     if rule is not None:
         _, declaration = _prepare_scalar(module, computation, fuel)
         if len(arguments) != len(declaration.parameters) or len(direction) != len(
@@ -1154,7 +1268,15 @@ def exact_jvp(
             module, decision.jvp.computation, (*arguments, *direction), fuel
         )
         return ExactJvp(value, tangent)
-    result = _evaluate_dual(module, computation, arguments, direction, None, fuel)
+    result = _evaluate_dual(
+        module,
+        computation,
+        arguments,
+        direction,
+        None,
+        fuel,
+        choose_first_at_ties=choose_first_at_ties,
+    )
     return ExactJvp(result.value, result.tangent)
 
 
@@ -1200,7 +1322,8 @@ def exact_mixed_derivative(
     JvpUnsupported
         If the checked computation or a reached operation has no rule.
     JvpBoundaryError
-        If an input-dependent comparison is at equality.
+        If a strict or input-dependent comparison is at equality,
+        or a scalar selection ties without an explicit branch rule.
     JvpLimit
         If the evaluation exhausts a bound.
     ValueError
@@ -1219,6 +1342,8 @@ def _evaluate_dual(
     direction: tuple[int | Fraction, ...],
     second_direction: tuple[int | Fraction, ...] | None,
     fuel: int,
+    *,
+    choose_first_at_ties: bool = False,
 ) -> _Dual:
     """Run the checked computation with seeded perturbation coefficients.
 
@@ -1236,6 +1361,8 @@ def _evaluate_dual(
         The second coefficients, or no second seed for a JVP.
     fuel : int
         The maximum reference step count.
+    choose_first_at_ties : bool
+        Whether equal scalar selector operands use the first action.
 
     Returns
     -------
@@ -1266,7 +1393,9 @@ def _evaluate_dual(
             parameters, arguments, direction, second, strict=True
         )
     }
-    evaluator = _ScalarDerivativeEvaluator(module=module, fuel=fuel)
+    evaluator = _ScalarDerivativeEvaluator(
+        module=module, fuel=fuel, choose_first_at_ties=choose_first_at_ties
+    )
     result = _run_derivative(evaluator, declaration, registry, environment)
     assert isinstance(result, _Dual)
     return result

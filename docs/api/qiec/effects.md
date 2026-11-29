@@ -2495,6 +2495,16 @@ earlier Boolean draws and on the inputs. It must stay strictly between
 zero and one and be independent of Normal noise. Each Normal site
 follows the scalar pathwise rules.
 
+The source may handle local non-Random scalar control. The handler
+must be total, authored and monomorphic. Its clauses have grade zero,
+affine or one and introduce no effects of their own. The reference
+machine executes the clauses. A clause that returns without resuming
+retains its own value and derivative. Its abandoned continuation
+adds no draw, score term or noise coordinate. Earlier draws retain
+their probability and score, and reached Random requests keep their
+original addresses. Noise-dependent comparisons and reached parameter-dependent
+equalities still fail the derivative check.
+
 The finite estimator combines the conditional returns and derivatives
 linearly, including negative returns. A Bernoulli action accounts for
 its own changing probability exactly once. A Normal action
@@ -2553,7 +2563,119 @@ assert plan.at_noise((2,)).exact.tangent == 40
 assert len(plan.sample(seed=42).draws) == 1
 ```
 
+In this example, the affine clause resumes only when the earlier draw
+is true. Declining the resumption returns $2-c$ directly. The mean is
+$(1-p)(2-c) + p((2+c)^2+1)$.
+
+<!-- python: run -->
+```python
+from fractions import Fraction
+from quivers.dsl import Compiler, parse
+from quivers.qiec import plan_mixed_site_gradient
+
+source = '''
+effect Adjust
+    shift : Bool -> Real
+
+instance adjust : Adjust
+instance random : Random
+
+handler add_bias for Adjust : Real -> Real with (bias : Real) [coverage=total, forwards=none, implementation=authored]
+    return value =>
+        return value
+    shift(keep : Bool) resumes aff =>
+        if keep then
+            resume(2.0 + bias)
+        else
+            return 2.0 - bias
+
+define reward(p : Real, c : Real) : Real !{random} =
+    let choose <- perform random.sample[Bool](site("choose"), Bernoulli(p))
+    handle adjust with add_bias(c) in
+        let loc <- perform adjust.shift(choose)
+        let x <- perform random.sample[Real](site("noise"), Normal(loc, 1.0))
+        return x * x
+
+effect_law coin [computation=reward, site="choose", estimator=score]
+effect_law normal [computation=reward, site="noise", estimator=reparam]
+'''
+compiler = Compiler(parse(source), module_name="branch-local-reward")
+module = compiler.qiec_module
+assert module is not None
+(owner,) = module.computations
+plan = plan_mixed_site_gradient(
+    module, owner.id, (Fraction(1, 4), 0), (1, 1),
+    compiler.authored_site_estimators("reward"),
+)
+assert (plan.exact.value, plan.exact.tangent) == (Fraction(11, 4), Fraction(13, 4))
+assert [path.coordinates for path in plan.normal_paths] == [(), (0,)]
+assert plan.at_noise((1,)).exact.tangent == Fraction(31, 4)
+```
+
 ::: quivers.qiec.mixed_site_gradients
+
+### A Bernoulli choice with a continuous Normal payoff
+
+`plan_mixed_piecewise_pathwise` checks one direct Bernoulli guard. One
+arm returns a scalar and the other makes a terminal call to a one-draw
+piecewise-affine Normal payoff. The called payoff must be continuous at
+its literal threshold. These conditions allow the location and scale
+derivatives at fixed noise to be integrated over the Normal draw.
+
+For active-branch probability $a$, inactive return $b$ and conditional
+Normal mean $M$, the integrated mean is $(1-a)b+aM$. Its directional
+derivative includes $D a(M-b)$ as well as the two conditional
+derivatives. The integrated fields retain exact coefficients of the
+standard Normal CDF and density. They can be evaluated in binary64
+with `NormalTailMoment.evaluate`. The original Normal address includes
+the actual call scope.
+
+`at_noise` gives the ordinary exact finite estimator for one base-noise
+coordinate. A tape exactly at the threshold fails the pointwise
+derivative check. Gaussian polynomial variance analysis has its own
+entry point and continues to require polynomial returns.
+
+<!-- python: run -->
+```python
+from fractions import Fraction
+from quivers.dsl import Compiler, parse
+from quivers.qiec import NormalTailMoment, plan_mixed_piecewise_pathwise
+
+source = """
+instance random : Random
+
+define positive(location : Real, scale : Real) : Real !{random} =
+    let x <- perform random.sample[Real](site("x"), Normal(location, scale))
+    if x > 0.0 then
+        return x
+    else
+        return 0.0
+
+define response(p : Real, m : Real, s : Real) : Real !{random} =
+    let choose <- perform random.sample[Bool](site("choose"), Bernoulli(p))
+    if choose then
+        positive(m, s)
+    else
+        return 1.0
+
+effect_law coin [computation=response, site="choose", estimator=score]
+effect_law noise [computation=positive, site="x", estimator=reparam]
+"""
+compiler = Compiler(parse(source))
+module = compiler.qiec_module
+assert module is not None
+owner = next(item for item in module.computations if item.name == "response")
+policies = (
+    *compiler.authored_site_estimators("response"),
+    *compiler.authored_site_estimators("positive"),
+)
+plan = plan_mixed_piecewise_pathwise(module, owner.id, (Fraction(1, 4), 0, 2), (1, 1, 0), policies)
+assert plan.expected_value == NormalTailMoment(0, Fraction(3, 4), 0, Fraction(1, 2))
+assert plan.expected_tangent == NormalTailMoment(0, -1, Fraction(1, 4), 2)
+assert plan.at_noise((1,)).exact.tangent == Fraction(5, 4)
+```
+
+::: quivers.qiec.mixed_piecewise_pathwise
 
 ### Gaussian moments of the mixed estimator
 
