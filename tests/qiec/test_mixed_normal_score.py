@@ -1,5 +1,6 @@
 """Exercise all four authored policies with independent mixed-estimator oracles."""
 
+from dataclasses import replace
 from fractions import Fraction
 from itertools import product
 from math import prod
@@ -7,12 +8,15 @@ from random import Random
 
 import pytest
 import torch
+from didactic.api import ValidationError
 
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
     ExactJvp,
     JvpUnsupported,
     MixedNormalScoreAction,
+    dumps,
+    loads,
     plan_mixed_site_gradient,
 )
 
@@ -182,6 +186,36 @@ def test_all_four_authored_policies_agree_with_analytic_mean_and_sample_actions(
         value += mass * exact.value
         tangent += mass * exact.tangent
     assert fixed.exact == ExactJvp(value, tangent)
+
+
+def test_combined_derivative_semantics_deduplicates_sites_and_rejects_conflicts():
+    plan, compiler = _compiled()
+    expected = compiler.authored_site_estimators("mixed")
+    semantics = plan.derivative_semantics
+    assert len(plan.normal_visits) == 9
+    assert len(semantics.estimators) == len(expected) == 5
+    assert set(semantics.estimators) == set(expected)
+    assert semantics.kind == "estimator" and semantics.bias.tag == "unbiased"
+    assert loads(dumps(semantics)) == semantics
+    assert semantics.implicit_conditions == ()
+    assert plan.normal_score_domination is not None
+
+    # A repeated occurrence of the same site cannot assert a different rule.
+    pathwise = next(item for item in plan.normal_visits if item.estimator == "reparam")
+    conflicting = replace(
+        plan, normal_visits=(*plan.normal_visits, replace(pathwise, estimator="score"))
+    )
+    with pytest.raises(ValidationError, match="a random site has one estimator"):
+        _ = conflicting.derivative_semantics
+
+    alternate, alternate_compiler = _compiled(
+        _SOURCE.replace('site="x", estimator=score', 'site="x", estimator=reparam')
+    )
+    assert alternate.exact == plan.exact
+    assert set(alternate.derivative_semantics.estimators) == set(
+        alternate_compiler.authored_site_estimators("mixed")
+    )
+    assert alternate.normal_score_domination is None
 
 
 def test_two_scored_normals_add_both_density_actions():
