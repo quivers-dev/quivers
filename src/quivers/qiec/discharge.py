@@ -28,6 +28,7 @@ read it, so a handler is discharged for all of them or for none.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping
 from functools import cached_property
 from graphlib import CycleError, TopologicalSorter
@@ -80,7 +81,7 @@ from quivers.qiec.module import (
 from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.state_specialization import (
     StateSpecializationUnsupported,
-    specialize_recursive_state,
+    _specialize_state,
 )
 from quivers.qiec.substitution import (
     StaticSubstitution,
@@ -89,6 +90,7 @@ from quivers.qiec.substitution import (
     substitute_type,
 )
 from quivers.qiec.terms import (
+    ApplyPure,
     AttachmentRef,
     Bind,
     Call,
@@ -214,7 +216,7 @@ class DischargeRewrite(QiecModel):
         The checked transformation that replaced the body.
     companions : tuple[ComputationId, ...]
         First-order computations added by the recursive-state transformation.
-        The companion graph may also represent shared acyclic calls.
+        Companions can also represent acyclic calls or shared pure transitions.
     """
 
     computation: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -850,7 +852,7 @@ def _computation_reads(term: Computation) -> frozenset[str]:
             found |= _read(item.value)
         elif isinstance(item, If):
             found |= _read(item.condition)
-        elif isinstance(item, Call):
+        elif isinstance(item, Call | ApplyPure):
             for argument in item.arguments:
                 found |= _read(argument)
         elif isinstance(item, Perform):
@@ -915,7 +917,8 @@ def _can_duplicate(term: Computation) -> bool:
     return not any(
         isinstance(
             item,
-            Case
+            ApplyPure
+            | Case
             | Perform
             | Call
             | CallAddress
@@ -1571,6 +1574,23 @@ class _Discharger:
                 )
                 environment = scope
                 state = body
+            elif isinstance(term, ApplyPure):
+                binder = Local(
+                    name=self.fresh(_awaiting(stack, "applied")),
+                    type=term.result_type,
+                )
+                made.append(
+                    (
+                        binder,
+                        term.with_(
+                            arguments=tuple(
+                                self.value(item, environment) for item in term.arguments
+                            )
+                        ),
+                    )
+                )
+                self.count(1)
+                state = Var(local=binder)
             elif isinstance(term, Perform):
                 request = term.request.with_(
                     arguments=tuple(
@@ -3215,6 +3235,57 @@ def _discharged(
     return reduced
 
 
+def _shared_transition_operations(
+    computation: NamedComputation, tables: _Tables
+) -> frozenset[OperationId]:
+    """Find repeated direct requests whose grade-one clauses have a prefix.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The source definition that installs the handler.
+    tables : _Tables
+        The resolved source declarations.
+
+    Returns
+    -------
+    frozenset of OperationId
+        The candidate clauses. State specialization checks the actual
+        address-inert transition body before it emits an application.
+    """
+    installation = computation.body
+    if (
+        not isinstance(installation, Handle)
+        or computation.telescope
+        or computation.type.effects != EMPTY_ROW
+        or installation.static_arguments
+    ):
+        return frozenset()
+    handler = tables.handlers[installation.handler]
+    if (
+        not handler.parameters
+        or _handler_obstacle(handler) is not None
+        or any(clause.grade is not ResumptionGrade.LINEAR for clause in handler.clauses)
+    ):
+        return frozenset()
+    requests: Counter[OperationId] = Counter()
+    for term in _subterms(installation.computation):
+        if isinstance(term, Perform):
+            if (
+                term.request.instance != installation.instance
+                or term.request.static_arguments
+            ):
+                return frozenset()
+            requests[term.request.operation] += 1
+        elif not isinstance(term, Bind | Return):
+            return frozenset()
+    return frozenset(
+        clause.operation
+        for clause in handler.clauses
+        if requests[clause.operation] > 1 and isinstance(clause.body, Bind)
+    )
+
+
 def _has_shared_state_calls(computation: NamedComputation, tables: _Tables) -> bool:
     """Check whether ordinary discharge would duplicate a closed state callee.
 
@@ -3293,9 +3364,10 @@ def _has_shared_state_calls(computation: NamedComputation, tables: _Tables) -> b
 def discharge_module(module: QiecModule) -> DischargedModule:
     """Discharge the handlers of every computation of a module.
 
-    A shared acyclic call graph under an eligible state handler is
-    specialized before ordinary reduction can copy its callees. The
-    same companion transform is available after a recursion obstacle.
+    A shared acyclic call graph or a repeated pure transition under an
+    eligible state handler is specialized before ordinary reduction can
+    copy the bodies. The same companion transform is available after a
+    recursion obstacle.
 
     Parameters
     ----------
@@ -3309,6 +3381,26 @@ def discharge_module(module: QiecModule) -> DischargedModule:
         module with every dischargeable computation rewritten and one
         obstacle per computation left as it is.
     """
+    return _discharge_module(module, share_pure_transitions=True)
+
+
+def _discharge_module(
+    module: QiecModule, *, share_pure_transitions: bool
+) -> DischargedModule:
+    """Select shared native transitions or the existing bounded target projection.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The original checked source.
+    share_pure_transitions : bool
+        Whether the projection can retain address-inert pure applications.
+
+    Returns
+    -------
+    DischargedModule
+        The actual projection with its completed rewrites and refusals.
+    """
     computations: list[NamedComputation] = []
     companions: list[NamedComputation] = []
     obstacles: list[DischargeObstacle] = []
@@ -3319,17 +3411,22 @@ def discharge_module(module: QiecModule) -> DischargedModule:
         if not installs_handler(computation):
             computations.append(computation)
             continue
+        shared_operations = (
+            _shared_transition_operations(computation, tables)
+            if share_pure_transitions
+            else frozenset()
+        )
         result = (
             None
-            if _has_shared_state_calls(computation, tables)
+            if shared_operations or _has_shared_state_calls(computation, tables)
             else _discharged(computation, tables)
         )
         if result is None or (
             isinstance(result, DischargeObstacle) and result.kind == "recursion"
         ):
             try:
-                specialized = specialize_recursive_state(
-                    source, computation.id, max_terms=DISCHARGE_STATEMENTS
+                specialized = _specialize_state(
+                    source, computation.id, DISCHARGE_STATEMENTS, shared_operations
                 )
             except StateSpecializationUnsupported:
                 if result is None:

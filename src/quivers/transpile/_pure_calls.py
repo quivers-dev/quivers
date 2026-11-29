@@ -47,6 +47,7 @@ from quivers.qiec.discharge import (
     DischargedModule,
     _discharged,
     _has_shared_state_calls,
+    _shared_transition_operations,
     _Tables,
 )
 from quivers.qiec.identifiers import ComputationId, SourceOrigin
@@ -1138,6 +1139,7 @@ class Callees:
             bounded = (
                 _discharged(original, tables)
                 if _has_shared_state_calls(original, tables)
+                or _shared_transition_operations(original, tables)
                 else callee
             )
             self._inline[callee.id] = bounded

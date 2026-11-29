@@ -781,6 +781,7 @@ from quivers.qiec.substitution import (
 )
 from quivers.qiec.terms import (
     AffineMap,
+    ApplyPure,
     AttachmentRef,
     Bind,
     Call,
@@ -882,6 +883,7 @@ __all__ = [
     "Aborted",
     "AddressRelation",
     "AffineMap",
+    "ApplyPure",
     "ArgumentDef",
     "ArrowKind",
     "AttachmentBinding",

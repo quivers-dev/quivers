@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from quivers.qiec._models import QiecModel
+from quivers.qiec._pure_application import _address_inert
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effects import (
     EMPTY_ROW,
@@ -34,6 +35,7 @@ from quivers.qiec.module import (
     validate_module,
 )
 from quivers.qiec.terms import (
+    ApplyPure,
     Bind,
     Call,
     Case,
@@ -277,6 +279,8 @@ class _Specialization:
         The singleton row of that exact instance.
     max_terms : int
         The bound on constructed computation terms.
+    shared_operations : frozenset of OperationId
+        Directly repeated grade-one clauses eligible to share a pure definition.
     """
 
     def __init__(
@@ -288,6 +292,7 @@ class _Specialization:
         effect: EffectDef,
         row: EffectRow,
         max_terms: int,
+        shared_operations: frozenset[OperationId],
     ) -> None:
         self.module = module
         self.owner = owner
@@ -309,6 +314,8 @@ class _Specialization:
         self.names = {item.name for item in module.computations}
         self.identities = set(self.computations)
         self.operations: dict[OperationId, _Transition] = {}
+        self.shared_operations = shared_operations
+        self.transitions: dict[OperationId, _Companion] = {}
         self.has_abort = any(
             clause.grade is ResumptionGrade.ZERO for clause in handler.clauses
         )
@@ -738,6 +745,29 @@ class _Specialization:
                 operation.result_type,
                 aborts,
             )
+            if operation.id in self.shared_operations:
+                if aborts:
+                    raise StateSpecializationUnsupported(
+                        "a shared state transition needs a grade-one clause"
+                    )
+                transition = self.operations[operation.id]
+                body = self.transition(transition.body, transition.result)
+                if not _address_inert(body):
+                    raise StateSpecializationUnsupported(
+                        f"operation {operation.name!r} has no address-inert transition"
+                    )
+                self.spend(1)
+                companion = self.allocate(
+                    "pure-transition", operation.id, self.result_type(transition.result)
+                )
+                self.transitions[operation.id] = companion
+                self.generated.append(
+                    companion.declaration(
+                        transition.parameters,
+                        body,
+                        self.origin("pure-transition", str(operation.id)),
+                    )
+                )
 
     def bind_arguments(
         self,
@@ -897,6 +927,15 @@ class _Specialization:
                     "a request reaches a different instance or requires static specialization"
                 )
             clause = self.operations[request.operation]
+            shared = self.transitions.get(request.operation)
+            if shared is not None:
+                self.spend(1)
+                return ApplyPure(
+                    callee=shared.id,
+                    arguments=(*request.arguments, *state),
+                    result_type=shared.result,
+                    origin=request.origin.origin,
+                )
             if clause.aborts:
                 self.spend(2)
                 answer = names.fresh(self.handler.output_type)
@@ -1133,6 +1172,42 @@ def specialize_recursive_state(
     ValueError
         If the computation is absent or the requested bound is invalid.
     """
+    return _specialize_state(module, computation, max_terms, frozenset())
+
+
+def _specialize_state(
+    module: QiecModule,
+    computation: ComputationId,
+    max_terms: int,
+    shared_operations: frozenset[OperationId],
+) -> QiecModule:
+    """Build the checked state companion graph with optional pure transitions.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The original checked graph.
+    computation : ComputationId
+        The selected state installation.
+    max_terms : int
+        The bound on constructed terms.
+    shared_operations : frozenset of OperationId
+        Grade-one clauses selected for shared pure applications.
+
+    Returns
+    -------
+    QiecModule
+        The rewritten installation and its generated definitions.
+
+    Raises
+    ------
+    StateSpecializationUnsupported
+        If the source or any selected transition falls outside the fragment.
+    StateSpecializationLimit
+        If the transformation exceeds a construction bound.
+    ValueError
+        If the bound or source computation identity is invalid.
+    """
     if type(max_terms) is not int or max_terms < 1:
         raise ValueError("max_terms must be a positive integer")
     registry = validate_module(module)
@@ -1169,7 +1244,7 @@ def specialize_recursive_state(
     row = EffectRow(entries=(instance.entry,))
     try:
         return _Specialization(
-            module, owner, term, handler, effect, row, max_terms
+            module, owner, term, handler, effect, row, max_terms, shared_operations
         ).build()
     except RecursionError as error:
         raise StateSpecializationLimit(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator, Mapping
+from functools import cached_property
 from typing import cast
 
 
@@ -14,6 +15,7 @@ from quivers._family_schemas import (
 )
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
+from quivers.qiec._pure_application import _address_inert, _pure_type
 
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.effects import (
@@ -78,6 +80,7 @@ from quivers.qiec.kinds import (
     UserIndexSort,
 )
 from quivers.qiec.terms import (
+    ApplyPure,
     CallAddress,
     HandlerClauseAddress,
     HandlerReturnAddress,
@@ -422,6 +425,8 @@ class KernelRegistry(QiecModel):
         known with.
     computations
         Named computation signatures by identity.
+    computation_bodies
+        The resolved local definitions available for checked pure application.
     instance_names
         The source name of each lexical effect instance, for rendering
         rows in diagnostics.
@@ -451,9 +456,23 @@ class KernelRegistry(QiecModel):
     computations: dict[ComputationId, ComputationSignature] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    computation_bodies: dict[ComputationId, Computation] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
     instance_names: dict[EffectInstanceId, str] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+
+    @cached_property
+    def _inert_bodies(self) -> dict[ComputationId, Computation]:
+        """Remember proofs for the actual immutable bodies checked here.
+
+        Returns
+        -------
+        dict of ComputationId to Computation
+            The address-inert bodies already checked by this registry.
+        """
+        return {}
 
     @property
     def distributions(self) -> Mapping[str, DistributionFamily]:
@@ -1771,6 +1790,7 @@ def _computation_static_scopes(computation: Computation) -> tuple[StaticScopeId,
             Return
             | Perform
             | Call
+            | ApplyPure
             | CallAddress
             | InstanceAddress
             | HandlerReturnAddress
@@ -3592,6 +3612,8 @@ def _infer_computation(
         )
     if isinstance(computation, Call):
         return _infer_call(computation, registry, context)
+    if isinstance(computation, ApplyPure):
+        return _infer_pure_application(computation, registry, context)
     if isinstance(computation, NewInstance):
         return _infer_new_instance(computation, registry, context)
     if isinstance(computation, Resume):
@@ -3741,6 +3763,64 @@ def _unmapped_hint(expected: TypeExpr, actual: TypeExpr) -> str:
         f"declare the parameter as {render_static(actual)} and `map` over it "
         f"inside the computation"
     )
+
+
+def _infer_pure_application(
+    term: ApplyPure, registry: KernelRegistry, context: CheckContext
+) -> ComputationType:
+    """Check a lexical pure application against its exact named body.
+
+    Parameters
+    ----------
+    term : ApplyPure
+        The application and its explicit operands.
+    registry : KernelRegistry
+        The resolved signatures and bodies.
+    context : CheckContext
+        The lexical scope of the operands.
+
+    Returns
+    -------
+    ComputationType
+        The declared result under the empty row.
+
+    Raises
+    ------
+    KernelError
+        If the actual definition does not qualify or any operand or result
+        disagrees with its resolved signature.
+    """
+    signature = registry.computation(term.callee)
+    body = registry.computation_bodies.get(term.callee)
+    if (
+        signature.telescope
+        or signature.effects != EMPTY_ROW
+        or body is None
+        or not all(
+            _pure_type(item) for item in (*signature.parameters, signature.result)
+        )
+        or (
+            registry._inert_bodies.get(term.callee) is not body
+            and not _address_inert(body)
+        )
+    ):
+        raise KernelError(
+            f"pure application needs an address-inert definition of {signature.name!r}",
+            "qiec-pure-application",
+        )
+    registry._inert_bodies[term.callee] = body
+    _check_handler_arguments(
+        tuple(infer_value(item, registry, context) for item in term.arguments),
+        signature.parameters,
+        subject=f"pure application of {signature.name!r}",
+        code="qiec-pure-application",
+    )
+    if term.result_type != signature.result:
+        raise KernelError(
+            f"pure application of {signature.name!r} has the wrong recorded result",
+            "qiec-pure-application",
+        )
+    return _checked_computation_type(EMPTY_ROW, signature.result, registry, context)
 
 
 def _infer_call(
@@ -3980,7 +4060,13 @@ def resumption_use(computation: Computation) -> ResumptionUse:
         return ONCE
     if isinstance(
         computation,
-        Return | Perform | Call | CallAddress | InstanceAddress | HandlerReturnAddress,
+        Return
+        | Perform
+        | Call
+        | ApplyPure
+        | CallAddress
+        | InstanceAddress
+        | HandlerReturnAddress,
     ):
         return NEVER
     if isinstance(computation, Bind):

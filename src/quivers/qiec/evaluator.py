@@ -33,7 +33,9 @@ import torch
 from quivers._positions import demand
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
+from quivers.qiec._pure_application import _address_inert
 from quivers.qiec.effects import (
+    EMPTY_ROW,
     EffectRequest,
     HandlerDef,
     ResumptionGrade,
@@ -55,6 +57,7 @@ from quivers.qiec.identifiers import (
     _clause_address,
 )
 from quivers.qiec.terms import (
+    ApplyPure,
     AttachmentRef,
     Bind,
     Call,
@@ -1204,6 +1207,20 @@ class _CallFrame(ContinuationFrame):
     )
 
 
+class _PureFrame(ContinuationFrame):
+    """Restore lexical bindings without creating a call activation.
+
+    Parameters
+    ----------
+    environment : Mapping
+        The caller's lexical bindings.
+    """
+
+    environment: Mapping[Local, HeldValue] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+
 def _replaced_call_history(
     previous: _CallActivation, callee: ComputationId, origin: SourceOrigin
 ) -> tuple[tuple[ComputationId, SourceOrigin], ...] | None:
@@ -1379,6 +1396,7 @@ type _Frame = (
     | _ResponseHookFrame
     | _DelimiterFrame
     | _CallFrame
+    | _PureFrame
     | _RestoredTraceAddresses
     | _InstanceFrame
     | _ClauseFrame
@@ -1392,6 +1410,7 @@ _FRAME_CLASSES = (
     _ResponseHookFrame,
     _DelimiterFrame,
     _CallFrame,
+    _PureFrame,
     _RestoredTraceAddresses,
     _InstanceFrame,
     _ClauseFrame,
@@ -2549,6 +2568,7 @@ class Evaluator:
         self.fuel = fuel
         self._type_validator = type_validator
         self._computations: Mapping[ComputationId, NamedComputation] = {}
+        self._pure_callees: set[ComputationId] = set()
         self._handler_definitions: Mapping[HandlerId, HandlerDef] = {}
         self._native_families: frozenset[str] = frozenset()
         if module is not None:
@@ -3411,6 +3431,9 @@ class Evaluator:
                 if isinstance(frame, _PathFrame):
                     resumption_path = frame.resumption_path
                     continue
+                if isinstance(frame, _PureFrame):
+                    env = Scope.of(frame.environment)
+                    continue
                 if isinstance(frame, _CallFrame):
                     if self.trace_hook is not None:
                         self._emit_trace(
@@ -3687,6 +3710,30 @@ class Evaluator:
                     )
                 )
                 current = current.body
+                continue
+            if isinstance(current, ApplyPure):
+                callee = self._computations.get(current.callee)
+                if (
+                    callee is None
+                    or callee.telescope
+                    or callee.type.effects != EMPTY_ROW
+                    or callee.type.result != current.result_type
+                    or len(callee.parameters) != len(current.arguments)
+                    or (
+                        callee.id not in self._pure_callees
+                        and not _address_inert(callee.body)
+                    )
+                ):
+                    raise EvaluationError(
+                        f"invalid address-inert definition in pure application {current.callee}"
+                    )
+                self._pure_callees.add(callee.id)
+                arguments = tuple(
+                    self._value(argument, env) for argument in current.arguments
+                )
+                stack.append(_PureFrame(environment=env))
+                env = Scope(zip(callee.parameters, arguments, strict=True))
+                current = callee.body
                 continue
             if isinstance(current, Call):
                 callee = self._computations.get(current.callee)
