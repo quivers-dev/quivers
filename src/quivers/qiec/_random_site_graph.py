@@ -89,6 +89,7 @@ def _check_first_order_graph(
     *,
     require_acyclic: bool = False,
     allow_closed_cases: bool = False,
+    allow_shot_scopes: bool = False,
     allow_authored_control: bool = False,
 ) -> None:
     """Check the reachable graph of a first-order single-instance entry.
@@ -108,6 +109,9 @@ def _check_first_order_graph(
     allow_closed_cases : bool
         Admit monomorphic constructor data with scalar fields and the
         linear call-address scopes of handler discharge.
+    allow_shot_scopes : bool
+        Admit discharged call and fixed shot address scopes even when
+        authored handler control itself is outside the fragment.
     allow_authored_control : bool
         Admit total monomorphic handlers on non-Random instances whose
         clauses introduce no effects, and their discharged shot scopes.
@@ -139,6 +143,8 @@ def _check_first_order_graph(
             ):
                 types.add(TypeApplication(constructor=family.type_constructor))
                 case_constructors.update(family.constructors)
+    allow_trace_scopes = allow_closed_cases or allow_shot_scopes
+    allow_shot_addresses = allow_authored_control or allow_shot_scopes
     seen = {owner.id}
     seen_handlers: set[HandlerId] = set()
     pending: list[tuple[ComputationId, Computation]] = [(owner.id, owner.body)]
@@ -163,10 +169,10 @@ def _check_first_order_graph(
                     f"{fragment} cases need a closed monomorphic family with scalar fields"
                 )
             pending.extend((caller, branch.body) for branch in term.branches)
-        elif allow_closed_cases and isinstance(term, WithTraceAddresses):
+        elif allow_trace_scopes and isinstance(term, WithTraceAddresses):
             if (
                 term.previous is not None
-                or (term.resumptions and not allow_authored_control)
+                or (term.resumptions and not allow_shot_addresses)
                 or term.clauses
                 or any(
                     address.local.type != _CALL_ADDRESS for address in term.addresses
@@ -174,13 +180,13 @@ def _check_first_order_graph(
             ):
                 accepted = (
                     "call and shot addresses"
-                    if allow_authored_control
+                    if allow_shot_addresses
                     else "linear call addresses"
                 )
                 raise JvpUnsupported(f"{fragment} can only restore {accepted}")
             pending.append((caller, term.body))
         elif (
-            allow_closed_cases
+            allow_trace_scopes
             and isinstance(term, CallAddress)
             and term.previous is None
         ):

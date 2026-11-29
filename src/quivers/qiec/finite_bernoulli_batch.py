@@ -425,6 +425,7 @@ def plan_bernoulli_batch(
         _check_request,
         require_acyclic=True,
         allow_closed_cases=True,
+        allow_shot_scopes=True,
     )
     arity = len(owner.parameters)
     if len(shared) > arity or any(len(shared) + len(row) != arity for row in rows):

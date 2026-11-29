@@ -3023,6 +3023,12 @@ probability. The tensor pass retains the original request address and adds
 the row ordinal on each tape. The output reports passes, aggregate source
 steps, and lane steps, which weight each pass by its active row count.
 
+For a straight-line discharged handler, the checked tensor pass can also
+restore fixed call and resumption scopes. Each draw retains its original local
+address, including the shot ordinal, inside the row's tape. A replay must
+provide all of these entries in source order. This fragment requires the same
+sequence of local addresses on every admitted row and every replay choice.
+
 The active source uses addition, subtraction, multiplication, negation,
 and conversion of a Boolean to a Real. The evaluator runs only the selected
 arm and checks that every reached probability is strictly between zero and

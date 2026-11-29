@@ -596,7 +596,7 @@ def test_physical_cohorts_check_full_source_address_before_sampling():
 
     for source in (_DISJOINT, _mutated_source("duplicate_draw")):
         _, _, module, identity = _compile(source)
-        with pytest.raises(JvpUnsupported, match="WithTraceAddresses"):
+        with pytest.raises(JvpUnsupported, match="cannot enter call `mode`"):
             BernoulliTensorAxis(module, identity, "Items", 0)
 
 
