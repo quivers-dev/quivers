@@ -33,6 +33,7 @@ from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl._effect_law_declarations import (
+    _authored_bernoulli_completions,
     _authored_checkpoint_derivatives,
     _authored_derivative_rules,
     _authored_effect_interchanges,
@@ -256,6 +257,7 @@ QIEC_STATEMENT_TYPES = (
     surface.QiecEffectDecl,
     surface.QiecEffectInstanceDecl,
     surface.QiecEffectLawDecl,
+    surface.QiecBernoulliCompletionDecl,
     surface.QiecCheckpointDerivativeDecl,
     surface.QiecImplicitDerivativeDecl,
     surface.QiecRationalDerivativeDecl,
@@ -665,6 +667,7 @@ class QvrQiecLowerer:
         _authored_effect_law_obligations(source.syntax, module, source.file_path)
         _authored_effect_interchanges(source.syntax, module, source.file_path)
         _authored_derivative_rules(source.syntax, module, source.file_path)
+        _authored_bernoulli_completions(source.syntax, module, source.file_path)
         _authored_checkpoint_derivatives(source.syntax, module, source.file_path)
         _authored_implicit_derivatives(source.syntax, module, source.file_path)
         _authored_site_estimators(source.syntax, module, source.file_path)

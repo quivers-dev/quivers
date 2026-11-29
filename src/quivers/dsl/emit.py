@@ -171,6 +171,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecEffectBinder,
     QiecEffectDecl,
     QiecEffectInstanceDecl,
+    QiecBernoulliCompletionDecl,
     QiecEffectLawDecl,
     QiecCheckpointDerivativeDecl,
     QiecImplicitDerivativeDecl,
@@ -1051,6 +1052,15 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
             options.append(f"vjp=[{', '.join(stmt.vjp)}]")
         return _with_docs(
             stmt.docs, indent, f"effect_law {stmt.name} [{', '.join(options)}]"
+        )
+    if isinstance(stmt, QiecBernoulliCompletionDecl):
+        sites = ", ".join(_emit_string(label) for label in stmt.sites)
+        probabilities = ", ".join(_emit_number(value) for value in stmt.probabilities)
+        return _with_docs(
+            stmt.docs,
+            indent,
+            f"effect_law {stmt.name} [completion={stmt.computation}, "
+            f"sites=[{sites}], probabilities=[{probabilities}]]",
         )
     if isinstance(stmt, QiecSiteEstimatorDecl):
         return _with_docs(

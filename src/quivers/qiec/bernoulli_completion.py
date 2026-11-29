@@ -16,7 +16,7 @@ from quivers.qiec.finite_marginalization import (
     _prior_histories,
 )
 from quivers.qiec.identifiers import ComputationId, EffectInstanceId, SiteId
-from quivers.qiec.module import QiecModule
+from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.scoped_catch import _fresh_local
 from quivers.qiec.terms import (
     Bind,
@@ -226,6 +226,171 @@ def _project_completion(
     return tuple(projected)
 
 
+@dataclass(frozen=True, slots=True)
+class _CompletionShape:
+    """The checked source and its three original Bernoulli sites.
+
+    Parameters
+    ----------
+    owner : NamedComputation
+        The computation that lexically owns the original requests.
+    root, selector, branch : Bind, Perform, If
+        The source binder, its selector draw, and the conditional it controls.
+    left, right : tuple
+        Each unchanged arm paired with its direct Bernoulli draw.
+    sites, labels : tuple
+        Original static identities and literal labels in selector, left,
+        right order.
+    """
+
+    owner: NamedComputation
+    root: Bind
+    selector: Perform
+    branch: If
+    left: tuple[Bind, Perform]
+    right: tuple[Bind, Perform]
+    sites: tuple[SiteId, SiteId, SiteId]
+    labels: tuple[str, str, str]
+
+
+def _completion_shape(
+    module: QiecModule, computation: ComputationId
+) -> _CompletionShape:
+    """Recognize the original selector and two direct Bernoulli arms.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked source that owns the selected computation.
+    computation : ComputationId
+        The named branch to check.
+
+    Returns
+    -------
+    _CompletionShape
+        The branches, their requests and their original identities.
+
+    Raises
+    ------
+    ValueError
+        If the named computation does not exist.
+    JvpUnsupported
+        If the control, effects or site provenance leave the admitted fragment.
+    """
+    _, owner = _random_computation(module, computation, "Bernoulli completion")
+    instance = owner.type.effects.entries[0].instance
+    root = owner.body
+    if not (
+        isinstance(root, Bind)
+        and isinstance(root.first, Perform)
+        and isinstance(root.then, If)
+        and isinstance(root.then.condition, Var)
+        and root.then.condition.local == root.binder
+    ):
+        raise JvpUnsupported(
+            "Bernoulli completion needs a direct draw and its selector"
+        )
+    _check_request(root.first.request, instance)
+    branch = root.then
+    yes, left = _arm(branch.then, instance)
+    no, right = _arm(branch.otherwise, instance)
+    requests = (root.first.request, left.request, right.request)
+    origins = tuple(request.origin for request in requests)
+    if any(
+        origin.dynamic_path
+        or origin.resumption_path
+        or origin.parents
+        or origin.relation != "preserve"
+        for origin in origins
+    ):
+        raise JvpUnsupported("Bernoulli completion needs original request provenance")
+    sites = (origins[0].static_site, origins[1].static_site, origins[2].static_site)
+    selector_label, left_label, right_label = (
+        cast(SiteValue, request.arguments[0]).label for request in requests
+    )
+    labels = (selector_label, left_label, right_label)
+    if len(set(sites)) != 3 or len(set(labels)) != 3 or not all(labels):
+        raise JvpUnsupported("Bernoulli completion needs three distinct named sites")
+
+    return _CompletionShape(
+        owner, root, root.first, branch, (yes, left), (no, right), sites, labels
+    )
+
+
+def _completion_probabilities(
+    sites: tuple[SiteId, SiteId],
+    auxiliaries: tuple[tuple[SiteId, int | Fraction], ...],
+) -> tuple[Fraction, Fraction]:
+    """Resolve fixed normalized auxiliary laws in true-arm, false-arm order.
+
+    Parameters
+    ----------
+    sites : tuple of SiteId
+        The exact original arm sites.
+    auxiliaries : tuple
+        The original sites and proposed exact probabilities.
+
+    Returns
+    -------
+    tuple of Fraction
+        The exact Real probabilities in arm order.
+
+    Raises
+    ------
+    ValueError
+        If a site is missing, repeated or unknown, or its probability invalid.
+    """
+    fixed = {site: _fraction(probability) for site, probability in auxiliaries}
+    if len(auxiliaries) != 2 or set(fixed) != set(sites):
+        raise ValueError("declare one auxiliary probability for each actual arm site")
+    for probability in fixed.values():
+        if not 0 < probability < 1 or Fraction(float(probability)) != probability:
+            raise ValueError(
+                "auxiliary probability must be an exact interior Real literal"
+            )
+    return fixed[sites[0]], fixed[sites[1]]
+
+
+def _named_completion_auxiliaries(
+    module: QiecModule,
+    computation: ComputationId,
+    auxiliaries: tuple[tuple[str, float], ...],
+) -> tuple[tuple[SiteId, Fraction], ...]:
+    """Bind parsed Real constants to the actual arm sites of one source owner.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked original executable graph.
+    computation : ComputationId
+        The exact computation in which the two labels must occur.
+    auxiliaries : tuple
+        Original arm site labels and parsed binary64 Real constants.
+
+    Returns
+    -------
+    tuple
+        Original arm site identities paired with their exact probabilities.
+
+    Raises
+    ------
+    ValueError
+        If an auxiliary cannot bind or its probability is outside the interior.
+    JvpUnsupported
+        If the selected source leaves the checked completion fragment.
+    """
+    shape = _completion_shape(module, computation)
+    sites = shape.sites[1:]
+    by_label = dict(zip(shape.labels[1:], sites, strict=True))
+    if len(auxiliaries) != 2 or {label for label, _ in auxiliaries} != set(by_label):
+        raise ValueError("declare one auxiliary probability for each actual arm site")
+    if any(not 0 < value < 1 for _, value in auxiliaries):
+        raise ValueError("auxiliary probability must be an exact interior Real literal")
+    resolved = tuple((by_label[label], Fraction(value)) for label, value in auxiliaries)
+    probabilities = _completion_probabilities(sites, resolved)
+    return tuple(zip(sites, probabilities, strict=True))
+
+
 def plan_bernoulli_completion(
     module: QiecModule,
     computation: ComputationId,
@@ -279,47 +444,14 @@ def plan_bernoulli_completion(
     ValueError
         If an auxiliary declaration or replay input is invalid.
     """
-    _, owner = _random_computation(module, computation, "Bernoulli completion")
-    instance = owner.type.effects.entries[0].instance
-    root = owner.body
-    if not (
-        isinstance(root, Bind)
-        and isinstance(root.first, Perform)
-        and isinstance(root.then, If)
-        and isinstance(root.then.condition, Var)
-        and root.then.condition.local == root.binder
-    ):
-        raise JvpUnsupported(
-            "Bernoulli completion needs a direct draw and its selector"
-        )
-    _check_request(root.first.request, instance)
-    branch = root.then
-    yes, left = _arm(branch.then, instance)
-    no, right = _arm(branch.otherwise, instance)
-    requests = (root.first.request, left.request, right.request)
-    origins = tuple(request.origin for request in requests)
-    if any(
-        origin.dynamic_path
-        or origin.resumption_path
-        or origin.parents
-        or origin.relation != "preserve"
-        for origin in origins
-    ):
-        raise JvpUnsupported("Bernoulli completion needs original request provenance")
-    sites = tuple(origin.static_site for origin in origins)
-    labels = tuple(cast(SiteValue, request.arguments[0]).label for request in requests)
-    if len(set(sites)) != 3 or len(set(labels)) != 3 or not all(labels):
-        raise JvpUnsupported("Bernoulli completion needs three distinct named sites")
-
-    fixed = {site: _fraction(probability) for site, probability in auxiliaries}
-    if len(auxiliaries) != 2 or set(fixed) != set(sites[1:]):
-        raise ValueError("declare one auxiliary probability for each actual arm site")
-    for probability in fixed.values():
-        if not 0 < probability < 1 or Fraction(float(probability)) != probability:
-            raise ValueError(
-                "auxiliary probability must be an exact interior Real literal"
-            )
-    left_probability, right_probability = (fixed[site] for site in sites[1:])
+    shape = _completion_shape(module, computation)
+    owner, root, branch = shape.owner, shape.root, shape.branch
+    yes, left = shape.left
+    no, right = shape.right
+    sites = shape.sites
+    left_probability, right_probability = _completion_probabilities(
+        sites[1:], auxiliaries
+    )
     used = {parameter.name for parameter in owner.parameters} | {root.binder.name}
     completed = owner.with_(
         body=root.with_(
@@ -367,7 +499,10 @@ def plan_bernoulli_completion(
     extended = tuple(
         BernoulliCompletionAtom(*atom) for atom in _prior_histories(extension.tree)
     )
-    selector, left_address, right_address = (origin.dynamic_key() for origin in origins)
+    selector, left_address, right_address = (
+        request.request.origin.dynamic_key()
+        for request in (shape.selector, left, right)
+    )
     auxiliary_sites = (
         (left_address, left_probability),
         (right_address, right_probability),

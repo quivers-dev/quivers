@@ -1,15 +1,20 @@
 """Carrier shapes against authored control and independent reference runs."""
 
+from typing import get_type_hints
+
 import pytest
 import torch
 
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
+    ClauseCarrierShape,
     HandlerId,
     QiecModule,
     ResumptionGrade,
+    ResumptionInterval,
     classify_handler_carrier,
     dumps,
+    host_value,
     loads,
     run_named,
 )
@@ -366,3 +371,45 @@ def test_reference_trace_against_independent_scalar_formula(
         if item.event == "resumption.invoked" and item.detail["operation"] == operation
     )
     assert shots == tuple(range(resumes))
+
+
+def test_carrier_contract_preserves_the_authored_interval_and_legacy_enum() -> None:
+    source = """
+effect Branch
+    choose : Bool -> Bool
+
+instance branch : Branch
+
+handler bounded for Branch : Bool -> Bool [coverage=total]
+    choose(twice : Bool) resumes [1, 2] =>
+        let first <- resume(false)
+        if twice then
+            resume(true)
+        else
+            return first
+
+define answer(twice : Bool) : Bool !{} =
+    handle branch with bounded in
+        let chosen <- perform branch.choose(twice)
+        return chosen
+"""
+    interface = get_type_hints(ClauseCarrierShape)["grade"]
+    for authored, expected in (
+        ("[1, 2]", ResumptionInterval(minimum=1, maximum=2)),
+        ("omega", ResumptionGrade.UNRESTRICTED),
+    ):
+        checked = Compiler(
+            parse(source.replace("[1, 2]", authored)), module_name="grade-carriers"
+        ).qiec_module
+        assert checked is not None
+        encoded = dumps(checked)
+        restored = loads(encoded)
+        assert isinstance(restored, QiecModule) and dumps(restored) == encoded
+        (handler,) = restored.handlers
+        report = classify_handler_carrier(restored, handler.id)
+        (clause,) = report.clauses
+        assert report.kind == "continuation"
+        assert clause.grade == expected == handler.clauses[0].grade
+        assert host_value(run_named(restored, "answer", (True,)).value) is True
+        assert isinstance(clause.grade, interface)
+    assert interface == ResumptionGrade | ResumptionInterval

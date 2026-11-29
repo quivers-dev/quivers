@@ -2,24 +2,27 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
 from typing import NoReturn
 
 from quivers.dsl.ast_nodes import (
     Module,
     QiecCheckpointDerivativeDecl,
     QiecComputationDecl,
+    QiecBernoulliCompletionDecl,
     QiecEffectLawDecl,
     QiecHandlerInterchangeDecl,
     QiecImplicitDerivativeDecl,
     QiecRationalDerivativeDecl,
 )
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.qiec.bernoulli_completion import _named_completion_auxiliaries
 from quivers.qiec.checkpointing import _checkpoint_chain_length
 from quivers.qiec.differentiation import JvpUnsupported
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.effect_law_schema import EffectEquation, EffectLawObligation
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
-from quivers.qiec.identifiers import ComputationId, EffectId
+from quivers.qiec.identifiers import ComputationId, EffectId, SiteId
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.polynomial_laws import PolynomialLawUnsupported, _scalar
 
@@ -162,6 +165,89 @@ def _authored_effect_interchanges(
             (declaration.name, FiniteHandlerInterchange(left=left, right=right))
         )
     return tuple(statements)
+
+
+def _authored_bernoulli_completions(
+    source: Module, module: QiecModule, file_path: str
+) -> dict[str, tuple[ComputationId, tuple[tuple[SiteId, Fraction], ...]]]:
+    """Bind each source declaration to one checked branch and its arm sites.
+
+    Parameters
+    ----------
+    source : Module
+        The parsed source containing the completion declarations.
+    module : QiecModule
+        The checked executable projection of the source.
+    file_path : str
+        The file name for source diagnostics.
+
+    Returns
+    -------
+    dict
+        The named source owners and the fixed probabilities at their nominal sites.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If the declaration cannot bind its two auxiliaries to the checked fragment.
+    """
+    declarations = tuple(
+        item
+        for item in source.statements
+        if isinstance(item, QiecBernoulliCompletionDecl)
+    )
+    if not declarations:
+        return {}
+
+    def error(declaration: QiecBernoulliCompletionDecl, message: str) -> NoReturn:
+        """Locate a failed binding at the authored completion.
+
+        Parameters
+        ----------
+        declaration : QiecBernoulliCompletionDecl
+            The original declaration and its location.
+        message : str
+            The reason its nominal binding fails.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            Always, at the authored declaration.
+        """
+        raise QiecDiagnosticError(
+            f"effect law completion `{declaration.name}` {message}",
+            code="qiec-effect-completion",
+            file=file_path,
+            line=declaration.line,
+            column=declaration.col,
+        )
+
+    authored = {
+        item.name for item in source.statements if isinstance(item, QiecComputationDecl)
+    }
+    owners = {
+        item.name: item.id for item in module.computations if item.name in authored
+    }
+    claims: dict[str, tuple[ComputationId, tuple[tuple[SiteId, Fraction], ...]]] = {}
+    for declaration in declarations:
+        if declaration.name in claims:
+            error(declaration, "is already declared")
+        computation = owners.get(declaration.computation)
+        if computation is None:
+            error(
+                declaration,
+                f"names unknown authored computation `{declaration.computation}`",
+            )
+        try:
+            sites = _named_completion_auxiliaries(
+                module,
+                computation,
+                tuple(zip(declaration.sites, declaration.probabilities, strict=True)),
+            )
+        except (ValueError, JvpUnsupported) as exc:
+            error(declaration, str(exc))
+        claims[declaration.name] = computation, sites
+    return claims
 
 
 def _authored_checkpoint_derivatives(

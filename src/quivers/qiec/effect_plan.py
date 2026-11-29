@@ -44,11 +44,13 @@ from quivers.qiec.effect_stage_schema import (
     EffectClaimRecord,
     EffectDerivativeRequest,
     EffectHelperStageRecord,
+    EffectRankedObservationRequest,
     EffectStageRecord,
     EffectTargetClaimEvidence,
     EffectTargetDerivativeEvidence,
     EffectTargetEvidence,
     EffectTargetHelperEvidence,
+    EffectTargetRankedEvidence,
     _ClaimStatus,
     _HELPER_MANIFEST_TARGETS,
     _HelperProjection,
@@ -1223,6 +1225,146 @@ class EffectPlan:
             ) from error
         return proof, artifact
 
+    def target_ranked_weighted_evidence(
+        self,
+        request: EffectRankedObservationRequest,
+        algebra: FiniteAlgebra,
+        *,
+        formal_base: FiniteAlgebra | None = None,
+    ) -> EffectTargetRankedEvidence:
+        """Record actual ranked target emission under a finite observation.
+
+        Parameters
+        ----------
+        request : EffectRankedObservationRequest
+            The target, observation and bounds.
+        algebra : FiniteAlgebra
+            The exact nominal finite operations and units.
+        formal_base : FiniteAlgebra or None
+            The optional independent algebra of the formal coefficients.
+
+        Returns
+        -------
+        EffectTargetRankedEvidence
+            The checked emission or its named target refusal.
+
+        Raises
+        ------
+        ValueError
+            If the source owner or algebra is invalid.
+        FiniteLawUnsupported
+            If the selected source leaves the ranked fragment.
+        FiniteLawLimit
+            If tabulation or its proof exhausts a bound.
+        FiniteAlgebraLawError
+            If a required algebraic equation fails.
+        """
+        from quivers.transpile._api import UnsupportedConstruct
+
+        source = self.bundle.module
+        validate_module(source)
+        algebra_digest = _ranked_algebra_digest(algebra)
+        formal_base_digest = (
+            _ranked_algebra_digest(formal_base) if formal_base is not None else None
+        )
+        stage = tabulation_digest = artifact_digest = None
+        refusals: tuple[str, ...] = ()
+        try:
+            proof, artifact = self.emit_ranked_weighted_observation(
+                request.target,
+                algebra,
+                observation=request.observation,
+                formal_base=formal_base,
+                max_checks=request.max_checks,
+                max_weighted_state_cells=request.max_weighted_state_cells,
+                max_formal_checks=request.max_formal_checks,
+                fuel=request.fuel,
+            )
+        except UnsupportedConstruct as error:
+            refusals = tuple(error.kinds)
+        else:
+            stage = proof.stage
+            tabulation_digest = _ranked_tabulation_digest(proof)
+            artifact_digest = sha256(artifact).hexdigest()
+        return EffectTargetRankedEvidence(
+            source_digest=_module_digest(source),
+            computation=self.computation,
+            request=request,
+            algebra_digest=algebra_digest,
+            formal_base_digest=formal_base_digest,
+            stage=stage,
+            tabulation_digest=tabulation_digest,
+            artifact_digest=artifact_digest,
+            refusals=refusals,
+        )
+
+    def verify_target_ranked_weighted_evidence(
+        self,
+        evidence: EffectTargetRankedEvidence,
+        *,
+        request: EffectRankedObservationRequest,
+        algebra: FiniteAlgebra,
+        formal_base: FiniteAlgebra | None = None,
+        artifact: bytes | None = None,
+    ) -> EffectTargetRankedEvidence:
+        """Repeat ranked observation under the independently expected request.
+
+        Parameters
+        ----------
+        evidence : EffectTargetRankedEvidence
+            The detached receipt to verify.
+        request : EffectRankedObservationRequest
+            The verifier's expected target, observation and bounds.
+        algebra : FiniteAlgebra
+            The verifier's expected finite operations and units.
+        formal_base : FiniteAlgebra or None
+            The verifier's expected formal coefficient algebra, if requested.
+        artifact : bytes or None
+            The immutable bytes presented for use, if any.
+
+        Returns
+        -------
+        EffectTargetRankedEvidence
+            The freshly checked matching receipt.
+
+        Raises
+        ------
+        ValueError
+            If the request, checked owner, observation, or emitted bytes differ.
+        TypeError
+            If the artifact is outside the immutable bytes type.
+        FiniteLawUnsupported
+            If the selected source leaves the ranked fragment.
+        FiniteLawLimit
+            If tabulation or its proof exhausts a bound.
+        FiniteAlgebraLawError
+            If a required algebraic equation fails.
+        """
+        if (
+            evidence.request != request
+            or evidence.algebra_digest != _ranked_algebra_digest(algebra)
+            or evidence.formal_base_digest
+            != (
+                _ranked_algebra_digest(formal_base) if formal_base is not None else None
+            )
+        ):
+            raise ValueError("ranked target evidence names a different request")
+        if (
+            evidence.source_digest != _module_digest(self.bundle.module)
+            or evidence.computation != self.computation
+        ):
+            raise ValueError(
+                "ranked target evidence names a different checked source or entry"
+            )
+        observed = self.target_ranked_weighted_evidence(
+            request, algebra, formal_base=formal_base
+        )
+        if observed != evidence:
+            raise ValueError("ranked target evidence disagrees with checked emission")
+        if artifact is not None:
+            _verify_target_artifact(observed, artifact)
+        return observed
+
     def check_ranked_weighted_elimination(
         self,
         algebra: FiniteAlgebra,
@@ -1886,12 +2028,14 @@ class EffectPlan:
         return request
 
 
-def _verify_target_artifact(observed: EffectTargetEvidence, artifact: bytes) -> None:
+def _verify_target_artifact(
+    observed: EffectTargetEvidence | EffectTargetRankedEvidence, artifact: bytes
+) -> None:
     """Bind the artifact presented for use to an independently checked emission.
 
     Parameters
     ----------
-    observed : EffectTargetEvidence
+    observed : EffectTargetEvidence or EffectTargetRankedEvidence
         The freshly checked target receipt from the actual source owner.
     artifact : bytes
         The immutable bytes presented for use by the caller.
@@ -1909,6 +2053,90 @@ def _verify_target_artifact(observed: EffectTargetEvidence, artifact: bytes) -> 
         raise ValueError("a refused target has no emitted artifact to verify")
     if sha256(artifact).hexdigest() != observed.artifact_digest:
         raise ValueError("target artifact bytes differ from checked emission")
+
+
+def _ranked_algebra_digest(algebra: FiniteAlgebra) -> str:
+    """Bind a ranked request to its nominal operations and exact units.
+
+    Parameters
+    ----------
+    algebra : FiniteAlgebra
+        The independently declared finite algebra.
+
+    Returns
+    -------
+    str
+        SHA-256 of the canonical ordered operation IDs and values.
+
+    Raises
+    ------
+    FiniteLawUnsupported
+        If the request does not name a finite algebra.
+    """
+    from quivers.qiec.serialization import dumps
+
+    if not isinstance(algebra, FiniteAlgebra):
+        raise FiniteLawUnsupported(
+            "ranked target evidence needs a declared finite algebra"
+        )
+    data = (
+        "ranked-target-algebra-v1",
+        algebra.addition,
+        algebra.multiplication,
+        algebra.zero,
+        algebra.one,
+    )
+    return sha256(dumps(data).encode("utf-8")).hexdigest()
+
+
+def _ranked_tabulation_digest(proof: RankedWeightedEliminationCheck) -> str:
+    """Bind actual ranked returned values, source sites and measured work.
+
+    Parameters
+    ----------
+    proof : RankedWeightedEliminationCheck
+        The bounded tabulation used for the actual target emission.
+
+    Returns
+    -------
+    str
+        SHA-256 of the canonical exact answer, proof identities and counts.
+    """
+    from quivers.qiec.serialization import dumps
+
+    addresses = proof.addresses
+    tabulation = proof.tabulation
+    result = tabulation.result
+    dual = proof.formal_dual
+    data = (
+        "ranked-target-tabulation-v1",
+        proof.stage,
+        (
+            addresses.source_digest,
+            addresses.computation,
+            addresses.callee,
+            addresses.handler,
+            addresses.instance,
+            addresses.operation,
+            addresses.request_site,
+            addresses.resume_sites,
+            addresses.rank,
+        ),
+        (result.proof.fingerprint, result.proof.checks, result.factor.cells),
+        (
+            tabulation.source_evaluations,
+            tabulation.weighted_chain_state_cells,
+            tabulation.weighted_chain_helper_calls,
+            tabulation.weighted_chain_work.additions,
+            tabulation.weighted_chain_work.multiplications,
+            result.work.additions,
+            result.work.multiplications,
+        ),
+        None
+        if dual is None
+        else (dual.base.fingerprint, dual.primal, dual.tangent, dual.checks),
+    )
+    return sha256(dumps(data).encode("utf-8")).hexdigest()
 
 
 def _ranked_answer_value(answer: FiniteValue) -> LiteralValue | TupleValue:

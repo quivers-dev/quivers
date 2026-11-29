@@ -634,6 +634,151 @@ class EffectTargetClaimEvidence(QiecModel):
         return self.emission.external_derivative
 
 
+class EffectRankedObservationRequest(QiecModel):
+    """Select the ranked target observation and exact evaluation limits.
+
+    Parameters
+    ----------
+    target : str
+        The public target key.
+    observation : {"finite-answer", "addressed-trace"}
+        The finite returned value or the original addressed trace.
+    max_checks, max_weighted_state_cells, max_formal_checks : int
+        The finite algebra, suffix table, and formal coefficient limits.
+    fuel : int
+        The reference machine step limit per checked call.
+    """
+
+    target: str
+    observation: Literal["finite-answer", "addressed-trace"]
+    max_checks: int = 65_536
+    max_weighted_state_cells: int = 65_536
+    max_formal_checks: int = 65_536
+    fuel: int = 65_536
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Check the observation and bounds.
+
+        Raises
+        ------
+        ValueError
+            If the target is empty or a bound is not a positive integer.
+        """
+        self._validate_recursive_fields()
+        if not self.target.strip():
+            raise ValueError("a ranked observation needs a target")
+        for name in (
+            "max_checks",
+            "max_weighted_state_cells",
+            "max_formal_checks",
+            "fuel",
+        ):
+            bound = getattr(self, name)
+            if type(bound) is not int or bound < 1:
+                raise ValueError(f"{name} must be a positive integer")
+
+
+class EffectTargetRankedEvidence(QiecModel):
+    """An inert receipt of a ranked finite answer emission or target refusal.
+
+    Verification repeats the actual observation on its checked owner.
+    The artifact observes the finite returned value and any formal
+    coefficients represented in that value.
+
+    Parameters
+    ----------
+    source_digest : str
+        The SHA-256 digest of the checked QIEC module.
+    computation : ComputationId
+        The original nominal source entry.
+    request : EffectRankedObservationRequest
+        The selected target, observation, and bounds.
+    algebra_digest, formal_base_digest : str or None
+        Digests of the exact nominal operations and units. The formal
+        base digest is absent when there is no formal coefficient request.
+    stage : "ranked-weighted-state-tabulation" or None
+        The executed stage for an emitted finite answer.
+    tabulation_digest : str or None
+        The binding to the checked address scope, algebra proofs, exact
+        answer, and observed work, including any formal coefficients.
+    artifact_digest : str or None
+        SHA-256 of the emitted bytes.
+    refusals : tuple of str
+        The named target refusals if the requested observation cannot emit.
+    """
+
+    source_digest: str
+    computation: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    request: EffectRankedObservationRequest = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    algebra_digest: str
+    formal_base_digest: str | None
+    stage: Literal["ranked-weighted-state-tabulation"] | None
+    tabulation_digest: str | None
+    artifact_digest: str | None
+    refusals: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Check identity shape and consistency of the reported outcome.
+
+        Raises
+        ------
+        ValueError
+            If digests or emitted and refused observations are inconsistent.
+        """
+        self._validate_recursive_fields()
+        digests = (self.source_digest, self.algebra_digest) + tuple(
+            digest
+            for digest in (
+                self.formal_base_digest,
+                self.tabulation_digest,
+                self.artifact_digest,
+            )
+            if digest is not None
+        )
+        if any(re.fullmatch(r"[0-9a-f]{64}", digest) is None for digest in digests):
+            raise ValueError("ranked target evidence needs lowercase SHA-256 digests")
+        if any(not kind.strip() for kind in self.refusals) or len(
+            set(self.refusals)
+        ) != len(self.refusals):
+            raise ValueError("ranked target refusals must be nonempty and distinct")
+        if self.stage is None:
+            if (
+                not self.refusals
+                or self.artifact_digest is not None
+                or self.tabulation_digest is not None
+            ):
+                raise ValueError(
+                    "a ranked target refusal cannot claim bytes or tabulation"
+                )
+        elif (
+            self.request.observation != "finite-answer"
+            or self.refusals
+            or self.artifact_digest is None
+            or self.tabulation_digest is None
+        ):
+            raise ValueError("a ranked emission needs a finite answer and its digests")
+
+    @property
+    def external_derivative(self) -> DerivativeSemantics:
+        """Report the derivative scope of ranked emission.
+
+        Returns
+        -------
+        DerivativeSemantics
+            The external-unverified or export-refused observation.
+        """
+        reason = (
+            "target export refused"
+            if self.refusals
+            else "external derivative unverified"
+        )
+        return DerivativeSemantics.none(reason)
+
+
 def _validate_claim_limits(max_assignments: int, max_work: int, fuel: int) -> None:
     """Check the bounds used by the exact claim checkers.
 
@@ -660,9 +805,11 @@ __all__ = [
     "EffectClaimRecord",
     "EffectDerivativeRequest",
     "EffectHelperStageRecord",
+    "EffectRankedObservationRequest",
     "EffectStageRecord",
     "EffectTargetClaimEvidence",
     "EffectTargetDerivativeEvidence",
     "EffectTargetEvidence",
     "EffectTargetHelperEvidence",
+    "EffectTargetRankedEvidence",
 ]

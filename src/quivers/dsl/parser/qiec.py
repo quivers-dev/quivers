@@ -31,6 +31,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecEffectBinder,
     QiecEffectDecl,
     QiecEffectInstanceDecl,
+    QiecBernoulliCompletionDecl,
     QiecEffectLawDecl,
     QiecCheckpointDerivativeDecl,
     QiecImplicitDerivativeDecl,
@@ -88,6 +89,7 @@ from quivers.dsl.ast_nodes._shared import (
     OptionEntry,
     OptionList,
     OptionName,
+    OptionNumber,
     OptionString,
 )
 from quivers.dsl.parser._helpers import _field_text, _required_field
@@ -413,6 +415,7 @@ def _walk_effect_law(
     t: _Tree, vid: str, docs: tuple[str, ...], line: int, col: int
 ) -> (
     QiecEffectLawDecl
+    | QiecBernoulliCompletionDecl
     | QiecHandlerInterchangeDecl
     | QiecCheckpointDerivativeDecl
     | QiecImplicitDerivativeDecl
@@ -435,7 +438,7 @@ def _walk_effect_law(
     Returns
     -------
     Statement
-        The equation, interchange, derivative claim, or site assignment.
+        The equation, interchange, derivative claim, site assignment, or completion.
 
     Raises
     ------
@@ -445,11 +448,13 @@ def _walk_effect_law(
     keys = ("instance", "operations", "left", "right", "handlers")
     derivative_keys = ("primal", "jvp", "vjp")
     estimator_keys = ("computation", "site", "estimator")
+    completion_keys = ("completion", "sites", "probabilities")
     options: dict[str, OptionEntry] = {}
     for entry in _walk_option_block(t, _required_field(t, vid, "options")):
         if entry.key not in (
             *keys,
             *derivative_keys,
+            *completion_keys,
             *estimator_keys,
             "method",
             "interchange",
@@ -490,6 +495,40 @@ def _walk_effect_law(
         raise ParseError(
             f"effect law option {key!r} needs a nonempty distinct identifier list at "
             f"line {entry.line}, col {entry.col}"
+        )
+
+    if any(key in options for key in completion_keys):
+        if set(options) != set(completion_keys):
+            raise ParseError(
+                "an effect law completion needs only completion, sites, and "
+                f"probabilities at line {line}, col {col}"
+            )
+        sites = options["sites"].value
+        probabilities = options["probabilities"].value
+        site_items = sites.items if isinstance(sites, OptionList) else ()
+        probability_items = (
+            probabilities.items if isinstance(probabilities, OptionList) else ()
+        )
+        if not (
+            len(site_items) == 2
+            and isinstance(site_items[0], OptionString)
+            and isinstance(site_items[1], OptionString)
+            and len(probability_items) == 2
+            and isinstance(probability_items[0], OptionNumber)
+            and isinstance(probability_items[1], OptionNumber)
+        ):
+            raise ParseError(
+                "an effect law completion needs two literal sites and two "
+                f"numeric probabilities at line {line}, col {col}"
+            )
+        return QiecBernoulliCompletionDecl(
+            name=_field_text(t, vid, "name"),
+            computation=name("completion"),
+            sites=(site_items[0].value, site_items[1].value),
+            probabilities=(probability_items[0].value, probability_items[1].value),
+            docs=docs,
+            line=line,
+            col=col,
         )
 
     if "checkpoint" in options:

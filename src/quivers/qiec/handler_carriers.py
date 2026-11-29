@@ -11,6 +11,7 @@ from quivers.qiec.effects import (
     HandlerClauseDef,
     HandlerDef,
     ResumptionGrade,
+    ResumptionInterval,
 )
 from quivers.qiec.identifiers import ComputationId, HandlerId, OperationId
 from quivers.qiec.module import NamedComputation, QiecModule, validate_module
@@ -40,8 +41,8 @@ class ClauseCarrierShape:
     ----------
     operation : OperationId
         The nominal operation this clause answers.
-    grade : ResumptionGrade
-        The declared grade, retained even when the body uses fewer shots.
+    grade : ResumptionGrade or ResumptionInterval
+        The declared grade or interval, retained even when the body uses fewer shots.
     completions : tuple of {"abort", "resume"}
         Terminal actions on the recognized paths through the clause.
     obstacle : str or None
@@ -49,7 +50,7 @@ class ClauseCarrierShape:
     """
 
     operation: OperationId
-    grade: ResumptionGrade
+    grade: ResumptionGrade | ResumptionInterval
     completions: tuple[_Completion, ...]
     obstacle: str | None
 

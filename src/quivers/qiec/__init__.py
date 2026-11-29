@@ -222,11 +222,13 @@ from quivers.qiec.effect_stage_schema import (
     EffectClaimRecord,
     EffectDerivativeRequest,
     EffectHelperStageRecord,
+    EffectRankedObservationRequest,
     EffectStageRecord,
     EffectTargetClaimEvidence,
     EffectTargetDerivativeEvidence,
     EffectTargetEvidence,
     EffectTargetHelperEvidence,
+    EffectTargetRankedEvidence,
 )
 from quivers.qiec.bernoulli_estimators import (
     BernoulliBranch,
@@ -243,6 +245,10 @@ from quivers.qiec.normal_pathwise import (
     plan_normal_pathwise,
 )
 from quivers.qiec.normal_score import NormalScorePlan, plan_normal_score
+from quivers.qiec.variational import (
+    SharedScaleNormalElboPlan,
+    plan_shared_scale_normal_elbo,
+)
 from quivers.qiec.normal_piecewise_pathwise import (
     NormalPiecewisePathwisePlan,
     NormalTailMoment,
@@ -1414,11 +1420,13 @@ __all__ += [
     "EffectClaimRecord",
     "EffectDerivativeRequest",
     "EffectHelperStageRecord",
+    "EffectRankedObservationRequest",
     "EffectStageRecord",
     "EffectTargetClaimEvidence",
     "EffectTargetDerivativeEvidence",
     "EffectTargetEvidence",
     "EffectTargetHelperEvidence",
+    "EffectTargetRankedEvidence",
     "EffectTargetReport",
     "checked_effect_plan",
 ]
@@ -1433,6 +1441,7 @@ __all__ += [
 ]
 __all__ += ["NormalPathwisePlan", "NormalVisit", "plan_normal_pathwise"]
 __all__ += ["NormalScorePlan", "plan_normal_score"]
+__all__ += ["SharedScaleNormalElboPlan", "plan_shared_scale_normal_elbo"]
 __all__ += [
     "NormalPiecewisePathwisePlan",
     "NormalTailMoment",
