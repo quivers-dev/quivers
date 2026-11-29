@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Shared closed two-shot continuations.** Keep a reusable typed suffix for each checked request and execute every original shot in order.
+- **Checked native effect stages.** Effect plans can check an addressed Bernoulli batch or select a compact shared stage for a closed scalar output derivative.
 - **Checked lexical prefix handling.** A unary interpretation can pass its original typed proof child to a checked authored handler before folding it.
 - **Independent score costs.** A checked single Bernoulli site can omit a pure prefix cost from its score contribution while retaining the direct derivative.
 - **Tensor replay of fixed resumptions.** Straight-line discharged Bernoulli programs retain both original call and shot addresses on every row.
