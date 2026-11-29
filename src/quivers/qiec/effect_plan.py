@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from hashlib import sha256
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from quivers.qiec.contracts import DerivativeSemantics, Rational, SiteEstimator
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
@@ -18,7 +18,9 @@ from quivers.qiec.discharge import (
     DischargeObstacle,
     DischargedModule,
     DischargeRewrite,
+    discharge_computation,
     discharge_module,
+    installs_handler,
 )
 from quivers.qiec.effect_law_schema import (
     EffectLawBundle,
@@ -61,7 +63,12 @@ from quivers.qiec.handler_interchange import (
     FiniteHandlerInterchange,
     check_finite_handler_interchange,
 )
-from quivers.qiec.laws import FiniteLawDecision, FiniteLawLimit, FiniteLawUnsupported
+from quivers.qiec.laws import (
+    FiniteLawDecision,
+    FiniteLawLimit,
+    FiniteLawUnsupported,
+    _validate_limit,
+)
 from quivers.qiec.module import (
     QiecModule,
     _execution_reachability,
@@ -76,6 +83,12 @@ from quivers.qiec.normal_piecewise_pathwise import (
 )
 from quivers.qiec.polynomial_laws import PolynomialLawLimit, PolynomialLawUnsupported
 from quivers.qiec.rational_laws import RationalLawLimit, RationalLawUnsupported
+from quivers.qiec.shared_continuation import (
+    SharedForkLimit,
+    SharedForkPlan,
+    SharedForkUnsupported,
+    specialize_shared_fork,
+)
 
 if TYPE_CHECKING:
     from quivers.dsl.ast_nodes import Module
@@ -222,6 +235,34 @@ class EffectJvpCheck:
         if self.source is None or self.staged is None:
             return "unresolved"
         return "checked" if self.source == self.staged else "refuted"
+
+
+@dataclass(frozen=True, slots=True)
+class EffectOutputJvpCheck:
+    """An output-only scalar comparison and the graph selected for it.
+
+    Parameters
+    ----------
+    comparison : EffectJvpCheck
+        The actual exact source and selected graph observations, or their
+        named refusals, at the requested point and direction.
+    stage : {"ordinary", "shared-fork"} or None
+        The graph used for the staged observation. Ordinary selects the
+        graph of the existing plan, including a retained reference graph
+        when the selected entry does not have a growth obstacle. None
+        means the alternate graph was refused before evaluation.
+    ordinary_growth : DischargeObstacle or None
+        The independently checked growth obstacle of the selected source
+        entry, when it triggered an alternate check.
+    shared_fork : SharedForkPlan or None
+        The freshly checked residual and its nominal fork evidence, when
+        that graph was selected.
+    """
+
+    comparison: EffectJvpCheck
+    stage: Literal["ordinary", "shared-fork"] | None
+    ordinary_growth: DischargeObstacle | None
+    shared_fork: SharedForkPlan | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -482,6 +523,103 @@ class EffectPlan:
             direction,
             fuel,
         )
+
+    def check_output_jvp(
+        self,
+        arguments: tuple[int | Fraction, ...],
+        direction: tuple[int | Fraction, ...],
+        *,
+        fuel: int = 65_536,
+        max_terms: int = 2_048,
+        max_shots: int = 65_534,
+    ) -> EffectOutputJvpCheck:
+        """Compare scalar outputs, trying a shared fork after local growth.
+
+        Only the selected source entry's ordinary growth obstacle can
+        select a shared fork. The report compares exact values and
+        tangents at the requested point. This check leaves the ordinary
+        execution stages, trace and target evidence untouched.
+
+        Parameters
+        ----------
+        arguments : tuple[int or Fraction, ...]
+            Exact input coordinates in source order.
+        direction : tuple[int or Fraction, ...]
+            Exact tangent coordinates in that order.
+        fuel : int
+            Reference steps independently allowed in each graph.
+        max_terms : int
+            Bound on the alternative's retained computation nodes.
+        max_shots : int
+            Bound on the alternative's unfolded calls.
+
+        Returns
+        -------
+        EffectOutputJvpCheck
+            The selected observation and exact results or named refusals.
+
+        Raises
+        ------
+        ValueError
+            If inputs or bounds are invalid, or the plan's recorded
+            growth status disagrees with the checked source.
+        """
+        _validate_limit("fuel", fuel)
+        _validate_limit("max_terms", max_terms)
+        _validate_limit("max_shots", max_shots)
+        source = self.bundle.module
+        owner = next(
+            (item for item in source.computations if item.id == self.computation), None
+        )
+        if owner is None:
+            raise ValueError("the effect plan does not name a source computation")
+
+        attested = (
+            discharge_computation(owner, source) if installs_handler(owner) else None
+        )
+        growth = (
+            attested
+            if isinstance(attested, DischargeObstacle) and attested.kind == "growth"
+            else None
+        )
+        recorded = self.discharge.obstacle(owner.name)
+        recorded_growth = (
+            recorded if recorded is not None and recorded.kind == "growth" else None
+        )
+        if growth != recorded_growth:
+            raise ValueError(
+                "the effect plan's growth obstacle differs from checked source"
+            )
+
+        if growth is None:
+            comparison = self.check_jvp(arguments, direction, fuel=fuel)
+            return EffectOutputJvpCheck(comparison, "ordinary", None, None)
+        if owner not in self.discharge.module.computations:
+            raise ValueError(
+                "the effect plan's growth entry differs from checked source"
+            )
+
+        try:
+            shared = specialize_shared_fork(
+                source, self.computation, max_terms=max_terms, max_shots=max_shots
+            )
+        except SharedForkUnsupported as error:
+            reason = "limit" if isinstance(error, SharedForkLimit) else "scope"
+            comparison = _compare_jvp(
+                source,
+                None,
+                self.computation,
+                arguments,
+                direction,
+                fuel,
+                unavailable=f"qiec:shared-fork:{reason}: {error}",
+            )
+            return EffectOutputJvpCheck(comparison, None, growth, None)
+
+        comparison = _compare_jvp(
+            source, shared.module, self.computation, arguments, direction, fuel
+        )
+        return EffectOutputJvpCheck(comparison, "shared-fork", growth, shared)
 
     def check_normal_piecewise_pathwise(
         self,
@@ -1453,24 +1591,30 @@ def _declared_rule(
 
 def _compare_jvp(
     source: QiecModule,
-    staged: QiecModule,
+    staged: QiecModule | None,
     computation: ComputationId,
     arguments: tuple[int | Fraction, ...],
     direction: tuple[int | Fraction, ...],
     fuel: int,
+    *,
+    unavailable: str | None = None,
 ) -> EffectJvpCheck:
     """Compare exact observations from two graphs of the same checked entry.
 
     Parameters
     ----------
-    source, staged : QiecModule
-        The original source and the selected QIEC graph.
+    source : QiecModule
+        The original source.
+    staged : QiecModule or None
+        The selected QIEC graph, if one was available.
     computation : ComputationId
         The nominal entry identity that both graphs preserve.
     arguments, direction : tuple[int or Fraction, ...]
         The exact input coordinates and tangent in positional order.
     fuel : int
         Steps permitted in each evaluation.
+    unavailable : str or None
+        The named refusal when no alternate graph was available.
 
     Returns
     -------
@@ -1480,21 +1624,26 @@ def _compare_jvp(
     Raises
     ------
     ValueError
-        If either graph lacks the identity or a point or bound is invalid.
+        If the identity, exact inputs, bound, or staged refusal is invalid.
     """
+    if (staged is None) != (unavailable is not None):
+        raise ValueError("an exact comparison needs a staged graph or its refusal")
     owner = next(
         (entry for entry in source.computations if entry.id == computation),
         None,
     )
     if owner is None:
         raise ValueError("the effect plan does not name a source computation")
-    if not any(
+    if staged is not None and not any(
         entry.id == owner.id and entry.name == owner.name
         for entry in staged.computations
     ):
         raise ValueError("the staged graph does not preserve the source identity")
     observations: list[tuple[ExactJvp | None, str | None]] = []
     for graph in (source, staged):
+        if graph is None:
+            observations.append((None, unavailable))
+            continue
         try:
             answer = exact_jvp(graph, owner.name, arguments, direction, fuel=fuel)
         except (JvpUnsupported, JvpLimit) as error:
@@ -1775,6 +1924,7 @@ __all__ = [
     "EffectInterchangeReport",
     "EffectJvpCheck",
     "EffectLawReport",
+    "EffectOutputJvpCheck",
     "EffectPlan",
     "EffectTargetReport",
     "checked_effect_plan",

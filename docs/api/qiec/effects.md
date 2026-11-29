@@ -627,6 +627,15 @@ point. A comparison boundary or an exhausted evaluation reports its
 actual obstacle. A checked equality certifies those two observations
 at that point and direction.
 
+Use `plan.check_output_jvp` to permit shared suffixes in a pointwise
+scalar output comparison. If ordinary discharge retained the selected
+entry because of growth, this check independently confirms the obstacle
+and tries the closed two-shot specialization. The comparison records the
+actual selected graph and its observed value and tangent. Scope or
+budget refusal leaves the alternate comparison unresolved. The ordinary
+plan and its source trace and target evidence remain available through
+the existing interfaces.
+
 <!-- python: run -->
 ```python
 from quivers.dsl import Compiler, parse
