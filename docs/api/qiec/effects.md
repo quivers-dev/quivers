@@ -841,16 +841,19 @@ the elaborator changes how the requests inside the scope are answered.
 An enclosing handler still answers requests before and after the scope.
 
 The body can read the immutable scalar bindings listed as captures.
-Its requests must use one named instance. Each clause of the selected
-handler must resume once in tail position, with an identity return and
-an empty introduced row. The resulting QIEC `Handle` contains the
-original body exactly once, preserving its source request addresses.
-The operation and elaborator are used only during elaboration.
+Its requests must use named instances in the declared closed body row.
+The result row removes exactly the selected instance, so enclosing
+handlers can still answer requests to the remaining instances. Each
+clause of the selected handler must resume once in tail position, with
+an identity return and an empty introduced row. The resulting QIEC
+`Handle` contains the original body exactly once, preserving its source
+request addresses. The operation and elaborator are used only during
+elaboration.
 
 ```python
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
-    EMPTY_ROW, REAL, CheckContext, ComputationType, LiteralValue,
+    EMPTY_ROW, REAL, CheckContext, Handle, LiteralValue,
     ScopedHandlerElaboration, ScopedOperation, elaborate_static_scope, run_named,
 )
 
@@ -859,35 +862,45 @@ effect Reader
     read_value : Unit -> Real
 
 instance reader : Reader
+instance outer : Reader
 
 handler fixed for Reader : Real -> Real with (value : Real) [coverage=total, forwards=none, implementation=authored]
     read_value resumes 1 =>
         resume(value)
 
-define region(captured : Real) : Real !{reader} =
+define region(captured : Real) : Real !{reader, outer} =
     let got <- perform reader.read_value()
-    return got + captured
+    let kept <- perform outer.read_value()
+    return got + kept + captured
 """
 module = Compiler(parse(source), module_name="scoped-reader-example").qiec_module
 assert module is not None
 region, = module.computations
 captured, = region.parameters
 handler, = module.handlers
-instance, = region.type.effects.entries
-result = ComputationType(effects=EMPTY_ROW, result=REAL)
+instances = {item.name: item.entry.instance for item in module.instances}
+reader, outer = instances["reader"], instances["outer"]
+result = region.type.with_(effects=region.type.effects.without(reader))
 operation = ScopedOperation("local", region.type, result, (REAL,))
 local = elaborate_static_scope(
     module,
     operation,
-    ScopedHandlerElaboration(instance.instance, handler.id),
+    ScopedHandlerElaboration(reader, handler.id),
     region.body,
     (LiteralValue(type=REAL, value=5.0),),
     captures=(captured,),
     context=CheckContext().extend(captured),
 )
-entry = region.with_(body=local, type=result)
+assert result.effects.contains(outer)
+wrapped = Handle(
+    instance=outer,
+    handler=handler.id,
+    arguments=(LiteralValue(type=REAL, value=11.0),),
+    computation=local,
+)
+entry = region.with_(body=wrapped, type=result.with_(effects=EMPTY_ROW))
 closed = module.with_(computations=(entry,))
-assert run_named(closed, "region", (7.0,)).value == 12.0
+assert run_named(closed, "region", (7.0,)).value == 23.0
 ```
 
 ::: quivers.qiec.scoped_elaboration
@@ -2781,6 +2794,53 @@ assert audit.signed_bias == Fraction(-1, 2)
 ```
 
 ::: quivers.qiec.finite_clipping
+
+## Straight-through Bernoulli derivatives
+
+`audit_straight_through_bernoulli_gradient` checks a source with one
+Bernoulli draw and one explicit `straight-through` site policy. It also
+checks a closed scalar real extension with the hard outcome as its
+first argument and the source arguments after it. At each of zero and one,
+the extension must reproduce the source branch's value and directional
+derivative at fixed choice. The estimator samples the original hard draw
+and passes the probability tangent to the first input of that extension.
+
+The audit enumerates the two choices made by this sampler. Its reported
+signed bias is the mean straight-through tangent minus the exact source
+tangent. Its derivative semantics carry the original site and the absolute
+bias at that point and direction. The extension is checked on both hard
+outcomes, with two exact scalar evaluations per outcome.
+
+```python
+from fractions import Fraction
+from quivers.dsl import Compiler, parse
+from quivers.qiec import Bind, Perform, SiteEstimator, audit_straight_through_bernoulli_gradient
+
+source = """
+instance random : Random
+
+define payoff(x : Real, p : Real, t : Real) : Real !{} =
+    return x * x * x + t * x
+
+define reward(p : Real, t : Real) : Real !{random} =
+    let bit <- perform random.sample[Bool](site("reward"), Bernoulli(p))
+    payoff(real(bit), p, t)
+"""
+module = Compiler(parse(source), module_name="straight-through-example").qiec_module
+assert module is not None
+owner = next(item for item in module.computations if item.name == "reward")
+assert isinstance(owner.body, Bind) and isinstance(owner.body.first, Perform)
+policy = SiteEstimator(site=owner.body.first.request.origin.static_site, estimator="straight-through")
+audit = audit_straight_through_bernoulli_gradient(
+    module, owner.id, (Fraction(1, 4), Fraction(1, 2)), (1, 2), policy, extension="payoff",
+)
+assert audit.mean.value == Fraction(3, 8)
+assert audit.source.exact.tangent == 2
+assert audit.mean.tangent == Fraction(7, 4)
+assert audit.signed_bias == Fraction(-1, 4)
+```
+
+::: quivers.qiec.finite_straight_through
 
 ## Finite continuation selection
 
