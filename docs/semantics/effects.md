@@ -670,3 +670,32 @@ linear coordinates is $a$. Recovering this derivative requires
 information beyond the stored point value. The signed logarithmic dual
 carrier retains the tangent in its own lane even when the primal weight
 is zero.
+
+### 8.9 Limits of finite elimination and stochastic environments
+
+Unrestricted finite-factor elimination includes counting the satisfying
+assignments of a Boolean formula in conjunctive normal form. Take one
+Boolean variable per source variable. For each clause, take the factor
+with value one on its satisfying assignments and zero elsewhere.
+Multiply the factors using natural-number multiplication and sum over
+all variables. The product is the indicator of simultaneous clause
+satisfaction, so the returned scalar is the original count. For clauses
+of bounded size the tables have bounded size, and their number grows
+linearly with the formula. Any polynomial bound uniform over these
+graphs would thus give a polynomial algorithm for counting those
+assignments. The checked width bound depends on the elimination order.
+
+For finite stochastic matrices, the ordinary environment functor
+$E\times(-)$ has no right adjoint when $|E|\geq 2$. Suppose it did, and fix
+the output object $B=\{0,1\}$. At the one-point input, the adjunction would
+give a bijection from the product of $|E|$ Bernoulli probability intervals
+to the probability simplex on the proposed right-adjoint object at $B$.
+Naturality in the input would make this bijection affine. Take two
+one-point kernels as the columns of a two-point kernel, then precompose
+with a stochastic matrix that selects the columns with any prescribed
+probabilities. Both sides form the same convex combination through the
+bijection. The product of $|E|$ intervals has dimension $|E|$ and
+$2^{|E|}$ extreme points. A simplex of dimension $|E|$ has $|E|+1$
+extreme points. An affine bijection preserves both properties, which is
+impossible for $|E|\geq 2$. The section's environment operations thus
+use the cartesian adjunction on values.
