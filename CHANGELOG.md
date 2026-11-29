@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Ordered two-shot reverse quotients.** Differentiate strict scalar division within the selected shots and at their join while preserving reached failures and operand order.
 - **Ranked stage selection by observation.** A finite-answer query executes checked tabulation, and an addressed-trace query executes the source with dynamic call and resumption addresses.
 - **Strict nominal reverse division.** Differentiate scalar quotients in both nominal reverse modes, including shared operands, and check reached divisors and cotangents.
 - **Authored implicit derivative checks.** Name a scalar primal and residual, verify their strict rational identity, and check regularity at the requested point.
