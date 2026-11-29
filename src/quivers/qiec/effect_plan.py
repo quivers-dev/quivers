@@ -49,6 +49,7 @@ from quivers.qiec.effect_stage_schema import (
     _TargetProjection,
     _validate_claim_limits,
 )
+from quivers.qiec.finite_bernoulli_batch import BernoulliBatchPlan, plan_bernoulli_batch
 from quivers.qiec.finite_elimination import (
     FiniteAlgebra,
     RankedWeightedAddressEvidence,
@@ -287,6 +288,34 @@ class EffectTargetReport:
 
 
 @dataclass(frozen=True, slots=True)
+class EffectBernoulliBatchCheck:
+    """An executed native finite Bernoulli batch on a checked discharged owner.
+
+    The `finite-bernoulli-batch` stage uses exact scalar basis replays.
+
+    Parameters
+    ----------
+    source_digest, discharged_digest : str
+        The canonical source and actual discharged module digests.
+    batch : BernoulliBatchPlan
+        The selected computation's exact batch with its addressed row laws
+        and measured source work.
+    shared_direction, row_directions : tuple
+        The exact shared tangent and the local tangents in row order.
+    exact : tuple[ExactJvp, ...]
+        The expectation and its directional derivative for each row.
+    """
+
+    source_digest: str
+    discharged_digest: str
+    batch: BernoulliBatchPlan
+    shared_direction: tuple[int | Fraction, ...]
+    row_directions: tuple[tuple[int | Fraction, ...], ...]
+    exact: tuple[ExactJvp, ...]
+    stage: str = field(default="finite-bernoulli-batch", init=False)
+
+
+@dataclass(frozen=True, slots=True)
 class _ProgramTargetSource:
     """A compiler-owned source snapshot bound to its checked program graph.
 
@@ -502,6 +531,84 @@ class EffectPlan:
             direction,
             policies,
             max_work=max_work,
+        )
+
+    def check_bernoulli_batch(
+        self,
+        axis: str,
+        shared: tuple[int | Fraction, ...],
+        rows: tuple[tuple[int | Fraction, ...], ...],
+        policies: tuple[SiteEstimator, ...],
+        *,
+        shared_direction: tuple[int | Fraction, ...],
+        row_directions: tuple[tuple[int | Fraction, ...], ...],
+        max_rows: int = 256,
+        max_paths: int = 256,
+        max_work: int = 1_000_000,
+        fuel: int = 50_000,
+    ) -> EffectBernoulliBatchCheck:
+        """Execute an explicitly requested exact row axis after checked discharge.
+
+        Parameters
+        ----------
+        axis : str
+            The axis label for the original row and draw identities.
+        shared, rows : tuple
+            Exact shared inputs and local inputs in row order.
+        policies : tuple[SiteEstimator, ...]
+            Explicit enumeration policies for the selected source draws.
+        shared_direction, row_directions : tuple
+            Exact tangents matching the shared and local input shapes.
+        max_rows, max_paths, max_work, fuel : int
+            Bounds on rows, complete paths per scalar run, total accepted
+            reference steps, and steps per source replay.
+
+        Returns
+        -------
+        EffectBernoulliBatchCheck
+            A native stage check with the actual row laws and exact
+            expectation JVPs at the requested point and direction.
+
+        Raises
+        ------
+        ValueError
+            If the discharged module disagrees with ordinary discharge
+            or an input, tangent, policy or bound is invalid.
+        JvpUnsupported
+            If the selected graph is outside the checked batch fragment.
+        JvpBoundaryError
+            If the scalar execution reaches an input equality boundary.
+        JvpLimit
+            If a bound on row evaluation or exact arithmetic is exceeded.
+        """
+        source = self.bundle.module
+        discharged = discharge_module(source).module
+        discharged_digest = _module_digest(discharged)
+        if discharged_digest != _module_digest(self.discharge.module):
+            raise ValueError("Bernoulli batch requires the plan's checked discharge")
+        batch = plan_bernoulli_batch(
+            discharged,
+            self.computation,
+            axis,
+            shared,
+            rows,
+            policies,
+            max_rows=max_rows,
+            max_paths=max_paths,
+            max_work=max_work,
+            fuel=fuel,
+        )
+        tangents = batch.expected.jvp(shared_direction, row_directions)
+        return EffectBernoulliBatchCheck(
+            _module_digest(source),
+            discharged_digest,
+            batch,
+            tuple(shared_direction),
+            tuple(map(tuple, row_directions)),
+            tuple(
+                ExactJvp(value, tangent)
+                for value, tangent in zip(batch.expected.values, tangents, strict=True)
+            ),
         )
 
     def check_ranked_weighted_addresses(
@@ -1663,6 +1770,7 @@ def _checked_claims(
 
 
 __all__ = [
+    "EffectBernoulliBatchCheck",
     "EffectExecutionStage",
     "EffectInterchangeReport",
     "EffectJvpCheck",
