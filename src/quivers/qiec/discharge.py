@@ -121,6 +121,7 @@ from quivers.qiec.terms import (
     Return,
     SiteValue,
     TensorValue,
+    TransportValue,
     TupleValue,
     Value,
     Var,
@@ -130,6 +131,7 @@ from quivers.qiec.terms import (
     _RETURN_ADDRESS,
 )
 from quivers.qiec.types import (
+    BOOL,
     UNIT,
     EffectVariable,
     IndexVariable,
@@ -569,6 +571,8 @@ class _Fork(QiecModel):
         How each branch ended.
     duplicable
         Whether the conditional may be stated more than once.
+    test_may_fail
+        Whether evaluation of the scrutinee must retain its domain checks.
     """
 
     statements: _Statements = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
@@ -579,6 +583,7 @@ class _Fork(QiecModel):
         opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     duplicable: bool
+    test_may_fail: bool
 
 
 class _Difference(QiecModel):
@@ -638,7 +643,7 @@ type _Term = (
 """A value term or one of the parts a substitution descends into."""
 
 #: The value terms that are read in place rather than bound to a name.
-_ATOMS = (Var, LiteralValue, SiteValue, AttachmentRef, EvidenceValue)
+_ATOMS = (Var, LiteralValue, SiteValue, EvidenceValue)
 
 #: The value variants, as one runtime tuple.
 _VALUES: tuple[type, ...] = tuple(
@@ -876,28 +881,61 @@ def _computation_reads(term: Computation) -> frozenset[str]:
     return frozenset(found)
 
 
-def _checks_strict_scalar(term: Computation) -> bool:
-    """Recognize an atomized primitive whose scalar checks must run.
+def _value_may_fail(value: Value) -> bool:
+    """Recognize checked values whose evaluation may fail.
 
     Parameters
     ----------
-    term : Computation
-        The rewritten statement, with checked scalar operations bound by `atom`.
+    value : Value
+        The value in a checked runtime environment.
 
     Returns
     -------
     bool
-        Whether the statement checks a partial nominal scalar operation.
+        Whether evaluating the value can fail, or its totality is not known.
     """
-    if not isinstance(term, Return) or not isinstance(term.value, PrimitiveApplication):
-        return False
-    signature = PRIMITIVES.get(term.value.name)
-    return (
-        signature is not None
-        and signature.capability
-        in {"strict-scalar-comparison", "strict-scalar-division"}
-        and not signature.total
-    )
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, _ATOMS):
+            continue
+        if isinstance(item, PrimitiveApplication):
+            signature = PRIMITIVES.get(item.name)
+            if signature is None or not signature.total:
+                return True
+            pending.extend(item.arguments)
+        elif isinstance(item, TupleValue | TensorValue):
+            pending.extend(item.items)
+        elif isinstance(item, ConstructorValue):
+            pending.extend(item.fields)
+        elif isinstance(item, Projection | TransportValue):
+            pending.append(item.value)
+        elif isinstance(item, ConditionalValue):
+            pending.extend((item.condition, item.then, item.otherwise))
+        elif isinstance(item, LetValue):
+            pending.append(item.body)
+            pending.extend(binding.value for binding in item.bindings)
+        else:
+            return True
+    return False
+
+
+def _checks_definedness(term: Computation) -> bool:
+    """Check whether eliminating a statement can suppress a value failure.
+
+    Parameters
+    ----------
+    term : Computation
+        A rewritten statement.
+
+    Returns
+    -------
+    bool
+        Whether the statement has a value evaluation of unproved totality.
+    """
+    if isinstance(term, Return):
+        return _value_may_fail(term.value)
+    return isinstance(term, If) and _value_may_fail(term.condition)
 
 
 def _can_duplicate(term: Computation) -> bool:
@@ -912,7 +950,7 @@ def _can_duplicate(term: Computation) -> bool:
     -------
     bool
         True when nothing in it introduces a case scope, makes a request,
-        advances a trace ordinal, or makes a strict scalar check.
+        advances a trace ordinal, or checks the domain of a value.
     """
     return not any(
         isinstance(
@@ -925,7 +963,7 @@ def _can_duplicate(term: Computation) -> bool:
             | InstanceAddress
             | HandlerReturnAddress,
         )
-        or _checks_strict_scalar(item)
+        or _checks_definedness(item)
         for item in _subterms(term)
     )
 
@@ -949,8 +987,8 @@ def _size(term: Computation) -> int:
 def _live(statements: _Statements, reads: frozenset[str]) -> _Statements:
     """The statements a rewritten term keeps.
 
-    Unread values can be dropped. Calls, requests and strict scalar
-    checks are kept even when their results are unused.
+    A returned value can be dropped when unread and proved total. Calls,
+    requests and reached value-domain checks are kept even when unread.
 
     Parameters
     ----------
@@ -970,7 +1008,7 @@ def _live(statements: _Statements, reads: frozenset[str]) -> _Statements:
         if (
             isinstance(first, Return)
             and binder.name not in needed
-            and not _checks_strict_scalar(first)
+            and not _checks_definedness(first)
         ):
             continue
         kept.append((binder, first))
@@ -1263,7 +1301,11 @@ class _Discharger:
             )
         if isinstance(term, Projection):
             source = self.value(term.value, environment)
-            if isinstance(source, TupleValue):
+            if isinstance(source, TupleValue) and not any(
+                _value_may_fail(item)
+                for index, item in enumerate(source.items)
+                if index != term.position
+            ):
                 return source.items[term.position]
             return term.with_(value=source)
         if isinstance(term, Gather):
@@ -1471,7 +1513,11 @@ class _Discharger:
                 continue
             term = cast(Computation, state)
             if isinstance(term, Return):
-                state = self.value(term.value, environment)
+                value = self.value(term.value, environment)
+                if _value_may_fail(value):
+                    bound, value = self.atom(value, "checked", self.accepts(stack))
+                    made.extend(bound)
+                state = value
             elif isinstance(term, Bind):
                 stack = (
                     _BindFrame(
@@ -1751,6 +1797,9 @@ class _Discharger:
                 if isinstance(condition, LiteralValue):
                     state = term.then if condition.value else term.otherwise
                     continue
+                if _value_may_fail(condition):
+                    bound, condition = self.atom(condition, "condition", BOOL)
+                    made.extend(bound)
                 path = self.branch(
                     tuple(made),
                     _if(condition),
@@ -1768,6 +1817,13 @@ class _Discharger:
             elif isinstance(term, Case):
                 scrutinee = self.value(term.scrutinee, environment)
                 if isinstance(scrutinee, ConstructorValue):
+                    if _value_may_fail(scrutinee):
+                        bound, checked = self.atom(
+                            scrutinee, "field", scrutinee.result_type
+                        )
+                        made.extend(bound)
+                        assert isinstance(checked, ConstructorValue)
+                        scrutinee = checked
                     environment, state = self.matched(term, scrutinee, environment)
                     continue
                 path = self.case(
@@ -2162,6 +2218,7 @@ class _Discharger:
         resumptions: tuple[int, ...],
         *,
         duplicable: bool,
+        test_may_fail: bool = False,
     ) -> _Path | _Meeting:
         """Reduce the branches of a conditional, and bring them together.
 
@@ -2186,6 +2243,8 @@ class _Discharger:
             The active shot path at the conditional.
         duplicable : bool
             Whether the conditional may be stated more than once.
+        test_may_fail : bool
+            Whether the scrutinee must keep its domain checks.
 
         Returns
         -------
@@ -2216,6 +2275,7 @@ class _Discharger:
                 for body, environment in branches
             ),
             duplicable=duplicable,
+            test_may_fail=test_may_fail,
         )
         for serial in joins:
             path = self.settled(path)
@@ -2346,7 +2406,11 @@ class _Discharger:
                 frame if carried == frame.arguments else frame.carrying(carried)
             )
         stated = self.stated(
-            fork.rebuild, arrivals, differing, duplicable=fork.duplicable
+            fork.rebuild,
+            arrivals,
+            differing,
+            duplicable=fork.duplicable,
+            test_may_fail=fork.test_may_fail,
         )
         # The branches' own statements are charged already, so the
         # conditional is charged for itself and for the copies it makes.
@@ -2443,6 +2507,7 @@ class _Discharger:
         differing: list[_Difference],
         *,
         duplicable: bool,
+        test_may_fail: bool,
     ) -> _Statements:
         """The statements binding what a conditional's branches differ in.
 
@@ -2460,6 +2525,8 @@ class _Discharger:
             The parts.
         duplicable : bool
             Whether the conditional may be stated more than once.
+        test_may_fail : bool
+            Whether evaluating the scrutinee can fail.
 
         Returns
         -------
@@ -2467,7 +2534,9 @@ class _Discharger:
             The statements.
         """
         if not differing:
-            if not any(_live(item.statements, frozenset()) for item in arrivals):
+            if not test_may_fail and not any(
+                _live(item.statements, frozenset()) for item in arrivals
+            ):
                 return ()
             unit = LiteralValue(value=None, type=UNIT)
             binder = Local(name=self.fresh("done"), type=UNIT)
@@ -2678,7 +2747,13 @@ class _Discharger:
             )
 
         path = self.branch(
-            made, rebuild, tuple(branches), stack, resumptions, duplicable=False
+            made,
+            rebuild,
+            tuple(branches),
+            stack,
+            resumptions,
+            duplicable=False,
+            test_may_fail=_value_may_fail(scrutinee),
         )
         if isinstance(path, _Fork) and stack:
             raise _Undischarged(
