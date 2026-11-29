@@ -26,7 +26,7 @@ from quivers.qiec.differentiation import (
     _fraction,
     _ScalarDerivativeEvaluator,
 )
-from quivers.qiec.effects import EffectRequest
+from quivers.qiec.effects import EMPTY_ROW, EffectRequest
 from quivers.qiec.evaluator import (
     FuelExhaustedError,
     RuntimeRequest,
@@ -36,15 +36,22 @@ from quivers.qiec.evaluator import (
 )
 from quivers.qiec.families import FAMILIES
 from quivers.qiec.identifiers import ComputationId, EffectInstanceId, SiteId
-from quivers.qiec.module import QiecModule
+from quivers.qiec.module import NamedComputation, QiecModule
+from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.scope import Scope
 from quivers.qiec.terms import (
+    Bind,
+    Call,
     DistributionValue,
     Local,
+    Perform,
+    PrimitiveApplication,
+    Return,
     SiteValue,
     Value,
+    Var,
 )
-from quivers.qiec.types import BOOL
+from quivers.qiec.types import BOOL, REAL
 
 type _Estimator = Literal["enumerate", "score", "measure"]
 
@@ -67,6 +74,9 @@ class BernoulliVisit:
         The conditional probability of true.
     tangent : Fraction
         The exact directional derivative of that probability.
+    omitted_score_cost : ExactJvp or None
+        The source prefix cost whose primal is omitted from this score
+        product. The full return and the cost's direct tangent remain.
     """
 
     site: SiteId
@@ -75,6 +85,7 @@ class BernoulliVisit:
     estimator: _Estimator
     probability: Fraction
     tangent: Fraction
+    omitted_score_cost: ExactJvp | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -388,7 +399,10 @@ def _interpret(
             else:
                 probability = visit.probability if answer else 1 - visit.probability
                 tangent = visit.tangent if answer else -visit.tangent
-                gradient = result.tangent + result.value * tangent / probability
+                cost = result.value
+                if visit.omitted_score_cost is not None:
+                    cost -= visit.omitted_score_cost.value
+                gradient = result.tangent + cost * tangent / probability
                 values.append(ExactJvp(result.value, gradient))
     (result,) = values
     return BernoulliGradientSample(
@@ -462,6 +476,78 @@ def _check_request(request: EffectRequest, instance: EffectInstanceId) -> None:
     _probability_argument(sampleable)
 
 
+def _independent_cost_binding(
+    owner: NamedComputation, methods: Mapping[SiteId, _Estimator]
+) -> Local:
+    """Check an additive Real cost bound before the unique direct score draw.
+
+    Parameters
+    ----------
+    owner : NamedComputation
+        The validated scalar entry.
+    methods : Mapping[SiteId, _Estimator]
+        Its already validated estimator policies.
+
+    Returns
+    -------
+    Local
+        The exact prefix binding of the cost.
+
+    Raises
+    ------
+    JvpUnsupported
+        If the source or policy leaves this single-site additive fragment.
+    """
+    cost = owner.body
+    if (
+        not isinstance(cost, Bind)
+        or cost.binder.type != REAL
+        or not isinstance(cost.first, Call)
+        or cost.first.effects != EMPTY_ROW
+    ):
+        raise JvpUnsupported(
+            "score cost omission requires a pure Real cost bound before the draw"
+        )
+    draw = cost.then
+    if not isinstance(draw, Bind) or not isinstance(draw.first, Perform):
+        raise JvpUnsupported("score cost omission requires one direct Bernoulli draw")
+    origin = draw.first.request.origin
+    if (
+        draw.first.request.instance != owner.type.effects.entries[0].instance
+        or origin.dynamic_path
+        or origin.resumption_path
+        or origin.relation != "preserve"
+        or origin.parents
+        or dict(methods) != {origin.static_site: "score"}
+    ):
+        raise JvpUnsupported(
+            "score cost omission requires one policy at the original Bernoulli score site"
+        )
+    signal = draw.then
+    if (
+        not isinstance(signal, Bind)
+        or signal.binder.type != REAL
+        or signal.binder == cost.binder
+        or not isinstance(signal.first, Call)
+        or signal.first.effects != EMPTY_ROW
+        or not isinstance(signal.then, Return)
+    ):
+        raise JvpUnsupported(
+            "score cost omission needs a distinct pure Real continuation component"
+        )
+    total = signal.then.value
+    parts = (Var(local=cost.binder), Var(local=signal.binder))
+    if (
+        not isinstance(total, PrimitiveApplication)
+        or total.primitive != PRIMITIVES["add_real"].id
+        or total.arguments not in (parts, parts[::-1])
+    ):
+        raise JvpUnsupported(
+            "score cost omission requires the exact sum of the two source bindings"
+        )
+    return cost.binder
+
+
 class _NeedChoice(Exception):
     """A replay reached the next unresolved conditional draw.
 
@@ -491,6 +577,8 @@ class _BernoulliEvaluator(_ScalarDerivativeEvaluator):
         The known choices in this replay.
     methods : Mapping[SiteId, _Estimator]
         The per-static-site policies.
+    omitted_cost : Local or None
+        The statically checked Real binding read before the unique score draw.
     """
 
     def __init__(
@@ -500,11 +588,13 @@ class _BernoulliEvaluator(_ScalarDerivativeEvaluator):
         fuel: int,
         prefix: tuple[bool, ...],
         methods: Mapping[SiteId, _Estimator],
+        omitted_cost: Local | None = None,
     ) -> None:
         super().__init__(module=module, fuel=fuel)
         self.instance = instance
         self.prefix = prefix
         self.methods = methods
+        self.omitted_cost = omitted_cost
         self.seen: set[_Address] = set()
 
     def _value(self, value: Value, environment: Mapping[Local, object]) -> object:
@@ -588,9 +678,23 @@ class _BernoulliEvaluator(_ScalarDerivativeEvaluator):
         if method is None:
             raise JvpUnsupported(f"missing estimator for reached site {static_site}")
         if position == len(self.prefix):
+            omitted = None
+            if self.omitted_cost is not None:
+                cost = environment.get(self.omitted_cost)
+                if position or not isinstance(cost, _Dual):
+                    raise JvpUnsupported(
+                        "score cost omission requires one draw with a live exact prefix cost"
+                    )
+                omitted = ExactJvp(cost.value, cost.tangent)
             raise _NeedChoice(
                 BernoulliVisit(
-                    static_site, address, self.prefix, method, p.value, p.tangent
+                    static_site,
+                    address,
+                    self.prefix,
+                    method,
+                    p.value,
+                    p.tangent,
+                    omitted_score_cost=omitted,
                 )
             )
         value = self.numbers.number("truth", self.prefix[position])
@@ -610,6 +714,7 @@ def plan_bernoulli_gradient(
     *,
     max_paths: int = 1_024,
     fuel: int = 65_536,
+    omit_independent_cost: bool = False,
 ) -> BernoulliGradientPlan:
     """Build a checked, bounded per-site Bernoulli estimator.
 
@@ -628,6 +733,8 @@ def plan_bernoulli_gradient(
     The plan exhausts every source choice at the given point to get
     the exact expected value and directional derivative. Sampling its
     chosen estimator is a separate operation with its own draw record.
+    A checked opt-in can omit an additive prefix cost from a single
+    Bernoulli score product while retaining all direct derivatives.
 
     Parameters
     ----------
@@ -645,6 +752,10 @@ def plan_bernoulli_gradient(
         The maximum number of complete source traces.
     fuel : int
         The maximum reference evaluator steps for each replay.
+    omit_independent_cost : bool
+        Certify one original score draw following a pure Real cost call
+        and a return that adds its binding to a pure Real continuation
+        result. Omit the cost only from the random score product.
 
     Returns
     -------
@@ -664,6 +775,8 @@ def plan_bernoulli_gradient(
     for name, limit in (("max_paths", max_paths), ("fuel", fuel)):
         if type(limit) is not int or limit < 1:
             raise ValueError(f"{name} must be a positive integer")
+    if type(omit_independent_cost) is not bool:
+        raise ValueError("omit_independent_cost must be Boolean")
     registry, owner = _random_computation(module, computation, "Bernoulli")
     if not len(arguments) == len(direction) == len(owner.parameters):
         raise ValueError("arguments and direction must match the computation's arity")
@@ -684,6 +797,9 @@ def plan_bernoulli_gradient(
         allow_closed_cases=True,
         allow_authored_control=True,
     )
+    omitted_cost = (
+        _independent_cost_binding(owner, methods) if omit_independent_cost else None
+    )
     instance = owner.type.effects.entries[0].instance
     environment = {
         parameter: _dual(_fraction(value), _fraction(tangent), True)
@@ -699,7 +815,9 @@ def plan_bernoulli_gradient(
     source_steps = 0
     while pending:
         prefix = pending.pop()
-        evaluator = _BernoulliEvaluator(module, instance, fuel, prefix, methods)
+        evaluator = _BernoulliEvaluator(
+            module, instance, fuel, prefix, methods, omitted_cost
+        )
         try:
             result = evaluator.evaluate_validated(owner.body, registry, environment)
         except _NeedChoice as choice:
