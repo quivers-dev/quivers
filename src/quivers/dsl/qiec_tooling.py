@@ -43,6 +43,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecEffectInstanceDecl,
     QiecFamilyDecl,
     QiecHandlerDecl,
+    QiecScopedOperationDecl,
     QiecIndexDecl,
 )
 from quivers.dsl.compiler import Compiler, CompileError
@@ -91,6 +92,7 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
         "qiec-coverage",
         "qiec-skolem-escape",
         "qiec-handler",
+        "qiec-scoped-operation",
         "qiec-handler-body",
         "qiec-unhandled-effect",
         "qiec-backend",
@@ -543,7 +545,7 @@ def qiec_bindings(module: Module) -> tuple[QiecBinding, ...]:
                     owner=statement,
                 )
             )
-        elif isinstance(statement, QiecHandlerDecl):
+        elif isinstance(statement, QiecHandlerDecl | QiecScopedOperationDecl):
             out.append(
                 QiecBinding(
                     name=statement.name,

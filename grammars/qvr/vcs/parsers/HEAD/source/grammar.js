@@ -101,6 +101,7 @@ module.exports = grammar({
       $.effect_decl,
       $.effect_instance_decl,
       $.effect_law_decl,
+      $.scoped_operation_decl,
       $.handler_decl,
       $.computation_decl,
       $.interpretation_decl,
@@ -229,6 +230,14 @@ module.exports = grammar({
     effect_law_decl: $ => seq(
       optional(field('docs', $.doc_comment_group)),
       'effect_law',
+      field('name', $.identifier),
+      field('options', $.option_block),
+      $._newline,
+    ),
+
+    scoped_operation_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'scoped_operation',
       field('name', $.identifier),
       field('options', $.option_block),
       $._newline,

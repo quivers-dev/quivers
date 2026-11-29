@@ -833,6 +833,40 @@ Use `EffectPlan.target_claim_evidence(target)` for a portable receipt that inclu
 
 ## Static scoped operations
 
+Declare a static operation with its named instance, its authored
+elaborator, and the closed effect row of its computation argument.
+Use the name in a handler installation. Brackets at that use list the
+lexical scalar values the body may read. The arguments in parentheses
+set the elaborator's handler parameters. The selected elaborator
+determines the scalar types, and the residual row contains every body
+instance except the selected one.
+
+```qvr
+effect Reader
+    read_value : Unit -> Real
+
+instance reader : Reader
+instance other : Reader
+
+handler fixed for Reader : Real -> Real with (value : Real) [coverage=total, forwards=none, implementation=authored]
+    read_value resumes 1 =>
+        resume(value)
+
+scoped_operation local [instance=reader, elaborator=fixed, body_effects=[reader, other]]
+
+define region(inside : Real, outside : Real, captured : Real) : Real !{} =
+    handle other with fixed(outside) in
+        handle reader with local[captured](inside) in
+            let first <- perform reader.read_value()
+            let second <- perform other.read_value()
+            return first + second + captured
+```
+
+At inputs `(5, 11, 7)`, the result is `23`. The installation takes
+an inline computation argument. A named call in that position is
+outside this checked fragment. The elaborated computation uses the
+ordinary target capability checks.
+
 `elaborate_static_scope` checks one computation argument and installs an
 authored handler around it. The operation declares the computation
 argument's type, the result type, and the types of the value arguments.

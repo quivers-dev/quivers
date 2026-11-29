@@ -1142,6 +1142,19 @@ class QiecEffectInstanceDecl(Statement):
     kind: Literal["effect_instance_decl"] = "effect_instance_decl"
 
 
+class QiecScopedOperationDecl(Statement):
+    """A named static computation argument and its ordinary elaborator."""
+
+    name: str
+    instance: str
+    elaborator: str
+    body_effects: tuple[str, ...]
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["scoped_operation_decl"] = "scoped_operation_decl"
+
+
 class QiecEffectLawDecl(Statement):
     """One authored nominal equation and its exact handler checks.
 
@@ -1662,6 +1675,7 @@ __all__ = [
     "QiecEffectDecl",
     "QiecEffectInstanceDecl",
     "QiecEffectLawDecl",
+    "QiecScopedOperationDecl",
     "QiecHandlerInterchangeDecl",
     "QiecHandlerImplementation",
     "QiecHandlerDecl",
