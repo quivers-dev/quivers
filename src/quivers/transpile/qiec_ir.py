@@ -35,6 +35,7 @@ from quivers.qiec import module as m
 from quivers.qiec import programs as pr
 from quivers.qiec import terms as tm
 from quivers.qiec import types as ty
+from quivers.qiec._pure_application import _product_application
 from quivers.qiec.identifiers import SourceOrigin, StableId
 from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.families import FAMILIES, DistributionFamily
@@ -2612,6 +2613,14 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             result_type=cast(IRQiecStatic, _convert(value.result_type)),
         )
     if isinstance(value, tm.Projection):
+        if isinstance(value.value, tm.Var):
+            source = value.value.local.type
+            if isinstance(source, ty.TypeApplication) and not _product_application(
+                source
+            ):
+                raise UnsupportedConstruct(
+                    "qiec-ir", ["qiec:capability:nominal-record-projection:module"]
+                )
         return IRQiecProjection(
             value=cast(IRQiecValue, _convert(value.value)),
             position=value.position,

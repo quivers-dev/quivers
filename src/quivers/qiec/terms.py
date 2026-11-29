@@ -249,7 +249,11 @@ class TensorValue(QiecModel):
 
 
 class Projection(QiecModel):
-    """Selection of one component of a finite product.
+    """Select a component of a product or an admitted nominal record local.
+
+    The latter is a direct variable of an exact, closed, unindexed singleton
+    layout over ordinary scalars and products. Its index is a declared field
+    ordinal and is checked against the actual nominal constructor.
 
     Parameters
     ----------

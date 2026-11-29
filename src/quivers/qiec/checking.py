@@ -15,7 +15,13 @@ from quivers._family_schemas import (
 )
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
-from quivers.qiec._pure_application import _address_inert, _pure_type
+from quivers.qiec._pure_application import (
+    _RecordLayouts,
+    _address_inert,
+    _product_application,
+    _pure_type,
+    _record_layouts,
+)
 
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.effects import (
@@ -464,6 +470,17 @@ class KernelRegistry(QiecModel):
     )
 
     @cached_property
+    def _pure_records(self) -> _RecordLayouts:
+        """Index the registered singleton record layouts once.
+
+        Returns
+        -------
+        mapping
+            The exact nominal types admitted for pure application.
+        """
+        return _record_layouts(self.families.values(), self.constructors)
+
+    @cached_property
     def _inert_bodies(self) -> dict[ComputationId, Computation]:
         """Remember proofs for the actual immutable bodies checked here.
 
@@ -713,6 +730,7 @@ class KernelRegistry(QiecModel):
         )
         self._record_type_constructor(family.type_constructor)
         self.families[family.id] = family
+        self.__dict__.pop("_pure_records", None)
 
     def register_constructor(self, constructor: ConstructorDecl) -> None:
         """Record a constructor against the family that declares it.
@@ -777,6 +795,7 @@ class KernelRegistry(QiecModel):
                 subject=f"result index of constructor {constructor.name!r}",
             )
         self.constructors[constructor.id] = constructor
+        self.__dict__.pop("_pure_records", None)
 
     def register_effect(self, effect: EffectDef) -> None:
         """Record an effect interface and index its operations.
@@ -2975,22 +2994,38 @@ def infer_value(
         return _infer_tensor(value, registry, context)
     if isinstance(value, Projection):
         source = infer_value(value.value, registry, context)
-        if not (
-            isinstance(source, TypeApplication)
-            and source.constructor.name.startswith("Product")
-            and source.constructor.id == product_type(*source.arguments).constructor.id  # type: ignore[arg-type]
-        ):
+        if not isinstance(source, TypeApplication):
             raise KernelError(
                 f"projection from a value of non-product type {render_static(source)}",
                 "qiec-primitive",
             )
-        if not 0 <= value.position < len(source.arguments):
+        record = None
+        if not (
+            source.constructor.name.startswith("Product")
+            and _product_application(source)
+        ):
+            record = (
+                registry._pure_records.get(source.constructor)
+                if isinstance(value.value, Var) and not source.arguments
+                else None
+            )
+            if record is None:
+                raise KernelError(
+                    f"projection from a value of non-product type {render_static(source)}",
+                    "qiec-primitive",
+                )
+        width = len(source.arguments) if record is None else len(record.fields)
+        if not 0 <= value.position < width:
             raise KernelError(
                 f"projection position {value.position} is outside a product of "
-                f"{len(source.arguments)} components",
+                f"{width} components",
                 "qiec-primitive",
             )
-        component = source.arguments[value.position]
+        component = (
+            source.arguments[value.position]
+            if record is None
+            else record.fields[value.position].type
+        )
         if value.result_type != component:
             raise KernelError(
                 f"projection {value.position} has type {render_static(component)}, not the "
@@ -3792,16 +3827,18 @@ def _infer_pure_application(
     """
     signature = registry.computation(term.callee)
     body = registry.computation_bodies.get(term.callee)
+    records = registry._pure_records
     if (
         signature.telescope
         or signature.effects != EMPTY_ROW
         or body is None
         or not all(
-            _pure_type(item) for item in (*signature.parameters, signature.result)
+            _pure_type(item, records)
+            for item in (*signature.parameters, signature.result)
         )
         or (
             registry._inert_bodies.get(term.callee) is not body
-            and not _address_inert(body)
+            and not _address_inert(body, records)
         )
     ):
         raise KernelError(
