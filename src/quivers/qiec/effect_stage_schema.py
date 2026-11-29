@@ -985,16 +985,76 @@ class EffectNativeObservationEvidence(QiecModel):
             If a stage or digest has a noncanonical form.
         """
         self._validate_recursive_fields()
-        digests = (
+        _validate_native_evidence_digests(
             self.source_digest,
             self.request_digest,
             self.staged_digest,
             self.observation_digest,
         )
-        if any(re.fullmatch(r"[0-9a-f]{64}", digest) is None for digest in digests):
-            raise ValueError(
-                "native observation evidence needs lowercase SHA-256 digests"
-            )
+
+
+class EffectScoredBernoulliTensorEvidence(QiecModel):
+    """An inert receipt of a checked float64 score and draw replay.
+
+    The verifier independently repeats physical replay and scalar source
+    comparison before comparing the measured bytes. Exact remeasurement
+    binds this observation to the execution domain in its request.
+
+    Parameters
+    ----------
+    source_digest, staged_digest : str
+        The canonical digests of the original module and selected graph.
+    computation : ComputationId
+        The original nominal source entry.
+    request_digest : str
+        The exact shapes, values, directions, tapes and work limits.
+    stage : {"scored-bernoulli-tensor-replay"}
+        The checked physical stage.
+    observation_digest : str
+        The measured values, separate score channels and directional
+        actions, chronological addresses and work.
+    """
+
+    source_digest: str
+    computation: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    request_digest: str
+    stage: Literal["scored-bernoulli-tensor-replay"]
+    staged_digest: str
+    observation_digest: str
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Check the detached receipt's stage and digest shape.
+
+        Raises
+        ------
+        ValueError
+            If a stage or digest has a noncanonical form.
+        """
+        self._validate_recursive_fields()
+        _validate_native_evidence_digests(
+            self.source_digest,
+            self.request_digest,
+            self.staged_digest,
+            self.observation_digest,
+        )
+
+
+def _validate_native_evidence_digests(*digests: str) -> None:
+    """Require canonical digests for a detached native observation.
+
+    Parameters
+    ----------
+    *digests : str
+        The source, request, staged graph and measured observation digests.
+
+    Raises
+    ------
+    ValueError
+        If any digest is outside the lowercase SHA-256 format.
+    """
+    if any(re.fullmatch(r"[0-9a-f]{64}", digest) is None for digest in digests):
+        raise ValueError("native observation evidence needs lowercase SHA-256 digests")
 
 
 class EffectWeightedValueEvidence(QiecModel):
@@ -1094,6 +1154,7 @@ __all__ = [
     "EffectDerivativeRequest",
     "EffectHelperStageRecord",
     "EffectNativeObservationEvidence",
+    "EffectScoredBernoulliTensorEvidence",
     "EffectRankedObservationRequest",
     "EffectStageRecord",
     "EffectTargetClaimEvidence",

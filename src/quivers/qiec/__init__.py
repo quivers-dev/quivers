@@ -227,6 +227,7 @@ from quivers.qiec.effect_stage_schema import (
     EffectDerivativeRequest,
     EffectHelperStageRecord,
     EffectNativeObservationEvidence,
+    EffectScoredBernoulliTensorEvidence,
     EffectRankedObservationRequest,
     EffectStageRecord,
     EffectTargetClaimEvidence,
@@ -353,6 +354,11 @@ from quivers.qiec.bernoulli_tensor_axis import (
 from quivers.qiec.scored_bernoulli_tensor_replay import (
     ScoredBernoulliTensorReplay,
     check_scored_bernoulli_tensor_replay,
+)
+from quivers.qiec.scored_bernoulli_tensor_evidence import (
+    ScoredBernoulliTensorEvidenceRequest,
+    scored_bernoulli_tensor_evidence,
+    verify_scored_bernoulli_tensor_evidence,
 )
 from quivers.qiec.scoped_elaboration import (
     ScopedHandlerElaboration,
@@ -1455,6 +1461,7 @@ __all__ += [
     "EffectDerivativeRequest",
     "EffectHelperStageRecord",
     "EffectNativeObservationEvidence",
+    "EffectScoredBernoulliTensorEvidence",
     "EffectRankedObservationRequest",
     "EffectStageRecord",
     "EffectTargetClaimEvidence",
@@ -1557,6 +1564,9 @@ __all__ += [
     "BernoulliTensorAxis",
     "BernoulliTensorResult",
     "ScoredBernoulliTensorReplay",
+    "ScoredBernoulliTensorEvidenceRequest",
+    "scored_bernoulli_tensor_evidence",
+    "verify_scored_bernoulli_tensor_evidence",
     "check_scored_bernoulli_tensor_replay",
     "ScopedHandlerElaboration",
     "ScopedOperation",
