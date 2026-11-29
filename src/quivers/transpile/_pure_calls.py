@@ -17,6 +17,7 @@ without importing the planner's elaboration machinery.
 from __future__ import annotations
 
 from collections.abc import Hashable, Mapping
+from functools import cached_property
 from typing import Literal, cast
 
 from quivers.qiec.families import FAMILIES, DistributionFamily
@@ -41,9 +42,15 @@ from quivers.dsl.ast_nodes.let_expressions import (
 )
 from quivers.dsl.pure_builtins import PRIMITIVE_BUILTINS, PRIMITIVE_OPERATORS
 from quivers.qiec.canonical import sampled_element, tensor_shape, tensor_type
-from quivers.qiec.discharge import DischargedModule
-from quivers.qiec.identifiers import SourceOrigin
-from quivers.qiec.module import NamedComputation
+from quivers.qiec.discharge import (
+    DischargeObstacle,
+    DischargedModule,
+    _discharged,
+    _has_shared_state_calls,
+    _Tables,
+)
+from quivers.qiec.identifiers import ComputationId, SourceOrigin
+from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.primitives import primitive
 from quivers.qiec.effects import EffectRequest
 from quivers.qiec.terms import (
@@ -1075,13 +1082,68 @@ class Callees:
     ----------
     discharged : DischargedModule
         The module holding the computations.
+    source : QiecModule
+        The original graph, for a bounded inline alternative to shared state calls.
     """
 
-    def __init__(self, discharged: DischargedModule) -> None:
+    def __init__(self, discharged: DischargedModule, source: QiecModule) -> None:
         self.discharged = discharged
+        self._source = source
         self._computations = {
             item.name: item for item in discharged.module.computations
         }
+        companion_owners = {
+            row.computation
+            for row in discharged.rewrites
+            if row.method == "recursive-state"
+        }
+        self._state_owners = {
+            item.id: item for item in source.computations if item.id in companion_owners
+        }
+        self._inline: dict[ComputationId, NamedComputation | DischargeObstacle] = {}
+
+    @cached_property
+    def _source_tables(self) -> _Tables:
+        """Index the original checked source for the ordinary discharger."""
+        return _Tables(self._source)
+
+    def for_inlining(self, callee: NamedComputation) -> NamedComputation:
+        """Use the ordinary bounded stage when a compact graph would be unfolded.
+
+        A backend with a call representation can still use the compact graph.
+        This expression route uses the same statement and step caps as the
+        source discharger before it constructs any inlined value.
+
+        Parameters
+        ----------
+        callee : NamedComputation
+            The computation selected from the discharge graph.
+
+        Returns
+        -------
+        NamedComputation
+            The checked body to inline.
+
+        Raises
+        ------
+        CallNotLowered
+            If the original shared state installation exceeds ordinary discharge.
+        """
+        original = self._state_owners.get(callee.id)
+        if original is None:
+            return callee
+        bounded = self._inline.get(callee.id)
+        if bounded is None:
+            tables = self._source_tables
+            bounded = (
+                _discharged(original, tables)
+                if _has_shared_state_calls(original, tables)
+                else callee
+            )
+            self._inline[callee.id] = bounded
+        if isinstance(bounded, DischargeObstacle):
+            raise CallNotLowered(_discharge_reason(original, bounded))
+        return bounded
 
     def __contains__(self, name: str) -> bool:
         """Whether the module has a computation of a name.
@@ -1368,6 +1430,7 @@ def inline_call(
         raise CallNotLowered(
             f"calls `{callee.name}`, which makes requests", effects=True
         )
+    callee = computations.for_inlining(callee)
     captured = _bound_names(callee.body)
     replaced: dict[Local, Value] = {}
     bindings: list[LetBinding] = []
@@ -1588,6 +1651,11 @@ def handled_reason(owner: NamedComputation, computations: Callees) -> str:
     """
     obstacle = computations.discharged.obstacle(owner.name)
     assert obstacle is not None
+    return _discharge_reason(owner, obstacle)
+
+
+def _discharge_reason(owner: NamedComputation, obstacle: DischargeObstacle) -> str:
+    """Describe the source obstacle that prevents expression inlining."""
     line = obstacle.origin.line if obstacle.origin is not None else None
     return (
         f"calls `{owner.name}`, which {obstacle.reason}"

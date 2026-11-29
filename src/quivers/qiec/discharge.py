@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from functools import cached_property
+from graphlib import CycleError, TopologicalSorter
 from typing import Literal, cast
 
 import didactic.api as dx
@@ -40,6 +41,7 @@ from quivers.qiec.canonical import sampled_element, tensor_shape, tensor_type
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.declarations import ConstructorDecl
 from quivers.qiec.effects import (
+    EMPTY_ROW,
     EffectDef,
     EffectRequest,
     HandlerClauseDef,
@@ -49,6 +51,7 @@ from quivers.qiec.effects import (
     _has_resumption_interval,
 )
 from quivers.qiec.evidence import BranchGiven, Reflexivity
+from quivers.qiec.handler_carriers import _handler_obstacle
 from quivers.qiec.identifiers import (
     ComputationId,
     ConstructorId,
@@ -210,7 +213,8 @@ class DischargeRewrite(QiecModel):
     method : {"handler-discharge", "recursive-state"}
         The checked transformation that replaced the body.
     companions : tuple[ComputationId, ...]
-        First-order computations added by recursive state specialization.
+        First-order computations added by the recursive-state transformation.
+        The companion graph may also represent shared acyclic calls.
     """
 
     computation: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -3211,12 +3215,87 @@ def _discharged(
     return reduced
 
 
+def _has_shared_state_calls(computation: NamedComputation, tables: _Tables) -> bool:
+    """Check whether ordinary discharge would duplicate a closed state callee.
+
+    Each reachable body is inspected once. The recursive-state transform
+    independently checks its full admission conditions before rewriting.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The original definition.
+    tables : _Tables
+        The checked source definitions indexed by identity.
+
+    Returns
+    -------
+    bool
+        Whether the root installs a state handler and its acyclic handled call
+        graph has more than one source occurrence of a call to one callee.
+    """
+    installation = computation.body
+    if (
+        not isinstance(installation, Handle)
+        or computation.telescope
+        or computation.type.effects != EMPTY_ROW
+        or installation.static_arguments
+    ):
+        return False
+    handler = tables.handlers[installation.handler]
+    if (
+        not handler.parameters
+        or _handler_obstacle(handler) is not None
+        or any(
+            clause.grade not in (ResumptionGrade.LINEAR, ResumptionGrade.ZERO)
+            for clause in handler.clauses
+        )
+    ):
+        return False
+
+    pending = [(computation.id, installation.computation)]
+    seen = {computation.id}
+    dependencies: dict[ComputationId, set[ComputationId]] = {}
+    shared = False
+    while pending:
+        identity, body = pending.pop()
+        callees: set[ComputationId] = set()
+        dependencies[identity] = callees
+        for term in _subterms(body):
+            if isinstance(term, Handle | NewInstance | WithTraceAddresses):
+                return False
+            if not isinstance(term, Call) or term.effects == EMPTY_ROW:
+                continue
+            if (
+                term.effects.tail is not None
+                or len(term.effects.entries) != 1
+                or term.effects.entries[0].instance != installation.instance
+            ):
+                return False
+            callee = tables.computations[term.callee]
+            if callee.telescope:
+                return False
+            callees.add(callee.id)
+            if callee.id in seen:
+                shared = True
+            else:
+                seen.add(callee.id)
+                pending.append((callee.id, callee.body))
+    if not shared:
+        return False
+    try:
+        TopologicalSorter(dependencies).prepare()
+    except CycleError:
+        return False
+    return True
+
+
 def discharge_module(module: QiecModule) -> DischargedModule:
     """Discharge the handlers of every computation of a module.
 
-    The ordinary reduction runs first. A recursive handled call may
-    require a separate pure companion graph, which is added only when
-    the closed linear state specialization succeeds.
+    A shared acyclic call graph under an eligible state handler is
+    specialized before ordinary reduction can copy its callees. The
+    same companion transform is available after a recursion obstacle.
 
     Parameters
     ----------
@@ -3240,34 +3319,41 @@ def discharge_module(module: QiecModule) -> DischargedModule:
         if not installs_handler(computation):
             computations.append(computation)
             continue
-        result = _discharged(computation, tables)
+        result = (
+            None
+            if _has_shared_state_calls(computation, tables)
+            else _discharged(computation, tables)
+        )
+        if result is None or (
+            isinstance(result, DischargeObstacle) and result.kind == "recursion"
+        ):
+            try:
+                specialized = specialize_recursive_state(
+                    source, computation.id, max_terms=DISCHARGE_STATEMENTS
+                )
+            except StateSpecializationUnsupported:
+                if result is None:
+                    result = _discharged(computation, tables)
+            else:
+                generated = specialized.computations[len(source.computations) :]
+                companions.extend(generated)
+                rewrites.append(
+                    DischargeRewrite(
+                        computation=computation.id,
+                        method="recursive-state",
+                        companions=tuple(item.id for item in generated),
+                    )
+                )
+                computations.append(specialized.computations[index])
+                # Later installations reserve names against these companions,
+                # while checking their reachability against the source.
+                source = module.with_(
+                    computations=(*module.computations, *companions),
+                    families=specialized.families,
+                    constructors=specialized.constructors,
+                )
+                continue
         if isinstance(result, DischargeObstacle):
-            if result.kind == "recursion":
-                try:
-                    specialized = specialize_recursive_state(
-                        source, computation.id, max_terms=DISCHARGE_STATEMENTS
-                    )
-                except StateSpecializationUnsupported:
-                    pass
-                else:
-                    generated = specialized.computations[len(source.computations) :]
-                    companions.extend(generated)
-                    rewrites.append(
-                        DischargeRewrite(
-                            computation=computation.id,
-                            method="recursive-state",
-                            companions=tuple(item.id for item in generated),
-                        )
-                    )
-                    computations.append(specialized.computations[index])
-                    # Later installations reserve names against these companions,
-                    # while checking their reachability against the source.
-                    source = module.with_(
-                        computations=(*module.computations, *companions),
-                        families=specialized.families,
-                        constructors=specialized.constructors,
-                    )
-                    continue
             obstacles.append(result)
             computations.append(computation)
         else:
