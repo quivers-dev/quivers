@@ -78,6 +78,7 @@ from quivers.qiec.laws import (
     FiniteLawDecision,
     FiniteLawLimit,
     FiniteLawUnsupported,
+    FiniteValue,
     _validate_limit,
 )
 from quivers.qiec.module import (
@@ -104,6 +105,8 @@ from quivers.qiec.shared_continuation import (
     SharedForkUnsupported,
     specialize_shared_fork,
 )
+from quivers.qiec.terms import LiteralValue, Return, TupleValue
+from quivers.qiec.types import BOOL, UNIT, product_type
 
 if TYPE_CHECKING:
     from quivers.dsl.ast_nodes import Module
@@ -1090,6 +1093,126 @@ class EffectPlan:
         )
         return "reference", run_named(source, owner.name, fuel=fuel, record_trace=True)
 
+    def emit_ranked_weighted_observation(
+        self,
+        target: str,
+        algebra: FiniteAlgebra,
+        *,
+        observation: Literal["finite-answer", "addressed-trace"],
+        formal_base: FiniteAlgebra | None = None,
+        max_checks: int = 65_536,
+        max_weighted_state_cells: int = 65_536,
+        max_formal_checks: int = 65_536,
+        fuel: int = 65_536,
+    ) -> tuple[RankedWeightedEliminationCheck, bytes]:
+        """Emit the certified finite answer of a selected standalone entry.
+
+        The ranked stage evaluates the closed finite answer before emission.
+        The target receives one checked constant definition with the
+        original computation identity. This artifact represents the
+        returned value. Complete addressed execution belongs to the
+        original source machine.
+
+        Parameters
+        ----------
+        target : str
+            The public backend key for the selected answer definition.
+        algebra : FiniteAlgebra
+            The exact semiring for the source's weighted clause.
+        observation : {"finite-answer", "addressed-trace"}
+            The artifact can answer a finite-answer observation. An
+            addressed-trace request receives a target-stage refusal.
+        formal_base : FiniteAlgebra or None
+            An optional base for the finite answer's checked formal coefficients.
+        max_checks, max_weighted_state_cells, max_formal_checks : int
+            The operator proof, state-cell and formal dual bounds.
+        fuel : int
+            The machine step bound per checked call during tabulation.
+
+        Returns
+        -------
+        tuple[RankedWeightedEliminationCheck, bytes]
+            The selected finite stage and its emitted answer definition.
+            Formal coefficients describe the finite algebra observation.
+
+        Raises
+        ------
+        ValueError
+            If the source identity, observation or a bound is invalid.
+        UnsupportedConstruct
+            If the requested stage or definition cannot be emitted.
+        FiniteLawUnsupported
+            If the selected factor is outside the supported ranked fragment.
+        FiniteAlgebraLawError
+            If the requested finite proof has an exact counterexample.
+        FiniteLawLimit
+            If tabulation or its proof exhausts a bound.
+        """
+        from panproto import PanprotoError
+
+        from quivers.transpile._api import UnsupportedConstruct
+        from quivers.transpile._entry import _emit_target, available_targets
+        from quivers.transpile.ir import IRProgram
+        from quivers.transpile.qiec_ir import project_for_target
+
+        source = self.bundle.module
+        owner = next(
+            (item for item in source.computations if item.id == self.computation), None
+        )
+        if owner is None:
+            raise ValueError("the effect plan does not name a source computation")
+        targets = available_targets()
+        if target not in targets:
+            raise UnsupportedConstruct(
+                target, [f"target:unknown:{target}:{','.join(targets)}"]
+            )
+        if observation == "addressed-trace":
+            raise UnsupportedConstruct(
+                f"qvr-{target}",
+                [f"qiec:target-stage:ranked-addressed-trace:{owner.name}"],
+            )
+        if observation != "finite-answer":
+            raise ValueError(f"unknown ranked weighted observation {observation!r}")
+        if source.entries or source.gap:
+            raise UnsupportedConstruct(
+                f"qvr-{target}",
+                [f"qiec:target-stage:ranked-answer-standalone:{owner.name}"],
+            )
+
+        proof = self.check_ranked_weighted_elimination(
+            algebra,
+            formal_base=formal_base,
+            max_checks=max_checks,
+            max_weighted_state_cells=max_weighted_state_cells,
+            max_formal_checks=max_formal_checks,
+            fuel=fuel,
+        )
+        (answer,) = proof.tabulation.result.factor.cells
+        returned = owner.with_(body=Return(value=_ranked_answer_value(answer)))
+        projected = QiecModule(
+            module=source.module,
+            source_protocol=source.source_protocol,
+            computations=(returned,),
+        )
+        discharge = discharge_module(projected)
+        ir = project_for_target(projected, discharge, target)
+        target_plan = IRProgram(name=ir.module, inputs=(), body=(), module=ir)
+        if target not in _HELPER_MANIFEST_TARGETS or tuple(
+            row.computation
+            for row in _emitted_helper_stages(target_plan, target, projected, discharge)
+        ) != (self.computation,):
+            raise UnsupportedConstruct(
+                f"qvr-{target}",
+                [f"qiec:target-stage:ranked-answer-not-defined:{owner.name}"],
+            )
+        try:
+            artifact = _emit_target(target_plan, target)
+        except PanprotoError as error:
+            raise UnsupportedConstruct(
+                f"qvr-{target}", [f"qiec:target-emission:{type(error).__name__}"]
+            ) from error
+        return proof, artifact
+
     def check_ranked_weighted_elimination(
         self,
         algebra: FiniteAlgebra,
@@ -1734,6 +1857,33 @@ class EffectPlan:
                 "target claim evidence requires the plan's checked claim request"
             )
         return request
+
+
+def _ranked_answer_value(answer: FiniteValue) -> LiteralValue | TupleValue:
+    """Reify an exact finite value with its canonical QIEC type.
+
+    Parameters
+    ----------
+    answer : FiniteValue
+        A cell in the checked Boolean, unit or product carrier.
+
+    Returns
+    -------
+    LiteralValue or TupleValue
+        The closed scalar or product value for target projection.
+    """
+    if isinstance(answer, tuple):
+        items = tuple(_ranked_answer_value(item) for item in answer)
+        return TupleValue(
+            items=items,
+            result_type=product_type(
+                *(
+                    item.type if isinstance(item, LiteralValue) else item.result_type
+                    for item in items
+                )
+            ),
+        )
+    return LiteralValue(value=answer, type=UNIT if answer is None else BOOL)
 
 
 def _native_jvp_outcome(
