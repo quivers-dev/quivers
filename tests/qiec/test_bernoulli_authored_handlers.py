@@ -1,12 +1,17 @@
 """Addressed finite Bernoulli laws before and after checked handler discharge."""
 
+from dataclasses import replace
 from fractions import Fraction
 from itertools import product
+from math import prod
 
 import pytest
+import torch
 
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
+    BernoulliRowReplay,
+    BernoulliTensorAxis,
     Bind,
     Handle,
     If,
@@ -18,6 +23,7 @@ from quivers.qiec import (
     discharge_module,
     dumps,
     loads,
+    plan_bernoulli_batch,
 )
 from quivers.qiec.bernoulli_estimators import plan_bernoulli_gradient
 from quivers.qiec.differentiation import ExactJvp
@@ -85,10 +91,10 @@ def checked():
     return source, lowered.module, policies
 
 
-def _oracle(site):
+def _oracle(site, point=_POINT, direction=_DIRECTION):
     """Enumerate the four independently addressed draws with rational arithmetic."""
-    p, q = _POINT
-    dp, dq = _DIRECTION
+    p, q = point
+    dp, dq = direction
     histories = {}
     for first, second in product((False, True), repeat=2):
         p_first, d_first = (p, dp) if first else (1 - p, -dp)
@@ -231,3 +237,134 @@ def test_work_and_effect_boundaries_still_refuse(checked):
         plan_bernoulli_gradient(
             effectful, _entry(effectful).id, _POINT, _DIRECTION, policies
         )
+
+
+def test_discharged_fixed_shots_can_run_on_one_physical_tensor_axis():
+    source = (
+        _SOURCE.replace(
+            "        if coin then\n            return q + v\n        else\n"
+            "            return q * v",
+            "        return q * v + real(coin) * (q + v - q * v)",
+        )
+        .replace(
+            "define subject(",
+            "define flip(v : Real) : Bool !{random} =\n"
+            '    perform random.sample[Bool](site("coin"), Bernoulli(v))\n\n'
+            "define subject(",
+        )
+        .replace(
+            '        let coin <- perform random.sample[Bool](site("coin"), Bernoulli(v))',
+            "        let coin <- flip(v)",
+        )
+    )
+    module = _checked(source)
+    discharged = discharge_module(module)
+    assert discharged.obstacle("subject") is None
+    staged = discharged.module
+    owner = _entry(staged)
+    axis = BernoulliTensorAxis(staged, owner.id, "Items", 0)
+    with pytest.raises(JvpUnsupported, match="Handle"):
+        BernoulliTensorAxis(module, owner.id, "Items", 0)
+    flip = next(item for item in module.computations if item.name == "flip")
+    assert isinstance(flip.body, Perform)
+    site = flip.body.request.origin.static_site
+    policies = (SiteEstimator(site=site, estimator="enumerate"),)
+    addresses = tuple(
+        (str(site), (("call", f"flip#{ordinal + 1}"),), (ordinal,))
+        for ordinal in range(2)
+    )
+    points = (_POINT, (Fraction(3, 8), Fraction(-1, 5)))
+    directions = (_DIRECTION, (3, Fraction(5, 7)))
+    batch = plan_bernoulli_batch(staged, owner.id, "Items", (), points, policies)
+    assert batch.shape == addresses
+    oracles, moments = [], []
+    for point, direction in zip(points, directions, strict=True):
+        law = {
+            tuple(zip(addresses, (bit for _address, bit in history), strict=True)): (
+                mass,
+                value,
+            )
+            for history, (mass, value) in _oracle(site, point, direction).items()
+        }
+        moment = ExactJvp(
+            sum(mass.value * value.value for mass, value in law.values()),
+            sum(
+                mass.tangent * value.value + mass.value * value.tangent
+                for mass, value in law.values()
+            ),
+        )
+        for graph in (module, staged):
+            plan = plan_bernoulli_gradient(graph, owner.id, point, direction, policies)
+            assert plan.exact == moment
+            assert {
+                history: (mass, value)
+                for history, mass, value in _prior_histories(plan.tree)
+            } == law
+        oracles.append(law)
+        moments.append(moment)
+
+    def tensor(values):
+        return torch.tensor(tuple(map(float, values)), dtype=torch.float64)
+
+    shared = tensor(())
+    parameters = torch.stack([tensor(point) for point in points])
+    seed = torch.stack([tensor(direction) for direction in directions])
+    accumulated_values, accumulated_tangents = (
+        torch.zeros_like(parameters[0]),
+        torch.zeros_like(parameters[0]),
+    )
+    total_mass = Fraction(0)
+    for histories in product(*oracles):
+        tapes = tuple(
+            BernoulliRowReplay(axis="Items", ordinal=ordinal, choices=history)
+            for ordinal, history in enumerate(histories)
+        )
+        atoms = tuple(
+            law[history] for law, history in zip(oracles, histories, strict=True)
+        )
+        masses, values = zip(*atoms, strict=True)
+        expected_mass = prod(mass.value for mass in masses)
+        exact = batch.replay(tapes)
+        assert exact.probability == expected_mass
+        assert exact.linearization.values == tuple(value.value for value in values)
+        assert exact.linearization.jvp((), directions) == tuple(
+            value.tangent for value in values
+        )
+        physical = axis.replay(shared, parameters, tapes)
+        assert physical.tapes == exact.tapes
+        assert physical.source_passes == 1
+
+        def evaluate(rows):
+            result = axis.replay(shared, rows, tapes)
+            return result.values, result.log_scores.sum(dim=1)
+
+        (returns, scores), (gradients, scores_jvp) = torch.func.jvp(
+            evaluate, (parameters,), (seed,)
+        )
+        torch.testing.assert_close(returns, tensor(value.value for value in values))
+        torch.testing.assert_close(gradients, tensor(value.tangent for value in values))
+        torch.testing.assert_close(scores.exp(), tensor(mass.value for mass in masses))
+        torch.testing.assert_close(
+            scores_jvp, tensor(mass.tangent / mass.value for mass in masses)
+        )
+        physical_mass = scores.sum().exp()
+        accumulated_values += physical_mass * returns
+        accumulated_tangents += physical_mass * (gradients + returns * scores_jvp.sum())
+        total_mass += expected_mass
+    assert total_mass == 1
+    torch.testing.assert_close(
+        accumulated_values, tensor(moment.value for moment in moments)
+    )
+    torch.testing.assert_close(
+        accumulated_tangents, tensor(moment.tangent for moment in moments)
+    )
+
+    changed = []
+    for tape in tapes:
+        first, second = tape.choices
+        (static, calls, _), bit = second
+        changed.append(replace(tape, choices=(first, ((static, calls, (0,)), bit))))
+    with pytest.raises(ValueError, match="original addresses"):
+        batch.replay(tuple(changed))
+    with pytest.raises(ValueError, match="original request order"):
+        axis.replay(shared, parameters, tuple(changed))
