@@ -126,6 +126,7 @@ QIEC_SURFACE: frozenset[str] = frozenset(
         "effect_decl",
         "effect_instance_decl",
         "effect_law_decl",
+        "rational_derivative_decl",
         "scoped_operation_decl",
         "handler_interchange_decl",
         "handler_decl",
