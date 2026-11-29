@@ -63,10 +63,11 @@ class ScopedOperation:
     name : str
         The source name of the scoped operation.
     body_type : ComputationType
-        The exact authored type of the computation argument, with one
-        named effect instance.
+        The exact authored type of the computation argument, with a
+        closed row of named effect instances.
     result_type : ComputationType
-        The type of the elaborated operation, with an empty effect row.
+        The type of the elaborated operation, with the selected
+        instance removed from the body row.
     arguments : tuple[TypeExpr, ...]
         The scalar value arguments available to an implementation.
     """
@@ -239,8 +240,9 @@ def elaborate_static_scope(
 
     The authored region remains the exact child of the handler. Its
     computation and original source provenance are available to the
-    ordinary evaluator, discharge and serialization. The compile-time
-    operation and elaborator disappear.
+    ordinary evaluator, discharge and serialization. The result row
+    retains every body instance except the one handled here. The
+    compile-time operation and elaborator disappear.
 
     Parameters
     ----------
@@ -272,25 +274,25 @@ def elaborate_static_scope(
     """
     registry = validate_module(module)
     body_row = operation.body_type.effects
-    if (
-        body_row.tail is not None
-        or len(body_row.entries) != 1
-        or body_row.entries[0].instance != elaboration.instance
-    ):
+    if body_row.tail is not None:
+        raise KernelError(
+            f"scoped operation {operation.name!r} needs a closed body row"
+        )
+    if not body_row.contains(elaboration.instance):
         raise KernelError(
             f"scoped operation {operation.name!r} needs its declared named instance"
         )
     if (
         operation.body_type.result not in _SCALAR_TYPES
         or operation.result_type.result != operation.body_type.result
-        or operation.result_type.effects != EMPTY_ROW
+        or operation.result_type.effects != body_row.without(elaboration.instance)
         or any(item not in _SCALAR_TYPES for item in operation.arguments)
     ):
         raise KernelError(
-            f"scoped operation {operation.name!r} needs scalar types and a closed result row"
+            f"scoped operation {operation.name!r} needs scalar types and its declared closed result row"
         )
     capture_context = _capture_context(captures, context)
-    _check_term(body, instances=(elaboration.instance,))
+    _check_term(body, instances=frozenset(entry.instance for entry in body_row.entries))
     if infer_computation(body, registry, capture_context) != operation.body_type:
         raise KernelError("the static scope body does not match its declared type")
     for argument in arguments:
