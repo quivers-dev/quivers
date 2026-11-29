@@ -10,14 +10,43 @@ from quivers.core.relations import ContextualEditChannel
 from quivers.core.relations.conditional import ConditionalStringQuery
 from quivers.qiec import evaluator
 from tests import test_sequence_particles as particle_oracle
-from tests.evidence.checks import roadmap_graphs
+from tests.evidence.checks import roadmap_effects, roadmap_graphs
 from tests.evidence.conformance import parameters, run
+from tests.qiec import test_bernoulli_cases as bernoulli_case
 
 
 @pytest.mark.parametrize("name", parameters("roadmap"))
 def test_check(name: str) -> None:
     """Run one registered check."""
     run(name)
+
+
+def test_addressed_oracle_rejects_a_value_preserving_duplicate_draw(monkeypatch):
+    """The ignored extra source draw changes the full law on the right arm."""
+    mutant = bernoulli_case._mutated_source("duplicate_draw")
+    monkeypatch.setattr(bernoulli_case, "_SOURCE", mutant)
+    with pytest.raises(AssertionError, match="original addressed finite law differs"):
+        run(roadmap_effects.CHECK)
+
+
+def test_addressed_replay_refuses_a_lost_call_frame():
+    """Keep the same choices and row layout while shortening local addresses."""
+    _, discharged, owner, policies = roadmap_effects._case()
+    batch, axis = roadmap_effects._axes(discharged, owner, policies)
+    tapes = tuple(paths[0].tape for paths in batch.paths)
+    replay = batch.replay(tapes)
+    shared = bernoulli_case._tensor([])
+    rows = bernoulli_case._tensor(bernoulli_case._POINTS)
+    assert axis.replay(shared, rows, tapes).tapes == replay.tapes
+    mutant = []
+    for tape in tapes:
+        (((site, calls, shots), bit),) = tape.choices
+        assert calls
+        mutant.append(replace(tape, choices=(((site, calls[1:], shots), bit),)))
+    with pytest.raises(ValueError, match="original addresses"):
+        batch.replay(tuple(mutant))
+    with pytest.raises(ValueError, match="original request order"):
+        axis.replay(shared, rows, tuple(mutant))
 
 
 def test_projective_oracle_rejects_unrestricted_tree_kernel(

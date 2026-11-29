@@ -9,7 +9,8 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
-from quivers.qiec.contracts import DerivativeSemantics
+from quivers.qiec.contracts import DerivativeSemantics, Rational
+from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.effect_law_schema import EffectLawEvidence, EffectLawObligation
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
 from quivers.qiec.identifiers import ComputationId
@@ -334,6 +335,188 @@ class EffectTargetHelperEvidence(QiecModel):
         return self.emission.external_derivative
 
 
+type _NativeJvpOutcome = tuple[Rational, Rational] | str
+type _RuleDomain = tuple[tuple[tuple[int, ...], Rational], ...]
+
+
+class EffectDerivativeRequest(QiecModel):
+    """Independently select the target and exact derivative checks to verify.
+
+    Parameters
+    ----------
+    target : str
+        The requested public target key.
+    arguments, direction : tuple of Rational or None
+        A point and tangent in positional parameter order. An empty tuple
+        requests the scalar check for a computation with no parameters.
+    rule : RationalDerivativeDeclaration or None
+        The nominal source action to check.
+    fuel, max_rule_work : int
+        Reference steps per evaluation and symbolic work for the rule check.
+    """
+
+    target: str
+    arguments: tuple[Rational, ...] | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    direction: tuple[Rational, ...] | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    rule: RationalDerivativeDeclaration | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    fuel: int = 65_536
+    max_rule_work: int = 65_536
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Check the request's coordinates and exact bounds.
+
+        Raises
+        ------
+        ValueError
+            If the target, bounds or derivative request are missing or malformed.
+        """
+        self._validate_recursive_fields()
+        if not self.target.strip():
+            raise ValueError("a derivative request needs a target")
+        if (self.arguments is None) != (self.direction is None) or (
+            self.arguments is not None
+            and self.direction is not None
+            and len(self.arguments) != len(self.direction)
+        ):
+            raise ValueError("derivative point and direction need equal arity")
+        if self.arguments is None and self.rule is None:
+            raise ValueError("a derivative request needs a point or a source rule")
+        if any(
+            type(bound) is not int or bound < 1
+            for bound in (self.fuel, self.max_rule_work)
+        ):
+            raise ValueError("derivative check bounds must be positive integers")
+
+
+class EffectTargetDerivativeEvidence(QiecModel):
+    """Exact QIEC derivative observations paired with one target receipt.
+
+    A native comparison evaluates the two QIEC graphs at the requested
+    point and tangent. A rational rule decision concerns the original
+    source on the nonzero domain of its recorded polynomial. Checking
+    either observation leaves the external derivative unverified.
+
+    Parameters
+    ----------
+    emission : EffectTargetEvidence
+        The selected target artifact or named export refusal.
+    request : EffectDerivativeRequest
+        The exact independently selected checks and bounds.
+    native_source, native_staged : tuple of Rational or str or None
+        Each result as (value, tangent) or the graph's reference refusal.
+    native_obstacle : str or None
+        Why the requested comparison lacks a comparable emitted stage.
+    rule_status : str or None
+        The source rule's checked, refuted or unresolved status.
+    rule_domain : tuple or None
+        The exact domain polynomial's (exponents, coefficient) terms.
+    rule_obstacle : str or None
+        The source rule's obstacle when its check is unresolved.
+    """
+
+    emission: EffectTargetEvidence = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    request: EffectDerivativeRequest = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    native_source: _NativeJvpOutcome | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    native_staged: _NativeJvpOutcome | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    native_obstacle: str | None = None
+    rule_status: _ClaimStatus | None = None
+    rule_domain: _RuleDomain | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    rule_obstacle: str | None = None
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Require complete outcomes for the requested checks.
+
+        Raises
+        ------
+        ValueError
+            If a target or check result disagrees with the record's request.
+        """
+        self._validate_recursive_fields()
+        if self.emission.target != self.request.target:
+            raise ValueError("derivative evidence names another target")
+        native = (self.native_source, self.native_staged)
+        blocked = self.emission.projection in (None, "program-plan")
+        if self.request.arguments is None:
+            valid_native = native == (None, None) and self.native_obstacle is None
+        elif blocked:
+            valid_native = native == (None, None) and bool(self.native_obstacle)
+        else:
+            valid_native = (
+                all(item is not None for item in native)
+                and self.native_obstacle is None
+            )
+        if not valid_native:
+            raise ValueError(
+                "derivative evidence needs the requested native observations or stage obstacle"
+            )
+        if any(
+            isinstance(reason, str) and not reason.strip()
+            for reason in (*native, self.native_obstacle, self.rule_obstacle)
+        ):
+            raise ValueError("a derivative obstacle needs a reason")
+
+        if self.request.rule is None:
+            valid_rule = (
+                self.rule_status is None
+                and self.rule_domain is None
+                and self.rule_obstacle is None
+            )
+        elif self.rule_status == "unresolved":
+            valid_rule = self.rule_domain is None and self.rule_obstacle is not None
+        else:
+            valid_rule = (
+                self.rule_status is not None
+                and self.rule_domain is not None
+                and self.rule_obstacle is None
+            )
+        if not valid_rule:
+            raise ValueError(
+                "derivative evidence needs the requested rule decision or obstacle"
+            )
+
+    @property
+    def native_status(self) -> _ClaimStatus | None:
+        """Report the result of the exact comparison when requested.
+
+        Returns
+        -------
+        str or None
+            Agreement, disagreement, unresolved comparison or no request.
+        """
+        if self.request.arguments is None:
+            return None
+        if not isinstance(self.native_source, tuple) or not isinstance(
+            self.native_staged, tuple
+        ):
+            return "unresolved"
+        return "checked" if self.native_source == self.native_staged else "refuted"
+
+    @property
+    def external_derivative(self) -> DerivativeSemantics:
+        """Read the external scope of the underlying emission.
+
+        Returns
+        -------
+        DerivativeSemantics
+            The existing external-unverified or export-refused observation.
+        """
+        return self.emission.external_derivative
+
+
 class EffectClaimRecord(QiecModel):
     """One requested returned-value check with its independently observed status.
 
@@ -475,9 +658,11 @@ def _validate_claim_limits(max_assignments: int, max_work: int, fuel: int) -> No
 
 __all__ = [
     "EffectClaimRecord",
+    "EffectDerivativeRequest",
     "EffectHelperStageRecord",
     "EffectStageRecord",
     "EffectTargetClaimEvidence",
+    "EffectTargetDerivativeEvidence",
     "EffectTargetEvidence",
     "EffectTargetHelperEvidence",
 ]

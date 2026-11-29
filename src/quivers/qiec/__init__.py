@@ -214,9 +214,11 @@ from quivers.qiec.effect_plan import (
 )
 from quivers.qiec.effect_stage_schema import (
     EffectClaimRecord,
+    EffectDerivativeRequest,
     EffectHelperStageRecord,
     EffectStageRecord,
     EffectTargetClaimEvidence,
+    EffectTargetDerivativeEvidence,
     EffectTargetEvidence,
     EffectTargetHelperEvidence,
 )
@@ -1358,9 +1360,11 @@ __all__ += [
     "EffectLawReport",
     "EffectPlan",
     "EffectClaimRecord",
+    "EffectDerivativeRequest",
     "EffectHelperStageRecord",
     "EffectStageRecord",
     "EffectTargetClaimEvidence",
+    "EffectTargetDerivativeEvidence",
     "EffectTargetEvidence",
     "EffectTargetHelperEvidence",
     "EffectTargetReport",
