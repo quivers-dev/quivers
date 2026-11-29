@@ -12,11 +12,13 @@ from operator import add, mul
 import torch
 
 from quivers.core.algebras import (
+    BOOLEAN,
     LOG_PROB,
     MARKOV,
     FreeSemimodule,
     LogProbAlgebra,
     MarkovAlgebra,
+    OrderPreservingSemiring,
     Semiring,
 )
 from quivers.core.carriers import ExpectationSemiring
@@ -30,6 +32,7 @@ from quivers.core.relations.queries import (
     _trim_paths,
 )
 from quivers.core.relations.topology import RelationTopology, Words
+from quivers.core.signed_log import SignedLogDualSemiring
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +76,29 @@ class PathStatistics:
     log_normalizer: torch.Tensor
     entropy: torch.Tensor
     expected_cost: torch.Tensor | None
+
+
+@dataclass(frozen=True, slots=True)
+class PathStatisticRightAction:
+    """A scalar path statistic and its action along an explicit affine ray.
+
+    At an entropy support opening of first order, the value is defined
+    and the right derivative is positive infinity. The reason is given
+    in `missing` and the finite `tangent` is absent.
+
+    Parameters
+    ----------
+    value
+        The scalar statistic at the base point.
+    tangent
+        The finite directional action, if available.
+    missing
+        The reason that the direction has no finite action, if any.
+    """
+
+    value: torch.Tensor
+    tangent: torch.Tensor | None
+    missing: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +194,26 @@ class _Chart:
     ) -> tuple[torch.Tensor, torch.Tensor]:
         visits: list[torch.Tensor] = []
         total = self.plan.evaluate(weights, algebra, visits=visits)
+        return total, torch.cat(visits) if visits else weights[:0]
+
+    def evaluate_acyclic(
+        self, weights: torch.Tensor, algebra: OrderPreservingSemiring
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Evaluate packed values and visits when no closure is required.
+
+        Parameters
+        ----------
+        weights, algebra
+            The original slot weights and their packed execution algebra.
+
+        Returns
+        -------
+        tuple
+            The packed total and all packed visits in the chart's order.
+        """
+        assert not self.plan.closures
+        visits: list[torch.Tensor] = []
+        total = self.plan.packed.evaluate(weights, algebra, visits=visits)
         return total, torch.cat(visits) if visits else weights[:0]
 
 
@@ -630,6 +676,198 @@ class _PathWalks:
         )
         return PathStatistics(normalizer, entropy, costs)
 
+    def statistic_right_action(
+        self,
+        weights: torch.Tensor,
+        direction: torch.Tensor,
+        algebra: Semiring,
+        groups: tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None],
+    ) -> PathStatisticRightAction:
+        """Evaluate one fixed-word statistic along an affine raw weight ray.
+
+        Parameters
+        ----------
+        weights, direction, algebra
+            The live slot weights and one finite direction in Markov
+            coordinates. A zero slot must have a nonnegative direction.
+        groups
+            Fixed scalar costs on the original initial marks, arcs and
+            final marks. Three absent groups select path entropy.
+
+        Returns
+        -------
+        PathStatisticRightAction
+            The statistic and its finite right action, or the entropy
+            value and named missing action at a first-order opening.
+
+        Raises
+        ------
+        TypeError
+            If the weights are outside the float64 Markov fragment.
+        ValueError
+            If the direction is inadmissible or the path mass is zero.
+        ProductiveEpsilonCycleError
+            If the explicitly differentiated observation is cyclic.
+        FloatingPointError
+            If a required signed log or finite entropy action does not fit.
+        """
+        if (
+            _probability_algebra(weights, algebra) is not MARKOV
+            or weights.dtype != torch.float64
+        ):
+            raise TypeError("path right action requires float64 raw Markov weights")
+        if (
+            direction.shape != weights.shape
+            or direction.dtype != weights.dtype
+            or direction.device != weights.device
+            or not bool(torch.isfinite(direction).all())
+            or bool(((weights == 0) & (direction < 0)).any())
+        ):
+            raise ValueError(
+                "path right action requires a finite admissible affine direction"
+            )
+        if self._cyclic:
+            raise ProductiveEpsilonCycleError(
+                "path right action requires an acyclic productive observation"
+            )
+        if any(group is not None for group in groups):
+            return self._cost_right_action(weights, direction, groups)
+        return self._entropy_right_action(weights, direction)
+
+    def _cost_right_action(
+        self,
+        weights: torch.Tensor,
+        direction: torch.Tensor,
+        groups: tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None],
+    ) -> PathStatisticRightAction:
+        """Contract a signed dual numerator over the original marked events.
+
+        Parameters
+        ----------
+        weights, direction
+            Finite raw Markov coordinates and their admitted affine ray.
+        groups
+            One optional fixed scalar cost for every occurrence group.
+
+        Returns
+        -------
+        PathStatisticRightAction
+            The normalized signed expectation and its raw right action.
+
+        Raises
+        ------
+        ValueError
+            If the cost tensors or the path normalizer are invalid.
+        FloatingPointError
+            If the signed log reduction cannot resolve the result.
+        """
+        carrier = SignedLogDualSemiring()
+        dual = carrier.from_linear(weights, direction)
+        total, prefix = self._forward.evaluate_acyclic(dual, carrier)
+        primal, _ = carrier.parts(total)
+        _require_normalizer(primal[1], LOG_PROB)
+        _, suffix = self._backward.evaluate_acyclic(dual, carrier)
+        events = self._events
+        unit = carrier.unit_like((1,), dual)
+        masses = carrier.tensor_op(
+            carrier.tensor_op(
+                _take(torch.cat((prefix, unit)), events.prefix),
+                _take(dual, events.slots),
+            ),
+            _take(torch.cat((suffix, unit)), events.suffix),
+        )
+        sizes = (
+            len(self._topology.initial),
+            len(self._topology.arcs),
+            len(self._topology.final),
+        )
+        rows = []
+        for group, size, indices in zip(
+            groups, sizes, events.original_ids, strict=True
+        ):
+            if group is None:
+                rows.append(weights.new_zeros(len(indices)))
+            else:
+                if (
+                    group.shape != (size,)
+                    or group.dtype != weights.dtype
+                    or group.device != weights.device
+                    or not bool(torch.isfinite(group).all())
+                ):
+                    raise ValueError(
+                        "path right action needs one fixed float64 cost per occurrence"
+                    )
+                rows.append(_take(group.detach(), indices))
+        costs = torch.cat(rows)
+        features = carrier.from_linear(costs, torch.zeros_like(costs))
+        numerator = carrier.join(carrier.tensor_op(masses, features), dim=0)
+        value, tangent = carrier.to_linear(carrier.positive_quotient(numerator, total))
+        return PathStatisticRightAction(value, tangent)
+
+    def _entropy_right_action(
+        self, weights: torch.Tensor, direction: torch.Tensor
+    ) -> PathStatisticRightAction:
+        """Detect exact first-order support openings before finite entropy AD.
+
+        Parameters
+        ----------
+        weights, direction
+            The raw Markov coordinates of the acyclic observation and their
+            admitted affine direction.
+
+        Returns
+        -------
+        PathStatisticRightAction
+            The entropy and its finite right action when no accepting
+            path gains mass of first order.
+
+        Raises
+        ------
+        ValueError
+            If no path has positive mass at the base point.
+        FloatingPointError
+            If the finite action is outside working precision.
+        """
+        positive = weights > 0
+        total, prefix = self._forward.evaluate_acyclic(positive, BOOLEAN)
+        if not bool(total):
+            raise ValueError("path operation requires a positive finite normalizer")
+        _, suffix = self._backward.evaluate_acyclic(positive, BOOLEAN)
+        events = self._events
+        unit = torch.ones(1, dtype=torch.bool, device=weights.device)
+        opening = (
+            _take(torch.cat((prefix, unit)), events.prefix)
+            & _take(torch.cat((suffix, unit)), events.suffix)
+            & _take(~positive & (direction > 0), events.slots)
+        )
+
+        def entropy(all_weights: torch.Tensor) -> torch.Tensor:
+            """Evaluate the same log-domain entropy on this graph.
+
+            Parameters
+            ----------
+            all_weights
+                The raw Markov weights on the fixed observation.
+
+            Returns
+            -------
+            torch.Tensor
+                The entropy of the normalized path law in nats.
+            """
+            return self.statistics(all_weights, MARKOV, None, None, None).entropy
+
+        if bool(opening.any()):
+            return PathStatisticRightAction(
+                entropy(weights), None, "entropy support opens at first order"
+            )
+        pair = torch.func.jvp(entropy, (weights,), (direction,))
+        value, tangent = pair[0], pair[1]
+        if not bool(torch.isfinite(tangent)):
+            raise FloatingPointError(
+                "path entropy right action exceeds float64 precision"
+            )
+        return PathStatisticRightAction(value, tangent)
+
     def counts(self, weights: torch.Tensor, algebra: Semiring) -> ArcCounts:
         algebra = _probability_algebra(weights, algebra)
         normalizer, prefix = self._forward.evaluate(weights, algebra)
@@ -763,4 +1001,4 @@ class _PathWalks:
         return total, moments
 
 
-__all__ = ["ArcCounts", "PathStatistics", "RelationPath"]
+__all__ = ["ArcCounts", "PathStatisticRightAction", "PathStatistics", "RelationPath"]
