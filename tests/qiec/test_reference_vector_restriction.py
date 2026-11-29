@@ -6,8 +6,10 @@ import random
 import pytest
 import torch
 
-from quivers.qiec.distributions import HostLaw
+from quivers.qiec._atoms import log_atom_mass
 from quivers.qiec._interval import log_interval_mass
+from quivers.qiec.distributions import HostLaw
+from quivers.qiec.reference_support import DistributionError
 
 
 @pytest.mark.parametrize("batch,event", [((), (2, 3)), ((2,), (3,))])
@@ -75,3 +77,84 @@ def test_point_mass_reference_uses_exact_singletons_without_float_rounding():
     large = HostLaw(family="PointMass", arguments={"value": 2**53 + 1})
     assert large.sample(random.Random(1)) == 2**53 + 1
     assert large.log_prob(2**53) == -math.inf
+
+
+def test_normalize_refuses_a_zero_mass_base_at_each_numeric_query():
+    atom = HostLaw(family="PointMass", arguments={"value": 2.0})
+    empty = HostLaw(
+        family="Restrict",
+        arguments={"base": atom, "low": 2.0, "high": 2.0, "lower_closed": False},
+    )
+    law = HostLaw(family="Normalize", arguments={"base": empty})
+    assert empty.log_mass() == -math.inf
+    for query in (
+        law.log_mass,
+        lambda: law.log_prob(2.0),
+        lambda: law.log_prob(3.0),
+        lambda: law.sample(random.Random(7)),
+        lambda: log_atom_mass(law, 2.0),
+        lambda: log_atom_mass(law, 3.0),
+        lambda: log_interval_mass(law, 1.0, 3.0),
+        lambda: log_interval_mass(law, 2.0, 2.0, lower_closed=False),
+    ):
+        with pytest.raises(DistributionError, match="finite positive measure mass"):
+            query()
+
+    mixture = HostLaw(
+        family="Mixture", arguments={"weights": (1.0, 0.0), "component": (atom, law)}
+    )
+    assert mixture.log_mass() == 0.0
+    assert mixture.log_prob(2.0) == 0.0
+    assert mixture.sample(random.Random(7)) == 2.0
+    active_mixture = mixture.with_(
+        arguments={"weights": (1.0, 1.0), "component": (atom, law)}
+    )
+    with pytest.raises(DistributionError, match="finite positive measure mass"):
+        active_mixture.log_mass()
+
+
+def test_normalize_checks_each_batch_position_and_preserves_empty_products():
+    atoms = HostLaw(family="PointMass", arguments={"value": (2.0, 3.0)}, batch=(2,))
+    raw = HostLaw(
+        family="Restrict",
+        arguments={"base": atoms, "low": 2.0, "high": 2.0},
+        batch=(2,),
+    )
+    law = HostLaw(family="Normalize", arguments={"base": raw}, batch=(2,))
+    assert raw.log_mass(1) == (0.0, -math.inf)
+    assert law.at((0,)).log_mass() == 0.0
+    with pytest.raises(DistributionError, match="finite positive measure mass"):
+        law.log_mass(1)
+    independent = HostLaw(
+        family="Independent",
+        arguments={"base": raw, "reinterpreted_batch_ndims": 1},
+    )
+    with pytest.raises(DistributionError, match="finite positive measure mass"):
+        HostLaw(family="Normalize", arguments={"base": independent}).log_mass()
+    with pytest.raises(DistributionError, match="finite positive measure mass"):
+        HostLaw(family="Normalize", arguments={"base": law.at((1,))}).log_mass()
+    empty_product = law.with_(batch=(0,))
+    assert empty_product.log_mass() == 0.0
+    assert empty_product.log_mass(1) == ()
+    assert empty_product.log_prob((), keep_batch=True) == ()
+    assert empty_product.sample(random.Random(7)) == ()
+
+
+def test_normalize_does_not_exponentiate_log_mass_to_check_positivity():
+    atom = HostLaw(family="PointMass", arguments={"value": 3.0})
+    tiny = HostLaw(
+        family="Mixture",
+        arguments={"weights": (1e-300,), "component": (atom,)},
+        batch=(2,),
+        ranks={"weights": 1, "component": 1},
+    )
+    independent = HostLaw(
+        family="Independent",
+        arguments={"base": tiny, "reinterpreted_batch_ndims": 1},
+    )
+    assert independent.log_mass() == pytest.approx(2.0 * math.log(1e-300))
+    assert math.exp(independent.log_mass()) == 0.0
+    law = HostLaw(family="Normalize", arguments={"base": independent})
+    assert law.log_mass() == 0.0
+    assert law.log_prob((3.0, 3.0)) == 0.0
+    assert law.sample(random.Random(7)) == (3.0, 3.0)
