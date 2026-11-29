@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Disjoint tensor replay.** Replay two checked constructor cohorts with distinct original request addresses through an explicit EffectPlan option.
+- **Regular nested nominal guards.** Differentiate the lowered first tangent through a strict rational comparison at regular points.
 - **Mixed continuous Normal payoffs.** Check a finite Bernoulli choice with a terminal continuous piecewise Normal payoff and report symbolic Gaussian tail moments and their directional derivative.
 - **Byte-bound target evidence.** Verify the artifact presented for execution against fresh canonical emission and the existing target receipt.
 - **Affine mixed inference.** Execute local zero-or-one-shot scalar control, retain only reached sample sites, and differentiate the resulting weighted histories.
