@@ -135,7 +135,7 @@ QIEC_SURFACE: frozenset[str] = frozenset(
         "handler_decl",
         "computation_decl",
         "interpretation_decl",
-        "site_estimator_decl",
+        "site_estimators_decl",
     }
 )
 """QIEC declaration kinds admitted once the shared boundary has checked the module.

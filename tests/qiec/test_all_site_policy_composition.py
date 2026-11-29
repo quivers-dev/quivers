@@ -26,10 +26,11 @@ define objective(p : Real, q : Real, r : Real, mean : Real, scale : Real) : Real
     let w <- indicator(c)
     return x + 2.0 * u + 3.0 * v + 5.0 * w + 7.0 * u * v * w
 
-effect_law gaussian [computation=objective, site="normal", estimator=reparam]
-effect_law sum_a [computation=objective, site="a", estimator=enumerate]
-effect_law score_b [computation=objective, site="b", estimator=score]
-effect_law weak_c [computation=objective, site="c", estimator=measure]
+effect_law for objective
+    estimator gaussian at "normal" = reparam
+    estimator sum_a at "a" = enumerate
+    estimator score_b at "b" = score
+    estimator weak_c at "c" = measure
 """
 _POINT = (Fraction(2, 5), Fraction(1, 3), Fraction(3, 7), Fraction(1, 2), 2)
 _DIRECTION = (1, -2, 3, -1, 4)

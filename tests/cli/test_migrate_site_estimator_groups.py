@@ -1,0 +1,116 @@
+"""Keep lexical ownership and ordered policies across the estimator cutover."""
+
+from hashlib import sha256
+import json
+from pathlib import Path
+
+import pytest
+
+from quivers.cli.migrations import compose_migration
+from quivers.cli.migrations._common import MigrationError
+from quivers.dsl import Compiler, parse
+from quivers.dsl.ast_nodes import QiecSiteEstimatorsDecl
+from quivers.dsl.emit import module_to_source
+from quivers.qiec import dumps
+
+
+def _migrate(source: bytes) -> bytes:
+    return compose_migration("explicit-model-bindings", "HEAD")(source)
+
+
+def test_migrated_policies_keep_the_frozen_checked_module_and_order():
+    fixture = (
+        Path(__file__).parents[1]
+        / "fixtures/explicit_model_bindings_site_policies.json"
+    )
+    corpus = json.loads(fixture.read_text())
+    migrated = _migrate(corpus["source"].encode())
+    module = parse(migrated)
+    compiler = Compiler(module, module_name=corpus["module_name"])
+    checked = compiler.qiec_module
+    assert checked is not None
+    assert sha256(dumps(checked).encode()).hexdigest() == corpus["checked_wire_sha256"]
+    policies = compiler.authored_site_estimators("objective")
+    assert [
+        sha256(dumps(policy).encode()).hexdigest() for policy in policies
+    ] == corpus["ordered_policy_wire_sha256"]
+    (owner,) = [
+        row for row in module.statements if isinstance(row, QiecSiteEstimatorsDecl)
+    ]
+    assert owner.computation == "objective"
+    assert [row.name for row in owner.estimators] == [
+        "gaussian",
+        "sum_a",
+        "score_b",
+        "weak_c",
+    ]
+    emitted = module_to_source(module)
+    assert module_to_source(parse(emitted)) == emitted
+    assert _migrate(migrated) == migrated
+
+
+def test_other_effect_laws_and_contextual_names_are_preserved():
+    source = b"""\
+effect_law for [instance=reader, operations=[get], left=read1, right=read2, handlers=[handler1], method=rational]
+effect_law witness [interchange=[left, right]]
+effect_law checkpoint [primal=iterate, checkpoint=advance]
+effect_law implicit [primal=solution, residual=residual]
+effect_law derivative [primal=solution, jvp=advance, vjp=[pull, pull]]
+effect_law completion [completion=trial, sites=["left", "right"], probabilities=[0.5, 0.5]]
+"""
+    assert _migrate(source) == source
+    assert [(type(item).__name__, item.name) for item in parse(source).statements] == [
+        ("QiecEffectLawDecl", "for"),
+        ("QiecHandlerInterchangeDecl", "witness"),
+        ("QiecCheckpointDerivativeDecl", "checkpoint"),
+        ("QiecImplicitDerivativeDecl", "implicit"),
+        ("QiecRationalDerivativeDecl", "derivative"),
+        ("QiecBernoulliCompletionDecl", "completion"),
+    ]
+    grouped = parse(b'effect_law for for\n    estimator at at "coin" = score\n')
+    assert grouped.statements[0].computation == "for"
+    assert grouped.statements[0].estimators[0].name == "at"
+    assert module_to_source(parse(module_to_source(grouped))) == module_to_source(
+        grouped
+    )
+
+
+def test_comments_docs_mixed_source_escapes_and_unterminated_crlf():
+    source = (
+        b"#! First policy.\r\n"
+        b'effect_law first [site="coin", #{ inline }# estimator=score, computation=objective]\r\n'
+        b'effect_law second [computation=objective, site="other", estimator=enumerate]\r\n'
+        b"effect_law for [primal=f, jvp=g]\r\n"
+        b"#! Separate documented policy.\r\n"
+        b'effect_law third [computation=objective, site="quoted \\" label", estimator=measure]\r\n'
+        b'effect_law for sibling\r\n    estimator policy at "seen" = score\r\n'
+        b'effect_law final [computation=objective, site="final", estimator=reparam]'
+    )
+    target = _migrate(source)
+    assert not target.endswith(b"\n")
+    assert target.count(b"\n") == target.count(b"\r\n")
+    assert b"    #{ inline }#\r\n" in target
+    assert b"#! First policy.\r\neffect_law for objective\r\n" in target
+    assert b"#! Separate documented policy.\r\neffect_law for objective\r\n" in target
+    assert b"effect_law for [primal=f, jvp=g]\r\n" in target
+    assert b'    estimator third at "quoted \\" label" = measure' in target
+    groups = [
+        item
+        for item in parse(target).statements
+        if isinstance(item, QiecSiteEstimatorsDecl)
+    ]
+    assert [len(group.estimators) for group in groups] == [2, 1, 1, 1]
+    assert _migrate(target) == target
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        'computation=f, site="x"',
+        'computation=f, site="x", estimator=score, estimator=measure',
+        "computation=f, site=x, estimator=score",
+    ],
+)
+def test_migration_refuses_malformed_predecessor_estimator_options(options):
+    with pytest.raises(MigrationError, match="line 1: .*estimator"):
+        _migrate(f"effect_law bad [{options}]\n".encode())

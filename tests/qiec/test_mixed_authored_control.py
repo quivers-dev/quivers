@@ -48,8 +48,9 @@ define subject(p : Real, m : Real, s : Real, c : Real) : Real !{random} =
     else
         return m
 
-effect_law finite_choice [computation=subject, site="coin", estimator=score]
-effect_law location_noise [computation=subject, site="noise", estimator=reparam]
+effect_law for subject
+    estimator finite_choice at "coin" = score
+    estimator location_noise at "noise" = reparam
 """
 _POINT = (Fraction(1, 4), 2, 1, 0)
 _DIRECTION = (1, -1, 2, 3)
@@ -102,9 +103,7 @@ def _plan(module, owner, policies, direction=_DIRECTION):
 def test_native_and_discharged_authored_control_match_integrated_and_fixed_noise(
     method,
 ):
-    module, owner, policies = _checked(
-        _SOURCE.replace("estimator=score", f"estimator={method}")
-    )
+    module, owner, policies = _checked(_SOURCE.replace(" = score", f" = {method}"))
     discharged = discharge_module(module)
     assert not discharged.obstacles and discharged.module != module
     expected, conditional = _analytic()

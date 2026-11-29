@@ -24,8 +24,9 @@ define objective(theta : Real, p : Real) : Real !{random} =
     else
         return 1.0 + theta
 
-effect_law continuous_score [computation=objective, site="noise", estimator=score]
-effect_law discrete_score [computation=objective, site="coin", estimator=score]
+effect_law for objective
+    estimator continuous_score at "noise" = score
+    estimator discrete_score at "coin" = score
 """
 _POINT = (0, Fraction(1, 2))
 _DIRECTION = (1, Fraction(1, 2))

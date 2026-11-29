@@ -1311,35 +1311,45 @@ class QiecRationalDerivativeDecl(Statement):
     kind: Literal["rational_derivative_decl"] = "rational_derivative_decl"
 
 
-class QiecSiteEstimatorDecl(Statement):
+class QiecSiteEstimatorDecl(dx.Model):
     """An estimator choice for one literal sample site in an authored computation.
 
     Attributes
     ----------
     name : str
         The module-local name of the assignment.
-    computation : str
-        The computation that lexically owns the sample request.
     site : str
         The literal label of the sample request's site value.
     estimator : str
         The named method to check on that request.
-    docs : tuple of str
-        The declaration's doc comments.
     line, col : int
         The 1-based source line and 0-based column.
-    kind : str
-        The statement discriminator.
     """
 
     name: str
-    computation: str
     site: str
     estimator: str
+    line: int = 0
+    col: int = 0
+
+
+class QiecSiteEstimatorsDecl(Statement):
+    """Group site policies under the computation that owns their requests."""
+
+    computation: str
+    estimators: tuple[QiecSiteEstimatorDecl, ...]
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
-    kind: Literal["site_estimator_decl"] = "site_estimator_decl"
+    kind: Literal["site_estimators_decl"] = "site_estimators_decl"
+
+    @dx.model_validator()
+    def _validate_estimators(self) -> None:
+        """Require an owner with at least one assignment."""
+        if not self.estimators:
+            raise ValueError(
+                "an effect law owner group needs at least one site estimator"
+            )
 
 
 class QiecHandlerInterchangeDecl(Statement):
@@ -1826,6 +1836,7 @@ __all__ = [
     "QiecImplicitDerivativeDecl",
     "QiecRationalDerivativeDecl",
     "QiecSiteEstimatorDecl",
+    "QiecSiteEstimatorsDecl",
     "QiecScopedOperationDecl",
     "QiecHandlerInterchangeDecl",
     "QiecHandlerImplementation",

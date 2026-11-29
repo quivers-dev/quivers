@@ -53,6 +53,9 @@ from quivers.cli.migrations import v0_19_0_to_v0_62_0 as _hop_19_62
 from quivers.cli.migrations import v0_62_0_to_v0_64_2 as _hop_62_64
 from quivers.cli.migrations import v0_64_2_to_v0_65_0 as _hop_64_65
 from quivers.cli.migrations import v0_67_0_to_v0_68_0 as _hop_67_68
+from quivers.cli.migrations import (
+    explicit_model_bindings_to_site_estimator_groups as _hop_site_groups,
+)
 from quivers.cli.migrations import legacy_score_heads_to_head as _hop_score_heads
 from quivers.cli.migrations import named_law_values_to_model_binds as _hop_model_binds
 from quivers.cli.migrations import v0_71_0_to_named_law_values as _hop_law_values
@@ -100,6 +103,7 @@ CHAIN: tuple[str, ...] = (
     _hop_score_heads.SOURCE_REVISION,
     _hop_law_values.SOURCE_REVISION,
     _hop_model_binds.SOURCE_REVISION,
+    _hop_site_groups.SOURCE_REVISION,
     "HEAD",
 )
 """The QVR grammar releases a migration can start or end at, oldest
@@ -210,8 +214,15 @@ MIGRATORS: dict[tuple[str, str], _Migrator] = {
         _hop_score_heads.SOURCE_REVISION,
         _hop_law_values.SOURCE_REVISION,
     ): _hop_score_heads.migrate,
-    (_hop_law_values.SOURCE_REVISION, _hop_law_values.TARGET_REVISION): _hop_law_values.migrate,
-    (_hop_model_binds.SOURCE_REVISION, "HEAD"): _hop_model_binds.migrate,
+    (
+        _hop_law_values.SOURCE_REVISION,
+        _hop_law_values.TARGET_REVISION,
+    ): _hop_law_values.migrate,
+    (
+        _hop_model_binds.SOURCE_REVISION,
+        _hop_site_groups.SOURCE_REVISION,
+    ): _hop_model_binds.migrate,
+    (_hop_site_groups.SOURCE_REVISION, "HEAD"): _hop_site_groups.migrate,
 }
 """The one-hop migrator registered for each adjacent pair of `CHAIN`,
 a ``bytes -> bytes`` rewrite of ``.qvr`` source."""
@@ -247,8 +258,15 @@ COVERAGE: dict[tuple[str, str], frozenset[str]] = {
     (_hop_score_heads.SOURCE_REVISION, _hop_law_values.SOURCE_REVISION): (
         _hop_score_heads.SOURCE_RULE_COVERAGE
     ),
-    (_hop_law_values.SOURCE_REVISION, _hop_law_values.TARGET_REVISION): _hop_law_values.SOURCE_RULE_COVERAGE,
-    (_hop_model_binds.SOURCE_REVISION, "HEAD"): _hop_model_binds.SOURCE_RULE_COVERAGE,
+    (
+        _hop_law_values.SOURCE_REVISION,
+        _hop_law_values.TARGET_REVISION,
+    ): _hop_law_values.SOURCE_RULE_COVERAGE,
+    (
+        _hop_model_binds.SOURCE_REVISION,
+        _hop_site_groups.SOURCE_REVISION,
+    ): _hop_model_binds.SOURCE_RULE_COVERAGE,
+    (_hop_site_groups.SOURCE_REVISION, "HEAD"): _hop_site_groups.SOURCE_RULE_COVERAGE,
 }
 """The source-side grammar rules each hop's converters cover, keyed by
 adjacent pair of `CHAIN`. `vcs_coverage_report` checks these against

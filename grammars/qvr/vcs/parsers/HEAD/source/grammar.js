@@ -100,6 +100,7 @@ module.exports = grammar({
       $.indexed_family_decl,
       $.effect_decl,
       $.effect_instance_decl,
+      $.effect_law_owner_decl,
       $.effect_law_decl,
       $.scoped_operation_decl,
       $.handler_decl,
@@ -229,8 +230,29 @@ module.exports = grammar({
     effect_law_decl: $ => seq(
       optional(field('docs', $.doc_comment_group)),
       'effect_law',
-      field('name', $.identifier),
+      field('name', choice($.identifier, alias('for', $.identifier))),
       field('options', $.option_block),
+      $._newline,
+    ),
+
+    effect_law_owner_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'effect_law',
+      'for',
+      field('owner', $.identifier),
+      $._newline,
+      $._indent,
+      repeat1(choice(field('estimators', $.effect_site_estimator), $._newline)),
+      $._dedent,
+    ),
+
+    effect_site_estimator: $ => seq(
+      'estimator',
+      field('name', $.identifier),
+      'at',
+      field('site', $.string),
+      '=',
+      field('method', $.identifier),
       $._newline,
     ),
 

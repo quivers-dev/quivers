@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - **Named QVR law constructors.** Value expressions use complete named parameterizations for distribution and measure values. The structural migration from v0.71.0 labels earlier positional family arguments in their original evaluation order.
 
+- **Grouped QVR site estimators.** Use `effect_law for` to assign estimators to the literal sample sites of one computation. The grammar migration groups consecutive assignments by owner and preserves policy order.
+
 ### Fixed
 
 - **Reference measure normalization.** Reject zero or nonfinite base mass when sampling or scoring a normalized measure or querying its mass. Check mass in log space so positive measures that underflow in real space can still be normalized.

@@ -94,7 +94,8 @@ class _Recipes:
         kind = view.kind(node)
         if kind in ("compose_expr", "tensor_expr"):
             return all(
-                self._chain(view.field(node, field), seen) for field in ("left", "right")
+                self._chain(view.field(node, field), seen)
+                for field in ("left", "right")
             )
         if kind == "fan_expr":
             return all(self._chain(child, seen) for child in view.fields(node, "args"))
@@ -107,8 +108,10 @@ class _Recipes:
             if kind == "scan_expr":
                 return True
             count = _text(view, node, "count")
-            return bool(count) and int(count) > 0 and self._named_leaf(
-                self._identifier(inner), seen
+            return (
+                bool(count)
+                and int(count) > 0
+                and self._named_leaf(self._identifier(inner), seen)
             )
         return False
 
@@ -176,7 +179,9 @@ def _rewrite(source: bytes, external_families: frozenset[str]) -> bytes:
                 )
             if source[start : start + 6] != b"sample":
                 raise MigrationError("predecessor draw lacks its sample keyword")
-            edits.extend(((start, start + 6, b"let"), (offset, offset, operation + b" ")))
+            edits.extend(
+                ((start, start + 6, b"let"), (offset, offset, operation + b" "))
+            )
     target = bytearray(source)
     for start, end, replacement in sorted(edits, reverse=True):
         target[start:end] = replacement
@@ -191,5 +196,7 @@ def migrate(source: bytes, *, external_families: frozenset[str] = frozenset()) -
     choosing how the compiler resolves a law/morphism name collision.
     """
     target = _rewrite(source, external_families)
-    parse_validated_source("HEAD", target, role="explicit model binding target")
+    parse_validated_source(
+        "explicit-model-bindings", target, role="explicit model binding target"
+    )
     return target

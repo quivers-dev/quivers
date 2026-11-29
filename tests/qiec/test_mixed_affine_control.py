@@ -52,9 +52,10 @@ define subject(p : Real, q : Real, c : Real, s : Real) : Real !{random} =
         else
             return loc + 1.0
 
-effect_law first [computation=subject, site="outer", estimator=score]
-effect_law second [computation=subject, site="inner", estimator=enumerate]
-effect_law noise [computation=subject, site="normal", estimator=reparam]
+effect_law for subject
+    estimator first at "outer" = score
+    estimator second at "inner" = enumerate
+    estimator noise at "normal" = reparam
 """
 _POINT = (Fraction(1, 4), Fraction(1, 2), 0, 1)
 _DIRECTION = (1, -1, 2, 3)
@@ -132,8 +133,8 @@ def _expected_histories(plan):
     (("score", "enumerate"), ("measure", "score"), ("enumerate", "measure")),
 )
 def test_affine_raw_discharge_and_wire_keep_history_masses_and_actions(outer, inner):
-    source = _SOURCE.replace("estimator=score", f"estimator={outer}").replace(
-        'site="inner", estimator=enumerate', f'site="inner", estimator={inner}'
+    source = _SOURCE.replace(" = score", f" = {outer}").replace(
+        'at "inner" = enumerate', f'at "inner" = {inner}'
     )
     module, owner, policies = _compile(source)
     discharged = discharge_module(module)

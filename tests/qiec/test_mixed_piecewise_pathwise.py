@@ -46,8 +46,10 @@ define subject(p : Real, m : Real, s : Real, c : Real) : Real !{random} =
     else
         return m - c
 
-effect_law coin [computation=subject, site="coin", estimator=score]
-effect_law noise [computation=kink, site="noise", estimator=reparam]
+effect_law for subject
+    estimator coin at "coin" = score
+effect_law for kink
+    estimator noise at "noise" = reparam
 """
 _POINT = (Fraction(1, 4), 1, 2, 0)
 _DIRECTION = (1, -1, -2, 3)
@@ -102,7 +104,7 @@ def _direct_expectation(point):
 @pytest.mark.parametrize("method", ("enumerate", "score", "measure"))
 def test_symbolic_integral_and_finite_tapes_keep_the_actual_callee_and_policy(method):
     module, owner, callee, policies = _compile(
-        _SOURCE.replace("estimator=score", f"estimator={method}")
+        _SOURCE.replace(" = score", f" = {method}")
     )
     with pytest.raises(JvpUnsupported, match="noise-dependent comparison"):
         plan_mixed_site_gradient(module, owner.id, _POINT, _DIRECTION, policies)

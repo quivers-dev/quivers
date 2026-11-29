@@ -2402,6 +2402,78 @@
     }
   },
   {
+    "type": "effect_law_owner_decl",
+    "named": true,
+    "fields": {
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "estimators": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "effect_site_estimator",
+            "named": true
+          }
+        ]
+      },
+      "owner": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "effect_site_estimator",
+    "named": true,
+    "fields": {
+      "method": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "site": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "encoder_decl",
     "named": true,
     "fields": {
@@ -11859,6 +11931,10 @@
           "named": true
         },
         {
+          "type": "effect_law_owner_decl",
+          "named": true
+        },
+        {
           "type": "encoder_decl",
           "named": true
         },
@@ -12774,6 +12850,10 @@
     "named": false
   },
   {
+    "type": "at",
+    "named": false
+  },
+  {
     "type": "atoms",
     "named": false
   },
@@ -12964,6 +13044,10 @@
   },
   {
     "type": "eps",
+    "named": false
+  },
+  {
+    "type": "estimator",
     "named": false
   },
   {

@@ -163,6 +163,7 @@ def test_chain_has_every_release_and_explicit_head_terminus() -> None:
         "legacy-score-heads",
         "v0.71.0",
         "named-law-values",
+        "explicit-model-bindings",
         "HEAD",
     )
     assert CHAIN[-len(recent_revisions) :] == recent_revisions
@@ -346,6 +347,10 @@ def test_vcs_coverage_spans_every_chain_edge() -> None:
     law_values = by_edge["v0.71.0", "named-law-values"]
     assert "let_named_argument" in law_values.added_rules
     assert not law_values.removed_rules
+    site_estimators = by_edge["explicit-model-bindings", "HEAD"]
+    assert "effect_law_owner_decl" in site_estimators.added_rules
+    assert "effect_site_estimator" in site_estimators.added_rules
+    assert not site_estimators.removed_rules
 
 
 def test_v018_to_v019_additive_hop_is_byte_preserving_and_validated() -> None:

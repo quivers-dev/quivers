@@ -196,8 +196,7 @@ def test_equal_locations_keep_the_default_sampled_tangent():
 @pytest.mark.parametrize("estimator", ("reparam", "score"))
 def test_explicit_authored_choices_are_checked_before_applying_the_default(estimator):
     source = _SOURCE + (
-        'effect_law selected [computation=loss, site="guide_draw", '
-        f"estimator={estimator}]\n"
+        f'effect_law for loss\n    estimator selected at "guide_draw" = {estimator}\n'
     )
     compiler = Compiler(parse(source), module_name="normal-elbo")
     policies = compiler.authored_site_estimators("loss")

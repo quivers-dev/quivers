@@ -6,7 +6,7 @@ from random import Random
 import pytest
 
 from quivers.dsl import Compiler, ParseError, parse
-from quivers.dsl.ast_nodes import QiecSiteEstimatorDecl
+from quivers.dsl.ast_nodes import QiecSiteEstimatorsDecl
 from quivers.dsl.emit import module_to_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import (
@@ -49,10 +49,8 @@ define sibling(p : Real) : Real !{random} =
     else
         return 0.0
 """
-_COIN = (
-    'effect_law finite_choice [computation=objective, site="coin", estimator=score]\n'
-)
-_NOISE = 'effect_law location_noise [computation=objective, site="noise", estimator=reparam]\n'
+_COIN = 'effect_law for objective\n    estimator finite_choice at "coin" = score\n'
+_NOISE = 'effect_law for objective\n    estimator location_noise at "noise" = reparam\n'
 _DECLARATIONS = _NOISE + _COIN
 _POINT = (Fraction(1, 4), 2, 1)
 _DIRECTION = (Fraction(1, 2), 1, 1)
@@ -84,15 +82,16 @@ def _plan(compiler: Compiler, point=_POINT, policies=None):
 def test_source_policies_change_the_actual_script_but_keep_the_expectation():
     source = _SOURCE + _DECLARATIONS
     compiler = _compiler(source)
-    alternate = _compiler(source.replace("estimator=score", "estimator=enumerate"))
+    alternate = _compiler(source.replace(" = score", " = enumerate"))
     undeclared = _compiler(_SOURCE)
     assert dumps(compiler.qiec_module) == dumps(alternate.qiec_module)
     assert dumps(compiler.qiec_module) == dumps(undeclared.qiec_module)
 
     parsed = parse(source)
     statement = parsed.statements[-1]
-    assert isinstance(statement, QiecSiteEstimatorDecl)
-    assert (statement.computation, statement.site, statement.estimator) == (
+    assert isinstance(statement, QiecSiteEstimatorsDecl)
+    (row,) = statement.estimators
+    assert (statement.computation, row.site, row.estimator) == (
         "objective",
         "coin",
         "score",
@@ -136,7 +135,7 @@ def test_source_policies_change_the_actual_script_but_keep_the_expectation():
 
 
 def test_lexical_owner_keeps_identical_labels_distinct():
-    sibling = _COIN.replace("computation=objective", "computation=sibling")
+    sibling = _COIN.replace("effect_law for objective", "effect_law for sibling")
     compiler = _compiler(_SOURCE + _TWIN + _NOISE + sibling)
     (noise,) = compiler.authored_site_estimators("objective")
     (foreign,) = compiler.authored_site_estimators("sibling")
@@ -164,7 +163,7 @@ def test_public_target_checks_source_assignments_and_preserves_bytes(monkeypatch
         pytest.fail("invalid assignment reached the emitter")
 
     monkeypatch.setattr(_entry, "_emit_target", unexpected)
-    altered = _DECLARATIONS.replace('site="coin"', 'site="foreign"')
+    altered = _DECLARATIONS.replace('at "coin"', 'at "foreign"')
     with pytest.raises(QiecDiagnosticError, match="names no literal site") as caught:
         transpile(parse(source + altered), target="pyro")
     assert caught.value.code == "qiec-site-estimator"
@@ -207,7 +206,7 @@ define summed(p : Real) : Real !{random} =
     let b <- sibling(p)
     return a + b
 """
-    assignment = _COIN.replace("computation=objective", "computation=sibling")
+    assignment = _COIN.replace("effect_law for objective", "effect_law for sibling")
     compiler = _compiler(_SOURCE + _TWIN + source + assignment)
     with pytest.raises(QiecDiagnosticError, match="names no literal site"):
         _ = _compiler(
@@ -252,19 +251,20 @@ def test_ordinary_kernel_refuses_unsupported_support(point, diagnostic):
             "has ambiguous site",
         ),
         (
-            _SOURCE + _COIN.replace('site="coin"', 'site="missing"'),
+            _SOURCE + _COIN.replace('at "coin"', 'at "missing"'),
             "names no literal site",
         ),
         (
-            _SOURCE + _COIN.replace("computation=objective", "computation=missing"),
+            _SOURCE
+            + _COIN.replace("effect_law for objective", "effect_law for missing"),
             "unknown authored computation",
         ),
         (
-            _SOURCE + _COIN.replace("estimator=score", "estimator=absent"),
+            _SOURCE + _COIN.replace(" = score", " = absent"),
             "unsupported method",
         ),
         (
-            _SOURCE + _COIN.replace("estimator=score", "estimator=reparam"),
+            _SOURCE + _COIN.replace(" = score", " = reparam"),
             "cannot use 'reparam' at 'coin'",
         ),
     ),
@@ -276,42 +276,33 @@ def test_bad_source_assignments_are_rejected_at_compilation(source, diagnostic):
 
 
 @pytest.mark.parametrize(
-    ("suffix", "diagnostic"),
+    "suffix",
     (
-        (_COIN.replace('site="coin"', "site=coin"), "needs a literal label"),
-        (
-            _COIN.replace(", estimator=score", ""),
-            "needs computation, site, and estimator",
-        ),
-        (
-            _COIN.replace("estimator=score", "estimator=score, estimator=measure"),
-            "duplicate effect law option",
-        ),
-        (
-            _COIN.replace("estimator=score", "estimator=score, method=rational"),
-            "no other options",
-        ),
+        _COIN.replace('at "coin"', "at coin"),
+        _COIN.replace(" = score", ""),
+        _COIN.replace(" = score", " = score, estimator=measure"),
+        _COIN.replace(" = score", " = score [method=rational]"),
+        "effect_law for objective\n",
     ),
 )
-def test_malformed_assignments_fail_the_surface_check(suffix, diagnostic):
-    with pytest.raises(ParseError, match=diagnostic):
+def test_malformed_assignments_fail_the_surface_check(suffix):
+    with pytest.raises(ParseError):
         _compiler(_SOURCE + suffix)
 
 
 @pytest.mark.parametrize(
-    ("extra", "diagnostic"),
+    "other",
     (
-        ("primal=objective, residual=objective", "needs only primal and residual"),
-        ("primal=objective, jvp=objective", "no other options"),
-        (
-            "interchange=[run_left, run_right]",
-            "estimator needs computation, site, and estimator",
-        ),
+        "",
+        ", primal=objective, residual=objective",
+        ", primal=objective, jvp=objective",
+        ", interchange=[run_left, run_right]",
     ),
 )
-def test_site_assignments_cannot_mix_options_from_another_declaration(
-    extra, diagnostic
-):
-    suffix = _COIN.replace("estimator=score", f"estimator=score, {extra}")
-    with pytest.raises(ParseError, match=diagnostic):
-        _compiler(_SOURCE + suffix)
+def test_old_estimator_options_require_migration(other):
+    legacy = (
+        'effect_law retired [computation=objective, site="coin", estimator=score'
+        f"{other}]\n"
+    )
+    with pytest.raises(ParseError, match="unexpected effect law option 'computation'"):
+        _compiler(_SOURCE + legacy)

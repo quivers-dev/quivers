@@ -785,6 +785,14 @@ call's location for a source-level split into two callbacks.
 ...` branches on a Boolean in a computation, so the untaken branch is never entered, and a recursive
 computation can stop.
 
+### Site estimator policies
+
+`effect_law for NAME` is followed by an indented list of one or more
+`estimator POLICY at "SITE" = METHOD` rows. `NAME` is the lexical owner
+of the sample requests named by the rows. A row resolves its label against
+a direct Random request in that computation and retains the request's static
+site identity. The ordered policies guide a derivative planner after checking.
+
 ### Layout
 
 A construct that takes a nested computation opens an indented block after a trailing `=>` or `in`:

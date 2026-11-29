@@ -71,7 +71,9 @@ define reaches_twice(m : Real, s : Real) : Real !{random} =
 define wrong_support(m : Real, s : Real) : Real !{random} =
     perform random.sample[Real](site("uniform"), Uniform(low=m, high=s))
 """
-_ASSIGNMENT = 'effect_law normal_density [computation=normal_draw, site="draw", estimator=score]\n'
+_ASSIGNMENT = (
+    'effect_law for normal_draw\n    estimator normal_density at "draw" = score\n'
+)
 
 
 def _compiler(source):
@@ -226,7 +228,7 @@ def test_score_refuses_unlicensed_support_and_continuations(
 
 def test_an_authored_score_policy_cannot_license_an_arbitrary_density():
     changed = _ASSIGNMENT.replace("normal_draw", "wrong_support").replace(
-        'site="draw"', 'site="uniform"'
+        'at "draw"', 'at "uniform"'
     )
     with pytest.raises(QiecDiagnosticError, match="cannot use 'score' at 'uniform'"):
         _ = _compiler(_SOURCE + changed).qiec_module

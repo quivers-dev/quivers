@@ -42,6 +42,18 @@ def test_textmate_effect_law_keyword_is_contextual() -> None:
     assert declaration.match("define effect_law(value : Bool)") is None
 
 
+def test_textmate_site_estimator_tokens_are_contextual() -> None:
+    repository = _repository()
+    owner = re.compile(repository["site-estimator-owner"]["match"])
+    row = re.compile(repository["site-estimator-row"]["match"])
+    match = owner.match("effect_law for for")
+    assert match is not None and match.groups() == ("effect_law", "for", "for")
+    assert owner.match("effect_law for [primal=subject, jvp=push]") is None
+    match = row.match('    estimator at at "coin" = score')
+    assert match is not None and match.groups() == ("estimator", "at", "at")
+    assert row.match("    let estimator = at") is None
+
+
 def test_textmate_recognizes_the_complete_qiec_vocabulary() -> None:
     repository = _repository()
     source = (

@@ -1,0 +1,13 @@
+{
+  "checker_revision": "a1e0b61daf5f4b2fcc72f7bf6a56224f5cff6c17",
+  "grammar_revision": "explicit-model-bindings",
+  "module_name": "all-site-policies",
+  "source": "instance random : Random\n\ndefine indicator(bit : Bool) : Real !{} =\n    if bit then\n        return 1.0\n    else\n        return 0.0\n\ndefine objective(p : Real, q : Real, r : Real, mean : Real, scale : Real) : Real !{random} =\n    let x <- perform random.sample[Real](site(\"normal\"), Normal(loc=mean, scale=scale))\n    let a <- perform random.sample[Bool](site(\"a\"), Bernoulli(probs=p))\n    let b <- perform random.sample[Bool](site(\"b\"), Bernoulli(probs=q))\n    let c <- perform random.sample[Bool](site(\"c\"), Bernoulli(probs=r))\n    let u <- indicator(a)\n    let v <- indicator(b)\n    let w <- indicator(c)\n    return x + 2.0 * u + 3.0 * v + 5.0 * w + 7.0 * u * v * w\n\neffect_law gaussian [computation=objective, site=\"normal\", estimator=reparam]\neffect_law sum_a [computation=objective, site=\"a\", estimator=enumerate]\neffect_law score_b [computation=objective, site=\"b\", estimator=score]\neffect_law weak_c [computation=objective, site=\"c\", estimator=measure]\n",
+  "checked_wire_sha256": "ea27f43b9244a5736c833bb4231113441d89143aa0cdcf0abe6d54a815dc1bdf",
+  "ordered_policy_wire_sha256": [
+    "cab2d0e24ac27144ea5c3cd76dfee68f4bc2af946cba078b593b601eb0a80373",
+    "01486e7f8b9a226353437e942cefb9f23e2d21688a3fbbab8c9c2c0bcf4b3b87",
+    "8ddbcaae29d1ad39e1d6e341aa4faf9f034e47aa5bc71304a0537de5eb0b326c",
+    "7b6a6da7cbbdd4776c98579c0b5de6d29e9a454af2bc8de9095a7ad147de1081"
+  ]
+}
