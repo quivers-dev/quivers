@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Checked lexical prefix handling.** A unary interpretation can pass its original typed proof child to a checked authored handler before folding it.
+- **Independent score costs.** A checked single Bernoulli site can omit a pure prefix cost from its score contribution while retaining the direct derivative.
+- **Tensor replay of fixed resumptions.** Straight-line discharged Bernoulli programs retain both original call and shot addresses on every row.
 - **Authored static scoped operations.** Name a checked handler and its body's effect row, then declare the lexical values captured by each inline use.
 - **Checked binary relaxation bias.** Compare the exact expected derivative of a unit-temperature relaxed draw with the hard Bernoulli endpoint law at probability one half.
 - **Checked straight-through Bernoulli bias.** Enumerate the original hard draw and report exact signed directional bias using a verified scalar extension.
