@@ -24,6 +24,9 @@ type _Stage = Literal[
     "program-plan",
 ]
 type _ClaimStatus = Literal["checked", "refuted", "unresolved"]
+type _NativeObservationStage = Literal[
+    "ordinary", "shared-fork", "finite-bernoulli-batch"
+]
 type _HelperProjection = Literal["source", "discharged"]
 type _EmittedHelperStage = Literal[
     "direct",
@@ -779,6 +782,59 @@ class EffectTargetRankedEvidence(QiecModel):
         return DerivativeSemantics.none(reason)
 
 
+class EffectNativeObservationEvidence(QiecModel):
+    """An inert, portable receipt of a checked native observation.
+
+    An independent owner can rerun the exact request and check these
+    digests. A scalar receipt concerns the returned value and directional
+    action. An axis receipt concerns the selected outward Random law and
+    its exact directional observations.
+
+    Parameters
+    ----------
+    source_digest : str
+        The canonical digest of the original checked QIEC module.
+    computation : ComputationId
+        The original nominal entry.
+    request_digest : str
+        The canonical exact inputs, selection rule, and work limits.
+    stage : {"ordinary", "shared-fork", "finite-bernoulli-batch"}
+        The native stage that was actually observed.
+    staged_digest : str
+        The canonical digest of the selected native computation module.
+    observation_digest : str
+        The canonical digest of the exact scoped observations and work.
+    """
+
+    source_digest: str
+    computation: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    request_digest: str
+    stage: _NativeObservationStage
+    staged_digest: str
+    observation_digest: str
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Check the native receipt's closed stage and digest shape.
+
+        Raises
+        ------
+        ValueError
+            If a stage or digest has a noncanonical form.
+        """
+        self._validate_recursive_fields()
+        digests = (
+            self.source_digest,
+            self.request_digest,
+            self.staged_digest,
+            self.observation_digest,
+        )
+        if any(re.fullmatch(r"[0-9a-f]{64}", digest) is None for digest in digests):
+            raise ValueError(
+                "native observation evidence needs lowercase SHA-256 digests"
+            )
+
+
 def _validate_claim_limits(max_assignments: int, max_work: int, fuel: int) -> None:
     """Check the bounds used by the exact claim checkers.
 
@@ -805,6 +861,7 @@ __all__ = [
     "EffectClaimRecord",
     "EffectDerivativeRequest",
     "EffectHelperStageRecord",
+    "EffectNativeObservationEvidence",
     "EffectRankedObservationRequest",
     "EffectStageRecord",
     "EffectTargetClaimEvidence",

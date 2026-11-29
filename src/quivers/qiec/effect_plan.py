@@ -20,7 +20,13 @@ from quivers.qiec.derivative_rules import (
     RationalDerivativeDecision,
     check_rational_derivative_rule,
 )
-from quivers.qiec.differentiation import ExactJvp, JvpLimit, JvpUnsupported, exact_jvp
+from quivers.qiec.differentiation import (
+    ExactJvp,
+    JvpLimit,
+    JvpUnsupported,
+    _bound,
+    exact_jvp,
+)
 from quivers.qiec.discharge import (
     DischargeObstacle,
     DischargedModule,
@@ -45,6 +51,7 @@ from quivers.qiec.effect_stage_schema import (
     EffectClaimRecord,
     EffectDerivativeRequest,
     EffectHelperStageRecord,
+    EffectNativeObservationEvidence,
     EffectRankedObservationRequest,
     EffectStageRecord,
     EffectTargetClaimEvidence,
@@ -56,6 +63,7 @@ from quivers.qiec.effect_stage_schema import (
     _HELPER_MANIFEST_TARGETS,
     _HelperProjection,
     _NativeJvpOutcome,
+    _NativeObservationStage,
     _Stage,
     _TargetProjection,
     _validate_claim_limits,
@@ -1037,6 +1045,121 @@ class EffectPlan:
             staged_steps,
             difference,
         )
+
+    def native_observation_evidence(
+        self, request: EffectScalarObservationRequest | EffectBernoulliAxisRequest
+    ) -> EffectNativeObservationEvidence:
+        """Record a fresh checked native observation under an exact request.
+
+        Parameters
+        ----------
+        request : EffectScalarObservationRequest or EffectBernoulliAxisRequest
+            The independently selected coordinates, policies and limits.
+
+        Returns
+        -------
+        EffectNativeObservationEvidence
+            The checked owner, actual stage and exact observation binding.
+
+        Raises
+        ------
+        ValueError
+            If the request is noncanonical, the plan is invalid, or the
+            observation was refuted or could not be checked.
+        TypeError
+            If the request has no supported native observation form.
+        JvpUnsupported
+            If the selected addressed observation is outside its fragment.
+        JvpLimit
+            If the addressed observation reaches its work limit.
+        """
+        request_digest = _native_observation_request_digest(request)
+        observed = self.check_native_observation(request)
+        source_digest = _module_digest(self.bundle.module)
+        stage: _NativeObservationStage
+        if isinstance(observed, EffectBernoulliAxisObservation):
+            if observed.difference is not None:
+                raise ValueError(
+                    f"native axis observation is refuted: {observed.difference}"
+                )
+            stage = "finite-bernoulli-batch"
+            staged_digest = observed.axis.discharged_digest
+            outcome = _native_axis_observation(observed)
+        else:
+            comparison = observed.comparison
+            if comparison.status != "checked" or observed.stage is None:
+                reason = (
+                    comparison.source_obstacle
+                    or comparison.staged_obstacle
+                    or "exact results differ"
+                )
+                raise ValueError(
+                    f"native scalar observation is {comparison.status}: {reason}"
+                )
+            stage = observed.stage
+            shared = observed.shared_fork
+            staged_digest = _module_digest(
+                self.discharge.module if shared is None else shared.module
+            )
+            outcome = _native_scalar_observation(observed)
+        return EffectNativeObservationEvidence(
+            source_digest=source_digest,
+            computation=self.computation,
+            request_digest=request_digest,
+            stage=stage,
+            staged_digest=staged_digest,
+            observation_digest=_native_digest(
+                ("native-observation-v1", stage, outcome)
+            ),
+        )
+
+    def verify_native_observation_evidence(
+        self,
+        evidence: EffectNativeObservationEvidence,
+        *,
+        request: EffectScalarObservationRequest | EffectBernoulliAxisRequest,
+    ) -> EffectNativeObservationEvidence:
+        """Repeat the actual native comparison under an independent request.
+
+        Parameters
+        ----------
+        evidence : EffectNativeObservationEvidence
+            The detached receipt to verify.
+        request : EffectScalarObservationRequest or EffectBernoulliAxisRequest
+            The verifier's own exact observation selection and bounds.
+
+        Returns
+        -------
+        EffectNativeObservationEvidence
+            The freshly checked matching receipt.
+
+        Raises
+        ------
+        ValueError
+            If the receipt differs, the request is invalid, or the
+            comparison cannot be checked.
+        TypeError
+            If the request has no supported native observation form.
+        JvpUnsupported
+            If the selected addressed observation is outside its fragment.
+        JvpLimit
+            If the addressed observation reaches its work limit.
+        """
+        if evidence.request_digest != _native_observation_request_digest(request):
+            raise ValueError("native observation evidence names a different request")
+        if (
+            evidence.source_digest != _module_digest(self.bundle.module)
+            or evidence.computation != self.computation
+        ):
+            raise ValueError(
+                "native observation evidence names a different checked source or entry"
+            )
+        observed = self.native_observation_evidence(request)
+        if observed != evidence:
+            raise ValueError(
+                "native observation evidence disagrees with checked execution"
+            )
+        return observed
 
     def check_normal_piecewise_pathwise(
         self,
@@ -2477,6 +2600,285 @@ def _verify_target_artifact(
         raise ValueError("a refused target has no emitted artifact to verify")
     if sha256(artifact).hexdigest() != observed.artifact_digest:
         raise ValueError("target artifact bytes differ from checked emission")
+
+
+def _native_digest(data: object) -> str:
+    """Hash a canonical native observation tuple.
+
+    Parameters
+    ----------
+    data : object
+        A tuple of canonical exact values and identities.
+
+    Returns
+    -------
+    str
+        The SHA-256 digest of its canonical QIEC bytes.
+    """
+    from quivers.qiec.serialization import dumps
+
+    return sha256(dumps(data).encode("utf-8")).hexdigest()
+
+
+def _native_rationals(
+    values: tuple[int | Fraction, ...],
+) -> tuple[tuple[str, str], ...]:
+    """Convert an ordered exact vector to its unique rational encoding.
+
+    Parameters
+    ----------
+    values : tuple of int or Fraction
+        An exact point, tangent, or coefficient vector.
+
+    Returns
+    -------
+    tuple of tuple of str
+        Reduced numerator and denominator in lowercase hexadecimal.
+        This covers the full checked coefficient range independently of
+        the JSON encoder's limit on decimal integer conversion.
+
+    Raises
+    ------
+    ValueError
+        If a vector or coordinate leaves the exact input carrier.
+    JvpLimit
+        If a coordinate exceeds the exact coefficient bound.
+    """
+    if type(values) is not tuple or any(
+        type(value) not in (int, Fraction) for value in values
+    ):
+        raise ValueError(
+            "native evidence coordinates need canonical tuples of integers or Fractions"
+        )
+    exact = tuple(map(Fraction, values))
+    _bound(*exact)
+    return tuple(
+        (format(value.numerator, "x"), format(value.denominator, "x"))
+        for value in exact
+    )
+
+
+def _native_observation_request_digest(
+    request: EffectScalarObservationRequest | EffectBernoulliAxisRequest,
+) -> str:
+    """Bind all independently expected native input and selection data.
+
+    Parameters
+    ----------
+    request : EffectScalarObservationRequest or EffectBernoulliAxisRequest
+        The request whose exact values, scope, and bounds are bound.
+
+    Returns
+    -------
+    str
+        A canonical request digest.
+
+    Raises
+    ------
+    ValueError
+        If the request contains a noncanonical value or bound.
+    TypeError
+        If the request has no supported native observation form.
+    """
+    bounds: tuple[tuple[str, int], ...]
+    data: tuple[object, ...]
+    if isinstance(request, EffectScalarObservationRequest):
+        if type(request.allow_shared_fork) is not bool:
+            raise ValueError("shared-fork selection must be Boolean")
+        bounds = (
+            ("fuel", request.fuel),
+            ("max_terms", request.max_terms),
+            ("max_shots", request.max_shots),
+        )
+        data = (
+            "scalar-output",
+            _native_rationals(request.arguments),
+            _native_rationals(request.direction),
+            request.allow_shared_fork,
+        )
+    elif isinstance(request, EffectBernoulliAxisRequest):
+        if type(request.axis) is not str or not request.axis.strip():
+            raise ValueError("native evidence needs a nonempty Bernoulli axis label")
+        if any(
+            type(rows) is not tuple for rows in (request.rows, request.row_directions)
+        ):
+            raise ValueError(
+                "native evidence axis coordinates need canonical row tuples"
+            )
+        if type(request.policies) is not tuple or any(
+            type(policy) is not SiteEstimator for policy in request.policies
+        ):
+            raise ValueError(
+                "native evidence policies need a canonical tuple of site estimators"
+            )
+        bounds = (
+            ("max_rows", request.max_rows),
+            ("max_paths", request.max_paths),
+            ("max_work", request.max_work),
+            ("max_comparison_work", request.max_comparison_work),
+            ("fuel", request.fuel),
+        )
+        data = (
+            "addressed-bernoulli",
+            request.axis,
+            _native_rationals(request.shared),
+            tuple(map(_native_rationals, request.rows)),
+            request.policies,
+            _native_rationals(request.shared_direction),
+            tuple(map(_native_rationals, request.row_directions)),
+        )
+    else:
+        raise TypeError("a native observation needs a scalar or Bernoulli axis request")
+    for name, limit in bounds:
+        _validate_limit(name, limit)
+    limits = tuple((name, format(limit, "x")) for name, limit in bounds)
+    return _native_digest(("native-observation-request-v1", data, limits))
+
+
+def _native_exact_jvp(pair: ExactJvp) -> tuple[tuple[str, str], ...]:
+    """Encode a successful exact scalar observation.
+
+    Parameters
+    ----------
+    pair : ExactJvp
+        The computed finite primal and directional action.
+
+    Returns
+    -------
+    tuple of tuple of str
+        Canonical rational encodings of both components.
+
+    Raises
+    ------
+    JvpLimit
+        If a coordinate exceeds the exact coefficient bound.
+    """
+    return _native_rationals((pair.value, pair.tangent))
+
+
+def _native_scalar_observation(observed: EffectOutputJvpCheck) -> tuple[object, ...]:
+    """Encode scalar actions and any selected shared schedule.
+
+    Parameters
+    ----------
+    observed : EffectOutputJvpCheck
+        The checked returned-value observation.
+
+    Returns
+    -------
+    tuple
+        Canonical exact values and directional actions, with the shared
+        schedule and original growth obstacle when selected.
+    """
+    shared = observed.shared_fork
+    growth = observed.ordinary_growth
+    comparison = observed.comparison
+    assert comparison.source is not None and comparison.staged is not None
+    return (
+        _native_exact_jvp(comparison.source),
+        _native_exact_jvp(comparison.staged),
+        None
+        if growth is None
+        else (growth.kind, growth.computation, growth.reason, growth.origin),
+        None
+        if shared is None
+        else (
+            shared.source_digest,
+            shared.computation,
+            shared.handler,
+            shared.instance,
+            shared.operation,
+            shared.sites,
+            shared.companions,
+            shared.retained_terms,
+            shared.request_count,
+            shared.shot_count,
+            shared.leaf_count,
+        ),
+    )
+
+
+def _native_axis_observation(
+    observed: EffectBernoulliAxisObservation,
+) -> tuple[object, ...]:
+    """Encode complete native atom and basis observations in row order.
+
+    Parameters
+    ----------
+    observed : EffectBernoulliAxisObservation
+        The checked raw, discharged and axis observations.
+
+    Returns
+    -------
+    tuple
+        Canonical exact atoms, actions, addressed basis, and work totals.
+    """
+
+    def tape_data(tape: BernoulliRowReplay) -> tuple[object, ...]:
+        """Encode an ordered addressed history.
+
+        Parameters
+        ----------
+        tape : BernoulliRowReplay
+            The actual row and its full Random histories.
+
+        Returns
+        -------
+        tuple
+            The axis, ordinal and choices, with complete local addresses.
+        """
+        return tape.axis, tape.ordinal, tape.choices
+
+    axis = observed.axis
+    batch = axis.batch
+    return (
+        axis.source_digest,
+        axis.discharged_digest,
+        axis.stage,
+        batch.axis,
+        batch.computation,
+        batch.shape,
+        _native_rationals(batch.shared_point),
+        tuple(map(_native_rationals, batch.row_points)),
+        _native_rationals(axis.shared_direction),
+        tuple(map(_native_rationals, axis.row_directions)),
+        tuple(
+            tuple(
+                tuple(
+                    (
+                        tape_data(atom.tape),
+                        _native_exact_jvp(atom.mass),
+                        _native_exact_jvp(atom.payoff),
+                    )
+                    for atom in row
+                )
+                for row in rows
+            )
+            for rows in (observed.source, observed.staged)
+        ),
+        tuple(
+            tuple(_native_exact_jvp(pair) for pair in exact)
+            for exact in (observed.source_exact, observed.staged_exact, axis.exact)
+        ),
+        batch.expected.shared_arity,
+        tuple(
+            _native_rationals((row.value, *row.gradient)) for row in batch.expected.rows
+        ),
+        tuple(
+            tuple(
+                (
+                    tape_data(path.tape),
+                    _native_rationals(
+                        (path.probability, path.action.value, *path.action.gradient)
+                    ),
+                )
+                for path in row
+            )
+            for row in batch.paths
+        ),
+        tuple(map(_native_rationals, batch.selectors)),
+        (observed.source_steps, observed.staged_steps, batch.source_steps),
+    )
 
 
 def _ranked_algebra_digest(algebra: FiniteAlgebra) -> str:
