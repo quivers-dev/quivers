@@ -699,6 +699,12 @@ from quivers.qiec.serialization import (
     loads,
     to_data,
 )
+from quivers.qiec.shared_continuation import (
+    SharedForkLimit,
+    SharedForkPlan,
+    SharedForkUnsupported,
+    specialize_shared_fork,
+)
 from quivers.qiec.state_specialization import (
     StateSpecializationLimit,
     StateSpecializationUnsupported,
@@ -1489,6 +1495,10 @@ __all__ += [
     "StateSpecializationLimit",
     "StateSpecializationUnsupported",
     "specialize_recursive_state",
+    "SharedForkLimit",
+    "SharedForkPlan",
+    "SharedForkUnsupported",
+    "specialize_shared_fork",
 ]
 __all__ += [
     "PolynomialLawCounterexample",
