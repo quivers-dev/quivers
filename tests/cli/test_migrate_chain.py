@@ -42,6 +42,78 @@ def test_effect_law_keyword_preserves_old_identifier_in_v070_migration() -> None
         compose_migration("v0.70.0", "HEAD")(authored)
 
 
+def test_published_weighted_total_migration_keeps_comments_and_crlf() -> None:
+    from quivers.dsl import Compiler, parse
+    from quivers.qiec import dumps
+
+    source = (REPO_ROOT / "docs/examples/qiec/bounded-weighted-total.qvr").read_bytes()
+    compact = b"resume [false, true, true] using (plus, act)"
+    long = (
+        b"total i : 3 of #{coefficient [brackets]}# [w0, w1, w2][i] * "
+        b"resume([false, #{response}# true, true][i]) "
+        b"using (#{operator}# plus, act) # tail"
+    )
+    assert source.count(compact) == 1
+    legacy = source.replace(compact, long).replace(b"\n", b"\r\n")
+    migrate = compose_migration("weighted-total-long", "HEAD")
+    rewritten = migrate(legacy)
+    assert rewritten.count(b"\r\n") == legacy.count(b"\r\n")
+    assert b"\n" not in rewritten.replace(b"\r\n", b"")
+    comments = (
+        b"#{coefficient [brackets]}#",
+        b"#{response}#",
+        b"#{operator}#",
+        b"# tail",
+    )
+    assert all(rewritten.count(comment) == 1 for comment in comments)
+    positions = tuple(rewritten.index(comment) for comment in comments)
+    assert positions == tuple(sorted(positions))
+    expected = Compiler(parse(source), module_name="weighted").qiec_module
+    actual = Compiler(parse(rewritten), module_name="weighted").qiec_module
+    assert expected is not None and actual is not None
+    assert dumps(actual) == dumps(expected)
+
+    for before, after in (
+        (b"[w0, w1, w2]", b"[w0, w2, w1]"),
+        (b"i : 3", b"i : 2"),
+        (b"w2][i]", b"w2][j]"),
+    ):
+        with pytest.raises(
+            MigrationError, match="coefficient order or occurrence index"
+        ):
+            migrate(legacy.replace(before, after))
+
+
+def test_weighted_total_migration_accepts_later_interval_and_scope_forms() -> None:
+    source = (REPO_ROOT / "docs/examples/qiec/bounded-weighted-total.qvr").read_bytes()
+    later = b"""\
+
+effect OtherChoice
+    choose : Unit -> Bool
+
+handler bounded for OtherChoice : Bool -> Bool [coverage=total]
+    choose resumes [2, 2] =>
+        let first <- resume(false)
+        resume(true)
+
+effect Reader
+    get : Unit -> Real
+
+instance reader : Reader
+
+handler fixed for Reader : Real -> Real [coverage=total]
+    get resumes 1 =>
+        resume(1.0)
+
+scoped_operation fixed_scope [instance=reader, elaborator=fixed, body_effects=[reader]]
+"""
+    compact = b"resume [false, true, true] using (plus, act)"
+    long = b"total i : 3 of [w0, w1, w2][i] * resume([false, true, true][i]) using (plus, act)"
+    legacy = source.replace(compact, long) + later
+    migrate = compose_migration("weighted-total-long", "HEAD")
+    assert migrate(legacy) == source + later
+
+
 def test_weighted_total_preserves_legacy_computation_name_in_handler_body() -> None:
     source = """effect Choice
     pick : Bool
@@ -73,7 +145,7 @@ handler policy for Choice : Bool -> Bool [coverage=total, implementation=foreign
 
 
 def test_chain_has_every_release_and_explicit_head_terminus() -> None:
-    assert CHAIN[-14:] == (
+    recent_revisions = (
         "v0.15.0",
         "v0.16.0",
         "v0.17.0",
@@ -87,8 +159,10 @@ def test_chain_has_every_release_and_explicit_head_terminus() -> None:
         "v0.68.0",
         "v0.69.0",
         "v0.70.0",
+        "weighted-total-long",
         "HEAD",
     )
+    assert CHAIN[-len(recent_revisions) :] == recent_revisions
     pairs = set(zip(CHAIN, CHAIN[1:]))
     assert set(MIGRATORS) == pairs
     assert set(COVERAGE) == pairs
@@ -257,10 +331,12 @@ def test_vcs_coverage_spans_every_chain_edge() -> None:
     by_edge = {(report.from_ref, report.to_ref): report for report in reports}
     telescopes = by_edge["v0.64.2", "v0.65.0"]
     assert telescopes.removed_rules == ("_program_param",)
-    for edge in (("v0.67.0", "v0.68.0"), ("v0.70.0", "HEAD")):
+    for edge in (("v0.67.0", "v0.68.0"), ("v0.70.0", "weighted-total-long")):
         assert edge not in IDENTITY_PAIRS
         assert by_edge[edge].added_rules
         assert not by_edge[edge].removed_rules
+    weighted = by_edge["weighted-total-long", "HEAD"]
+    assert weighted.removed_rules == ("qiec_weighted_total_head",)
 
 
 def test_v018_to_v019_additive_hop_is_byte_preserving_and_validated() -> None:

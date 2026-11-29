@@ -16,9 +16,7 @@ _SOURCE = (
     Path(__file__).resolve().parents[2]
     / "docs/examples/qiec/bounded-weighted-total.qvr"
 ).read_text(encoding="utf-8")
-_TOTAL = (
-    "total i : 3 of [w0, w1, w2][i] * resume([false, true, true][i]) using (plus, act)"
-)
+_TOTAL = "resume [false, true, true] using (plus, act)"
 _EXPLICIT = """let r0 <- resume(false)
         let r1 <- resume(true)
         let r2 <- resume(true)
@@ -136,14 +134,14 @@ define call_total() : Bool !{} =
     source = _SOURCE + legacy
     emitted = module_to_source(parse(source))
     assert module_to_source(parse(emitted)) == emitted
-    spaced = source.replace("total i : 3 of", "total   i   :  3   of")
+    spaced = source.replace("resume [false", "resume    [false")
     for other in (emitted, spaced):
         assert tuple(
             node.origin.site_id() for node in _nodes(_compile(source))
         ) == tuple(node.origin.site_id() for node in _nodes(_compile(other)))
     sites = {site.callee: site for site in call_sites(parse(source))}
     line = next(
-        line for line in source.splitlines() if line.lstrip().startswith("total i")
+        line for line in source.splitlines() if line.lstrip().startswith("resume [")
     )
     assert (sites["plus"].col, sites["act"].col) == (
         line.index("plus"),
@@ -155,13 +153,14 @@ define call_total() : Bool !{} =
 @pytest.mark.parametrize(
     ("old", "new", "message"),
     (
-        ("i : 3", "i : 0", "width must be between 2 and 32"),
-        ("i : 3", "i : 1", "width must be between 2 and 32"),
-        ("i : 3", "i : 33", "width must be between 2 and 32"),
-        ("i : 3", "i : 2", "must match both bundles"),
-        ("[w0, w1, w2]", "[w0, w2, w1]", "declaration order"),
-        ("[w0, w1, w2]", "[w0, w1]", "must match both bundles"),
-        ("[false, true, true][i]", "[false, true, true][j]", "same fresh"),
+        ("[false, true, true]", "[]", "width must be between 2 and 32"),
+        ("[false, true, true]", "[false]", "width must be between 2 and 32"),
+        (
+            "[false, true, true]",
+            "[" + ", ".join(("false",) * 33) + "]",
+            "width must be between 2 and 32",
+        ),
+        ("[false, true, true]", "[false, true]", "must match both bundles"),
         ("[false, true, true]", "[false, w1, true]", "closed literals"),
         ("[false, true, true]", "[false, (true, true), true]", "operation result type"),
         ("using (plus, act)", "using (plus, missing)", "exact closed pure signature"),
@@ -185,7 +184,6 @@ def test_weighted_total_accepts_binary_and_exact_expansion_limit():
     operations = _SOURCE[: _SOURCE.index("effect WeightedBranches")]
     for count in (2, 32):
         names = tuple(f"w{i}" for i in range(count))
-        weights = ", ".join(names)
         binders = ", ".join(f"{name} : Bool" for name in names)
         types = " * ".join(("Bool",) * count)
         responses = ", ".join(("false", *("true",) * (count - 1)))
@@ -200,7 +198,7 @@ instance choices : WeightedBranches
 
 handler fold for WeightedBranches : (Bool * Bool) -> (Bool * Bool) [coverage=total]
     pick({binders}) resumes omega =>
-        total i : {count} of [{weights}][i] * resume([{responses}][i]) using (plus, act)
+        resume [{responses}] using (plus, act)
 
 define weighted() : (Bool * Bool) !{{}} =
     handle choices with fold in
@@ -231,6 +229,8 @@ def test_weighted_total_refuses_hidden_effect_even_with_empty_signature():
         _compile(source)
 
 
-def test_weighted_total_width_is_a_literal_and_contextual():
+def test_weighted_total_is_a_literal_whole_clause():
     with pytest.raises(ParseError):
-        parse(_SOURCE.replace("i : 3", "i : width"))
+        parse(_SOURCE.replace("resume [false, true, true]", "resume responses"))
+    with pytest.raises(ParseError):
+        parse(_SOURCE.replace(_TOTAL, f"if true then\n            {_TOTAL}"))

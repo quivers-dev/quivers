@@ -1,0 +1,49 @@
+==================
+Typed score bindings and ordinary names
+==================
+
+define pair : Real = pair_weight(channel)
+define evidence : Real = tree_partition(chain)
+define likelihood : LogWeight = conditional_log_prob()
+define legacy = pair_weight(input)
+define pair_weight(x : Real) : Real !{} =
+    return x
+
+---
+
+(source_file
+  (score_binding_decl
+    (identifier)
+    (qiec_type_name
+      (identifier))
+    (relation_score_operation)
+    (identifier))
+  (score_binding_decl
+    (identifier)
+    (qiec_type_name
+      (identifier))
+    (string_graph_score_operation)
+    (identifier))
+  (score_binding_decl
+    (identifier)
+    (qiec_type_name
+      (identifier))
+    (relation_score_operation))
+  (define_decl
+    (identifier)
+    (morphism_call
+      (identifier)
+      (identifier)))
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_var
+        (identifier)))))

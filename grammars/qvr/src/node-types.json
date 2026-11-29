@@ -9985,36 +9985,6 @@
           }
         ]
       },
-      "count": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "integer",
-            "named": true
-          }
-        ]
-      },
-      "head": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "qiec_weighted_total_head",
-            "named": true
-          }
-        ]
-      },
-      "response_index": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      },
       "responses": {
         "multiple": true,
         "required": false,
@@ -10081,26 +10051,6 @@
           },
           {
             "type": "qiec_constructor_value",
-            "named": true
-          }
-        ]
-      },
-      "weight_index": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      },
-      "weights": {
-        "multiple": true,
-        "required": false,
-        "types": [
-          {
-            "type": "identifier",
             "named": true
           }
         ]
@@ -11419,6 +11369,82 @@
     }
   },
   {
+    "type": "score_binding_decl",
+    "named": true,
+    "fields": {
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "graph": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "graph_operation": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "string_graph_score_operation",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "relation": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "relation_operation": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "relation_score_operation",
+            "named": true
+          }
+        ]
+      },
+      "result": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_type_name",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "score_step",
     "named": true,
     "fields": {
@@ -11824,6 +11850,10 @@
         },
         {
           "type": "scoped_operation_decl",
+          "named": true
+        },
+        {
+          "type": "score_binding_decl",
           "named": true
         },
         {
@@ -13144,10 +13174,6 @@
     "named": false
   },
   {
-    "type": "of",
-    "named": false
-  },
-  {
     "type": "omega",
     "named": false
   },
@@ -13237,10 +13263,6 @@
   },
   {
     "type": "qiec_type_kind",
-    "named": true
-  },
-  {
-    "type": "qiec_weighted_total_head",
     "named": true
   },
   {

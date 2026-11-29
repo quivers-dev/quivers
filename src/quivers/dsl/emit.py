@@ -1630,12 +1630,9 @@ def _emit_qiec_handler_application(handler: QiecHandlerApplication) -> str:
 def _emit_qiec_computation(computation: QiecComputation, indent: int) -> list[str]:
     pad = _pad(indent)
     if isinstance(computation, QiecWeightedTotal):
-        weights = ", ".join(computation.weights)
         responses = ", ".join(_emit_qiec_value(item) for item in computation.responses)
         return [
-            f"{pad}total {computation.index} : {computation.count} of "
-            f"[{weights}][{computation.weight_index}] * "
-            f"resume([{responses}][{computation.response_index}]) "
+            f"{pad}resume [{responses}] "
             f"using ({computation.addition}, {computation.action})"
         ]
     if isinstance(computation, QiecReturnComputation):

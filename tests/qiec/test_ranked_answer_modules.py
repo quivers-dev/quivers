@@ -147,10 +147,7 @@ def test_authored_weighted_total_uses_the_ranked_matrix_action_plan():
     explicit = _source(depth)
     start = explicit.index("        let v0 <- resume((false, false))")
     following = explicit.index("\n\ndefine initial(", start)
-    total = (
-        "        total i : 3 of [w0, w1, w2][i] * "
-        "resume([(false, false), (true, false), (false, true)][i]) using (plus, act)"
-    )
+    total = "        resume [(false, false), (true, false), (false, true)] using (plus, act)"
     source = explicit[:start] + total + explicit[following:]
     module, _, answer, factor = _fixture(source)
     result = tabulate_ranked_weighted_answers(

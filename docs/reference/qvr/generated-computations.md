@@ -202,6 +202,88 @@ language server, reports these requirements while the source is edited, and `qvr
 reports any restriction particular to the target's renderer.
 
 
+## Typed score bindings
+
+A typed score binding names a zero-argument computation whose operation
+selects the request that the runtime provider must implement. The operand
+identifies a declared relation or string graph. With empty parentheses,
+the runtime provider determines which relation or graph the computation
+uses.
+
+<!-- compile: false -->
+```qvr
+define pair : Real = pair_weight(edit)
+define evidence : Real = tree_partition(chain)
+define likelihood : LogWeight = conditional_log_prob()
+```
+
+The [runnable model](../../examples/qiec/typed-score-bindings.qvr)
+declares `edit` and a graph `chain` whose observed word is `(1)`.
+The three entries return the pair weight, the graph's partition and
+the log conditional probability. The same runtime parameter bindings
+serve all three queries.
+
+<!-- python: run -->
+```python
+from math import isclose, log
+from pathlib import Path
+
+import torch
+
+from quivers.dsl import Compiler, parse
+from quivers.qiec import (
+    CoreRuntimeProvider,
+    FixedRelationRequest,
+    FixedRelationRuntimeProvider,
+    ParameterId,
+    RuntimeConfiguration,
+    TreeStringGraphRequest,
+    TreeStringGraphRuntimeProvider,
+    host_value,
+    run_named,
+)
+
+path = Path("docs/examples/qiec/typed-score-bindings.qvr")
+compiler = Compiler(parse(path.read_text()), module_name="typed_scores")
+module = compiler.qiec_module
+assert module is not None
+parameters = {
+    ParameterId.derive("typed_scores", "relation_weights", name): (
+        torch.tensor(value, dtype=torch.float64)
+        if name == "one"
+        else torch.nn.Parameter(torch.tensor(value, dtype=torch.float64))
+    )
+    for name, value in {"one": 1.0, "same": 0.5, "different": 0.25}.items()
+}
+pair = FixedRelationRequest(
+    relation=compiler.relation_specs["edit"],
+    operation="pair_weight",
+    words=((0,), (1,)),
+    max_states=60,
+    max_work=180,
+)
+tree = TreeStringGraphRequest(
+    graph=compiler.string_graph_specs["chain"],
+    variable="source",
+    max_states=60,
+    max_work=180,
+)
+runtime = RuntimeConfiguration(selections=(), providers=(
+    CoreRuntimeProvider(),
+    FixedRelationRuntimeProvider.for_score("pair", pair, parameters),
+    TreeStringGraphRuntimeProvider.for_score("evidence", tree, parameters),
+    FixedRelationRuntimeProvider.for_score(
+        "likelihood", pair.with_(operation="conditional_log_prob"), parameters
+    ),
+))
+for name, expected in (("pair", 0.25), ("evidence", 0.75), ("likelihood", log(1 / 3))):
+    assert isclose(host_value(run_named(module, name, runtime=runtime).value), expected)
+```
+
+The `relation_score` and `string_graph_score` declarations shown
+below also bind these computations. The source emitter uses those
+spellings for both forms.
+
 ## Fixed-word relation scores
 
 A `relation_score` declaration exposes a zero-argument computation for

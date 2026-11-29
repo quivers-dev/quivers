@@ -37,6 +37,9 @@
       "include": "#keyword-relation-transform"
     },
     {
+      "include": "#typed-score-binding"
+    },
+    {
       "include": "#keyword-declaration"
     },
     {
@@ -135,15 +138,44 @@
       "match": "\\b(sample|observe|marginalize|score|return|let|where|in|from|as|export|perform|handle|case|motive|resumes|resume|lacks|construct|for|with|if|then|else|not)\\b"
     },
     "weighted-total": {
-      "match": "^\\s*(total)\\s+[a-zA-Z_]\\w*\\s*:\\s*[0-9]+\\s+(of)\\b",
-      "captures": {
+      "begin": "^\\s*(resume)[ \\t]*(?=\\[)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.qvr"
+        }
+      },
+      "end": "\\b(using)[ \\t]*\\([ \\t]*([A-Za-z_][A-Za-z0-9_]*)[ \\t]*,[ \\t]*([A-Za-z_][A-Za-z0-9_]*)[ \\t]*\\)|$",
+      "endCaptures": {
         "1": {
           "name": "keyword.control.qvr"
         },
         "2": {
-          "name": "keyword.control.qvr"
+          "name": "entity.name.function.qvr"
+        },
+        "3": {
+          "name": "entity.name.function.qvr"
         }
-      }
+      },
+      "patterns": [
+        {
+          "include": "#block-comment"
+        },
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#qiec-literal"
+        },
+        {
+          "include": "#numeric-literal"
+        },
+        {
+          "include": "#punctuation"
+        },
+        {
+          "include": "#identifier"
+        }
+      ]
     },
     "effect-law-declaration": {
       "match": "^\\s*(effect_law|scoped_operation)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\[)",
@@ -313,6 +345,30 @@
           "match": "\\b[a-z_][A-Za-z0-9_]*\\b"
         }
       ]
+    },
+    "typed-score-binding": {
+      "comment": "The result annotation and query identify a typed score binding.",
+      "match": "^\\s*(define)[ \\t]+([A-Za-z_][A-Za-z0-9_]*)[ \\t]*:[ \\t]*([A-Za-z_][A-Za-z0-9_]*)[ \\t]*(=)[ \\t]*(pair_weight|conditional_log_prob|path_entropy|expected_path_cost|tree_partition|tree_log_prob)[ \\t]*\\([ \\t]*([A-Za-z_][A-Za-z0-9_]*)?[ \\t]*\\)",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.qvr"
+        },
+        "2": {
+          "name": "entity.name.function.qvr"
+        },
+        "3": {
+          "name": "entity.name.type.qvr"
+        },
+        "4": {
+          "name": "keyword.operator.qvr"
+        },
+        "5": {
+          "name": "support.function.builtin.qvr"
+        },
+        "6": {
+          "name": "entity.name.type.qvr"
+        }
+      }
     }
   }
 }
