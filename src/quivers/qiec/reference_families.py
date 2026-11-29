@@ -4514,7 +4514,18 @@ def _normalizable_base(a: Mapping[str, object]) -> tuple[object, float]:
 
 
 def _normalize_log_mass(a: Mapping[str, object]) -> float:
-    """Return the log mass of an admitted probability law."""
+    """Return the log mass of an admitted probability law.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters at one position.
+
+    Returns
+    -------
+    float
+        Zero, the log of unit mass.
+    """
     _normalizable_base(a)
     return 0.0
 
