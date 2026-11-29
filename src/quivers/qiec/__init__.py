@@ -253,6 +253,11 @@ from quivers.qiec.mixed_estimator_moments import (
     MixedSiteGradientMoments,
     audit_mixed_site_gradient_moments,
 )
+from quivers.qiec.bernoulli_completion import (
+    BernoulliCompletion,
+    BernoulliCompletionAtom,
+    plan_bernoulli_completion,
+)
 from quivers.qiec.finite_marginalization import (
     FisherMarginalization,
     FisherOutcome,
@@ -1410,6 +1415,11 @@ __all__ += [
     "plan_mixed_site_gradient",
     "MixedSiteGradientMoments",
     "audit_mixed_site_gradient_moments",
+]
+__all__ += [
+    "BernoulliCompletion",
+    "BernoulliCompletionAtom",
+    "plan_bernoulli_completion",
 ]
 __all__ += ["FisherMarginalization", "FisherOutcome", "marginalize_bernoulli_unit"]
 __all__ += [

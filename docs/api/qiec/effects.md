@@ -276,6 +276,69 @@ export completed
 
 ::: quivers.qiec.effects
 
+
+### Checked completion of one Bernoulli branch
+
+`plan_bernoulli_completion` verifies one authored scalar entry that draws
+a Boolean selector and then draws at a distinct Bernoulli site in each arm.
+The inactive distribution for each arm coordinate is declared by its
+original static site and a fixed interior probability. The checked
+fragment requires probabilities that Real literals represent exactly.
+
+The ordinary completed QIEC graph evaluates the active arm before
+drawing the inactive coordinate. It keeps the original selector and
+active request addresses and returns the active arm's saved result.
+Each extended history has three coordinates in selector, active and
+inactive order. For a source atom of mass $m$ and directional derivative
+$\dot m$, the two extended atoms have masses $mg(y)$ and directional
+derivatives $\dot m g(y)$. The fixed Bernoulli kernel has
+$g(0)+g(1)=1$. Summing over the inactive coordinate recovers the original
+mass and derivative. The extended trace itself has a different law.
+
+The planner checks four original histories and their eight extensions
+with the existing finite evaluator. It verifies each raw mass and
+directional derivative and each returned scalar before checking the
+projected law. Both per-replay fuel and exact-number limits apply. A
+separately checked completed graph can be verified against the original
+source and the declared auxiliaries.
+
+```python
+from fractions import Fraction
+
+from quivers.dsl import Compiler, parse
+from quivers.qiec import plan_bernoulli_completion
+
+source = """
+instance random : Random
+
+define trial(p : Real, a : Real, b : Real) : Real !{random} =
+    let z <- perform random.sample[Bool](site("selector"), Bernoulli(p))
+    if z then
+        let x <- perform random.sample[Bool](site("left"), Bernoulli(a))
+        return real(x) + a
+    else
+        let y <- perform random.sample[Bool](site("right"), Bernoulli(b))
+        return real(y) - b
+"""
+module = Compiler(parse(source)).qiec_module
+assert module is not None
+entry, = module.computations
+branch = entry.body.then
+left = branch.then.first.request.origin.static_site
+right = branch.otherwise.first.request.origin.static_site
+completion = plan_bernoulli_completion(
+    module,
+    entry.id,
+    (Fraction(3, 8), Fraction(5, 8), Fraction(3, 4)),
+    (1, 0, 0),
+    ((left, Fraction(1, 4)), (right, Fraction(3, 8))),
+)
+assert len(completion.source) == 4 and len(completion.extended) == 8
+assert completion.projected == completion.source
+```
+
+::: quivers.qiec.bernoulli_completion
+
 ## Handler carrier shapes
 
 `classify_handler_carrier` inspects the actual checked clauses of a
