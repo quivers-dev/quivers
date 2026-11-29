@@ -119,12 +119,29 @@ def _check_request_with_score(
     JvpUnsupported
         If the request or weight expression leaves the fixed replay fragment.
     """
-    if request.effect != SCORE:
+    if request.effect == SCORE:
+        _check_direct_score(score, request)
+    else:
         _check_request(request, random)
-        return
+
+
+def _check_direct_score(score: RowEntry, request: EffectRequest) -> None:
+    """Require the selected native Score's actual direct log contribution.
+
+    Parameters
+    ----------
+    score, request
+        The exact outward Score entry and nominal request.
+
+    Raises
+    ------
+    JvpUnsupported
+        If the request or its weight leaves the fixed-replay fragment.
+    """
     (weight,) = request.arguments
     if (
-        request.instance != score.instance
+        request.effect != SCORE
+        or request.instance != score.instance
         or request.operation != SCORE_ADD
         or request.result_type != UNIT
         or request.static_arguments

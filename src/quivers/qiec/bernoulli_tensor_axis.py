@@ -29,7 +29,7 @@ from quivers.qiec.evaluator import (
     _Returned,
 )
 from quivers.qiec.finite_bernoulli_batch import BernoulliRowReplay
-from quivers.qiec.identifiers import ComputationId
+from quivers.qiec.identifiers import ComputationId, EffectInstanceId
 from quivers.qiec.laws import _validate_limit
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.numbers import NumberDomain
@@ -263,6 +263,7 @@ def _check_tensor_terms(
     case: _CaseAxis | None = None,
     *,
     allow_score: bool = False,
+    lanes: frozenset[EffectInstanceId] = frozenset(),
 ) -> None:
     """Check the terms acted on by a physical row axis.
 
@@ -276,6 +277,8 @@ def _check_tensor_terms(
         The sole admitted dynamic selector, case and draw calls, if present.
     allow_score : bool
         Admit the payload of a previously checked direct Score request.
+    lanes : frozenset of EffectInstanceId
+        The exact instances of previously checked deterministic operations.
 
     Raises
     ------
@@ -325,6 +328,9 @@ def _check_tensor_terms(
                 seen.add(term.callee)
                 pending.append(declarations[term.callee].body)
         elif isinstance(term, Perform):
+            if term.request.instance in lanes:
+                pending.extend(term.request.arguments)
+                continue
             if allow_score and term.request.effect == SCORE:
                 (weight,) = term.request.arguments
                 assert isinstance(weight, PrimitiveApplication)

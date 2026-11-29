@@ -361,6 +361,11 @@ from quivers.qiec.scored_bernoulli_tensor_evidence import (
     scored_bernoulli_tensor_evidence,
     verify_scored_bernoulli_tensor_evidence,
 )
+from quivers.qiec.row_parallel_tensor_replay import (
+    RowParallelOperation,
+    RowParallelTensorReplay,
+    check_row_parallel_tensor_replay,
+)
 from quivers.qiec.scoped_elaboration import (
     ScopedHandlerElaboration,
     ScopedOperation,
@@ -1569,6 +1574,9 @@ __all__ += [
     "ScoredBernoulliTensorEvidenceRequest",
     "scored_bernoulli_tensor_evidence",
     "verify_scored_bernoulli_tensor_evidence",
+    "RowParallelOperation",
+    "RowParallelTensorReplay",
+    "check_row_parallel_tensor_replay",
     "check_scored_bernoulli_tensor_replay",
     "ScopedHandlerElaboration",
     "ScopedOperation",
