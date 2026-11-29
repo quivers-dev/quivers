@@ -208,7 +208,12 @@ from quivers.qiec.effect_plan import (
     EffectTargetReport,
     checked_effect_plan,
 )
-from quivers.qiec.effect_stage_schema import EffectStageRecord, EffectTargetEvidence
+from quivers.qiec.effect_stage_schema import (
+    EffectClaimRecord,
+    EffectStageRecord,
+    EffectTargetClaimEvidence,
+    EffectTargetEvidence,
+)
 from quivers.qiec.bernoulli_estimators import (
     BernoulliBranch,
     BernoulliGradientPlan,
@@ -259,6 +264,7 @@ from quivers.qiec.finite_intervention import (
 from quivers.qiec.finite_resampling import (
     MultinomialResamplingPlan,
     ResamplingAncestor,
+    ResamplingEstimatorAudit,
     ResamplingOutcome,
     ResamplingParticle,
     plan_multinomial_resampling,
@@ -1343,7 +1349,9 @@ __all__ += [
     "EffectJvpCheck",
     "EffectLawReport",
     "EffectPlan",
+    "EffectClaimRecord",
     "EffectStageRecord",
+    "EffectTargetClaimEvidence",
     "EffectTargetEvidence",
     "EffectTargetReport",
     "checked_effect_plan",
@@ -1388,6 +1396,7 @@ __all__ += [
 __all__ += [
     "MultinomialResamplingPlan",
     "ResamplingAncestor",
+    "ResamplingEstimatorAudit",
     "ResamplingOutcome",
     "ResamplingParticle",
     "plan_multinomial_resampling",

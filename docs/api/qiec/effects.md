@@ -819,6 +819,8 @@ assert report.external_derivative.missing == ("external derivative unverified",)
 
 ::: quivers.qiec.effect_plan
 
+Use `EffectPlan.target_claim_evidence(target)` for a portable receipt that includes the ordered law and interchange decisions. `verify_target_claim_evidence` rechecks emission and every selected claim against an independently prepared plan, using that plan’s own bounds. The target’s external derivative status stays explicit in the emission receipt.
+
 ::: quivers.qiec.effect_stage_schema
 
 ## Static scoped operations
@@ -2486,12 +2488,21 @@ chooses an original position according to its normalized weight.
 Equal particle values remain distinct positions.
 
 The native scalar objective receives the selected values in slot
-order, followed by its direct arguments. The derivative estimate
+order, followed by its direct arguments. The default score estimate
 adds the objective times the sum of the selected log probability
 derivatives to the objective's derivative at fixed ancestry. Repeated
 positions contribute a score for each selecting slot. The plan
 enumerates all ordered assignments up to its bound and reports
 the exact expectation and derivative for this finite-step objective.
+
+`plan.audit_estimator(policy="detached")` selects the fixed-ancestry
+derivative. It keeps derivatives through the selected particle values
+and the direct arguments. The audit averages these derivatives under
+the original ordered ancestry law. Its signed bias is the mean estimate
+minus the exact derivative at the checked inputs and direction.
+`audit.sample` uses the same sampler and retains each ancestry's positions,
+probability, and score. The detached audit visits each stored outcome once.
+This is a host policy for the finite plan.
 
 The expectation depends on the declared objective. For instance,
 an unnormalized estimate of 1 or 3 with equal probability has mean 2.
@@ -2532,7 +2543,10 @@ particles = tuple(ResamplingParticle(x.observation, x.joint) for x in fit.outcom
 plan = plan_multinomial_resampling(module, "objective", particles)
 assert len(plan.outcomes) == 4
 assert (plan.exact.value, plan.exact.tangent) == (6, 8)
-assert len(plan.sample(seed=13).positions) == 2
+detached = plan.audit_estimator(policy="detached")
+assert (detached.mean.value, detached.mean.tangent) == (6, 0)
+assert detached.signed_bias == -8
+assert detached.sample(seed=13).positions == plan.sample(seed=13).positions
 ```
 
 ::: quivers.qiec.finite_resampling
