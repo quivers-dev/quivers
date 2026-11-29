@@ -379,6 +379,81 @@ class EffectTargetReport:
 
 
 @dataclass(frozen=True, slots=True)
+class EffectTargetClassification:
+    """The existing checked observations from one target emission.
+
+    The receipts retain their ordinary independent verification methods.
+    They name the same artifact or refusal under the same entry and target.
+
+    Parameters
+    ----------
+    claims
+        The source-bound emission and all independently checked law and
+        interchange claims, in the plan's request order.
+    helpers
+        The definitions the actual target selected, when its selector is
+        covered by the helper receipt.
+    helper_obstacle
+        The reason a registered target has no supported helper manifest.
+    derivative
+        The existing native comparison and source rule receipt when explicitly
+        requested for this target.
+    diagnostic
+        The renderer or emitter's diagnostic when the export was refused.
+    """
+
+    claims: EffectTargetClaimEvidence
+    helpers: EffectTargetHelperEvidence | None
+    helper_obstacle: str | None
+    derivative: EffectTargetDerivativeEvidence | None
+    diagnostic: str | None
+
+    def __post_init__(self) -> None:
+        """Check that all present receipts identify the same observation.
+
+        Raises
+        ------
+        ValueError
+            If components name different emissions or omit a helper outcome.
+        """
+        emission = self.claims.emission
+        expected_obstacle = (
+            None
+            if emission.target in _HELPER_MANIFEST_TARGETS
+            else f"qiec:target-helper:manifest-unavailable:{emission.target}"
+        )
+        if (
+            self.helper_obstacle != expected_obstacle
+            or (self.helpers is None) != (expected_obstacle is not None)
+            or (self.helpers is not None and self.helpers.emission != emission)
+            or (self.derivative is not None and self.derivative.emission != emission)
+        ):
+            raise ValueError("target classification components disagree on emission")
+
+    @property
+    def emission(self) -> EffectTargetEvidence:
+        """Read the common source, stages, and artifact identity.
+
+        Returns
+        -------
+        EffectTargetEvidence
+            The actual target observation for this entry.
+        """
+        return self.claims.emission
+
+    @property
+    def external_derivative(self) -> DerivativeSemantics:
+        """Read the external status established by this emission path.
+
+        Returns
+        -------
+        DerivativeSemantics
+            The record of unverified external derivatives or an export refusal.
+        """
+        return self.emission.external_derivative
+
+
+@dataclass(frozen=True, slots=True)
 class EffectBernoulliBatchCheck:
     """An executed native finite Bernoulli batch on a checked discharged owner.
 
@@ -2459,6 +2534,78 @@ class EffectPlan:
             output_layout,
         )
 
+    def classify_targets(
+        self, *, derivatives: tuple[EffectDerivativeRequest, ...] = ()
+    ) -> tuple[EffectTargetClassification, ...]:
+        """Classify this checked source entry on every registered export target.
+
+        The actual registered renderer and emitter decide each outcome. The
+        source discharge and the complete independent claim request are
+        rechecked once. A law result describes its source observation.
+        The renderer's selected stages use their own admission checks.
+        Secondary program exports follow the public emitter's existing
+        primary selection. Emission alone establishes no external derivative.
+
+        Parameters
+        ----------
+        derivatives
+            At most one independently chosen native point or source rule
+            request per registered target. Omitted targets run no such check.
+
+        Returns
+        -------
+        tuple of EffectTargetClassification
+            One row in public registry order per target, including refusals.
+
+        Raises
+        ------
+        ValueError
+            If derivative requests repeat a target, name an unregistered
+            target, or the plan disagrees with independently checked source.
+        """
+        from quivers.transpile._entry import available_targets
+
+        targets = available_targets()
+        requests = {item.target: item for item in derivatives}
+        if len(requests) != len(derivatives) or not requests.keys() <= set(targets):
+            raise ValueError(
+                "target classification needs distinct registered derivative targets"
+            )
+        plan = self._checked_target_plan()
+        request = self._checked_claim_request()
+        claims = _target_claim_records(request)
+        rows = []
+        for target in targets:
+            derivative = requests.get(target)
+            include_helpers = target in _HELPER_MANIFEST_TARGETS
+            emission, report = plan._observe_target(
+                target, include_helpers=include_helpers, derivative=derivative
+            )
+            rows.append(
+                EffectTargetClassification(
+                    claims=_target_claims(request, emission, claims=claims),
+                    helpers=(
+                        EffectTargetHelperEvidence(
+                            emission=emission, helpers=report._helper_stages
+                        )
+                        if include_helpers
+                        else None
+                    ),
+                    helper_obstacle=(
+                        None
+                        if include_helpers
+                        else f"qiec:target-helper:manifest-unavailable:{target}"
+                    ),
+                    derivative=(
+                        _derivative_evidence(derivative, emission, report)
+                        if derivative is not None
+                        else None
+                    ),
+                    diagnostic=report.detail,
+                )
+            )
+        return tuple(rows)
+
     def target_evidence(self, target: str) -> EffectTargetEvidence:
         """Record the normal target emission from the checked source.
 
@@ -2578,37 +2725,7 @@ class EffectPlan:
             derivative=request,
             include_output_layout=include_output_layout,
         )
-        native = report.native_jvp
-        source = staged = None
-        obstacle = report.native_obstacle
-        if native is not None:
-            source = _native_jvp_outcome(native.source, native.source_obstacle)
-            staged = _native_jvp_outcome(native.staged, native.staged_obstacle)
-        elif request.arguments is not None and emission.refusals:
-            obstacle = "qiec:target-stage:export-refused"
-
-        decision = report.rule_decision
-        status: _ClaimStatus | None = None
-        domain = None
-        if decision is not None:
-            status = "checked" if decision.certified else "refuted"
-            domain = tuple(
-                (powers, Rational.of(value))
-                for powers, value in decision.domain_polynomial
-            )
-        elif request.rule is not None:
-            status = "unresolved"
-        derivative = EffectTargetDerivativeEvidence(
-            emission=emission,
-            request=request,
-            native_source=source,
-            native_staged=staged,
-            native_obstacle=obstacle,
-            rule_status=status,
-            rule_domain=domain,
-            rule_obstacle=report.rule_obstacle,
-        )
-        return derivative, report
+        return _derivative_evidence(request, emission, report), report
 
     def verify_target_derivative_evidence(
         self,
@@ -2822,6 +2939,27 @@ class EffectPlan:
         ValueError
             If the plan's discharge differs from independently checked source.
         """
+        plan = self._checked_target_plan()
+        return plan._observe_target(
+            target,
+            include_helpers=include_helpers,
+            derivative=derivative,
+            include_output_layout=include_output_layout,
+        )
+
+    def _checked_target_plan(self) -> EffectPlan:
+        """Reconstruct discharge from independently validated source.
+
+        Returns
+        -------
+        EffectPlan
+            The plan bound to the fresh checked discharge.
+
+        Raises
+        ------
+        ValueError
+            If the previous discharge differs from the checked one.
+        """
         source = self.bundle.module
         validate_module(source)
         discharge = discharge_module(source)
@@ -2829,9 +2967,36 @@ class EffectPlan:
             discharge.module
         ) != _module_digest(self.discharge.module):
             raise ValueError("the effect plan's discharge differs from checked source")
-        plan = replace(self, discharge=discharge)
+        return replace(self, discharge=discharge)
+
+    def _observe_target(
+        self,
+        target: str,
+        *,
+        include_helpers: bool = False,
+        derivative: EffectDerivativeRequest | None = None,
+        include_output_layout: bool = False,
+    ) -> tuple[EffectTargetEvidence, EffectTargetReport]:
+        """Emit one target using a freshly checked plan.
+
+        Parameters
+        ----------
+        target
+            The public backend key.
+        include_helpers
+            Read the selected renderer's definition manifest.
+        derivative
+            The independent native checks to perform, if any.
+        include_output_layout
+            Collect the renderer's model return layout when observed.
+
+        Returns
+        -------
+        tuple of EffectTargetEvidence and EffectTargetReport
+            The portable receipt and its live emission report.
+        """
         if derivative is not None:
-            report = plan.check_target(
+            report = self.check_target(
                 target,
                 arguments=None
                 if derivative.arguments is None
@@ -2842,18 +3007,19 @@ class EffectPlan:
                 derivative_rule=derivative.rule,
                 fuel=derivative.fuel,
                 max_rule_work=derivative.max_rule_work,
+                _include_helper_stages=include_helpers,
                 _include_output_layout=include_output_layout,
             )
         elif include_helpers or include_output_layout:
-            report = plan.check_target(
+            report = self.check_target(
                 target,
                 _include_helper_stages=include_helpers,
                 _include_output_layout=include_output_layout,
             )
         else:
-            report = plan.check_target(target)
+            report = self.check_target(target)
         receipt = EffectTargetEvidence(
-            source_digest=_module_digest(source),
+            source_digest=_module_digest(self.bundle.module),
             computation=self.computation,
             target=target,
             projection=report.projection,
@@ -3540,8 +3706,63 @@ def _emitted_helper_stages(
     return tuple(records)
 
 
+def _derivative_evidence(
+    request: EffectDerivativeRequest,
+    emission: EffectTargetEvidence,
+    report: EffectTargetReport,
+) -> EffectTargetDerivativeEvidence:
+    """Record derivative observations from the same actual target emission.
+
+    Parameters
+    ----------
+    request
+        The independently requested computations and bounds.
+    emission
+        The checked artifact or refusal.
+    report
+        The observations made by that same target check.
+
+    Returns
+    -------
+    EffectTargetDerivativeEvidence
+        The ordinary portable receipt for those observations.
+    """
+    native = report.native_jvp
+    source = staged = None
+    obstacle = report.native_obstacle
+    if native is not None:
+        source = _native_jvp_outcome(native.source, native.source_obstacle)
+        staged = _native_jvp_outcome(native.staged, native.staged_obstacle)
+    elif request.arguments is not None and emission.refusals:
+        obstacle = "qiec:target-stage:export-refused"
+
+    decision = report.rule_decision
+    status: _ClaimStatus | None = None
+    domain = None
+    if decision is not None:
+        status = "checked" if decision.certified else "refuted"
+        domain = tuple(
+            (powers, Rational.of(value)) for powers, value in decision.domain_polynomial
+        )
+    elif request.rule is not None:
+        status = "unresolved"
+    return EffectTargetDerivativeEvidence(
+        emission=emission,
+        request=request,
+        native_source=source,
+        native_staged=staged,
+        native_obstacle=obstacle,
+        rule_status=status,
+        rule_domain=domain,
+        rule_obstacle=report.rule_obstacle,
+    )
+
+
 def _target_claims(
-    request: _ClaimRequest, emission: EffectTargetEvidence
+    request: _ClaimRequest,
+    emission: EffectTargetEvidence,
+    *,
+    claims: tuple[EffectClaimRecord, ...] | None = None,
 ) -> EffectTargetClaimEvidence:
     """Record fresh claim checks beside independently checked target emission.
 
@@ -3551,38 +3772,56 @@ def _target_claims(
         The complete request owned by the independently checked plan.
     emission : EffectTargetEvidence
         The fresh emission or refusal for that same checked owner.
+    claims
+        The result of checking this same request once for a target matrix.
 
     Returns
     -------
     EffectTargetClaimEvidence
         The portable observation under the request's exact bounds.
     """
-    laws, interchanges = _checked_claims(request)
     return EffectTargetClaimEvidence(
         emission=emission,
         max_assignments=request.max_assignments,
         max_work=request.max_work,
         fuel=request.fuel,
-        claims=(
-            *(
-                EffectClaimRecord(
-                    subject=row.obligation,
-                    name=row.obligation.equation.name,
-                    status=row.status,
-                    reason=row.reason,
-                    declared_evidence=row.declared_evidence,
-                )
-                for row in laws
-            ),
-            *(
-                EffectClaimRecord(
-                    subject=row.statement,
-                    name=row.name,
-                    status=row.status,
-                    reason=row.reason,
-                )
-                for row in interchanges
-            ),
+        claims=_target_claim_records(request) if claims is None else claims,
+    )
+
+
+def _target_claim_records(request: _ClaimRequest) -> tuple[EffectClaimRecord, ...]:
+    """Check and record exactly the source owner's complete claim request.
+
+    Parameters
+    ----------
+    request
+        The complete request under its original proof limits.
+
+    Returns
+    -------
+    tuple of EffectClaimRecord
+        Nominal law and interchange observations in their request order.
+    """
+    laws, interchanges = _checked_claims(request)
+    return (
+        *(
+            EffectClaimRecord(
+                subject=row.obligation,
+                name=row.obligation.equation.name,
+                status=row.status,
+                reason=row.reason,
+                declared_evidence=row.declared_evidence,
+            )
+            for row in laws
+        ),
+        *(
+            EffectClaimRecord(
+                subject=row.statement,
+                name=row.name,
+                status=row.status,
+                reason=row.reason,
+            )
+            for row in interchanges
         ),
     )
 
@@ -3972,6 +4211,7 @@ __all__ = [
     "EffectOutputJvpCheck",
     "EffectPlan",
     "EffectScalarObservationRequest",
+    "EffectTargetClassification",
     "EffectTargetReport",
     "checked_effect_plan",
 ]

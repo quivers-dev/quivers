@@ -219,6 +219,7 @@ from quivers.qiec.effect_plan import (
     EffectOutputJvpCheck,
     EffectPlan,
     EffectScalarObservationRequest,
+    EffectTargetClassification,
     EffectTargetReport,
     checked_effect_plan,
 )
@@ -1471,6 +1472,7 @@ __all__ += [
     "EffectTargetOutputEvidence",
     "EffectTargetOutputRecord",
     "EffectTargetRankedEvidence",
+    "EffectTargetClassification",
     "EffectTargetReport",
     "EffectWeightedValueEvidence",
     "checked_effect_plan",
