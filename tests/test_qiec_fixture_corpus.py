@@ -470,12 +470,12 @@ def test_c_dropping_the_case_loses_the_refinement() -> None:
     without_case = source.replace(
         "    case m motive (t : Status) => Real\n"
         "        Present(value) =>\n"
-        "            perform score.add(log_prob(Normal(location, spread), value))\n"
+        "            perform score.add(log_prob(Normal(loc=location, scale=spread), value))\n"
         "            return value\n"
         "        Absent =>\n"
-        '            let drawn <- perform random.sample[Real](site("predicted"), Normal(location, spread))\n'
+        '            let drawn <- perform random.sample[Real](site("predicted"), Normal(loc=location, scale=spread))\n'
         "            return drawn\n",
-        "    perform score.add(log_prob(Normal(location, spread), m))\n    return m\n",
+        "    perform score.add(log_prob(Normal(loc=location, scale=spread), m))\n    return m\n",
     )
     assert without_case != source
     with pytest.raises(QiecDiagnosticError) as caught:
@@ -503,7 +503,7 @@ def test_c_calling_the_helper_from_a_pure_computation_leaves_the_row_open() -> N
 
 def test_c_dropping_the_score_is_a_row_error() -> None:
     without_score = _source("C").replace(
-        "            perform score.add(log_prob(Normal(location, spread), value))\n",
+        "            perform score.add(log_prob(Normal(loc=location, scale=spread), value))\n",
         "",
     )
     with pytest.raises(QiecDiagnosticError) as caught:
@@ -514,8 +514,8 @@ def test_c_dropping_the_score_is_a_row_error() -> None:
 
 def test_c_widening_the_score_changes_the_reference_joint() -> None:
     widened = _source("C").replace(
-        "            perform score.add(log_prob(Normal(location, spread), value))\n",
-        "            perform score.add(log_prob(Normal(location, spread * 2.0), value))\n",
+        "            perform score.add(log_prob(Normal(loc=location, scale=spread), value))\n",
+        "            perform score.add(log_prob(Normal(loc=location, scale=spread * 2.0), value))\n",
     )
     assert widened != _source("C")
     module = _module("C", widened)

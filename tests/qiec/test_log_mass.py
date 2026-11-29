@@ -150,7 +150,8 @@ define normalized() : LogWeight !{} =
 
 
 @pytest.mark.parametrize(
-    "expression", ["log_mass()", "log_mass(1.0)", "log_mass(Normal(0.0, 1.0), 0.0)"]
+    "expression",
+    ["log_mass()", "log_mass(1.0)", "log_mass(Normal(loc=0.0, scale=1.0), 0.0)"],
 )
 def test_source_mass_rejects_arity_and_carrier(expression):
     source = f"define invalid() : LogWeight !{{}} =\n    return {expression}\n"

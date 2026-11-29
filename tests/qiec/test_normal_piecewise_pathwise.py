@@ -316,7 +316,9 @@ def test_proof_is_recomputed_for_changed_terms_under_the_same_owner(module):
     ("wrong_source", "reason"),
     (
         (
-            _SOURCE.replace("Normal(location, scale)", "Normal(scale, location)"),
+            _SOURCE.replace(
+                "Normal(loc=location, scale=scale)", "Normal(loc=scale, scale=location)"
+            ),
             "location and scale inputs",
         ),
         (_SOURCE.replace("if x > 0.0", "if location > 0.0"), "compare its draw"),

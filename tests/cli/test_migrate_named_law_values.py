@@ -1,6 +1,9 @@
 """Migration follows the resolved family identity and retains source trivia."""
 
+import hashlib
+import json
 import math
+from pathlib import Path
 
 import pytest
 import torch
@@ -10,8 +13,46 @@ from quivers.cli.migrations._common import MigrationError
 from quivers.dsl import loads, parse
 from quivers.dsl.qiec_lowering import QiecDiagnosticError, lower_qvr_to_qiec
 from quivers.family_catalog import FamilyCatalog
-from quivers.qiec import EvaluationError, Evaluator, RuntimeDistribution, run_named
+from quivers.qiec import (
+    EvaluationError,
+    Evaluator,
+    RuntimeDistribution,
+    dumps,
+    run_named,
+)
 from quivers.qiec.families import FAMILIES, FamilyParameter
+
+
+_PREDECESSOR_CASES = json.loads(
+    (Path(__file__).parents[1] / "fixtures/v0_71_0_checked_laws.json").read_text()
+)["cases"]
+
+
+def _without_source_positions(node):
+    if isinstance(node, list):
+        return [_without_source_positions(child) for child in node]
+    if isinstance(node, dict):
+        if node.get("$type") == "identifiers.SourceOrigin":
+            node = dict(
+                node,
+                fields=[
+                    field
+                    for field in node["fields"]
+                    if field["name"] not in {"line", "column"}
+                ],
+            )
+        return {key: _without_source_positions(child) for key, child in node.items()}
+    return node
+
+
+@pytest.mark.parametrize("name", sorted(_PREDECESSOR_CASES))
+def test_checked_law_values_match_the_frozen_predecessor_corpus(name):
+    case = _PREDECESSOR_CASES[name]
+    migrated = compose_migration("v0.71.0", "HEAD")(case["source"].encode())
+    checked = lower_qvr_to_qiec(parse(migrated), module_name=name)
+    wire = _without_source_positions(json.loads(dumps(checked)))
+    encoded = json.dumps(wire, sort_keys=True, separators=(",", ":")).encode()
+    assert hashlib.sha256(encoded).hexdigest() == case["checked_sha256"]
 
 
 def test_migrate_nested_law_values_preserves_crlf_comments_and_ordinary_calls():
@@ -109,6 +150,62 @@ program native : Out -> Out
 export native
 """
     with pytest.raises(MigrationError, match=r"4:12: .*'Normal'.*ambiguous"):
+        compose_migration("v0.71.0", "HEAD")(source)
+
+
+def test_a_scalar_program_binding_does_not_shadow_a_law_callee():
+    source = b"""\
+object Row : FinSet 1
+program main : Row -> Real 1
+    let Normal = 3.0
+    let density = log_prob(Normal(0.0, 1.0), 0.0)
+    return Normal
+export main
+"""
+    migrated = compose_migration("v0.71.0", "HEAD")(source)
+    assert migrated == source.replace(
+        b"Normal(0.0, 1.0)", b"Normal(loc=0.0, scale=1.0)"
+    )
+    assert float(loads(migrated).morphism.rsample(torch.zeros(1, 1))) == 3.0
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_traverse_calls_a_same_name_computation_and_still_migrates_its_operand(stored):
+    source = b"""\
+define Normal(x : Real, law : Sampleable[Real]) : Real !{} =
+    return x + 3.0
+define mapped() : Tensor[Real]([2]) !{} =
+    let values <- traverse([1.0, 2.0], (x -> (Normal(x, Normal(0.0, 1.0)))))
+    return values
+"""
+    if stored:
+        source = source.replace(
+            b"    let values <- traverse([1.0, 2.0], (x -> (Normal(x, Normal(0.0, 1.0)))))",
+            b"    let callback = (x -> (Normal(x, Normal(0.0, 1.0))))\n"
+            b"    let values <- traverse([1.0, 2.0], callback)",
+        )
+    migrated = compose_migration("v0.71.0", "HEAD")(source)
+    assert migrated == source.replace(
+        b"Normal(0.0, 1.0)", b"Normal(loc=0.0, scale=1.0)"
+    )
+    assert run_named(lower_qvr_to_qiec(parse(migrated)), "mapped").value.tolist() == [
+        4.0,
+        5.0,
+    ]
+
+
+def test_traverse_refuses_to_relabel_a_callback_shared_with_a_value_call():
+    source = b"""\
+define Normal(x : Real, y : Real) : Real !{} =
+    return x + y
+define mixed() : LogWeight !{} =
+    let callback = x -> Normal(x, 3.0)
+    let values <- traverse([1.0, 2.0], callback)
+    return log_prob(callback(1.0), 0.0)
+"""
+    with pytest.raises(
+        MigrationError, match=r"4:24: .*'Normal'.*shared traverse callback"
+    ):
         compose_migration("v0.71.0", "HEAD")(source)
 
 

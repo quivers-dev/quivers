@@ -773,6 +773,11 @@ before that operand. The checker then reads the same ordered sequence of
 semantic fields and expressions. This preserves the checked family identity,
 each operand's evaluation, and the first error in that sequence.
 
+The outer call in a `traverse` callback resolves in the computation namespace.
+Its arguments still resolve in the value namespace. If a stored callback uses
+one call as both a computation and a family value, the migration reports the
+call's location for a source-level split into two callbacks.
+
 `if COND then ... else
 ...` branches on a Boolean in a computation, so the untaken branch is never entered, and a recursive
 computation can stop.

@@ -21,8 +21,6 @@ SOURCE_REVISION = "v0.71.0"
 SOURCE_RULE_COVERAGE = frozenset({"let_call"})
 
 _PROGRAM_VALUE_FIELDS = frozenset({("let_step", "value"), ("score_step", "value")})
-_COMPUTATION_BINDINGS = frozenset({"qiec_pure_binding", "qiec_bind_computation"})
-_PROGRAM_BINDINGS = frozenset({"let_step", "call_step", "score_step"})
 _CALLABLE_DECLARATIONS = frozenset(
     {"computation_decl", "program_decl", "define_decl", "encoder_decl", "decoder_decl"}
 )
@@ -84,14 +82,17 @@ def _field_text(view: SchemaView, parent: str, field: str) -> str:
     return view.text(child) if child is not None else ""
 
 
-def _declared_callables(view: SchemaView) -> tuple[set[str], set[str]]:
+def _declared_callables(view: SchemaView) -> tuple[set[str], set[str], set[str]]:
     """Read the declarations consulted before resolving predecessor calls."""
     callables = set()
     learned = set()
+    deductions = set()
     for declaration in view.top_level_decls():
         kind = view.kind(declaration)
         if kind in _CALLABLE_DECLARATIONS:
             callables.add(_field_text(view, declaration, "name"))
+        if kind == "deduction_decl":
+            deductions.add(_field_text(view, declaration, "name"))
         if kind == "signature_decl":
             callables.update(
                 _field_text(view, child, "name")
@@ -109,7 +110,7 @@ def _declared_callables(view: SchemaView) -> tuple[set[str], set[str]]:
             ):
                 learned.update(names)
             callables.update(names)
-    return callables, learned
+    return callables | deductions, learned, deductions
 
 
 def _ancestry(
@@ -124,33 +125,93 @@ def _ancestry(
     return tuple(ancestors)
 
 
-def _local_bindings(
+def _ungroup(view: SchemaView, node: str | None) -> str | None:
+    """Read the expression whose grouping the predecessor parser erases."""
+    while node is not None and view.kind(node) == "let_paren":
+        (node,) = (
+            child
+            for child in view.outgoing_vids(node)
+            if view.kind(child).startswith("let_")
+        )
+    return node
+
+
+def _local_macros(
     view: SchemaView, ancestors: tuple[tuple[str, str, str], ...]
-) -> set[str]:
-    """Read earlier program bindings and the enclosing lexical scopes."""
-    names = set()
+) -> dict[str, str]:
+    """Resolve the enclosing lambda macros in lexical order."""
+    names: dict[str, str] = {}
+
+    def bind(binder: str, definition: str) -> None:
+        value = _ungroup(view, view.field(definition, "value"))
+        if value is not None and view.kind(value) == "let_lambda":
+            names.setdefault(_field_text(view, binder, "name"), value)
+
     for parent, child, field in ancestors:
         kind = view.kind(parent)
-        if kind == "let_lambda" and field == "body":
-            names.add(_field_text(view, parent, "param"))
-        elif kind in _COMPUTATION_BINDINGS and field == "then":
+        if kind == "qiec_pure_binding" and field == "then":
             binder = view.field(parent, "binder")
             if binder is not None:
-                names.add(_field_text(view, binder, "name"))
-        elif kind in ("computation_decl", "program_decl"):
-            names.update(view.text(node) for node in view.fields(parent, "params"))
-            names.update(
-                _field_text(view, node, "name")
-                for node in view.fields(parent, "parameters")
-            )
+                bind(binder, parent)
         if field in ("steps", "scope"):
-            for sibling in view.fields(parent, field):
-                if sibling == child:
-                    break
-                if view.kind(sibling) in _PROGRAM_BINDINGS:
-                    names.add(_field_text(view, sibling, "name"))
-    names.discard("")
+            siblings = view.fields(parent, field)
+            for sibling in reversed(siblings[: siblings.index(child)]):
+                if view.kind(sibling) == "let_step":
+                    bind(sibling, sibling)
     return names
+
+
+def _traverse_body_calls(
+    view: SchemaView, schema: panproto.Schema, parents: dict[str, tuple[str, str]]
+) -> tuple[set[str], set[str]]:
+    """Distinguish the root of a traverse callback from its value operands."""
+    roots: set[str] = set()
+    macro_args: set[str] = set()
+    macro_roots: dict[str, str] = {}
+    macro_names: set[str] = set()
+    for vertex in schema.vertices:
+        if vertex.kind != "qiec_call_computation":
+            continue
+        if _field_text(view, vertex.id, "callee") != "traverse":
+            continue
+        arguments = view.fields(vertex.id, "arguments")
+        if len(arguments) != 2:
+            continue
+        callback = _ungroup(view, arguments[1])
+        if callback is None:
+            continue
+        name = view.text(callback) if view.kind(callback) == "let_var" else None
+        function = callback
+        if name is not None:
+            macros = _local_macros(view, _ancestry(vertex.id, parents))
+            function = macros.get(name)
+        if function is None or view.kind(function) != "let_lambda":
+            continue
+        body = _ungroup(view, view.field(function, "body"))
+        if body is None or view.kind(body) != "let_call":
+            continue
+        roots.add(body)
+        if name is not None:
+            macro_args.add(callback)
+            macro_roots[function] = body
+            macro_names.add(name)
+
+    mixed: set[str] = set()
+    if macro_roots:
+        for vertex in schema.vertices:
+            if vertex.kind == "let_var" and vertex.id not in macro_args:
+                name = view.text(vertex.id)
+            elif vertex.kind == "let_call" and vertex.id not in roots:
+                name = _field_text(view, vertex.id, "func")
+            else:
+                continue
+            if name not in macro_names:
+                continue
+            macros = _local_macros(view, _ancestry(vertex.id, parents))
+            function = macros.get(name)
+            if function is not None and function in macro_roots:
+                mixed.add(macro_roots[function])
+    return roots, mixed
 
 
 def _located(view: SchemaView, call: str, message: str) -> MigrationError:
@@ -176,7 +237,8 @@ def _labels(view: SchemaView, schema: panproto.Schema) -> list[tuple[int, bytes]
     ordinary = frozenset(table["ordinary_calls"])
     checked_fields = _checked_value_fields()
     parents = {edge.tgt: (edge.src, edge.kind) for edge in schema.edges}
-    declared, learned = _declared_callables(view)
+    declared, learned, deductions = _declared_callables(view)
+    traverse_roots, mixed_callbacks = _traverse_body_calls(view, schema, parents)
     labels = []
     for vertex in schema.vertices:
         if vertex.kind != "let_call":
@@ -194,8 +256,17 @@ def _labels(view: SchemaView, schema: panproto.Schema) -> list[tuple[int, bytes]
         if not (is_program_value or fields & checked_fields):
             continue
         callee = _field_text(view, call, "func")
-        scoped_names = _local_bindings(view, ancestors)
         family = table["families"].get(callee)
+        if call in traverse_roots:
+            if call in mixed_callbacks and family is not None:
+                raise _located(
+                    view,
+                    call,
+                    f"cannot resolve {callee!r} in a shared traverse "
+                    "callback used as both a computation and a value",
+                )
+            continue
+        scoped_names = _local_macros(view, ancestors)
         if family is None:
             if callee in ordinary or callee in declared or callee in scoped_names:
                 continue
@@ -208,7 +279,7 @@ def _labels(view: SchemaView, schema: panproto.Schema) -> list[tuple[int, bytes]
         if is_program_value:
             if callee in learned:
                 continue
-            if callee in scoped_names or callee in declared:
+            if callee in scoped_names or callee in deductions:
                 raise _located(
                     view,
                     call,

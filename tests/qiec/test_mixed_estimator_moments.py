@@ -268,7 +268,10 @@ def test_source_and_second_moment_limits_are_independent(source):
     with pytest.raises(JvpLimit, match="mixed enumeration exceeds 1 complete paths"):
         _audit(source, "measure", max_paths=1)
     with pytest.raises(JvpUnsupported, match="must be noise-independent"):
-        _audit(_source(_SOURCE.replace("Bernoulli(p)", "Bernoulli(p + x)")), "measure")
+        _audit(
+            _source(_SOURCE.replace("Bernoulli(probs=p)", "Bernoulli(probs=p + x)")),
+            "measure",
+        )
 
 
 @pytest.fixture(scope="module")

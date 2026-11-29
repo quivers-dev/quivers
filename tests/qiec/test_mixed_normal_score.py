@@ -219,9 +219,9 @@ def test_combined_derivative_semantics_deduplicates_sites_and_rejects_conflicts(
 
 
 def test_two_scored_normals_add_both_density_actions():
-    source = _SOURCE.replace("Normal(k * x, t)", "Normal(k, t)").replace(
-        "estimator=reparam", "estimator=score"
-    )
+    source = _SOURCE.replace(
+        "Normal(loc=k * x, scale=t)", "Normal(loc=k, scale=t)"
+    ).replace("estimator=reparam", "estimator=score")
     plan, _ = _compiled(source)
     assert plan.exact == ExactJvp(
         _mean(0, independent_y=True), _slope(lambda h: _mean(h, independent_y=True))
@@ -253,7 +253,9 @@ def test_mixed_action_matches_autograd_of_independent_finite_quadrature():
     ("source", "message"),
     (
         (
-            _SOURCE.replace("Normal(k * x, t)", "Normal(k * x, t + x * x)"),
+            _SOURCE.replace(
+                "Normal(loc=k * x, scale=t)", "Normal(loc=k * x, scale=t + x * x)"
+            ),
             "positive and noise-independent",
         ),
         (

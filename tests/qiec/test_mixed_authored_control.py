@@ -304,9 +304,9 @@ def test_local_handler_cannot_hide_a_noise_dependent_comparison():
     ).replace(
         "        handle adjust with change_location(c) in\n"
         "            let location <- perform adjust.shift(m)\n"
-        '            let y <- perform random.sample[Real](site("noise"), Normal(location, s))\n'
+        '            let y <- perform random.sample[Real](site("noise"), Normal(loc=location, scale=s))\n'
         "            return y * y",
-        '        let y <- perform random.sample[Real](site("noise"), Normal(m, s))\n'
+        '        let y <- perform random.sample[Real](site("noise"), Normal(loc=m, scale=s))\n'
         "        handle adjust with change_location(c) in\n"
         "            let location <- perform adjust.shift(y)\n"
         "            return location * location",
