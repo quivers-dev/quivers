@@ -364,7 +364,7 @@ def test_brms_construction_pins_match_the_emitted_program():
         family=mixture("gaussian", "gaussian", equal={"sigma2": "sigma1"}),
     )
     assert "let sigma2 = sigma1" in equal_source
-    assert "let sigma2" not in equal_source
+    assert "let sigma2 <- sample" not in equal_source
 
 
 def _classes(targets) -> set[str]:

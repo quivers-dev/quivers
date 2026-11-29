@@ -251,8 +251,8 @@ def test_category_priors_select_one_category():
         distributional={"muC": "~ z"},
         priors=PriorSpec(distribution="Normal(0.0, 0.5)", class_="b", dpar="muC"),
     )
-    assert "dpar_muC_beta_z <- Normal(loc=0.0, scale=0.5)" in source
-    assert "dpar_muB_beta_x <- Normal(loc=0.0, scale=0.5)" not in source
+    assert "dpar_muC_beta_z <- sample Normal(loc=0.0, scale=0.5)" in source
+    assert "dpar_muB_beta_x <- sample Normal(loc=0.0, scale=0.5)" not in source
 
 
 def test_multinomial_and_dirichlet_category_formulas_match_scipy():

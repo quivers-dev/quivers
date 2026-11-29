@@ -165,7 +165,7 @@ def test_shared_ids_join_location_and_scale_coefficients(data):
         num_steps=2,
     )
     assert "object FormulaCorrelation_shared_effects : FinSet 2" in result.qvr_source
-    assert result.qvr_source.count("<- LKJCholesky") == 1
+    assert result.qvr_source.count("<- sample LKJCholesky") == 1
     assert "dpar_sigma_z_g_Intercept" in result.qvr_source
     loads(result.qvr_source)
 
@@ -174,7 +174,7 @@ def test_separate_blocks_are_independent_unless_their_id_is_shared(data):
     independent = formula_to_qvr("y ~ x + (1 | g) + (0 + x | g)", data=data)
     assert "LKJCholesky" not in independent
     shared = formula_to_qvr("y ~ x + (1 | block | g) + (0 + x | block | g)", data=data)
-    assert shared.count("<- LKJCholesky") == 1
+    assert shared.count("<- sample LKJCholesky") == 1
 
 
 def test_random_slope_covariates_are_bound_without_fixed_slope(data):

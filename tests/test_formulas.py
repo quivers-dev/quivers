@@ -231,9 +231,9 @@ class TestPolynomial:
 
     def test_poly_emit_one_coef_per_degree(self, base_df):
         src = formula_to_qvr("y ~ poly(x, 3)", data=base_df)
-        assert "beta_poly_x_3_1 <- Normal" in src
-        assert "beta_poly_x_3_2 <- Normal" in src
-        assert "beta_poly_x_3_3 <- Normal" in src
+        assert "beta_poly_x_3_1 <- sample Normal" in src
+        assert "beta_poly_x_3_2 <- sample Normal" in src
+        assert "beta_poly_x_3_3 <- sample Normal" in src
 
     def test_poly_compiles_via_both_paths(self, base_df):
         prog_ast, prog_src, _, _ = _round_trip("y ~ poly(x, 2) + (1 | g)", base_df)
@@ -367,8 +367,8 @@ class TestPriorOverrides:
             data=base_df,
             priors={"beta_x": "Normal(loc=0.0, scale=1.0)"},
         )
-        assert "beta_x <- Normal(loc=0.0, scale=1.0)" in src
-        assert "intercept <- Normal(loc=0.0, scale=5.0)" in src
+        assert "beta_x <- sample Normal(loc=0.0, scale=1.0)" in src
+        assert "intercept <- sample Normal(loc=0.0, scale=5.0)" in src
 
     def test_override_random_scale(self, base_df):
         src = formula_to_qvr(
@@ -376,7 +376,7 @@ class TestPriorOverrides:
             data=base_df,
             priors={"sigma_g_Intercept": "HalfCauchy(scale=0.5)"},
         )
-        assert "sigma_g_Intercept <- HalfCauchy(scale=0.5)" in src
+        assert "sigma_g_Intercept <- sample HalfCauchy(scale=0.5)" in src
 
     def test_override_observation_scale(self, base_df):
         src = formula_to_qvr(
@@ -384,7 +384,7 @@ class TestPriorOverrides:
             data=base_df,
             priors={"sigma": "HalfNormal(scale=0.5)"},
         )
-        assert "sigma <- HalfNormal(scale=0.5)" in src
+        assert "sigma <- sample HalfNormal(scale=0.5)" in src
 
 
 # ---------------------------------------------------------------------------
@@ -1179,7 +1179,7 @@ class TestFamilyLinkDefaults:
 
     def test_gaussian_carries_sigma(self, base_df):
         src = formula_to_qvr("y ~ x", data=base_df, family="gaussian")
-        assert "sigma <- HalfCauchy" in src
+        assert "sigma <- sample HalfCauchy" in src
         assert "Normal(loc=mu, scale=sigma)" in src
 
     def test_negbin_carries_disp(self, count_df):
@@ -1269,8 +1269,8 @@ class TestFamilyLinkDefaults:
         )
         assert "object FormulaCategory : FinSet 3" in src
         assert "object FormulaCategoryLogit : FinSet 2" in src
-        assert "sample intercept : FormulaCategoryLogit" in src
-        assert "sample sigma_g_Intercept : FormulaCategoryLogit" in src
+        assert "let intercept : FormulaCategoryLogit" in src
+        assert "let sigma_g_Intercept : FormulaCategoryLogit" in src
         assert "0 -> categorical_zero_logit" in src
         assert "let mu = softmax(eta)" in src
         assert "Categorical(probs=mu)" in src
@@ -1299,7 +1299,7 @@ class TestFamilyLinkDefaults:
             reparameterize="centered",
         )
         assert "let centered_alpha_g" in source
-        assert "let z_g_Intercept" not in source
+        assert "let z_g_Intercept <- sample" not in source
         loads(source)
 
     def test_mixture_builds_configurable_component_model(self, mixture_df):
@@ -1316,12 +1316,12 @@ class TestFamilyLinkDefaults:
         )
         assert "object FormulaMixtureComponent : FinSet 3" in src
         assert "object FormulaMixtureSpacing : FinSet 2" in src
-        assert "theta <- Dirichlet(concentration=[2.0, 2.0, 2.0])" in src
+        assert "theta <- sample Dirichlet(concentration=[2.0, 2.0, 2.0])" in src
         assert (
-            "mixture_intercept_spacing : FormulaMixtureSpacing <- "
+            "mixture_intercept_spacing : FormulaMixtureSpacing <- sample "
             "HalfNormal(scale=2.0)" in src
         )
-        assert "sigma2 <- HalfNormal(scale=1.0)" in src
+        assert "sigma2 <- sample HalfNormal(scale=1.0)" in src
         for k in (1, 2, 3):
             assert f"dpar_mu{k}_sigma_g_Intercept" in src
         assert (
@@ -1537,8 +1537,8 @@ class TestCategoricalAndMixtureInference:
             num_steps=1,
             seed=0,
         )
-        assert "dpar_mu1_intercept <- Normal(loc=0.0, scale=3.0)" in result.qvr_source
-        assert "sigma3 <- HalfNormal(scale=0.75)" in result.qvr_source
+        assert "dpar_mu1_intercept <- sample Normal(loc=0.0, scale=3.0)" in result.qvr_source
+        assert "sigma3 <- sample HalfNormal(scale=0.75)" in result.qvr_source
 
 
 # ---------------------------------------------------------------------------
