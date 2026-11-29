@@ -86,6 +86,7 @@ from quivers.qiec.canonical import (
     tensor_type,
 )
 from quivers.qiec.checkpointing import (
+    ExactCheckpointCertificate,
     ExactCheckpointedGradient,
     exact_checkpointed_gradient,
 )
@@ -930,6 +931,7 @@ __all__ = [
     "Evaluator",
     "EvidenceValue",
     "ExecutionDiagnostic",
+    "ExactCheckpointCertificate",
     "ExactCheckpointedGradient",
     "ExactGradient",
     "ExactImplicitCertificate",

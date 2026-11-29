@@ -130,6 +130,7 @@ QIEC_SURFACE: frozenset[str] = frozenset(
         "scoped_operation_decl",
         "handler_interchange_decl",
         "implicit_derivative_decl",
+        "checkpoint_derivative_decl",
         "handler_decl",
         "computation_decl",
         "interpretation_decl",

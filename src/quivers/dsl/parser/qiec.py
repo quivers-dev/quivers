@@ -32,6 +32,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecEffectDecl,
     QiecEffectInstanceDecl,
     QiecEffectLawDecl,
+    QiecCheckpointDerivativeDecl,
     QiecImplicitDerivativeDecl,
     QiecRationalDerivativeDecl,
     QiecSiteEstimatorDecl,
@@ -411,6 +412,7 @@ def _walk_effect_law(
 ) -> (
     QiecEffectLawDecl
     | QiecHandlerInterchangeDecl
+    | QiecCheckpointDerivativeDecl
     | QiecImplicitDerivativeDecl
     | QiecRationalDerivativeDecl
     | QiecSiteEstimatorDecl
@@ -450,6 +452,7 @@ def _walk_effect_law(
             "method",
             "interchange",
             "residual",
+            "checkpoint",
         ):
             raise ParseError(
                 f"unexpected effect law option {entry.key!r} at line "
@@ -485,6 +488,21 @@ def _walk_effect_law(
         raise ParseError(
             f"effect law option {key!r} needs a nonempty distinct identifier list at "
             f"line {entry.line}, col {entry.col}"
+        )
+
+    if "checkpoint" in options:
+        if set(options) != {"primal", "checkpoint"}:
+            raise ParseError(
+                "an effect law checkpoint derivative needs only primal and checkpoint "
+                f"at line {line}, col {col}"
+            )
+        return QiecCheckpointDerivativeDecl(
+            name=_field_text(t, vid, "name"),
+            primal=name("primal"),
+            transition=name("checkpoint"),
+            docs=docs,
+            line=line,
+            col=col,
         )
 
     if "residual" in options:

@@ -6,6 +6,7 @@ from typing import NoReturn
 
 from quivers.dsl.ast_nodes import (
     Module,
+    QiecCheckpointDerivativeDecl,
     QiecComputationDecl,
     QiecEffectLawDecl,
     QiecHandlerInterchangeDecl,
@@ -13,6 +14,8 @@ from quivers.dsl.ast_nodes import (
     QiecRationalDerivativeDecl,
 )
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.qiec.checkpointing import _checkpoint_chain_length
+from quivers.qiec.differentiation import JvpUnsupported
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.effect_law_schema import EffectEquation, EffectLawObligation
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
@@ -159,6 +162,77 @@ def _authored_effect_interchanges(
             (declaration.name, FiniteHandlerInterchange(left=left, right=right))
         )
     return tuple(statements)
+
+
+def _authored_checkpoint_derivatives(
+    source: Module, module: QiecModule, file_path: str
+) -> dict[str, tuple[NamedComputation, NamedComputation, int]]:
+    """Bind each authored checkpoint to its verified source iteration.
+
+    Parameters
+    ----------
+    source : Module
+        The parsed source owning the declarations and definitions.
+    module : QiecModule
+        The checked module lowered from the source.
+    file_path : str
+        The file name used in source diagnostics.
+
+    Returns
+    -------
+    dict
+        Each named primal, transition and derived iteration count.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a declaration uses an unowned computation or fails the chain check.
+    """
+    declarations = tuple(
+        item
+        for item in source.statements
+        if isinstance(item, QiecCheckpointDerivativeDecl)
+    )
+    if not declarations:
+        return {}
+
+    def error(declaration: QiecCheckpointDerivativeDecl, message: str) -> NoReturn:
+        """Report an invalid checkpoint at its authored location."""
+        raise QiecDiagnosticError(
+            f"effect law checkpoint derivative `{declaration.name}` {message}",
+            code="qiec-effect-checkpoint-derivative",
+            file=file_path,
+            line=declaration.line,
+            column=declaration.col,
+        )
+
+    authored = {
+        item.name for item in source.statements if isinstance(item, QiecComputationDecl)
+    }
+    computations = {
+        item.name: item for item in module.computations if item.name in authored
+    }
+    claims: dict[str, tuple[NamedComputation, NamedComputation, int]] = {}
+    for declaration in declarations:
+        if declaration.name in claims:
+            error(declaration, "is already declared")
+        primal = computations.get(declaration.primal)
+        transition = computations.get(declaration.transition)
+        if primal is None:
+            error(
+                declaration, f"names unknown primal computation `{declaration.primal}`"
+            )
+        if transition is None:
+            error(
+                declaration,
+                f"names unknown transition computation `{declaration.transition}`",
+            )
+        try:
+            steps = _checkpoint_chain_length(primal, transition)
+        except JvpUnsupported as problem:
+            error(declaration, str(problem))
+        claims[declaration.name] = primal, transition, steps
+    return claims
 
 
 def _authored_implicit_derivatives(

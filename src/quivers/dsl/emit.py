@@ -172,6 +172,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecEffectDecl,
     QiecEffectInstanceDecl,
     QiecEffectLawDecl,
+    QiecCheckpointDerivativeDecl,
     QiecImplicitDerivativeDecl,
     QiecRationalDerivativeDecl,
     QiecSiteEstimatorDecl,
@@ -1030,6 +1031,12 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         return _emit_qiec_effect_decl(stmt, indent)
     if isinstance(stmt, QiecEffectInstanceDecl):
         return _emit_qiec_effect_instance_decl(stmt, indent)
+    if isinstance(stmt, QiecCheckpointDerivativeDecl):
+        return _with_docs(
+            stmt.docs,
+            indent,
+            f"effect_law {stmt.name} [primal={stmt.primal}, checkpoint={stmt.transition}]",
+        )
     if isinstance(stmt, QiecImplicitDerivativeDecl):
         return _with_docs(
             stmt.docs,
