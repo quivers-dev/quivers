@@ -252,6 +252,10 @@ from quivers.qiec.mixed_site_gradients import (
     MixedSiteGradientPlan,
     plan_mixed_site_gradient,
 )
+from quivers.qiec.mixed_piecewise_pathwise import (
+    MixedPiecewisePathwisePlan,
+    plan_mixed_piecewise_pathwise,
+)
 from quivers.qiec.mixed_estimator_moments import (
     MixedSiteGradientMoments,
     audit_mixed_site_gradient_moments,
@@ -1424,6 +1428,8 @@ __all__ += [
     "MixedNormalVisit",
     "MixedSiteGradientPlan",
     "plan_mixed_site_gradient",
+    "MixedPiecewisePathwisePlan",
+    "plan_mixed_piecewise_pathwise",
     "MixedSiteGradientMoments",
     "audit_mixed_site_gradient_moments",
 ]
