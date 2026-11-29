@@ -2339,8 +2339,14 @@ module.exports = grammar({
 
     let_call: $ => prec(1, seq(
       field('func', $.identifier),
-      parenthesizedList($, field('args', $._let_arith)),
+      parenthesizedList($, field('args', choice($.let_named_argument, $._let_arith))),
     )),
+
+    let_named_argument: $ => seq(
+      field('name', $.identifier),
+      '=',
+      field('value', $._let_arith),
+    ),
 
     let_unary: $ => prec(PREC.let_unary, seq(
       field('op', choice('-', 'not')),
