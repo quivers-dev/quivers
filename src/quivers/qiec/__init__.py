@@ -189,7 +189,11 @@ from quivers.qiec.effect_laws import (
     check_finite_effect_law,
     check_scalar_effect_law,
 )
-from quivers.qiec.finite_metropolis import finite_metropolis_jvp
+from quivers.qiec.finite_metropolis import (
+    MetropolisAcceptanceAudit,
+    audit_finite_metropolis_acceptance,
+    finite_metropolis_jvp,
+)
 from quivers.qiec.finite_selection import (
     FiniteSelectionDecision,
     FiniteSelectionResult,
@@ -210,9 +214,11 @@ from quivers.qiec.effect_plan import (
 )
 from quivers.qiec.effect_stage_schema import (
     EffectClaimRecord,
+    EffectHelperStageRecord,
     EffectStageRecord,
     EffectTargetClaimEvidence,
     EffectTargetEvidence,
+    EffectTargetHelperEvidence,
 )
 from quivers.qiec.bernoulli_estimators import (
     BernoulliBranch,
@@ -1331,6 +1337,8 @@ __all__ += [
     "EffectLawBundle",
     "EffectLawEvidence",
     "FiniteHandlerInterchange",
+    "MetropolisAcceptanceAudit",
+    "audit_finite_metropolis_acceptance",
     "finite_metropolis_jvp",
     "FiniteSelectionDecision",
     "FiniteSelectionResult",
@@ -1350,9 +1358,11 @@ __all__ += [
     "EffectLawReport",
     "EffectPlan",
     "EffectClaimRecord",
+    "EffectHelperStageRecord",
     "EffectStageRecord",
     "EffectTargetClaimEvidence",
     "EffectTargetEvidence",
+    "EffectTargetHelperEvidence",
     "EffectTargetReport",
     "checked_effect_plan",
 ]

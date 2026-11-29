@@ -136,9 +136,11 @@ from quivers.qiec.effect_law_schema import (
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.effect_stage_schema import (
     EffectClaimRecord,
+    EffectHelperStageRecord,
     EffectStageRecord,
     EffectTargetClaimEvidence,
     EffectTargetEvidence,
+    EffectTargetHelperEvidence,
 )
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
 from quivers.qiec.pruned_string_graph_runtime import PrunedStringGraphRequest
@@ -567,9 +569,11 @@ _NODE_CLASSES = (
     EffectLawBundle,
     EffectLawEvidence,
     EffectClaimRecord,
+    EffectHelperStageRecord,
     EffectStageRecord,
     EffectTargetClaimEvidence,
     EffectTargetEvidence,
+    EffectTargetHelperEvidence,
     FiniteHandlerInterchange,
     RationalDerivativeDeclaration,
     ProgramEntry,

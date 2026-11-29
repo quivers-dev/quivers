@@ -714,8 +714,12 @@ A QVR clause written with `resumes [1, 2]` lowers to
 `ResumptionInterval(minimum=1, maximum=2)` for native execution. The isolated named installation handles one request
 to the declared nominal operation with the identity return. Its clause and
 resumed suffix use Booleans, unit and their products with local bindings and
-conditionals. The checker adds usage bounds across sequential terms and
-takes the minimum and maximum across branches. The interval bounds every
+conditionals. They also admit scalar `Real` values with the nominal addition,
+subtraction, multiplication and greater-than primitives. Exact forward and
+reverse derivatives use the branch selected at the point of evaluation.
+An input-dependent comparison at equality raises a boundary error even when
+the given tangent is zero. The checker adds usage bounds across sequential
+terms and takes the minimum and maximum across branches. The interval bounds every
 completed clause path when that lexical range lies inside it. No admitted
 path can hand the token to a caller, intercept it in another handler, or
 invoke a foreign clause.
@@ -820,6 +824,8 @@ assert report.external_derivative.missing == ("external derivative unverified",)
 ::: quivers.qiec.effect_plan
 
 Use `EffectPlan.target_claim_evidence(target)` for a portable receipt that includes the ordered law and interchange decisions. `verify_target_claim_evidence` rechecks emission and every selected claim against an independently prepared plan, using that plan’s own bounds. The target’s external derivative status stays explicit in the emission receipt.
+
+`EffectPlan.target_helper_evidence(target)` adds the canonical helper definitions selected by the renderer. Each row identifies the stage and, for a generated recursive companion, its owner. `verify_target_helper_evidence` repeats emission and verifies the complete ordered list against the artifact.
 
 ::: quivers.qiec.effect_stage_schema
 
@@ -2625,12 +2631,33 @@ and $k$ positive steps, the recurrence uses $O((1+k)n^2)$ rational
 arithmetic operations. Rational coefficient bit lengths contribute
 separately to runtime.
 
+`audit_finite_metropolis_acceptance` compares two directional actions on
+this same finite law. For an off-diagonal move with positive proposal
+probability, the detached action keeps
+$(P_{ij}/q_{ij})Dq_{ij}$. The probability of proposing a move and the
+initial law keep their derivatives. The derivative of the accept or
+reject probability is omitted in the detached action. An admitted zero
+proposal contributes zero. Each diagonal tangent is the negative sum
+of its row's off-diagonal tangents. The audit reports the detached
+tangent minus the exact tangent in the original state order. Both
+actions require the same acceptance tie checks.
+
+For positive $k$, the audit adds $(1+k)n^2$ work positions to the
+ordinary preflight, one per state pair for the tangent difference table
+and one per state pair at each step. At zero steps, the audit returns
+the initial law with zero bias.
+
 <!-- python: run -->
 ```python
 from fractions import Fraction
 
 from quivers.dsl import loads
-from quivers.qiec import ExactJvp, exact_jvp, finite_metropolis_jvp
+from quivers.qiec import (
+    ExactJvp,
+    audit_finite_metropolis_acceptance,
+    exact_jvp,
+    finite_metropolis_jvp,
+)
 
 module = loads("""
 define target_weight(t : Real) : Real !{} =
@@ -2650,6 +2677,12 @@ law = finite_metropolis_jvp(
     (constant(1), constant(0)), (constant(1), second_weight), proposal, steps=2
 )
 assert law[1] == ExactJvp(Fraction(11, 64), Fraction(5, 8))
+audit = audit_finite_metropolis_acceptance(
+    (constant(1), constant(0)), (constant(1), second_weight), proposal, steps=2
+)
+assert audit.exact == law
+assert audit.detached[1] == constant(Fraction(11, 64))
+assert audit.signed_bias[1] == -Fraction(5, 8)
 ```
 
 ::: quivers.qiec.finite_metropolis

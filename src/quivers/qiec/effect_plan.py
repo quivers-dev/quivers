@@ -34,10 +34,13 @@ from quivers.qiec.effect_laws import (
 )
 from quivers.qiec.effect_stage_schema import (
     EffectClaimRecord,
+    EffectHelperStageRecord,
     EffectStageRecord,
     EffectTargetClaimEvidence,
     EffectTargetEvidence,
+    EffectTargetHelperEvidence,
     _ClaimStatus,
+    _HELPER_MANIFEST_TARGETS,
     _HelperProjection,
     _Stage,
     _TargetProjection,
@@ -72,6 +75,7 @@ from quivers.qiec.rational_laws import RationalLawLimit, RationalLawUnsupported
 
 if TYPE_CHECKING:
     from quivers.dsl.ast_nodes import Module
+    from quivers.transpile.ir import IRProgram
 
 type _Decision = FiniteEffectLawDecision | ScalarEffectLawDecision
 
@@ -255,6 +259,8 @@ class EffectTargetReport:
         target stage does not emit a comparable scalar QIEC graph.
     _artifact_digest : str or None
         SHA-256 of successfully emitted bytes for a target receipt.
+    _helper_stages : tuple of EffectHelperStageRecord
+        Emitted helper stages when requested by the portable helper receipt.
     """
 
     target: str
@@ -272,6 +278,9 @@ class EffectTargetReport:
     helper_projection: _HelperProjection | None = None
     native_obstacle: str | None = None
     _artifact_digest: str | None = field(default=None, compare=False, repr=False)
+    _helper_stages: tuple[EffectHelperStageRecord, ...] = field(
+        default=(), compare=False, repr=False
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -568,6 +577,7 @@ class EffectPlan:
         derivative_rule: RationalDerivativeDeclaration | None = None,
         fuel: int = 65_536,
         max_rule_work: int = 65_536,
+        _include_helper_stages: bool = False,
     ) -> EffectTargetReport:
         """Report the actual target export stage of the selected entry.
 
@@ -592,6 +602,8 @@ class EffectPlan:
             The step limit of each native derivative check.
         max_rule_work : int
             The symbolic work limit of the rule check.
+        _include_helper_stages : bool
+            Collect the opted-in definition manifest after emission.
 
         Returns
         -------
@@ -639,6 +651,7 @@ class EffectPlan:
             source, self.computation, derivative_rule, fuel, max_rule_work
         )
         stages: tuple[EffectExecutionStage, ...] = ()
+        helper_stages: tuple[EffectHelperStageRecord, ...] = ()
         native_jvp = None
         selected: QiecModule | None = None
         program_preparation = None
@@ -722,15 +735,16 @@ class EffectPlan:
         else:
             artifact_digest = sha256(artifact).hexdigest()
             if program_preparation is None:
-                target_discharge = _target_discharge(
-                    source, self.discharge, target, capabilities
-                )
+                target_source, ordinary_discharge = source, self.discharge
             else:
-                target_discharge = _target_discharge(
-                    program_preparation.module,
-                    program_preparation.discharged,
-                    target,
-                    capabilities,
+                target_source = program_preparation.module
+                ordinary_discharge = program_preparation.discharged
+            target_discharge = _target_discharge(
+                target_source, ordinary_discharge, target, capabilities
+            )
+            if _include_helper_stages:
+                helper_stages = _emitted_helper_stages(
+                    target_plan, target, target_source, target_discharge
                 )
             if program is not None:
                 projection = "program-plan"
@@ -791,6 +805,7 @@ class EffectPlan:
             helper_projection,
             native_obstacle,
             artifact_digest,
+            helper_stages,
         )
 
     def target_evidence(self, target: str) -> EffectTargetEvidence:
@@ -812,6 +827,81 @@ class EffectPlan:
         ValueError
             If the plan's discharge differs from the independently checked source.
         """
+        receipt, _ = self._target_receipt(target)
+        return receipt
+
+    def target_helper_evidence(self, target: str) -> EffectTargetHelperEvidence:
+        """Record the QIEC definitions selected by actual target emission.
+
+        Parameters
+        ----------
+        target : str
+            A public backend key with a checked helper selector.
+
+        Returns
+        -------
+        EffectTargetHelperEvidence
+            The artifact and its helper selection, or its named export refusal.
+
+        Raises
+        ------
+        ValueError
+            If the target is outside this manifest's scope or the plan is stale.
+        """
+        if target not in _HELPER_MANIFEST_TARGETS:
+            raise ValueError(
+                f"effect helper evidence is unavailable for target `{target}`"
+            )
+        emission, helpers = self._target_receipt(target, include_helpers=True)
+        return EffectTargetHelperEvidence(emission=emission, helpers=helpers)
+
+    def verify_target_helper_evidence(
+        self, evidence: EffectTargetHelperEvidence
+    ) -> EffectTargetHelperEvidence:
+        """Repeat emission and compare the entire ordered helper selection.
+
+        Parameters
+        ----------
+        evidence : EffectTargetHelperEvidence
+            The detached artifact and helper receipt to verify.
+
+        Returns
+        -------
+        EffectTargetHelperEvidence
+            The matching observations from this independent checked owner.
+
+        Raises
+        ------
+        ValueError
+            If the owner, emission, or complete helper selection differs.
+        """
+        observed = self.target_helper_evidence(evidence.emission.target)
+        if observed != evidence:
+            raise ValueError("target helper evidence disagrees with checked emission")
+        return observed
+
+    def _target_receipt(
+        self, target: str, *, include_helpers: bool = False
+    ) -> tuple[EffectTargetEvidence, tuple[EffectHelperStageRecord, ...]]:
+        """Observe the rechecked target and its optional helper selection.
+
+        Parameters
+        ----------
+        target : str
+            The public backend key.
+        include_helpers : bool
+            Collect the supported renderer's helper manifest.
+
+        Returns
+        -------
+        tuple[EffectTargetEvidence, tuple[EffectHelperStageRecord, ...]]
+            The existing receipt and the requested helper rows.
+
+        Raises
+        ------
+        ValueError
+            If the plan's discharge differs from independently checked source.
+        """
         source = self.bundle.module
         validate_module(source)
         discharge = discharge_module(source)
@@ -819,8 +909,13 @@ class EffectPlan:
             discharge.module
         ) != _module_digest(self.discharge.module):
             raise ValueError("the effect plan's discharge differs from checked source")
-        report = replace(self, discharge=discharge).check_target(target)
-        return EffectTargetEvidence(
+        plan = replace(self, discharge=discharge)
+        report = (
+            plan.check_target(target, _include_helper_stages=True)
+            if include_helpers
+            else plan.check_target(target)
+        )
+        receipt = EffectTargetEvidence(
             source_digest=_module_digest(source),
             computation=self.computation,
             target=target,
@@ -838,6 +933,7 @@ class EffectPlan:
             artifact_digest=report._artifact_digest,
             refusals=report.refusals,
         )
+        return receipt, report._helper_stages
 
     def verify_target_evidence(
         self, evidence: EffectTargetEvidence
@@ -953,6 +1049,77 @@ class EffectPlan:
                 "target claim evidence requires the plan's checked claim request"
             )
         return request
+
+
+def _emitted_helper_stages(
+    ir: IRProgram,
+    target: str,
+    source: QiecModule,
+    discharge: DischargedModule | None,
+) -> tuple[EffectHelperStageRecord, ...]:
+    """Read local stages from the canonical owner and actual renderer filter.
+
+    Parameters
+    ----------
+    ir : IRProgram
+        The immutable input to the emitter that just succeeded.
+    target : str
+        The backend whose definition selection is observed.
+    source : QiecModule
+        The checked source owned by that same target preparation.
+    discharge : DischargedModule or None
+        The target's selected rewrites, if it applied discharge.
+
+    Returns
+    -------
+    tuple[EffectHelperStageRecord, ...]
+        The selected definitions and each one's exact transformation.
+
+    Raises
+    ------
+    ValueError
+        If the target has no manifest or a definition has no checked origin.
+    """
+    from quivers.transpile.renderers._qiec import (
+        _DYNAMIC_TARGETS,
+        _checked_static_computations,
+        _runtime_computations,
+    )
+
+    if target in _DYNAMIC_TARGETS:
+        carried = _runtime_computations(ir.module)
+    elif target in {"stan", "bugs", "jags"}:
+        # BUGS and JAGS lift deterministic plates before rendering. That
+        # lift preserves the checked module and every call the filter reads.
+        carried = _checked_static_computations(ir, target)
+    else:
+        raise ValueError(f"effect helper evidence is unavailable for target `{target}`")
+    bodies = {item.id: item.body for item in source.computations}
+    rewrites = discharge.rewrites if discharge is not None else ()
+    methods = {rewrite.computation: rewrite.method for rewrite in rewrites}
+    owners = {
+        companion: rewrite.computation
+        for rewrite in rewrites
+        for companion in rewrite.companions
+    }
+    records = []
+    for item in carried:
+        identity = ComputationId.parse(item.id.text)
+        if (owner := owners.get(identity)) is not None:
+            row = EffectHelperStageRecord(
+                computation=identity, stage="recursive-companion", generated_for=owner
+            )
+        elif (method := methods.get(identity)) is not None:
+            row = EffectHelperStageRecord(computation=identity, stage=method)
+        elif (body := bodies.get(identity)) is not None:
+            row = EffectHelperStageRecord(
+                computation=identity,
+                stage="source-handler" if installed_handlers(body) else "direct",
+            )
+        else:
+            raise ValueError(f"emitted QIEC helper `{identity}` has no checked origin")
+        records.append(row)
+    return tuple(records)
 
 
 def _target_claims(

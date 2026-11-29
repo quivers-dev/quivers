@@ -24,6 +24,28 @@ type _Stage = Literal[
 ]
 type _ClaimStatus = Literal["checked", "refuted", "unresolved"]
 type _HelperProjection = Literal["source", "discharged"]
+type _EmittedHelperStage = Literal[
+    "direct",
+    "source-handler",
+    "handler-discharge",
+    "recursive-state",
+    "recursive-companion",
+]
+_HELPER_MANIFEST_TARGETS = frozenset(
+    (
+        "bugs",
+        "church",
+        "edward2",
+        "gen",
+        "jags",
+        "numpyro",
+        "pymc",
+        "pyro",
+        "stan",
+        "turing",
+        "webppl",
+    )
+)
 type _TargetProjection = Literal["source", "discharged", "program-plan"]
 type _ObstacleKind = Literal[
     "foreign",
@@ -211,6 +233,107 @@ class EffectTargetEvidence(QiecModel):
         return DerivativeSemantics.none(reason)
 
 
+class EffectHelperStageRecord(QiecModel):
+    """The selected stage of one QIEC definition carried by a target.
+
+    Parameters
+    ----------
+    computation : ComputationId
+        The identity in the target's checked QIEC namespace.
+    stage : str
+        The selected rewrite, retained source handler, direct definition,
+        or generated recursive companion.
+    generated_for : ComputationId or None
+        The originating computation for a generated companion.
+    """
+
+    computation: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    stage: _EmittedHelperStage
+    generated_for: ComputationId | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Check that a generated helper has a distinct originating computation.
+
+        Raises
+        ------
+        ValueError
+            If the stage and origin disagree or a companion names itself.
+        """
+        self._validate_recursive_fields()
+        if (self.stage == "recursive-companion") != (self.generated_for is not None):
+            raise ValueError(
+                "only an emitted recursive companion has a generated owner"
+            )
+        if self.computation == self.generated_for:
+            raise ValueError("an emitted recursive companion needs a distinct owner")
+
+
+class EffectTargetHelperEvidence(QiecModel):
+    """The QIEC definitions carried by a checked target artifact.
+
+    A receipt reports the compiler's definition selection. The selected
+    program plan and runtime support code have their own emission paths.
+    Decoding checks structure. The independent effect plan repeats the
+    target preparation and emission to verify the recorded selection.
+
+    Parameters
+    ----------
+    emission : EffectTargetEvidence
+        The existing target receipt with the artifact digest or named refusal.
+    helpers : tuple of EffectHelperStageRecord
+        The selected QIEC definitions in renderer order. A refused export
+        has no emitted definitions.
+    """
+
+    emission: EffectTargetEvidence = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    helpers: tuple[EffectHelperStageRecord, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Check target scope, unique identities and recorded companion owners.
+
+        Raises
+        ------
+        ValueError
+            If a target is outside the manifest scope or a row is inconsistent.
+        """
+        self._validate_recursive_fields()
+        if self.emission.target not in _HELPER_MANIFEST_TARGETS:
+            raise ValueError(
+                "effect helper evidence requires a supported target selector"
+            )
+        if self.emission.refusals and self.helpers:
+            raise ValueError("a refused target cannot claim emitted helper stages")
+        stages = {row.computation: row.stage for row in self.helpers}
+        if len(stages) != len(self.helpers):
+            raise ValueError("emitted helper identities must be distinct")
+        if any(
+            row.generated_for in stages
+            and stages[row.generated_for] != "recursive-state"
+            for row in self.helpers
+            if row.generated_for is not None
+        ):
+            raise ValueError(
+                "an emitted companion owner needs the recursive-state stage"
+            )
+
+    @property
+    def external_derivative(self) -> DerivativeSemantics:
+        """Report the external derivative status of the underlying emission.
+
+        Returns
+        -------
+        DerivativeSemantics
+            The existing external-unverified or export-refused observation.
+        """
+        return self.emission.external_derivative
+
+
 class EffectClaimRecord(QiecModel):
     """One requested returned-value check with its independently observed status.
 
@@ -352,7 +475,9 @@ def _validate_claim_limits(max_assignments: int, max_work: int, fuel: int) -> No
 
 __all__ = [
     "EffectClaimRecord",
+    "EffectHelperStageRecord",
     "EffectStageRecord",
     "EffectTargetClaimEvidence",
     "EffectTargetEvidence",
+    "EffectTargetHelperEvidence",
 ]
