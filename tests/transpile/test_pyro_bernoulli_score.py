@@ -29,7 +29,9 @@ _DIRECT = _SOURCE.replace(
     "define choose(p : Real) : Bool !{random} =\n"
     '    perform random.sample[Bool](site("outcome"), Bernoulli(probs=p))\n\n',
     "",
-).replace("    let outcome <- choose(p)", "    let outcome <- sample Bernoulli(probs=p)")
+).replace(
+    "    let outcome <- choose(p)", "    let outcome <- sample Bernoulli(probs=p)"
+)
 
 
 def _emitted(source):

@@ -123,7 +123,7 @@ def _steps(view: SchemaView, program: str) -> Iterator[str]:
 
 def _nested_draws(view: SchemaView, step: str) -> Iterator[str]:
     kind = view.kind(step)
-    if kind == "sample_step":
+    if kind in ("sample_step", "observe_step"):
         yield step
     elif kind == "marginalize_step":
         for scoped in view.fields(step, "scope"):
@@ -163,7 +163,18 @@ def _rewrite(source: bytes, external_families: frozenset[str]) -> bytes:
             name = view.text(operand)
             start, _ = view.span(step)
             offset, _ = view.span(operand)
-            if name in formals or recipes.contains(name):
+            is_recipe = recipes.contains(name)
+            if name in formals and is_recipe:
+                line = source.count(b"\n", 0, offset) + 1
+                col = offset - source.rfind(b"\n", 0, offset)
+                raise MigrationError(
+                    f"{line}:{col}: {name!r} names both a lexical morphism "
+                    "parameter and a global recipe in the predecessor; "
+                    "disambiguate the predecessor source before migrating"
+                )
+            if view.kind(step) != "sample_step":
+                continue
+            if name in formals or is_recipe:
                 operation = b"apply"
             elif name in programs:
                 operation = b"program"

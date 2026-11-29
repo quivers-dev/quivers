@@ -139,7 +139,9 @@ def test_application_rejects_stage_arity_shape_and_element_mismatches(
         _module(source)
 
 
-@pytest.mark.parametrize("step", ["let y <- sample", "observe y <-", "marginalize y <-"])
+@pytest.mark.parametrize(
+    "step", ["let y <- sample", "observe y <-", "marginalize y <-"]
+)
 def test_primitive_families_reject_static_arguments(step: str) -> None:
     body = f"    {step} Normal[Row](0.0, 1.0)\n"
     if step.startswith("marginalize"):

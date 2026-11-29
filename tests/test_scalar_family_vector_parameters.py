@@ -102,7 +102,8 @@ def test_parameters_of_different_extents_are_refused_at_the_draw() -> None:
         lower_qvr_to_qiec(parse(source), module_name="mismatch")
     assert (
         checked.value.line
-        == source.splitlines().index("    let w <- sample Normal(loc=centre, scale=v)") + 1
+        == source.splitlines().index("    let w <- sample Normal(loc=centre, scale=v)")
+        + 1
     )
     with pytest.raises(CompileError, match=message):
         loads(source)

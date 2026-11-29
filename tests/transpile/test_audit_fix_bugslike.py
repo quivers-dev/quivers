@@ -253,7 +253,9 @@ def test_webppl_weibull_grafts_runtime_helper() -> None:
 
 
 def test_webppl_negbinomial_grafts_runtime_helper() -> None:
-    out = _emit("let t <- sample NegativeBinomial(total_count=10.0,probs=0.3)", "webppl")
+    out = _emit(
+        "let t <- sample NegativeBinomial(total_count=10.0,probs=0.3)", "webppl"
+    )
     assert "var NegativeBinomial = function" in out
     assert _dense("sample(NegativeBinomial({") in _dense(out)
 

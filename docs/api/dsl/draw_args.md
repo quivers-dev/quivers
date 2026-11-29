@@ -2,7 +2,7 @@
 
 This adapter reads the `DrawArg` AST of
 [arguments at a distribution call](../../reference/qvr/probabilistic-programs.md#fixed-and-conditional-families),
-matching positional and named arguments to the family's parameters so that
+matching the named arguments to a complete family parameterization so that
 [elaboration](../../semantics/typing.md#8-program-elaboration) can build the draw.
 
 !!! note "Internal module"

@@ -297,7 +297,9 @@ export p
     new_model = old_model.replace(b"sample z <- Normal", b"let z <- sample Normal")
     for revision in ("v0.71.0", "named-law-values"):
         if compose_migration(revision, "HEAD")(old_model) != new_model:
-            raise SystemExit(f"installed-wheel model binding migration failed from {revision}")
+            raise SystemExit(
+                f"installed-wheel model binding migration failed from {revision}"
+            )
     if not parse(new_model).statements:
         raise SystemExit("installed-wheel model binding did not parse")
 

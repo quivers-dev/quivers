@@ -23,10 +23,49 @@ import textwrap
 import pytest
 import torch
 
+from quivers import FinSet
+from quivers.continuous.families import ConditionalNormal
+from quivers.continuous.spaces import Euclidean
 from quivers.continuous.plate import (
+    _flatten_product_indices,
     marginalize_categorical,
     marginalize_grouped,
 )
+from quivers.dsl.compiler._marginal_blocks import GroupedObservation
+
+
+@pytest.mark.parametrize(("left", "right"), [(0, 2), (1, -1)])
+def test_grouped_argument_gather_checks_each_coordinate(left: int, right: int) -> None:
+    observation = GroupedObservation(
+        response="y",
+        family=ConditionalNormal(
+            FinSet(name="input", cardinality=1), Euclidean(name="output", dim=1)
+        ),
+        arguments=("param",),
+        rows=1,
+        row_axis="Row",
+        classes=(),
+        class_sizes=(),
+        argument_classes=((),),
+        variable_ranks=(0,),
+        group_arguments=(True,),
+        group_sizes=(2, 2),
+        index_maps=("left", "right"),
+    )
+    env = {
+        "param": torch.tensor([[0.0, 1.0], [2.0, 3.0]]),
+        "left": torch.tensor([left]),
+        "right": torch.tensor([right]),
+    }
+    with pytest.raises(ValueError, match="index map 1 has entries outside"):
+        observation._parts(env, rows=1)
+
+
+def test_classic_product_map_checks_the_signed_product_extent() -> None:
+    wide = 2**32
+    coordinate = torch.tensor([wide - 1])
+    with pytest.raises(ValueError, match="product size exceeds the signed index range"):
+        _flatten_product_indices((coordinate, coordinate), (wide, wide))
 
 
 # ---------------------------------------------------------------------------

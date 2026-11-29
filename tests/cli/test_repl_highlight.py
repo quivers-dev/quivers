@@ -57,7 +57,9 @@ program p : Row -> Real 1
     let y <- sample(z)
     return y
 """
-    names = [(span.line, span.token) for span in tokenize(source) if span.text == "sample"]
+    names = [
+        (span.line, span.token) for span in tokenize(source) if span.text == "sample"
+    ]
     assert names == [(1, "function"), (4, "keyword"), (5, "function")]
 
 

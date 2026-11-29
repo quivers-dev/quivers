@@ -128,7 +128,8 @@ def _node_kind_to_pygments_token(
         # productions colour as types; inside constructors as
         # builtin types/functions; the default is a variable.
         if (
-            parent_kind == "sample_step" and field_name == "operation"
+            parent_kind == "sample_step"
+            and field_name == "operation"
             and text in MODEL_BIND_OPERATIONS
         ):
             return Keyword

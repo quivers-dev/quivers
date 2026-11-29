@@ -3105,7 +3105,9 @@ def _render_sample_line(step: Any) -> str:
     vars_ = getattr(step, "vars", ()) or ()
     var = vars_[0] if len(vars_) == 1 else f"({', '.join(vars_)})"
     idx = _index_suffix(getattr(step, "index", None))
-    return f"let {var}{idx} <- {step.operation} {_call_str(step)}{_options_suffix(step)}"
+    return (
+        f"let {var}{idx} <- {step.operation} {_call_str(step)}{_options_suffix(step)}"
+    )
 
 
 def _render_observe_line(step: Any) -> str:

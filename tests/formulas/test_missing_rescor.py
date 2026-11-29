@@ -198,17 +198,20 @@ def test_brms_scores_completed_vectors_under_the_joint_law():
     assert ORACLE["standata"] == {"Jmi_y": 4, "Jmi_x": [2, 7], "N": 12, "nresp": 2}
     source = formula_to_qvr(_spec("plain"), data=_frame())
     # The missing values carry no prior and the joint law is one factor.
-    assert "let mi_x__missing : MiMissing_x <- sample ImproperFlat(log_density=0.0)" in (
-        source
+    assert (
+        "let mi_x__missing : MiMissing_x <- sample ImproperFlat(log_density=0.0)"
+        in (source)
     )
-    assert "let mi_y__missing : MiMissing_y <- sample ImproperFlat(log_density=0.0)" in (
-        source
+    assert (
+        "let mi_y__missing : MiMissing_y <- sample ImproperFlat(log_density=0.0)"
+        in (source)
     )
     assert "score formula_joint_score" in source
     assert "observe formula_joint_response" not in source
     noisy = formula_to_qvr(_spec("noisy"), data=_frame())
-    assert "let mi_x__truth : FormulaJointRow <- sample ImproperFlat(log_density=0.0)" in (
-        noisy
+    assert (
+        "let mi_x__truth : FormulaJointRow <- sample ImproperFlat(log_density=0.0)"
+        in (noisy)
     )
     assert "observe mi_x__observed : MiObserved_x <- Normal(" in noisy
 

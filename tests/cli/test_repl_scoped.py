@@ -256,7 +256,10 @@ program host : Row -> Out
         for statement in parse(source).statements
         if isinstance(statement, ProgramDecl)
     )
-    assert _render_sample_line(program.draws[0]) == "let theta <- program effects[Row](2.5)"
+    assert (
+        _render_sample_line(program.draws[0])
+        == "let theta <- program effects[Row](2.5)"
+    )
     _, children = _children_for_program("host", program)
     assert children[0][0] == "let theta <- program effects[Row](2.5)"
 

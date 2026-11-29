@@ -198,7 +198,7 @@ def test_default_templates_parse_once_per_forward_and_never_leak_across_formulas
         assert lens._prior_templates is not first_templates
         third_module, third_complement = lens.forward(first)
     calls = [call.args[0] for call in parser.call_args_list]
-    assert sum("<- Normal(0.0, 5.0)\n" in source for source in calls) == 3
+    assert sum("<- sample Normal(0.0, 5.0)\n" in source for source in calls) == 3
     assert (
         module_to_source(first_module)
         == retained_source

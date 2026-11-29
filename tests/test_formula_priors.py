@@ -109,7 +109,7 @@ def test_mixture_prior_inspection_has_all_component_hyperpriors(data):
     source = formula_to_qvr(
         "y ~ x", data=data, family="mixture", mixture_components=3, priors=priors
     )
-    assert "let sigma3" in source
+    assert "let sigma3 <- sample" in source
 
 
 def test_categorical_inspection_preserves_reference_coefficient_prior_names(data):
@@ -140,7 +140,7 @@ def test_fixed_auxiliary_parameters_are_absent_from_prior_inspection(data):
         fixed_parameters={"quantile": 0.9, "sigma": 0.7},
         priors=priors,
     )
-    assert "let sigma" not in source
+    assert "let sigma <- sample" not in source
     assert "let sigma = 0.7" in source
 
 

@@ -37,6 +37,7 @@ from quivers.qiec import (
     loads,
     tensor_type,
 )
+from quivers.qiec.evaluator import EvaluationError
 from quivers.qiec.program_runtime import program_entry, run_program
 from quivers.qiec.types import IndexLiteral, render_static
 from quivers.qiec.kinds import NAT
@@ -480,7 +481,9 @@ def test_a_program_draw_under_one_name_prefixes_the_program_locals() -> None:
 
 
 def test_a_pattern_of_the_wrong_arity_is_reported_at_the_step() -> None:
-    source = _PAIRED.replace("let (u, v) <- program sub", "let (u, v, t) <- program sub")
+    source = _PAIRED.replace(
+        "let (u, v) <- program sub", "let (u, v, t) <- program sub"
+    )
     with pytest.raises(QiecDiagnosticError) as captured:
         _module(source)
     assert captured.value.code == "qiec-program"
@@ -1099,19 +1102,101 @@ def test_a_nested_grouped_marginalization_adds_per_group_marginals() -> None:
     assert run.log_joint == pytest.approx(float(closed), rel=1e-5)
 
 
+_PRODUCT_GROUP_DATA = {
+    "r": (0.1, 0.5, -0.3, 2.0),
+    "item_idx": (0, 0, 1, 1),
+    "subj_idx": (0, 1, 0, 1),
+}
+_PRODUCT_GROUP_SITES = {
+    "probs_outer": (0.3, 0.7),
+    "probs_inner": ((0.5, 0.5), (0.1, 0.9)),
+    "mu": (0.0, 1.0),
+    "sigma": (1.0, 1.0),
+}
+
+
+@pytest.mark.parametrize(
+    ("row", "item", "subject"),
+    [
+        (2, 0, 2),
+        (1, 1, -1),
+        (2, 2, -2),
+        (2, -(2**63 - 1), 0),
+    ],
+)
+def test_a_product_group_checks_each_coordinate_before_flattening(
+    row: int, item: int, subject: int
+) -> None:
+    data = dict(_PRODUCT_GROUP_DATA)
+    item_idx, subj_idx = list(data["item_idx"]), list(data["subj_idx"])
+    item_idx[row], subj_idx[row] = item, subject
+    data.update(item_idx=tuple(item_idx), subj_idx=tuple(subj_idx))
+    with pytest.raises(EvaluationError, match="product index coordinate is outside"):
+        run_program(
+            _module(NESTED_PROJECTED), "prog", data=data, sites=_PRODUCT_GROUP_SITES
+        )
+
+
+@pytest.mark.parametrize(
+    ("loc", "message"),
+    [
+        ("mu[s]", "product index coordinate is outside"),
+        ("0.0", "expected a positive input"),
+    ],
+)
+def test_product_map_validation_runs_only_at_its_first_consumer(
+    loc: str, message: str
+) -> None:
+    source = NESTED_PROJECTED.replace(
+        "loc=mu[s], scale=sigma[s]", f"loc={loc}, scale=-1.0"
+    )
+    data = dict(_PRODUCT_GROUP_DATA, item_idx=(8, 0, 1, 1))
+    with pytest.raises(EvaluationError, match=message):
+        run_program(_module(source), "prog", data=data, sites=_PRODUCT_GROUP_SITES)
+
+
+def test_a_product_group_extent_must_fit_the_signed_index_range() -> None:
+    source = NESTED_PROJECTED.replace("Item : FinSet 2", f"Item : FinSet {2**32}")
+    source = source.replace("Subj : FinSet 2", f"Subj : FinSet {2**32}")
+    with pytest.raises(QiecDiagnosticError, match="product group extent exceeds"):
+        _module(source)
+
+
+@pytest.mark.parametrize(("row_count", "unit_count"), [(0, 2), (0, 0), (2, 0)])
+def test_a_product_map_into_an_empty_group_requires_empty_rows(
+    row_count: int, unit_count: int
+) -> None:
+    module = _module(f"""object Choice : FinSet 2
+object Outer : FinSet 2
+object Unit : FinSet {unit_count}
+object Row : FinSet {row_count}
+program grouped : Row -> Row
+    let probs = [0.75, 0.25]
+    let rates = [0.1, 0.9]
+    marginalize z : Choice <- Categorical(probs=probs) [over=[Outer, Unit]]
+        observe y : Row <- Bernoulli(probs=rates[z]) [via=[outer_idx, idx]]
+    return y
+export grouped
+""")
+    data = {
+        "y": (True,) * row_count,
+        "idx": (0,) * row_count,
+        "outer_idx": (0,) * row_count,
+    }
+    if row_count:
+        with pytest.raises(
+            EvaluationError, match="product index coordinate is outside"
+        ):
+            run_program(module, "grouped", data=data, sites={})
+    else:
+        run = run_program(module, "grouped", data=data, sites={})
+        assert run.log_joint.item() == pytest.approx(0.0)
+
+
 def test_a_nested_product_group_projects_onto_the_outer_group() -> None:
     module = _module(NESTED_PROJECTED)
-    data = {
-        "r": (0.1, 0.5, -0.3, 2.0),
-        "item_idx": (0, 0, 1, 1),
-        "subj_idx": (0, 1, 0, 1),
-    }
-    sites = {
-        "probs_outer": (0.3, 0.7),
-        "probs_inner": ((0.5, 0.5), (0.1, 0.9)),
-        "mu": (0.0, 1.0),
-        "sigma": (1.0, 1.0),
-    }
+    data = dict(_PRODUCT_GROUP_DATA)
+    sites = _PRODUCT_GROUP_SITES
     run = run_program(module, "prog", data=data, sites=sites)
     flat = torch.tensor(data["item_idx"]) * 2 + torch.tensor(data["subj_idx"])
     closed = _nested_closed_form(

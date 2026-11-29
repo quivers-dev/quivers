@@ -192,7 +192,9 @@ class Compiler(
         try:
             validate_model_binds(module)
         except ModelBindError as error:
-            raise CompileError(error.explanation, error.step.line, error.step.col) from error
+            raise CompileError(
+                error.explanation, error.step.line, error.step.col
+            ) from error
         self._qiec_module: QiecModule | None = None
         self._closed_interpretations: tuple[ClosedInterpretationBinding, ...] = ()
         self._packed_interpretations: tuple[

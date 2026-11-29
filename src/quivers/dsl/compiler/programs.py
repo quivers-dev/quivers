@@ -185,6 +185,7 @@ from quivers.dsl.composite_lets import (
     ScanCall,
     is_learned_scan_init,
     positions_let_call,
+    refuse_standalone_cell,
     scan_let_call,
 )
 from quivers.dsl.let_expr_traversal import (
@@ -2684,6 +2685,10 @@ class _ProgramsMixin:
                     self._program_templates.get(step.morphism)
                     or self._program_decls[step.morphism]
                 )
+                try:
+                    refuse_standalone_cell(tmpl, step.line)
+                except StepResolutionError as error:
+                    raise CompileError(error.detail, step.line, step.col) from error
                 bind_name = step.vars[0] if len(step.vars) == 1 else step.vars
                 args = step.args or ()
                 inst = self._instantiate_template(

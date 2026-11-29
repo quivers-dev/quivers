@@ -387,8 +387,8 @@ def _refused(grammar: str, draws: str, call: str) -> tuple[QiecDiagnosticError, 
         (
             GRAMMAR,
             _DRAWS.replace(
-                "p_v <- Dirichlet(concentration=[1.0, 1.0])",
-                "p_v <- Dirichlet(concentration=[1.0, 1.0, 1.0])",
+                "let p_v <- sample Dirichlet(concentration=[1.0, 1.0])",
+                "let p_v <- sample Dirichlet(concentration=[1.0, 1.0, 1.0])",
             ),
             f"parse(PCFG, corpus, Sentence, {_BINDINGS})",
             '\'V\' has 2 productions ("sleeps", "runs")',
@@ -396,8 +396,8 @@ def _refused(grammar: str, draws: str, call: str) -> tuple[QiecDiagnosticError, 
         (
             GRAMMAR,
             _DRAWS.replace(
-                "p_v <- Dirichlet(concentration=[1.0, 1.0])",
-                "p_v : Rule2 <- Normal(loc=0.0, scale=1.0)",
+                "let p_v <- sample Dirichlet(concentration=[1.0, 1.0])",
+                "let p_v : Rule2 <- sample Normal(loc=0.0, scale=1.0)",
             ),
             f"parse(PCFG, corpus, Sentence, {_BINDINGS})",
             "drawn from a family whose support is real",

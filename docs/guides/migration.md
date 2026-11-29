@@ -8,6 +8,28 @@ produces source that the target grammar accepts or stops with a diagnostic. Pars
 checks the syntax only. Checking and running the migrated model, with `qvr check` and
 a few representative runs, tests its types and behavior.
 
+## Named distribution and measure values
+
+In v0.71.0, an ordinary computation could construct a distribution with positional arguments.
+For instance, the following computation constructs a Normal law and evaluates its log density at `x`.
+
+```text
+define density(x : Real) : LogWeight !{} =
+    return log_prob(Normal(0.0, 1.0), x)
+```
+
+The migration labels the arguments with their resolved parameter names and keeps their order.
+
+```qvr
+define density(x : Real) : LogWeight !{} =
+    return log_prob(Normal(loc=0.0, scale=1.0), x)
+```
+
+To preview the conversion, run `qvr migrate --from v0.71.0 --dry-run models/`.
+Ordinary computation calls can still use positional arguments. If a call's meaning depends on
+an external family catalog unavailable to the migrator, the diagnostic identifies the call's
+location. See [built-in values and distributions](../reference/qvr/computations.md#built-in-values-and-distributions).
+
 ## Static and runtime parameter syntax
 
 The parameter migration separates static substitution from runtime application.
@@ -69,6 +91,12 @@ The migration selects the model binding operation from its predecessor scope.
 A direct distribution draw becomes `let z <- sample Normal(...)`. A program
 instantiation becomes `let z <- program prior(...)`, and an application of a
 static recipe becomes `let z <- apply recipe`.
+
+The migration reports a source location if a draw or observation names
+both a lexical `Mor[A, B]` parameter and a global recipe. The predecessor
+could expand the global recipe at that step. Current syntax resolves a
+direct application of the formal in its lexical scope, so migrating this
+case requires disambiguating the predecessor source.
 
 When a direct draw names a law known only to a compilation-local catalog,
 the CLI reports the position of that name. For source already migrated to

@@ -1347,6 +1347,37 @@ def _flatten_product_indices(
     Returns ``(flat_index, total_groups)`` where ``total_groups =
     \\prod_i |G_i|``.
     """
+    coordinates, total = _checked_product_indices(group_indices, group_sizes)
+    flat = coordinates[0]
+    for coordinate, size in zip(coordinates[1:], group_sizes[1:], strict=True):
+        flat = flat * int(size) + coordinate
+    return flat, total
+
+
+def _checked_product_indices(
+    group_indices: tuple[torch.Tensor, ...],
+    group_sizes: tuple[int, ...],
+) -> tuple[tuple[torch.Tensor, ...], int]:
+    """Check co-indexed coordinates before any group gather or flattening.
+
+    Parameters
+    ----------
+    group_indices : tuple[torch.Tensor, ...]
+        One vector of coordinates per grouping factor.
+    group_sizes : tuple[int, ...]
+        Positive extents in the same order as the coordinates.
+
+    Returns
+    -------
+    tuple[tuple[torch.Tensor, ...], int]
+        The checked coordinates as long tensors and their product extent.
+
+    Raises
+    ------
+    ValueError
+        If the coordinates or extents cannot describe a map into the
+        product in the signed index range.
+    """
     if not group_indices:
         raise ValueError("_flatten_product_indices: need at least one index map tensor")
     if len(group_indices) != len(group_sizes):
@@ -1355,6 +1386,8 @@ def _flatten_product_indices(
             f"({len(group_indices)}) must equal number of sizes "
             f"({len(group_sizes)})"
         )
+    if group_indices[0].ndim != 1:
+        raise ValueError("_flatten_product_indices: index map 0 must be a vector")
     n_rows = int(group_indices[0].shape[0])
     for j, idx in enumerate(group_indices):
         if idx.shape != (n_rows,):
@@ -1371,21 +1404,25 @@ def _flatten_product_indices(
                 f"positive; got {group_sizes}"
             )
         total *= int(size)
-    flat = torch.zeros(n_rows, dtype=torch.long, device=group_indices[0].device)
-    running = 1
+    if total > torch.iinfo(torch.long).max:
+        raise ValueError(
+            "_flatten_product_indices: product size exceeds the signed index range"
+        )
+    checked = []
     for j in range(len(group_indices) - 1, -1, -1):
         size = int(group_sizes[j])
         idx_j = group_indices[j].to(torch.long)
+        valid = (idx_j >= 0) & (idx_j < size)
         demand(
-            (idx_j >= 0) & (idx_j < size),
+            valid,
             lambda: ValueError(
                 f"_flatten_product_indices: index map {j} has entries "
                 f"outside [0, {size})"
             ),
         )
-        flat = flat + idx_j * running
-        running *= size
-    return flat, total
+        # A positional check can fail while vmap still executes the branch.
+        checked.append(torch.where(valid, idx_j, 0))
+    return tuple(reversed(checked)), total
 
 
 def marginalize_grouped(
