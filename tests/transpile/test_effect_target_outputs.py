@@ -1,6 +1,7 @@
 """Check actual positions and named derivative limits on program outputs."""
 
 import json
+from dataclasses import replace
 from hashlib import sha256
 
 import didactic.api as dx
@@ -17,7 +18,7 @@ from quivers.qiec import (
     exact_jvp,
     loads,
 )
-from quivers.transpile import _entry, transpile
+from quivers.transpile import _entry, available_targets, transpile
 
 
 _SOURCE = """\
@@ -79,6 +80,81 @@ def _roundtrip(record):
     assert isinstance(decoded, EffectTargetOutputEvidence)
     assert dumps(decoded) == wire
     return decoded
+
+
+def test_classifier_uses_actual_layout_and_preserves_detached_output_receipts(
+    monkeypatch,
+):
+    plan = _owner(_SOURCE)
+    requests = (_point("pyro"), _point("stan", 2))
+    emissions = []
+    original = _entry._render_target
+
+    def render(ir, target):
+        artifact, layout = original(ir, target)
+        emissions.append((target, sha256(artifact).hexdigest()))
+        return artifact, layout
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(_entry, "_render_target", render)
+        rows = {
+            row.emission.target: row
+            for row in plan.classify_targets(derivatives=requests)
+        }
+
+    assert list(rows) == available_targets()
+    assert emissions == [
+        (target, row.emission.artifact_digest)
+        for target, row in rows.items()
+        if row.emission.artifact_digest is not None
+    ]
+    for target, layout, request in (
+        ("pyro", "tuple", requests[0]),
+        ("webppl", "array", None),
+        ("stan", None, requests[1]),
+    ):
+        row = rows[target]
+        assert row.helpers is not None and row.helpers.helpers
+        assert row.outputs is not None
+        assert row.outputs.layout == layout
+        assert row.outputs.emission == row.emission
+        assert row.outputs.derivative == row.derivative
+        assert row.outputs.coordinate_obstacle == (
+            "qiec:target-output:coordinates-unavailable:stan"
+            if layout is None
+            else None
+        )
+        coordinates = (None, None) if layout is None else ((0,), (1,))
+        assert _outputs(row.outputs) == (
+            (0, "a", "curve", coordinates[0]),
+            (1, "b", "threshold", coordinates[1]),
+        )
+        native_obstacle = (
+            "qiec:target-stage:program-jvp-unverified" if request else None
+        )
+        assert tuple(item.native_obstacle for item in row.outputs.outputs) == (
+            native_obstacle,
+            native_obstacle,
+        )
+        assert {item.external_obstacle for item in row.outputs.outputs} == {
+            "external derivative unverified",
+        }
+        assert dumps(row.outputs) == dumps(
+            plan.target_output_evidence(target, request=request)
+        )
+        assert (
+            plan.verify_target_output_evidence(
+                _roundtrip(row.outputs),
+                target=target,
+                request=request,
+                artifact=transpile(parse(_SOURCE), target=target),
+            )
+            == row.outputs
+        )
+    with pytest.raises(ValueError, match="disagree on emission"):
+        replace(rows["pyro"], outputs=rows["webppl"].outputs)
+    with pytest.raises(ValueError, match="disagree on emission"):
+        replace(rows["pyro"], outputs=plan.target_output_evidence("pyro"))
 
 
 def test_checked_labels_bind_actual_pyro_positions_and_limit_derivative_scope():
@@ -201,6 +277,8 @@ def test_repeated_values_scalar_outputs_and_named_coordinate_refusals():
     )
     with pytest.raises(ValueError, match="qiec:target-output:duplicate-labels"):
         _owner(duplicate).target_output_evidence(target)
+    with pytest.raises(ValueError, match="qiec:target-output:duplicate-labels"):
+        _owner(duplicate).classify_targets()
 
     plan = _owner(_SOURCE)
     stan = _roundtrip(plan.target_output_evidence("stan", request=_point("stan")))

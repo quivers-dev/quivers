@@ -67,20 +67,20 @@ def test_pure_export_uses_every_actual_renderer_once(monkeypatch):
     requested = (_request("pyro"), _request("stan"))
     emitted = []
     checked_claims = []
-    render = _entry._emit_target
+    render = _entry._render_target
     claims = checking._checked_claims
 
     def observe_render(ir, target):
-        code = render(ir, target)
+        code, layout = render(ir, target)
         emitted.append((target, sha256(code).hexdigest()))
-        return code
+        return code, layout
 
     def observe_claims(request):
         checked_claims.append(request)
         return claims(request)
 
     with monkeypatch.context() as scoped:
-        scoped.setattr(_entry, "_emit_target", observe_render)
+        scoped.setattr(_entry, "_render_target", observe_render)
         scoped.setattr(checking, "_checked_claims", observe_claims)
         rows = plan.classify_targets(derivatives=requested)
 
@@ -136,6 +136,12 @@ def test_actual_structural_and_secondary_exports_refuse_by_name():
         assert row.derivative is not None
         assert row.derivative.native_obstacle == "qiec:target-stage:export-refused"
         assert row.external_derivative.missing == ("target export refused",)
+        assert row.outputs is not None and row.outputs.derivative == row.derivative
+        assert row.outputs.coordinate_obstacle == "qiec:target-output:export-refused"
+        (output,) = row.outputs.outputs
+        assert (output.local, output.coordinate) == ("mass", None)
+        assert output.native_obstacle == row.derivative.native_obstacle
+        assert output.external_obstacle == "target export refused"
 
     secondary = Compiler(parse(_PURE + _SECONDARY)).effect_plan("secondary")
     for row in secondary.classify_targets():
@@ -144,6 +150,8 @@ def test_actual_structural_and_secondary_exports_refuse_by_name():
             "qiec:target-stage:program-not-exported:secondary:pure",
         )
         assert row.emission.artifact_digest is None and row.derivative is None
+        assert row.outputs is not None and row.outputs.derivative is None
+        assert row.outputs.coordinate_obstacle == "qiec:target-output:export-refused"
 
 
 def test_standalone_native_action_and_helper_share_one_source_receipt():
@@ -155,6 +163,7 @@ def test_standalone_native_action_and_helper_share_one_source_receipt():
     for request in requested:
         row = rows[request.target]
         assert row.derivative is not None and row.helpers is not None
+        assert row.outputs is None
         assert row.derivative.emission == row.helpers.emission == row.emission
         detached = loads(dumps(row.derivative))
         assert (

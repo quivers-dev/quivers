@@ -110,6 +110,7 @@ from quivers.qiec.normal_piecewise_pathwise import (
     plan_normal_piecewise_pathwise,
 )
 from quivers.qiec.polynomial_laws import PolynomialLawLimit, PolynomialLawUnsupported
+from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.ranked_elimination import (
     RankedWeightedEliminationCheck,
     check_ranked_weighted_elimination,
@@ -400,6 +401,9 @@ class EffectTargetClassification:
         requested for this target.
     diagnostic
         The renderer or emitter's diagnostic when the export was refused.
+    outputs
+        Coordinates and derivative scope for the checked program's named
+        returns, when the source entry declares any.
     """
 
     claims: EffectTargetClaimEvidence
@@ -407,6 +411,7 @@ class EffectTargetClassification:
     helper_obstacle: str | None
     derivative: EffectTargetDerivativeEvidence | None
     diagnostic: str | None
+    outputs: EffectTargetOutputEvidence | None = None
 
     def __post_init__(self) -> None:
         """Check that all present receipts identify the same observation.
@@ -427,6 +432,13 @@ class EffectTargetClassification:
             or (self.helpers is None) != (expected_obstacle is not None)
             or (self.helpers is not None and self.helpers.emission != emission)
             or (self.derivative is not None and self.derivative.emission != emission)
+            or (
+                self.outputs is not None
+                and (
+                    self.outputs.emission != emission
+                    or self.outputs.derivative != self.derivative
+                )
+            )
         ):
             raise ValueError("target classification components disagree on emission")
 
@@ -2543,6 +2555,7 @@ class EffectPlan:
         source discharge and the complete independent claim request are
         rechecked once. A law result describes its source observation.
         The renderer's selected stages use their own admission checks.
+        Named program returns use the layout observed by the same emitter.
         Secondary program exports follow the public emitter's existing
         primary selection. Emission alone establishes no external derivative.
 
@@ -2561,7 +2574,8 @@ class EffectPlan:
         ------
         ValueError
             If derivative requests repeat a target, name an unregistered
-            target, or the plan disagrees with independently checked source.
+            target, the program's checked return labels are invalid, or
+            the plan disagrees with independently checked source.
         """
         from quivers.transpile._entry import available_targets
 
@@ -2571,15 +2585,24 @@ class EffectPlan:
             raise ValueError(
                 "target classification needs distinct registered derivative targets"
             )
+        program = self._output_program()
         plan = self._checked_target_plan()
         request = self._checked_claim_request()
         claims = _target_claim_records(request)
         rows = []
         for target in targets:
-            derivative = requests.get(target)
+            derivative_request = requests.get(target)
             include_helpers = target in _HELPER_MANIFEST_TARGETS
             emission, report = plan._observe_target(
-                target, include_helpers=include_helpers, derivative=derivative
+                target,
+                include_helpers=include_helpers,
+                derivative=derivative_request,
+                include_output_layout=program is not None,
+            )
+            derivative = (
+                _derivative_evidence(derivative_request, emission, report)
+                if derivative_request is not None
+                else None
             )
             rows.append(
                 EffectTargetClassification(
@@ -2596,12 +2619,13 @@ class EffectPlan:
                         if include_helpers
                         else f"qiec:target-helper:manifest-unavailable:{target}"
                     ),
-                    derivative=(
-                        _derivative_evidence(derivative, emission, report)
-                        if derivative is not None
+                    derivative=derivative,
+                    diagnostic=report.detail,
+                    outputs=(
+                        _output_evidence(program, emission, report, derivative)
+                        if program is not None
                         else None
                     ),
-                    diagnostic=report.detail,
                 )
             )
         return tuple(rows)
@@ -2700,32 +2724,8 @@ class EffectPlan:
         ValueError
             If the checked source is stale or the coordinates are malformed.
         """
-        derivative, _ = self._target_derivative_receipt(request)
-        return derivative
-
-    def _target_derivative_receipt(
-        self, request: EffectDerivativeRequest, *, include_output_layout: bool = False
-    ) -> tuple[EffectTargetDerivativeEvidence, EffectTargetReport]:
-        """Observe the requested derivative and retain its live emission details.
-
-        Parameters
-        ----------
-        request : EffectDerivativeRequest
-            The target and the exact derivative checks to perform.
-        include_output_layout : bool
-            Retain the model return coordinates if the renderer records them.
-
-        Returns
-        -------
-        tuple of EffectTargetDerivativeEvidence and EffectTargetReport
-            The portable derivative receipt and live emission report.
-        """
-        emission, report = self._target_receipt(
-            request.target,
-            derivative=request,
-            include_output_layout=include_output_layout,
-        )
-        return _derivative_evidence(request, emission, report), report
+        emission, report = self._target_receipt(request.target, derivative=request)
+        return _derivative_evidence(request, emission, report)
 
     def verify_target_derivative_evidence(
         self,
@@ -2800,6 +2800,30 @@ class EffectPlan:
         """
         if request is not None and request.target != target:
             raise ValueError("target output evidence needs a matching target request")
+        program = self._output_program()
+        if program is None:
+            raise ValueError("qiec:target-output:program-return-required")
+        emission, report = self._target_receipt(
+            target, derivative=request, include_output_layout=True
+        )
+        derivative = (
+            None if request is None else _derivative_evidence(request, emission, report)
+        )
+        return _output_evidence(program, emission, report, derivative)
+
+    def _output_program(self) -> ProgramEntry | None:
+        """Find this entry's checked return names and validate any return labels.
+
+        Returns
+        -------
+        ProgramEntry or None
+            The selected program with a nonempty checked return.
+
+        Raises
+        ------
+        ValueError
+            If the return labels are incomplete or repeated.
+        """
         program = next(
             (
                 entry
@@ -2809,60 +2833,14 @@ class EffectPlan:
             None,
         )
         if program is None or not program.return_names:
-            raise ValueError("qiec:target-output:program-return-required")
+            return None
         labels = program.return_labels
         if labels is not None:
             if len(labels) != len(program.return_names):
                 raise ValueError("qiec:target-output:incomplete-labels")
             if len(set(labels)) != len(labels):
                 raise ValueError("qiec:target-output:duplicate-labels")
-
-        observation: EffectTargetEvidence | EffectTargetDerivativeEvidence
-        if request is None:
-            emission, report = self._target_receipt(target, include_output_layout=True)
-            observation = emission
-            native_obstacle = None
-        else:
-            derivative, report = self._target_derivative_receipt(
-                request, include_output_layout=True
-            )
-            emission = derivative.emission
-            observation = derivative
-            native_obstacle = derivative.native_obstacle
-        layout = None
-        obstacle = None
-        if emission.refusals:
-            obstacle = "qiec:target-output:export-refused"
-        elif target not in ("pyro", "webppl"):
-            obstacle = f"qiec:target-output:coordinates-unavailable:{target}"
-        elif (
-            report._output_layout is None
-            or report._output_layout[0] != program.return_names
-        ):
-            obstacle = "qiec:target-output:terminal-return-unverified"
-        else:
-            _, layout = report._output_layout
-
-        (external,) = emission.external_derivative.missing
-        outputs = tuple(
-            EffectTargetOutputRecord(
-                ordinal=ordinal,
-                local=name,
-                label=None if labels is None else labels[ordinal],
-                coordinate=None
-                if layout is None
-                else (() if layout == "single" else (ordinal,)),
-                native_obstacle=native_obstacle,
-                external_obstacle=external,
-            )
-            for ordinal, name in enumerate(program.return_names)
-        )
-        return EffectTargetOutputEvidence(
-            observation=observation,
-            outputs=outputs,
-            layout=layout,
-            coordinate_obstacle=obstacle,
-        )
+        return program
 
     def verify_target_output_evidence(
         self,
@@ -3755,6 +3733,68 @@ def _derivative_evidence(
         rule_status=status,
         rule_domain=domain,
         rule_obstacle=report.rule_obstacle,
+    )
+
+
+def _output_evidence(
+    program: ProgramEntry,
+    emission: EffectTargetEvidence,
+    report: EffectTargetReport,
+    derivative: EffectTargetDerivativeEvidence | None,
+) -> EffectTargetOutputEvidence:
+    """Bind the named source return to the observed target artifact.
+
+    Parameters
+    ----------
+    program
+        The checked entry with validated return names and labels.
+    emission
+        The source-bound emission or refusal.
+    report
+        The observation whose renderer was asked for the return layout.
+    derivative
+        The optional checked native details for the same target request.
+
+    Returns
+    -------
+    EffectTargetOutputEvidence
+        Ordered source returns with coordinates or their named obstacle.
+    """
+    labels = program.return_labels
+    native_obstacle = None if derivative is None else derivative.native_obstacle
+    layout = None
+    obstacle = None
+    if emission.refusals:
+        obstacle = "qiec:target-output:export-refused"
+    elif emission.target not in ("pyro", "webppl"):
+        obstacle = f"qiec:target-output:coordinates-unavailable:{emission.target}"
+    elif (
+        report._output_layout is None
+        or report._output_layout[0] != program.return_names
+    ):
+        obstacle = "qiec:target-output:terminal-return-unverified"
+    else:
+        _, layout = report._output_layout
+
+    (external,) = emission.external_derivative.missing
+    outputs = tuple(
+        EffectTargetOutputRecord(
+            ordinal=ordinal,
+            local=name,
+            label=None if labels is None else labels[ordinal],
+            coordinate=None
+            if layout is None
+            else (() if layout == "single" else (ordinal,)),
+            native_obstacle=native_obstacle,
+            external_obstacle=external,
+        )
+        for ordinal, name in enumerate(program.return_names)
+    )
+    return EffectTargetOutputEvidence(
+        observation=emission if derivative is None else derivative,
+        outputs=outputs,
+        layout=layout,
+        coordinate_obstacle=obstacle,
     )
 
 
