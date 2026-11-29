@@ -294,6 +294,10 @@ from quivers.qiec.finite_estimator_moments import (
     FiniteBernoulliEstimatorMoments,
     audit_bernoulli_gradient_moments,
 )
+from quivers.qiec.finite_straight_through import (
+    FiniteStraightThroughBernoulliAudit,
+    audit_straight_through_bernoulli_gradient,
+)
 from quivers.qiec.finite_bernoulli_batch import (
     BernoulliBatchCotangent,
     BernoulliBatchLinearization,
@@ -1429,6 +1433,8 @@ __all__ += [
     "BernoulliEstimatorOutcome",
     "FiniteBernoulliEstimatorMoments",
     "audit_bernoulli_gradient_moments",
+    "FiniteStraightThroughBernoulliAudit",
+    "audit_straight_through_bernoulli_gradient",
 ]
 __all__ += [
     "BernoulliBatchCotangent",

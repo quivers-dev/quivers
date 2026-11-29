@@ -2795,6 +2795,53 @@ assert audit.signed_bias == Fraction(-1, 2)
 
 ::: quivers.qiec.finite_clipping
 
+## Straight-through Bernoulli derivatives
+
+`audit_straight_through_bernoulli_gradient` checks a source with one
+Bernoulli draw and one explicit `straight-through` site policy. It also
+checks a closed scalar real extension with the hard outcome as its
+first argument and the source arguments after it. At each of zero and one,
+the extension must reproduce the source branch's value and directional
+derivative at fixed choice. The estimator samples the original hard draw
+and passes the probability tangent to the first input of that extension.
+
+The audit enumerates the two choices made by this sampler. Its reported
+signed bias is the mean straight-through tangent minus the exact source
+tangent. Its derivative semantics carry the original site and the absolute
+bias at that point and direction. The extension is checked on both hard
+outcomes, with two exact scalar evaluations per outcome.
+
+```python
+from fractions import Fraction
+from quivers.dsl import Compiler, parse
+from quivers.qiec import Bind, Perform, SiteEstimator, audit_straight_through_bernoulli_gradient
+
+source = """
+instance random : Random
+
+define payoff(x : Real, p : Real, t : Real) : Real !{} =
+    return x * x * x + t * x
+
+define reward(p : Real, t : Real) : Real !{random} =
+    let bit <- perform random.sample[Bool](site("reward"), Bernoulli(p))
+    payoff(real(bit), p, t)
+"""
+module = Compiler(parse(source), module_name="straight-through-example").qiec_module
+assert module is not None
+owner = next(item for item in module.computations if item.name == "reward")
+assert isinstance(owner.body, Bind) and isinstance(owner.body.first, Perform)
+policy = SiteEstimator(site=owner.body.first.request.origin.static_site, estimator="straight-through")
+audit = audit_straight_through_bernoulli_gradient(
+    module, owner.id, (Fraction(1, 4), Fraction(1, 2)), (1, 2), policy, extension="payoff",
+)
+assert audit.mean.value == Fraction(3, 8)
+assert audit.source.exact.tangent == 2
+assert audit.mean.tangent == Fraction(7, 4)
+assert audit.signed_bias == Fraction(-1, 4)
+```
+
+::: quivers.qiec.finite_straight_through
+
 ## Finite continuation selection
 
 `finite_selection_jvp` binds two operations on an authored entry's
