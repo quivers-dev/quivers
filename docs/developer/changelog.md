@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Exact scalar selection derivatives.** Differentiate scalar minima and maxima at regular points and optionally select the first operand’s directional action at ties. Emitted Pyro uses the same first-operand rule as native execution.
 - **Disjoint tensor replay.** Replay two checked constructor cohorts with distinct original request addresses through an explicit EffectPlan option.
 - **Regular nested nominal guards.** Differentiate the lowered first tangent through a strict rational comparison at regular points.
 - **Mixed continuous Normal payoffs.** Check a finite Bernoulli choice with a terminal continuous piecewise Normal payoff and report symbolic Gaussian tail moments and their directional derivative.
