@@ -25,7 +25,7 @@ instance choices : WeightedBranches
 
 handler fold for WeightedBranches : (Bool * Bool) -> (Bool * Bool) [coverage=total]
     pick(w0 : Bool, w1 : Bool, w2 : Bool) resumes omega =>
-        total i : 3 of [w0, w1, w2][i] * resume([false, true, true][i]) using (plus, act)
+        resume [false, true, true] using (plus, act)
 
 define weighted(include : Bool) : (Bool * Bool) !{} =
     handle choices with fold in

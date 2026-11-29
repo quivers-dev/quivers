@@ -80,7 +80,7 @@ relation identity [algebra=markov, states=2]
     initial 0 [weight=one]
     arc 0 -> 1 [labels=(0, 0), weight=one]
     final 1 [weight=one]
-relation_score score_pair : Real [operation=pair_weight, relation=identity]
+define score_pair : Real = pair_weight(identity)
 """
     if with_program:
         source += """
@@ -116,7 +116,7 @@ string_graph channel
     variable left : Letters
     variable right : Letters
     factor identity(left, right)
-string_graph_score score_graph : Real [operation=tree_partition, graph=channel]
+define score_graph : Real = tree_partition(channel)
 """)
     with pytest.raises(UnsupportedConstruct) as error:
         transpile(module, target=target)

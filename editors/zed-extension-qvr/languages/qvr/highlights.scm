@@ -74,7 +74,6 @@
   "forwards"
   "freeze"
   "from"
-  "graph"
   "handle"
   "handler"
   "if"
@@ -109,10 +108,8 @@
   "not"
   "observe"
   "observed"
-  "of"
   "omega"
   "op"
-  "operation"
   "ops"
   "output"
   "outputs"
@@ -127,7 +124,6 @@
   "recurrent"
   "recursive"
   "relation"
-  "relation_score"
   "resume"
   "resumes"
   "return"
@@ -143,7 +139,6 @@
   "start"
   "states"
   "string_graph"
-  "string_graph_score"
   "structure"
   "terminal"
   "then"
@@ -494,8 +489,6 @@
 (relation_boundary_decl weight: (identifier) @variable.parameter)
 (relation_arc_decl weight: (identifier) @variable.parameter)
 (relation_label "eps" @constant.builtin)
-(relation_score_decl relation: (identifier) @type)
-(relation_score_decl name: (identifier) @function)
 (relation_score_operation) @keyword
 (string_graph_decl "string_graph" @keyword)
 (string_graph_decl name: (identifier) @type)
@@ -505,9 +498,10 @@
 (string_graph_factor "factor" @keyword)
 (string_graph_factor relation: (identifier) @type)
 (string_graph_factor scope: (identifier) @variable)
-(string_graph_score_decl graph: (identifier) @type)
-(string_graph_score_decl name: (identifier) @function)
 (string_graph_score_operation) @keyword
+(score_binding_decl name: (identifier) @function)
+(score_binding_decl relation: (identifier) @type)
+(score_binding_decl graph: (identifier) @type)
 (interpretation_decl name: (identifier) @function)
 (interpretation_decl deduction: (identifier) @function)
 (interpretation_clause constructor: (identifier) @constructor)
@@ -534,13 +528,12 @@
 (qiec_case_static_binder name: (identifier) @variable.parameter)
 (qiec_constructor_value constructor: (identifier) @constructor)
 
-; Handler option openers are lexically fused with ``[`` to keep them
-; disjoint from static type applications.
-(qiec_weighted_total ["of" "resume" "using"] @keyword)
+(qiec_weighted_total ["resume" "using"] @keyword)
 (qiec_weighted_total
-  head: (qiec_weighted_total_head) @keyword
   addition: (identifier) @function
   action: (identifier) @function)
+; Handler option openers are lexically fused with ``[`` to keep them
+; disjoint from static type applications.
 (qiec_handler_coverage_key) @keyword
 (qiec_handler_forwards_key) @keyword
 (qiec_handler_introduces_key) @keyword

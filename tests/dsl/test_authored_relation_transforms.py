@@ -46,19 +46,19 @@ relation overlap = intersect(single, single)
 relation joined = join(base, link, 1, 0, keep_shared=true)
 relation erased = join(base, link, 1, 0, keep_shared=false)
 
-relation_score score_projected : Real [operation=pair_weight, relation=projected]
-relation_score score_fixed : Real [operation=pair_weight, relation=fixed]
-relation_score score_empty : Real [operation=pair_weight, relation=empty_fixed]
-relation_score score_inverted : Real [operation=pair_weight, relation=inverted]
-relation_score score_trimmed : Real [operation=pair_weight, relation=trimmed]
-relation_score score_repeated : Real [operation=pair_weight, relation=repeated]
-relation_score score_added : Real [operation=pair_weight, relation=added]
-relation_score score_serial : Real [operation=pair_weight, relation=serial]
-relation_score score_overlap : Real [operation=pair_weight, relation=overlap]
-relation_score score_joined : Real [operation=pair_weight, relation=joined]
-relation_score score_erased : Real [operation=pair_weight, relation=erased]
-relation_score original : Real [operation=pair_weight, relation=base]
-relation_score unbound : Real [operation=pair_weight]
+define score_projected : Real = pair_weight(projected)
+define score_fixed : Real = pair_weight(fixed)
+define score_empty : Real = pair_weight(empty_fixed)
+define score_inverted : Real = pair_weight(inverted)
+define score_trimmed : Real = pair_weight(trimmed)
+define score_repeated : Real = pair_weight(repeated)
+define score_added : Real = pair_weight(added)
+define score_serial : Real = pair_weight(serial)
+define score_overlap : Real = pair_weight(overlap)
+define score_joined : Real = pair_weight(joined)
+define score_erased : Real = pair_weight(erased)
+define original : Real = pair_weight(base)
+define unbound : Real = pair_weight()
 
 define use_joined() : Real !{} =
     score_joined()
@@ -246,8 +246,8 @@ def test_bound_transform_and_primitive_score_owners_remain_distinct():
             "pair weight requires Real",
         ),
         (
-            "operation=pair_weight, relation=projected",
-            "operation=path_entropy, relation=projected",
+            "pair_weight(projected)",
+            "path_entropy(projected)",
             "authored transformations currently support pair_weight",
         ),
     ),

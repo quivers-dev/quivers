@@ -30,7 +30,7 @@ object Other : FinSet 2
 
 #! The two operands can be declared later.
 relation pair_channel = compose(source_channel, target_channel)
-relation_score pair : Real [operation=pair_weight, relation=pair_channel]
+define pair : Real = pair_weight(pair_channel)
 
 relation source_channel [algebra=markov, states=3]
     input Letters
@@ -204,8 +204,8 @@ def test_authored_logprob_composition_returns_log_weight_and_live_gradient():
             "shared Markov or LogProb algebra",
         ),
         (
-            "pair : Real [operation=pair_weight",
-            "pair : Real [operation=path_entropy",
+            "pair : Real = pair_weight(",
+            "pair : Real = path_entropy(",
             "compositions currently support pair_weight",
         ),
         (

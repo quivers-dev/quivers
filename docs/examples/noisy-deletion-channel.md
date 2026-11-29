@@ -55,8 +55,8 @@ relation deletion [algebra=markov, states=1]
 
 relation joint = join(geometric, deletion, 0, 0, keep_shared=true)
 relation observed = project(joint, (1))
-relation_score evidence : Real [operation=pair_weight, relation=observed]
-relation_score mass : Real [operation=pair_weight, relation=joint]
+define evidence : Real = pair_weight(observed)
+define mass : Real = pair_weight(joint)
 
 define observation_log_prob() : Real !{} =
     let z <- evidence()

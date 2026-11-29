@@ -110,9 +110,8 @@ _QIEC_STATEMENT_KINDS = frozenset(
         "relation_decl",
         "relation_compose_decl",
         "relation_transform_decl",
-        "relation_score_decl",
+        "score_binding_decl",
         "string_graph_decl",
-        "string_graph_score_decl",
     }
 )
 
@@ -281,21 +280,38 @@ def _walk_qiec_statement(t: _Tree, vid: str):
             line=line,
             col=col,
         )
-    if kind == "relation_score_decl":
-        relation = t.field(vid, "relation")
-        return QiecRelationScoreDecl(
-            name=_field_text(t, vid, "name"),
-            result_type=_walk_type(t, _required_field(t, vid, "result")),
+    if kind == "score_binding_decl":
+        name = _field_text(t, vid, "name")
+        result_type = _walk_type(t, _required_field(t, vid, "result"))
+        relation_operation = t.field(vid, "relation_operation")
+        if relation_operation is not None:
+            relation = t.field(vid, "relation")
+            return QiecRelationScoreDecl(
+                name=name,
+                result_type=result_type,
+                operation=cast(
+                    Literal[
+                        "pair_weight",
+                        "conditional_log_prob",
+                        "path_entropy",
+                        "expected_path_cost",
+                    ],
+                    t.text(relation_operation),
+                ),
+                relation=None if relation is None else t.text(relation),
+                docs=docs,
+                line=line,
+                col=col,
+            )
+        graph = t.field(vid, "graph")
+        return QiecStringGraphScoreDecl(
+            name=name,
+            result_type=result_type,
             operation=cast(
-                Literal[
-                    "pair_weight",
-                    "conditional_log_prob",
-                    "path_entropy",
-                    "expected_path_cost",
-                ],
-                _field_text(t, vid, "operation"),
+                Literal["tree_partition", "tree_log_prob"],
+                _field_text(t, vid, "graph_operation"),
             ),
-            relation=None if relation is None else t.text(relation),
+            graph=None if graph is None else t.text(graph),
             docs=docs,
             line=line,
             col=col,
@@ -325,20 +341,6 @@ def _walk_qiec_statement(t: _Tree, vid: str):
                 )
                 for child in t.fields(vid, "factors")
             ),
-            docs=docs,
-            line=line,
-            col=col,
-        )
-    if kind == "string_graph_score_decl":
-        graph = t.field(vid, "graph")
-        return QiecStringGraphScoreDecl(
-            name=_field_text(t, vid, "name"),
-            result_type=_walk_type(t, _required_field(t, vid, "result")),
-            operation=cast(
-                Literal["tree_partition", "tree_log_prob"],
-                _field_text(t, vid, "operation"),
-            ),
-            graph=None if graph is None else t.text(graph),
             docs=docs,
             line=line,
             col=col,
@@ -1043,15 +1045,46 @@ def _walk_handler_clause(t: _Tree, vid: str) -> QiecHandlerClause:
             raise ParseError(f"unknown resumption grade {token!r} at {vid}")
         grade = cast(QiecResumptionGrade, token)
     body_vid = t.field(vid, "body")
+    parameters = tuple(_walk_local(t, child) for child in t.fields(vid, "parameters"))
+    if body_vid is None:
+        body = None
+    elif t.kind(body_vid) == "qiec_weighted_total":
+        body = _walk_weighted_total(t, body_vid, parameters)
+    else:
+        body = _walk_computation(t, body_vid)
     return QiecHandlerOperationClause(
         operation=_field_text(t, vid, "operation"),
         grade=grade,
         bounds=bounds,
         binders=_walk_telescope_field(t, vid, "binders"),
-        parameters=tuple(
-            _walk_local(t, child) for child in t.fields(vid, "parameters")
-        ),
-        body=None if body_vid is None else _walk_computation(t, body_vid),
+        parameters=parameters,
+        body=body,
+        line=line,
+        col=col,
+    )
+
+
+def _walk_weighted_total(
+    t: _Tree, vid: str, parameters: tuple[QiecLocalBinding, ...]
+) -> QiecWeightedTotal:
+    """Elaborate a whole-clause resumption list in parameter order."""
+    weights = tuple(parameter.name for parameter in parameters)
+    responses = tuple(_walk_value(t, child) for child in t.fields(vid, "responses"))
+    index = "_total_index"
+    while index in weights:
+        index = "_" + index
+    line, col = t.line_col(vid)
+    return QiecWeightedTotal(
+        index=index,
+        count=len(responses),
+        weights=weights,
+        weight_index=index,
+        responses=responses,
+        response_index=index,
+        addition=_field_text(t, vid, "addition"),
+        action=_field_text(t, vid, "action"),
+        addition_col=t.line_col(_required_field(t, vid, "addition"))[1],
+        action_col=t.line_col(_required_field(t, vid, "action"))[1],
         line=line,
         col=col,
     )
@@ -1214,27 +1247,6 @@ def _walk_computation(t: _Tree, vid: str) -> QiecComputation:
             arguments=tuple(
                 _walk_value(t, child) for child in t.fields(vid, "arguments")
             ),
-            line=line,
-            col=col,
-        )
-    if kind == "qiec_weighted_total":
-        try:
-            count = int(_field_text(t, vid, "count"))
-        except ValueError as error:
-            raise ParseError("weighted total needs a bounded integer count") from error
-        return QiecWeightedTotal(
-            index=_field_text(t, vid, "head")[5:-1].strip(),
-            count=count,
-            weights=tuple(t.text(child) for child in t.fields(vid, "weights")),
-            weight_index=_field_text(t, vid, "weight_index"),
-            responses=tuple(
-                _walk_value(t, child) for child in t.fields(vid, "responses")
-            ),
-            response_index=_field_text(t, vid, "response_index"),
-            addition=_field_text(t, vid, "addition"),
-            action=_field_text(t, vid, "action"),
-            addition_col=t.line_col(_required_field(t, vid, "addition"))[1],
-            action_col=t.line_col(_required_field(t, vid, "action"))[1],
             line=line,
             col=col,
         )

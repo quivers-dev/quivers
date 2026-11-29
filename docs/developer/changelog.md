@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Typed QVR score bindings.** Use a typed `define` for fixed relation and string-graph scores. The source migration rewrites the earlier declarations to typed bindings with the same checked requests.
+- **Short weighted resumptions.** Write the ordered literal responses and the two combining operations. A structural migration converts the earlier indexed spelling.
 - **Fixed-noise Normal checkpoints.** Recompute a checked nominal transition chain with the same addressed Normal base draws and verify the pointwise derivative.
 - **Affine finite selection.** Evaluate checked local affine control during finite continuation selection, preserving the effects reached after a zero-shot return.
 - **Exact scalar selection derivatives.** Differentiate scalar minima and maxima at regular points and optionally select the first operand’s directional action at ties. Emitted Pyro uses the same first-operand rule as native execution.

@@ -18,6 +18,7 @@ from quivers.dsl.pygments_lexer import QvrLexer
 from quivers.cli import check_file as check_one
 from quivers.dsl import Compiler
 from quivers.qiec import invoke_entry
+from quivers.qiec.numbers import host_value
 from quivers.modeling import Model
 from quivers.transpile import available_targets, transpile
 
@@ -100,8 +101,7 @@ effect_law repeat_read [instance=reader, operations=[get], left=once, right=twic
     if compose_migration("v0.70.0", "HEAD")(legacy) != legacy:
         raise SystemExit("installed-wheel migration changed an old law identifier")
 
-    total_source = parse(
-        """\
+    total_source = b"""\
 define either(a : Bool, b : Bool) : Bool !{} =
     if a then
         return true
@@ -121,16 +121,24 @@ instance branch : Branch
 
 handler sum_branch for Branch : Bool -> Bool [coverage=total]
     select(a : Bool, b : Bool) resumes omega =>
-        total i : 2 of [a, b][i] * resume([false, true][i]) using (either, both)
+        resume [false, true] using (either, both)
 
 define entry() : Bool !{} =
     handle branch with sum_branch in
         perform branch.select(false, true)
 """
+    total_module = Compiler(parse(total_source), module_name="total-smoke").qiec_module
+    if (
+        total_module is None
+        or host_value(invoke_entry(total_module, "entry").value) is not True
+    ):
+        raise SystemExit("installed-wheel weighted resumption returned the wrong value")
+    long_total = total_source.replace(
+        b"resume [false, true] using (either, both)",
+        b"total i : 2 of [a, b][i] * resume([false, true][i]) using (either, both)",
     )
-    total_module = Compiler(total_source, module_name="total-smoke").qiec_module
-    if total_module is None:
-        raise SystemExit("installed-wheel compiler failed to lower weighted total")
+    if compose_migration("weighted-total-long", "HEAD")(long_total) != total_source:
+        raise SystemExit("installed-wheel migration changed the weighted resumption")
 
     qiec_source = parse("define answer() : Int !{} =\n    return 42\n")
     rendered: dict[str, bytes] = {}

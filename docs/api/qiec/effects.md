@@ -2097,16 +2097,16 @@ assert (eliminated.answer_additions, eliminated.actions) == (12, 12)
 ### Bounded weighted totals in QVR
 
 A stateless `resumes omega` operation clause can write a weighted
-sum with a literal width between 2 and 32.
+sum with a list of 2 to 32 responses.
 
 <!-- compile: false -->
 ```qvr
-total i : 3 of [w0, w1, w2][i] * resume([false, true, true][i]) using (plus, act)
+resume [false, true, true] using (plus, act)
 ```
 
-The first bundle lists the operation's weights in declaration order.
-The second lists a closed literal of its result type for each
-occurrence. The index selects the two bundles during elaboration.
+The clause pairs the operation's weights in declaration order with
+the responses in list order. Each response is a closed literal of
+the operation's result type.
 The named left action `act` takes a weight and a resumed answer, and
 `plus` adds two answers. Both computations must be closed, pure and
 acyclic over the checked finite types. The clause type-checks the

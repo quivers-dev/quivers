@@ -1,0 +1,23 @@
+object Letters : FinSet 2
+
+relation edit [algebra=markov, states=2]
+    input Letters
+    output Letters
+    initial 0 [weight=one]
+    arc 0 -> 1 [labels=(0, 0), weight=same]
+    arc 0 -> 1 [labels=(0, 1), weight=different]
+    arc 0 -> 1 [labels=(1, 1), weight=same]
+    final 1 [weight=one]
+
+string_graph chain
+    variable source : Letters
+    variable observed : Letters [observed=(1)]
+    factor edit(source, observed)
+
+define invoke() : Real !{} =
+    pair()
+
+#! Pair weight for the fixed channel.
+define pair : Real = pair_weight(edit)
+define evidence : Real = tree_partition(chain)
+define likelihood : LogWeight = conditional_log_prob()
