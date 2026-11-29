@@ -42,11 +42,14 @@ from quivers.qiec.terms import (
     Case,
     CaseBranch,
     CaseMotive,
+    Handle,
     Computation,
+    LiteralValue,
     Local,
     Var,
 )
 from quivers.qiec.types import (
+    BOOL,
     IndexConstructor,
     IndexVariable,
     StaticArgument,
@@ -66,6 +69,32 @@ class PrefoldInterpretationDecl(InterpretationDecl):
     prefix: str
     instance: EffectInstanceId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     handler: HandlerId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+class PrefixScopeInterpretationDecl(InterpretationDecl):
+    """Bind one actual prefix producer and removal to typed scope.
+
+    The application operation interprets its two premises in written order.
+    The elimination branch folds its original proof under the named handler.
+
+    Attributes
+    ----------
+    application, elimination
+        The nominal producer and removal rules of this presentation.
+    prefix
+        The checked index constructor denoting the modal prefix.
+    instance, handler
+        The nominal installation enclosing exactly one child fold.
+    initial : bool
+        The fixed initializer of the existing Boolean handler parameter.
+    """
+
+    application: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    elimination: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    prefix: str
+    instance: EffectInstanceId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    handler: HandlerId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    initial: bool
 
 
 @dataclass(frozen=True)
@@ -250,8 +279,14 @@ def prepare_closed_interpretation(
             judgments[family.id].indices, subject="proof interpretation carrier"
         )
         registry.validate_type(carriers[family.id], scope)
+    prefix = (
+        interpretation
+        if isinstance(interpretation, PrefixScopeInterpretationDecl)
+        else None
+    )
     selected = dict(interpretation.operations)
-    if set(selected) != set(sources) or len(selected) != len(interpretation.operations):
+    ordinary = set(sources) - ({prefix.elimination} if prefix is not None else set())
+    if set(selected) != ordinary or len(selected) != len(interpretation.operations):
         raise KernelError(
             "a proof fold needs exactly one declared operation per constructor"
         )
@@ -282,8 +317,11 @@ def prepare_closed_interpretation(
             folded_premises=scoped_arity if identity == scoped_rule else None,
         )
         for identity, source in sources.items()
+        if identity in ordinary
     }
     rows = _fold_rows(carriers, operations)
+    if prefix is not None:
+        _check_prefix_scope(prefix, presentation, carriers, rows, operations)
     signatures = {
         family.id: _fold_signature(
             origin.module,
@@ -305,9 +343,94 @@ def prepare_closed_interpretation(
             CaseMotive(
                 indices=judgments[family.id].indices, result_type=carriers[family.id]
             ),
+            prefix,
         )
         for family in families
     )
+
+
+def _check_prefix_scope(
+    scope: PrefixScopeInterpretationDecl,
+    presentation: RulePresentation,
+    carriers: Mapping[FamilyId, TypeExpr],
+    rows: Mapping[FamilyId, EffectRow],
+    operations: Mapping[ConstructorId, _RuleOperation],
+) -> None:
+    """Verify a finite forward application and its exact unary removal.
+
+    Parameters
+    ----------
+    scope
+        The two ground constructors and the named handler installation.
+    presentation
+        The ordinary indexed proof presentation.
+    carriers, rows
+        The exact checked result carriers and recursive effect rows.
+    operations
+        The actual named operations assigned to ordinary rules.
+
+    Raises
+    ------
+    KernelError
+        If the two rules, action, or effect row differ from the admitted scope.
+    """
+    sources = presentation.constructors_by_id
+    application = sources.get(scope.application)
+    elimination = sources.get(scope.elimination)
+    if (
+        len(presentation.judgments) != 1
+        or not isinstance(application, Rule)
+        or not isinstance(elimination, Rule)
+        or _prefold_arity(elimination, scope.prefix) != 0
+        or len(application.premises) != 2
+        or application.values
+    ):
+        raise KernelError(
+            "prefix scope needs one forward application and unary removal"
+        )
+    family = presentation.judgments[0].id
+    left, right = (premise.judgment for premise in application.premises)
+    parent = application.conclusion
+    inner = elimination.premises[0].judgment
+    if any(
+        len(item.arguments) != 3 or item.family != family
+        for item in (left, right, parent, inner)
+    ):
+        raise KernelError("prefix scope needs one indexed span family")
+    first, second, result = (item.arguments[2] for item in (left, right, parent))
+    if (
+        result != inner.arguments[2]
+        or left.arguments[0] != parent.arguments[0]
+        or left.arguments[1] != right.arguments[0]
+        or right.arguments[1] != parent.arguments[1]
+        or not isinstance(first, IndexConstructor)
+        or not isinstance(second, IndexConstructor)
+        or not isinstance(result, IndexConstructor)
+        or any(
+            item.name != scope.prefix or len(item.arguments) != 1
+            for item in (first, second, result)
+        )
+    ):
+        raise KernelError(
+            "prefix scope must consume the same ordered lexical categories"
+        )
+    (function,) = first.arguments
+    if (
+        not isinstance(function, IndexConstructor)
+        or function.name != "fwd_slash"
+        or function.arguments != (result.arguments[0], second.arguments[0])
+    ):
+        raise KernelError("prefix scope needs the exact forward application")
+    operation = operations[scope.application].computation
+    if (
+        carriers[family] != BOOL
+        or operation.telescope
+        or operation.effects.entries
+        or not rows[family].contains(scope.instance)
+    ):
+        raise KernelError(
+            "prefix scope needs a pure Boolean application and an active named effect"
+        )
 
 
 def _prefold_arity(rule: Rule, prefix: str) -> int | None:
@@ -566,6 +689,7 @@ def _fold(
     operations: Mapping[ConstructorId, _RuleOperation],
     constructors: Mapping[ConstructorId, ConstructorDecl],
     motive: CaseMotive,
+    prefix: PrefixScopeInterpretationDecl | None,
 ) -> NamedComputation:
     """Build the indexed case analysis of a checked proof.
 
@@ -577,6 +701,8 @@ def _fold(
         The folds, checked interpretations, and proof constructors in scope.
     motive
         The result carrier over the original judgment's abstract indices.
+    prefix
+        The checked unary reflection, if this interpretation has one.
 
     Returns
     -------
@@ -598,7 +724,13 @@ def _fold(
             scrutinee=Var(local=proof),
             motive=motive,
             branches=tuple(
-                _fold_branch(constructors[id], operations[id], signatures, origin)
+                _fold_branch(
+                    constructors[id],
+                    operations.get(id),
+                    signatures,
+                    origin,
+                    prefix if prefix is not None and prefix.elimination == id else None,
+                )
                 for id in family.constructors
             ),
         ),
@@ -608,9 +740,10 @@ def _fold(
 
 def _fold_branch(
     constructor: ConstructorDecl,
-    operation: _RuleOperation,
+    operation: _RuleOperation | None,
     signatures: Mapping[FamilyId, ComputationSignature],
     origin: SourceOrigin,
+    prefix: PrefixScopeInterpretationDecl | None,
 ) -> CaseBranch:
     """Bind each folded premise before calling the constructor's operation.
 
@@ -622,6 +755,8 @@ def _fold_branch(
         One fold signature per premise family.
     origin
         The containing computation's source identity.
+    prefix
+        A checked scope for this branch, when there is no ordinary operation.
 
     Returns
     -------
@@ -636,6 +771,32 @@ def _fold_branch(
         Local(name=field.name, type=substitute_type(field.type, substitution))
         for field in constructor.fields
     )
+    if prefix is not None:
+        (child,) = fields
+        assert isinstance(child.type, TypeApplication)
+        signature = signatures[constructor.family]
+        body = Handle(
+            instance=prefix.instance,
+            handler=prefix.handler,
+            arguments=(LiteralValue(type=BOOL, value=prefix.initial),),
+            computation=Call(
+                callee=signature.id,
+                name=signature.name,
+                static_arguments=child.type.arguments,
+                arguments=(Var(local=child),),
+                result_type=BOOL,
+                effects=signature.effects,
+                origin=origin.with_(structural_path=(*path, "premise", 0), role="call"),
+            ),
+        )
+        return CaseBranch(
+            constructor=constructor.id,
+            static_arguments=skolems,
+            fields=fields,
+            body=body,
+            scope=scope,
+        )
+    assert operation is not None
     arity = operation.folded_premises
     children = []
     for index, (family, child) in enumerate(

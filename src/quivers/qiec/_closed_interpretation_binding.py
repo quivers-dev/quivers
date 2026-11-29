@@ -10,6 +10,7 @@ from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._lexical_proof_types import export_lexical_proofs
 from quivers.qiec._models import QiecModel
 from quivers.qiec._proof_interpretation import (
+    PrefixScopeInterpretationDecl,
     PrefoldInterpretationDecl,
     _prefold_arity,
     prepare_closed_interpretation,
@@ -18,7 +19,7 @@ from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.contracts import InterpretationId, ParameterId, PresentationId
 from quivers.qiec.effects import EMPTY_ROW, EffectRow, ResumptionGrade
 from quivers.qiec.foreign import DeductionOutcomes, DeductionProofs
-from quivers.qiec.identifiers import ComputationId, EffectInstanceId
+from quivers.qiec.identifiers import ComputationId, EffectInstanceId, HandlerId
 from quivers.qiec.module import (
     NamedComputation,
     NamedEffectInstance,
@@ -248,6 +249,22 @@ class ClosedInterpretationBinding(QiecModel):
             scoped interpretation contract.
         """
         policy = self.interpretation
+        if isinstance(policy, PrefixScopeInterpretationDecl):
+            from quivers.qiec.finite_elimination import _require_pure_factors
+            from quivers.qiec.laws import FiniteLawUnsupported
+
+            _check_prefix_handler(registry, policy.handler)
+            identity = dict(policy.operations).get(policy.application)
+            action = computations.get(identity) if identity is not None else None
+            if action is None:
+                raise RuleError("prefix scope needs its checked application operation")
+            try:
+                _require_pure_factors((action,), computations, require_acyclic=True)
+            except FiniteLawUnsupported as error:
+                raise RuleError(
+                    f"prefix scope application is outside pure finite actions: {error}"
+                ) from error
+            return
         if not isinstance(policy, PrefoldInterpretationDecl):
             return
         source = next(
@@ -295,24 +312,42 @@ class ClosedInterpretationBinding(QiecModel):
             or call.arguments != (Var(local=child),)
         ):
             raise RuleError("pre_fold must interpret the unchanged child once")
-        handler = registry.handler(policy.handler)
-        returned = handler.return_clause
-        if (
-            handler.implementation != "authored"
-            or not handler.total
-            or handler.forwards_unknown
-            or handler.telescope
-            or handler.introduced != EMPTY_ROW
-            or any(
-                clause.grade is not ResumptionGrade.LINEAR
-                or not isinstance(clause.body, Resume)
-                for clause in handler.clauses
-            )
-            or (
-                returned is not None
-                and returned.body != Return(value=Var(local=returned.binder))
-            )
-        ):
-            raise RuleError(
-                "pre_fold requires a total authored one-resumption handler with an identity return"
-            )
+        _check_prefix_handler(registry, policy.handler)
+
+
+def _check_prefix_handler(registry: KernelRegistry, identity: HandlerId) -> None:
+    """Require an authored single-resumption state scope.
+
+    Parameters
+    ----------
+    registry
+        The checked registry with the actual installed declaration.
+    identity
+        The nominal handler selected by the interpretation.
+
+    Raises
+    ------
+    RuleError
+        If the handler can abort, copy, introduce effects, or change the return.
+    """
+    handler = registry.handler(identity)
+    returned = handler.return_clause
+    if (
+        handler.implementation != "authored"
+        or not handler.total
+        or handler.forwards_unknown
+        or handler.telescope
+        or handler.introduced != EMPTY_ROW
+        or any(
+            clause.grade is not ResumptionGrade.LINEAR
+            or not isinstance(clause.body, Resume)
+            for clause in handler.clauses
+        )
+        or (
+            returned is not None
+            and returned.body != Return(value=Var(local=returned.binder))
+        )
+    ):
+        raise RuleError(
+            "pre_fold requires a total authored one-resumption handler with an identity return"
+        )

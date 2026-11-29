@@ -120,6 +120,7 @@ class OutcomeQuery:
     weights: TypeApplication
     production_indices: tuple[int, ...]
     boolean_table: TypeApplication | None = None
+    grounded_schema_weights: bool = False
 
 
 @dataclass(frozen=True)
@@ -586,7 +587,27 @@ def declare_outcomes(
             "outcome and proof queries cannot execute computed rule weights",
             code=OUTCOME_CODE,
         )
-    if not system.normalized_cell[0] and any(
+    grounded = proofs and system.decl.name in elaborator._schema_prefixes
+    if grounded and (
+        system.normalized_cell[0]
+        or len(presented.rules) != len(system.rules)
+        or tuple(rule.index for rule in presented.rules)
+        != tuple(range(len(system.rules)))
+        or any(
+            any(
+                not isinstance(binder, IndexBinder) or binder.sort != NAT
+                for binder in rule.rule.telescope
+            )
+            for rule in presented.rules
+        )
+        or any(rule.bounded or rule.parent is not None for rule in system.rules)
+    ):
+        elaborator._fail(
+            node,
+            "prefix chart weights must have one closed parameter per ground rule",
+            code=OUTCOME_CODE,
+        )
+    if not (system.normalized_cell[0] or grounded) and any(
         rule.presented.weighted for rule in system.rules
     ):
         elaborator._fail(
@@ -597,7 +618,7 @@ def declare_outcomes(
     module = elaborator.source.module_name
     production_indices: tuple[int, ...] = ()
     parameters: dict[int, ParameterId] = {}
-    if system.normalized_cell[0]:
+    if system.normalized_cell[0] or grounded:
         production_indices = tuple(
             dict.fromkeys(rule.index for rule in presented.rules)
         )
@@ -717,7 +738,7 @@ def declare_outcomes(
         semantics,
     )
     return OutcomeQuery(
-        instance, handler, terms, weights, production_indices, boolean_table
+        instance, handler, terms, weights, production_indices, boolean_table, grounded
     )
 
 
@@ -958,7 +979,15 @@ def elaborate_outcomes(
         context.entry_weight(index, entry, lambda weight: Return(value=weight))
         for index, entry in enumerate(system.entries)
     ] + [
-        context.production_weight(("rule", index), lambda weight: Return(value=weight))
+        (
+            context.rule_weight(
+                system.rules[index], index, {}, lambda weight: Return(value=weight)
+            )
+            if query.grounded_schema_weights
+            else context.production_weight(
+                ("rule", index), lambda weight: Return(value=weight)
+            )
+        )
         for index in query.production_indices
     ]
     values = tuple(system.local("weight", system.carrier) for _ in readings)

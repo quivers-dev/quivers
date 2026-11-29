@@ -372,3 +372,32 @@ def test_binary_prefold_preserves_the_checked_native_deduction_target_boundary()
     with pytest.raises(UnsupportedConstruct, match="deduction-outcomes") as failure:
         transpile(parse(_PREFOLD), target="pyro")
     assert "qiec:capability:deduction-outcomes:judge" in failure.value.kinds
+
+
+def test_three_argument_diamond_can_name_an_ordinary_lexical_rule():
+    source = (
+        _PREFOLD.replace("rule combine", "rule diamond")
+        .replace("pre_fold=combine(", "pre_fold=diamond(")
+        .replace("Scope__rule_combine", "Scope__rule_diamond")
+    )
+    compiler, module = _prepare(source)
+    (binding,) = compiler._closed_interpretations
+    expected = next(
+        item.id for item in module.constructors if item.name == "Scope__rule_diamond"
+    )
+    assert binding.interpretation.rule == expected
+    loads(dumps(binding)).validate(module)
+    _measure(module, mode="scoped")
+
+
+def test_five_argument_diamond_needs_the_actual_modal_schema_producer():
+    source = _PREFOLD.replace(
+        "pre_fold=combine(Wrap, cell, thread)",
+        "pre_fold=diamond(S, S, cell, thread, false)",
+    )
+    with pytest.raises(
+        QiecDiagnosticError, match="one actual modal schema parser"
+    ) as failure:
+        _prepare(source)
+    assert failure.value.code == "qiec-interpretation"
+    assert failure.value.line > 0
