@@ -367,6 +367,9 @@ from quivers.qiec.pullback_execution import (
     PullbackTargetArtifact,
 )
 from quivers.qiec.finite_answer_module import (
+    FiniteAnswerBaseChange,
+    FiniteAnswerBaseChangeProof,
+    FiniteAnswerBaseChangeResult,
     FiniteAnswerEliminationResult,
     FiniteAnswerModule,
     FiniteAnswerModuleProof,
@@ -1564,6 +1567,9 @@ __all__ += [
     "FiniteAlgebra",
     "FiniteAlgebraLawError",
     "FiniteAlgebraProof",
+    "FiniteAnswerBaseChange",
+    "FiniteAnswerBaseChangeProof",
+    "FiniteAnswerBaseChangeResult",
     "FiniteAnswerEliminationResult",
     "FiniteAnswerModule",
     "FiniteAnswerModuleProof",
