@@ -3335,9 +3335,16 @@ defined, including at zero seeds. A rule may divide by the square of a
 divisor already checked by the primal. When the checker cannot establish
 domain coverage, it raises `RationalLawUnsupported`.
 
+An `effect_law` declaration with a `primal` names derivative actions in
+QVR. Give a `jvp`, a positional `vjp` list, or both. Each name refers
+to an authored computation. For a closed wrapper around a handled
+operation, the rule concerns that wrapper's denotation with its chosen
+handler. Reverse actions may repeat when coordinates have identical
+derivatives. A nullary primal takes an empty reverse list.
+
 ```python
 from quivers.dsl import Compiler, parse
-from quivers.qiec import check_rational_derivative_rule
+from quivers.qiec import EffectDerivativeRequest, Rational, check_rational_derivative_rule
 
 source = """
 define ratio(x : Real, y : Real) : Real !{} =
@@ -3351,14 +3358,22 @@ define pull_x(x : Real, y : Real, seed : Real) : Real !{} =
 
 define pull_y(x : Real, y : Real, seed : Real) : Real !{} =
     return (0.0 - seed * x) / (y * y)
+
+effect_law ratio_rule [primal=ratio, jvp=push, vjp=[pull_x, pull_y]]
 """
-module = Compiler(parse(source), module_name="checked-ratio-rule").qiec_module
+compiler = Compiler(parse(source), module_name="checked-ratio-rule")
+module = compiler.qiec_module
 assert module is not None
-decision = check_rational_derivative_rule(
-    module, "ratio", jvp="push", vjp=("pull_x", "pull_y")
-)
+rule = compiler.authored_derivative_rule("ratio_rule")
+decision = check_rational_derivative_rule(module, rule)
 assert decision.certified
 assert decision.domain_polynomial == (((0, 1), 1),)
+receipt = compiler.effect_plan("ratio").target_derivative_evidence(
+    EffectDerivativeRequest(target="stan", rule=rule)
+)
+assert receipt.rule_status == "checked"
+assert receipt.rule_domain == (((0, 1), Rational.of(1)),)
+assert not receipt.emission.refusals
 ```
 
 A `RationalDerivativeDeclaration` identifies its primal, forward action,

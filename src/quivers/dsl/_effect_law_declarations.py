@@ -9,11 +9,13 @@ from quivers.dsl.ast_nodes import (
     QiecComputationDecl,
     QiecEffectLawDecl,
     QiecHandlerInterchangeDecl,
+    QiecRationalDerivativeDecl,
 )
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.effect_law_schema import EffectEquation, EffectLawObligation
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
-from quivers.qiec.identifiers import EffectId
+from quivers.qiec.identifiers import ComputationId, EffectId
 from quivers.qiec.module import QiecModule
 
 
@@ -155,3 +157,101 @@ def _authored_effect_interchanges(
             (declaration.name, FiniteHandlerInterchange(left=left, right=right))
         )
     return tuple(statements)
+
+
+def _authored_derivative_rules(
+    source: Module, module: QiecModule, file_path: str
+) -> dict[str, RationalDerivativeDeclaration]:
+    """Bind module-local derivative claims to authored computation IDs.
+
+    Parameters
+    ----------
+    source : Module
+        The parsed source containing the derivative claims and computations.
+    module : QiecModule
+        The checked module lowered from that source.
+    file_path : str
+        The file name recorded on a source diagnostic.
+
+    Returns
+    -------
+    dict of str to RationalDerivativeDeclaration
+        Each named derivative claim bound to the checked computations.
+    """
+    declarations = tuple(
+        item
+        for item in source.statements
+        if isinstance(item, QiecRationalDerivativeDecl)
+    )
+    if not declarations:
+        return {}
+
+    def error(declaration: QiecRationalDerivativeDecl, message: str) -> NoReturn:
+        """Locate an invalid claim at its authored declaration.
+
+        Parameters
+        ----------
+        declaration : QiecRationalDerivativeDecl
+            The source claim carrying the diagnostic location.
+        message : str
+            The reason the declaration fails nominal resolution.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            Always, at the location of the offending claim.
+        """
+        raise QiecDiagnosticError(
+            f"effect law derivative `{declaration.name}` {message}",
+            code="qiec-effect-derivative",
+            file=file_path,
+            line=declaration.line,
+            column=declaration.col,
+        )
+
+    def resolve(
+        declaration: QiecRationalDerivativeDecl, name: str, role: str
+    ) -> ComputationId:
+        """Look up an authored computation in the checked module.
+
+        Parameters
+        ----------
+        declaration : QiecRationalDerivativeDecl
+            The source claim naming the computation.
+        name : str
+            The checked computation's source name.
+        role : str
+            The primal or derivative position for the diagnostic.
+
+        Returns
+        -------
+        ComputationId
+            The checked identity of the computation.
+        """
+        identifier = computations.get(name)
+        if identifier is None:
+            error(declaration, f"names unknown {role} computation `{name}`")
+        return identifier
+
+    authored = {
+        item.name for item in source.statements if isinstance(item, QiecComputationDecl)
+    }
+    computations = {
+        item.name: item.id for item in module.computations if item.name in authored
+    }
+    rules: dict[str, RationalDerivativeDeclaration] = {}
+    for declaration in declarations:
+        if declaration.name in rules:
+            error(declaration, "is already declared")
+        if declaration.jvp is None and declaration.vjp is None:
+            error(declaration, "needs a JVP or VJP")
+        rules[declaration.name] = RationalDerivativeDeclaration(
+            primal=resolve(declaration, declaration.primal, "primal"),
+            jvp=None
+            if declaration.jvp is None
+            else resolve(declaration, declaration.jvp, "JVP"),
+            vjp=None
+            if declaration.vjp is None
+            else tuple(resolve(declaration, name, "VJP") for name in declaration.vjp),
+        )
+    return rules
