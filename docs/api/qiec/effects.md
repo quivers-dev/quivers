@@ -397,6 +397,37 @@ assert tuple(map(float, result.value)) == (12.0, 5.0)
 
 ::: quivers.qiec.state_specialization
 
+## Shared suffixes for a closed two-shot handler
+
+`specialize_shared_fork` checks one closed scalar computation whose
+total authored handler invokes two ordered unrestricted resumptions at
+each request. The source is a straight sequence of requests on one
+nominal instance. Scalar arguments can read the preceding response and
+the original input values. The return and the handler clause use checked
+scalar arithmetic. Branches, foreign attachments, and surviving requests
+are outside this fragment.
+
+The projected graph has one computation per lexical suffix. Both shots
+call the next suffix independently, carrying its new response and the
+immutable entry inputs. Later clauses combine the two returned values
+with the original answer expression, which can be nonlinear. At depth
+$n$ the graph retains $7n+1$ computation-node occurrences and executes
+$2^{n+1}-2$ calls with $2^n$ terminal returns on a successful run. The
+first count excludes the embedded scalar expressions. With $k$ carried
+inputs and a clause of $a$ scalar syntax nodes, construction and serialized
+size in syntax nodes include $O(n(k+a))$ occurrences in addition to the
+original request and terminal expressions. The two budget checks concern
+retained computation nodes and unfolded shots separately.
+
+The plan records the original site at each depth. The source reference
+execution can observe its original requests and shot paths. The pure
+residual has fresh ordinary calls at each projected occurrence and
+preserves the closed value and its regular derivative. It emits no
+handled request events. The projection is opt-in and leaves the
+ordinary discharge classifier unchanged.
+
+::: quivers.qiec.shared_continuation
+
 ## Finite laws
 
 The finite law checker compares two named QIEC computations with the same
