@@ -288,7 +288,9 @@ def test_unrestricted_control_is_outside_the_admitted_mixed_fragment():
     module, owner, policies = _checked(
         _SOURCE.replace("shift(v : Real) resumes 1", "shift(v : Real) resumes omega")
     )
-    with pytest.raises(JvpUnsupported, match="requires grade-one authored control"):
+    with pytest.raises(
+        JvpUnsupported, match="requires at most one resumption per authored clause"
+    ):
         _plan(module, owner, policies)
 
 

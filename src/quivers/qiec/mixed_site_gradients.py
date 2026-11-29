@@ -351,11 +351,12 @@ def plan_mixed_site_gradient(
     outcomes. Each must be noise-independent and in the open interval
     from zero to one. The Normal operations must meet the scalar pathwise
     checks on all finite traces. A total authored monomorphic scalar
-    handler may handle local non-Random control with grade-one clauses
-    that introduce no effects. The reference machine executes those
-    clauses while the mixed estimator interprets the original Random
-    requests. The finite estimator consumes the signed conditional
-    values and their derivatives linearly.
+    handler may handle local non-Random control with zero, affine or
+    grade-one clauses that introduce no effects. The reference machine
+    executes those clauses. Skipping a resumption skips every Random
+    request it would have reached in the abandoned continuation. The
+    finite estimator consumes the reached conditional values and their
+    derivatives linearly.
 
     Parameters
     ----------
@@ -418,7 +419,7 @@ def plan_mixed_site_gradient(
         "mixed site",
         _check_request,
         allow_authored_control=True,
-        require_linear_control=True,
+        require_at_most_one_resume=True,
     )
     point = tuple(
         (parameter, _fraction(value), _fraction(tangent))
