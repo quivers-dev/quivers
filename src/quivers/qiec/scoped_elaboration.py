@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from quivers.qiec.checking import (
     CheckContext,
     KernelError,
+    KernelRegistry,
     infer_computation,
     infer_value,
 )
@@ -272,7 +273,38 @@ def elaborate_static_scope(
     KernelError
         If the types, nominal effect, lexical scope or once-use rule fail.
     """
-    registry = validate_module(module)
+    return _elaborate_static_scope(
+        validate_module(module),
+        operation,
+        elaboration,
+        body,
+        arguments,
+        captures=captures,
+        context=context,
+    )
+
+
+def _validate_static_scope_signature(
+    operation: ScopedOperation,
+    elaboration: ScopedHandlerElaboration,
+    handler: HandlerDef,
+) -> None:
+    """Validate the scope types and selected handler.
+
+    Parameters
+    ----------
+    operation : ScopedOperation
+        The declared body, result and argument types.
+    elaboration : ScopedHandlerElaboration
+        The selected instance and handler.
+    handler : HandlerDef
+        The declaration resolved for that exact handler.
+
+    Raises
+    ------
+    KernelError
+        If the row, scalar types or once-use handler checks fail.
+    """
     body_row = operation.body_type.effects
     if body_row.tail is not None:
         raise KernelError(
@@ -291,6 +323,60 @@ def elaborate_static_scope(
         raise KernelError(
             f"scoped operation {operation.name!r} needs scalar types and its declared closed result row"
         )
+    if handler.input_type != operation.body_type.result or (
+        handler.output_type != operation.result_type.result
+        or tuple(parameter.type for parameter in handler.parameters)
+        != operation.arguments
+    ):
+        raise KernelError(
+            f"scoped operation {operation.name!r} has mismatched elaborator types"
+        )
+    _check_handler(handler)
+
+
+def _elaborate_static_scope(
+    registry: KernelRegistry,
+    operation: ScopedOperation,
+    elaboration: ScopedHandlerElaboration,
+    body: Computation,
+    arguments: tuple[Value, ...],
+    *,
+    captures: tuple[Local, ...],
+    context: CheckContext,
+) -> Handle:
+    """Elaborate against the existing checked declaration registry.
+
+    Parameters
+    ----------
+    registry : KernelRegistry
+        The kernel declarations available at this lowering phase.
+    operation : ScopedOperation
+        The declared body, result and argument types.
+    elaboration : ScopedHandlerElaboration
+        The selected instance and handler.
+    body : Computation
+        The original computation to place inside the handler.
+    arguments : tuple[Value, ...]
+        The checked installation arguments in parameter order.
+    captures : tuple[Local, ...]
+        The lexical bindings the body declares.
+    context : CheckContext
+        The enclosing context before installing the scope.
+
+    Returns
+    -------
+    Handle
+        The ordinary installation with the original body as its child.
+
+    Raises
+    ------
+    KernelError
+        If the handler, body or capture does not match the declaration.
+    """
+    _validate_static_scope_signature(
+        operation, elaboration, registry.handler(elaboration.handler)
+    )
+    body_row = operation.body_type.effects
     capture_context = _capture_context(captures, context)
     _check_term(body, instances=frozenset(entry.instance for entry in body_row.entries))
     if infer_computation(body, registry, capture_context) != operation.body_type:
@@ -302,8 +388,6 @@ def elaborate_static_scope(
     ):
         raise KernelError("scope value arguments do not match their declared types")
 
-    handler = registry.handler(elaboration.handler)
-    _check_handler(handler)
     lowered = Handle(
         instance=elaboration.instance,
         handler=elaboration.handler,

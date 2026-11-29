@@ -60,6 +60,12 @@ from quivers.qiec._proof_interpretation import bind_operands
 from quivers.qiec.checking import _plated_sample_type
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.effects import EMPTY_ROW, render_row
+from quivers.qiec.scoped_elaboration import (
+    ScopedHandlerElaboration,
+    ScopedOperation,
+    _elaborate_static_scope,
+    _validate_static_scope_signature,
+)
 from quivers.qiec.types import render_static
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.transpile._pure_calls import (
@@ -243,6 +249,7 @@ QIEC_STATEMENT_TYPES = (
     surface.QiecEffectDecl,
     surface.QiecEffectInstanceDecl,
     surface.QiecEffectLawDecl,
+    surface.QiecScopedOperationDecl,
     surface.QiecHandlerInterchangeDecl,
     surface.QiecHandlerDecl,
     surface.QiecComputationDecl,
@@ -1685,6 +1692,9 @@ class _Elaborator(
         self.effects: dict[str, EffectDef] = {}
         self.instances: dict[str, NamedEffectInstance] = {}
         self.handlers: dict[str, HandlerDef] = {}
+        self.scoped_operations: dict[
+            str, tuple[ScopedOperation, ScopedHandlerElaboration]
+        ] = {}
         self.computation_signatures: dict[str, ComputationSignature] = {}
         self._deduction_guard_bodies: dict[str, NamedComputation] = {}
         self.entries: list[ProgramEntry] = []
@@ -1766,6 +1776,7 @@ class _Elaborator(
         relation_routes = declare_relation_scores(self)
         self._declare_handlers()
         self._register_handlers()
+        self._declare_scoped_operations()
         deductions = self._declare_deductions()
         outcome_keys = declare_outcome_key_computations(self)
         boolean_outcomes, boolean_operations = declare_packed_boolean_computations(self)
@@ -2657,6 +2668,69 @@ class _Elaborator(
                 if node is None:
                     raise
                 self._fail_kernel(node, error, fallback="qiec-handler")
+
+    def _declare_scoped_operations(self) -> None:
+        """Resolve each portable scope against the checked nominal declarations."""
+        code = "qiec-scoped-operation"
+        for declaration in self._items(surface.QiecScopedOperationDecl):
+            assert isinstance(declaration, surface.QiecScopedOperationDecl)
+            name = declaration.name
+            if name in self.scoped_operations or name in self.handlers:
+                self._fail(
+                    declaration,
+                    f"scoped operation {name!r} already names a scope or handler",
+                    code=code,
+                )
+            selected = self.instances.get(declaration.instance)
+            if selected is None:
+                self._fail(
+                    declaration,
+                    f"unknown effect instance {declaration.instance!r}",
+                    code=code,
+                )
+            handler = self.handlers.get(declaration.elaborator)
+            if handler is None:
+                self._fail(
+                    declaration,
+                    f"unknown scoped elaborator {declaration.elaborator!r}",
+                    code=code,
+                )
+            if handler.effect != selected.entry.effect:
+                self._fail(
+                    declaration,
+                    "scoped elaborator has a different nominal effect application",
+                    code=code,
+                )
+            entries: list[RowEntry] = []
+            for instance_name in declaration.body_effects:
+                instance = self.instances.get(instance_name)
+                if instance is None:
+                    self._fail(
+                        declaration,
+                        f"unknown body effect instance {instance_name!r}",
+                        code=code,
+                    )
+                entries.append(instance.entry)
+            elaboration = ScopedHandlerElaboration(selected.entry.instance, handler.id)
+            try:
+                row = EffectRow(entries=tuple(entries))
+                if not row.contains(selected.entry.instance):
+                    raise KernelError(
+                        "scoped operation body row omits its selected instance"
+                    )
+                operation = ScopedOperation(
+                    name,
+                    ComputationType(effects=row, result=handler.input_type),
+                    ComputationType(
+                        effects=row.without(selected.entry.instance),
+                        result=handler.output_type,
+                    ),
+                    tuple(parameter.type for parameter in handler.parameters),
+                )
+                _validate_static_scope_signature(operation, elaboration, handler)
+            except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
+                self._fail(declaration, str(error), code=code)
+            self.scoped_operations[name] = (operation, elaboration)
 
     def _uses_deduction_item_guards(self) -> bool:
         """Find guards needing deduction families before their type check."""
@@ -6698,14 +6772,28 @@ class _Elaborator(
                     f"unknown effect instance {authored.instance!r}",
                     code="qiec-handler",
                 )
-            handler = self.handlers.get(authored.handler.name)
+            portable = self.scoped_operations.get(authored.handler.name)
+            handler = (
+                self.handlers.get(authored.handler.name)
+                if portable is None
+                else self.registry.handler(portable[1].handler)
+            )
             if handler is None:
                 self._fail(
                     authored.handler,
                     f"unknown handler {authored.handler.name!r}",
                     code="qiec-handler",
                 )
-            if len(authored.handler.static_arguments) != len(handler.telescope):
+            captures: tuple[Local, ...] = ()
+            if portable is not None:
+                if instance.entry.instance != portable[1].instance:
+                    self._fail(
+                        authored,
+                        "scoped operation uses a different named instance",
+                        code="qiec-scoped-operation",
+                    )
+                captures = self._static_scope_captures(authored.handler, context)
+            elif len(authored.handler.static_arguments) != len(handler.telescope):
                 self._fail(
                     authored.handler,
                     f"handler {handler.name!r} expects {len(handler.telescope)} "
@@ -6715,7 +6803,9 @@ class _Elaborator(
             static_arguments = tuple(
                 self._lower_static_argument(argument, binder, scope, static_bindings)
                 for argument, binder in zip(
-                    authored.handler.static_arguments, handler.telescope, strict=True
+                    authored.handler.static_arguments if portable is None else (),
+                    handler.telescope,
+                    strict=True,
                 )
             )
             statics = instantiate_telescope(handler.telescope, static_arguments)
@@ -6743,6 +6833,23 @@ class _Elaborator(
                 static_bindings,
             )
             self._expected_result = outer_expectation
+            if portable is not None:
+                try:
+                    return _elaborate_static_scope(
+                        self.registry,
+                        *portable,
+                        handled,
+                        arguments,
+                        captures=captures,
+                        context=context,
+                    )
+                except (
+                    KernelError,
+                    TypeError,
+                    ValueError,
+                    dx.ValidationError,
+                ) as error:
+                    self._fail(authored, str(error), code="qiec-scoped-operation")
             return Handle(
                 instance=instance.entry.instance,
                 handler=handler.id,
@@ -6898,6 +7005,28 @@ class _Elaborator(
         if isinstance(authored, surface.QiecCallComputation):
             return self._lower_call(authored, scope, context, path, static_bindings)
         self._fail(authored, "unknown QIEC computation")
+
+    def _static_scope_captures(
+        self, authored: surface.QiecHandlerApplication, context: CheckContext
+    ) -> tuple[Local, ...]:
+        """Resolve the explicitly named scalar locals of a portable body."""
+        captures: list[Local] = []
+        for item in authored.static_arguments:
+            if not isinstance(item, surface.QiecTypeName):
+                self._fail(
+                    item,
+                    "scoped operation captures must be local names",
+                    code="qiec-scoped-operation",
+                )
+            type_ = context.local_type(item.name)
+            if type_ is None:
+                self._fail(
+                    item,
+                    f"scope capture {item.name!r} is unavailable",
+                    code="qiec-scoped-operation",
+                )
+            captures.append(Local(name=item.name, type=type_))
+        return tuple(captures)
 
     def _lower_handler_arguments(
         self,

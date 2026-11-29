@@ -172,6 +172,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecEffectDecl,
     QiecEffectInstanceDecl,
     QiecEffectLawDecl,
+    QiecScopedOperationDecl,
     QiecHandlerInterchangeDecl,
     QiecEffectRef,
     QiecEffectRequest,
@@ -1033,6 +1034,14 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
             f"[interchange=[{stmt.left}, {stmt.right}]]"
         )
         return "\n".join(lines)
+    if isinstance(stmt, QiecScopedOperationDecl):
+        effects = ", ".join(stmt.body_effects)
+        return _with_docs(
+            stmt.docs,
+            indent,
+            f"scoped_operation {stmt.name} [instance={stmt.instance}, "
+            f"elaborator={stmt.elaborator}, body_effects=[{effects}]]",
+        )
     if isinstance(stmt, QiecEffectLawDecl):
         lines = _doc_lines(stmt.docs, indent)
         operations = ", ".join(stmt.operations)

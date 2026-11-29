@@ -32,6 +32,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecEffectDecl,
     QiecEffectInstanceDecl,
     QiecEffectLawDecl,
+    QiecScopedOperationDecl,
     QiecHandlerInterchangeDecl,
     QiecEffectRef,
     QiecEffectRequest,
@@ -93,6 +94,7 @@ _QIEC_STATEMENT_KINDS = frozenset(
         "effect_decl",
         "effect_instance_decl",
         "effect_law_decl",
+        "scoped_operation_decl",
         "handler_decl",
         "computation_decl",
         "interpretation_decl",
@@ -157,6 +159,8 @@ def _walk_qiec_statement(t: _Tree, vid: str):
             line=line,
             col=col,
         )
+    if kind == "scoped_operation_decl":
+        return _walk_scoped_operation(t, vid, docs, line, col)
     if kind == "effect_law_decl":
         return _walk_effect_law(t, vid, docs, line, col)
     if kind == "handler_decl":
@@ -345,6 +349,53 @@ def _walk_qiec_statement(t: _Tree, vid: str):
             col=col,
         )
     raise ParseError(f"unexpected QIEC statement kind {kind!r} at {vid}")
+
+
+def _walk_scoped_operation(
+    t: _Tree, vid: str, docs: tuple[str, ...], line: int, col: int
+) -> QiecScopedOperationDecl:
+    """Read the selected instance, elaborator and closed body row."""
+    keys = ("instance", "elaborator", "body_effects")
+    options: dict[str, OptionEntry] = {}
+    for entry in _walk_option_block(t, _required_field(t, vid, "options")):
+        if entry.key not in keys or entry.key in options:
+            raise ParseError(
+                f"unexpected or duplicate scoped operation option {entry.key!r} "
+                f"at line {entry.line}, col {entry.col}"
+            )
+        options[entry.key] = entry
+    if set(options) != set(keys):
+        raise ParseError(
+            f"scoped operation needs instance, elaborator, and body_effects "
+            f"at line {line}, col {col}"
+        )
+    instance = options["instance"].value
+    elaborator = options["elaborator"].value
+    body = options["body_effects"].value
+    if not isinstance(instance, OptionName) or not isinstance(elaborator, OptionName):
+        raise ParseError(
+            f"scoped operation instance and elaborator need names at line {line}, col {col}"
+        )
+    if not isinstance(body, OptionList) or not all(
+        isinstance(item, OptionName) for item in body.items
+    ):
+        raise ParseError(
+            f"scoped operation body_effects needs an identifier list at line {line}, col {col}"
+        )
+    instances = tuple(item.value for item in body.items if isinstance(item, OptionName))
+    if len(set(instances)) != len(instances):
+        raise ParseError(
+            f"scoped operation body_effects repeats an instance at line {line}, col {col}"
+        )
+    return QiecScopedOperationDecl(
+        name=_field_text(t, vid, "name"),
+        instance=instance.value,
+        elaborator=elaborator.value,
+        body_effects=instances,
+        docs=docs,
+        line=line,
+        col=col,
+    )
 
 
 def _walk_effect_law(

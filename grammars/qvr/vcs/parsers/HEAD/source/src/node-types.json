@@ -11383,6 +11383,42 @@
     }
   },
   {
+    "type": "scoped_operation_decl",
+    "named": true,
+    "fields": {
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "options": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "option_block",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "score_step",
     "named": true,
     "fields": {
@@ -11784,6 +11820,10 @@
         },
         {
           "type": "schema_decl",
+          "named": true
+        },
+        {
+          "type": "scoped_operation_decl",
           "named": true
         },
         {
@@ -13261,6 +13301,10 @@
   },
   {
     "type": "schema",
+    "named": false
+  },
+  {
+    "type": "scoped_operation",
     "named": false
   },
   {

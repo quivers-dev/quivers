@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Authored static scoped operations.** Name a checked handler and its body's effect row, then declare the lexical values captured by each inline use.
 - **Checked binary relaxation bias.** Compare the exact expected derivative of a unit-temperature relaxed draw with the hard Bernoulli endpoint law at probability one half.
 - **Checked straight-through Bernoulli bias.** Enumerate the original hard draw and report exact signed directional bias using a verified scalar extension.
 - **Residual rows for static scopes.** A checked scope removes its selected nominal Reader instance and leaves the other declared effects for enclosing handlers.
