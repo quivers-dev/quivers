@@ -122,7 +122,10 @@ from quivers.qiec.contracts import (
     WeightedProofRows,
     WorkReport,
 )
-from quivers.qiec.contextual_edit_runtime import FixedContextualEditRequest
+from quivers.qiec.contextual_edit_runtime import (
+    FixedContextualEditRequest,
+    FixedGlobalContextualEditRequest,
+)
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effect_law_schema import (
     EffectEquation,
@@ -443,6 +446,7 @@ _NODE_CLASSES = (
     FamilyParameter,
     FamilyShapeSignature,
     FixedContextualEditRequest,
+    FixedGlobalContextualEditRequest,
     ComposedRelationSpec,
     UnaryRelationTransformSpec,
     BinaryRelationTransformSpec,

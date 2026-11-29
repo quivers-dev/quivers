@@ -220,7 +220,18 @@ handler, as shown in the [contextual edit example](../../examples/contextual-edi
 The Stan, BUGS and JAGS projections report that foreign handler when
 refusing the computation.
 
+To use raw neural path scores, wrap the same observation in a
+`FixedGlobalContextualEditRequest`. Its handler identity includes the
+global objective as well as the original channel, alphabets and ordered
+observation. The result has the same batch shape. The checked provider
+evaluates one live binary64 scorer call and uses the all-output suffix
+normalizer, with the suffix chart included in the request's limits.
+See [the global edit plan](../core/morphisms.md#globally-normalized-contextual-edits)
+for the arithmetic and support contract.
+
 ::: quivers.qiec.contextual_edit_runtime.FixedContextualEditRequest
+
+::: quivers.qiec.contextual_edit_runtime.FixedGlobalContextualEditRequest
 
 ::: quivers.qiec.contextual_edit_runtime.ContextualEditRuntimeProvider
 

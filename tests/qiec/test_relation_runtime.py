@@ -14,6 +14,7 @@ from quivers.core.algebras import LOG_PROB, MARKOV, Semiring
 from quivers.core.relations import (
     Arc,
     Boundary,
+    EPSILON,
     ProductiveEpsilonCycleError,
     RelationTopology,
 )
@@ -146,6 +147,70 @@ def test_serialized_fixed_relation_request_executes_in_checked_runtime(
     actual = updated.item() if scalar_type == REAL else updated.exp().item()
     assert actual == pytest.approx(0.5 if operation == "pair_weight" else 2 / 3)
     assert host_value(run_named(module, "signed", runtime=runtime).value) == -2.0
+
+
+def _optional_output_fixture():
+    half, unit = tuple(
+        ParameterId.derive("optional-output", name) for name in ("half", "unit")
+    )
+    topology = RelationTopology(
+        (_INPUT, _OUTPUT),
+        1,
+        4,
+        tuple(
+            Arc(state, state + 1, (EPSILON, label), 0)
+            for state in range(3)
+            for label in (EPSILON, 0)
+        ),
+        (Boundary(0, 1),),
+        (Boundary(3, 1),),
+        ("half", "unit"),
+    )
+    spec = RationalRelationSpec.of(
+        topology, algebra=MARKOV, weight_parameters=(half, unit)
+    )
+    request = FixedRelationRequest(
+        relation=spec,
+        operation="conditional_log_prob",
+        words=((), (0,)),
+        max_states=4,
+        max_work=32,
+    )
+    probability = nn.Parameter(torch.tensor(0.5, dtype=torch.float64))
+    parameters = {half: probability, unit: probability.new_ones(())}
+    return request, parameters, probability
+
+
+def _conditional_runtime(request, parameters):
+    return RuntimeConfiguration(
+        selections=(),
+        providers=(
+            CoreRuntimeProvider(),
+            FixedRelationRuntimeProvider(request, parameters, handler_name="channel"),
+        ),
+    )
+
+
+def test_fixed_conditional_checks_output_budget_on_first_execution():
+    request, parameters, probability = _optional_output_fixture()
+    module = _module("LogWeight")
+    over_budget = _conditional_runtime(request, parameters)
+    for _ in range(2):
+        with pytest.raises(
+            ExecutionFailure, match="fixed-word path plan exceeds max_states"
+        ):
+            run_named(module, "evaluate", (None,), runtime=over_budget)
+
+    retained = _conditional_runtime(request.with_(max_states=7), parameters)
+    for value in (0.5, 0.25):
+        with torch.no_grad():
+            probability.fill_(value)
+        result = run_named(module, "evaluate", (None,), runtime=retained)
+        # Among the eight length-three paths, three emit exactly one symbol.
+        assert result.value.exp().item() == pytest.approx(3 / 8)
+        assert torch.autograd.grad(result.value, probability)[
+            0
+        ].item() == pytest.approx(0.0)
 
 
 def test_fixed_relation_provider_rejects_mismatched_check_and_native_targets():

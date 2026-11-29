@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import cache
 
 import torch
 
 from quivers.core.algebras import LOG_PROB, MARKOV
-from quivers.core.relations import RationalRelation
+from quivers.core.relations import FixedStringQuery, RationalRelation
 from quivers.core.relations._centered import (
     CenteredStringLogScore,
     _CenteredBinding,
@@ -69,12 +70,32 @@ class ConditionalStringQuery:
 
     def log_prob(self, output_words: Words) -> torch.Tensor:
         """Return the log probability of the supplied output word tuple."""
-        query = self._relation.query(
+        return self._evaluate_log_prob(self._output_query(output_words))
+
+    def _fixed_log_prob(self, output_words: Words) -> Callable[[], torch.Tensor]:
+        """Bind one fixed output plan and read its live weights on each call."""
+        words = tuple(tuple(word) for word in output_words)
+
+        @cache
+        def output_query() -> FixedStringQuery:
+            # Keep construction lazy so a fixed request still reaches its
+            # resource check when executed.
+            return self._output_query(words)
+
+        def evaluate() -> torch.Tensor:
+            return self._evaluate_log_prob(output_query())
+
+        return evaluate
+
+    def _output_query(self, output_words: Words) -> FixedStringQuery:
+        return self._relation.query(
             output_words,
             max_states=self._max_states,
             max_work=self._max_work,
             max_closure_size=self._max_closure_size,
         )
+
+    def _evaluate_log_prob(self, query: FixedStringQuery) -> torch.Tensor:
         values = self._relation._weights()
         if not values.is_floating_point():
             raise TypeError("conditional string queries require floating-point weights")

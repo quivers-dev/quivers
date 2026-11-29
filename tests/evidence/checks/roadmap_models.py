@@ -1,13 +1,26 @@
-"""Conformance for finite inventories, directed trees, and bounded particles."""
+"""Conformance for finite inventories, trees, particles, and contextual edits."""
 
 from collections.abc import Callable
+from fractions import Fraction
+from math import log
 
 import pytest
 import torch
 
+from quivers.core.algebras import LOG_PROB, MARKOV
+from quivers.core.relations.conditional import ConditionalStringQuery
 from quivers.dsl import loads as load_source
 from quivers.inference import sequence_particle_filter
-from quivers.qiec import QiecModule, dumps, loads, run_program
+from quivers.qiec import (
+    ContextualEditRuntimeProvider,
+    FixedGlobalContextualEditRequest,
+    FixedRelationRequest,
+    QiecModule,
+    dumps,
+    loads,
+    run_named,
+    run_program,
+)
 from quivers.qiec.numbers import NumberDomain
 from tests import test_sequence_particles as particle_oracle
 from tests.dsl.test_directed_tree_partition import SOURCE as TREE_SOURCE
@@ -15,6 +28,10 @@ from tests.dsl.test_directed_tree_partition import _arborescences
 from tests.dsl.test_vowel_inventory_dpp import RAW as INVENTORY_SOURCE
 from tests.dsl.test_vowel_inventory_dpp import _inventory_weights, _membership
 from tests.evidence.checks._registry import Run
+from tests.evidence.counters import CallCounter
+from tests.qiec import test_contextual_edit_runtime as edit_fixture
+from tests.qiec import test_relation_runtime as relation_fixture
+from tests.test_contextual_edit import _StopAfterInsertion, _channel
 
 
 def _checked(source: str) -> QiecModule:
@@ -147,16 +164,138 @@ def _proposal_missing_support() -> object:
     )
 
 
+def _global_edit_request(*, work: int = 33) -> FixedGlobalContextualEditRequest:
+    return FixedGlobalContextualEditRequest(
+        observation=edit_fixture._request(
+            inputs=((), ()),
+            outputs=((), (0,)),
+            output_alphabet=("outputs", 1),
+            max_states=7,
+            max_work=work,
+        ),
+    )
+
+
+def _global_edit() -> None:
+    wire = dumps(_global_edit_request())
+    request = loads(wire)
+    assert isinstance(request, FixedGlobalContextualEditRequest)
+    assert dumps(request) == wire
+    scorer = _StopAfterInsertion(offset=1e300)
+    provider = ContextualEditRuntimeProvider(
+        request, {edit_fixture._CHANNEL: _channel(scorer, output_size=1)}
+    )
+    module = edit_fixture._native(request)
+    # The two complete paths have the same huge first action and terminal
+    # factors 1 and 3 (or 1 after refitting the continuation log weight).
+    for step, (insert, derivative) in enumerate(((3 / 4, 3 / 16), (1 / 2, 1 / 4)), 1):
+        value = edit_fixture._run(module, provider).value
+        assert isinstance(value, torch.Tensor)
+        probabilities = value.exp()
+        torch.testing.assert_close(
+            probabilities, value.new_tensor((1 - insert, insert)), atol=1e-15, rtol=0
+        )
+        (gradient,) = torch.autograd.grad(probabilities[1], scorer.stop)
+        torch.testing.assert_close(
+            gradient, value.new_tensor(derivative), atol=1e-15, rtol=0
+        )
+        assert scorer.calls == step
+        with torch.no_grad():
+            scorer.stop.zero_()
+
+
+def _global_edit_below_work() -> object:
+    request = _global_edit_request(work=32)
+    scorer = _StopAfterInsertion()
+    try:
+        return ContextualEditRuntimeProvider(
+            request, {edit_fixture._CHANNEL: _channel(scorer, output_size=1)}
+        )
+    finally:
+        assert scorer.calls == 0
+
+
+def _fixed_conditional_refit() -> None:
+    module = _checked_conditional_module()
+    for algebra in (MARKOV, LOG_PROB):
+        original, bindings, (a_id, b_id, _) = relation_fixture._request(
+            "conditional_log_prob", algebra
+        )
+        wire = dumps(original)
+        request = loads(wire)
+        assert isinstance(request, FixedRelationRequest) and dumps(request) == wire
+        runtime = relation_fixture._conditional_runtime(request, bindings)
+        owners = (bindings[a_id], bindings[b_id])
+
+        with CallCounter(
+            {"output plan": ConditionalStringQuery._output_query}
+        ) as counter:
+            for a, b in (
+                (Fraction(1, 8), Fraction(1, 4)),
+                (Fraction(1, 4), Fraction(1, 4)),
+            ):
+                with torch.no_grad():
+                    for owner, mass in zip(owners, (a, b), strict=True):
+                        owner.fill_(
+                            log(float(mass)) if algebra is LOG_PROB else float(mass)
+                        )
+                result = run_named(module, "evaluate", (None,), runtime=runtime)
+                assert result.result_type == request.result_type
+                score = result.value
+                assert isinstance(score, torch.Tensor)
+                # Two paths share a, and the other output has mass b.
+                normalizer = 2 * a + b
+                probability = 2 * a / normalizer
+                expected = (1 / a - 2 / normalizer, -1 / normalizer)
+                if algebra is LOG_PROB:
+                    expected = (a * expected[0], b * expected[1])
+                torch.testing.assert_close(
+                    score.exp(),
+                    score.new_tensor(float(probability)),
+                    rtol=0,
+                    atol=2e-15,
+                )
+                gradients = torch.stack(torch.autograd.grad(score, owners))
+                torch.testing.assert_close(
+                    gradients,
+                    score.new_tensor(tuple(map(float, expected))),
+                    rtol=0,
+                    atol=2e-14,
+                )
+        assert counter.counts["output plan"] == 1, "fixed output topology rebuilt"
+
+
+def _checked_conditional_module() -> QiecModule:
+    decoded = loads(dumps(relation_fixture._module("LogWeight")))
+    assert isinstance(decoded, QiecModule)
+    return decoded
+
+
+def _fixed_conditional_output_budget() -> object:
+    request, bindings, _ = relation_fixture._optional_output_fixture()
+    runtime = relation_fixture._conditional_runtime(request, bindings)
+    return run_named(
+        _checked_conditional_module(), "evaluate", (None,), runtime=runtime
+    )
+
+
 CASES: dict[tuple[str, str], Run] = {
     ("checked-directed-tree", "Q19"): _native_tree,
     ("checked-finite-dpp", "Q26"): _finite_inventory,
     ("sequence-particle-filter", "Q27"): _bounded_particles,
+    ("checked-global-contextual-edit", "Q14"): _global_edit,
+    ("checked-fixed-conditional", "Q14"): _fixed_conditional_refit,
 }
 
 REFUSALS: dict[tuple[str, str], Callable[[], object]] = {
     ("checked-directed-tree", "Q19-root"): _root_outside_nodes,
     ("checked-finite-dpp", "Q26-membership"): _real_membership,
     ("sequence-particle-filter", "Q27-support"): _proposal_missing_support,
+    ("checked-global-contextual-edit", "Q14-budget"): _global_edit_below_work,
+    (
+        "checked-fixed-conditional",
+        "Q14-output-budget",
+    ): _fixed_conditional_output_budget,
 }
 
 QUESTIONS = {
@@ -165,4 +304,6 @@ QUESTIONS = {
     "Q26-membership": "finite inventory query with real-valued membership",
     "Q27": "bounded sequential estimates of unnormalized path mass and its derivative",
     "Q27-support": "sequential proposal excludes a positive target action",
+    "Q14-budget": "global contextual normalization exceeds combined chart work",
+    "Q14-output-budget": "fixed conditional output plan exceeds its state budget",
 }

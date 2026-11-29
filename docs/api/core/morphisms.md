@@ -729,6 +729,59 @@ compatible observation arcs count toward the explicit work budget.
 The bound on consecutive insertions is part of the channel model, and the scorer
 can use the whole input as context for each edit.
 
+### Globally normalized contextual edits
+
+`ContextualEditChannel.global_plan` treats the original network's
+logits as raw log weights. For a fixed input $x$, an edit path $p$ has
+score $s(p)$ equal to the sum of its legal action weights, including
+the stop. The conditional log probability of an observed output $y$
+is $\log(\sum_{p\,\text{emits}\,y}\exp(s(p))/\sum_p\exp(s(p)))$, where
+the denominator sums all complete paths for $x$.
+For example, an empty input with one available insertion can stop
+immediately or insert and then stop. Raw path weights 1 and 3 give
+output probabilities 1/4 and 3/4. Local normalization gives both
+outputs probability 1/2 if the first two action logits are equal.
+[Rastogi, Cotterell, and Eisner (2016)](https://www.cs.jhu.edu/~jason/papers/rastogi%2Bal.naacl16.pdf).
+
+One evaluation reads the scorer once. The all-output suffix chart
+uses states $(i,j)$ and the packed observed chart adds the observed
+output offset. Every legal action contributes to the suffix sum
+separately, including actions that share a destination. Let $U_s$ be
+the maximum suffix score at state $s$, with $U=0$ after the stop.
+Changing a log weight $w_{s,a}$ on the move to $t$ to
+$w_{s,a}+U_t-U_s$ subtracts the same $U_{(0,0)}$ from every complete
+path. Every row has a reduced action of weight zero. The suffix log
+sums of these reduced weights determine continuation terms for a second
+normalization. Multiplying those normalized transitions telescopes to
+the original path weight divided by the all-output mass. The packed
+chart then sums the normalized paths emitting the observed word.
+
+The max-suffix calculation uses exact dyadic representations of the
+finite binary64 logits and rounds each reduced factor once. It performs
+this gauge calculation on a detached snapshot. Each rounded factor takes
+its derivative from its original live logit. A common path shift cancels
+in the conditional law, so treating the gauge as fixed preserves the
+conditional derivative in exact arithmetic, including at max-score ties.
+Residual suffix reductions,
+normalized action scores and the packed sum use ordinary binary64
+arithmetic. Unrepresentable reduced factors, legal action log
+probabilities, and supported observed log probabilities raise an error.
+An output outside the finite path support has log probability $-\infty$.
+On positive support, the log-score derivative is the expected raw path
+score derivative conditional on the observed pair, minus its expectation
+conditional on the input alone.
+
+With batch size $N$, padded input extent $P$, insertion extent $R$, and
+$A$ actions, global mode charges $NPR$ suffix states and $NPRA$ suffix
+action cells before constructing the observed chart. The work cap also
+charges the original $NPRA$ action cells and each compatible observed
+arc. Suffix processing takes $O(NPRA)$ tensor or dyadic operations and
+$O(NPRA)$ space before the observed chart, including the saved values
+for suffix differentiation. The detached step handles dyadic integers
+whose size is bounded by the binary64 range and the logarithm of the
+maximum path length. The budgets concern these chart units. The
+scorer's own computation and saved tensors have their own costs.
+
 ### Packed training on a contextual channel
 
 A two-layer scorer reads each word's remaining suffix and the current
@@ -755,6 +808,59 @@ unique tensor storage saved for backward in separate runs. At batch size
 64, packing reduced Python allocations while retaining more saved tensor
 storage. To reproduce the comparison, run
 `python tools/benchmark_contextual_edits.py` from the repository checkout.
+
+### Native global training across lengths and batches
+
+The benchmark's global mode compiles and reloads the checked module,
+reloads the observation request, and binds the original live scorer.
+The timed setup includes these steps and charts the observed pairs.
+Each four-step fit reuses its chart and checks one scorer call per step.
+The reported forward time includes the native call and batch mean.
+Backward computes gradients for all network parameters. The timer
+stops before applying the update.
+
+At observed lengths $n$ and $m$, there are at most
+$(n+1)R(m+1)$ reachable observed states. Each contributes up to three
+compatible edit arcs. With $S_i$ states and $E_i$ observed arcs for
+pair $i$, sorting and packing take
+$O(\sum_i(S_i\log(1+S_i)+E_i))$ work under expected constant-time
+dictionary access. Incoming buckets pad each positive width to its
+next power of two, using fewer than twice the incoming operands.
+The forward and reverse chart work is linear in the observed states,
+arcs and suffix action cells. The scorer separately builds suffix
+features using Python slices and reductions, which can cost quadratic
+time in input length. The measured times include this scorer and
+native dispatch.
+
+| Input length | Batch | Suffix states | Action cells per chart | Observed states | Observed arcs |
+| --- | --- | --- | --- | --- | --- |
+| 2 | 1 | 6 | 36 | 12 | 17 |
+| 2 | 16 | 96 | 576 | 160 | 216 |
+| 6 | 4 | 56 | 336 | 264 | 530 |
+| 10 | 1 | 22 | 132 | 176 | 385 |
+| 10 | 16 | 352 | 2112 | 2720 | 5944 |
+
+The counters above come from the actual reused chart. The limits
+charge suffix and observed states, two action tables, and observed
+arcs. For length 10 and batch 16 that is 3,072 states and 10,168 work
+units. These units measure construction size independently of timings.
+
+| Input length | Batch | Setup ms | Forward ms | Backward ms | Setup Python KiB | Fit Python KiB | Saved tensor KiB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2 | 1 | 21.73 | 3.09 | 0.63 | 396.3 | 37.8 | 3.2 |
+| 2 | 16 | 19.12 | 4.01 | 0.68 | 386.6 | 61.0 | 40.9 |
+| 6 | 4 | 21.57 | 4.70 | 1.73 | 386.2 | 47.9 | 37.9 |
+| 10 | 1 | 18.64 | 5.01 | 2.37 | 385.3 | 54.2 | 21.3 |
+| 10 | 16 | 23.36 | 9.52 | 2.30 | 1671.2 | 150.6 | 325.0 |
+
+The times are medians across three warmed runs on one arm64 CPU thread.
+The allocation columns use separate profiling runs. Python KiB is the
+peak traced allocation during setup or during a fit with the chart
+already bound. Saved tensor KiB is the maximum across steps of distinct
+backing storage requested by autograd during one forward pass. It
+includes saved scorer tensors. These are separate measures of Python
+allocation and autograd storage. Reproduce all nine rows with
+`python tools/benchmark_contextual_edits.py --global-lengths 2 6 10 --sizes 1 4 16`.
 
 ### Path entropy and additive risk
 

@@ -6,6 +6,8 @@ import pytest
 import torch
 
 from quivers.core import tree_partition
+from quivers.core.relations import ContextualEditChannel
+from quivers.core.relations.conditional import ConditionalStringQuery
 from quivers.qiec import evaluator
 from tests import test_sequence_particles as particle_oracle
 from tests.evidence.checks import roadmap_graphs
@@ -83,3 +85,27 @@ def test_particle_oracle_rejects_omission_of_the_mass_normalizer(
     monkeypatch.setattr(particle_oracle, "sequence_particle_filter", normalized)
     with pytest.raises(AssertionError):
         run("roadmap/sequence-particle-filter/Q27")
+
+
+def test_global_edit_oracle_rejects_local_normalization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep the original scorer and change the two-path normalization law."""
+    monkeypatch.setattr(
+        ContextualEditChannel, "global_plan", ContextualEditChannel.plan
+    )
+    with pytest.raises(AssertionError, match="Tensor-likes are not close"):
+        run("roadmap/checked-global-contextual-edit/Q14")
+
+
+def test_fixed_conditional_grid_detects_rebuilt_output_topology(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preserve every value while rebuilding the observation on each call."""
+    monkeypatch.setattr(
+        ConditionalStringQuery,
+        "_fixed_log_prob",
+        lambda query, words: lambda: query.log_prob(words),
+    )
+    with pytest.raises(AssertionError, match="fixed output topology rebuilt"):
+        run("roadmap/checked-fixed-conditional/Q14")
