@@ -1786,10 +1786,19 @@ module.exports = grammar({
     ),
 
     sample_step: $ => seq(
-      'sample',
+      'let',
+      $._model_draw_binder,
+      field('operation', $.identifier),
+      $._model_draw_tail,
+    ),
+
+    _model_draw_binder: $ => seq(
       field('vars', $._var_pattern),
       optional(seq(':', field('index', $._object_expr))),
       '<-',
+    ),
+
+    _model_draw_tail: $ => seq(
       field('morphism', $.identifier),
       optional($._program_arguments),
       optional(field('options', $.option_block)),
@@ -1834,8 +1843,7 @@ module.exports = grammar({
     // program's row.
     call_step: $ => seq(
       'let',
-      field('name', $.identifier),
-      '<-',
+      $._model_draw_binder,
       field('call', $.qiec_call_computation),
     ),
 

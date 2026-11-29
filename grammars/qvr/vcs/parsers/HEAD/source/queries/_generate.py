@@ -71,6 +71,8 @@ NODE_PATTERNS = """\
 (morphism_decl    names: (identifier) @function)
 (define_decl      name: (identifier) @function)
 (program_decl     name: (identifier) @function)
+((sample_step operation: (identifier) @keyword)
+ (#any-of? @keyword "apply" "program" "sample"))
 (bundle_decl      name: (identifier) @function)
 (contraction_decl name: (identifier) @function)
 (contraction_input name: (identifier) @function)
