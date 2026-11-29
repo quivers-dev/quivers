@@ -247,11 +247,11 @@ export p
 def test_pure_constructor_and_program_share_raw_mass_and_reinterpretation(
     count, normalize
 ):
-    base = "Restrict(Normal([0.0,0.3],0.8),-0.5,1.2)"
+    base = "Restrict(base=Normal(loc=[0.0,0.3],scale=0.8),low=-0.5,high=1.2)"
     if normalize:
-        base = f"Normalize({base})"
+        base = f"Normalize(base={base})"
     source = f"""define law() : Sampleable[Tensor[Real]([2])] !{{}} =
-    return Independent({base},{count})
+    return Independent(base={base},reinterpreted_batch_ndims={count})
 """
     module = lower_qvr_to_qiec(parse(source))
     runtime = run_named(module, "law").value

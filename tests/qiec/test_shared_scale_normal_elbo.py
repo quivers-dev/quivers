@@ -36,7 +36,7 @@ define payoff(m : Real, q : Real, s : Real, x : Real) : Real !{{}} =
     return {_PAYOFF}
 
 define loss(m : Real, q : Real, s : Real) : Real !{{random}} =
-    let x <- perform random.sample[Real](site("guide_draw"), Normal(q, s))
+    let x <- perform random.sample[Real](site("guide_draw"), Normal(loc=q, scale=s))
     payoff(m, q, s, x)
 """
 _POINT = (Fraction(3, 2), Fraction(-1, 2), Fraction(5, 4))
@@ -231,13 +231,16 @@ def test_shared_scale_needs_strictly_positive_variance(scale):
 @pytest.mark.parametrize(
     ("source", "diagnostic"),
     (
-        (_SOURCE.replace("Normal(q, s)", "Uniform(q, s)"), "unplated Normal"),
         (
-            _SOURCE.replace("Normal(q, s)", "Normal(m, s)"),
+            _SOURCE.replace("Normal(loc=q, scale=s)", "Uniform(low=q, high=s)"),
+            "unplated Normal",
+        ),
+        (
+            _SOURCE.replace("Normal(loc=q, scale=s)", "Normal(loc=m, scale=s)"),
             "guide location and shared scale",
         ),
         (
-            _SOURCE.replace("Normal(q, s)", "Normal(q, s + 1.0)"),
+            _SOURCE.replace("Normal(loc=q, scale=s)", "Normal(loc=q, scale=s + 1.0)"),
             "guide location and shared scale",
         ),
         (

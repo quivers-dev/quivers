@@ -602,11 +602,16 @@ def _let_space(
             )
         if (
             isinstance(node, LetExprCall)
+            and not node.arg_names
             and node.func in _ENTRYWISE_BUILTINS
             and len(node.args) == 1
         ):
             return shape(node.args[0])
-        if isinstance(node, LetExprCall) and node.func in functions:
+        if (
+            isinstance(node, LetExprCall)
+            and not node.arg_names
+            and node.func in functions
+        ):
             # A network maps each row of its arguments: its value has
             # their plate rows, if any, and its codomain's width.
             rows: int | None = None
@@ -747,7 +752,11 @@ def _calls_a_computation(
             for step in body:
                 if isinstance(step, CallStep):
                     return True
-                if isinstance(step, LetStep) and isinstance(step.value, LetExprCall):
+                if (
+                    isinstance(step, LetStep)
+                    and isinstance(step.value, LetExprCall)
+                    and not step.value.arg_names
+                ):
                     value = step.value
                     if value.func in NATIVE_DEDUCTION_CALLS:
                         return True

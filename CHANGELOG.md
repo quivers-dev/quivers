@@ -4,6 +4,12 @@ All notable changes to the quivers library are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- **Named QVR law constructors.** Value expressions use complete named parameterizations for distribution and measure values. The structural migration from v0.71.0 labels earlier positional family arguments in their original evaluation order.
+
 ## [0.71.0] - 2026-11-29
 
 ### Added

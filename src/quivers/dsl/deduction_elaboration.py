@@ -1328,6 +1328,7 @@ def _weighted_deductions(statements: tuple[object, ...]) -> frozenset[str]:
             value = getattr(step, "value", None)
             if (
                 isinstance(value, LetExprCall)
+                and not value.arg_names
                 and (
                     value.func == "parse"
                     or value.func in OUTCOME_CALLS
@@ -2679,6 +2680,12 @@ class _DeductionElaboration:
                     code="qiec-program",
                 )
             if isinstance(node, LetExprCall):
+                if node.arg_names:
+                    self._fail(
+                        node,
+                        f"term constructor {node.func!r} requires positional fields",
+                        code="qiec-program",
+                    )
                 if node.func in binders and node.args:
                     first = node.args[0]
                     if not isinstance(first, LetExprVar):

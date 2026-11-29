@@ -2226,7 +2226,7 @@ def scan_let_call(expr: LetExprNode) -> ScanCall | None:
     ScanCall | None
         The scan; ``None`` when the expression is not a scan of names.
     """
-    if not isinstance(expr, LetExprCall) or expr.func != "scan":
+    if not isinstance(expr, LetExprCall) or expr.arg_names or expr.func != "scan":
         return None
     names = [
         argument.name for argument in expr.args if isinstance(argument, LetExprVar)
@@ -2268,7 +2268,11 @@ def positions_let_call(expr: LetExprNode) -> tuple[str, ...] | None:
         The paired sequences' names, in order; ``None`` when the
         expression is not such a call of names.
     """
-    if not isinstance(expr, LetExprCall) or expr.func != POSITIONS_BUNDLE:
+    if (
+        not isinstance(expr, LetExprCall)
+        or expr.arg_names
+        or expr.func != POSITIONS_BUNDLE
+    ):
         return None
     if not expr.args or not all(isinstance(a, LetExprVar) for a in expr.args):
         return None

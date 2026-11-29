@@ -1,12 +1,16 @@
 """Checked law values bind named parameters and retain the measure contract."""
 
 import math
+from pathlib import Path
 
 import pytest
 
 from quivers.dsl import loads, module_to_source, parse
+from quivers.dsl.ast_nodes import LetExprCall, LetExprVar
+from quivers.dsl.composite_lets import POSITIONS_BUNDLE, positions_let_call
 from quivers.dsl.qiec_lowering import QiecDiagnosticError, lower_qvr_to_qiec
 from quivers.qiec import Evaluator
+from quivers.transpile import transpile
 
 
 def _evaluate_weight(expression: str) -> float:
@@ -93,3 +97,60 @@ define law() : Sampleable[Real] !{} =
 """
     with pytest.raises(QiecDiagnosticError, match="schema of named arguments"):
         lower_qvr_to_qiec(parse(positional_family))
+
+
+def test_scan_does_not_discard_argument_names_before_expansion():
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "docs/examples/source/stochastic_volatility.qvr"
+    )
+    source = path.read_text()
+    assert source.count("sample h_last <- run_all") == 1
+    source = source.replace(
+        "sample h_last <- run_all",
+        "let h_last = scan(unknown=sv_step, wrong=val, ignored=h0)",
+    )
+    parsed = parse(source)
+    for compile_source in (
+        lambda: lower_qvr_to_qiec(parsed),
+        lambda: loads(source),
+        lambda: transpile(parsed, target="pyro"),
+    ):
+        with pytest.raises(QiecDiagnosticError, match=r"named arguments.*'scan'"):
+            compile_source()
+
+
+def test_internal_position_bundles_do_not_discard_argument_names():
+    call = LetExprCall(
+        func=POSITIONS_BUNDLE,
+        args=(LetExprVar(name="a"), LetExprVar(name="b")),
+        arg_names=("wrong", "ignored"),
+    )
+    assert positions_let_call(call) is None
+
+
+@pytest.mark.parametrize(
+    ("callee", "source"),
+    [
+        (
+            "parse_outcomes",
+            "object Out : Real 1\nprogram f : Out -> Out\n"
+            "    let r = parse_outcomes(unknown=chart, tokens=words)\n"
+            "    return r\nexport f\n",
+        ),
+        (
+            "encode",
+            "loss bound\n    -decoder.log_prob(term, encode(wrong=term))\n",
+        ),
+        (
+            "map",
+            "define f() : Tensor[Real]([1]) !{} =\n"
+            "    return map(values=[1.0], transform=x -> x)\n",
+        ),
+    ],
+)
+def test_deduction_structural_and_collection_special_forms_cannot_drop_names(
+    callee, source
+):
+    with pytest.raises(QiecDiagnosticError, match=rf"named arguments.*'{callee}'"):
+        lower_qvr_to_qiec(parse(source))

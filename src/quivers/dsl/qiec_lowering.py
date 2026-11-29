@@ -661,6 +661,11 @@ class QvrQiecLowerer:
         KernelError
             If the lowered module fails its independent recheck.
         """
+        _check_named_law_calls(
+            source.syntax,
+            FAMILIES.keys() | {family.name for family in source.distribution_families},
+            source.file_path,
+        )
         elaborator = _Elaborator(source)
         module = elaborator.elaborate()
         registry = validate_module(module)
@@ -1159,6 +1164,31 @@ def _lower_qvr_with_companions(
         target_version=target_version,
     )
     return lowerer.result
+
+
+def _check_named_law_calls(
+    syntax: surface.Module, families: Container[str], file_path: str
+) -> None:
+    """Refuse names outside the family catalog before specialized consumers run."""
+    pending: list[HeldValue] = [syntax]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, surface.LetExprCall) and node.arg_names:
+            if node.func not in families:
+                raise QiecDiagnosticError(
+                    f"named arguments require a distribution family, got {node.func!r}",
+                    code="qiec-distribution",
+                    file=file_path,
+                    line=node.line,
+                    column=node.col,
+                )
+        if isinstance(node, dx.Model):
+            pending.extend(
+                getattr(node, name)
+                for name in reversed(tuple(type(node).__field_specs__))
+            )
+        elif isinstance(node, tuple):
+            pending.extend(reversed(node))
 
 
 def _authored_strings(syntax: surface.Module) -> frozenset[str]:
@@ -4860,7 +4890,7 @@ class _Elaborator(
         """Check a complete schema and return its fields in evaluation order."""
         try:
             names = authored.arg_names
-            if not names or "" in names:
+            if (authored.args and not names) or "" in names:
                 raise TypeError(
                     f"family {record.name!r} requires one complete schema of named arguments"
                 )
@@ -7492,10 +7522,13 @@ class _Elaborator(
                 "traverse's second argument must be a lambda",
                 code="qiec-primitive",
             )
-        if not isinstance(function.body, surface.LetExprCall):
+        if (
+            not isinstance(function.body, surface.LetExprCall)
+            or function.body.arg_names
+        ):
             self._fail(
                 function.body,
-                "traverse's lambda body must call a named computation or resume",
+                "traverse's lambda body must call a named computation or resume positionally",
                 code="qiec-primitive",
             )
 

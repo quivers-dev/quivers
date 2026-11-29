@@ -89,11 +89,11 @@ export picked
 """
 _DISJOINT = _SOURCE.replace(
     "let draw <- sample_once(chance)\n            if draw then\n                return offset + p",
-    'let draw <- perform random.sample[Bool](site("left"), Bernoulli(chance))\n'
+    'let draw <- perform random.sample[Bool](site("left"), Bernoulli(probs=chance))\n'
     "            if draw then\n                return offset + p",
 ).replace(
     "let draw <- sample_once(chance)\n            if draw then\n                return offset + q",
-    'let draw <- perform random.sample[Bool](site("right"), Bernoulli(chance))\n'
+    'let draw <- perform random.sample[Bool](site("right"), Bernoulli(probs=chance))\n'
     "            if draw then\n                return offset + q",
 )
 _POINTS = (
@@ -872,9 +872,9 @@ def test_disjoint_replay_keeps_the_selected_partial_branch_lazy():
         )
 
     duplicate = _DISJOINT.replace(
-        'let draw <- perform random.sample[Bool](site("left"), Bernoulli(chance))',
-        'let forgotten <- perform random.sample[Bool](site("extra"), Bernoulli(chance))\n'
-        '            let draw <- perform random.sample[Bool](site("left"), Bernoulli(chance))',
+        'let draw <- perform random.sample[Bool](site("left"), Bernoulli(probs=chance))',
+        'let forgotten <- perform random.sample[Bool](site("extra"), Bernoulli(probs=chance))\n'
+        '            let draw <- perform random.sample[Bool](site("left"), Bernoulli(probs=chance))',
     )
     _, _, module, identity = _compile(duplicate)
     with pytest.raises(JvpUnsupported):

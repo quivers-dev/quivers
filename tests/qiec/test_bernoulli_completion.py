@@ -253,7 +253,7 @@ def test_guarded_second_site_uses_the_native_path_but_refuses_completion(unit):
     source = _SOURCE.replace(
         "        return 2.0 * real(x) + a",
         "        if x then\n"
-        '            let another <- perform random.sample[Bool](site("second"), Bernoulli(a))\n'
+        '            let another <- perform random.sample[Bool](site("second"), Bernoulli(probs=a))\n'
         "            return 2.0 * real(another) + a\n"
         "        else\n"
         "            return a",

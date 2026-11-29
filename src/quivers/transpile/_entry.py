@@ -9,6 +9,8 @@ imports `quivers.transpile` while initializing.
 from __future__ import annotations
 
 from quivers.dsl.ast_nodes import Module
+from quivers.dsl.qiec_lowering import _check_named_law_calls
+from quivers.qiec.families import FAMILIES
 from quivers.transpile._api import (
     CHURCH_LIKE,
     PYTHON_DEEP,
@@ -130,6 +132,7 @@ def _prepare_target_with_qiec(
             [f"target:unknown:{target}:{','.join(sorted(_RENDERERS))}"],
         )
     _, _, support_tier = _RENDERERS[target]
+    _check_named_law_calls(module, FAMILIES, "<source>")
     unsupported_for(f"qvr-{target}", module, allow=support_tier)
     expanded = expand_composite_lets(module, target=target)
     return Lower()._forward_prepared(expanded, target=target, optimize=True)

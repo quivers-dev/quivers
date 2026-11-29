@@ -10,7 +10,7 @@ from quivers.transpile import transpile
 
 SOURCE = """\
 define scalar_law() : Sampleable[Real] !{} =
-    return Truncated(high=log(-1.0), low=sqrt(-1.0), base=Normal(loc=0.0, scale=1.0))
+    return MixtureNormal(loc=[log(-1.0), 0.0], weights=[sqrt(-1.0), 0.5], scale=[1.0, 1.0])
 export scalar_law
 """
 
@@ -59,4 +59,29 @@ export scalar_law
 
     monkeypatch.setattr(namespace["pyro"].distributions, "Categorical", invalid_weights)
     with pytest.raises(ValueError, match="positive input"):
+        namespace["qiec_scalar_law"]()
+
+
+def test_target_retains_validation_during_a_nested_operand(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = """\
+define scalar_law() : Sampleable[Real] !{} =
+    return Normal(loc=weight_value(log_mass(Normal(loc=0.0, scale=-1.0))), scale=sqrt(-1.0))
+export scalar_law
+"""
+    parsed = parse(source)
+    core = lower_qvr_to_qiec(parsed)
+    with pytest.raises(EvaluationError, match="primitive 'sqrt' failed"):
+        Evaluator().evaluate(core.computations[0].body)
+
+    namespace = {}
+    exec(transpile(parsed, target="pyro"), namespace)
+    normal = namespace["pyro"].distributions.Normal
+
+    def validate_normal(*args, **kwargs):
+        return normal(*args, **kwargs, validate_args=True)
+
+    monkeypatch.setattr(namespace["pyro"].distributions, "Normal", validate_normal)
+    with pytest.raises(ValueError, match="Expected parameter scale"):
         namespace["qiec_scalar_law"]()

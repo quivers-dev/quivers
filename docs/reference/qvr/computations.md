@@ -273,7 +273,9 @@ telescope and runtime `(...)` parameters retain their ordinary staging rules.
 A family application names the fields of one complete parameterization. Thus `Normal(loc=0.0)`
 is a compile error, and a Bernstein hazard must give exactly one of `rate` and `log_rate`.
 The family specifies which fields may be omitted. In a pure computation, the arguments are
-evaluated in source order before a target adapts them to its distribution interface.
+evaluated in source order before a target adapts them to the surrounding family's distribution
+interface. A law constructed inside an argument is subject to the target's own validation when
+that argument is evaluated.
 
 `log_mass(d)` returns the total log mass of a `Sampleable` value as a
 `LogWeight`. This **mass query** is pure: returning a mass does not score

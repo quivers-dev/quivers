@@ -407,12 +407,12 @@ source = """
 instance random : Random
 
 define trial(p : Real, a : Real, b : Real) : Real !{random} =
-    let z <- perform random.sample[Bool](site("selector"), Bernoulli(p))
+    let z <- perform random.sample[Bool](site("selector"), Bernoulli(probs=p))
     if z then
-        let x <- perform random.sample[Bool](site("left"), Bernoulli(a))
+        let x <- perform random.sample[Bool](site("left"), Bernoulli(probs=a))
         return real(x) + a
     else
-        let y <- perform random.sample[Bool](site("right"), Bernoulli(b))
+        let y <- perform random.sample[Bool](site("right"), Bernoulli(probs=b))
         return real(y) - b
 """
 module = Compiler(parse(source)).qiec_module
@@ -2288,7 +2288,7 @@ source = """
 instance random : Random
 
 define reward(p : Real) : Real !{random} =
-    let chosen <- perform random.sample[Bool](site("chosen"), Bernoulli(p))
+    let chosen <- perform random.sample[Bool](site("chosen"), Bernoulli(probs=p))
     if chosen then
         return 1.0
     else
@@ -2458,7 +2458,7 @@ source = """
 instance random : Random
 
 define squared(m : Real, s : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(m, s))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=m, scale=s))
     return x * x
 """
 module = Compiler(parse(source), module_name="normal-pathwise").qiec_module
@@ -2535,7 +2535,7 @@ source = """
 instance random : Random
 
 define payoff(location : Real, scale : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("value"), Normal(location, scale))
+    let x <- perform random.sample[Real](site("value"), Normal(loc=location, scale=scale))
     if x > 0.0 then
         return x
     else
@@ -2624,8 +2624,8 @@ source = """
 instance random : Random
 
 define signed_reward(p : Real, s : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(0.0, s))
-    let positive <- perform random.sample[Bool](site("positive"), Bernoulli(p))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=0.0, scale=s))
+    let positive <- perform random.sample[Bool](site("positive"), Bernoulli(probs=p))
     if positive then
         return x * x
     else
@@ -2675,10 +2675,10 @@ handler add_bias for Adjust : Real -> Real with (bias : Real) [coverage=total, f
             return 2.0 - bias
 
 define reward(p : Real, c : Real) : Real !{random} =
-    let choose <- perform random.sample[Bool](site("choose"), Bernoulli(p))
+    let choose <- perform random.sample[Bool](site("choose"), Bernoulli(probs=p))
     handle adjust with add_bias(c) in
         let loc <- perform adjust.shift(choose)
-        let x <- perform random.sample[Real](site("noise"), Normal(loc, 1.0))
+        let x <- perform random.sample[Real](site("noise"), Normal(loc=loc, scale=1.0))
         return x * x
 
 effect_law coin [computation=reward, site="choose", estimator=score]
@@ -2730,14 +2730,14 @@ source = """
 instance random : Random
 
 define positive(location : Real, scale : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(location, scale))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=location, scale=scale))
     if x > 0.0 then
         return x
     else
         return 0.0
 
 define response(p : Real, m : Real, s : Real) : Real !{random} =
-    let choose <- perform random.sample[Bool](site("choose"), Bernoulli(p))
+    let choose <- perform random.sample[Bool](site("choose"), Bernoulli(probs=p))
     if choose then
         positive(m, s)
     else
@@ -2791,8 +2791,8 @@ module = Compiler(parse("""
 instance random : Random
 
 define reward(p : Real, s : Real) : Real !{random} =
-    let x <- perform random.sample[Real](site("x"), Normal(0.0, s))
-    let b <- perform random.sample[Bool](site("b"), Bernoulli(p))
+    let x <- perform random.sample[Real](site("x"), Normal(loc=0.0, scale=s))
+    let b <- perform random.sample[Bool](site("b"), Bernoulli(probs=p))
     if b then
         return x
     else
@@ -2843,7 +2843,7 @@ source = """
 instance random : Random
 
 define observed_unit(p : Real) : Real !{random} =
-    let group <- perform random.sample[Bool](site("group"), Bernoulli(p))
+    let group <- perform random.sample[Bool](site("group"), Bernoulli(probs=p))
     if group then
         return 3.0
     else
@@ -2892,7 +2892,7 @@ source = """
 instance random : Random
 
 define observed_unit(p : Real) : Real !{random} =
-    let group <- perform random.sample[Bool](site("group"), Bernoulli(p))
+    let group <- perform random.sample[Bool](site("group"), Bernoulli(probs=p))
     if group then
         return 3.0
     else
@@ -2951,9 +2951,9 @@ define propensity(c : Bool, p : Real) : Real !{} =
         return p
 
 define model(p : Real) : Real !{random} =
-    let c <- perform random.sample[Bool](site("confounder"), Bernoulli(0.5))
+    let c <- perform random.sample[Bool](site("confounder"), Bernoulli(probs=0.5))
     let q <- propensity(c, p)
-    let t <- perform random.sample[Bool](site("treatment"), Bernoulli(q))
+    let t <- perform random.sample[Bool](site("treatment"), Bernoulli(probs=q))
     return 1.0
 """
 module = Compiler(parse(source), module_name="finite-intervention").qiec_module
@@ -3027,7 +3027,7 @@ source = """
 instance random : Random
 
 define observed(p : Real) : Real !{random} =
-    let chosen <- perform random.sample[Bool](site("chosen"), Bernoulli(p))
+    let chosen <- perform random.sample[Bool](site("chosen"), Bernoulli(probs=p))
     if chosen then
         return 3.0
     else
@@ -3212,7 +3212,7 @@ module = Compiler(parse("""
 instance random : Random
 
 define reward(p : Real) : Real !{random} =
-    let chosen <- perform random.sample[Bool](site("chosen"), Bernoulli(p))
+    let chosen <- perform random.sample[Bool](site("chosen"), Bernoulli(probs=p))
     if chosen then
         return 1.0
     else
@@ -3296,7 +3296,7 @@ source = """
 instance random : Random
 
 define reward(p : Real) : Real !{random} =
-    let chosen <- perform random.sample[Bool](site("chosen"), Bernoulli(p))
+    let chosen <- perform random.sample[Bool](site("chosen"), Bernoulli(probs=p))
     if chosen then
         return 1.0
     else
@@ -3345,7 +3345,7 @@ define payoff(x : Real, p : Real, t : Real) : Real !{} =
     return x * x * x + t * x
 
 define reward(p : Real, t : Real) : Real !{random} =
-    let bit <- perform random.sample[Bool](site("reward"), Bernoulli(p))
+    let bit <- perform random.sample[Bool](site("reward"), Bernoulli(probs=p))
     payoff(real(bit), p, t)
 """
 module = Compiler(parse(source), module_name="straight-through-example").qiec_module
@@ -3486,7 +3486,7 @@ source = """
 instance random : Random
 
 define unit(s : Real, p : Real, x : Real) : Real !{random} =
-    let yes <- perform random.sample[Bool](site("yes"), Bernoulli(p))
+    let yes <- perform random.sample[Bool](site("yes"), Bernoulli(probs=p))
     if yes then
         return s * x
     else
@@ -3592,7 +3592,7 @@ source = """
 instance random : Random
 
 define unit(s : Real, p : Real, x : Real) : Real !{random} =
-    let yes <- perform random.sample[Bool](site("yes"), Bernoulli(p))
+    let yes <- perform random.sample[Bool](site("yes"), Bernoulli(probs=p))
     return x + s * real(yes)
 """
 module = Compiler(parse(source), module_name="tensor-batch").qiec_module
@@ -3634,7 +3634,7 @@ define route(x : Real) : Route !{} =
         return construct Lower(x) as Route
 
 define toss(p : Real) : Bool !{random} =
-    perform random.sample[Bool](site("toss"), Bernoulli(p))
+    perform random.sample[Bool](site("toss"), Bernoulli(probs=p))
 
 define unit(x : Real, p : Real, q : Real) : Real !{random} =
     let selected <- route(x)
@@ -3702,7 +3702,7 @@ instance random : Random
 instance score : Score
 
 define subject(p : Real) : Real !{random, score} =
-    let b <- perform random.sample[Bool](site("choice"), Bernoulli(p))
+    let b <- perform random.sample[Bool](site("choice"), Bernoulli(probs=p))
     perform score.add(weight(p))
     return real(b)
 """

@@ -1119,7 +1119,11 @@ def _chart_construct(expr: LetExprNode) -> str | None:
     for node in walk_let_expr(expr):
         if isinstance(node, LetExprMethodCall) and node.method != "goal_weight":
             return f"the method call `.{node.method}(...)`"
-        if isinstance(node, LetExprCall) and node.func in _CHART_BUILTINS:
+        if (
+            isinstance(node, LetExprCall)
+            and not node.arg_names
+            and node.func in _CHART_BUILTINS
+        ):
             return f"the builtin `{node.func}(...)`"
     return None
 

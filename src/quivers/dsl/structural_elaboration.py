@@ -217,7 +217,11 @@ def _reconstruction_loss(
     term, encoded = method.args
     if not isinstance(term, surface.LetExprVar) or term.name != "term":
         return None
-    if not isinstance(encoded, surface.LetExprCall) or len(encoded.args) != 1:
+    if (
+        not isinstance(encoded, surface.LetExprCall)
+        or encoded.arg_names
+        or len(encoded.args) != 1
+    ):
         return None
     encoded_term = encoded.args[0]
     if not isinstance(encoded_term, surface.LetExprVar) or encoded_term.name != "term":

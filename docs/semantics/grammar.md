@@ -765,6 +765,14 @@ the arguments in source order to build a `Sampleable`. `site("x")` is a `Site` a
 type its position expects, and `log_prob(d, x)` is the `LogWeight` of `d` at `x`.
 `log_mass(d)` is a pure structural query returning its total `LogWeight`;
 its argument has type `Sampleable[A]` for any checked outcome type `A`.
+
+The migration from v0.71.0 reads the predecessor's checked value fields and
+family schemas. If the predecessor matched its $i$th operand to the semantic
+field $p_i$, the migration inserts the corresponding source name immediately
+before that operand. The checker then reads the same ordered sequence of
+semantic fields and expressions. This preserves the checked family identity,
+each operand's evaluation, and the first error in that sequence.
+
 `if COND then ... else
 ...` branches on a Boolean in a computation, so the untaken branch is never entered, and a recursive
 computation can stop.

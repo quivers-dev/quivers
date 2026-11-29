@@ -89,11 +89,7 @@ def parse(source: str | bytes, file_path: str = "<source>") -> Module:
         schema = _registry().parse_with_protocol("qvr", source_bytes, file_path)
     except panproto.PanprotoError as exc:
         raise ParseError(f"{file_path}: panproto failed to parse: {exc}") from exc
-    return _walk_source_module(_Tree(schema, source_bytes), file_path)
-
-
-def _walk_source_module(tree: _Tree, file_path: str) -> Module:
-    """Validate and walk a Panproto source tree from the selected parser."""
+    tree = _Tree(schema, source_bytes)
 
     # A reserved binder name breaks every later reference to it, so it is
     # reported where it is bound, ahead of the syntax damage it causes.

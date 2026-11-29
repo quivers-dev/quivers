@@ -1151,14 +1151,14 @@ define retained_local_run(x : Real) : Real * LogWeight !{} =
         retained_local_parent(x)
 
 define residual_draw(x : Real) : Real !{random} =
-    let value <- perform random.sample[Real](site("residual"), Normal(x, 1.0))
+    let value <- perform random.sample[Real](site("residual"), Normal(loc=x, scale=1.0))
     return value
 
 define residual_shot_subject(x : Real) : Real !{random} =
     handle branch with twice in
         let y <- perform branch.split(x)
         let inside <- residual_draw(y)
-        let after <- perform random.sample[Real](site("after-call"), Normal(inside, 1.0))
+        let after <- perform random.sample[Real](site("after-call"), Normal(loc=inside, scale=1.0))
         return after
 
 define residual_shot_run(x : Real) : Real !{} =
@@ -1173,7 +1173,7 @@ define residual_nested_run(x : Real) : Real !{} =
 
 define residual_omega_leaf(x : Real) : Real !{outside_branch, random} =
     let y <- perform outside_branch.split(x)
-    let z <- perform random.sample[Real](site("inner"), Normal(y, 1.0))
+    let z <- perform random.sample[Real](site("inner"), Normal(loc=y, scale=1.0))
     return z
 
 define residual_omega_subject(x : Real) : Real !{outside_branch, random} =

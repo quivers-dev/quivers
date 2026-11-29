@@ -410,7 +410,11 @@ class _Reader:
             node = pending.pop()
             if isinstance(node, LetExprVar) and node.name in self.atoms:
                 ranks.append((node.name, 0))
-            elif isinstance(node, LetExprCall) and node.func not in self.decl.binders:
+            elif (
+                isinstance(node, LetExprCall)
+                and not node.arg_names
+                and node.func not in self.decl.binders
+            ):
                 ranks.append((node.func, len(node.args)))
                 pending.extend(reversed(node.args))
             else:
