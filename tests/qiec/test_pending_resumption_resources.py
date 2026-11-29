@@ -7,6 +7,7 @@ import torch
 
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
+    REAL,
     ExecutionFailure,
     RuntimeConfiguration,
     discharge_module,
@@ -166,6 +167,54 @@ define product_phantom() : Real !{} =
         let choice <- nested()
         let kept = label
         return choice + 8.0
+family Box : Type
+    constructor packed : Sampleable[Meaning] -> Box
+    constructor empty_box : Box
+
+family Parcel[A : Type] : Type
+    constructor wrap_parcel : A -> Parcel[A]
+    constructor relay_parcel : Parcel[A] -> Parcel[A]
+
+define read_box(box : Box) : Real !{} =
+    case box motive => Real
+        packed(law) =>
+            let word_value = construct word() as Meaning
+            return weight_value(log_prob(law, word_value))
+        empty_box =>
+            return 7.0
+
+define boxed_constructed(law : Sampleable[Meaning]) : Real !{} =
+    let box = construct packed(law) as Box
+    handle fan with twice in
+        let choice <- nested()
+        let score <- read_box(box)
+        return choice + score
+
+define boxed_argument(box : Box) : Real !{} =
+    handle fan with twice in
+        let choice <- nested()
+        let score <- read_box(box)
+        return choice + score
+
+define boxed_empty() : Real !{} =
+    let box = construct empty_box() as Box
+    handle fan with twice in
+        let choice <- nested()
+        let score <- read_box(box)
+        return choice + score
+
+define parcel_argument(parcel : Parcel[Sampleable[Meaning]]) : Real !{} =
+    handle fan with twice in
+        let choice <- nested()
+        let keep = parcel
+        return choice + 8.0
+
+define parcel_plain(parcel : Parcel[Real]) : Real !{} =
+    handle fan with twice in
+        let choice <- nested()
+        let keep = parcel
+        return choice + 8.0
+
 """
 
 
@@ -372,3 +421,66 @@ def test_a_nominal_type_argument_is_not_a_product_field(_model):
     assert selected.obstacle("product_phantom") is None
     for owner in (module, selected.module):
         assert float(run_named(owner, "product_phantom").value) == 17.0
+
+
+def _nominal_value(module, family_name, field, arguments=(), depth=0):
+    family = next(item for item in module.families if item.name == family_name)
+    type_ = TypeApplication(constructor=family.type_constructor, arguments=arguments)
+    value = RuntimeConstructor(
+        constructor=family.constructors[0],
+        static_arguments=arguments,
+        fields=(field,),
+        result_type=type_,
+    )
+    for _ in range(depth):
+        value = RuntimeConstructor(
+            constructor=family.constructors[1],
+            static_arguments=arguments,
+            fields=(value,),
+            result_type=type_,
+        )
+    return value
+
+
+def test_nominal_constructor_cannot_hide_a_captured_sampleable(_model, _copy_allowed):
+    module, law = _model
+    box = _nominal_value(module, "Box", law)
+    parcel = _nominal_value(
+        module, "Parcel", law, (sampleable_type(law.element),), depth=2
+    )
+    staged = discharge_module(module)
+    for name, value, expected in (
+        ("boxed_constructed", law, 1 - 2 * log(2)),
+        ("boxed_argument", box, 1 - 2 * log(2)),
+        ("parcel_argument", parcel, 17),
+    ):
+        obstacle = staged.obstacle(name)
+        assert obstacle is not None and obstacle.kind == "resumption-grade"
+        assert "runtime copy permission for captured" in obstacle.reason
+        for owner in (module, staged.module):
+            events = []
+            with pytest.raises(ExecutionFailure, match="captures nonduplicable"):
+                run_named(owner, name, (value,), observer=events.append)
+            assert sum(event.event == "operation.requested" for event in events) == 1
+            assert all(event.event != "resumption.invoked" for event in events)
+
+            result = run_named(owner, name, (value,), runtime=_copy_allowed)
+            assert float(result.value) == pytest.approx(expected)
+            assert [
+                event.detail["shot"]
+                for event in result.trace
+                if event.event == "resumption.invoked"
+            ] == [0, 1]
+
+
+def test_known_empty_variant_and_recursive_pure_fields_can_discharge(_model):
+    module, _ = _model
+    parcel = _nominal_value(module, "Parcel", torch.tensor(7.0), (REAL,), depth=2)
+    staged = discharge_module(module)
+    for name, arguments, expected in (
+        ("boxed_empty", (), 15),
+        ("parcel_plain", (parcel,), 17),
+    ):
+        assert staged.obstacle(name) is None
+        for owner in (module, staged.module):
+            assert float(run_named(owner, name, arguments).value) == expected

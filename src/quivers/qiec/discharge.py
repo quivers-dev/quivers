@@ -60,6 +60,7 @@ from quivers.qiec.identifiers import (
     SourceOrigin,
     StaticScopeId,
     StaticVariableId,
+    TypeId,
     _CLAUSE_SCOPE,
     _clause_address,
 )
@@ -751,52 +752,15 @@ def _read(value: Value) -> frozenset[str]:
     return frozenset(found)
 
 
-def _opaque_sampleable(value: Value) -> bool:
-    """Identify symbolic values that may need sampleable copy permission.
-
-    Parameters
-    ----------
-    value : Value
-        A value from the symbolic environment or a handler's parameters.
-        Discharge binds a computed value to a typed variable and may keep
-        a tuple construction with already bound components.
-
-    Returns
-    -------
-    bool
-        Whether the value has type `Sampleable[A]` directly or at a field
-        of a nominal product. The runtime checks each captured tuple
-        component for copy permission.
-    """
-    if isinstance(value, Var):
-        pending = [value.local.type]
-    elif isinstance(value, AttachmentRef):
-        pending = [value.type]
-    elif isinstance(value, TupleValue):
-        pending = [value.result_type]
-    else:
-        return False
-
-    while pending:
-        type_ = pending.pop()
-        if sampled_element(type_) is not None:
-            return True
-        if isinstance(type_, TypeApplication) and type_.constructor.name.startswith(
-            "Product"
-        ):
-            fields = cast(tuple[TypeExpr, ...], type_.arguments)
-            if type_.constructor.id == product_type(*fields).constructor.id:
-                pending.extend(fields)
-    return False
-
-
-def _pending_sampleable(frame: _BindFrame) -> str | None:
+def _pending_sampleable(frame: _BindFrame, tables: _Tables) -> str | None:
     """Find an opaque resource that the bind can read after resuming.
 
     Parameters
     ----------
     frame : _BindFrame
         A pending bind within the selected handler's captured continuation.
+    tables : _Tables
+        The nominal declarations governing captured values.
 
     Returns
     -------
@@ -806,7 +770,7 @@ def _pending_sampleable(frame: _BindFrame) -> str | None:
     names = {
         name
         for name, value in frame.environment.items()
-        if name != frame.binder.name and _opaque_sampleable(value)
+        if name != frame.binder.name and tables.opaque_capture(value)
     }
     if not names:
         return None
@@ -827,7 +791,9 @@ def _pending_sampleable(frame: _BindFrame) -> str | None:
     return None
 
 
-def _opaque_capture(environment: _Environment, stack: tuple[_Frame, ...]) -> str | None:
+def _opaque_capture(
+    environment: _Environment, stack: tuple[_Frame, ...], tables: _Tables
+) -> str | None:
     """Find a captured sampleable whose copy permission is unresolved.
 
     Parameters
@@ -836,6 +802,8 @@ def _opaque_capture(environment: _Environment, stack: tuple[_Frame, ...]) -> str
         The locals active at the reached request.
     stack : tuple[_Frame, ...]
         The owned continuation through the selected handler.
+    tables : _Tables
+        The nominal declarations governing captured values.
 
     Returns
     -------
@@ -843,18 +811,18 @@ def _opaque_capture(environment: _Environment, stack: tuple[_Frame, ...]) -> str
         The role and binding name of the first opaque sampleable found.
     """
     for name, value in environment.items():
-        if _opaque_sampleable(value):
+        if tables.opaque_capture(value):
             return f"local {name!r}"
     for frame in stack:
         if isinstance(frame, _BindFrame):
-            name = _pending_sampleable(frame)
+            name = _pending_sampleable(frame, tables)
             if name is not None:
                 return f"local {name!r} in a pending bind"
         elif isinstance(frame, _HandlerFrame):
             for parameter, value in zip(
                 frame.handler.parameters, frame.arguments, strict=True
             ):
-                if _opaque_sampleable(value):
+                if tables.opaque_capture(value):
                     return f"parameter {parameter.name!r} of handler {frame.handler.name!r}"
     return None
 
@@ -1679,7 +1647,7 @@ class _Discharger:
                         request.origin.origin,
                     )
                 if clause.grade is ResumptionGrade.UNRESTRICTED:
-                    resource = _opaque_capture(environment, captured)
+                    resource = _opaque_capture(environment, captured, self.tables)
                     if resource is not None:
                         raise _Undischarged(
                             "resumption-grade",
@@ -2757,6 +2725,9 @@ class _Tables:
             item.id: item for item in module.constructors
         }
         self.families = {item.id: item for item in module.families}
+        self.families_by_type = {
+            item.type_constructor.id: item for item in module.families
+        }
 
     @cached_property
     def registry(self) -> KernelRegistry:
@@ -2768,6 +2739,80 @@ class _Tables:
             The module registry with the original nominal calling types.
         """
         return validate_module(self._module)
+
+    def opaque_capture(self, value: Value) -> bool:
+        """Check whether a captured symbolic value may be nonduplicable.
+
+        Parameters
+        ----------
+        value : Value
+            A value from the symbolic environment or handler parameters.
+
+        Returns
+        -------
+        bool
+            Whether its runtime copy permission may depend on an opaque
+            value. A known constructor contributes its own fields.
+        """
+        if isinstance(value, Var):
+            fields = (value.local.type,)
+        elif isinstance(value, AttachmentRef):
+            fields = (value.type,)
+        elif isinstance(value, TupleValue):
+            fields = (value.result_type,)
+        elif isinstance(value, ConstructorValue):
+            fields = self.field_types(value)
+        else:
+            return False
+        return self._opaque_fields(fields)
+
+    def _opaque_fields(self, fields: tuple[TypeExpr, ...]) -> bool:
+        """Follow actual fields of products and declared data constructors.
+
+        Parameters
+        ----------
+        fields : tuple of TypeExpr
+            Types for the possible runtime fields of a captured value.
+
+        Returns
+        -------
+        bool
+            Whether a field is opaque or its type cannot be established
+            by this finite inspection.
+        """
+        pending: list[tuple[TypeExpr, dict[TypeId, tuple[StaticArgument, ...]]]] = [
+            (field, {}) for field in fields
+        ]
+        while pending:
+            type_, active = pending.pop()
+            if isinstance(type_, TypeVariable) or sampled_element(type_) is not None:
+                return True
+            if not isinstance(type_, TypeApplication):
+                continue
+            if type_.constructor.name.startswith("Product"):
+                items = cast(tuple[TypeExpr, ...], type_.arguments)
+                if type_.constructor.id == product_type(*items).constructor.id:
+                    pending.extend((item, active) for item in items)
+                    continue
+            family = self.families_by_type.get(type_.constructor.id)
+            if family is None:
+                continue
+            arguments = type_.arguments[: len(family.parameters)]
+            previous = active.get(type_.constructor.id)
+            if previous is not None:
+                # Ignoring result indices checks every constructor at these
+                # parameters. A change of parameters can grow without bound.
+                if arguments != previous:
+                    return True
+                continue
+            nested = {**active, type_.constructor.id: arguments}
+            substitution = instantiate_telescope(family.parameters, arguments)
+            for identity in family.constructors:
+                pending.extend(
+                    (substitute_type(field.type, substitution), nested)
+                    for field in self.constructors[identity].fields
+                )
+        return False
 
     def field_types(self, value: ConstructorValue) -> tuple[TypeExpr, ...]:
         """The types of a constructor application's fields.
