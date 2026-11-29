@@ -1196,6 +1196,32 @@ class QiecEffectLawDecl(Statement):
     method: Literal["finite", "polynomial", "rational"] = "finite"
 
 
+class QiecCheckpointDerivativeDecl(Statement):
+    """A checkpoint request for a named finite scalar iteration.
+
+    Attributes
+    ----------
+    name : str
+        The module-local name of the request.
+    primal, transition : str
+        The iteration and the single computation called at each step.
+    docs : tuple of str
+        The attached doc comments.
+    line, col : int
+        The 1-based source line and 0-based column.
+    kind : str
+        The statement discriminator.
+    """
+
+    name: str
+    primal: str
+    transition: str
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["checkpoint_derivative_decl"] = "checkpoint_derivative_decl"
+
+
 class QiecImplicitDerivativeDecl(Statement):
     """A named claim that a computation solves a scalar residual.
 
@@ -1764,6 +1790,7 @@ __all__ = [
     "QiecEffectDecl",
     "QiecEffectInstanceDecl",
     "QiecEffectLawDecl",
+    "QiecCheckpointDerivativeDecl",
     "QiecImplicitDerivativeDecl",
     "QiecRationalDerivativeDecl",
     "QiecSiteEstimatorDecl",

@@ -214,6 +214,44 @@ assert (result.value, result.gradient) == (19, (1, 80, 8))
 assert (result.replay_steps, result.reverse_steps, result.peak_saved_states) == (12, 8, 4)
 ```
 
+#### Authored checkpoint requests
+
+An authored checkpoint request names a scalar iteration and its transition.
+The checker counts the calls in the compiled iteration. Every call must
+use the named transition, pass the preceding result as its first argument,
+and pass the original shared parameters in order. The result must be the
+final state. An iteration that returns its initial state has zero steps.
+
+```python
+from quivers.dsl import Compiler, parse
+
+source = """
+define advance(state : Real, rate : Real, offset : Real) : Real !{} =
+    return state * rate + offset
+
+define iterate(state : Real, rate : Real, offset : Real) : Real !{} =
+    let first <- advance(state, rate, offset)
+    let second <- advance(first, rate, offset)
+    advance(second, rate, offset)
+
+effect_law iteration_gradient [primal=iterate, checkpoint=advance]
+"""
+compiler = Compiler(parse(source))
+proof = compiler.authored_checkpointed_gradient("iteration_gradient", (3, 1, 2))
+assert proof.steps == 3
+assert (proof.sweep.value, proof.sweep.gradient) == (9, (1, 15, 3))
+assert (proof.sweep.replay_steps, proof.sweep.reverse_steps) == (2, 3)
+assert proof.sweep.peak_saved_states == 3
+```
+
+Each checked call has the form $s_{i+1}=T(s_i,\theta)$, so induction
+identifies the iteration's returned scalar with $T$ applied $n$ times.
+The request differentiates this finite composition using the same regularity
+checks as `exact_checkpointed_gradient`. It counts evaluations and saved
+scalar states in the sweep. Those counts exclude checking the source, the
+size of exact numbers, and the local reverse graph within one transition.
+The certificate concerns the exact returned scalar and its gradient.
+
 ::: quivers.qiec.checkpointing
 
 ## Superposition, repeated draws, and completion
