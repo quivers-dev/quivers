@@ -131,6 +131,10 @@ class _WeightedClause:
         The operation's closed finite result type.
     responses : tuple[tuple[Value, FiniteValue], ...]
         Each source literal and its host value, in written order.
+    answer_binders : tuple of Local
+        The distinct binders that receive the ordered resumed answers.
+    postlude : Computation
+        The actual checked actions and left-associated additions.
     resume_sites : tuple[SiteId, ...]
         The source sites in shot order when address evidence is requested.
     """
@@ -138,6 +142,8 @@ class _WeightedClause:
     operation: OperationId
     response_type: TypeExpr
     responses: tuple[tuple[Value, FiniteValue], ...]
+    answer_binders: tuple[Local, ...]
+    postlude: Computation
     resume_sites: tuple[SiteId, ...] = ()
 
 
@@ -1582,7 +1588,7 @@ def _require_pure_factors(
     owners: Mapping[ComputationId, NamedComputation],
     *,
     require_acyclic: bool = False,
-) -> None:
+) -> frozenset[ComputationId]:
     """Reject effects in any factor body or transitive callee before evaluation.
 
     Parameters
@@ -1593,6 +1599,11 @@ def _require_pure_factors(
         The checked definitions supplying their callees.
     require_acyclic : bool
         Whether to rule out recursive calls throughout the checked graph.
+
+    Returns
+    -------
+    frozenset of ComputationId
+        The checked transitive dependency closure, including the roots.
 
     Raises
     ------
@@ -1628,6 +1639,7 @@ def _require_pure_factors(
             raise FiniteLawUnsupported(
                 "weighted source factor reaches a recursive pure computation"
             ) from error
+    return frozenset(checked)
 
 
 def _weighted_response_value(value: Value, message: str) -> FiniteValue:
@@ -1810,7 +1822,12 @@ def _weighted_clause(
         else ()
     )
     return _WeightedClause(
-        clause.operation, operation.result_type, tuple(responses), resume_sites
+        clause.operation,
+        operation.result_type,
+        tuple(responses),
+        tuple(binding.binder for binding in resumes),
+        bindings[arity],
+        resume_sites,
     )
 
 

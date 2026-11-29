@@ -839,6 +839,11 @@ from quivers.qiec.terms import (
     WithTraceAddresses,
 )
 from quivers.qiec.index_arithmetic import infer_index_extents, solve_index_equation
+from quivers.qiec.weighted_value_projection import (
+    WeightedValueCost,
+    WeightedValueProjection,
+    WeightedValueRequest,
+)
 from quivers.qiec.types import (
     BOOL,
     EffectRef,
@@ -879,6 +884,9 @@ from quivers.qiec.structural_runtime import (
 )
 
 __all__ = [
+    "WeightedValueCost",
+    "WeightedValueProjection",
+    "WeightedValueRequest",
     "ABORT",
     "ABORT_ABORT",
     "ABORT_EFFECT",

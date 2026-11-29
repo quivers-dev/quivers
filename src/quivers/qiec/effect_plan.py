@@ -128,6 +128,11 @@ from quivers.qiec.pullback_execution import (
 )
 from quivers.qiec.terms import LiteralValue, Return, TupleValue
 from quivers.qiec.types import BOOL, UNIT, product_type
+from quivers.qiec.weighted_value_projection import (
+    WeightedValueProjection,
+    WeightedValueRequest,
+    _select_weighted_value,
+)
 
 if TYPE_CHECKING:
     from quivers.dsl.ast_nodes import Module
@@ -1534,6 +1539,74 @@ class EffectPlan:
         if observed != expected:
             raise ValueError(
                 "pullback artifact differs from the checked source, request or bytes"
+            )
+        return expected
+
+    def select_weighted_value(
+        self, request: WeightedValueRequest
+    ) -> WeightedValueProjection:
+        """Select the isolated ordinary graph of a checked weighted value.
+
+        Parameters
+        ----------
+        request : WeightedValueRequest
+            The original entry, exact clause operators, observation, and limits.
+
+        Returns
+        -------
+        WeightedValueProjection
+            The executable returned-value graph and its preflight counts.
+
+        Raises
+        ------
+        ValueError
+            If the request names another source computation or has invalid limits.
+        FiniteLawUnsupported
+            If the source or requested observation is outside the fragment.
+        FiniteLawLimit
+            If either independent construction bound is exceeded.
+        """
+        if (
+            not isinstance(request, WeightedValueRequest)
+            or request.computation != self.computation
+        ):
+            raise ValueError(
+                "weighted value request must name this checked source entry"
+            )
+        return _select_weighted_value(self.bundle.module, request)
+
+    def verify_weighted_value_projection(
+        self, request: WeightedValueRequest, observed: WeightedValueProjection
+    ) -> WeightedValueProjection:
+        """Rebuild a weighted projection against its independently expected request.
+
+        Parameters
+        ----------
+        request : WeightedValueRequest
+            The independently chosen original source and projection options.
+        observed : WeightedValueProjection
+            The selected graph and receipt to compare.
+
+        Returns
+        -------
+        WeightedValueProjection
+            The freshly checked projection.
+
+        Raises
+        ------
+        ValueError
+            If the receipt, graph, or independently requested selection differs.
+        FiniteLawUnsupported
+            If the source or observation is outside the fragment.
+        FiniteLawLimit
+            If the expected request exceeds a checked limit.
+        """
+        expected = self.select_weighted_value(request)
+        if observed != expected or _module_digest(
+            observed.executable
+        ) != _module_digest(expected.executable):
+            raise ValueError(
+                "weighted value projection differs from the checked source or request"
             )
         return expected
 
