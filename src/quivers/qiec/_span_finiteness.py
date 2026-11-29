@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 
 from quivers.qiec.rules import Rule, RulePresentation, _variables
 from quivers.qiec.types import IndexConstructor, IndexLiteral, IndexTerm, IndexVariable
 
+type _CategoryKey = IndexTerm | str | None
+
+
+class _SpanCategoryCycle(ValueError):
+    """The selected category abstraction has a cycle."""
+
 
 @dataclass(frozen=True)
 class SpanOrder:
-    """Finite endpoint order refined by an acyclic equal-width head graph.
+    """Finite endpoint order refined by an acyclic equal-width category graph.
 
     Parameters
     ----------
@@ -174,7 +181,9 @@ def _check_span(rule: Rule) -> None:
         )
 
 
-def _nullable_categories(rules: tuple[Rule, ...]) -> set[str | None]:
+def _nullable_categories(
+    rules: tuple[Rule, ...], category_key: Callable[[IndexTerm], _CategoryKey]
+) -> set[_CategoryKey]:
     """Find heads that may derive an empty span by a finite rule proof.
 
     The marker `None` in the reachable set says some head is nullable.
@@ -187,27 +196,29 @@ def _nullable_categories(rules: tuple[Rule, ...]) -> set[str | None]:
     ----------
     rules
         The presentation's verified ordered-span rules.
+    category_key
+        The head abstraction or the complete key for ground category terms.
 
     Returns
     -------
-    set of str or None
-        Potentially nullable heads, with `None` when some head is nullable.
+    set
+        Potentially nullable category keys, with `None` when some head is nullable.
     """
     heads = {
-        _category_head(judgment.arguments[2])
+        category_key(judgment.arguments[2])
         for rule in rules
         for judgment in (
             rule.conclusion,
             *(premise.judgment for premise in rule.premises),
         )
     }
-    waiting: dict[str | None, list[int]] = defaultdict(list)
+    waiting: dict[_CategoryKey, list[int]] = defaultdict(list)
     remaining: dict[int, int] = {}
-    pending: deque[str | None] = deque()
-    seen: set[str | None] = set()
+    pending: deque[_CategoryKey] = deque()
+    seen: set[_CategoryKey] = set()
     all_heads_published = False
 
-    def publish(head: str | None) -> None:
+    def publish(head: _CategoryKey) -> None:
         """Make a newly nullable head available to waiting rules.
 
         Parameters
@@ -234,10 +245,10 @@ def _nullable_categories(rules: tuple[Rule, ...]) -> set[str | None]:
         ):
             continue
         needs = {
-            _category_head(premise.judgment.arguments[2]) for premise in rule.premises
+            category_key(premise.judgment.arguments[2]) for premise in rule.premises
         }
         if not needs:
-            publish(_category_head(rule.conclusion.arguments[2]))
+            publish(category_key(rule.conclusion.arguments[2]))
             continue
         remaining[index] = len(needs)
         for head in needs:
@@ -246,7 +257,7 @@ def _nullable_categories(rules: tuple[Rule, ...]) -> set[str | None]:
         for index in waiting[pending.popleft()]:
             remaining[index] -= 1
             if remaining[index] == 0:
-                publish(_category_head(rules[index].conclusion.arguments[2]))
+                publish(category_key(rules[index].conclusion.arguments[2]))
     return seen
 
 
@@ -256,8 +267,9 @@ def certify_span_order(presentation: RulePresentation) -> SpanOrder:
     Contiguity makes all intervals ordered and contained in the enclosing
     interval. Endpoints come only from the input or fixed literals. If an
     edge preserves width, all other premises are nullable. Giving each
-    such edge a strictly increasing fixed-head rank establishes the order
-    `(width, rank)`. Ground axioms and lexical occurrences are finite, and
+    such edge a strictly increasing category rank establishes the order
+    `(width, rank)`. Ground categories can use their full typed terms when
+    the head approximation is cyclic. Axioms and lexical occurrences are finite, and
     a rule has finitely many bindings over finitely many earlier items.
     Induction proves finite grounding even with growing constructor terms.
 
@@ -276,24 +288,67 @@ def certify_span_order(presentation: RulePresentation) -> SpanOrder:
     ------
     ValueError
         If a rule breaks contiguity, or a possible equal-width dependency
-        has an unknown head or belongs to a cycle of heads.
+        has an unknown head or belongs to a cycle of checked category keys.
     """
     rules = presentation.rules
     for rule in rules:
         _check_span(rule)
-    nullable = _nullable_categories(rules)
-    predecessors: dict[str, set[str]] = defaultdict(set)
-    unary: dict[str, set[str]] = defaultdict(set)
+    try:
+        return _rank_span_dependencies(rules, _category_head)
+    except _SpanCategoryCycle as abstract_cycle:
+        if any(
+            next(_variables(judgment.arguments[2]), None) is not None
+            for rule in rules
+            for judgment in (
+                rule.conclusion,
+                *(premise.judgment for premise in rule.premises),
+            )
+        ):
+            raise
+        # Ground categories cannot change under an endpoint/form substitution.
+        # The same nullable and equal-width dependency proof applies to exact
+        # typed terms, distinguishing e.g. Diamond(Diamond(S)) and Diamond(S).
+        try:
+            return _rank_span_dependencies(rules, lambda term: term)
+        except _SpanCategoryCycle:
+            raise abstract_cycle from None
+
+
+def _rank_span_dependencies(
+    rules: tuple[Rule, ...], category_key: Callable[[IndexTerm], _CategoryKey]
+) -> SpanOrder:
+    """Rank all possible equal-width dependencies for one category key model.
+
+    Parameters
+    ----------
+    rules
+        The checked contiguous span rules.
+    category_key
+        An abstraction of potentially variable categories, or complete ground keys.
+
+    Returns
+    -------
+    SpanOrder
+        Ranked width-preserving dependencies and the structural work bounds.
+
+    Raises
+    ------
+    ValueError
+        If a width-preserving dependency has an unknown key or belongs to a cycle.
+    """
+    nullable = _nullable_categories(rules, category_key)
+    predecessors: dict[_CategoryKey, set[_CategoryKey]] = defaultdict(set)
+    unary: dict[_CategoryKey, set[_CategoryKey]] = defaultdict(set)
     for rule in rules:
         categories = tuple(
-            _category_head(premise.judgment.arguments[2]) for premise in rule.premises
+            category_key(premise.judgment.arguments[2]) for premise in rule.premises
         )
         may_be_zero = tuple(
             head in nullable and _can_have_zero_width(*premise.judgment.arguments[:2])
             for head, premise in zip(categories, rule.premises, strict=True)
         )
         positive = may_be_zero.count(False)
-        conclusion = _category_head(rule.conclusion.arguments[2])
+        conclusion = category_key(rule.conclusion.arguments[2])
         for head, possible_zero in zip(categories, may_be_zero, strict=True):
             if positive > (0 if possible_zero else 1):
                 continue
@@ -305,8 +360,8 @@ def certify_span_order(presentation: RulePresentation) -> SpanOrder:
             predecessors[conclusion].add(head)
             if len(categories) == 1:
                 unary[conclusion].add(head)
-    rank: dict[str, int] = {}
-    unary_rank: dict[str, int] = {}
+    rank: dict[_CategoryKey, int] = {}
+    unary_rank: dict[_CategoryKey, int] = {}
     try:
         for head in TopologicalSorter(predecessors).static_order():
             rank[head] = 1 + max(
@@ -317,7 +372,7 @@ def certify_span_order(presentation: RulePresentation) -> SpanOrder:
             )
     except CycleError as error:
         scope = "equal-width" if nullable else "unary"
-        raise ValueError(
+        raise _SpanCategoryCycle(
             f"deduction outcome {scope} category heads must be acyclic"
         ) from error
     return SpanOrder(

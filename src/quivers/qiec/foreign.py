@@ -660,7 +660,7 @@ class DeductionOutcomes(QiecModel):
     structural key and normalization choices. Lexical occurrences have
     positive width one. Ground rules may supply fixed ordered spans, including empty spans.
     Other rules concatenate contiguous spans, and any edge preserving
-    width advances in an acyclic graph on category heads. The pair of
+    width advances in an acyclic graph on category keys. The pair of
     span width and category rank increases strictly along every edge.
 
     Parameters
@@ -822,7 +822,7 @@ class DeductionOutcomes(QiecModel):
         Returns
         -------
         int
-            The longest chain of unary category-head transitions.
+            The longest chain in the certified unary category graph.
         """
         return self.span_order.unary_height
 
