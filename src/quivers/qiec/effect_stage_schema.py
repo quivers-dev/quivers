@@ -13,7 +13,12 @@ from quivers.qiec.contracts import DerivativeSemantics, Rational
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.effect_law_schema import EffectLawEvidence, EffectLawObligation
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
-from quivers.qiec.identifiers import ComputationId, SiteId
+from quivers.qiec.identifiers import (
+    ComputationId,
+    EffectInstanceId,
+    OperationId,
+    SiteId,
+)
 
 type _Stage = Literal[
     "direct",
@@ -1057,6 +1062,64 @@ def _validate_native_evidence_digests(*digests: str) -> None:
         raise ValueError("native observation evidence needs lowercase SHA-256 digests")
 
 
+class EffectRowParallelTensorEvidence(QiecModel):
+    """An inert exact measurement of a checked nominal row operation replay.
+
+    Parameters
+    ----------
+    source_digest, staged_digest : str
+        The original checked source and selected graph digests.
+    computation : ComputationId
+        The original entry.
+    axis : str
+        The original row-axis label.
+    operations : tuple
+        The ordered exact (instance, operation, implementation) declarations.
+    request_digest : str
+        The complete independent input, tape, direction and selection digest.
+    stage : {"row-parallel-tensor-replay"}
+        The actually checked native stage.
+    observation_digest : str
+        The measured answers, actions, separate score channels, addresses
+        and work digest.
+    """
+
+    source_digest: str
+    computation: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    axis: str
+    operations: tuple[tuple[EffectInstanceId, OperationId, ComputationId], ...] = (
+        dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    )
+    request_digest: str
+    stage: Literal["row-parallel-tensor-replay"]
+    staged_digest: str
+    observation_digest: str
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Check the structured identity of the detached measurement.
+
+        Raises
+        ------
+        ValueError
+            If a label, stage, nominal key or digest is invalid.
+        """
+        self._validate_recursive_fields()
+        _validate_native_evidence_digests(
+            self.source_digest,
+            self.request_digest,
+            self.staged_digest,
+            self.observation_digest,
+        )
+        if not self.axis.strip():
+            raise ValueError("row-parallel evidence needs a nonempty axis label")
+        keys = {(instance, operation) for instance, operation, _ in self.operations}
+        if not keys or len(keys) != len(self.operations):
+            raise ValueError(
+                "row-parallel evidence needs distinct nominal operation keys"
+            )
+
+
 class EffectWeightedValueEvidence(QiecModel):
     """An inert receipt of selecting a checked weighted returned-value graph.
 
@@ -1155,6 +1218,7 @@ __all__ = [
     "EffectHelperStageRecord",
     "EffectNativeObservationEvidence",
     "EffectScoredBernoulliTensorEvidence",
+    "EffectRowParallelTensorEvidence",
     "EffectRankedObservationRequest",
     "EffectStageRecord",
     "EffectTargetClaimEvidence",

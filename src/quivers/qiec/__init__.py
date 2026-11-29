@@ -229,6 +229,7 @@ from quivers.qiec.effect_stage_schema import (
     EffectHelperStageRecord,
     EffectNativeObservationEvidence,
     EffectScoredBernoulliTensorEvidence,
+    EffectRowParallelTensorEvidence,
     EffectRankedObservationRequest,
     EffectStageRecord,
     EffectTargetClaimEvidence,
@@ -365,6 +366,11 @@ from quivers.qiec.row_parallel_tensor_replay import (
     RowParallelOperation,
     RowParallelTensorReplay,
     check_row_parallel_tensor_replay,
+)
+from quivers.qiec.row_parallel_tensor_evidence import (
+    RowParallelTensorEvidenceRequest,
+    row_parallel_tensor_evidence,
+    verify_row_parallel_tensor_evidence,
 )
 from quivers.qiec.scoped_elaboration import (
     ScopedHandlerElaboration,
@@ -1468,6 +1474,7 @@ __all__ += [
     "EffectHelperStageRecord",
     "EffectNativeObservationEvidence",
     "EffectScoredBernoulliTensorEvidence",
+    "EffectRowParallelTensorEvidence",
     "EffectRankedObservationRequest",
     "EffectStageRecord",
     "EffectTargetClaimEvidence",
@@ -1577,6 +1584,9 @@ __all__ += [
     "RowParallelOperation",
     "RowParallelTensorReplay",
     "check_row_parallel_tensor_replay",
+    "RowParallelTensorEvidenceRequest",
+    "row_parallel_tensor_evidence",
+    "verify_row_parallel_tensor_evidence",
     "check_scored_bernoulli_tensor_replay",
     "ScopedHandlerElaboration",
     "ScopedOperation",

@@ -8,6 +8,7 @@ from struct import pack
 
 import torch
 
+from quivers.qiec.bernoulli_tensor_axis import BernoulliTensorResult
 from quivers.qiec.effect_law_schema import _module_digest
 from quivers.qiec.effect_plan import _native_digest
 from quivers.qiec.effect_stage_schema import EffectScoredBernoulliTensorEvidence
@@ -75,20 +76,52 @@ def _snapshot(
     """
     if not isinstance(request, ScoredBernoulliTensorEvidenceRequest):
         raise TypeError("scored tensor evidence needs an independent replay request")
-    for tensor in (
+    shared, rows, shared_direction, row_directions = _snapshot_coordinates(
         request.shared,
         request.rows,
         request.shared_direction,
         request.row_directions,
-    ):
-        if not isinstance(tensor, torch.Tensor):
-            raise TypeError("scored tensor evidence needs tensor inputs and directions")
+    )
     return replace(
         request,
-        shared=request.shared.detach().clone(),
-        rows=request.rows.detach().clone(),
-        shared_direction=request.shared_direction.detach().clone(),
-        row_directions=request.row_directions.detach().clone(),
+        shared=shared,
+        rows=rows,
+        shared_direction=shared_direction,
+        row_directions=row_directions,
+    )
+
+
+def _snapshot_coordinates(
+    shared: torch.Tensor,
+    rows: torch.Tensor,
+    shared_direction: torch.Tensor,
+    row_directions: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Take the input snapshots used for request binding and remeasurement.
+
+    Parameters
+    ----------
+    shared, rows, shared_direction, row_directions : torch.Tensor
+        The requested inputs and directions.
+
+    Returns
+    -------
+    tuple of torch.Tensor
+        The corresponding detached copies.
+
+    Raises
+    ------
+    TypeError
+        If an input or direction is outside its tensor host type.
+    """
+    for tensor in (shared, rows, shared_direction, row_directions):
+        if not isinstance(tensor, torch.Tensor):
+            raise TypeError("scored tensor evidence needs tensor inputs and directions")
+    return (
+        shared.detach().clone(),
+        rows.detach().clone(),
+        shared_direction.detach().clone(),
+        row_directions.detach().clone(),
     )
 
 
@@ -207,21 +240,50 @@ def _measured_digest(result: ScoredBernoulliTensorReplay) -> str:
         (
             "scored-bernoulli-tensor-observation-v1",
             result.stage,
-            _tape_payload(result.replay.tapes),
-            result.request_order,
-            _tensor_payload(result.replay.values),
-            _tensor_payload(result.replay.log_scores),
-            _tensor_payload(result.factor_scores),
-            _tensor_payload(result.value_jvp),
-            _tensor_payload(result.log_score_jvp),
-            _tensor_payload(result.factor_score_jvp),
-            (
-                result.replay.source_passes,
-                result.replay.source_steps,
-                result.replay.lane_steps,
+            *_measured_replay_payload(
+                result.replay,
+                result.request_order,
+                result.factor_scores,
+                (result.value_jvp, result.log_score_jvp, result.factor_score_jvp),
                 result.reference_steps,
             ),
         )
+    )
+
+
+def _measured_replay_payload(
+    replay: BernoulliTensorResult,
+    request_order: tuple,
+    factor_scores: torch.Tensor,
+    actions: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+    reference_steps: int,
+) -> tuple[object, ...]:
+    """Encode the common physical replay channels in their original order.
+
+    Parameters
+    ----------
+    replay, request_order, factor_scores, actions, reference_steps
+        The actual replay, merged addresses, factors, value/draw/factor
+        directional arrays, and charged scalar comparison work.
+
+    Returns
+    -------
+    tuple
+        The canonical physical replay measurement fields.
+    """
+    return (
+        _tape_payload(replay.tapes),
+        request_order,
+        _tensor_payload(replay.values),
+        _tensor_payload(replay.log_scores),
+        _tensor_payload(factor_scores),
+        *map(_tensor_payload, actions),
+        (
+            replay.source_passes,
+            replay.source_steps,
+            replay.lane_steps,
+            reference_steps,
+        ),
     )
 
 
