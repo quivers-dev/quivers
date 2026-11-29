@@ -211,6 +211,7 @@ from quivers.qiec.string_solvers import (
 )
 from quivers.qiec._scoped_interpretation_binding import ScopedInterpretationBinding
 from quivers.qiec._closed_interpretation_binding import ClosedInterpretationBinding
+from quivers.qiec._proof_interpretation import PrefoldInterpretationDecl
 from quivers.qiec._packed_boolean_interpretation import (
     PackedBooleanInterpretationBinding,
 )
@@ -740,6 +741,7 @@ _NODE_CLASSES = (
     FamilyComponent,
     PresentationAnalysis,
     InterpretationDecl,
+    PrefoldInterpretationDecl,
     ScopedInterpretationBinding,
     ClosedInterpretationBinding,
     PackedBooleanInterpretationBinding,

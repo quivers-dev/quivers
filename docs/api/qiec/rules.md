@@ -386,6 +386,37 @@ setting $b$, the expected program return is $10b+4a+3$. Calling the
 same effectful child again would make a second draw and decrease the
 expectation by $2a(1-a)$.
 
+### Selecting a pre-fold action
+
+An ordinary lexical interpretation can name one unary prefix-removal rule
+with `pre_fold=rule(prefix, instance, handler)`. The rule keeps the span
+and form indices, and its child's category differs from the conclusion by
+the named prefix. Its action takes the original typed child proof. The
+action installs the named handler on the named instance around one call
+of the same interpretation on that child.
+
+In the previous example, the following interpretation and action can replace
+`meaning` and the explicit child scope. The caller interprets the
+`unprefix` proof directly in place of calling `reflect_child`.
+
+```qvr
+interpret meaning [pre_fold=unprefix(Wrap, cell, read_env)] : Prefix -> Real
+    rule combine = combine_meanings
+    rule unprefix = close_meaning
+    axiom span = read_token
+
+define close_meaning[a : Nat, b : Nat](child : Prefix__SpanProof(a, b, Wrap(S), lex)) : Real !{random} =
+    handle cell with read_env(0.25) in
+        meaning[a, b, Wrap(S), lex](child)
+```
+
+This form checks literal handler arguments, total coverage, one tail
+resumption per clause, and an identity return. The scope removes only the
+declared lexical instance from the action's row. The generic fold retains
+the union of the rows of its reachable constructors. Its checked companion
+retains the chosen rule, effect instance, and handler identities. It
+rechecks the unchanged child call when restored.
+
 ## Binding
 
 Terms of a structural signature use de Bruijn indices.

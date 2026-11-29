@@ -7,21 +7,61 @@ from typing import TYPE_CHECKING
 
 import didactic.api as dx
 
-from quivers.dsl.ast_nodes import QiecInterpretationDecl
+from quivers.dsl.ast_nodes import (
+    OptionCall,
+    OptionName,
+    QiecHandlerDecl,
+    QiecInterpretationDecl,
+)
 from quivers.dsl._scoped_interpretations import (
     ScopedSource,
     lower_scoped_interpretation,
 )
 from quivers.qiec._closed_interpretation_binding import ClosedInterpretationBinding
-from quivers.qiec._proof_interpretation import prepare_closed_interpretation
-from quivers.qiec.checking import ComputationSignature, KernelError
+from quivers.qiec._proof_interpretation import (
+    PrefoldInterpretationDecl,
+    prepare_closed_interpretation,
+)
+from quivers.qiec.checking import ComputationSignature, KernelError, KernelRegistry
 from quivers.qiec.contracts import InterpretationId
-from quivers.qiec.identifiers import ComputationId, ConstructorId, EffectInstanceId
-from quivers.qiec.module import NamedComputation, NamedEffectInstance
-from quivers.qiec.rules import InterpretationDecl
+from quivers.qiec.identifiers import (
+    ComputationId,
+    ConstructorId,
+    EffectInstanceId,
+    HandlerId,
+)
+from quivers.qiec.module import NamedComputation, NamedEffectInstance, QiecModule
+from quivers.qiec.rules import InterpretationDecl, RuleError
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
+
+
+def check_prefold_interpretations(
+    elaborator: _Elaborator, module: QiecModule, registry: KernelRegistry
+) -> None:
+    """Check authored prefix actions once their executable bodies exist."""
+    prefold = tuple(
+        binding
+        for binding in elaborator.closed_interpretations
+        if isinstance(binding.interpretation, PrefoldInterpretationDecl)
+    )
+    if not prefold:
+        return
+    computations = {item.id: item for item in module.computations}
+    declarations = {
+        item.name: item
+        for item in elaborator.source.syntax.statements
+        if isinstance(item, QiecInterpretationDecl)
+    }
+    for binding in prefold:
+        try:
+            binding._validate_prefold(registry, computations)
+        except (KernelError, RuleError) as error:
+            name = computations[binding.computation].name
+            elaborator._fail_kernel(
+                declarations[name], error, fallback="qiec-interpretation"
+            )
 
 
 def declare_interpretations(
@@ -141,13 +181,64 @@ def _interpretation(
 
     (judgment,) = presentation.judgments
     origin = elaborator._origin(declaration, ("proof_interpretations",), "computation")
-    interpretation = InterpretationDecl(
-        id=InterpretationId.derive(
-            origin.module, *origin.structural_path, declaration.name
-        ),
-        presentation=presentation.id,
-        operations=tuple(selected),
+    identity = InterpretationId.derive(
+        origin.module, *origin.structural_path, declaration.name
     )
+    if not declaration.options:
+        interpretation = InterpretationDecl(
+            id=identity, presentation=presentation.id, operations=tuple(selected)
+        )
+    else:
+        if len(declaration.options) != 1:
+            elaborator._fail(
+                declaration,
+                "a lexical interpretation admits at most one pre_fold rule",
+                code="qiec-interpretation",
+            )
+        (option,) = declaration.options
+        shape = option.value
+        if (
+            option.key != "pre_fold"
+            or not isinstance(shape, OptionCall)
+            or len(shape.args) != 3
+            or not all(isinstance(argument, OptionName) for argument in shape.args)
+        ):
+            elaborator._fail(
+                option,
+                "expected pre_fold=rule(prefix, instance, handler)",
+                code="qiec-interpretation",
+            )
+        prefix, instance_name, handler = (
+            argument.value
+            for argument in shape.args
+            if isinstance(argument, OptionName)
+        )
+        choices = slots.get(("rule", shape.func), [])
+        if len(choices) != 1:
+            elaborator._fail(
+                option,
+                "pre_fold must name one lexical rule",
+                code="qiec-interpretation",
+            )
+        instance = elaborator.instances.get(instance_name)
+        if instance is None or not any(
+            isinstance(item, QiecHandlerDecl) and item.name == handler
+            for item in elaborator.source.syntax.statements
+        ):
+            elaborator._fail(
+                option,
+                "pre_fold needs a named lexical instance and authored handler",
+                code="qiec-interpretation",
+            )
+        interpretation = PrefoldInterpretationDecl(
+            id=identity,
+            presentation=presentation.id,
+            operations=tuple(selected),
+            rule=choices[0],
+            prefix=prefix,
+            instance=instance.entry.instance,
+            handler=HandlerId.derive(origin.module, "handler", handler),
+        )
     try:
         carrier = elaborator._lower_type(declaration.carrier, judgment.indices)
         (fold,) = prepare_closed_interpretation(

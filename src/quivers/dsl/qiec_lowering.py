@@ -86,7 +86,10 @@ from quivers.dsl.pure_builtins import (
     _ROWWISE,
 )
 from quivers.dsl.deduction_elaboration import _DeductionElaboration
-from quivers.dsl._deduction_interpretations import declare_interpretations
+from quivers.dsl._deduction_interpretations import (
+    check_prefold_interpretations,
+    declare_interpretations,
+)
 from quivers.dsl._scoped_interpretations import declare_scoped_types
 from quivers.dsl._relation_scores import declare_relation_scores, lower_relation_scores
 from quivers.dsl._packed_boolean_outcomes import (
@@ -650,6 +653,7 @@ class QvrQiecLowerer:
         elaborator = _Elaborator(source)
         module = elaborator.elaborate()
         registry = validate_module(module)
+        check_prefold_interpretations(elaborator, module, registry)
         _authored_effect_law_obligations(source.syntax, module, source.file_path)
         _authored_effect_interchanges(source.syntax, module, source.file_path)
         closed = tuple(elaborator.closed_interpretations)
