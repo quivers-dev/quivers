@@ -3000,6 +3000,7 @@ type QiecFeature = Literal[
     "affine-resumption",
     "linear-resumption",
     "unrestricted-resumption",
+    "resumption-interval",
 ]
 """One QIEC construct a target may or may not preserve.
 
@@ -3913,8 +3914,47 @@ def _dpp_bodies(module: QiecModule) -> tuple[StableId, ...]:
     return _native_term_bodies(module, lambda node: isinstance(node, tm.DppLogProb))
 
 
+def _interval_handlers(module: QiecModule) -> tuple[StableId, ...]:
+    """Find the nominal native interval handlers in a checked module."""
+    return tuple(
+        handler.id for handler in module.handlers if e._has_resumption_interval(handler)
+    )
+
+
+def _omit_native_declarations(
+    module: QiecModule, affected: frozenset[StableId]
+) -> QiecModule:
+    """Prune the checked declarations of an unselected native feature."""
+    return module.with_(
+        entries=tuple(
+            entry for entry in module.entries if entry.computation not in affected
+        ),
+        computations=tuple(
+            computation
+            for computation in module.computations
+            if computation.id not in affected
+        ),
+        handlers=tuple(
+            handler for handler in module.handlers if handler.id not in affected
+        ),
+    )
+
+
 def outcome_target_scope(module: QiecModule, selected: str | None = None) -> QiecModule:
     """Omit native-only declarations when the selected program cannot use them."""
+    intervals = _outcome_dependents(module, None, _interval_handlers(module))
+    if intervals:
+        roots = (
+            (
+                entry.computation
+                for entry in module.entries
+                if selected is None or selected == entry.name
+            )
+            if module.entries
+            else (item.id for item in module.computations)
+        )
+        if not any(identity in intervals for identity in roots):
+            module = _omit_native_declarations(module, intervals)
     computed_weights: tuple[StableId, ...] = (
         tuple(
             computation.id
@@ -3942,25 +3982,13 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
         if selected is None or selected == entry.name
     ):
         return module
-    return module.with_(
-        entries=tuple(
-            entry for entry in module.entries if entry.computation not in affected
-        ),
-        computations=tuple(
-            computation
-            for computation in module.computations
-            if computation.id not in affected
-        ),
-        handlers=tuple(
-            handler for handler in module.handlers if handler.id not in affected
-        ),
-    )
+    return _omit_native_declarations(module, affected)
 
 
 def outcome_capability_diagnostics(
     module: QiecModule, target: str
 ) -> tuple[QiecCapabilityDiagnostic, ...]:
-    """Locate programs reaching native-only queries."""
+    """Locate target entrances that reach native-only features."""
 
     def origin(
         computation: m.NamedComputation,
@@ -3977,6 +4005,14 @@ def outcome_capability_diagnostics(
             visited.add(id(node))
             if isinstance(node, tm.Call) and node.callee in affected:
                 return node.origin
+            if (
+                feature == "resumption-interval"
+                and isinstance(node, tm.Handle)
+                and node.handler in affected
+                and isinstance(node.computation, tm.Bind)
+                and isinstance(node.computation.first, tm.Perform)
+            ):
+                return node.computation.first.request.origin.origin
             if feature == "directed-tree-log-partition" and isinstance(
                 node, tm.DirectedTreeLogPartition
             ):
@@ -4018,10 +4054,19 @@ def outcome_capability_diagnostics(
             "directed-tree-log-partition",
             "has no checked runtime for directed tree log partitions",
         ),
+        (
+            _outcome_dependents(module, None, _interval_handlers(module)),
+            "resumption-interval",
+            "has no checked runtime for finite resumption intervals",
+        ),
     )
     diagnostics: list[QiecCapabilityDiagnostic] = []
     for affected, feature, detail in queries:
-        roots = entries & affected
+        roots = (
+            affected
+            if feature == "resumption-interval" and not entries
+            else entries & affected
+        )
         diagnostics.extend(
             QiecCapabilityDiagnostic(
                 target=target,

@@ -704,6 +704,31 @@ def test_program_target_reports_the_actual_public_plan_and_output(
     assert len(emitted) == 2
 
 
+@pytest.mark.parametrize(
+    ("target", "projection"), [("pyro", "source"), ("stan", "discharged")]
+)
+def test_program_receipt_keeps_projection_when_there_are_no_helpers(target, projection):
+    source = """\
+object Obs : FinSet 4
+
+program sample_model : Obs -> Obs
+    sample x <- Normal(loc=0.0, scale=1.0)
+    return x
+"""
+    parsed = parse(source)
+    target_plan = target_entry._prepare_target(parsed, target)
+    assert {item.name for item in target_plan.module.computations} == {"sample_model"}
+    owner = Compiler(parsed).effect_plan("sample_model")
+    receipt = loads(dumps(owner.target_evidence(target)))
+    assert isinstance(receipt, EffectTargetEvidence)
+    assert receipt.helper_projection == projection
+    assert (
+        receipt.artifact_digest == sha256(transpile(parsed, target=target)).hexdigest()
+    )
+    independent = Compiler(parse(source)).effect_plan("sample_model")
+    assert independent.verify_target_evidence(receipt) == receipt
+
+
 def test_program_target_rejects_a_changed_module_with_the_same_nominal_entry(
     monkeypatch,
 ):
@@ -723,7 +748,9 @@ def test_program_target_rejects_a_changed_module_with_the_same_nominal_entry(
     def unexpected_preparation(*_args, **_kwargs):
         pytest.fail("an unrelated program source reached public preparation")
 
-    monkeypatch.setattr(target_entry, "_prepare_target", unexpected_preparation)
+    monkeypatch.setattr(
+        target_entry, "_prepare_target_with_qiec", unexpected_preparation
+    )
     for mismatched in (
         replace(original, bundle=changed.bundle),
         replace(original, _program_source=changed._program_source),

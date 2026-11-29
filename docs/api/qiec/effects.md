@@ -710,6 +710,23 @@ when its captured continuation owns an active mutable handler or a
 lifecycle with observer hooks. The usage check of an explicitly supplied
 foreign callback remains at the callback's return.
 
+A checked QIEC clause can declare `ResumptionInterval(minimum=1, maximum=2)`
+for native execution. The isolated named installation handles one request
+to the declared nominal operation with the identity return. Its clause and
+resumed suffix use Booleans, unit and their products with local bindings and
+conditionals. The checker adds usage bounds across sequential terms and
+takes the minimum and maximum across branches. The interval bounds every
+completed clause path when that lexical range lies inside it. No admitted
+path can hand the token to a caller, intercept it in another handler, or
+invoke a foreign clause.
+
+The native runtime checks the upper bound before it records or copies
+a shot. It checks the lower bound when the sole clause token returns.
+Shots are numbered in execution order from zero. An interval requires
+an upper bound of at least two. The existing grades cover upper bounds
+of zero and one and keep their wire encoding. Target projection reports
+`resumption-interval` at an entry that reaches such an installation.
+
 Emitted Python, Julia, Scheme, and WebPPL release an authored grade-zero
 clause's capture after the clause returns. A forwarded request carries the
 pending cleanup in the original lifecycle order. If an enclosing

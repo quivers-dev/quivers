@@ -37,6 +37,8 @@ from quivers.qiec.effects import (
     EffectRequest,
     HandlerDef,
     ResumptionGrade,
+    ResumptionInterval,
+    _has_resumption_interval,
 )
 from quivers.qiec.identifiers import (
     AttachmentId,
@@ -1669,7 +1671,7 @@ class Resumption:
         self,
         evaluator: Evaluator,
         request: RuntimeRequest,
-        grade: ResumptionGrade,
+        grade: ResumptionGrade | ResumptionInterval,
         captured_environment: Mapping[Local, object],
         captured_stack: tuple[ContinuationFrame, ...],
         outer_stack: tuple[ContinuationFrame, ...],
@@ -1686,7 +1688,14 @@ class Resumption:
         self._path = path
         self._calls = 0
         self._closed = False
-        self._omega_owner = object() if grade is ResumptionGrade.UNRESTRICTED else None
+        self._omega_owner = (
+            object()
+            if (
+                grade is ResumptionGrade.UNRESTRICTED
+                or isinstance(grade, ResumptionInterval)
+            )
+            else None
+        )
         self._sharing_owner: object | None = None
         delimiters = tuple(
             index
@@ -1694,7 +1703,15 @@ class Resumption:
             if isinstance(frame, _DelimiterFrame)
         )
         self._owned_start = delimiters[-1] + 1 if delimiters else 0
-        if grade is ResumptionGrade.UNRESTRICTED:
+        if isinstance(grade, ResumptionInterval) and (
+            len(self._captured_stack) != 2
+            or not isinstance(self._captured_stack[0], _HandlerFrame)
+            or not isinstance(self._captured_stack[1], _BindFrame)
+        ):
+            raise ResumptionUsageError(
+                "resumption interval requires an isolated owned capture"
+            )
+        if self._omega_owner is not None:
             evaluator._validate_duplicable_capture(
                 captured_environment,
                 self._captured_stack[self._owned_start :],
@@ -1707,12 +1724,12 @@ class Resumption:
             self._seed_stack = self._captured_stack
 
     @property
-    def grade(self) -> ResumptionGrade:
+    def grade(self) -> ResumptionGrade | ResumptionInterval:
         """The grade this resumption is held to.
 
         Returns
         -------
-        ResumptionGrade
+        ResumptionGrade or ResumptionInterval
             The declared grade, checked statically and again here.
         """
         return self._grade
@@ -1755,8 +1772,8 @@ class Resumption:
         Raises
         ------
         ResumptionUsageError
-            If the grade is zero, or an affine or linear resumption is
-            invoked more than once.
+            If the next call exceeds the grade's upper bound or an
+            interval token is closed or shared.
         NonDuplicableContinuationError
             If an unrestricted resumption would have to copy a captured
             value that is not duplicable.
@@ -1819,8 +1836,8 @@ class Resumption:
         Raises
         ------
         ResumptionUsageError
-            If the grade is zero, or an affine or linear resumption is
-            invoked more than once.
+            If the next call exceeds the grade's upper bound or an
+            interval token is closed or shared.
         NonDuplicableContinuationError
             If an unrestricted resumption would have to copy a captured
             value that is not duplicable.
@@ -1832,6 +1849,15 @@ class Resumption:
             number.
         """
         next_call = self._calls + 1
+        if isinstance(self._grade, ResumptionInterval):
+            if self._closed or self._sharing_owner is not None:
+                raise ResumptionUsageError(
+                    "resumption interval token is closed or shared"
+                )
+            if next_call > self._grade.maximum:
+                raise ResumptionUsageError(
+                    f"resumption interval {self._grade.value} exceeds its upper bound"
+                )
         if self._grade is ResumptionGrade.ZERO:
             raise ResumptionUsageError("a grade-0 clause cannot resume")
         if (
@@ -1860,7 +1886,7 @@ class Resumption:
             )
         captured = (
             list(self._fork_owned(self._seed_stack))
-            if self._grade is ResumptionGrade.UNRESTRICTED
+            if self._omega_owner is not None
             else list(self._captured_stack)
         )
         if arguments is not None:
@@ -1869,21 +1895,26 @@ class Resumption:
             self._evaluator._validate_parameters(handler.definition, arguments)
             captured[0] = handler.carrying(arguments)
         shot_path = self._path
-        if self._grade is ResumptionGrade.UNRESTRICTED:
+        if self._omega_owner is not None:
             shot_path = (*shot_path, next_call - 1)
         return captured, shot_path
 
     def _check_completed(self) -> None:
-        """Confirm a linear resumption was actually used.
+        """Check lower usage when the clause completes.
 
         Raises
         ------
         ResumptionUsageError
-            If a linear clause finished without resuming exactly once.
-            Checked at completion rather than at the call, because
-            failing to resume can only be observed once the clause is
-            over.
+            If a linear clause finished without resuming exactly once,
+            or the token fails its interval or exclusive retirement check.
         """
+        if isinstance(self._grade, ResumptionInterval):
+            if self._closed or self._sharing_owner is not None:
+                raise ResumptionUsageError("resumption interval token must retire once")
+            if self._calls < self._grade.minimum:
+                raise ResumptionUsageError(
+                    f"resumption interval {self._grade.value} misses its lower bound"
+                )
         if self._grade is ResumptionGrade.LINEAR and self._calls != 1:
             raise ResumptionUsageError(
                 "a grade-'1' resumption must be invoked exactly once"
@@ -1910,7 +1941,7 @@ class Resumption:
             self._closed
             or self._calls
             or self._sharing_owner is not owner
-            or self._grade is ResumptionGrade.UNRESTRICTED
+            or self._omega_owner is not None
         ):
             return ()
         self._closed = True
@@ -1965,7 +1996,7 @@ class Resumption:
             )
         except BaseException as error:
             pending.append(error)
-        if self._grade is ResumptionGrade.UNRESTRICTED:
+        if self._omega_owner is not None:
             try:
                 self._evaluator._drop_stack(self._seed_stack[self._owned_start :])
             except BaseException as error:
@@ -1975,7 +2006,7 @@ class Resumption:
 
     def _release_forward_seed(self) -> None:
         """Discard only an unrestricted snapshot when forwarding the live stack."""
-        if self._grade is ResumptionGrade.UNRESTRICTED:
+        if self._omega_owner is not None:
             self._evaluator._drop_stack(self._seed_stack[self._owned_start :])
 
     def _fork_owned(self, stack: tuple[_Frame, ...]) -> tuple[_Frame, ...]:
@@ -3460,8 +3491,7 @@ class Evaluator:
                             abandon_owned_clauses=resumption.grade
                             is ResumptionGrade.ZERO,
                             retire_omega_capture=(
-                                completed
-                                and resumption.grade is ResumptionGrade.UNRESTRICTED
+                                completed and resumption._omega_owner is not None
                             ),
                         )
                     if self.trace_hook is not None:
@@ -3906,10 +3936,16 @@ class Evaluator:
             If the handler is neither attached nor an authored declaration
             of the evaluator's module.
         """
+        definition = self._handler_definitions.get(handler)
         attached = self.attachments.handlers.get(handler)
         if attached is not None:
+            if (
+                definition is not None and _has_resumption_interval(definition)
+            ) or _has_resumption_interval(attached.definition):
+                raise InvalidHandlerError(
+                    "resumption interval cannot use a foreign attachment"
+                )
             return attached
-        definition = self._handler_definitions.get(handler)
         if definition is None or definition.implementation != "authored":
             raise MissingAttachmentError(
                 f"no runtime clauses are attached for handler {handler}"
@@ -4537,6 +4573,10 @@ class Evaluator:
                     if isinstance(frame, _ClauseFrame):
                         # A seed and its shots all alias the same clause token.
                         token = frame.resumption
+                        if isinstance(token.grade, ResumptionInterval):
+                            raise NonDuplicableContinuationError(
+                                "resumption interval cannot share a pending token"
+                            )
                         previous = token._sharing_owner
                         token._sharing_owner = (
                             owner

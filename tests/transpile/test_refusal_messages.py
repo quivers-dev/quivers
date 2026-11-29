@@ -122,7 +122,7 @@ FORWARDING_SITES: dict[tuple[str, str], str] = {
         "an elaboration diagnostic, rendered as `program:elaboration:...` "
         "unless it leads with a structured kind"
     ),
-    ("transpile/plan.py", "forward"): (
+    ("transpile/plan.py", "_forward_prepared"): (
         "an elaboration gap's leading kind, a StepResolutionError kind or "
         "one of the elaboration's own gap kinds"
     ),

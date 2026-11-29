@@ -829,6 +829,9 @@ def validate_module(module: QiecModule) -> KernelRegistry:
 
                 validate_outcome_law(handler, handler.foreign, registry)
         _recheck_bodies(module, registry)
+        from quivers.qiec._resumption_intervals import _check_interval_installations
+
+        _check_interval_installations(module)
         module.__dict__[_RECHECKED] = True
     return registry
 
