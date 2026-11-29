@@ -8,7 +8,7 @@ from graphlib import CycleError, TopologicalSorter
 from quivers.qiec.builtins import RANDOM
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.differentiation import JvpUnsupported
-from quivers.qiec.effects import EMPTY_ROW, EffectRequest, ResumptionGrade
+from quivers.qiec.effects import EMPTY_ROW, EffectRequest, ResumptionGrade, RowEntry
 from quivers.qiec.identifiers import (
     ComputationId,
     ConstructorId,
@@ -98,6 +98,7 @@ def _check_first_order_graph(
     allow_shot_scopes: bool = False,
     allow_authored_control: bool = False,
     require_at_most_one_resume: bool = False,
+    score: RowEntry | None = None,
 ) -> None:
     """Check the reachable graph of a first-order single-instance entry.
 
@@ -124,6 +125,8 @@ def _check_first_order_graph(
         whose clauses introduce no effects, and their discharged shot scopes.
     require_at_most_one_resume : bool
         Limit each admitted authored clause to grade zero, affine or one.
+    score : RowEntry or None
+        An independently checked outward Score row for the fixed replay.
 
     Raises
     ------
@@ -133,7 +136,8 @@ def _check_first_order_graph(
     declarations = {item.id: item for item in module.computations}
     handlers = {item.id: item for item in module.handlers}
     row = owner.type.effects
-    selected = row.entries[0]
+    selected = next(entry for entry in row.entries if entry != score)
+    observed = {entry.effect for entry in row.entries}
     types: set[TypeExpr] = {REAL, BOOL, UNIT}
     case_constructors: set[ConstructorId] = set()
     if allow_closed_cases:
@@ -203,14 +207,14 @@ def _check_first_order_graph(
         elif isinstance(term, Perform):
             # Module validation closes all other instances at the entry.
             # Those requests run through the checked authored handlers.
-            if not allow_authored_control or term.request.effect == selected.effect:
+            if not allow_authored_control or term.request.effect in observed:
                 check_request(term.request, selected.instance)
         elif allow_authored_control and isinstance(term, Handle):
             handler = handlers[term.handler]
             if (
                 handler.implementation != "authored"
                 or not handler.total
-                or handler.effect == selected.effect
+                or handler.effect in observed
                 or handler.telescope
                 or handler.introduced != EMPTY_ROW
                 or handler.input_type not in types
@@ -244,9 +248,15 @@ def _check_first_order_graph(
             continue
         elif isinstance(term, Call):
             target = declarations[term.callee]
+            target_row = target.type.effects
+            allowed_row = target_row in (EMPTY_ROW, row) or (
+                score is not None
+                and target_row.tail is None
+                and all(entry in row.entries for entry in target_row.entries)
+            )
             if (
                 target.telescope
-                or target.type.effects not in (EMPTY_ROW, row)
+                or not allowed_row
                 or target.type.result not in types
                 or any(parameter.type not in types for parameter in target.parameters)
             ):

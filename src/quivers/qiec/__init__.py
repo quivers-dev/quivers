@@ -350,6 +350,10 @@ from quivers.qiec.bernoulli_tensor_axis import (
     BernoulliTensorAxis,
     BernoulliTensorResult,
 )
+from quivers.qiec.scored_bernoulli_tensor_replay import (
+    ScoredBernoulliTensorReplay,
+    check_scored_bernoulli_tensor_replay,
+)
 from quivers.qiec.scoped_elaboration import (
     ScopedHandlerElaboration,
     ScopedOperation,
@@ -1552,6 +1556,8 @@ __all__ += [
     "plan_bernoulli_batch",
     "BernoulliTensorAxis",
     "BernoulliTensorResult",
+    "ScoredBernoulliTensorReplay",
+    "check_scored_bernoulli_tensor_replay",
     "ScopedHandlerElaboration",
     "ScopedOperation",
     "elaborate_static_scope",
