@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from functools import cached_property
 from heapq import merge
+from math import isfinite
 from operator import add, mul
 
 import torch
@@ -32,7 +33,6 @@ from quivers.core.relations.queries import (
     _trim_paths,
 )
 from quivers.core.relations.topology import RelationTopology, Words
-from quivers.core.signed_log import SignedLogDualSemiring
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +99,37 @@ class PathStatisticRightAction:
     value: torch.Tensor
     tangent: torch.Tensor | None
     missing: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _PathCostCoefficients:
+    """Exact mass and weighted-cost coefficients of a sum of path prefixes."""
+
+    mass: Fraction
+    mass_direction: Fraction
+    weighted_cost: Fraction
+    cost_direction: Fraction
+
+    def __add__(self, other: _PathCostCoefficients) -> _PathCostCoefficients:
+        return _PathCostCoefficients(
+            self.mass + other.mass,
+            self.mass_direction + other.mass_direction,
+            self.weighted_cost + other.weighted_cost,
+            self.cost_direction + other.cost_direction,
+        )
+
+    def extend(
+        self, weight: Fraction, direction: Fraction, cost: Fraction
+    ) -> _PathCostCoefficients:
+        """Append one weighted occurrence with a fixed additive cost."""
+        weighted_cost = self.weighted_cost + cost * self.mass
+        cost_direction = self.cost_direction + cost * self.mass_direction
+        return _PathCostCoefficients(
+            weight * self.mass,
+            weight * self.mass_direction + direction * self.mass,
+            weight * weighted_cost,
+            weight * cost_direction + direction * weighted_cost,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -709,7 +740,7 @@ class _PathWalks:
         ProductiveEpsilonCycleError
             If the explicitly differentiated observation is cyclic.
         FloatingPointError
-            If a required signed log or finite entropy action does not fit.
+            If a required value or finite action is outside working precision.
         """
         if (
             _probability_algebra(weights, algebra) is not MARKOV
@@ -740,7 +771,20 @@ class _PathWalks:
         direction: torch.Tensor,
         groups: tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None],
     ) -> PathStatisticRightAction:
-        """Contract a signed dual numerator over the original marked events.
+        """Sum the exact dyadic first-order coefficients on the observed DAG.
+
+        Each topological state accumulates the mass and its first-order
+        coefficient, and the same two coefficients weighted by additive
+        path cost. Extension multiplies the mass by the occurrence's
+        weight and adds its cost before multiplying the moment. The
+        product rule preserves a reachable zero with a nonzero direction.
+        Only the final normalized value and action are rounded.
+
+        There are a constant number of rational operations per observed
+        state and occurrence, with one row per pending state. The
+        coefficient bit sizes also depend on path length, input exponents,
+        and the logarithm of prefix multiplicity. The graph limits do
+        not bound runtime in machine-word arithmetic steps.
 
         Parameters
         ----------
@@ -759,50 +803,81 @@ class _PathWalks:
         ValueError
             If the cost tensors or the path normalizer are invalid.
         FloatingPointError
-            If the signed log reduction cannot resolve the result.
+            If a result overflows or a nonzero result rounds to zero.
         """
-        carrier = SignedLogDualSemiring()
-        dual = carrier.from_linear(weights, direction)
-        total, prefix = self._forward.evaluate_acyclic(dual, carrier)
-        primal, _ = carrier.parts(total)
-        _require_normalizer(primal[1], LOG_PROB)
-        _, suffix = self._backward.evaluate_acyclic(dual, carrier)
-        events = self._events
-        unit = carrier.unit_like((1,), dual)
-        masses = carrier.tensor_op(
-            carrier.tensor_op(
-                _take(torch.cat((prefix, unit)), events.prefix),
-                _take(dual, events.slots),
-            ),
-            _take(torch.cat((suffix, unit)), events.suffix),
-        )
-        sizes = (
-            len(self._topology.initial),
-            len(self._topology.arcs),
-            len(self._topology.final),
-        )
-        rows = []
-        for group, size, indices in zip(
-            groups, sizes, events.original_ids, strict=True
-        ):
+        topology = self._topology
+        sizes = (len(topology.initial), len(topology.arcs), len(topology.final))
+        costs: list[tuple[Fraction, ...]] = []
+        for group, size in zip(groups, sizes, strict=True):
             if group is None:
-                rows.append(weights.new_zeros(len(indices)))
-            else:
-                if (
-                    group.shape != (size,)
-                    or group.dtype != weights.dtype
-                    or group.device != weights.device
-                    or not bool(torch.isfinite(group).all())
-                ):
-                    raise ValueError(
-                        "path right action needs one fixed float64 cost per occurrence"
-                    )
-                rows.append(_take(group.detach(), indices))
-        costs = torch.cat(rows)
-        features = carrier.from_linear(costs, torch.zeros_like(costs))
-        numerator = carrier.join(carrier.tensor_op(masses, features), dim=0)
-        value, tangent = carrier.to_linear(carrier.positive_quotient(numerator, total))
-        return PathStatisticRightAction(value, tangent)
+                costs.append(())
+                continue
+            if (
+                group.shape != (size,)
+                or group.dtype != weights.dtype
+                or group.device != weights.device
+                or not bool(torch.isfinite(group).all())
+            ):
+                raise ValueError(
+                    "path right action needs one fixed float64 cost per occurrence"
+                )
+            costs.append(tuple(map(Fraction.from_float, group.detach().tolist())))
+        start_costs, arc_costs, end_costs = costs
+        primals = tuple(map(Fraction.from_float, weights.tolist()))
+        tangents = tuple(map(Fraction.from_float, direction.tolist()))
+
+        zero = Fraction()
+        empty = _PathCostCoefficients(zero, zero, zero, zero)
+        unit = _PathCostCoefficients(Fraction(1), zero, zero, zero)
+        starts = (
+            {
+                mark.state: cost
+                for mark, cost in zip(topology.initial, start_costs, strict=True)
+            }
+            if start_costs
+            else {}
+        )
+        ends = (
+            {
+                mark.state: cost
+                for mark, cost in zip(topology.final, end_costs, strict=True)
+            }
+            if end_costs
+            else {}
+        )
+        prefixes: dict[int, _PathCostCoefficients] = {}
+        for state, slot in self._initial:
+            cost = starts.get(self._original[state], zero)
+            prefixes[state] = unit.extend(primals[slot], tangents[slot], cost)
+        total = empty
+        for state in self._order:
+            prefix = prefixes.pop(state, empty)
+            for target, arc_id in self._arcs[state]:
+                slot = topology.arcs[arc_id].weight
+                cost = arc_costs[arc_id] if arc_costs else zero
+                extended = prefix.extend(primals[slot], tangents[slot], cost)
+                prefixes[target] = prefixes.get(target, empty) + extended
+            if (slot := self._final.get(state)) is not None:
+                cost = ends.get(self._original[state], zero)
+                total += prefix.extend(primals[slot], tangents[slot], cost)
+
+        if total.mass <= 0:
+            raise ValueError("path operation requires a positive finite normalizer")
+        mean = total.weighted_cost / total.mass
+        action = (total.cost_direction - mean * total.mass_direction) / total.mass
+        rounded: list[torch.Tensor] = []
+        for name, exact in (("value", mean), ("tangent", action)):
+            message = (
+                f"path expected cost {name} cannot be represented in linear float64"
+            )
+            try:
+                value = float(exact)
+            except OverflowError as error:
+                raise FloatingPointError(message) from error
+            if not isfinite(value) or (value == 0 and exact):
+                raise FloatingPointError(message)
+            rounded.append(weights.new_tensor(value))
+        return PathStatisticRightAction(value=rounded[0], tangent=rounded[1])
 
     def _entropy_right_action(
         self, weights: torch.Tensor, direction: torch.Tensor

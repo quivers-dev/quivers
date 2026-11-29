@@ -1,13 +1,13 @@
 """Affine raw Markov actions use the checked fixed query's actual occurrences."""
 
 from fractions import Fraction
-from math import log
+from math import inf, log, nextafter
 
 import pytest
 import torch
 
 from quivers.core.algebras import LOG_PROB, MARKOV
-from quivers.core.relations import ProductiveEpsilonCycleError
+from quivers.core.relations import ProductiveEpsilonCycleError, RelationLimitError
 from quivers.qiec import (
     CoreRuntimeProvider,
     FixedRelationCostRequest,
@@ -246,3 +246,131 @@ def test_log_and_complement_coordinates_keep_the_existing_native_contract():
 
     with pytest.raises(ValueError, match="fixed entropy or cost request"):
         _provider(observation, parameters).path_statistic_right_action({})
+
+
+def test_cost_action_distinguishes_dyadics_with_the_same_float64_log():
+    observation, parameters, (a_id, b_id, _) = _ambiguous_request(MARKOV)
+    with torch.no_grad():
+        parameters[a_id].fill_(1)
+        parameters[b_id].zero_()
+    low = 2.0**500
+    high = nextafter(low, inf)
+    encoded = torch.tensor([low, high], dtype=torch.float64).log()
+    assert low != high and encoded[0] == encoded[1]
+    request = _cost(observation).with_(
+        initial_costs=None, arc_costs=(high, -low, 0.0), final_costs=None
+    )
+    result = _provider(request, parameters).path_statistic_right_action({b_id: 1.0})
+    # The two positive routes have tied unit masses and distinct opposing
+    # costs. The third route opens with zero cost and adds to the denominator.
+    difference = Fraction.from_float(high) - Fraction.from_float(low)
+    assert float(result.value) == float(difference / 2)
+    assert float(result.tangent) == float(-difference / 4)
+
+
+def test_cost_action_rounds_only_the_final_value_and_direction():
+    observation, parameters, (a_id, b_id, _) = _ambiguous_request(MARKOV)
+    with torch.no_grad():
+        parameters[a_id].fill_(1)
+        parameters[b_id].fill_(1)
+    minimum = nextafter(0.0, 1.0)
+    request = _cost(observation).with_(
+        initial_costs=None, arc_costs=(-minimum, -minimum, 0.0), final_costs=None
+    )
+    result = _provider(request, parameters).path_statistic_right_action({})
+    # The exact mean is two thirds of the smallest subnormal, with negative sign.
+    assert result.value.dtype == torch.float64
+    assert result.value.device == parameters[a_id].device
+    assert float(result.value) == -minimum
+    assert float(result.tangent) == 0
+
+    underflow = request.with_(arc_costs=(minimum, 0.0, 0.0))
+    with pytest.raises(
+        FloatingPointError, match="value.*represented in linear float64"
+    ):
+        _provider(underflow, parameters).path_statistic_right_action({})
+
+    with torch.no_grad():
+        parameters[b_id].zero_()
+    tiny_direction = request.with_(arc_costs=(0.0, 0.0, minimum))
+    with pytest.raises(
+        FloatingPointError, match="tangent.*represented in linear float64"
+    ):
+        _provider(tiny_direction, parameters).path_statistic_right_action({b_id: 0.5})
+
+    largest = torch.finfo(torch.float64).max
+    overflow = request.with_(initial_costs=(largest,), final_costs=(largest,))
+    with pytest.raises(
+        FloatingPointError, match="value.*represented in linear float64"
+    ):
+        _provider(overflow, parameters).path_statistic_right_action({})
+
+
+def test_cost_action_uses_original_marks_and_every_observed_arc_occurrence():
+    observation, parameters, (a_id, b_id, unit) = _ambiguous_request(MARKOV)
+    bridge = ParameterId.derive("observed cost bridge")
+    parameters[bridge] = torch.tensor(0.0, dtype=torch.float64)
+    with torch.no_grad():
+        parameters[a_id].fill_(0.5)
+        parameters[b_id].fill_(0.25)
+    relation = observation.relation.with_(
+        n_states=2,
+        arcs=((0, 0, (0, 0), 0), (1, 1, (0, 0), 1), (0, 1, (0, 0), 2)),
+        initial=((1, 3), (0, 3)),
+        final=((1, 3), (0, 3)),
+        weight_names=("a", "b", "bridge", "unit"),
+        weight_parameters=(a_id, b_id, bridge, unit),
+    )
+    request = _cost(observation).with_(
+        relation=relation,
+        words=((0, 0), (0, 0)),
+        initial_costs=(13.0, -3.0),
+        arc_costs=(1.0, -4.0, 7.0),
+        final_costs=(-2.0, 5.0),
+    )
+    actual = _provider(request, parameters).path_statistic_right_action({bridge: 1.0})
+    # The four two-step paths have costs 3, 4, 3 and -2. The original
+    # loop occurrence for each stay appears at both observed offsets.
+    masses = (Fraction(1, 16), Fraction(1, 4), 0, 0)
+    tangents = (0, 0, Fraction(1, 2), Fraction(1, 4))
+    costs = (3, 4, 3, -2)
+    mean = sum(m * c for m, c in zip(masses, costs, strict=True)) / sum(masses)
+    action = sum(d * (c - mean) for d, c in zip(tangents, costs, strict=True)) / sum(
+        masses
+    )
+    assert float(actual.value) == float(mean)
+    assert float(actual.tangent) == float(action)
+
+
+def test_cost_action_keeps_topology_limits_with_exponentially_many_paths():
+    observation, parameters, (a_id, b_id, unit) = _ambiguous_request(MARKOV)
+    length = 64
+    relation = observation.relation.with_(
+        n_states=length + 1,
+        arcs=tuple(
+            (step, step + 1, (None, None), slot)
+            for step in range(length)
+            for slot in (0, 1)
+        ),
+        initial=((0, 2),),
+        final=((length, 2),),
+        weight_names=("a", "b", "unit"),
+        weight_parameters=(a_id, b_id, unit),
+    )
+    request = _cost(observation).with_(
+        relation=relation,
+        words=((), ()),
+        initial_costs=None,
+        final_costs=None,
+        arc_costs=(0.0, 1.0) * length,
+        max_states=length + 1,
+        max_work=2 * length,
+    )
+    result = _provider(request, parameters).path_statistic_right_action({b_id: 1.0})
+    # The choices at every layer are independent under the normalized path law.
+    a, b = Fraction(1, 8), Fraction(1, 4)
+    assert float(result.value) == float(length * b / (a + b))
+    assert float(result.tangent) == float(length * a / (a + b) ** 2)
+    below = request.with_(max_work=request.max_work - 1)
+    with pytest.raises(RelationLimitError, match="exceeds max_work"):
+        _provider(below, parameters).path_statistic_right_action({b_id: 1.0})
