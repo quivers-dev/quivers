@@ -20,7 +20,7 @@ from quivers.qiec import (
     exact_jvp,
     loads,
 )
-from quivers.transpile import _entry
+from quivers.transpile import _entry, transpile
 
 _SCALARS = """\
 define ratio(x : Real, y : Real) : Real !{} =
@@ -255,3 +255,28 @@ def test_missing_source_rule_refuses_explicit_lookup():
     compiler = _compile("")
     with pytest.raises(ValueError, match="unknown authored derivative rule"):
         compiler.authored_derivative_rule("ratio_rule")
+
+
+def test_public_target_emits_identical_bytes_with_an_authored_rule(monkeypatch):
+    program = """\
+object Obs : FinSet 4
+
+program public_model : Obs -> Obs
+    sample x <- Normal(loc=0.0, scale=1.0)
+    return x
+
+export public_model
+"""
+    source = _SCALARS + program
+    original = transpile(parse(source), target="pyro")
+    assert b"def model" in original and b"def qiec_ratio" in original
+    assert transpile(parse(source + _CLAIM), target="pyro") == original
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("invalid derivative claim reached the emitter")
+
+    monkeypatch.setattr(_entry, "_emit_target", unexpected)
+    altered = _CLAIM.replace("jvp=push", "jvp=unowned")
+    with pytest.raises(QiecDiagnosticError, match="unknown JVP computation") as caught:
+        transpile(parse(source + altered), target="pyro")
+    assert caught.value.code == "qiec-effect-derivative"
