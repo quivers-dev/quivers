@@ -16,7 +16,7 @@ from quivers.qiec.checking import (
 )
 from quivers.qiec.coverage import constructor_skolems
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
-from quivers.qiec.effects import ComputationType, EffectRow
+from quivers.qiec.effects import EMPTY_ROW, ComputationType, EffectRow
 from quivers.qiec.identifiers import (
     ComputationId,
     ConstructorId,
@@ -51,6 +51,8 @@ from quivers.qiec.terms import (
 from quivers.qiec.types import (
     BOOL,
     IndexConstructor,
+    IndexLiteral,
+    IndexTerm,
     IndexVariable,
     StaticArgument,
     TypeApplication,
@@ -351,6 +353,69 @@ def prepare_closed_interpretation(
     )
 
 
+def _plain_category_index(term: IndexTerm) -> bool:
+    """Check the closed index forms of a plain grounded category.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        The index beneath a modal category constructor.
+
+    Returns
+    -------
+    bool
+        Whether it uses only closed atoms and ordinary category constructors.
+    """
+    if isinstance(term, IndexLiteral):
+        return True
+    if not isinstance(term, IndexConstructor):
+        return False
+    return not term.arguments or (
+        term.name in {"fwd_slash", "bwd_slash", "product"}
+        and all(_plain_category_index(argument) for argument in term.arguments)
+    )
+
+
+def _modal_map_rules(
+    presentation: RulePresentation, prefix: str
+) -> tuple[ConstructorId, ...]:
+    """Find ground equal-span rules mapping payloads beneath the same prefix.
+
+    Parameters
+    ----------
+    presentation : RulePresentation
+        The nominal checked rule family.
+    prefix : str
+        Its selected modal category constructor.
+
+    Returns
+    -------
+    tuple of ConstructorId
+        The existing unary proof constructors interpreting pure maps.
+    """
+    maps = []
+    for rule in presentation.rules:
+        if len(rule.premises) != 1:
+            continue
+        before, after = rule.premises[0].judgment, rule.conclusion
+        if (
+            before.family != after.family
+            or len(before.arguments) != 3
+            or len(after.arguments) != 3
+            or before.arguments[:2] != after.arguments[:2]
+        ):
+            continue
+        if all(
+            isinstance(category, IndexConstructor)
+            and category.name == prefix
+            and len(category.arguments) == 1
+            and _plain_category_index(category.arguments[0])
+            for category in (before.arguments[2], after.arguments[2])
+        ):
+            maps.append(rule.id)
+    return tuple(maps)
+
+
 def _check_prefix_scope(
     scope: PrefixScopeInterpretationDecl,
     presentation: RulePresentation,
@@ -424,6 +489,12 @@ def _check_prefix_scope(
     ):
         raise KernelError("prefix scope needs the exact forward application")
     operation = operations[scope.application].computation
+    if any(
+        operations[router].computation.telescope
+        or operations[router].computation.effects != EMPTY_ROW
+        for router in _modal_map_rules(presentation, scope.prefix)
+    ):
+        raise KernelError("a grounded modal map needs a monomorphic pure action")
     if (
         carriers[family] != BOOL
         or operation.telescope

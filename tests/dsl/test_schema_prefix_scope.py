@@ -413,3 +413,176 @@ def test_public_target_preserves_the_existing_native_proof_boundary():
     with pytest.raises(UnsupportedConstruct, match="deduction-outcomes") as error:
         transpile(parse(_PARSER + _SCOPE), target="pyro")
     assert "qiec:capability:deduction-outcomes:judge" in error.value.kinds
+
+
+def _modal_map_source():
+    parser = _PARSER.replace(
+        "define chart",
+        "schema mapped[X : Cat] : diamond(S/S) -> diamond(S)\ndefine chart",
+    ).replace(
+        "modal_application, modal_elimination]",
+        "modal_application, modal_elimination, mapped]",
+    )
+    scope = _SCOPE.replace(
+        "    rule unary_3 = pass",
+        "    rule unary_3 = pass\n    rule unary_4 = invert",
+    ).replace(
+        "define pass(x : Bool)",
+        "define invert(x : Bool) : Bool !{} =\n"
+        "    if x then\n        return false\n    else\n        return true\n\n"
+        "define pass(x : Bool)",
+    )
+    return parser + scope
+
+
+_MAP_ENTRIES = """
+program enumerate : Token -> Out
+    let rows = parse_proofs(chart, sentence, 16)
+    return rows
+
+program evaluate(proof : chart__SpanProof(0, 1, S), p : Real) : Token -> Out
+    let value <- scoped[0, 1, S](proof, p)
+    return value
+"""
+
+
+def test_modal_map_is_one_ground_rule_and_one_pure_action():
+    from quivers.qiec._proof_interpretation import _modal_map_rules
+    from quivers.qiec.evaluator import RuntimeConstructor
+
+    compiler, module = _compile(_modal_map_source() + _MAP_ENTRIES)
+    binding = loads(dumps(_binding(compiler)))
+    module = loads(dumps(module))
+    binding.validate(module)
+    (map_id,) = _modal_map_rules(binding.presentation, binding.interpretation.prefix)
+    ids = binding.presentation.constructors_by_id
+    assert ids[map_id].name == "chart__rule_unary_4"
+
+    result = run_program(module, "enumerate", data={"sentence": ("verb",)}, sites={})
+    rows = result.value
+    selected = []
+    while isinstance(rows, RuntimeConstructor) and rows.fields:
+        proof, weight, rows = rows.fields
+        assert isinstance(proof, RuntimeConstructor)
+        inner = proof.fields[0]
+        if isinstance(inner, RuntimeConstructor) and inner.constructor == map_id:
+            selected.append((proof, weight))
+    ((mapped, weight),) = selected
+    assert float(weight) == 0.0
+
+    lexical = next(item for item in module.computations if item.name == "read_word")
+    (site,) = (
+        str(term.request.origin.static_site)
+        for term in _subterms(lexical.body)
+        if isinstance(term, Perform)
+        and term.request.operation == RANDOM_SAMPLE
+        and isinstance(term.request.arguments[0], SiteValue)
+        and term.request.arguments[0].label == "written"
+    )
+    expected_address = (
+        site,
+        tuple(
+            ("call", frame)
+            for frame in (
+                "evaluate#1",
+                "scoped#2",
+                "meaning#3",
+                "meaning#4",
+                "read_word#6",
+            )
+        ),
+        (),
+    )
+    p = torch.tensor(3 / 8, dtype=torch.float64, requires_grad=True)
+    terms = []
+    for choice in (False, True):
+        evaluated = run_program(
+            module,
+            "evaluate",
+            data={"proof": mapped, "p": p},
+            sites={"written": choice},
+            distributions=TensorBackend(),
+        )
+        assert bool(evaluated.value) == (not choice)
+        event_mass = evaluated.log_joint.exp()
+        assert event_mass.item() == pytest.approx(3 / 8 if choice else 5 / 8)
+        terms.append(evaluated.value * event_mass)
+        events = evaluated.result.trace
+        assert _sample_addresses(
+            tuple(
+                event.detail for event in events if event.event == "operation.requested"
+            )
+        ) == (expected_address,)
+        map_calls = [
+            event.detail["serial"]
+            for event in events
+            if event.event == "call.entered" and event.detail["computation"] == "invert"
+        ]
+        assert map_calls == [7]
+    mean = sum(terms)
+    assert float(mean.detach()) == pytest.approx(5 / 8)
+    assert torch.autograd.grad(mean, p)[0].item() == pytest.approx(-1)
+
+
+def test_modal_map_requires_unique_ground_owner_and_actual_purity():
+    source = _modal_map_source()
+    with pytest.raises(
+        ValueError, match="grounded modal map needs one original schema owner"
+    ):
+        _compile(source.replace(", mapped]", ", mapped, mapped]"))
+    impure = source.replace(
+        "    if x then\n        return false\n    else\n        return true\n\ndefine pass",
+        "    handle other_cell with thread(false) in\n"
+        "        perform other_cell.read()\n\ndefine pass",
+    )
+    with pytest.raises(
+        ValueError, match="application or map is outside pure finite actions"
+    ):
+        _compile(impure)
+
+
+def test_modal_map_uses_the_registered_category_inventory():
+    from quivers.dsl.parser import parse
+    from quivers.dsl.ast_nodes import SchemaDecl
+    from quivers.stochastic.categories import (
+        AtomicCategory,
+        CategorySystem,
+        ModalCategory,
+        SlashCategory,
+    )
+    from quivers.stochastic.schema import PatternUnarySchema
+
+    (decl,) = parse("schema mapped[X : Cat] : diamond(S/S) -> diamond(S)").statements
+    assert isinstance(decl, SchemaDecl)
+    mapper = PatternUnarySchema(decl.domain, decl.codomain, frozenset({"X"}))
+    s = AtomicCategory(name="S")
+    argument = ModalCategory(
+        modality="◇", inner=SlashCategory(result=s, argument=s, direction="/")
+    )
+    expected = ModalCategory(modality="◇", inner=s)
+    assert mapper.match(argument, CategorySystem([argument, expected])) == []
+    registered = CategorySystem.from_generators(["S"], ["slash", "diamond"], 2)
+    assert mapper.match(argument, registered) == [expected]
+
+
+def test_modal_map_keeps_the_exact_unary_cycle_refusal():
+    source = (
+        _modal_map_source()
+        .replace(
+            "define chart",
+            "schema undo[X : Cat] : diamond(S) -> diamond(S/S)\ndefine chart",
+        )
+        .replace(", mapped]", ", mapped, undo]")
+    )
+    with pytest.raises(ValueError, match="unary rules that cycle"):
+        _compile(source)
+
+
+def test_scoped_modal_map_requires_closed_payloads():
+    source = _modal_map_source().replace(
+        "diamond(S/S) -> diamond(S)", "diamond(X) -> diamond(S)"
+    )
+    with pytest.raises(
+        ValueError, match="registered modal map under pre_fold needs closed"
+    ):
+        _compile(source)

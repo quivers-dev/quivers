@@ -1786,6 +1786,19 @@ class _DeductionElaboration:
                         schema.domain, schema.codomain, variables, schema.name
                     )
             if prefix_options:
+                if (
+                    isinstance(piece, PatternUnarySchema)
+                    and piece._modal_endpoints is not None
+                ):
+                    modality, premise, conclusion = piece._modal_endpoints
+                    if modality in categories._modal_patterns and (
+                        premise is None or conclusion is None
+                    ):
+                        self._fail(
+                            schema,
+                            "a registered modal map under pre_fold needs closed plain payloads",
+                            code="qiec-interpretation",
+                        )
                 ground = piece(categories)
                 instances.append((name, ground))
                 rule_system = ground if rule_system is None else rule_system + ground
@@ -1832,6 +1845,13 @@ class _DeductionElaboration:
             )
         chain = _longest_unary_chain(rule_system.unary_rules, len(category_patterns))
         if chain is None:
+            if prefix_options:
+                self._fail(
+                    definition,
+                    f"schema parser {definition.name!r} has unary rules that cycle; "
+                    "a checked pre_fold needs a finite ground proof graph",
+                    code="qiec-interpretation",
+                )
             if not self.source.elaborate_programs:
                 # Lowered again after the gap below: the module keeps its
                 # other declarations and records the gap.

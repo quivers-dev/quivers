@@ -12,6 +12,7 @@ from quivers.qiec._models import QiecModel
 from quivers.qiec._proof_interpretation import (
     PrefixScopeInterpretationDecl,
     PrefoldInterpretationDecl,
+    _modal_map_rules,
     _prefold_arity,
     prepare_closed_interpretation,
 )
@@ -254,15 +255,26 @@ class ClosedInterpretationBinding(QiecModel):
             from quivers.qiec.laws import FiniteLawUnsupported
 
             _check_prefix_handler(registry, policy.handler)
-            identity = dict(policy.operations).get(policy.application)
-            action = computations.get(identity) if identity is not None else None
-            if action is None:
-                raise RuleError("prefix scope needs its checked application operation")
+            selected = dict(policy.operations)
+            actions = []
+            for constructor in (
+                policy.application,
+                *_modal_map_rules(self.presentation, policy.prefix),
+            ):
+                identity = selected.get(constructor)
+                action = computations.get(identity) if identity is not None else None
+                if action is None:
+                    raise RuleError(
+                        "prefix scope needs its checked application and map actions"
+                    )
+                actions.append(action)
             try:
-                _require_pure_factors((action,), computations, require_acyclic=True)
+                _require_pure_factors(
+                    tuple(actions), computations, require_acyclic=True
+                )
             except FiniteLawUnsupported as error:
                 raise RuleError(
-                    f"prefix scope application is outside pure finite actions: {error}"
+                    f"prefix scope application or map is outside pure finite actions: {error}"
                 ) from error
             return
         if not isinstance(policy, PrefoldInterpretationDecl):

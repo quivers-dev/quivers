@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from quivers.dsl.ast_nodes import OptionCall, OptionEntry, OptionName
-from quivers.stochastic.categories import AtomicCategory, ModalCategory, SlashCategory
+from quivers.stochastic.categories import (
+    AtomicCategory,
+    Category,
+    ModalCategory,
+    ProductCategory,
+    SlashCategory,
+    UnitCategory,
+)
 
 if TYPE_CHECKING:
     from quivers.stochastic._rule_system import RuleSystem
@@ -46,6 +54,26 @@ def _schema_prefix_option(option: OptionEntry) -> bool:
         and value.func == "diamond"
         and len(value.args) == 5
     )
+
+
+def _plain_category(category: Category) -> bool:
+    """Check that a concrete payload uses only plain category constructors.
+
+    Parameters
+    ----------
+    category
+        A grounded category beneath the selected modality.
+
+    Returns
+    -------
+    bool
+        Whether it contains no modal category.
+    """
+    if isinstance(category, SlashCategory):
+        return _plain_category(category.result) and _plain_category(category.argument)
+    if isinstance(category, ProductCategory):
+        return _plain_category(category.left) and _plain_category(category.right)
+    return isinstance(category, AtomicCategory | UnitCategory)
 
 
 def _ground_schema_prefix(
@@ -125,6 +153,18 @@ def _ground_schema_prefix(
         raise ValueError(
             "the selected modal application and elimination need unique original schema owners"
         )
+    counts = Counter(row for _, piece in pieces for row in piece.unary_rules)
+    for (parent, child), count in counts.items():
+        out, inp = categories[parent], categories[child]
+        if (
+            isinstance(out, ModalCategory)
+            and isinstance(inp, ModalCategory)
+            and out.modality == inp.modality == modality
+            and _plain_category(out.inner)
+            and _plain_category(inp.inner)
+            and count != 1
+        ):
+            raise ValueError("a grounded modal map needs one original schema owner")
     return _SchemaPrefix(
         f"binary_{rules.binary_rules.index(application)}",
         f"unary_{rules.unary_rules.index(elimination)}",
