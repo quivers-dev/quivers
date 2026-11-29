@@ -21,6 +21,7 @@
   "algebra"
   "arc"
   "as"
+  "at"
   "atoms"
   "attention"
   "authored"
@@ -63,6 +64,7 @@
   "else"
   "encoder"
   "eps"
+  "estimator"
   "expected_path_cost"
   "export"
   "factor"
@@ -461,6 +463,10 @@
 (qiec_operation_decl name: (identifier) @function.method)
 (effect_instance_decl name: (identifier) @variable)
 (effect_law_decl name: (identifier) @function)
+(effect_law_owner_decl owner: (identifier) @function)
+(effect_site_estimator name: (identifier) @function)
+(effect_site_estimator site: (string) @string)
+(effect_site_estimator method: (identifier) @constant)
 (scoped_operation_decl name: (identifier) @function)
 (handler_decl name: (identifier) @function)
 (qiec_handler_operation_clause operation: (identifier) @function.method)
