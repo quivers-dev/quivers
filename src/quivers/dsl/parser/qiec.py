@@ -32,6 +32,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecEffectDecl,
     QiecEffectInstanceDecl,
     QiecEffectLawDecl,
+    QiecRationalDerivativeDecl,
     QiecScopedOperationDecl,
     QiecHandlerInterchangeDecl,
     QiecEffectRef,
@@ -400,12 +401,35 @@ def _walk_scoped_operation(
 
 def _walk_effect_law(
     t: _Tree, vid: str, docs: tuple[str, ...], line: int, col: int
-) -> QiecEffectLawDecl | QiecHandlerInterchangeDecl:
-    """Read a nominal equation or finite interchange from the shared option block."""
+) -> QiecEffectLawDecl | QiecHandlerInterchangeDecl | QiecRationalDerivativeDecl:
+    """Read a nominal claim from the shared effect law option block.
+
+    Parameters
+    ----------
+    t : _Tree
+        The indexed parsed source tree.
+    vid : str
+        The effect law vertex.
+    docs : tuple of str
+        Doc comments attached to the declaration.
+    line, col : int
+        The declaration's source location.
+
+    Returns
+    -------
+    QiecEffectLawDecl or QiecHandlerInterchangeDecl or QiecRationalDerivativeDecl
+        The equation, interchange, or derivative claim in authored order.
+
+    Raises
+    ------
+    ParseError
+        If the options do not describe one valid claim.
+    """
     keys = ("instance", "operations", "left", "right", "handlers")
+    derivative_keys = ("primal", "jvp", "vjp")
     options: dict[str, OptionEntry] = {}
     for entry in _walk_option_block(t, _required_field(t, vid, "options")):
-        if entry.key not in (*keys, "method", "interchange"):
+        if entry.key not in (*keys, *derivative_keys, "method", "interchange"):
             raise ParseError(
                 f"unexpected effect law option {entry.key!r} at line "
                 f"{entry.line}, col {entry.col}"
@@ -440,6 +464,36 @@ def _walk_effect_law(
         raise ParseError(
             f"effect law option {key!r} needs a nonempty distinct identifier list at "
             f"line {entry.line}, col {entry.col}"
+        )
+
+    if any(key in options for key in derivative_keys):
+        if (
+            set(options).difference(derivative_keys)
+            or "primal" not in options
+            or not ("jvp" in options or "vjp" in options)
+        ):
+            raise ParseError(
+                "an effect law derivative needs primal and at least one of jvp or "
+                f"vjp, with no other options, at line {line}, col {col}"
+            )
+        vjp = None
+        if (entry := options.get("vjp")) is not None:
+            value = entry.value
+            items = value.items if isinstance(value, OptionList) else None
+            if items is None or not all(isinstance(item, OptionName) for item in items):
+                raise ParseError(
+                    "effect law option 'vjp' needs an ordered identifier list "
+                    f"at line {entry.line}, col {entry.col}"
+                )
+            vjp = tuple(item.value for item in items if isinstance(item, OptionName))
+        return QiecRationalDerivativeDecl(
+            name=_field_text(t, vid, "name"),
+            primal=name("primal"),
+            jvp=name("jvp") if "jvp" in options else None,
+            vjp=vjp,
+            docs=docs,
+            line=line,
+            col=col,
         )
 
     if "interchange" in options:

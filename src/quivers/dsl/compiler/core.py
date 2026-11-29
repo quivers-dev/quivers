@@ -54,6 +54,7 @@ from quivers.dsl.compiler.resolution import _ResolutionMixin
 from quivers.dsl.compiler.expressions import _ExpressionsMixin
 from quivers.dsl.program_elaboration import GAP_CODE
 from quivers.dsl._effect_law_declarations import (
+    _authored_derivative_rules,
     _authored_effect_interchanges,
     _authored_effect_law_obligations,
 )
@@ -70,6 +71,7 @@ from quivers.qiec import (
     PackedBooleanInterpretationBinding,
     QiecModule,
 )
+from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.effect_law_schema import (
     EffectLawBundle,
     EffectLawEvidence,
@@ -506,6 +508,36 @@ class Compiler(
                 )
             )
         return entry_point(module, name)
+
+    def authored_derivative_rule(self, name: str) -> RationalDerivativeDeclaration:
+        """Resolve a source claim's scalar derivative actions by checked identity.
+
+        Parameters
+        ----------
+        name : str
+            The module-local name in the authored effect law declaration.
+
+        Returns
+        -------
+        RationalDerivativeDeclaration
+            The named primal and actions in the checked source. Use the
+            derivative checker or an effect plan request to check the formulas.
+
+        Raises
+        ------
+        ValueError
+            If the checked source has no derivative declaration of this name.
+        QiecDiagnosticError
+            If the source fails to lower or names an unknown computation.
+        """
+        module = self.qiec_module
+        if self._qiec_source is not None and module is not None:
+            rules = _authored_derivative_rules(
+                self._qiec_source, module, self._qiec_file_path
+            )
+            if name in rules:
+                return rules[name]
+        raise ValueError(f"unknown authored derivative rule `{name}`")
 
     def effect_plan(
         self,
