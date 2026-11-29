@@ -710,8 +710,8 @@ when its captured continuation owns an active mutable handler or a
 lifecycle with observer hooks. The usage check of an explicitly supplied
 foreign callback remains at the callback's return.
 
-A checked QIEC clause can declare `ResumptionInterval(minimum=1, maximum=2)`
-for native execution. The isolated named installation handles one request
+A QVR clause written with `resumes [1, 2]` lowers to
+`ResumptionInterval(minimum=1, maximum=2)` for native execution. The isolated named installation handles one request
 to the declared nominal operation with the identity return. Its clause and
 resumed suffix use Booleans, unit and their products with local bindings and
 conditionals. The checker adds usage bounds across sequential terms and

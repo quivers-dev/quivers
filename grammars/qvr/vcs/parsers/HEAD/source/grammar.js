@@ -347,7 +347,7 @@ module.exports = grammar({
         ')',
       )),
       'resumes',
-      field('grade', $.qiec_resumption_grade),
+      field('grade', choice($.qiec_resumption_grade, $.qiec_resumption_interval)),
       choice(
         $._newline,
         seq(
@@ -376,6 +376,9 @@ module.exports = grammar({
     qiec_weighted_total_head: _ => token(/total[ \t]+[a-zA-Z_][a-zA-Z0-9_]*[ \t]*:/),
 
     qiec_resumption_grade: _ => choice('0', 'aff', '1', 'omega'),
+    qiec_resumption_interval: $ => seq(
+      '[', field('lower', $.integer), ',', field('upper', $.integer), ']',
+    ),
 
     /* ``define`` remains the language's binding keyword. The typed
      * computation header makes this alternative disjoint from the existing

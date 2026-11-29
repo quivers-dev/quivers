@@ -194,6 +194,7 @@ from quivers.qiec import (
     Perform,
     QiecModule,
     ResumptionGrade,
+    ResumptionInterval,
     Return,
     RowEntry,
     RowVariable,
@@ -2203,6 +2204,7 @@ class _Elaborator(
                     )
                     self._expected_result = None
                     continue
+                assert isinstance(clause, surface.QiecHandlerOperationClause)
                 if clause.operation in seen_clauses:
                     self._fail(
                         clause,
@@ -2262,6 +2264,15 @@ class _Elaborator(
                         clause.parameters, parameter_types, strict=False
                     )
                 )
+                grade: ResumptionGrade | ResumptionInterval
+                if clause.grade == "interval":
+                    minimum, maximum = clause.bounds
+                    try:
+                        grade = ResumptionInterval(minimum=minimum, maximum=maximum)
+                    except (ValueError, dx.ValidationError) as error:
+                        self._fail_kernel(clause, error, fallback="qiec-resumption")
+                else:
+                    grade = ResumptionGrade(clause.grade)
                 # Inside the body, ``resume`` carries what the operation
                 # supplies and answers the handler's output, performing the
                 # handler's introduced row; the context has to know all
@@ -2281,7 +2292,7 @@ class _Elaborator(
                     )
                     path = (*base, "body")
                     if isinstance(clause.body, surface.QiecWeightedTotal):
-                        if clause.grade != ResumptionGrade.UNRESTRICTED.value:
+                        if grade is not ResumptionGrade.UNRESTRICTED:
                             self._fail(
                                 clause.body,
                                 "weighted total requires resumes omega",
@@ -2298,7 +2309,7 @@ class _Elaborator(
                 clauses.append(
                     HandlerClauseDef(
                         operation=operation.id,
-                        grade=ResumptionGrade(clause.grade),
+                        grade=grade,
                         parameters=parameters,
                         body=body,
                     )

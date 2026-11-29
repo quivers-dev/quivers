@@ -8421,6 +8421,10 @@
           {
             "type": "qiec_resumption_grade",
             "named": true
+          },
+          {
+            "type": "qiec_resumption_interval",
+            "named": true
           }
         ]
       },
@@ -9496,6 +9500,32 @@
     "type": "qiec_resumption_grade",
     "named": true,
     "fields": {}
+  },
+  {
+    "type": "qiec_resumption_interval",
+    "named": true,
+    "fields": {
+      "lower": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "integer",
+            "named": true
+          }
+        ]
+      },
+      "upper": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "integer",
+            "named": true
+          }
+        ]
+      }
+    }
   },
   {
     "type": "qiec_return_computation",

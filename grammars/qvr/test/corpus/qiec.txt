@@ -1046,3 +1046,42 @@ handler legacy for Branch : Bool -> Bool [coverage=total]
       (qiec_call_computation
         (identifier)
         (let_bool)))))
+
+================================================================================
+An authored finite resumption interval retains its two endpoints
+================================================================================
+
+effect Choice
+    ask : Bool
+
+handler bounded for Choice : Bool -> Bool [coverage=total]
+    ask resumes [1, 2] =>
+        resume(false)
+
+---
+
+(source_file
+  (effect_decl
+    (identifier)
+    (qiec_operation_decl
+      (identifier)
+      (qiec_type_name
+        (identifier))))
+  (handler_decl
+    (identifier)
+    (qiec_effect_ref
+      (identifier))
+    (qiec_type_name
+      (identifier))
+    (qiec_type_name
+      (identifier))
+    (qiec_handler_options
+      (qiec_handler_first_option
+        (qiec_handler_coverage_key)))
+    (qiec_handler_operation_clause
+      (identifier)
+      (qiec_resumption_interval
+        (integer)
+        (integer))
+      (qiec_resume_computation
+        (let_bool)))))
