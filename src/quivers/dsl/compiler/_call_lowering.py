@@ -931,7 +931,7 @@ class CallLowering:
         }
         self.cards = cards
         self.occupied = occupied
-        self.computations = Callees(discharge_module(module))
+        self.computations = Callees(discharge_module(module), module)
         self.entries = {item.name: item for item in module.entries}
         entry = self.entries.get(program)
         self.checked_body: Computation | None = next(

@@ -28,8 +28,10 @@ read it, so a handler is discharged for all of them or for none.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping
 from functools import cached_property
+from graphlib import CycleError, TopologicalSorter
 from typing import Literal, cast
 
 import didactic.api as dx
@@ -40,6 +42,7 @@ from quivers.qiec.canonical import sampled_element, tensor_shape, tensor_type
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.declarations import ConstructorDecl
 from quivers.qiec.effects import (
+    EMPTY_ROW,
     EffectDef,
     EffectRequest,
     HandlerClauseDef,
@@ -49,6 +52,7 @@ from quivers.qiec.effects import (
     _has_resumption_interval,
 )
 from quivers.qiec.evidence import BranchGiven, Reflexivity
+from quivers.qiec.handler_carriers import _handler_obstacle
 from quivers.qiec.identifiers import (
     ComputationId,
     ConstructorId,
@@ -77,7 +81,7 @@ from quivers.qiec.module import (
 from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.state_specialization import (
     StateSpecializationUnsupported,
-    specialize_recursive_state,
+    _specialize_state,
 )
 from quivers.qiec.substitution import (
     StaticSubstitution,
@@ -86,6 +90,7 @@ from quivers.qiec.substitution import (
     substitute_type,
 )
 from quivers.qiec.terms import (
+    ApplyPure,
     AttachmentRef,
     Bind,
     Call,
@@ -116,6 +121,7 @@ from quivers.qiec.terms import (
     Return,
     SiteValue,
     TensorValue,
+    TransportValue,
     TupleValue,
     Value,
     Var,
@@ -125,6 +131,9 @@ from quivers.qiec.terms import (
     _RETURN_ADDRESS,
 )
 from quivers.qiec.types import (
+    BOOL,
+    INT,
+    REAL,
     UNIT,
     EffectVariable,
     IndexVariable,
@@ -210,7 +219,8 @@ class DischargeRewrite(QiecModel):
     method : {"handler-discharge", "recursive-state"}
         The checked transformation that replaced the body.
     companions : tuple[ComputationId, ...]
-        First-order computations added by recursive state specialization.
+        First-order computations added by the recursive-state transformation.
+        Companions can also represent acyclic calls or shared pure transitions.
     """
 
     computation: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -563,6 +573,8 @@ class _Fork(QiecModel):
         How each branch ended.
     duplicable
         Whether the conditional may be stated more than once.
+    test_may_fail
+        Whether evaluation of the scrutinee must retain its domain checks.
     """
 
     statements: _Statements = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
@@ -573,6 +585,7 @@ class _Fork(QiecModel):
         opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     duplicable: bool
+    test_may_fail: bool
 
 
 class _Difference(QiecModel):
@@ -632,7 +645,7 @@ type _Term = (
 """A value term or one of the parts a substitution descends into."""
 
 #: The value terms that are read in place rather than bound to a name.
-_ATOMS = (Var, LiteralValue, SiteValue, AttachmentRef, EvidenceValue)
+_ATOMS = (Var, LiteralValue, SiteValue, EvidenceValue)
 
 #: The value variants, as one runtime tuple.
 _VALUES: tuple[type, ...] = tuple(
@@ -846,7 +859,7 @@ def _computation_reads(term: Computation) -> frozenset[str]:
             found |= _read(item.value)
         elif isinstance(item, If):
             found |= _read(item.condition)
-        elif isinstance(item, Call):
+        elif isinstance(item, Call | ApplyPure):
             for argument in item.arguments:
                 found |= _read(argument)
         elif isinstance(item, Perform):
@@ -870,28 +883,86 @@ def _computation_reads(term: Computation) -> frozenset[str]:
     return frozenset(found)
 
 
-def _checks_strict_scalar(term: Computation) -> bool:
-    """Recognize an atomized primitive whose scalar checks must run.
+def _is_immediate(value: Value) -> bool:
+    """Check whether repeated lookup of this value can suppress no failure.
 
     Parameters
     ----------
-    term : Computation
-        The rewritten statement, with checked scalar operations bound by `atom`.
+    value : Value
+        A checked value considered for atomization.
 
     Returns
     -------
     bool
-        Whether the statement checks a partial nominal scalar operation.
+        Whether the value is a lookup or a representable literal.
     """
-    if not isinstance(term, Return) or not isinstance(term.value, PrimitiveApplication):
-        return False
-    signature = PRIMITIVES.get(term.value.name)
-    return (
-        signature is not None
-        and signature.capability
-        in {"strict-scalar-comparison", "strict-scalar-division"}
-        and not signature.total
-    )
+    if not isinstance(value, LiteralValue) or not isinstance(value.value, int):
+        return isinstance(value, _ATOMS)
+    if value.type == INT:
+        return -(1 << 63) <= value.value < (1 << 63)
+    if value.type == REAL:
+        try:
+            float(value.value)
+        except OverflowError:
+            return False
+    return True
+
+
+def _value_may_fail(value: Value) -> bool:
+    """Recognize checked values whose evaluation may fail.
+
+    Parameters
+    ----------
+    value : Value
+        The value in a checked runtime environment.
+
+    Returns
+    -------
+    bool
+        Whether evaluating the value can fail, or its totality is not known.
+    """
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if _is_immediate(item):
+            continue
+        if isinstance(item, PrimitiveApplication):
+            signature = PRIMITIVES.get(item.name)
+            if signature is None or not signature.total:
+                return True
+            pending.extend(item.arguments)
+        elif isinstance(item, TupleValue | TensorValue):
+            pending.extend(item.items)
+        elif isinstance(item, ConstructorValue):
+            pending.extend(item.fields)
+        elif isinstance(item, Projection | TransportValue):
+            pending.append(item.value)
+        elif isinstance(item, ConditionalValue):
+            pending.extend((item.condition, item.then, item.otherwise))
+        elif isinstance(item, LetValue):
+            pending.append(item.body)
+            pending.extend(binding.value for binding in item.bindings)
+        else:
+            return True
+    return False
+
+
+def _checks_definedness(term: Computation) -> bool:
+    """Check whether eliminating a statement can suppress a value failure.
+
+    Parameters
+    ----------
+    term : Computation
+        A rewritten statement.
+
+    Returns
+    -------
+    bool
+        Whether the statement has a value evaluation of unproved totality.
+    """
+    if isinstance(term, Return):
+        return _value_may_fail(term.value)
+    return isinstance(term, If) and _value_may_fail(term.condition)
 
 
 def _can_duplicate(term: Computation) -> bool:
@@ -906,19 +977,20 @@ def _can_duplicate(term: Computation) -> bool:
     -------
     bool
         True when nothing in it introduces a case scope, makes a request,
-        advances a trace ordinal, or makes a strict scalar check.
+        advances a trace ordinal, or checks the domain of a value.
     """
     return not any(
         isinstance(
             item,
-            Case
+            ApplyPure
+            | Case
             | Perform
             | Call
             | CallAddress
             | InstanceAddress
             | HandlerReturnAddress,
         )
-        or _checks_strict_scalar(item)
+        or _checks_definedness(item)
         for item in _subterms(term)
     )
 
@@ -942,8 +1014,8 @@ def _size(term: Computation) -> int:
 def _live(statements: _Statements, reads: frozenset[str]) -> _Statements:
     """The statements a rewritten term keeps.
 
-    Unread values can be dropped. Calls, requests and strict scalar
-    checks are kept even when their results are unused.
+    A returned value can be dropped when unread and proved total. Calls,
+    requests and reached value-domain checks are kept even when unread.
 
     Parameters
     ----------
@@ -963,7 +1035,7 @@ def _live(statements: _Statements, reads: frozenset[str]) -> _Statements:
         if (
             isinstance(first, Return)
             and binder.name not in needed
-            and not _checks_strict_scalar(first)
+            and not _checks_definedness(first)
         ):
             continue
         kept.append((binder, first))
@@ -1256,7 +1328,11 @@ class _Discharger:
             )
         if isinstance(term, Projection):
             source = self.value(term.value, environment)
-            if isinstance(source, TupleValue):
+            if isinstance(source, TupleValue) and not any(
+                _value_may_fail(item)
+                for index, item in enumerate(source.items)
+                if index != term.position
+            ):
                 return source.items[term.position]
             return term.with_(value=source)
         if isinstance(term, Gather):
@@ -1326,7 +1402,7 @@ class _Discharger:
         tuple[tuple[tuple[Local, Computation], ...], Value]
             The bindings made, and the value reading them.
         """
-        if isinstance(value, _ATOMS):
+        if _is_immediate(value):
             return (), value
         if isinstance(value, TupleValue):
             statements: list[tuple[Local, Computation]] = []
@@ -1464,7 +1540,11 @@ class _Discharger:
                 continue
             term = cast(Computation, state)
             if isinstance(term, Return):
-                state = self.value(term.value, environment)
+                value = self.value(term.value, environment)
+                if _value_may_fail(value):
+                    bound, value = self.atom(value, "checked", self.accepts(stack))
+                    made.extend(bound)
+                state = value
             elif isinstance(term, Bind):
                 stack = (
                     _BindFrame(
@@ -1567,6 +1647,23 @@ class _Discharger:
                 )
                 environment = scope
                 state = body
+            elif isinstance(term, ApplyPure):
+                binder = Local(
+                    name=self.fresh(_awaiting(stack, "applied")),
+                    type=term.result_type,
+                )
+                made.append(
+                    (
+                        binder,
+                        term.with_(
+                            arguments=tuple(
+                                self.value(item, environment) for item in term.arguments
+                            )
+                        ),
+                    )
+                )
+                self.count(1)
+                state = Var(local=binder)
             elif isinstance(term, Perform):
                 request = term.request.with_(
                     arguments=tuple(
@@ -1727,6 +1824,9 @@ class _Discharger:
                 if isinstance(condition, LiteralValue):
                     state = term.then if condition.value else term.otherwise
                     continue
+                if _value_may_fail(condition):
+                    bound, condition = self.atom(condition, "condition", BOOL)
+                    made.extend(bound)
                 path = self.branch(
                     tuple(made),
                     _if(condition),
@@ -1744,6 +1844,13 @@ class _Discharger:
             elif isinstance(term, Case):
                 scrutinee = self.value(term.scrutinee, environment)
                 if isinstance(scrutinee, ConstructorValue):
+                    if _value_may_fail(scrutinee):
+                        bound, checked = self.atom(
+                            scrutinee, "field", scrutinee.result_type
+                        )
+                        made.extend(bound)
+                        assert isinstance(checked, ConstructorValue)
+                        scrutinee = checked
                     environment, state = self.matched(term, scrutinee, environment)
                     continue
                 path = self.case(
@@ -2000,7 +2107,13 @@ class _Discharger:
                 term.origin,
             )
         handler = cast(_HandlerFrame, frame.captured[-1])
+        response = self.value(term.value, environment)
         made: list[tuple[Local, Computation]] = []
+        if _value_may_fail(response):
+            bound, response = self.atom(
+                response, "response", self.accepts(frame.captured)
+            )
+            made.extend(bound)
         arguments: list[Value] = []
         for parameter, argument in zip(
             handler.handler.parameters, term.arguments, strict=True
@@ -2036,7 +2149,7 @@ class _Discharger:
             )
         return (
             tuple(made),
-            self.value(term.value, environment),
+            response,
             (*frame.captured[:-1], handler.carrying(tuple(arguments)), *beyond),
             shot_path,
             joins,
@@ -2138,6 +2251,7 @@ class _Discharger:
         resumptions: tuple[int, ...],
         *,
         duplicable: bool,
+        test_may_fail: bool = False,
     ) -> _Path | _Meeting:
         """Reduce the branches of a conditional, and bring them together.
 
@@ -2162,6 +2276,8 @@ class _Discharger:
             The active shot path at the conditional.
         duplicable : bool
             Whether the conditional may be stated more than once.
+        test_may_fail : bool
+            Whether the scrutinee must keep its domain checks.
 
         Returns
         -------
@@ -2192,6 +2308,7 @@ class _Discharger:
                 for body, environment in branches
             ),
             duplicable=duplicable,
+            test_may_fail=test_may_fail,
         )
         for serial in joins:
             path = self.settled(path)
@@ -2322,7 +2439,11 @@ class _Discharger:
                 frame if carried == frame.arguments else frame.carrying(carried)
             )
         stated = self.stated(
-            fork.rebuild, arrivals, differing, duplicable=fork.duplicable
+            fork.rebuild,
+            arrivals,
+            differing,
+            duplicable=fork.duplicable,
+            test_may_fail=fork.test_may_fail,
         )
         # The branches' own statements are charged already, so the
         # conditional is charged for itself and for the copies it makes.
@@ -2419,6 +2540,7 @@ class _Discharger:
         differing: list[_Difference],
         *,
         duplicable: bool,
+        test_may_fail: bool,
     ) -> _Statements:
         """The statements binding what a conditional's branches differ in.
 
@@ -2436,6 +2558,8 @@ class _Discharger:
             The parts.
         duplicable : bool
             Whether the conditional may be stated more than once.
+        test_may_fail : bool
+            Whether evaluating the scrutinee can fail.
 
         Returns
         -------
@@ -2443,7 +2567,9 @@ class _Discharger:
             The statements.
         """
         if not differing:
-            if not any(_live(item.statements, frozenset()) for item in arrivals):
+            if not test_may_fail and not any(
+                _live(item.statements, frozenset()) for item in arrivals
+            ):
                 return ()
             unit = LiteralValue(value=None, type=UNIT)
             binder = Local(name=self.fresh("done"), type=UNIT)
@@ -2654,7 +2780,13 @@ class _Discharger:
             )
 
         path = self.branch(
-            made, rebuild, tuple(branches), stack, resumptions, duplicable=False
+            made,
+            rebuild,
+            tuple(branches),
+            stack,
+            resumptions,
+            duplicable=False,
+            test_may_fail=_value_may_fail(scrutinee),
         )
         if isinstance(path, _Fork) and stack:
             raise _Undischarged(
@@ -3211,12 +3343,145 @@ def _discharged(
     return reduced
 
 
+def _shared_transition_operations(
+    computation: NamedComputation, tables: _Tables
+) -> frozenset[OperationId]:
+    """Find repeated direct requests whose state or abort clauses have a prefix.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The source definition that installs the handler.
+    tables : _Tables
+        The resolved source declarations.
+
+    Returns
+    -------
+    frozenset of OperationId
+        The candidate clauses. State specialization checks the actual
+        address-inert transition body before it emits an application.
+    """
+    installation = computation.body
+    if (
+        not isinstance(installation, Handle)
+        or computation.telescope
+        or computation.type.effects != EMPTY_ROW
+        or installation.static_arguments
+    ):
+        return frozenset()
+    handler = tables.handlers[installation.handler]
+    if (
+        not handler.parameters
+        or _handler_obstacle(handler) is not None
+        or any(
+            clause.grade not in (ResumptionGrade.LINEAR, ResumptionGrade.ZERO)
+            for clause in handler.clauses
+        )
+    ):
+        return frozenset()
+    has_abort = any(clause.grade is ResumptionGrade.ZERO for clause in handler.clauses)
+    requests: Counter[OperationId] = Counter()
+    for term in _subterms(installation.computation):
+        if isinstance(term, Perform):
+            if (
+                term.request.instance != installation.instance
+                or term.request.static_arguments
+            ):
+                return frozenset()
+            requests[term.request.operation] += 1
+        elif not isinstance(term, Bind | Return) and (
+            not has_abort or not isinstance(term, If)
+        ):
+            return frozenset()
+    return frozenset(
+        clause.operation
+        for clause in handler.clauses
+        if requests[clause.operation] > 1 and isinstance(clause.body, Bind)
+    )
+
+
+def _has_shared_state_calls(computation: NamedComputation, tables: _Tables) -> bool:
+    """Check whether ordinary discharge would duplicate a closed state callee.
+
+    Each reachable body is inspected once. The recursive-state transform
+    independently checks its full admission conditions before rewriting.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The original definition.
+    tables : _Tables
+        The checked source definitions indexed by identity.
+
+    Returns
+    -------
+    bool
+        Whether the root installs a state handler and its acyclic handled call
+        graph has more than one source occurrence of a call to one callee.
+    """
+    installation = computation.body
+    if (
+        not isinstance(installation, Handle)
+        or computation.telescope
+        or computation.type.effects != EMPTY_ROW
+        or installation.static_arguments
+    ):
+        return False
+    handler = tables.handlers[installation.handler]
+    if (
+        not handler.parameters
+        or _handler_obstacle(handler) is not None
+        or any(
+            clause.grade not in (ResumptionGrade.LINEAR, ResumptionGrade.ZERO)
+            for clause in handler.clauses
+        )
+    ):
+        return False
+
+    pending = [(computation.id, installation.computation)]
+    seen = {computation.id}
+    dependencies: dict[ComputationId, set[ComputationId]] = {}
+    shared = False
+    while pending:
+        identity, body = pending.pop()
+        callees: set[ComputationId] = set()
+        dependencies[identity] = callees
+        for term in _subterms(body):
+            if isinstance(term, Handle | NewInstance | WithTraceAddresses):
+                return False
+            if not isinstance(term, Call) or term.effects == EMPTY_ROW:
+                continue
+            if (
+                term.effects.tail is not None
+                or len(term.effects.entries) != 1
+                or term.effects.entries[0].instance != installation.instance
+            ):
+                return False
+            callee = tables.computations[term.callee]
+            if callee.telescope:
+                return False
+            callees.add(callee.id)
+            if callee.id in seen:
+                shared = True
+            else:
+                seen.add(callee.id)
+                pending.append((callee.id, callee.body))
+    if not shared:
+        return False
+    try:
+        TopologicalSorter(dependencies).prepare()
+    except CycleError:
+        return False
+    return True
+
+
 def discharge_module(module: QiecModule) -> DischargedModule:
     """Discharge the handlers of every computation of a module.
 
-    The ordinary reduction runs first. A recursive handled call may
-    require a separate pure companion graph, which is added only when
-    the closed linear state specialization succeeds.
+    A shared acyclic call graph or a repeated pure transition under an
+    eligible state handler is specialized before ordinary reduction can
+    copy the bodies. The same companion transform is available after a
+    recursion obstacle.
 
     Parameters
     ----------
@@ -3230,6 +3495,26 @@ def discharge_module(module: QiecModule) -> DischargedModule:
         module with every dischargeable computation rewritten and one
         obstacle per computation left as it is.
     """
+    return _discharge_module(module, share_pure_transitions=True)
+
+
+def _discharge_module(
+    module: QiecModule, *, share_pure_transitions: bool
+) -> DischargedModule:
+    """Select shared native transitions or the existing bounded target projection.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The original checked source.
+    share_pure_transitions : bool
+        Whether the projection can retain address-inert pure applications.
+
+    Returns
+    -------
+    DischargedModule
+        The actual projection with its completed rewrites and refusals.
+    """
     computations: list[NamedComputation] = []
     companions: list[NamedComputation] = []
     obstacles: list[DischargeObstacle] = []
@@ -3240,34 +3525,46 @@ def discharge_module(module: QiecModule) -> DischargedModule:
         if not installs_handler(computation):
             computations.append(computation)
             continue
-        result = _discharged(computation, tables)
+        shared_operations = (
+            _shared_transition_operations(computation, tables)
+            if share_pure_transitions
+            else frozenset()
+        )
+        result = (
+            None
+            if shared_operations or _has_shared_state_calls(computation, tables)
+            else _discharged(computation, tables)
+        )
+        if result is None or (
+            isinstance(result, DischargeObstacle) and result.kind == "recursion"
+        ):
+            try:
+                specialized = _specialize_state(
+                    source, computation.id, DISCHARGE_STATEMENTS, shared_operations
+                )
+            except StateSpecializationUnsupported:
+                if result is None:
+                    result = _discharged(computation, tables)
+            else:
+                generated = specialized.computations[len(source.computations) :]
+                companions.extend(generated)
+                rewrites.append(
+                    DischargeRewrite(
+                        computation=computation.id,
+                        method="recursive-state",
+                        companions=tuple(item.id for item in generated),
+                    )
+                )
+                computations.append(specialized.computations[index])
+                # Later installations reserve names against these companions,
+                # while checking their reachability against the source.
+                source = module.with_(
+                    computations=(*module.computations, *companions),
+                    families=specialized.families,
+                    constructors=specialized.constructors,
+                )
+                continue
         if isinstance(result, DischargeObstacle):
-            if result.kind == "recursion":
-                try:
-                    specialized = specialize_recursive_state(
-                        source, computation.id, max_terms=DISCHARGE_STATEMENTS
-                    )
-                except StateSpecializationUnsupported:
-                    pass
-                else:
-                    generated = specialized.computations[len(source.computations) :]
-                    companions.extend(generated)
-                    rewrites.append(
-                        DischargeRewrite(
-                            computation=computation.id,
-                            method="recursive-state",
-                            companions=tuple(item.id for item in generated),
-                        )
-                    )
-                    computations.append(specialized.computations[index])
-                    # Later installations reserve names against these companions,
-                    # while checking their reachability against the source.
-                    source = module.with_(
-                        computations=(*module.computations, *companions),
-                        families=specialized.families,
-                        constructors=specialized.constructors,
-                    )
-                    continue
             obstacles.append(result)
             computations.append(computation)
         else:

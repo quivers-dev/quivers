@@ -293,7 +293,7 @@ class _Planner:
         self.source = source
         self.target = preparation.target
         self.computations = {item.name: item for item in module.computations}
-        self.callees = Callees(preparation.discharged)
+        self.callees = Callees(preparation.discharged, module)
         self.entries = {entry.name: entry for entry in module.entries}
         shapes = object_shapes(source)
         self.cards = {

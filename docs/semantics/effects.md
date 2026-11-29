@@ -87,9 +87,11 @@ morphism of the Kleisli category of $T$. A `MonadPlus` instance gets the lifts o
 `Alternative`. A bare `Functor`, `ArrowApply`, and `ArrowLoop` add no schemata. The base
 schema contributes the generated names, while the four displayed shapes remain fixed.
 
-The chart combines lifted applications in the order it builds spans. The applicative laws, in
-particular the composition law, make the result independent of that order when the instance satisfies
-them [@mcbride2008applicative]. For an instance that does not, the chart's order fixes the value.
+The applicative composition law permits rebracketing applications that compose the same pure
+functions and keep the original order of the effectful arguments [@mcbride2008applicative].
+For instance, two state updates that append the digits $1$ and $2$ to a register give $12$ in
+one order and $21$ in the other. Exchanging those arguments requires a separate commutation
+law.
 
 ## 4. Firing rules {#4-joint-type-and-effect-dispatch}
 
@@ -137,9 +139,18 @@ that exchanges the two monads compatibly with both [@beck1969distributive]. The 
 of all derivations built from these firings under the conditions of
 [Weighted deduction §7](grammar.md#7-strategy-independence).
 
-A chart does not eliminate an effect prefix by invoking a handler. These prefixes annotate
-semantic types; QIEC effect instances and their lexical handlers belong to the computation
-runtime described in §8.
+Structural chart construction can derive an unprefixed conclusion while recording its
+indexed prefixed child in the proof. The checked `pre_fold` action installs the named QIEC
+handler during interpretation of the selected rule. In the ordered binary form, the fold
+interprets the left premise once and passes its value and the original indexed right proof
+to the action. The action installs the handler with that value and interprets the right
+proof once in its scope.
+
+In the phased lexical example, this scope retains the original lexical draw and the order
+of the state requests. The placement of a handler at the selected proof node is related
+to the right-adjoint ejection that Bumford and Charlow describe in §5.3.2 of the author
+preprint [@bumford2026effect].
+[Interpretation reference](../api/qiec/rules.md#binding-a-value-across-two-lexical-premises)
 
 ## 5. When lifting preserves the base grammar
 
@@ -147,12 +158,13 @@ Let $r$ be a rule and $T$ an effect instance of the classes $\mathfrak C_1, \dot
 instance satisfies the laws of these classes and the chart's semiring and convergence conditions hold
 ([Weighted deduction §5](grammar.md#5-goal-depth-and-convergence)), then the weight the chart assigns to
 an entry whose category has an effect type is the sum, over its derivations, of the composites of base rules with the
-operations of $T$ that the derivation uses, and it does not depend on the order in which the chart
-combined them. The argument is by cases on the class:
+operations of $T$ that the derivation uses. The order of chart updates may vary under the strategy
+independence hypotheses, including preservation of the weighted derivations and the order of
+multiplication within them. [Weighted deduction §7](grammar.md#7-strategy-independence)
 
-- For an applicative $T$, a lifted firing composes the base rule with `apply` of $T$. By the applicative
-  laws, successive lifts give the same composite under every bracketing [@mcbride2008applicative], so
-  the chart's left-to-right order is one of several equal choices.
+- For an applicative $T$, a lifted firing composes the base rule with `apply` of $T$. Successive lifts
+  agree under rebracketing when they denote the same pure composite on the same ordered effectful
+  arguments [@mcbride2008applicative].
 - For a monad $T$, a bind firing is Kleisli composition with the base rule, and the associativity law
   $\mathrm{join} \circ \mathrm{fmap}(\mathrm{join}) = \mathrm{join} \circ \mathrm{join}$ makes iterated binds
   equal to the iterated Kleisli composite.
@@ -325,10 +337,21 @@ equations besides:
 A call whose row names a handled instance is replaced by the body of its callee. A `case` on a constructor
 application is its branch, and any other `case` is treated as a conditional.
 
-**Proposition.** Let $\Gamma \vdash c : A \mathbin{!} \epsilon$ and let discharge rewrite $c$ to $c'$. Then
-$c'$ installs no handler, $\Gamma \vdash c' : A \mathbin{!} \epsilon'$ with $\epsilon' \subseteq \epsilon$, and
-for every substitution of closed values for $\Gamma$, $c$ and $c'$ make the same requests in the same order
-and return the same value, up to the definedness of pure values that nothing reads, which $c'$ leaves out.
+**Proposition.** Let $\Gamma \vdash c : A \mathbin{!} \epsilon$ and let the checked discharge
+fragment eliminate the selected handler, yielding $\Gamma \vdash c' : A \mathbin{!} \epsilon'$
+with $\epsilon' \subseteq \epsilon$. Fix a closing substitution, one numerical interpretation, and matching replies to
+the outward requests. On successful finite executions the two terms give the same result
+and the same ordered outward requests, including their full original addresses.
+The kernel checks the residual body row at the rewritten declaration. Discharge keeps
+a reached value evaluation when the totality of that evaluation cannot be proved.
+For instance, a projection of an eagerly evaluated tuple still checks an unused
+square-root field before selecting another field. An aborted continuation is outside
+the reached path.
+
+Projecting each trace onto the outward requests gives the same observation. The full
+reference trace also records the internal requests to the eliminated handler. A finite
+ranked computation can use tabulation for its answer and reference execution for its addressed trace. The corresponding evidence binds
+both observations to the same source and arguments.
 
 *Proof sketch.* Each step of discharge is one of the machine's rules or one of the equations, closed under
 evaluation contexts. The machine's rules preserve types by the
@@ -448,6 +471,18 @@ its reached terms and the number of call boundaries crossed on abort.
 For fixed state width, this adds linear work in the reached source
 control. Runtime fuel still bounds each run independently.
 
+The shared state discharge represents the ordered state fields in one closed nominal record.
+Each generated projection reads its checked ordinal from that constructor. The pure helper
+applies the same transition before the next continuation, with no new dynamic frame. An
+unchanged state forwards the existing record. A grade-zero transition returns the abort
+answer and discards the continuation.
+
+For $n$ shared request sites, state width $k$, $r$ generated field reads, $u$ written update
+operands, and $b$ separately inlined ordinary branches, the added logical code size is
+$O(n+k+r+u+kb)$. This counts each distinct shared definition once. Source origin paths and
+the byte width of names and types have separate encoding costs, and evaluating a changed
+record still requires evaluating its written fields.
+
 ### 8.3 Checking handler equations
 
 An equation relates checked computations with the same input and result types. For the finite
@@ -457,8 +492,8 @@ both results on every assignment before deciding equality. It returns a concrete
 when the results differ. Reaching a work or execution limit leaves the equation undecided.
 
 For supported scalar polynomial computations the checker compares exact rational coefficients.
-It checks definedness in the original source before normalizing a discharged computation, since
-discharge can erase a pure value whose evaluation was partial. For partial rational computations
+It checks definedness in the original source before normalizing a discharged computation,
+using the reached operands and original branch structure to derive its domain. For partial rational computations
 the checker also records all evaluated denominator guards. Equal normalized guard products
 certify the same domain. On that domain, the checker compares the polynomial obtained by
 cross-multiplying the two rational expressions and can exhibit a distinguishing assignment
@@ -515,6 +550,24 @@ active value. A completed replay records the auxiliary addresses as
 well. The native worked example uses an explicit, normalized auxiliary
 kernel and checks this marginalization and its derivative. [Superposition example](../api/qiec/effects.md#superposition-repeated-draws-and-completion)
 
+For a fixed addressed row replay, projection to one row commutes with
+each pure elementwise value operation. A declared nominal operation
+checks against a closed ordinary computation on those same values,
+so the commutation follows by induction on the operation body. The
+checked physical trace and scalar source traces agree on the order
+and identity of their observed requests. Each original Bernoulli
+request reads the Boolean from its own row tape, and each reached
+score adds its log factor on that row.
+
+On a regular branch and with fixed tape answers, the chain rule
+gives the same directional action for each projected scalar output
+and request observation. The implementation compares actual
+binary64 results against independent source runs, keeping Bernoulli
+log probabilities, additive factor logs, and declared operation
+answers as distinct channels. It records each original address
+with its row coordinate.
+[Row replay reference](../api/qiec/effects.md#declared-row-parallel-operations)
+
 ### 8.5 Scalar derivatives and estimator hypotheses
 
 For a checked scalar source execution, fix a point and a direction. If
@@ -522,9 +575,9 @@ all reached comparisons are stable near that point and every reached
 primitive is differentiable there, the execution follows a finite
 sequence of primitive calls. The chain rule differentiates that
 sequence. A discarded continuation contributes no primitive calls.
-A clause that resumes several times supplies a result from each
-resumption to the enclosing computation, whose derivative combines
-those results by its own partial derivatives. The implemented exact
+A clause that resumes several times passes each result to the enclosing
+computation, whose derivative combines those results by its own partial
+derivatives. The implemented exact
 scalar interpreters admit the listed rational primitives under their
 definedness conditions. They refuse an input-dependent comparison at
 equality when the chosen branch lacks a regularity certificate. A
@@ -538,8 +591,12 @@ preceding branch. The sign is constant on an open neighborhood of the
 input. Intersecting those neighborhoods for the finite executed path
 leaves an open neighborhood on which the selected expression applies.
 The handler's dual coefficients give the appropriate derivatives of
-that expression. Equality lies outside the comparison's domain, and
-an untaken branch imposes no domain condition. [Nominal forward differentiation](../api/qiec/effects.md#nominal-forward-differentiation)
+that expression. A reached equality under a nominal strict comparison
+refuses. In the checked source interpreter, a comparison of identical checked
+arithmetic expressions in the same environment is locally constant wherever
+the expressions are defined. The interpreter evaluates both operands and
+checks their domains before applying this rule. Untaken branches impose no domain
+condition. [Nominal forward differentiation](../api/qiec/effects.md#nominal-forward-differentiation)
 
 The same handler divides only at a nonzero ground divisor. Write the
 numerator and divisor as $x_0+x_1\epsilon$ and $y_0+y_1\epsilon$, with
@@ -550,6 +607,21 @@ all the ground coefficients and uses the same ground divisor at each
 step. Each reached nonzero condition also holds on an open neighborhood
 where the preceding rational expressions are defined. An unused
 quotient retains its domain check through discharge. [Nominal forward differentiation](../api/qiec/effects.md#nominal-forward-differentiation)
+
+For analytic primitives, the boundary argument extends to almost-everywhere
+differentiability on the covered open domains. Fix a finite branch path
+and a connected region on which the preceding choices are stable and
+all reached expressions are analytic. The difference tested by the next
+guard is analytic there. An identically zero difference gives a constant
+ordinary guard. A nominal strict comparison refuses that equality.
+For a difference that is not identically zero, its zero set has measure
+zero. To see this, take a product box in the region and fix a last-coordinate
+slice on which the difference is nonzero somewhere. The analytic function
+on that slice has a null zero set by induction on dimension. Outside those
+exceptional first coordinates, the one-variable section is nonzero as an
+analytic function and has discrete zeros. Fubini's theorem gives the
+claim on the box. Countably many such boxes and finite branches preserve
+the null bound on the admitted domains.
 
 For a finite adaptive computation, let $h$ range over its complete
 addressed histories. Write $m_h(\theta)$ for the product of the reached
@@ -671,6 +743,23 @@ information beyond the stored point value. The signed logarithmic dual
 carrier retains the tangent in its own lane even when the primal weight
 is zero.
 
+For a fixed word with an acyclic productive Markov graph, the checked
+expected path cost and its right action use the raw binary64 weights, affine weight directions, and
+fixed initial, arc, and final costs. As these coordinates are dyadic,
+the algorithm can represent mass, cost-weighted mass, and their tangents
+as exact rationals. For incoming mass $m$ and cost-weighted mass $C$,
+an edge of weight $w$ and cost $c$ contributes $wm$ and $w(C+cm)$. The algorithm accumulates
+these contributions in topological order and differentiates their quotient
+at positive total mass. It rounds the resulting coordinates once to
+binary64 and refuses overflow or rounding a nonzero result to zero.
+Work is linear in the vertices and edges of the observed graph and in the size
+of the input weight and cost tables under unit-cost arithmetic. Rational numerators and
+denominators have separate bit costs. General reverse-mode rounding bounds for
+logarithmic elimination remain open. In the admitted finite path law,
+an initially zero accepting-path probability that grows to first order along the
+chosen ray contributes a Shannon entropy term of order $-t\log t$,
+which precludes a finite right derivative.
+
 ### 8.9 Limits of finite elimination and stochastic environments
 
 Unrestricted finite-factor elimination includes counting the satisfying
@@ -699,3 +788,65 @@ $2^{|E|}$ extreme points. A simplex of dimension $|E|$ has $|E|+1$
 extreme points. An affine bijection preserves both properties, which is
 impossible for $|E|\geq 2$. The section's environment operations thus
 use the cartesian adjunction on values.
+
+### 8.10 Limits of uniform checking and conditioning
+
+In a language that can simulate arbitrary deterministic computations,
+treating such a simulation as a probability-one execution reduces the
+halting problem to almost-sure termination. The same simulation followed
+by a unit return is equivalent to a total fixed chain precisely when the
+simulation halts, if the observation is success and returned value and
+the simulation has no outward requests.
+
+The problem of deciding whether a closed simple handler of type $F\,0$
+respects a given effect theory is $\Pi_2$-complete even for simple
+signatures, by Theorem 6.2 of Plotkin and Pretnar [@plotkin2013handling].
+The finite and arithmetic checkers in §8.3 have separate decision
+procedures with explicit domains.
+
+Richardson’s Theorem One proves that the existence of an input with
+$A(x)<0$ is undecidable for a class of exact one-variable expressions
+generated by rational constants, $\pi$, $\log 2$, sine, exponentiation
+$\exp$, addition, subtraction, multiplication, and composition
+[@richardson1968some]. Extend the class with a second real variable and
+absolute value, and form
+
+$$
+H(x,y)=|y|\bigl(|A(x)|-A(x)\bigr).
+$$
+
+If $A$ is everywhere nonnegative, $H$ is identically zero. If
+$A(x_0)<0$, the left and right partial derivatives in $y$ at
+$(x_0,0)$ have opposite nonzero values. Thus a decision procedure
+for everywhere smoothness in the extended language would decide
+the original negativity problem.
+
+On sets, the finite powerset monad, including the empty set, and
+the finitely supported probability-distribution monad admit no
+Beck distributive law in either direction, by Example 3.9 of Zwart
+and Marsden [@zwart2022no].
+
+Ackerman, Freer, and Roy’s Theorem 7.6 constructs a computable joint
+law with no almost-everywhere computable conditional version in their
+representation. Their Corollary 8.5 rules out uniform conditioning even
+for the class of joint laws admitting everywhere-continuous conditional
+versions [@ackerman2019computability]. For an explicit finite table and
+a positive normalizer, the checked conditional calculation in §8.6 uses
+finite summation and division.
+
+### 8.11 Open proof obligations
+
+The following claims remain open for the implemented system.
+
+- Mechanized type soundness of the full indexed kernel and combination of free
+  models with the recursive powerdomain.
+- Composition of estimators for programs of unbounded depth, batching with
+  data-dependent loops, and domination conditions for arbitrary registered
+  families.
+- First-class resumptions stored in values, scoped operations forwarded without
+  elaboration, and differentiation of transdimensional kernels or of
+  superpositions with different site sets.
+- General rounding bounds for reverse logarithmic elimination and optimal
+  interval ordering for noncommutative answers.
+- Agreement between an external system’s derivative and the derivative claimed
+  for the checked QIEC computation.

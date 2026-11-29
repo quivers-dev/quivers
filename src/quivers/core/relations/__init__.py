@@ -19,6 +19,7 @@ from quivers.core.objects import FreeMonoid, ProductSet, SetObject, Unit
 from quivers.core.relations._centered import CenteredStringLogScore
 from quivers.core.relations.paths import (
     ArcCounts,
+    PathStatisticRightAction,
     PathStatistics,
     RelationPath,
     _PathWalks,
@@ -66,6 +67,7 @@ __all__ = [
     "NgramMessagePlan",
     "NgramProjection",
     "PenalizedNgramProjection",
+    "PathStatisticRightAction",
     "PathStatistics",
     "PathWeightCertificate",
     "LogPathWeightCertificate",
@@ -609,6 +611,62 @@ class FixedStringQuery:
             initial_costs,
             arc_costs,
             final_costs,
+        )
+
+    def path_statistic_right_action(
+        self,
+        direction: tuple[float, ...],
+        *,
+        initial_costs: torch.Tensor | None = None,
+        arc_costs: torch.Tensor | None = None,
+        final_costs: torch.Tensor | None = None,
+    ) -> PathStatisticRightAction:
+        """Evaluate a scalar statistic along a raw Markov weight direction.
+
+        The observation must be structurally acyclic. The direction is
+        the exact affine path `w + t * direction` for nonnegative t
+        close to zero. All omitted cost groups select entropy. This
+        explicit action is separate from the supportwise derivative of
+        `path_statistics`.
+
+        Parameters
+        ----------
+        direction
+            One finite coefficient per original slot in slot order, in
+            float64 working precision.
+        initial_costs, arc_costs, final_costs
+            Optional fixed float64 scalar costs in the original occurrence
+            order, on the weight device.
+
+        Returns
+        -------
+        PathStatisticRightAction
+            The statistic and its finite right action, or the entropy
+            value with a named refusal when support opens at first order.
+
+        Raises
+        ------
+        TypeError
+            If the raw carrier, direction, or costs are unsupported.
+        ValueError
+            If the direction crosses the Markov domain or no path has positive mass.
+        ProductiveEpsilonCycleError
+            If the directional observation needs cyclic closure.
+        FloatingPointError
+            If a required value or finite action does not fit working precision.
+        """
+        weights = self._relation._weights().detach()
+        if not isinstance(direction, tuple) or any(
+            type(value) not in (int, float) for value in direction
+        ):
+            raise TypeError(
+                "path right action requires a tuple of raw slot coefficients"
+            )
+        return self._walks.statistic_right_action(
+            weights,
+            weights.new_tensor(direction),
+            self._relation.algebra,
+            (initial_costs, arc_costs, final_costs),
         )
 
     def log_feature_moments(

@@ -211,3 +211,19 @@ def test_tied_large_logits_keep_the_smooth_mixture_derivative() -> None:
     assert action.tolist() == pytest.approx(
         [f / (f0 + f1) - 0.5 for f in (f0, f1)], abs=1e-14
     )
+
+
+@pytest.mark.parametrize("seed", [1, 2, 8, 11])
+def test_seeded_sampling_is_one_projected_draw_with_the_independent_law(
+    seed: int,
+) -> None:
+    program = loads(_SOURCE)
+    assert isinstance(program, Program)
+    rng = random.Random(seed)
+    selected_mean = -1.0 if rng.random() < 0.25 else 1.0
+    expected = rng.gauss(selected_mean, 0.5)
+    run = program.run("trial", data=_DATA, seed=seed)
+    assert float(run.value) == expected
+    expected_density = 0.25 * _density(expected, -1.0) + 0.75 * _density(expected, 1.0)
+    assert run.log_joint is not None
+    assert float(run.log_joint) == pytest.approx(math.log(expected_density), abs=1e-13)

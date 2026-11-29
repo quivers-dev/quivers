@@ -180,6 +180,8 @@ from quivers.qiec.terms import (
     Handle,
     If,
     KernelMatrix,
+    LetBinding,
+    LetValue,
     LiteralValue,
     Local,
     LogDensity,
@@ -7010,7 +7012,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         """
         draw = _marginal_draw(step)
         if draw is not None:
-            self._elaborate_marginal_draw(step, draw, scope, state)
+            bindings, site = draw
+            self._elaborate_marginal_draw(step, bindings, site, scope, state)
             return
         reduction = step.reduction or "logsumexp"
         if reduction not in MARGINAL_REDUCTIONS:
@@ -7212,6 +7215,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
     def _elaborate_marginal_draw(
         self: _Elaborator,
         step: MarginalizeStep,
+        bindings: tuple[LetStep, ...],
         draw: SampleStep,
         scope: _Scope,
         state: _ProgramState,
@@ -7220,12 +7224,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         The components are pure typed values. Normalizing their weighted
         sum gives the law of the original draw after projecting out the
-        categorical coordinate.
+        finite latent coordinate.
 
         Parameters
         ----------
         step : MarginalizeStep
             The finite prior and its scope.
+        bindings : tuple of LetStep
+            Deterministic local values used to construct the kernel.
         draw : SampleStep
             The prior-dependent draw whose binder survives projection.
         scope : _Scope
@@ -7237,7 +7243,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         ------
         QiecDiagnosticError
             If the source or its checked types leave the scalar
-            Categorical/Normal fragment.
+            finite-prior scalar Normal fragment.
         """
         if (
             scope.outer is not None
@@ -7258,40 +7264,26 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         state.current_site_cell[0] = step.var
         state.pending_alphabet_cell[0] = None
         prior = self._step_distribution(step, scope, state, step.var)
-        if (
-            prior.family != FAMILIES["Categorical"].id
-            or self._sampled_type(prior) != INT
-            or len(prior.arguments) != 1
-            or prior.arguments[0][0] not in {"logits", "probs"}
-        ):
-            self._fail(
-                step,
-                "a dependent marginal draw requires a scalar Categorical "
-                "prior with exactly one parameterization",
-                code="qiec-program",
-            )
-        ((parameter, weights),) = prior.arguments
-        shape = tensor_shape(self._value_type(weights, scope.context(), step))
-        if shape is None or shape[0] != REAL or len(shape[1]) != 1:
-            self._fail(
-                step,
-                "a dependent marginal draw requires one finite prior axis",
-                code="qiec-program",
-            )
-        (extent,) = shape[1]
-        if (
-            not isinstance(extent, IndexLiteral)
-            or type(extent.value) is not int
-            or extent.value <= 0
-        ):
-            self._fail(
-                step,
-                "a dependent marginal draw requires a positive known prior extent",
-                code="qiec-program",
-            )
         (label,) = draw.vars
-        latent = Local(name=step.var, type=INT)
+        path = ("programs", state.declaration.name, "sites", label, "distribution")
+        latent_type, extent, weights = self._finite_mixture_prior(
+            prior, scope, step, path
+        )
+        latent = Local(name=step.var, type=latent_type)
         component_scope = _Scope(outer=scope, locals={step.var: latent})
+        locals_: list[LetBinding] = []
+        for binding in bindings:
+            if component_scope.lookup(binding.name) is not None:
+                self._fail(
+                    binding,
+                    f"variable {binding.name!r} already bound in program",
+                    code="qiec-program",
+                )
+            value = self._let_value(binding.value, component_scope, state, binding)
+            type_ = self._value_type(value, component_scope.context(), binding)
+            local = Local(name=binding.name, type=type_)
+            component_scope.locals[binding.name] = local
+            locals_.append(LetBinding(binder=local, value=value))
         state.current_site_cell[0] = label
         state.pending_alphabet_cell[0] = None
         component = self._step_distribution(draw, component_scope, state, label)
@@ -7303,15 +7295,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 draw,
                 "a dependent marginal draw requires a scalar Normal component",
                 code="qiec-program",
-            )
-        path = ("programs", state.declaration.name, "sites", label, "distribution")
-        if parameter == "logits":
-            peak = Reduction(operator="max", value=weights, result_type=REAL)
-            centered = self._primitive(
-                "sub_real", (weights, peak), step, (*path, "center-logits"), (extent,)
-            )
-            weights = self._primitive(
-                "exp", (centered,), step, (*path, "prior-weights"), (extent,)
             )
         component_arguments = dict(component.arguments)
         component_arguments["loc"] = self._primitive(
@@ -7325,12 +7308,38 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         )
         component = component.with_(arguments=tuple(component_arguments.items()))
         scope.referenced.update(component_scope.referenced - scope.locals.keys())
-        components = Comprehension(
-            binder=latent,
-            extent=extent,
-            body=component,
-            result_type=tensor_type(component.result_type, (extent,)),
-        )
+        component_body: Value = component
+        if locals_:
+            component_body = LetValue(
+                bindings=tuple(locals_),
+                body=component,
+                result_type=component.result_type,
+            )
+        components_type = tensor_type(component.result_type, (extent,))
+        if latent_type == INT:
+            components: Value = Comprehension(
+                binder=latent,
+                extent=extent,
+                body=component_body,
+                result_type=components_type,
+            )
+        else:
+            components = TensorValue(
+                items=tuple(
+                    LetValue(
+                        bindings=(
+                            LetBinding(
+                                binder=latent,
+                                value=LiteralValue(value=value, type=BOOL),
+                            ),
+                        ),
+                        body=component_body,
+                        result_type=component.result_type,
+                    )
+                    for value in (False, True)
+                ),
+                result_type=components_type,
+            )
         mixture = self.distribution_families["Mixture"]
         measure = DistributionValue(
             family=mixture.id,
@@ -7349,6 +7358,115 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         )
         self._value_type(distribution, scope.context(), draw)
         self._bind_sample(draw, label, distribution, scope, state)
+
+    def _finite_mixture_prior(
+        self: _Elaborator,
+        prior: DistributionValue,
+        scope: _Scope,
+        step: MarginalizeStep,
+        path: tuple[str | int, ...],
+    ) -> tuple[TypeExpr, IndexLiteral, Value]:
+        """Choose the checked finite prior's domain and proportional weights.
+
+        Parameters
+        ----------
+        prior : DistributionValue
+            The checked prior construction.
+        scope : _Scope
+            The scope in which its parameters are evaluated.
+        step : MarginalizeStep
+            The source of the prior.
+        path : tuple of str or int
+            The structural path of the outward law.
+
+        Returns
+        -------
+        tuple
+            The latent type, finite extent, and proportional mixture weights
+            in the prior's support order.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the prior is outside the supported finite probability laws.
+        """
+        latent_type = self._sampled_type(prior)
+        matches_categorical = (
+            prior.family == FAMILIES["Categorical"].id and latent_type == INT
+        )
+        matches_bernoulli = (
+            prior.family == FAMILIES["Bernoulli"].id and latent_type == BOOL
+        )
+        if (
+            not (matches_categorical or matches_bernoulli)
+            or len(prior.arguments) != 1
+            or prior.arguments[0][0] not in {"logits", "probs"}
+        ):
+            self._fail(
+                step,
+                "a dependent marginal draw requires a scalar Bernoulli or "
+                "Categorical prior with exactly one parameterization",
+                code="qiec-program",
+            )
+        ((parameter, argument),) = prior.arguments
+        argument_type = self._value_type(argument, scope.context(), step)
+        if matches_bernoulli:
+            if argument_type != REAL:
+                self._fail(
+                    step, "the Bernoulli prior must be scalar", code="qiec-program"
+                )
+            extent = _extent(2)
+            if parameter == "logits":
+                negative = self._primitive(
+                    "neg_real", (argument,), step, (*path, "negative-logit")
+                )
+                failure = self._primitive(
+                    "sigmoid", (negative,), step, (*path, "false-weight")
+                )
+                success = self._primitive(
+                    "sigmoid", (argument,), step, (*path, "true-weight")
+                )
+            else:
+                failure = self._primitive(
+                    "sub_real",
+                    (LiteralValue(value=1.0, type=REAL), argument),
+                    step,
+                    (*path, "false-weight"),
+                )
+                success = argument
+            return (
+                BOOL,
+                extent,
+                TensorValue(
+                    items=(failure, success), result_type=tensor_type(REAL, (extent,))
+                ),
+            )
+
+        shape = tensor_shape(argument_type)
+        if shape is None or shape[0] != REAL or len(shape[1]) != 1:
+            self._fail(
+                step, "the Categorical prior needs one finite axis", code="qiec-program"
+            )
+        (extent,) = shape[1]
+        if (
+            not isinstance(extent, IndexLiteral)
+            or type(extent.value) is not int
+            or extent.value <= 0
+        ):
+            self._fail(
+                step,
+                "a dependent marginal draw requires a positive known prior extent",
+                code="qiec-program",
+            )
+        if parameter == "logits":
+            peak = Reduction(operator="max", value=argument, result_type=REAL)
+            centered = self._primitive(
+                "sub_real", (argument, peak), step, (*path, "center-logits"), (extent,)
+            )
+            argument = self._primitive(
+                "exp", (centered,), step, (*path, "prior-weights"), (extent,)
+            )
+        return INT, extent, argument
 
     def _hoist_draws(
         self: _Elaborator,
@@ -12036,8 +12154,10 @@ def _product_axis(factors: tuple[PlateAxis, ...]) -> PlateAxis:
     )
 
 
-def _marginal_draw(step: ProgramStep) -> SampleStep | None:
-    """Identify the outward draw in a single dependent-draw scope.
+def _marginal_draw(
+    step: ProgramStep,
+) -> tuple[tuple[LetStep, ...], SampleStep] | None:
+    """Identify the outward draw and its pure kernel bindings.
 
     Parameters
     ----------
@@ -12046,14 +12166,20 @@ def _marginal_draw(step: ProgramStep) -> SampleStep | None:
 
     Returns
     -------
-    SampleStep or None
-        The sole draw if its law reads the bound latent.
+    tuple or None
+        The local deterministic bindings and terminal draw when its law
+        reads the bound latent or a local binding from the block.
     """
-    if isinstance(step, MarginalizeStep) and len(step.scope) == 1:
-        (draw,) = step.scope
-        if isinstance(draw, SampleStep) and step.var in _draw_dependencies(draw):
-            return draw
-    return None
+    if not isinstance(step, MarginalizeStep) or not step.scope:
+        return None
+    *prefix, draw = step.scope
+    if not isinstance(draw, SampleStep):
+        return None
+    bindings = tuple(item for item in prefix if isinstance(item, LetStep))
+    if len(bindings) != len(prefix):
+        return None
+    bound = {step.var, *(binding.name for binding in bindings)}
+    return (bindings, draw) if bound & _draw_dependencies(draw) else None
 
 
 def _draw_dependencies(step: SampleStep) -> set[str]:

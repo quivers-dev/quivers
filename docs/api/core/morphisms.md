@@ -1809,6 +1809,7 @@ for high-degree graphs.
         - NgramFamily
         - NgramMessagePlan
         - NgramProjection
+        - PathStatisticRightAction
         - PathStatistics
         - PathWeightCertificate
         - LogPathWeightCertificate

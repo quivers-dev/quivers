@@ -59,6 +59,7 @@ from quivers.qiec.kinds import (
     validate_telescope,
 )
 from quivers.qiec.terms import (
+    ApplyPure,
     Bind,
     Call,
     CallAddress,
@@ -439,13 +440,13 @@ def called_computations(body: Computation) -> frozenset[ComputationId]:
     Returns
     -------
     frozenset[ComputationId]
-        The callee of every ``Call`` in the body, at any depth.
+        The callee of every call and pure application in the body, at any depth.
     """
     found: set[ComputationId] = set()
     pending: list[Computation] = [body]
     while pending:
         term = pending.pop()
-        if isinstance(term, Call):
+        if isinstance(term, Call | ApplyPure):
             found.add(term.callee)
         elif isinstance(term, Bind):
             pending.append(term.then)
@@ -719,7 +720,10 @@ def validate_module(module: QiecModule) -> KernelRegistry:
         raise KernelError(
             "custom distribution contracts must have distinct nonbuiltin names"
         )
-    registry = KernelRegistry(distribution_families=module.distribution_families)
+    registry = KernelRegistry(
+        distribution_families=module.distribution_families,
+        computation_bodies={item.id: item.body for item in module.computations},
+    )
     for family in module.families:
         registry.register_family(family)
     for constructor in module.constructors:
@@ -1130,7 +1134,7 @@ def _validate_effect_instances(
                 )
         elif isinstance(node, Handle):
             require(node.instance, scope)
-        elif isinstance(node, CallAddress | InstanceAddress):
+        elif isinstance(node, ApplyPure | CallAddress | InstanceAddress):
             if (
                 node.origin.module != module
                 or node.origin.source_protocol != source_protocol

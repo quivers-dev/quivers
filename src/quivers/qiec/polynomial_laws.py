@@ -453,7 +453,7 @@ class _Normalizer(_PolynomialRing):
         left: str,
         right: str,
     ) -> None:
-        """Check source values before relying on discharge to erase unused ones.
+        """Check source values before normalizing the discharged graph.
 
         Parameters
         ----------
@@ -512,7 +512,7 @@ class _Normalizer(_PolynomialRing):
                     pending.append(handlers[term.handler])
 
     def check_source_term(self, term: object) -> None:
-        """Verify that discharge can erase a value without changing its domain.
+        """Check that a source term belongs to the polynomial proof domain.
 
         Parameters
         ----------
@@ -549,8 +549,8 @@ class _Normalizer(_PolynomialRing):
             )
         if name not in ("div_real", "pow_real"):
             return
-        # Discharge may remove an unread operand. Its domain must be checked
-        # with the original binding structure still present.
+        # Require the divisor or exponent to be a suitable constant in
+        # the original source environment.
         try:
             constant = self.value(term.arguments[1], {}).get(self.zero, Fraction())
         except KeyError:

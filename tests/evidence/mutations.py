@@ -1160,11 +1160,15 @@ MUTATIONS: tuple[Mutation, ...] = (
         target="quivers.qiec.evaluator:Evaluator._run",
         rewrites=(
             Rewrite(
-                old="callee = self._computations.get(current.callee)",
+                old=(
+                    "callee = self._computations.get(current.callee)\n"
+                    "            if callee is None:"
+                ),
                 new=(
                     "callee = self._computations.get(current.callee)\n"
                     "            callee = callee.with_(name=callee.name) "
-                    "if callee is not None else None"
+                    "if callee is not None else None\n"
+                    "            if callee is None:"
                 ),
             ),
         ),

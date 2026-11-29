@@ -225,6 +225,61 @@ def test_original_noise_and_address_are_reused_on_every_midpoint_replay(monkeypa
     assert len(actual) == steps + replays - 1
 
 
+def test_uneven_checkpoint_reuses_distinct_input_tape_under_the_exact_budget(
+    monkeypatch,
+):
+    steps = 7
+    module, owner, transition, site = _compile(_source(steps, tail=False))
+    noise = tuple(Q(index - 4, 16) for index in range(steps))
+    tape = _tape(site, noise)
+    actual = []
+    original = _NormalCheckpointEvaluator._dispatch
+
+    def observe(self, request, environment, stack, search_index):
+        actual.append((request.address, self.noise, bool(self.parents)))
+        return original(self, request, environment, stack, search_index)
+
+    monkeypatch.setattr(_NormalCheckpointEvaluator, "_dispatch", observe)
+
+    # Split [0,7) at 3, reverse [3,7), then reverse [0,3).
+    schedule = (
+        (0, False),
+        (1, False),
+        (2, False),
+        (3, False),
+        (4, False),
+        (5, False),
+        (6, True),
+        (5, True),
+        (3, False),
+        (4, True),
+        (3, True),
+        (0, False),
+        (1, False),
+        (2, True),
+        (1, True),
+        (0, True),
+    )
+    expected = [(*tape[index], recorded) for index, recorded in schedule]
+    replays = sum(index.bit_count() for index in range(steps))
+    max_work = steps + replays
+    assert (replays, max_work, len(expected)) == (9, 16, 16)
+
+    value, gradient, _ = _oracle(_POINT, noise)
+    result = exact_normal_checkpointed_gradient(
+        module, owner.id, transition.id, _POINT, tape, max_work=max_work
+    ).sweep
+    assert result == ExactCheckpointedGradient(value, gradient, replays, steps, 4)
+    assert actual == expected
+
+    actual.clear()
+    with pytest.raises(JvpLimit, match="checkpointed gradient transition limit"):
+        exact_normal_checkpointed_gradient(
+            module, owner.id, transition.id, _POINT, tape, max_work=max_work - 1
+        )
+    assert actual == expected[:-1]
+
+
 def test_invalid_scale_boundary_and_stale_replay_keys_refuse():
     module, owner, transition, site = _compile(_source())
     tape = _tape(site, _NOISE)

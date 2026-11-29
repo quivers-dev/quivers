@@ -20,6 +20,7 @@ from quivers.qiec.identifiers import StaticVariableId
 from quivers.qiec.terms import (
     AttachmentRef,
     Bind,
+    ApplyPure,
     Call,
     CallAddress,
     HandlerReturnAddress,
@@ -834,6 +835,7 @@ def substitute_computation(
             | Handle
             | Case
             | Call
+            | ApplyPure
             | CallAddress
             | HandlerReturnAddress
             | InstanceAddress
@@ -925,6 +927,14 @@ def substitute_computation(
             result_type=substitute_type(computation.result_type, substitution),
             effects=substitute_row(computation.effects, substitution),
             origin=computation.origin,
+        )
+    if isinstance(computation, ApplyPure):
+        return computation.with_(
+            arguments=tuple(
+                substitute_value(argument, substitution)
+                for argument in computation.arguments
+            ),
+            result_type=substitute_type(computation.result_type, substitution),
         )
     if isinstance(computation, CallAddress | InstanceAddress | HandlerReturnAddress):
         return computation

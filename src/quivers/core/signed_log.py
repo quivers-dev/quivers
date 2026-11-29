@@ -183,6 +183,39 @@ class SignedLogDualSemiring(_Packed):
             (_multiply(x, y), _add(_multiply(x, dy), _multiply(y, dx))), dim=-1
         )
 
+    def positive_quotient(
+        self, numerator: torch.Tensor, denominator: torch.Tensor
+    ) -> torch.Tensor:
+        """Divide dual numbers by a dual with positive primal coefficient.
+
+        Parameters
+        ----------
+        numerator, denominator
+            Two canonical encoded dual numbers, with broadcastable shapes.
+
+        Returns
+        -------
+        torch.Tensor
+            The quotient and its directional coefficient in signed log.
+
+        Raises
+        ------
+        ValueError
+            If a denominator primal is not positive.
+        FloatingPointError
+            If the encoded arithmetic exceeds float64 precision.
+        """
+        primal, tangent = self.parts(denominator)
+        sign, log_value = primal.unbind(-1)
+        if bool((sign != 1).any()):
+            raise ValueError("a signed log dual quotient requires a positive primal")
+        dsign, dlog = tangent.unbind(-1)
+        inverse = self.pack(
+            _pair(sign, -log_value),
+            _pair(-dsign, dlog - log_value - log_value),
+        )
+        return self.tensor_op(numerator, inverse)
+
     def _join_parts(self, t: torch.Tensor, axes: tuple[int, ...]) -> torch.Tensor:
         """Sum the two coefficients independently."""
         primal, tangent = self.parts(t)

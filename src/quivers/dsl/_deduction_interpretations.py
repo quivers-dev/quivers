@@ -9,16 +9,19 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
     OptionCall,
+    OptionEntry,
     OptionName,
     QiecHandlerDecl,
     QiecInterpretationDecl,
 )
+from quivers.dsl._schema_prefix import _schema_prefix_option
 from quivers.dsl._scoped_interpretations import (
     ScopedSource,
     lower_scoped_interpretation,
 )
 from quivers.qiec._closed_interpretation_binding import ClosedInterpretationBinding
 from quivers.qiec._proof_interpretation import (
+    PrefixScopeInterpretationDecl,
     PrefoldInterpretationDecl,
     prepare_closed_interpretation,
 )
@@ -44,7 +47,10 @@ def check_prefold_interpretations(
     prefold = tuple(
         binding
         for binding in elaborator.closed_interpretations
-        if isinstance(binding.interpretation, PrefoldInterpretationDecl)
+        if isinstance(
+            binding.interpretation,
+            (PrefoldInterpretationDecl, PrefixScopeInterpretationDecl),
+        )
     )
     if not prefold:
         return
@@ -119,6 +125,44 @@ def declare_interpretations(
     return tuple(generated)
 
 
+def _prefold_installation(
+    elaborator: _Elaborator,
+    option: OptionEntry,
+    instance_name: str,
+    handler_name: str,
+    module: str,
+) -> tuple[EffectInstanceId, HandlerId]:
+    """Resolve the actual lexical installation shared by both pre-fold forms.
+
+    Parameters
+    ----------
+    elaborator
+        The checked local declarations of instances and handlers.
+    option
+        The source option carrying the referenced names.
+    instance_name, handler_name
+        Names of one lexical instance and its authored handler.
+    module
+        The nominal source namespace.
+
+    Returns
+    -------
+    tuple
+        The existing effect instance and the authored handler identity.
+    """
+    instance = elaborator.instances.get(instance_name)
+    if instance is None or not any(
+        isinstance(item, QiecHandlerDecl) and item.name == handler_name
+        for item in elaborator.source.syntax.statements
+    ):
+        elaborator._fail(
+            option,
+            "pre_fold needs a named lexical instance and authored handler",
+            code="qiec-interpretation",
+        )
+    return instance.entry.instance, HandlerId.derive(module, "handler", handler_name)
+
+
 def _interpretation(
     elaborator: _Elaborator,
     declaration: QiecInterpretationDecl,
@@ -144,6 +188,15 @@ def _interpretation(
         name = judgment_names[axiom.judgment.family]
         slots.setdefault(("axiom", name), []).append(axiom.id)
 
+    prefix = elaborator._schema_prefixes.get(declaration.deduction)
+    opted_in = any(_schema_prefix_option(option) for option in declaration.options)
+    if opted_in and (prefix is None or len(declaration.options) != 1):
+        elaborator._fail(
+            declaration,
+            "the grounded pre_fold needs one actual modal schema parser",
+            code="qiec-interpretation",
+        )
+    removal = ("rule", prefix.elimination) if opted_in and prefix is not None else None
     selected: list[tuple[ConstructorId, ComputationId]] = []
     used: set[tuple[str, str]] = set()
     for clause in declaration.clauses:
@@ -152,6 +205,12 @@ def _interpretation(
             elaborator._fail(
                 clause,
                 f"unknown {slot[0]} {slot[1]!r} in {declaration.deduction!r}",
+                code="qiec-interpretation",
+            )
+        if slot == removal:
+            elaborator._fail(
+                clause,
+                "prefix elimination is interpreted by its checked scope",
                 code="qiec-interpretation",
             )
         if slot in used:
@@ -170,7 +229,9 @@ def _interpretation(
             )
         selected.extend((id_, operation.id) for id_ in slots[slot])
     missing = tuple(
-        f"{kind} {name!r}" for kind, name in slots if (kind, name) not in used
+        f"{kind} {name!r}"
+        for kind, name in slots
+        if (kind, name) not in used and (kind, name) != removal
     )
     if missing:
         elaborator._fail(
@@ -184,7 +245,34 @@ def _interpretation(
     identity = InterpretationId.derive(
         origin.module, *origin.structural_path, declaration.name
     )
-    if not declaration.options:
+    if opted_in and prefix is not None:
+        application = slots.get(("rule", prefix.application), ())
+        elimination = slots.get(("rule", prefix.elimination), ())
+        if len(application) != 1 or len(elimination) != 1:
+            elaborator._fail(
+                declaration,
+                "grounded pre_fold needs the exact ground rules",
+                code="qiec-interpretation",
+            )
+        instance, handler = _prefold_installation(
+            elaborator,
+            declaration.options[0],
+            prefix.instance,
+            prefix.handler,
+            origin.module,
+        )
+        interpretation = PrefixScopeInterpretationDecl(
+            id=identity,
+            presentation=presentation.id,
+            operations=tuple(selected),
+            application=application[0],
+            elimination=elimination[0],
+            prefix=prefix.prefix,
+            instance=instance,
+            handler=handler,
+            initial=prefix.initial,
+        )
+    elif not declaration.options:
         interpretation = InterpretationDecl(
             id=identity, presentation=presentation.id, operations=tuple(selected)
         )
@@ -220,24 +308,17 @@ def _interpretation(
                 "pre_fold must name one lexical rule",
                 code="qiec-interpretation",
             )
-        instance = elaborator.instances.get(instance_name)
-        if instance is None or not any(
-            isinstance(item, QiecHandlerDecl) and item.name == handler
-            for item in elaborator.source.syntax.statements
-        ):
-            elaborator._fail(
-                option,
-                "pre_fold needs a named lexical instance and authored handler",
-                code="qiec-interpretation",
-            )
+        instance, handler_id = _prefold_installation(
+            elaborator, option, instance_name, handler, origin.module
+        )
         interpretation = PrefoldInterpretationDecl(
             id=identity,
             presentation=presentation.id,
             operations=tuple(selected),
             rule=choices[0],
             prefix=prefix,
-            instance=instance.entry.instance,
-            handler=HandlerId.derive(origin.module, "handler", handler),
+            instance=instance,
+            handler=handler_id,
         )
     try:
         carrier = elaborator._lower_type(declaration.carrier, judgment.indices)

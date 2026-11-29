@@ -9,6 +9,7 @@ declaration, sampling, marginalization, and broadcast forms.
 from __future__ import annotations
 
 import abc
+from dataclasses import dataclass
 from typing import Literal, Protocol, runtime_checkable
 
 import didactic.api as dx
@@ -425,6 +426,14 @@ def refuse_ungrouped_row_marginalize(target: str, node: IRMarginalize) -> None:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _ProgramReturnLayout:
+    """Coordinates recorded by the emitter of a model return."""
+
+    names: tuple[str, ...]
+    kind: Literal["single", "tuple", "array"]
+
+
 class RendererBase(abc.ABC):
     """Shared IR-walk dispatch and helpers for backend renderers.
 
@@ -435,6 +444,7 @@ class RendererBase(abc.ABC):
     """
 
     target: str
+    _program_return_layout: _ProgramReturnLayout | None = None
 
     # ----- abstract dispatch points -----
 

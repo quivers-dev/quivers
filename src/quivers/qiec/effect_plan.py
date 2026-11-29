@@ -20,7 +20,13 @@ from quivers.qiec.derivative_rules import (
     RationalDerivativeDecision,
     check_rational_derivative_rule,
 )
-from quivers.qiec.differentiation import ExactJvp, JvpLimit, JvpUnsupported, exact_jvp
+from quivers.qiec.differentiation import (
+    ExactJvp,
+    JvpLimit,
+    JvpUnsupported,
+    _bound,
+    exact_jvp,
+)
 from quivers.qiec.discharge import (
     DischargeObstacle,
     DischargedModule,
@@ -45,17 +51,22 @@ from quivers.qiec.effect_stage_schema import (
     EffectClaimRecord,
     EffectDerivativeRequest,
     EffectHelperStageRecord,
+    EffectNativeObservationEvidence,
     EffectRankedObservationRequest,
     EffectStageRecord,
     EffectTargetClaimEvidence,
     EffectTargetDerivativeEvidence,
     EffectTargetEvidence,
     EffectTargetHelperEvidence,
+    EffectTargetOutputEvidence,
+    EffectTargetOutputRecord,
     EffectTargetRankedEvidence,
+    EffectWeightedValueEvidence,
     _ClaimStatus,
     _HELPER_MANIFEST_TARGETS,
     _HelperProjection,
     _NativeJvpOutcome,
+    _NativeObservationStage,
     _Stage,
     _TargetProjection,
     _validate_claim_limits,
@@ -99,6 +110,7 @@ from quivers.qiec.normal_piecewise_pathwise import (
     plan_normal_piecewise_pathwise,
 )
 from quivers.qiec.polynomial_laws import PolynomialLawLimit, PolynomialLawUnsupported
+from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.ranked_elimination import (
     RankedWeightedEliminationCheck,
     check_ranked_weighted_elimination,
@@ -118,6 +130,11 @@ from quivers.qiec.pullback_execution import (
 )
 from quivers.qiec.terms import LiteralValue, Return, TupleValue
 from quivers.qiec.types import BOOL, UNIT, product_type
+from quivers.qiec.weighted_value_projection import (
+    WeightedValueProjection,
+    WeightedValueRequest,
+    _select_weighted_value,
+)
 
 if TYPE_CHECKING:
     from quivers.dsl.ast_nodes import Module
@@ -278,8 +295,8 @@ class EffectOutputJvpCheck:
     stage : {"ordinary", "shared-fork"} or None
         The graph used for the staged observation. Ordinary selects the
         graph of the existing plan, including a retained reference graph
-        when the selected entry does not have a growth obstacle. None
-        means the alternate graph was refused before evaluation.
+        when the older output-only comparison allows it. None means the
+        requested staged representation was unavailable before evaluation.
     ordinary_growth : DischargeObstacle or None
         The independently checked growth obstacle of the selected source
         entry, when it triggered an alternate check.
@@ -335,6 +352,8 @@ class EffectTargetReport:
         SHA-256 of successfully emitted bytes for a target receipt.
     _helper_stages : tuple of EffectHelperStageRecord
         Emitted helper stages when requested by the portable helper receipt.
+    _output_layout : tuple or None
+        The emitted locals and result layout when output evidence is requested.
     """
 
     target: str
@@ -355,6 +374,95 @@ class EffectTargetReport:
     _helper_stages: tuple[EffectHelperStageRecord, ...] = field(
         default=(), compare=False, repr=False
     )
+    _output_layout: (
+        tuple[tuple[str, ...], Literal["single", "tuple", "array"]] | None
+    ) = field(default=None, compare=False, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class EffectTargetClassification:
+    """The existing checked observations from one target emission.
+
+    The receipts retain their ordinary independent verification methods.
+    They name the same artifact or refusal under the same entry and target.
+
+    Parameters
+    ----------
+    claims
+        The source-bound emission and all independently checked law and
+        interchange claims, in the plan's request order.
+    helpers
+        The definitions the actual target selected, when its selector is
+        covered by the helper receipt.
+    helper_obstacle
+        The reason a registered target has no supported helper manifest.
+    derivative
+        The existing native comparison and source rule receipt when explicitly
+        requested for this target.
+    diagnostic
+        The renderer or emitter's diagnostic when the export was refused.
+    outputs
+        Coordinates and derivative scope for the checked program's named
+        returns, when the source entry declares any.
+    """
+
+    claims: EffectTargetClaimEvidence
+    helpers: EffectTargetHelperEvidence | None
+    helper_obstacle: str | None
+    derivative: EffectTargetDerivativeEvidence | None
+    diagnostic: str | None
+    outputs: EffectTargetOutputEvidence | None = None
+
+    def __post_init__(self) -> None:
+        """Check that all present receipts identify the same observation.
+
+        Raises
+        ------
+        ValueError
+            If components name different emissions or omit a helper outcome.
+        """
+        emission = self.claims.emission
+        expected_obstacle = (
+            None
+            if emission.target in _HELPER_MANIFEST_TARGETS
+            else f"qiec:target-helper:manifest-unavailable:{emission.target}"
+        )
+        if (
+            self.helper_obstacle != expected_obstacle
+            or (self.helpers is None) != (expected_obstacle is not None)
+            or (self.helpers is not None and self.helpers.emission != emission)
+            or (self.derivative is not None and self.derivative.emission != emission)
+            or (
+                self.outputs is not None
+                and (
+                    self.outputs.emission != emission
+                    or self.outputs.derivative != self.derivative
+                )
+            )
+        ):
+            raise ValueError("target classification components disagree on emission")
+
+    @property
+    def emission(self) -> EffectTargetEvidence:
+        """Read the common source, stages, and artifact identity.
+
+        Returns
+        -------
+        EffectTargetEvidence
+            The actual target observation for this entry.
+        """
+        return self.claims.emission
+
+    @property
+    def external_derivative(self) -> DerivativeSemantics:
+        """Read the external status established by this emission path.
+
+        Returns
+        -------
+        DerivativeSemantics
+            The record of unverified external derivatives or an export refusal.
+        """
+        return self.emission.external_derivative
 
 
 @dataclass(frozen=True, slots=True)
@@ -823,8 +931,10 @@ class EffectPlan:
     ) -> EffectOutputJvpCheck | EffectBernoulliAxisObservation:
         """Execute the native comparison selected by an explicit request.
 
-        A scalar request compares only returned values and directional
-        actions. An addressed axis request compares original and selected
+        A scalar request compares returned values and directional actions.
+        A reachable retained reference obstacle leaves the staged scalar
+        observation unresolved unless a checked shared fork is selected.
+        An addressed axis request compares original and selected
         Random histories through exact scalar and staged basis execution.
         Each request has its own stages, observations and resource bounds.
 
@@ -859,19 +969,47 @@ class EffectPlan:
         if type(request.allow_shared_fork) is not bool:
             raise ValueError("shared-fork selection must be Boolean")
         _validate_limit("fuel", request.fuel)
-        fresh = discharge_module(self.bundle.module)
+        source = self.bundle.module
+        fresh = discharge_module(source)
         if fresh != self.discharge or _module_digest(fresh.module) != _module_digest(
             self.discharge.module
         ):
             raise ValueError("native observation needs the plan's checked discharge")
+
+        retained = tuple(
+            (stage.computation, stage.obstacle)
+            for stage in _ordinary_stages(source, fresh, self.computation)
+            if stage.stage == "reference" and stage.obstacle is not None
+        )
         if request.allow_shared_fork:
-            return self.check_output_jvp(
+            _validate_limit("max_terms", request.max_terms)
+            _validate_limit("max_shots", request.max_shots)
+            if any(
+                entry == self.computation and obstacle.kind == "growth"
+                for entry, obstacle in retained
+            ):
+                return self.check_output_jvp(
+                    request.arguments,
+                    request.direction,
+                    fuel=request.fuel,
+                    max_terms=request.max_terms,
+                    max_shots=request.max_shots,
+                )
+        if retained:
+            _, obstacle = retained[0]
+            comparison = _compare_jvp(
+                source,
+                None,
+                self.computation,
                 request.arguments,
                 request.direction,
-                fuel=request.fuel,
-                max_terms=request.max_terms,
-                max_shots=request.max_shots,
+                request.fuel,
+                unavailable=(
+                    "qiec:native-observation:retained-reference:"
+                    f"{obstacle.kind}:{obstacle.computation}"
+                ),
             )
+            return EffectOutputJvpCheck(comparison, None, None, None)
         return EffectOutputJvpCheck(
             self.check_jvp(request.arguments, request.direction, fuel=request.fuel),
             "ordinary",
@@ -1037,6 +1175,121 @@ class EffectPlan:
             staged_steps,
             difference,
         )
+
+    def native_observation_evidence(
+        self, request: EffectScalarObservationRequest | EffectBernoulliAxisRequest
+    ) -> EffectNativeObservationEvidence:
+        """Record a fresh checked native observation under an exact request.
+
+        Parameters
+        ----------
+        request : EffectScalarObservationRequest or EffectBernoulliAxisRequest
+            The independently selected coordinates, policies and limits.
+
+        Returns
+        -------
+        EffectNativeObservationEvidence
+            The checked owner, actual stage and exact observation binding.
+
+        Raises
+        ------
+        ValueError
+            If the request is noncanonical, the plan is invalid, or the
+            observation was refuted or could not be checked.
+        TypeError
+            If the request has no supported native observation form.
+        JvpUnsupported
+            If the selected addressed observation is outside its fragment.
+        JvpLimit
+            If the addressed observation reaches its work limit.
+        """
+        request_digest = _native_observation_request_digest(request)
+        observed = self.check_native_observation(request)
+        source_digest = _module_digest(self.bundle.module)
+        stage: _NativeObservationStage
+        if isinstance(observed, EffectBernoulliAxisObservation):
+            if observed.difference is not None:
+                raise ValueError(
+                    f"native axis observation is refuted: {observed.difference}"
+                )
+            stage = "finite-bernoulli-batch"
+            staged_digest = observed.axis.discharged_digest
+            outcome = _native_axis_observation(observed)
+        else:
+            comparison = observed.comparison
+            if comparison.status != "checked" or observed.stage is None:
+                reason = (
+                    comparison.staged_obstacle
+                    or comparison.source_obstacle
+                    or "exact results differ"
+                )
+                raise ValueError(
+                    f"native scalar observation is {comparison.status}: {reason}"
+                )
+            stage = observed.stage
+            shared = observed.shared_fork
+            staged_digest = _module_digest(
+                self.discharge.module if shared is None else shared.module
+            )
+            outcome = _native_scalar_observation(observed)
+        return EffectNativeObservationEvidence(
+            source_digest=source_digest,
+            computation=self.computation,
+            request_digest=request_digest,
+            stage=stage,
+            staged_digest=staged_digest,
+            observation_digest=_native_digest(
+                ("native-observation-v1", stage, outcome)
+            ),
+        )
+
+    def verify_native_observation_evidence(
+        self,
+        evidence: EffectNativeObservationEvidence,
+        *,
+        request: EffectScalarObservationRequest | EffectBernoulliAxisRequest,
+    ) -> EffectNativeObservationEvidence:
+        """Repeat the actual native comparison under an independent request.
+
+        Parameters
+        ----------
+        evidence : EffectNativeObservationEvidence
+            The detached receipt to verify.
+        request : EffectScalarObservationRequest or EffectBernoulliAxisRequest
+            The verifier's own exact observation selection and bounds.
+
+        Returns
+        -------
+        EffectNativeObservationEvidence
+            The freshly checked matching receipt.
+
+        Raises
+        ------
+        ValueError
+            If the receipt differs, the request is invalid, or the
+            comparison cannot be checked.
+        TypeError
+            If the request has no supported native observation form.
+        JvpUnsupported
+            If the selected addressed observation is outside its fragment.
+        JvpLimit
+            If the addressed observation reaches its work limit.
+        """
+        if evidence.request_digest != _native_observation_request_digest(request):
+            raise ValueError("native observation evidence names a different request")
+        if (
+            evidence.source_digest != _module_digest(self.bundle.module)
+            or evidence.computation != self.computation
+        ):
+            raise ValueError(
+                "native observation evidence names a different checked source or entry"
+            )
+        observed = self.native_observation_evidence(request)
+        if observed != evidence:
+            raise ValueError(
+                "native observation evidence disagrees with checked execution"
+            )
+        return observed
 
     def check_normal_piecewise_pathwise(
         self,
@@ -1375,6 +1628,176 @@ class EffectPlan:
             raise ValueError(
                 "pullback artifact differs from the checked source, request or bytes"
             )
+        return expected
+
+    def select_weighted_value(
+        self, request: WeightedValueRequest
+    ) -> WeightedValueProjection:
+        """Select the isolated ordinary graph of a checked weighted value.
+
+        Parameters
+        ----------
+        request : WeightedValueRequest
+            The original entry, exact clause operators, observation, and limits.
+
+        Returns
+        -------
+        WeightedValueProjection
+            The executable returned-value graph and its preflight counts.
+
+        Raises
+        ------
+        ValueError
+            If the request names another source computation or has invalid limits.
+        FiniteLawUnsupported
+            If the source or requested observation is outside the fragment.
+        FiniteLawLimit
+            If either independent construction bound is exceeded.
+        """
+        if (
+            not isinstance(request, WeightedValueRequest)
+            or request.computation != self.computation
+        ):
+            raise ValueError(
+                "weighted value request must name this checked source entry"
+            )
+        return _select_weighted_value(self.bundle.module, request)
+
+    def verify_weighted_value_projection(
+        self, request: WeightedValueRequest, observed: WeightedValueProjection
+    ) -> WeightedValueProjection:
+        """Rebuild a weighted projection against its independently expected request.
+
+        Parameters
+        ----------
+        request : WeightedValueRequest
+            The independently chosen original source and projection options.
+        observed : WeightedValueProjection
+            The selected graph and receipt to compare.
+
+        Returns
+        -------
+        WeightedValueProjection
+            The freshly checked projection.
+
+        Raises
+        ------
+        ValueError
+            If the receipt, graph, or independently requested selection differs.
+        FiniteLawUnsupported
+            If the source or observation is outside the fragment.
+        FiniteLawLimit
+            If the expected request exceeds a checked limit.
+        """
+        expected = self.select_weighted_value(request)
+        if observed != expected or _module_digest(
+            observed.executable
+        ) != _module_digest(expected.executable):
+            raise ValueError(
+                "weighted value projection differs from the checked source or request"
+            )
+        return expected
+
+    def weighted_value_evidence(
+        self, request: WeightedValueRequest
+    ) -> EffectWeightedValueEvidence:
+        """Record the source-bound selection of an isolated weighted stage.
+
+        Parameters
+        ----------
+        request : WeightedValueRequest
+            The nominal source entry, operators, observation and work limits.
+
+        Returns
+        -------
+        EffectWeightedValueEvidence
+            The detached graph identity, source sites and structural counts.
+
+        Raises
+        ------
+        ValueError
+            If the request names another source computation or has invalid limits.
+        FiniteLawUnsupported
+            If the source or observation is outside the weighted fragment.
+        FiniteLawLimit
+            If selection exceeds a checked construction or occurrence limit.
+        """
+        projection = self.select_weighted_value(request)
+        cost = projection.cost
+        return EffectWeightedValueEvidence(
+            source_digest=projection.source_digest,
+            staged_digest=_module_digest(projection.executable),
+            computation=self.computation,
+            request_digest=_weighted_value_request_digest(request),
+            stage=projection.stage,
+            observation="returned-value",
+            request_sites=projection.request_sites,
+            resume_sites=projection.resume_sites,
+            syntax_nodes=cost.syntax_nodes,
+            operand_slots=cost.operand_slots,
+            outer_operands=cost.outer_operands,
+            requests=cost.requests,
+            occurrences=cost.occurrences,
+            leaves=cost.leaves,
+        )
+
+    def verify_weighted_value_evidence(
+        self,
+        evidence: EffectWeightedValueEvidence,
+        *,
+        request: WeightedValueRequest,
+        executable: QiecModule | None = None,
+    ) -> EffectWeightedValueEvidence:
+        """Rebuild a detached weighted receipt under the verifier's request.
+
+        Parameters
+        ----------
+        evidence : EffectWeightedValueEvidence
+            The inert stage receipt.
+        request : WeightedValueRequest
+            The independently expected entry, operators, scope and limits.
+        executable : QiecModule or None
+            A separately received graph to compare by canonical encoding.
+
+        Returns
+        -------
+        EffectWeightedValueEvidence
+            The freshly rebuilt matching receipt.
+
+        Raises
+        ------
+        ValueError
+            If the source, request, graph or structural observations differ.
+        TypeError
+            If the receipt, request or executable has an unsupported type.
+        FiniteLawUnsupported
+            If the expected source or observation is outside the fragment.
+        FiniteLawLimit
+            If selection exceeds an independently expected limit.
+        """
+        if not isinstance(evidence, EffectWeightedValueEvidence) or not isinstance(
+            request, WeightedValueRequest
+        ):
+            raise TypeError("weighted value verification needs a receipt and request")
+        if executable is not None and not isinstance(executable, QiecModule):
+            raise TypeError("weighted value verification needs a QIEC executable")
+        if (
+            evidence.source_digest != _module_digest(self.bundle.module)
+            or evidence.computation != self.computation
+        ):
+            raise ValueError(
+                "weighted value evidence names a different source or entry"
+            )
+        if evidence.request_digest != _weighted_value_request_digest(request):
+            raise ValueError("weighted value evidence names a different request")
+        expected = self.weighted_value_evidence(request)
+        if evidence != expected:
+            raise ValueError("weighted value evidence disagrees with checked selection")
+        if (
+            executable is not None
+            and _module_digest(executable) != expected.staged_digest
+        ):
+            raise ValueError("weighted value executable differs from checked selection")
         return expected
 
     def check_ranked_weighted_addresses(
@@ -1856,15 +2279,17 @@ class EffectPlan:
         fuel: int = 65_536,
         max_rule_work: int = 65_536,
         _include_helper_stages: bool = False,
+        _include_output_layout: bool = False,
     ) -> EffectTargetReport:
         """Report the actual target export stage of the selected entry.
 
         Standalone computations use the registered QIEC projector. A
         compiler-created probabilistic plan uses its bound parsed source
         and the same program preparation as public transpilation. The
-        regular renderer and emitter must accept the result. A supplied
-        rule is checked on the original QIEC source. Emission does not
-        execute the backend derivative.
+        regular renderer and emitter must accept the result. A reachable
+        retained reference stage leaves the staged native derivative
+        unresolved. An explicit derivative rule is checked on the
+        original QIEC source. Emission does not execute the backend derivative.
 
         Parameters
         ----------
@@ -1882,6 +2307,8 @@ class EffectPlan:
             The symbolic work limit of the rule check.
         _include_helper_stages : bool
             Collect the opted-in definition manifest after emission.
+        _include_output_layout : bool
+            Collect model return coordinates when the emitter records them.
 
         Returns
         -------
@@ -1900,6 +2327,7 @@ class EffectPlan:
         from quivers.transpile._api import UnsupportedConstruct
         from quivers.transpile._entry import (
             _emit_target,
+            _emit_target_with_return_layout,
             _prepare_target_with_qiec,
             available_targets,
         )
@@ -1930,6 +2358,7 @@ class EffectPlan:
         )
         stages: tuple[EffectExecutionStage, ...] = ()
         helper_stages: tuple[EffectHelperStageRecord, ...] = ()
+        output_layout = None
         native_jvp = None
         selected: QiecModule | None = None
         program_preparation = None
@@ -2000,7 +2429,14 @@ class EffectPlan:
                         [f"qiec:target-stage:entry-not-projected:{owner.name}"],
                     )
                 target_plan = IRProgram(name=ir.module, inputs=(), body=(), module=ir)
-            artifact = _emit_target(target_plan, target)
+            if _include_output_layout and target in ("pyro", "webppl"):
+                artifact, returned = _emit_target_with_return_layout(
+                    target_plan, target
+                )
+                if returned is not None:
+                    output_layout = (returned.names, returned.kind)
+            else:
+                artifact = _emit_target(target_plan, target)
         except UnsupportedConstruct as error:
             refusals = tuple(error.kinds)
             detail = str(error)
@@ -2060,8 +2496,31 @@ class EffectPlan:
                     retain_source_handlers=capabilities.supports("handle"),
                 )
             if selected is not None and arguments is not None and direction is not None:
+                reached = {stage.computation for stage in stages}
+                reached_names = {
+                    item.name for item in source.computations if item.id in reached
+                }
+                retained = next(
+                    (
+                        obstacle
+                        for obstacle in ordinary_discharge.obstacles
+                        if obstacle.computation in reached_names
+                    ),
+                    None,
+                )
                 native_jvp = _compare_jvp(
-                    source, selected, self.computation, arguments, direction, fuel
+                    source,
+                    selected if retained is None else None,
+                    self.computation,
+                    arguments,
+                    direction,
+                    fuel,
+                    unavailable=(
+                        None
+                        if retained is None
+                        else "qiec:target-stage:retained-reference:"
+                        f"{retained.kind}:{retained.computation}"
+                    ),
                 )
 
         external = DerivativeSemantics.none(
@@ -2084,7 +2543,92 @@ class EffectPlan:
             native_obstacle,
             artifact_digest,
             helper_stages,
+            output_layout,
         )
+
+    def classify_targets(
+        self, *, derivatives: tuple[EffectDerivativeRequest, ...] = ()
+    ) -> tuple[EffectTargetClassification, ...]:
+        """Classify this checked source entry on every registered export target.
+
+        The actual registered renderer and emitter decide each outcome. The
+        source discharge and the complete independent claim request are
+        rechecked once. A law result describes its source observation.
+        The renderer's selected stages use their own admission checks.
+        Named program returns use the layout observed by the same emitter.
+        Secondary program exports follow the public emitter's existing
+        primary selection. Emission alone establishes no external derivative.
+
+        Parameters
+        ----------
+        derivatives
+            At most one independently chosen native point or source rule
+            request per registered target. Omitted targets run no such check.
+
+        Returns
+        -------
+        tuple of EffectTargetClassification
+            One row in public registry order per target, including refusals.
+
+        Raises
+        ------
+        ValueError
+            If derivative requests repeat a target, name an unregistered
+            target, the program's checked return labels are invalid, or
+            the plan disagrees with independently checked source.
+        """
+        from quivers.transpile._entry import available_targets
+
+        targets = available_targets()
+        requests = {item.target: item for item in derivatives}
+        if len(requests) != len(derivatives) or not requests.keys() <= set(targets):
+            raise ValueError(
+                "target classification needs distinct registered derivative targets"
+            )
+        program = self._output_program()
+        plan = self._checked_target_plan()
+        request = self._checked_claim_request()
+        claims = _target_claim_records(request)
+        rows = []
+        for target in targets:
+            derivative_request = requests.get(target)
+            include_helpers = target in _HELPER_MANIFEST_TARGETS
+            emission, report = plan._observe_target(
+                target,
+                include_helpers=include_helpers,
+                derivative=derivative_request,
+                include_output_layout=program is not None,
+            )
+            derivative = (
+                _derivative_evidence(derivative_request, emission, report)
+                if derivative_request is not None
+                else None
+            )
+            rows.append(
+                EffectTargetClassification(
+                    claims=_target_claims(request, emission, claims=claims),
+                    helpers=(
+                        EffectTargetHelperEvidence(
+                            emission=emission, helpers=report._helper_stages
+                        )
+                        if include_helpers
+                        else None
+                    ),
+                    helper_obstacle=(
+                        None
+                        if include_helpers
+                        else f"qiec:target-helper:manifest-unavailable:{target}"
+                    ),
+                    derivative=derivative,
+                    diagnostic=report.detail,
+                    outputs=(
+                        _output_evidence(program, emission, report, derivative)
+                        if program is not None
+                        else None
+                    ),
+                )
+            )
+        return tuple(rows)
 
     def target_evidence(self, target: str) -> EffectTargetEvidence:
         """Record the normal target emission from the checked source.
@@ -2181,36 +2725,7 @@ class EffectPlan:
             If the checked source is stale or the coordinates are malformed.
         """
         emission, report = self._target_receipt(request.target, derivative=request)
-        native = report.native_jvp
-        source = staged = None
-        obstacle = report.native_obstacle
-        if native is not None:
-            source = _native_jvp_outcome(native.source, native.source_obstacle)
-            staged = _native_jvp_outcome(native.staged, native.staged_obstacle)
-        elif request.arguments is not None and emission.refusals:
-            obstacle = "qiec:target-stage:export-refused"
-
-        decision = report.rule_decision
-        status: _ClaimStatus | None = None
-        domain = None
-        if decision is not None:
-            status = "checked" if decision.certified else "refuted"
-            domain = tuple(
-                (powers, Rational.of(value))
-                for powers, value in decision.domain_polynomial
-            )
-        elif request.rule is not None:
-            status = "unresolved"
-        return EffectTargetDerivativeEvidence(
-            emission=emission,
-            request=request,
-            native_source=source,
-            native_staged=staged,
-            native_obstacle=obstacle,
-            rule_status=status,
-            rule_domain=domain,
-            rule_obstacle=report.rule_obstacle,
-        )
+        return _derivative_evidence(request, emission, report)
 
     def verify_target_derivative_evidence(
         self,
@@ -2255,12 +2770,129 @@ class EffectPlan:
             _verify_target_artifact(observed.emission, artifact)
         return observed
 
+    def target_output_evidence(
+        self, target: str, *, request: EffectDerivativeRequest | None = None
+    ) -> EffectTargetOutputEvidence:
+        """Bind a checked program's output ordinals to emitted coordinates.
+
+        Pyro and WebPPL expose coordinates for a unique terminal model
+        return. Other successful exports report a named coordinate
+        obstacle. Any requested native action retains the program's
+        existing refusal. The receipt establishes no external derivative.
+
+        Parameters
+        ----------
+        target : str
+            The requested backend key.
+        request : EffectDerivativeRequest or None
+            Optional exact coordinates, a nominal rule and their bounds.
+
+        Returns
+        -------
+        EffectTargetOutputEvidence
+            Ordered output observations or named coordinate obstacles.
+
+        Raises
+        ------
+        ValueError
+            If the plan has no checked program entry, has duplicate labels,
+            or disagrees with its independently checked source.
+        """
+        if request is not None and request.target != target:
+            raise ValueError("target output evidence needs a matching target request")
+        program = self._output_program()
+        if program is None:
+            raise ValueError("qiec:target-output:program-return-required")
+        emission, report = self._target_receipt(
+            target, derivative=request, include_output_layout=True
+        )
+        derivative = (
+            None if request is None else _derivative_evidence(request, emission, report)
+        )
+        return _output_evidence(program, emission, report, derivative)
+
+    def _output_program(self) -> ProgramEntry | None:
+        """Find this entry's checked return names and validate any return labels.
+
+        Returns
+        -------
+        ProgramEntry or None
+            The selected program with a nonempty checked return.
+
+        Raises
+        ------
+        ValueError
+            If the return labels are incomplete or repeated.
+        """
+        program = next(
+            (
+                entry
+                for entry in self.bundle.module.entries
+                if entry.computation == self.computation
+            ),
+            None,
+        )
+        if program is None or not program.return_names:
+            return None
+        labels = program.return_labels
+        if labels is not None:
+            if len(labels) != len(program.return_names):
+                raise ValueError("qiec:target-output:incomplete-labels")
+            if len(set(labels)) != len(labels):
+                raise ValueError("qiec:target-output:duplicate-labels")
+        return program
+
+    def verify_target_output_evidence(
+        self,
+        evidence: EffectTargetOutputEvidence,
+        *,
+        target: str,
+        request: EffectDerivativeRequest | None = None,
+        artifact: bytes | None = None,
+    ) -> EffectTargetOutputEvidence:
+        """Repeat program emission and verify the ordered output projection.
+
+        Parameters
+        ----------
+        evidence : EffectTargetOutputEvidence
+            The detached output receipt.
+        target : str
+            The independently expected backend key.
+        request : EffectDerivativeRequest or None
+            The independently expected derivative request, if any.
+        artifact : bytes or None
+            Optional exact artifact bytes intended for use.
+
+        Returns
+        -------
+        EffectTargetOutputEvidence
+            The freshly observed matching receipt.
+
+        Raises
+        ------
+        ValueError
+            If the request, source, coordinates, or artifact differ.
+        TypeError
+            If the provided artifact is outside the immutable bytes type.
+        """
+        derivative = evidence.derivative
+        observed_request = derivative.request if derivative is not None else None
+        if evidence.emission.target != target or observed_request != request:
+            raise ValueError("target output evidence names a different request")
+        observed = self.target_output_evidence(target, request=request)
+        if evidence != observed:
+            raise ValueError("target output evidence disagrees with checked emission")
+        if artifact is not None:
+            _verify_target_artifact(observed.emission, artifact)
+        return observed
+
     def _target_receipt(
         self,
         target: str,
         *,
         include_helpers: bool = False,
         derivative: EffectDerivativeRequest | None = None,
+        include_output_layout: bool = False,
     ) -> tuple[EffectTargetEvidence, EffectTargetReport]:
         """Observe the rechecked target and its optional helper selection.
 
@@ -2272,6 +2904,8 @@ class EffectPlan:
             Collect the supported renderer's helper manifest.
         derivative : EffectDerivativeRequest or None
             The optional exact derivative request for this target.
+        include_output_layout : bool
+            Retain the supported renderer's returned result coordinates.
 
         Returns
         -------
@@ -2283,6 +2917,27 @@ class EffectPlan:
         ValueError
             If the plan's discharge differs from independently checked source.
         """
+        plan = self._checked_target_plan()
+        return plan._observe_target(
+            target,
+            include_helpers=include_helpers,
+            derivative=derivative,
+            include_output_layout=include_output_layout,
+        )
+
+    def _checked_target_plan(self) -> EffectPlan:
+        """Reconstruct discharge from independently validated source.
+
+        Returns
+        -------
+        EffectPlan
+            The plan bound to the fresh checked discharge.
+
+        Raises
+        ------
+        ValueError
+            If the previous discharge differs from the checked one.
+        """
         source = self.bundle.module
         validate_module(source)
         discharge = discharge_module(source)
@@ -2290,9 +2945,36 @@ class EffectPlan:
             discharge.module
         ) != _module_digest(self.discharge.module):
             raise ValueError("the effect plan's discharge differs from checked source")
-        plan = replace(self, discharge=discharge)
+        return replace(self, discharge=discharge)
+
+    def _observe_target(
+        self,
+        target: str,
+        *,
+        include_helpers: bool = False,
+        derivative: EffectDerivativeRequest | None = None,
+        include_output_layout: bool = False,
+    ) -> tuple[EffectTargetEvidence, EffectTargetReport]:
+        """Emit one target using a freshly checked plan.
+
+        Parameters
+        ----------
+        target
+            The public backend key.
+        include_helpers
+            Read the selected renderer's definition manifest.
+        derivative
+            The independent native checks to perform, if any.
+        include_output_layout
+            Collect the renderer's model return layout when observed.
+
+        Returns
+        -------
+        tuple of EffectTargetEvidence and EffectTargetReport
+            The portable receipt and its live emission report.
+        """
         if derivative is not None:
-            report = plan.check_target(
+            report = self.check_target(
                 target,
                 arguments=None
                 if derivative.arguments is None
@@ -2303,13 +2985,19 @@ class EffectPlan:
                 derivative_rule=derivative.rule,
                 fuel=derivative.fuel,
                 max_rule_work=derivative.max_rule_work,
+                _include_helper_stages=include_helpers,
+                _include_output_layout=include_output_layout,
             )
-        elif include_helpers:
-            report = plan.check_target(target, _include_helper_stages=True)
+        elif include_helpers or include_output_layout:
+            report = self.check_target(
+                target,
+                _include_helper_stages=include_helpers,
+                _include_output_layout=include_output_layout,
+            )
         else:
-            report = plan.check_target(target)
+            report = self.check_target(target)
         receipt = EffectTargetEvidence(
-            source_digest=_module_digest(source),
+            source_digest=_module_digest(self.bundle.module),
             computation=self.computation,
             target=target,
             projection=report.projection,
@@ -2477,6 +3165,318 @@ def _verify_target_artifact(
         raise ValueError("a refused target has no emitted artifact to verify")
     if sha256(artifact).hexdigest() != observed.artifact_digest:
         raise ValueError("target artifact bytes differ from checked emission")
+
+
+def _native_digest(data: object) -> str:
+    """Hash a canonical native observation tuple.
+
+    Parameters
+    ----------
+    data : object
+        A tuple of canonical exact values and identities.
+
+    Returns
+    -------
+    str
+        The SHA-256 digest of its canonical QIEC bytes.
+    """
+    from quivers.qiec.serialization import dumps
+
+    return sha256(dumps(data).encode("utf-8")).hexdigest()
+
+
+def _weighted_value_request_digest(request: WeightedValueRequest) -> str:
+    """Identify the exact weighted stage selection requested by the verifier.
+
+    Parameters
+    ----------
+    request : WeightedValueRequest
+        The nominal entry, operators, observation and work limits.
+
+    Returns
+    -------
+    str
+        The canonical selection digest.
+
+    Raises
+    ------
+    ValueError
+        If either work limit is outside its positive integer carrier.
+    """
+    _validate_limit("max_syntax_nodes", request.max_syntax_nodes)
+    _validate_limit("max_occurrences", request.max_occurrences)
+    return _native_digest(
+        (
+            "weighted-value-request-v1",
+            request.computation,
+            request.addition,
+            request.action,
+            request.observation,
+            format(request.max_syntax_nodes, "x"),
+            format(request.max_occurrences, "x"),
+        )
+    )
+
+
+def _native_rationals(
+    values: tuple[int | Fraction, ...],
+) -> tuple[tuple[str, str], ...]:
+    """Convert an ordered exact vector to its unique rational encoding.
+
+    Parameters
+    ----------
+    values : tuple of int or Fraction
+        An exact point, tangent, or coefficient vector.
+
+    Returns
+    -------
+    tuple of tuple of str
+        Reduced numerator and denominator in lowercase hexadecimal.
+        This covers the full checked coefficient range independently of
+        the JSON encoder's limit on decimal integer conversion.
+
+    Raises
+    ------
+    ValueError
+        If a vector or coordinate leaves the exact input carrier.
+    JvpLimit
+        If a coordinate exceeds the exact coefficient bound.
+    """
+    if type(values) is not tuple or any(
+        type(value) not in (int, Fraction) for value in values
+    ):
+        raise ValueError(
+            "native evidence coordinates need canonical tuples of integers or Fractions"
+        )
+    exact = tuple(map(Fraction, values))
+    _bound(*exact)
+    return tuple(
+        (format(value.numerator, "x"), format(value.denominator, "x"))
+        for value in exact
+    )
+
+
+def _native_observation_request_digest(
+    request: EffectScalarObservationRequest | EffectBernoulliAxisRequest,
+) -> str:
+    """Bind all independently expected native input and selection data.
+
+    Parameters
+    ----------
+    request : EffectScalarObservationRequest or EffectBernoulliAxisRequest
+        The request whose exact values, scope, and bounds are bound.
+
+    Returns
+    -------
+    str
+        A canonical request digest.
+
+    Raises
+    ------
+    ValueError
+        If the request contains a noncanonical value or bound.
+    TypeError
+        If the request has no supported native observation form.
+    """
+    bounds: tuple[tuple[str, int], ...]
+    data: tuple[object, ...]
+    if isinstance(request, EffectScalarObservationRequest):
+        if type(request.allow_shared_fork) is not bool:
+            raise ValueError("shared-fork selection must be Boolean")
+        bounds = (
+            ("fuel", request.fuel),
+            ("max_terms", request.max_terms),
+            ("max_shots", request.max_shots),
+        )
+        data = (
+            "scalar-output",
+            _native_rationals(request.arguments),
+            _native_rationals(request.direction),
+            request.allow_shared_fork,
+        )
+    elif isinstance(request, EffectBernoulliAxisRequest):
+        if type(request.axis) is not str or not request.axis.strip():
+            raise ValueError("native evidence needs a nonempty Bernoulli axis label")
+        if any(
+            type(rows) is not tuple for rows in (request.rows, request.row_directions)
+        ):
+            raise ValueError(
+                "native evidence axis coordinates need canonical row tuples"
+            )
+        if type(request.policies) is not tuple or any(
+            type(policy) is not SiteEstimator for policy in request.policies
+        ):
+            raise ValueError(
+                "native evidence policies need a canonical tuple of site estimators"
+            )
+        bounds = (
+            ("max_rows", request.max_rows),
+            ("max_paths", request.max_paths),
+            ("max_work", request.max_work),
+            ("max_comparison_work", request.max_comparison_work),
+            ("fuel", request.fuel),
+        )
+        data = (
+            "addressed-bernoulli",
+            request.axis,
+            _native_rationals(request.shared),
+            tuple(map(_native_rationals, request.rows)),
+            request.policies,
+            _native_rationals(request.shared_direction),
+            tuple(map(_native_rationals, request.row_directions)),
+        )
+    else:
+        raise TypeError("a native observation needs a scalar or Bernoulli axis request")
+    for name, limit in bounds:
+        _validate_limit(name, limit)
+    limits = tuple((name, format(limit, "x")) for name, limit in bounds)
+    return _native_digest(("native-observation-request-v1", data, limits))
+
+
+def _native_exact_jvp(pair: ExactJvp) -> tuple[tuple[str, str], ...]:
+    """Encode a successful exact scalar observation.
+
+    Parameters
+    ----------
+    pair : ExactJvp
+        The computed finite primal and directional action.
+
+    Returns
+    -------
+    tuple of tuple of str
+        Canonical rational encodings of both components.
+
+    Raises
+    ------
+    JvpLimit
+        If a coordinate exceeds the exact coefficient bound.
+    """
+    return _native_rationals((pair.value, pair.tangent))
+
+
+def _native_scalar_observation(observed: EffectOutputJvpCheck) -> tuple[object, ...]:
+    """Encode scalar actions and any selected shared schedule.
+
+    Parameters
+    ----------
+    observed : EffectOutputJvpCheck
+        The checked returned-value observation.
+
+    Returns
+    -------
+    tuple
+        Canonical exact values and directional actions, with the shared
+        schedule and original growth obstacle when selected.
+    """
+    shared = observed.shared_fork
+    growth = observed.ordinary_growth
+    comparison = observed.comparison
+    assert comparison.source is not None and comparison.staged is not None
+    return (
+        _native_exact_jvp(comparison.source),
+        _native_exact_jvp(comparison.staged),
+        None
+        if growth is None
+        else (growth.kind, growth.computation, growth.reason, growth.origin),
+        None
+        if shared is None
+        else (
+            shared.source_digest,
+            shared.computation,
+            shared.handler,
+            shared.instance,
+            shared.operation,
+            shared.sites,
+            shared.companions,
+            shared.retained_terms,
+            shared.request_count,
+            shared.shot_count,
+            shared.leaf_count,
+        ),
+    )
+
+
+def _native_axis_observation(
+    observed: EffectBernoulliAxisObservation,
+) -> tuple[object, ...]:
+    """Encode complete native atom and basis observations in row order.
+
+    Parameters
+    ----------
+    observed : EffectBernoulliAxisObservation
+        The checked raw, discharged and axis observations.
+
+    Returns
+    -------
+    tuple
+        Canonical exact atoms, actions, addressed basis, and work totals.
+    """
+
+    def tape_data(tape: BernoulliRowReplay) -> tuple[object, ...]:
+        """Encode an ordered addressed history.
+
+        Parameters
+        ----------
+        tape : BernoulliRowReplay
+            The actual row and its full Random histories.
+
+        Returns
+        -------
+        tuple
+            The axis, ordinal and choices, with complete local addresses.
+        """
+        return tape.axis, tape.ordinal, tape.choices
+
+    axis = observed.axis
+    batch = axis.batch
+    return (
+        axis.source_digest,
+        axis.discharged_digest,
+        axis.stage,
+        batch.axis,
+        batch.computation,
+        batch.shape,
+        _native_rationals(batch.shared_point),
+        tuple(map(_native_rationals, batch.row_points)),
+        _native_rationals(axis.shared_direction),
+        tuple(map(_native_rationals, axis.row_directions)),
+        tuple(
+            tuple(
+                tuple(
+                    (
+                        tape_data(atom.tape),
+                        _native_exact_jvp(atom.mass),
+                        _native_exact_jvp(atom.payoff),
+                    )
+                    for atom in row
+                )
+                for row in rows
+            )
+            for rows in (observed.source, observed.staged)
+        ),
+        tuple(
+            tuple(_native_exact_jvp(pair) for pair in exact)
+            for exact in (observed.source_exact, observed.staged_exact, axis.exact)
+        ),
+        batch.expected.shared_arity,
+        tuple(
+            _native_rationals((row.value, *row.gradient)) for row in batch.expected.rows
+        ),
+        tuple(
+            tuple(
+                (
+                    tape_data(path.tape),
+                    _native_rationals(
+                        (path.probability, path.action.value, *path.action.gradient)
+                    ),
+                )
+                for path in row
+            )
+            for row in batch.paths
+        ),
+        tuple(map(_native_rationals, batch.selectors)),
+        (observed.source_steps, observed.staged_steps, batch.source_steps),
+    )
 
 
 def _ranked_algebra_digest(algebra: FiniteAlgebra) -> str:
@@ -2684,8 +3684,125 @@ def _emitted_helper_stages(
     return tuple(records)
 
 
+def _derivative_evidence(
+    request: EffectDerivativeRequest,
+    emission: EffectTargetEvidence,
+    report: EffectTargetReport,
+) -> EffectTargetDerivativeEvidence:
+    """Record derivative observations from the same actual target emission.
+
+    Parameters
+    ----------
+    request
+        The independently requested computations and bounds.
+    emission
+        The checked artifact or refusal.
+    report
+        The observations made by that same target check.
+
+    Returns
+    -------
+    EffectTargetDerivativeEvidence
+        The ordinary portable receipt for those observations.
+    """
+    native = report.native_jvp
+    source = staged = None
+    obstacle = report.native_obstacle
+    if native is not None:
+        source = _native_jvp_outcome(native.source, native.source_obstacle)
+        staged = _native_jvp_outcome(native.staged, native.staged_obstacle)
+    elif request.arguments is not None and emission.refusals:
+        obstacle = "qiec:target-stage:export-refused"
+
+    decision = report.rule_decision
+    status: _ClaimStatus | None = None
+    domain = None
+    if decision is not None:
+        status = "checked" if decision.certified else "refuted"
+        domain = tuple(
+            (powers, Rational.of(value)) for powers, value in decision.domain_polynomial
+        )
+    elif request.rule is not None:
+        status = "unresolved"
+    return EffectTargetDerivativeEvidence(
+        emission=emission,
+        request=request,
+        native_source=source,
+        native_staged=staged,
+        native_obstacle=obstacle,
+        rule_status=status,
+        rule_domain=domain,
+        rule_obstacle=report.rule_obstacle,
+    )
+
+
+def _output_evidence(
+    program: ProgramEntry,
+    emission: EffectTargetEvidence,
+    report: EffectTargetReport,
+    derivative: EffectTargetDerivativeEvidence | None,
+) -> EffectTargetOutputEvidence:
+    """Bind the named source return to the observed target artifact.
+
+    Parameters
+    ----------
+    program
+        The checked entry with validated return names and labels.
+    emission
+        The source-bound emission or refusal.
+    report
+        The observation whose renderer was asked for the return layout.
+    derivative
+        The optional checked native details for the same target request.
+
+    Returns
+    -------
+    EffectTargetOutputEvidence
+        Ordered source returns with coordinates or their named obstacle.
+    """
+    labels = program.return_labels
+    native_obstacle = None if derivative is None else derivative.native_obstacle
+    layout = None
+    obstacle = None
+    if emission.refusals:
+        obstacle = "qiec:target-output:export-refused"
+    elif emission.target not in ("pyro", "webppl"):
+        obstacle = f"qiec:target-output:coordinates-unavailable:{emission.target}"
+    elif (
+        report._output_layout is None
+        or report._output_layout[0] != program.return_names
+    ):
+        obstacle = "qiec:target-output:terminal-return-unverified"
+    else:
+        _, layout = report._output_layout
+
+    (external,) = emission.external_derivative.missing
+    outputs = tuple(
+        EffectTargetOutputRecord(
+            ordinal=ordinal,
+            local=name,
+            label=None if labels is None else labels[ordinal],
+            coordinate=None
+            if layout is None
+            else (() if layout == "single" else (ordinal,)),
+            native_obstacle=native_obstacle,
+            external_obstacle=external,
+        )
+        for ordinal, name in enumerate(program.return_names)
+    )
+    return EffectTargetOutputEvidence(
+        observation=emission if derivative is None else derivative,
+        outputs=outputs,
+        layout=layout,
+        coordinate_obstacle=obstacle,
+    )
+
+
 def _target_claims(
-    request: _ClaimRequest, emission: EffectTargetEvidence
+    request: _ClaimRequest,
+    emission: EffectTargetEvidence,
+    *,
+    claims: tuple[EffectClaimRecord, ...] | None = None,
 ) -> EffectTargetClaimEvidence:
     """Record fresh claim checks beside independently checked target emission.
 
@@ -2695,38 +3812,56 @@ def _target_claims(
         The complete request owned by the independently checked plan.
     emission : EffectTargetEvidence
         The fresh emission or refusal for that same checked owner.
+    claims
+        The result of checking this same request once for a target matrix.
 
     Returns
     -------
     EffectTargetClaimEvidence
         The portable observation under the request's exact bounds.
     """
-    laws, interchanges = _checked_claims(request)
     return EffectTargetClaimEvidence(
         emission=emission,
         max_assignments=request.max_assignments,
         max_work=request.max_work,
         fuel=request.fuel,
-        claims=(
-            *(
-                EffectClaimRecord(
-                    subject=row.obligation,
-                    name=row.obligation.equation.name,
-                    status=row.status,
-                    reason=row.reason,
-                    declared_evidence=row.declared_evidence,
-                )
-                for row in laws
-            ),
-            *(
-                EffectClaimRecord(
-                    subject=row.statement,
-                    name=row.name,
-                    status=row.status,
-                    reason=row.reason,
-                )
-                for row in interchanges
-            ),
+        claims=_target_claim_records(request) if claims is None else claims,
+    )
+
+
+def _target_claim_records(request: _ClaimRequest) -> tuple[EffectClaimRecord, ...]:
+    """Check and record exactly the source owner's complete claim request.
+
+    Parameters
+    ----------
+    request
+        The complete request under its original proof limits.
+
+    Returns
+    -------
+    tuple of EffectClaimRecord
+        Nominal law and interchange observations in their request order.
+    """
+    laws, interchanges = _checked_claims(request)
+    return (
+        *(
+            EffectClaimRecord(
+                subject=row.obligation,
+                name=row.obligation.equation.name,
+                status=row.status,
+                reason=row.reason,
+                declared_evidence=row.declared_evidence,
+            )
+            for row in laws
+        ),
+        *(
+            EffectClaimRecord(
+                subject=row.statement,
+                name=row.name,
+                status=row.status,
+                reason=row.reason,
+            )
+            for row in interchanges
         ),
     )
 
@@ -3116,6 +4251,7 @@ __all__ = [
     "EffectOutputJvpCheck",
     "EffectPlan",
     "EffectScalarObservationRequest",
+    "EffectTargetClassification",
     "EffectTargetReport",
     "checked_effect_plan",
 ]

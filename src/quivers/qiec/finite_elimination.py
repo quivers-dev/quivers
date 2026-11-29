@@ -131,6 +131,10 @@ class _WeightedClause:
         The operation's closed finite result type.
     responses : tuple[tuple[Value, FiniteValue], ...]
         Each source literal and its host value, in written order.
+    answer_binders : tuple of Local
+        The distinct binders that receive the ordered resumed answers.
+    postlude : Computation
+        The actual checked actions and left-associated additions.
     resume_sites : tuple[SiteId, ...]
         The source sites in shot order when address evidence is requested.
     """
@@ -138,6 +142,8 @@ class _WeightedClause:
     operation: OperationId
     response_type: TypeExpr
     responses: tuple[tuple[Value, FiniteValue], ...]
+    answer_binders: tuple[Local, ...]
+    postlude: Computation
     resume_sites: tuple[SiteId, ...] = ()
 
 
@@ -957,6 +963,208 @@ class _IndexedFactor:
         return self.cells[offset]
 
 
+@dataclass(frozen=True, slots=True)
+class _ScheduledStep:
+    """One public live-ordinal observation and its executable factor slots.
+
+    Parameters
+    ----------
+    step : FiniteEliminationStep
+        The original public observation in the current live order.
+    slots : tuple of int
+        The selected original slot IDs in that same order. The result
+        occupies the first selected slot.
+    """
+
+    step: FiniteEliminationStep
+    slots: tuple[int, ...]
+
+
+class _LiveFactorRanks:
+    """Fenwick ranks in an initially full array of original factor slots.
+
+    Parameters
+    ----------
+    size : int
+        Number of original slots.
+    """
+
+    def __init__(self, size: int) -> None:
+        # Each one-based Fenwick cell initially counts its whole interval.
+        self._tree = [index & -index for index in range(size + 1)]
+
+    def before(self, slot: int) -> int:
+        """Count the live slots strictly before one original slot.
+
+        Parameters
+        ----------
+        slot : int
+            The zero-based original slot.
+
+        Returns
+        -------
+        int
+            Its zero-based position among the live slots.
+        """
+        count = 0
+        index = slot
+        while index:
+            count += self._tree[index]
+            index -= index & -index
+        return count
+
+    def remove(self, slot: int) -> None:
+        """Remove a live slot from subsequent prefix counts.
+
+        Parameters
+        ----------
+        slot : int
+            The known live original slot to remove.
+        """
+        index = slot + 1
+        while index < len(self._tree):
+            self._tree[index] -= 1
+            index += index & -index
+
+
+def _commutative_elimination_schedule(
+    scopes: tuple[tuple[str, ...], ...],
+    axes: tuple[str, ...],
+    extents: Mapping[str, int],
+    order: tuple[str, ...],
+) -> tuple[_ScheduledStep, ...]:
+    """Materialize the chosen order using active incidence and prefix ranks.
+
+    Parameters
+    ----------
+    scopes : tuple of tuple of str
+        The input scopes in written factor order.
+    axes : tuple of str
+        All axes in order of first mention.
+    extents : Mapping[str, int]
+        The number of indices on each axis.
+    order : tuple of str
+        The existing planner's order of eliminated axes.
+
+    Returns
+    -------
+    tuple of _ScheduledStep
+        The public plan paired with its original executable slots.
+    """
+    positions = {axis: index for index, axis in enumerate(axes)}
+    active = dict(enumerate(scopes))
+    incident: dict[str, set[int]] = {axis: set() for axis in axes}
+    for slot, scope in active.items():
+        for axis in scope:
+            incident[axis].add(slot)
+    ranks = _LiveFactorRanks(len(scopes))
+    planned: list[_ScheduledStep] = []
+    for variable in order:
+        slots = tuple(sorted(incident[variable]))
+        bag = tuple(
+            sorted(
+                {axis for slot in slots for axis in active[slot]},
+                key=positions.__getitem__,
+            )
+        )
+        planned.append(
+            _ScheduledStep(
+                FiniteEliminationStep(
+                    variable,
+                    tuple(ranks.before(slot) for slot in slots),
+                    bag,
+                    prod(extents[axis] for axis in bag),
+                ),
+                slots,
+            )
+        )
+        first = slots[0]
+        for slot in slots:
+            for axis in active.pop(slot):
+                incident[axis].remove(slot)
+        del incident[variable]
+        for slot in slots[1:]:
+            ranks.remove(slot)
+        kept = tuple(axis for axis in bag if axis != variable)
+        active[first] = kept
+        for axis in kept:
+            incident[axis].add(first)
+    return tuple(planned)
+
+
+def _elimination_schedule(
+    scopes: tuple[tuple[str, ...], ...],
+    output: tuple[str, ...],
+    axes: tuple[str, ...],
+    extents: Mapping[str, int],
+    permute: bool,
+) -> tuple[_ScheduledStep, ...]:
+    """Use the chosen commutative order or the existing ordered interval rule.
+
+    Parameters
+    ----------
+    scopes : tuple of tuple of str
+        The input scopes in written factor order.
+    output : tuple of str
+        The axes retained in the result.
+    axes : tuple of str
+        All axes in order of first mention.
+    extents : Mapping[str, int]
+        The number of indices on each axis.
+    permute : bool
+        Whether exact multiplication commutativity was established.
+
+    Returns
+    -------
+    tuple of _ScheduledStep
+        Each existing live-ordinal observation and its stable slots.
+    """
+    if permute:
+        order = elimination_order(
+            axes, scopes, output, cost=lambda bag: prod(extents[axis] for axis in bag)
+        )
+        return _commutative_elimination_schedule(scopes, axes, extents, order)
+
+    pending = tuple(axis for axis in axes if axis not in output)
+    active = list(enumerate(scopes))
+    planned: list[_ScheduledStep] = []
+
+    def step(variable: str) -> FiniteEliminationStep:
+        """Read the smallest written interval for one eliminated variable.
+
+        Parameters
+        ----------
+        variable : str
+            Candidate sum in this round.
+
+        Returns
+        -------
+        FiniteEliminationStep
+            Its containing factors, including the interval gaps.
+        """
+        containing = tuple(
+            index for index, (_, scope) in enumerate(active) if variable in scope
+        )
+        positions = tuple(range(containing[0], containing[-1] + 1))
+        bag = tuple(
+            axis
+            for axis in axes
+            if any(axis in active[index][1] for index in positions)
+        )
+        return FiniteEliminationStep(
+            variable, positions, bag, prod(extents[axis] for axis in bag)
+        )
+
+    while pending:
+        chosen = min(map(step, pending), key=lambda item: item.cells)
+        slots = tuple(active[index][0] for index in chosen.positions)
+        remaining = tuple(axis for axis in chosen.bag if axis != chosen.variable)
+        _replace_factors(active, chosen.positions, (slots[0], remaining))
+        planned.append(_ScheduledStep(chosen, slots))
+        pending = tuple(axis for axis in pending if axis != chosen.variable)
+    return tuple(planned)
+
+
 def _elimination_steps(
     scopes: tuple[tuple[str, ...], ...],
     output: tuple[str, ...],
@@ -984,50 +1192,10 @@ def _elimination_steps(
     tuple[FiniteEliminationStep, ...]
         An ordered plan, using noncontiguous buckets only when permitted.
     """
-    pending = tuple(axis for axis in axes if axis not in output)
-    active = list(scopes)
-    planned: list[FiniteEliminationStep] = []
-
-    def step(variable: str) -> FiniteEliminationStep:
-        """Read the smallest permitted bucket for one variable.
-
-        Parameters
-        ----------
-        variable : str
-            Candidate sum in this round.
-
-        Returns
-        -------
-        FiniteEliminationStep
-            Its containing factors, including the interval gaps if needed.
-        """
-        positions = tuple(
-            index for index, scope in enumerate(active) if variable in scope
-        )
-        if not permute:
-            positions = tuple(range(positions[0], positions[-1] + 1))
-        bag = tuple(
-            axis for axis in axes if any(axis in active[index] for index in positions)
-        )
-        return FiniteEliminationStep(
-            variable, positions, bag, prod(extents[axis] for axis in bag)
-        )
-
-    if permute:
-        pending = elimination_order(
-            axes, scopes, output, cost=lambda bag: prod(extents[axis] for axis in bag)
-        )
-    while pending:
-        chosen = (
-            step(pending[0])
-            if permute
-            else min(map(step, pending), key=lambda item: item.cells)
-        )
-        remaining = tuple(axis for axis in chosen.bag if axis != chosen.variable)
-        _replace_factors(active, chosen.positions, remaining)
-        planned.append(chosen)
-        pending = tuple(axis for axis in pending if axis != chosen.variable)
-    return tuple(planned)
+    return tuple(
+        item.step
+        for item in _elimination_schedule(scopes, output, axes, extents, permute)
+    )
 
 
 def _replace_factors[Factor](
@@ -1268,27 +1436,32 @@ def _eliminate_factors(
             source.proof.checks + tables.proof.checks + mapping_checks,
         )
     shape = _shape(source.proof.carrier)
-    steps = _elimination_steps(
+    schedule = _elimination_schedule(
         scopes, output, axes, extents, tables.proof.noncommutative is None
     )
+    steps = tuple(item.step for item in schedule)
     largest = _checked_bag_area(initial, steps, extents, max_cells)
     indices = {value: index for value, index in zip(source.values, image, strict=True)}
-    active = [
-        _IndexedFactor(
+    active = {
+        slot: _IndexedFactor(
             factor.axes,
             tuple(indices[_observed(shape, value)] for value in factor.cells),
         )
-        for factor in load_factors(source)
-    ]
+        for slot, factor in enumerate(load_factors(source))
+    }
     additions = multiplications = 0
-    for step in steps:
-        selected = tuple(active[index] for index in step.positions)
+    for item in schedule:
+        step = item.step
+        selected = tuple(active[slot] for slot in item.slots)
         kept = tuple(axis for axis in step.bag if axis != step.variable)
         value, work = _contract(tables, selected, kept, (step.variable,), extents)
         additions += work.additions
         multiplications += work.multiplications
-        _replace_factors(active, step.positions, value)
-    result, work = _contract(tables, tuple(active), output, (), extents)
+        # Replacing an existing dictionary key keeps its written position.
+        active[item.slots[0]] = value
+        for slot in item.slots[1:]:
+            del active[slot]
+    result, work = _contract(tables, tuple(active.values()), output, (), extents)
     factor = FiniteFactor(output, tuple(tables.values[index] for index in result.cells))
     total = FiniteEliminationWork(
         additions + work.additions, multiplications + work.multiplications
@@ -1415,7 +1588,7 @@ def _require_pure_factors(
     owners: Mapping[ComputationId, NamedComputation],
     *,
     require_acyclic: bool = False,
-) -> None:
+) -> frozenset[ComputationId]:
     """Reject effects in any factor body or transitive callee before evaluation.
 
     Parameters
@@ -1426,6 +1599,11 @@ def _require_pure_factors(
         The checked definitions supplying their callees.
     require_acyclic : bool
         Whether to rule out recursive calls throughout the checked graph.
+
+    Returns
+    -------
+    frozenset of ComputationId
+        The checked transitive dependency closure, including the roots.
 
     Raises
     ------
@@ -1461,6 +1639,7 @@ def _require_pure_factors(
             raise FiniteLawUnsupported(
                 "weighted source factor reaches a recursive pure computation"
             ) from error
+    return frozenset(checked)
 
 
 def _weighted_response_value(value: Value, message: str) -> FiniteValue:
@@ -1643,7 +1822,12 @@ def _weighted_clause(
         else ()
     )
     return _WeightedClause(
-        clause.operation, operation.result_type, tuple(responses), resume_sites
+        clause.operation,
+        operation.result_type,
+        tuple(responses),
+        tuple(binding.binder for binding in resumes),
+        bindings[arity],
+        resume_sites,
     )
 
 

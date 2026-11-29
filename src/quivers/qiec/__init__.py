@@ -219,6 +219,7 @@ from quivers.qiec.effect_plan import (
     EffectOutputJvpCheck,
     EffectPlan,
     EffectScalarObservationRequest,
+    EffectTargetClassification,
     EffectTargetReport,
     checked_effect_plan,
 )
@@ -226,13 +227,19 @@ from quivers.qiec.effect_stage_schema import (
     EffectClaimRecord,
     EffectDerivativeRequest,
     EffectHelperStageRecord,
+    EffectNativeObservationEvidence,
+    EffectScoredBernoulliTensorEvidence,
+    EffectRowParallelTensorEvidence,
     EffectRankedObservationRequest,
     EffectStageRecord,
     EffectTargetClaimEvidence,
     EffectTargetDerivativeEvidence,
     EffectTargetEvidence,
     EffectTargetHelperEvidence,
+    EffectTargetOutputEvidence,
+    EffectTargetOutputRecord,
     EffectTargetRankedEvidence,
+    EffectWeightedValueEvidence,
 )
 from quivers.qiec.bernoulli_estimators import (
     BernoulliBranch,
@@ -346,6 +353,25 @@ from quivers.qiec.bernoulli_tensor_axis import (
     BernoulliTensorAxis,
     BernoulliTensorResult,
 )
+from quivers.qiec.scored_bernoulli_tensor_replay import (
+    ScoredBernoulliTensorReplay,
+    check_scored_bernoulli_tensor_replay,
+)
+from quivers.qiec.scored_bernoulli_tensor_evidence import (
+    ScoredBernoulliTensorEvidenceRequest,
+    scored_bernoulli_tensor_evidence,
+    verify_scored_bernoulli_tensor_evidence,
+)
+from quivers.qiec.row_parallel_tensor_replay import (
+    RowParallelOperation,
+    RowParallelTensorReplay,
+    check_row_parallel_tensor_replay,
+)
+from quivers.qiec.row_parallel_tensor_evidence import (
+    RowParallelTensorEvidenceRequest,
+    row_parallel_tensor_evidence,
+    verify_row_parallel_tensor_evidence,
+)
 from quivers.qiec.scoped_elaboration import (
     ScopedHandlerElaboration,
     ScopedOperation,
@@ -364,6 +390,9 @@ from quivers.qiec.pullback_execution import (
     PullbackTargetArtifact,
 )
 from quivers.qiec.finite_answer_module import (
+    FiniteAnswerBaseChange,
+    FiniteAnswerBaseChangeProof,
+    FiniteAnswerBaseChangeResult,
     FiniteAnswerEliminationResult,
     FiniteAnswerModule,
     FiniteAnswerModuleProof,
@@ -780,6 +809,7 @@ from quivers.qiec.substitution import (
 )
 from quivers.qiec.terms import (
     AffineMap,
+    ApplyPure,
     AttachmentRef,
     Bind,
     Call,
@@ -835,6 +865,11 @@ from quivers.qiec.terms import (
     WithTraceAddresses,
 )
 from quivers.qiec.index_arithmetic import infer_index_extents, solve_index_equation
+from quivers.qiec.weighted_value_projection import (
+    WeightedValueCost,
+    WeightedValueProjection,
+    WeightedValueRequest,
+)
 from quivers.qiec.types import (
     BOOL,
     EffectRef,
@@ -875,12 +910,16 @@ from quivers.qiec.structural_runtime import (
 )
 
 __all__ = [
+    "WeightedValueCost",
+    "WeightedValueProjection",
+    "WeightedValueRequest",
     "ABORT",
     "ABORT_ABORT",
     "ABORT_EFFECT",
     "Aborted",
     "AddressRelation",
     "AffineMap",
+    "ApplyPure",
     "ArgumentDef",
     "ArrowKind",
     "AttachmentBinding",
@@ -1433,14 +1472,21 @@ __all__ += [
     "EffectClaimRecord",
     "EffectDerivativeRequest",
     "EffectHelperStageRecord",
+    "EffectNativeObservationEvidence",
+    "EffectScoredBernoulliTensorEvidence",
+    "EffectRowParallelTensorEvidence",
     "EffectRankedObservationRequest",
     "EffectStageRecord",
     "EffectTargetClaimEvidence",
     "EffectTargetDerivativeEvidence",
     "EffectTargetEvidence",
     "EffectTargetHelperEvidence",
+    "EffectTargetOutputEvidence",
+    "EffectTargetOutputRecord",
     "EffectTargetRankedEvidence",
+    "EffectTargetClassification",
     "EffectTargetReport",
+    "EffectWeightedValueEvidence",
     "checked_effect_plan",
 ]
 __all__ += [
@@ -1531,6 +1577,17 @@ __all__ += [
     "plan_bernoulli_batch",
     "BernoulliTensorAxis",
     "BernoulliTensorResult",
+    "ScoredBernoulliTensorReplay",
+    "ScoredBernoulliTensorEvidenceRequest",
+    "scored_bernoulli_tensor_evidence",
+    "verify_scored_bernoulli_tensor_evidence",
+    "RowParallelOperation",
+    "RowParallelTensorReplay",
+    "check_row_parallel_tensor_replay",
+    "RowParallelTensorEvidenceRequest",
+    "row_parallel_tensor_evidence",
+    "verify_row_parallel_tensor_evidence",
+    "check_scored_bernoulli_tensor_replay",
     "ScopedHandlerElaboration",
     "ScopedOperation",
     "elaborate_static_scope",
@@ -1548,6 +1605,9 @@ __all__ += [
     "FiniteAlgebra",
     "FiniteAlgebraLawError",
     "FiniteAlgebraProof",
+    "FiniteAnswerBaseChange",
+    "FiniteAnswerBaseChangeProof",
+    "FiniteAnswerBaseChangeResult",
     "FiniteAnswerEliminationResult",
     "FiniteAnswerModule",
     "FiniteAnswerModuleProof",

@@ -249,7 +249,11 @@ class TensorValue(QiecModel):
 
 
 class Projection(QiecModel):
-    """Selection of one component of a finite product.
+    """Select a component of a product or an admitted nominal record local.
+
+    The latter is a direct variable of an exact, closed, unindexed singleton
+    layout over ordinary scalars and products. Its index is a declared field
+    ordinal and is checked against the actual nominal constructor.
 
     Parameters
     ----------
@@ -1045,6 +1049,33 @@ class Call(QiecModel):
     tag: Literal["call"] = "call"
 
 
+class ApplyPure(QiecModel):
+    """Apply a closed address-inert definition to explicit strict operands.
+
+    The kernel checks the actual callee body. Application introduces
+    only a lexical scope and does not allocate a call address.
+
+    Parameters
+    ----------
+    callee : ComputationId
+        The nominal monomorphic definition.
+    arguments : tuple of Value
+        The operands, in declaration and evaluation order.
+    result_type : TypeExpr
+        The exact declared result.
+    origin : SourceOrigin
+        The original application site for diagnostics.
+    tag : str
+        The serialization discriminator, always ``apply_pure``.
+    """
+
+    callee: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    arguments: tuple[Value, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    origin: SourceOrigin = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["apply_pure"] = "apply_pure"
+
+
 class Resume(QiecModel):
     """Invocation of the enclosing handler clause's continuation.
 
@@ -1250,6 +1281,7 @@ type Computation = (
     | Case
     | If
     | Call
+    | ApplyPure
     | CallAddress
     | HandlerReturnAddress
     | InstanceAddress
@@ -1262,6 +1294,7 @@ type Computation = (
 
 __all__ = [
     "AffineMap",
+    "ApplyPure",
     "AttachmentRef",
     "Bind",
     "Call",

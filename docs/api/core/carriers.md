@@ -1,6 +1,10 @@
 # Carriers
 
-The carriers here compute statistics of all derivations at the cost of computing their weight.
+Each of these carriers computes a statistic of all derivations in the same sum and
+product traversal that computes their weight. For fixed carrier width, the extra
+work per operation is bounded in the cost of the component arithmetic. The proofs
+below concern the algebraic operations, and the law grid tests their implementations
+at the stated numerical precision.
 Each is an [`OrderPreservingSemiring`][quivers.core.algebras.OrderPreservingSemiring] of the one
 algebra hierarchy whose product commutes, with its elements packed on one trailing axis, so it
 composes, sums, and reduces over empty axes like any other member, and its law claims carry

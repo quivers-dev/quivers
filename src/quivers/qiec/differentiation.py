@@ -317,6 +317,38 @@ def _dual(
     return _Dual(value, tangent, dependent, second_tangent, mixed)
 
 
+def _same_scalar_expression(left: Value, right: Value) -> bool:
+    """Prove identity of checked arithmetic expressions in one environment.
+
+    Parameters
+    ----------
+    left, right : Value
+        The two already evaluated operands.
+
+    Returns
+    -------
+    bool
+        Whether the operands have the same typed leaves and exact arithmetic
+        operations. Source provenance is irrelevant to arithmetic.
+    """
+    pending = [(left, right)]
+    while pending:
+        first, second = pending.pop()
+        if isinstance(first, PrimitiveApplication) and isinstance(
+            second, PrimitiveApplication
+        ):
+            if (
+                first.primitive != second.primitive
+                or first.primitive not in _ARITHMETIC
+                or len(first.arguments) != len(second.arguments)
+            ):
+                return False
+            pending.extend(zip(first.arguments, second.arguments, strict=True))
+        elif not isinstance(first, Var | LiteralValue) or first != second:
+            return False
+    return True
+
+
 class _ScalarDerivativeEvaluator(Evaluator):
     """Use exact rational control and arithmetic in the checked reference machine.
 
@@ -449,7 +481,7 @@ class _ScalarDerivativeEvaluator(Evaluator):
         JvpUnsupported
             If the primitive is unsupported or undefined at the given input.
         JvpBoundaryError
-            If a strict or input-dependent comparison is at equality,
+            If a comparison equality cannot be certified stable,
             or a scalar selection ties without an explicit branch rule.
         """
         if term.primitive in _BOOLEANS and term.result_type == BOOL:
@@ -498,7 +530,12 @@ class _ScalarDerivativeEvaluator(Evaluator):
                         "qiec-forward-comparison-boundary: strict comparison requires "
                         "distinct rational primals"
                     )
-                if first.dependent or second.dependent:
+                # Both deterministic operands have already run in the same
+                # environment. Identical expressions have a constant outcome
+                # wherever their common value is defined.
+                if (
+                    first.dependent or second.dependent
+                ) and not _same_scalar_expression(term.arguments[0], term.arguments[1]):
                     raise JvpBoundaryError(
                         f"comparison `{term.name}` is at an input-dependent equality boundary"
                     )
@@ -1036,7 +1073,7 @@ def exact_gradient(
     JvpUnsupported
         If the computation or a reached operation has no rule.
     JvpBoundaryError
-        If a strict or input-dependent comparison is at equality,
+        If a comparison equality cannot be certified stable,
         or a scalar selection ties without an explicit branch rule.
     JvpLimit
         If the evaluation exhausts a bound.
@@ -1108,7 +1145,7 @@ def exact_implicit_gradient(
     JvpUnsupported
         If the residual or a reached operation is unsupported.
     JvpBoundaryError
-        If a strict or input-dependent comparison is at equality,
+        If a comparison equality cannot be certified stable,
         or a scalar selection ties without an explicit branch rule.
     JvpLimit
         If the evaluation or exact gradient exhausts a bound.
@@ -1208,8 +1245,9 @@ def exact_jvp(
     admitted primitives. Constructors from closed monomorphic families
     carry exact scalar fields through their selected case arms when the
     constructor application has no static arguments. An input-dependent
-    comparison is admitted only when its operands are unequal. A generated
-    nominal strict comparison requires unequal rational primals even when
+    comparison is admitted when its primals differ or the same checked value
+    arithmetic expression occurs on both sides. A generated nominal strict
+    comparison requires unequal rational primals even when
     both operands are constants.
 
     Parameters
@@ -1243,7 +1281,7 @@ def exact_jvp(
     JvpUnsupported
         If the checked computation or a reached operation has no rule.
     JvpBoundaryError
-        If a strict or input-dependent comparison is at equality,
+        If a comparison equality cannot be certified stable,
         or a scalar selection ties without an explicit branch rule.
     JvpLimit
         If the evaluation exhausts a bound.
@@ -1322,7 +1360,7 @@ def exact_mixed_derivative(
     JvpUnsupported
         If the checked computation or a reached operation has no rule.
     JvpBoundaryError
-        If a strict or input-dependent comparison is at equality,
+        If a comparison equality cannot be certified stable,
         or a scalar selection ties without an explicit branch rule.
     JvpLimit
         If the evaluation exhausts a bound.

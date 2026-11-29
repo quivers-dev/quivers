@@ -30,6 +30,7 @@ BackwardApplication, etc.), giving fine-grained control::
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from functools import cached_property
 
 from quivers.dsl.ast_nodes import (
     ObjectEffectApply,
@@ -1274,6 +1275,31 @@ class PatternUnarySchema(UnaryRuleSchema):
     def _description(self) -> str:
         return self._name or "pattern-unary"
 
+    @cached_property
+    def _modal_endpoints(self) -> tuple[str, Category | None, Category | None] | None:
+        """Read the endpoints of a closed unary rule under one modal constructor.
+
+        Returns
+        -------
+        tuple or None
+            The constructor name and its plain endpoints. An unbound or
+            nested endpoint has no closed category in this representation.
+        """
+        premise, conclusion = self._premise, self._conclusion
+        if (
+            not isinstance(premise, ObjectEffectApply)
+            or not isinstance(conclusion, ObjectEffectApply)
+            or premise.effect != conclusion.effect
+            or len(premise.args) != 1
+            or len(conclusion.args) != 1
+        ):
+            return None
+        return (
+            premise.effect,
+            _instantiate_pattern(premise.args[0], {}, self._variables),
+            _instantiate_pattern(conclusion.args[0], {}, self._variables),
+        )
+
     def match(
         self,
         cat: Category,
@@ -1294,6 +1320,14 @@ class PatternUnarySchema(UnaryRuleSchema):
             The conclusion categories, empty when the rule does not
             apply.
         """
+        if self._modal_endpoints is not None:
+            name, premise, conclusion = self._modal_endpoints
+            modality = system._modal_patterns.get(name)
+            if modality is not None and premise is not None and conclusion is not None:
+                if cat != ModalCategory(modality=modality, inner=premise):
+                    return []
+                result = ModalCategory(modality=modality, inner=conclusion)
+                return [result] if result in system else []
         bindings: dict[str, Category] = {}
 
         if not _match_pattern(self._premise, cat, bindings, self._variables):

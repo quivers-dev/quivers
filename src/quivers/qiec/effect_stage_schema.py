@@ -13,7 +13,12 @@ from quivers.qiec.contracts import DerivativeSemantics, Rational
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.effect_law_schema import EffectLawEvidence, EffectLawObligation
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
-from quivers.qiec.identifiers import ComputationId
+from quivers.qiec.identifiers import (
+    ComputationId,
+    EffectInstanceId,
+    OperationId,
+    SiteId,
+)
 
 type _Stage = Literal[
     "direct",
@@ -24,6 +29,9 @@ type _Stage = Literal[
     "program-plan",
 ]
 type _ClaimStatus = Literal["checked", "refuted", "unresolved"]
+type _NativeObservationStage = Literal[
+    "ordinary", "shared-fork", "finite-bernoulli-batch"
+]
 type _HelperProjection = Literal["source", "discharged"]
 type _EmittedHelperStage = Literal[
     "direct",
@@ -517,6 +525,168 @@ class EffectTargetDerivativeEvidence(QiecModel):
         return self.emission.external_derivative
 
 
+class EffectTargetOutputRecord(QiecModel):
+    """One logical program output and its observed backend coordinates.
+
+    Parameters
+    ----------
+    ordinal : int
+        The zero-based source return ordinal.
+    local : str
+        The checked local returned at this ordinal.
+    label : str or None
+        The logical source label when the return pattern is labelled.
+    coordinate : tuple of int or None
+        The empty path for a single returned value, a one-element positional
+        path for an element of a tuple or array, or an unverified path.
+    native_obstacle : str or None
+        The reason a requested native action is unverified. An absent
+        reason means no native action was requested.
+    external_obstacle : str
+        The reason an external derivative is unavailable.
+    """
+
+    ordinal: int
+    local: str
+    label: str | None
+    coordinate: tuple[int, ...] | None = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    native_obstacle: str | None
+    external_obstacle: str
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Validate an individual output item structurally.
+
+        Raises
+        ------
+        ValueError
+            If the ordinal, local, label, coordinate or reason is malformed.
+        """
+        self._validate_recursive_fields()
+        if type(self.ordinal) is not int or self.ordinal < 0 or not self.local.strip():
+            raise ValueError(
+                "an output needs a nonnegative ordinal and a checked local"
+            )
+        if self.label is not None and not self.label.strip():
+            raise ValueError("an output label must be nonempty")
+        if self.coordinate is not None and (
+            any(type(part) is not int for part in self.coordinate)
+            or self.coordinate not in ((), (self.ordinal,))
+        ):
+            raise ValueError("an output coordinate must select its source ordinal")
+        if not self.external_obstacle.strip() or (
+            self.native_obstacle is not None and not self.native_obstacle.strip()
+        ):
+            raise ValueError("an unverified derivative needs a reason")
+
+
+class EffectTargetOutputEvidence(QiecModel):
+    """Bind logical program returns to the target renderer's result layout.
+
+    The existing derivative receipt attests the whole target artifact and
+    request. The rows identify separate outputs with their own scope.
+    This observation does not establish external differentiation.
+
+    Parameters
+    ----------
+    observation : EffectTargetEvidence or EffectTargetDerivativeEvidence
+        The selected emission with any independently requested derivative checks.
+    outputs : tuple of EffectTargetOutputRecord
+        The checked program's outputs in source return order.
+    layout : {"single", "tuple", "array"} or None
+        The actual result layout of an admitted renderer, if verified.
+    coordinate_obstacle : str or None
+        The reason coordinates cannot be verified, when there is no layout.
+    """
+
+    observation: EffectTargetEvidence | EffectTargetDerivativeEvidence = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    outputs: tuple[EffectTargetOutputRecord, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    layout: Literal["single", "tuple", "array"] | None
+    coordinate_obstacle: str | None
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Validate a single ordered program return with its requested scope.
+
+        Raises
+        ------
+        ValueError
+            If outputs, coordinates or derivative scopes disagree.
+        """
+        self._validate_recursive_fields()
+        derivative = self.derivative
+        emission = self.emission
+        if emission.projection not in ("program-plan", None) or not self.outputs:
+            raise ValueError("output evidence needs a checked program return")
+        labels = tuple(row.label for row in self.outputs if row.label is not None)
+        if labels and (
+            len(labels) != len(self.outputs) or len(set(labels)) != len(labels)
+        ):
+            raise ValueError("program output labels must be complete and distinct")
+        if tuple(row.ordinal for row in self.outputs) != tuple(
+            range(len(self.outputs))
+        ):
+            raise ValueError("program outputs must follow consecutive source ordinals")
+        if self.layout is None:
+            if self.coordinate_obstacle is None or not self.coordinate_obstacle.strip():
+                raise ValueError("unverified output coordinates need a reason")
+        else:
+            shaped = (
+                "single"
+                if len(self.outputs) == 1
+                else {"pyro": "tuple", "webppl": "array"}.get(emission.target)
+            )
+            if (
+                self.coordinate_obstacle is not None
+                or emission.projection is None
+                or emission.target not in ("pyro", "webppl")
+                or self.layout != shaped
+            ):
+                raise ValueError("output layout disagrees with the emitted program")
+        (external,) = emission.external_derivative.missing
+        native = derivative.native_obstacle if derivative is not None else None
+        for row in self.outputs:
+            coordinate = (
+                None
+                if self.layout is None
+                else (() if self.layout == "single" else (row.ordinal,))
+            )
+            if row.coordinate != coordinate:
+                raise ValueError("output coordinate disagrees with the emitted layout")
+            if row.native_obstacle != native or (row.external_obstacle != external):
+                raise ValueError("output derivative scope disagrees with the artifact")
+
+    @property
+    def emission(self) -> EffectTargetEvidence:
+        """Read the underlying selected artifact or refusal.
+
+        Returns
+        -------
+        EffectTargetEvidence
+            The original target emission receipt.
+        """
+        if isinstance(self.observation, EffectTargetDerivativeEvidence):
+            return self.observation.emission
+        return self.observation
+
+    @property
+    def derivative(self) -> EffectTargetDerivativeEvidence | None:
+        """Read the whole-program derivative request, when present.
+
+        Returns
+        -------
+        EffectTargetDerivativeEvidence or None
+            The existing scoped derivative report.
+        """
+        if isinstance(self.observation, EffectTargetDerivativeEvidence):
+            return self.observation
+        return None
+
+
 class EffectClaimRecord(QiecModel):
     """One requested returned-value check with its independently observed status.
 
@@ -779,6 +949,247 @@ class EffectTargetRankedEvidence(QiecModel):
         return DerivativeSemantics.none(reason)
 
 
+class EffectNativeObservationEvidence(QiecModel):
+    """An inert, portable receipt of a checked native observation.
+
+    An independent owner can rerun the exact request and check these
+    digests. A scalar receipt concerns the returned value and directional
+    action. An axis receipt concerns the selected outward Random law and
+    its exact directional observations.
+
+    Parameters
+    ----------
+    source_digest : str
+        The canonical digest of the original checked QIEC module.
+    computation : ComputationId
+        The original nominal entry.
+    request_digest : str
+        The canonical exact inputs, selection rule, and work limits.
+    stage : {"ordinary", "shared-fork", "finite-bernoulli-batch"}
+        The native stage that was actually observed.
+    staged_digest : str
+        The canonical digest of the selected native computation module.
+    observation_digest : str
+        The canonical digest of the exact scoped observations and work.
+    """
+
+    source_digest: str
+    computation: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    request_digest: str
+    stage: _NativeObservationStage
+    staged_digest: str
+    observation_digest: str
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Check the native receipt's closed stage and digest shape.
+
+        Raises
+        ------
+        ValueError
+            If a stage or digest has a noncanonical form.
+        """
+        self._validate_recursive_fields()
+        _validate_native_evidence_digests(
+            self.source_digest,
+            self.request_digest,
+            self.staged_digest,
+            self.observation_digest,
+        )
+
+
+class EffectScoredBernoulliTensorEvidence(QiecModel):
+    """An inert receipt of a checked float64 score and draw replay.
+
+    The verifier independently repeats physical replay and scalar source
+    comparison before comparing the measured bytes. Exact remeasurement
+    binds this observation to the execution domain in its request.
+
+    Parameters
+    ----------
+    source_digest, staged_digest : str
+        The canonical digests of the original module and selected graph.
+    computation : ComputationId
+        The original nominal source entry.
+    request_digest : str
+        The exact shapes, values, directions, tapes and work limits.
+    stage : {"scored-bernoulli-tensor-replay"}
+        The checked physical stage.
+    observation_digest : str
+        The measured values, separate score channels and directional
+        actions, chronological addresses and work.
+    """
+
+    source_digest: str
+    computation: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    request_digest: str
+    stage: Literal["scored-bernoulli-tensor-replay"]
+    staged_digest: str
+    observation_digest: str
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Check the detached receipt's stage and digest shape.
+
+        Raises
+        ------
+        ValueError
+            If a stage or digest has a noncanonical form.
+        """
+        self._validate_recursive_fields()
+        _validate_native_evidence_digests(
+            self.source_digest,
+            self.request_digest,
+            self.staged_digest,
+            self.observation_digest,
+        )
+
+
+def _validate_native_evidence_digests(*digests: str) -> None:
+    """Require canonical digests for a detached native observation.
+
+    Parameters
+    ----------
+    *digests : str
+        The source, request, staged graph and measured observation digests.
+
+    Raises
+    ------
+    ValueError
+        If any digest is outside the lowercase SHA-256 format.
+    """
+    if any(re.fullmatch(r"[0-9a-f]{64}", digest) is None for digest in digests):
+        raise ValueError("native observation evidence needs lowercase SHA-256 digests")
+
+
+class EffectRowParallelTensorEvidence(QiecModel):
+    """An inert exact measurement of a checked nominal row operation replay.
+
+    Parameters
+    ----------
+    source_digest, staged_digest : str
+        The original checked source and selected graph digests.
+    computation : ComputationId
+        The original entry.
+    axis : str
+        The original row-axis label.
+    operations : tuple
+        The ordered exact (instance, operation, implementation) declarations.
+    request_digest : str
+        The complete independent input, tape, direction and selection digest.
+    stage : {"row-parallel-tensor-replay"}
+        The actually checked native stage.
+    observation_digest : str
+        The measured answers, actions, separate score channels, addresses
+        and work digest.
+    """
+
+    source_digest: str
+    computation: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    axis: str
+    operations: tuple[tuple[EffectInstanceId, OperationId, ComputationId], ...] = (
+        dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    )
+    request_digest: str
+    stage: Literal["row-parallel-tensor-replay"]
+    staged_digest: str
+    observation_digest: str
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Check the structured identity of the detached measurement.
+
+        Raises
+        ------
+        ValueError
+            If a label, stage, nominal key or digest is invalid.
+        """
+        self._validate_recursive_fields()
+        _validate_native_evidence_digests(
+            self.source_digest,
+            self.request_digest,
+            self.staged_digest,
+            self.observation_digest,
+        )
+        if not self.axis.strip():
+            raise ValueError("row-parallel evidence needs a nonempty axis label")
+        keys = {(instance, operation) for instance, operation, _ in self.operations}
+        if not keys or len(keys) != len(self.operations):
+            raise ValueError(
+                "row-parallel evidence needs distinct nominal operation keys"
+            )
+
+
+class EffectWeightedValueEvidence(QiecModel):
+    """An inert receipt of selecting a checked weighted returned-value graph.
+
+    Verification selects the graph again from the original source under an
+    independent request. The receipt makes a structural claim about the graph
+    and its complete occurrence schedule. It records no point evaluation.
+
+    Parameters
+    ----------
+    source_digest, staged_digest : str
+        The canonical digests of the checked source and selected graph.
+    computation : ComputationId
+        The original nominal entry.
+    request_digest : str
+        The canonical digest of the entry, operators, scope and exact limits.
+    stage : {"weighted-shared-value"}
+        The checked weighted sharing rule.
+    observation : {"returned-value"}
+        The observation for which the graph was selected.
+    request_sites, resume_sites : tuple of SiteId
+        The original written sites in their selected order.
+    syntax_nodes, operand_slots, outer_operands : int
+        The measured syntax, ordinary call operand slots, and generated slots
+        forwarding unchanged outer arguments.
+    requests, occurrences, leaves : int
+        The complete weighted request, resumption and terminal counts. These
+        exclude the internal execution work of named helpers.
+    """
+
+    source_digest: str
+    staged_digest: str
+    computation: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    request_digest: str
+    stage: Literal["weighted-shared-value"]
+    observation: Literal["returned-value"]
+    request_sites: tuple[SiteId, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    resume_sites: tuple[SiteId, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    syntax_nodes: int
+    operand_slots: int
+    outer_operands: int
+    requests: int
+    occurrences: int
+    leaves: int
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Check the detached digest, ordered source sites and count shapes.
+
+        Raises
+        ------
+        ValueError
+            If a digest, set of written sites or count is malformed.
+        """
+        self._validate_recursive_fields()
+        digests = self.source_digest, self.staged_digest, self.request_digest
+        if any(re.fullmatch(r"[0-9a-f]{64}", digest) is None for digest in digests):
+            raise ValueError("weighted value evidence needs lowercase SHA-256 digests")
+        for sites in (self.request_sites, self.resume_sites):
+            if not sites or len(set(sites)) != len(sites):
+                raise ValueError("weighted value evidence needs distinct written sites")
+        positive = self.syntax_nodes, self.requests, self.occurrences, self.leaves
+        slots = self.operand_slots, self.outer_operands
+        if (
+            any(type(count) is not int or count < 1 for count in positive)
+            or any(type(count) is not int or count < 0 for count in slots)
+            or self.outer_operands > self.operand_slots
+        ):
+            raise ValueError("weighted value evidence has invalid counts")
+
+
 def _validate_claim_limits(max_assignments: int, max_work: int, fuel: int) -> None:
     """Check the bounds used by the exact claim checkers.
 
@@ -805,11 +1216,17 @@ __all__ = [
     "EffectClaimRecord",
     "EffectDerivativeRequest",
     "EffectHelperStageRecord",
+    "EffectNativeObservationEvidence",
+    "EffectScoredBernoulliTensorEvidence",
+    "EffectRowParallelTensorEvidence",
     "EffectRankedObservationRequest",
     "EffectStageRecord",
     "EffectTargetClaimEvidence",
     "EffectTargetDerivativeEvidence",
     "EffectTargetEvidence",
     "EffectTargetHelperEvidence",
+    "EffectTargetOutputEvidence",
+    "EffectTargetOutputRecord",
     "EffectTargetRankedEvidence",
+    "EffectWeightedValueEvidence",
 ]

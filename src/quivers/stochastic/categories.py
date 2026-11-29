@@ -193,13 +193,15 @@ def _modal_constructor(
     return constructor
 
 
+_MODAL_SYMBOLS = {"diamond": "◇", "box": "□"}
+
+
 # registry of built-in constructors
 _BUILTIN_CONSTRUCTORS: dict[str, Callable[[list[Category]], list[Category]]] = {
     "slash": _slash_constructor,
     "product": _product_constructor,
     "unit": _unit_constructor,
-    "diamond": _modal_constructor("◇"),
-    "box": _modal_constructor("□"),
+    **{name: _modal_constructor(symbol) for name, symbol in _MODAL_SYMBOLS.items()},
 }
 
 BUILTIN_CONSTRUCTOR_NAMES: frozenset[str] = frozenset(_BUILTIN_CONSTRUCTORS)
@@ -266,6 +268,7 @@ class CategorySystem:
     def __init__(self, categories: list[Category] | None = None) -> None:
         self._cats: list[Category] = []
         self._index: dict[Category, int] = {}
+        self._modal_patterns: dict[str, str] = {}
         if categories:
             for cat in categories:
                 self.add(cat)
@@ -374,6 +377,11 @@ class CategorySystem:
             fns.append(_BUILTIN_CONSTRUCTORS[name])
 
         system = cls.from_atoms(atoms)
+        system._modal_patterns = {
+            name: _MODAL_SYMBOLS[name]
+            for name in constructors
+            if name in _MODAL_SYMBOLS
+        }
         for _ in range(max_depth):
             current = list(system._cats)
             for fn in fns:

@@ -7,16 +7,19 @@ from dataclasses import dataclass
 from fractions import Fraction
 from functools import cached_property
 from heapq import merge
+from math import isfinite
 from operator import add, mul
 
 import torch
 
 from quivers.core.algebras import (
+    BOOLEAN,
     LOG_PROB,
     MARKOV,
     FreeSemimodule,
     LogProbAlgebra,
     MarkovAlgebra,
+    OrderPreservingSemiring,
     Semiring,
 )
 from quivers.core.carriers import ExpectationSemiring
@@ -73,6 +76,60 @@ class PathStatistics:
     log_normalizer: torch.Tensor
     entropy: torch.Tensor
     expected_cost: torch.Tensor | None
+
+
+@dataclass(frozen=True, slots=True)
+class PathStatisticRightAction:
+    """A scalar path statistic and its action along an explicit affine ray.
+
+    At an entropy support opening of first order, the value is defined
+    and the right derivative is positive infinity. The reason is given
+    in `missing` and the finite `tangent` is absent.
+
+    Parameters
+    ----------
+    value
+        The scalar statistic at the base point.
+    tangent
+        The finite directional action, if available.
+    missing
+        The reason that the direction has no finite action, if any.
+    """
+
+    value: torch.Tensor
+    tangent: torch.Tensor | None
+    missing: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _PathCostCoefficients:
+    """Exact mass and weighted-cost coefficients of a sum of path prefixes."""
+
+    mass: Fraction
+    mass_direction: Fraction
+    weighted_cost: Fraction
+    cost_direction: Fraction
+
+    def __add__(self, other: _PathCostCoefficients) -> _PathCostCoefficients:
+        return _PathCostCoefficients(
+            self.mass + other.mass,
+            self.mass_direction + other.mass_direction,
+            self.weighted_cost + other.weighted_cost,
+            self.cost_direction + other.cost_direction,
+        )
+
+    def extend(
+        self, weight: Fraction, direction: Fraction, cost: Fraction
+    ) -> _PathCostCoefficients:
+        """Append one weighted occurrence with a fixed additive cost."""
+        weighted_cost = self.weighted_cost + cost * self.mass
+        cost_direction = self.cost_direction + cost * self.mass_direction
+        return _PathCostCoefficients(
+            weight * self.mass,
+            weight * self.mass_direction + direction * self.mass,
+            weight * weighted_cost,
+            weight * cost_direction + direction * weighted_cost,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +225,26 @@ class _Chart:
     ) -> tuple[torch.Tensor, torch.Tensor]:
         visits: list[torch.Tensor] = []
         total = self.plan.evaluate(weights, algebra, visits=visits)
+        return total, torch.cat(visits) if visits else weights[:0]
+
+    def evaluate_acyclic(
+        self, weights: torch.Tensor, algebra: OrderPreservingSemiring
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Evaluate packed values and visits when no closure is required.
+
+        Parameters
+        ----------
+        weights, algebra
+            The original slot weights and their packed execution algebra.
+
+        Returns
+        -------
+        tuple
+            The packed total and all packed visits in the chart's order.
+        """
+        assert not self.plan.closures
+        visits: list[torch.Tensor] = []
+        total = self.plan.packed.evaluate(weights, algebra, visits=visits)
         return total, torch.cat(visits) if visits else weights[:0]
 
 
@@ -630,6 +707,242 @@ class _PathWalks:
         )
         return PathStatistics(normalizer, entropy, costs)
 
+    def statistic_right_action(
+        self,
+        weights: torch.Tensor,
+        direction: torch.Tensor,
+        algebra: Semiring,
+        groups: tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None],
+    ) -> PathStatisticRightAction:
+        """Evaluate one fixed-word statistic along an affine raw weight ray.
+
+        Parameters
+        ----------
+        weights, direction, algebra
+            The live slot weights and one finite direction in Markov
+            coordinates. A zero slot must have a nonnegative direction.
+        groups
+            Fixed scalar costs on the original initial marks, arcs and
+            final marks. Three absent groups select path entropy.
+
+        Returns
+        -------
+        PathStatisticRightAction
+            The statistic and its finite right action, or the entropy
+            value and named missing action at a first-order opening.
+
+        Raises
+        ------
+        TypeError
+            If the weights are outside the float64 Markov fragment.
+        ValueError
+            If the direction is inadmissible or the path mass is zero.
+        ProductiveEpsilonCycleError
+            If the explicitly differentiated observation is cyclic.
+        FloatingPointError
+            If a required value or finite action is outside working precision.
+        """
+        if (
+            _probability_algebra(weights, algebra) is not MARKOV
+            or weights.dtype != torch.float64
+        ):
+            raise TypeError("path right action requires float64 raw Markov weights")
+        if (
+            direction.shape != weights.shape
+            or direction.dtype != weights.dtype
+            or direction.device != weights.device
+            or not bool(torch.isfinite(direction).all())
+            or bool(((weights == 0) & (direction < 0)).any())
+        ):
+            raise ValueError(
+                "path right action requires a finite admissible affine direction"
+            )
+        if self._cyclic:
+            raise ProductiveEpsilonCycleError(
+                "path right action requires an acyclic productive observation"
+            )
+        if any(group is not None for group in groups):
+            return self._cost_right_action(weights, direction, groups)
+        return self._entropy_right_action(weights, direction)
+
+    def _cost_right_action(
+        self,
+        weights: torch.Tensor,
+        direction: torch.Tensor,
+        groups: tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None],
+    ) -> PathStatisticRightAction:
+        """Sum the exact dyadic first-order coefficients on the observed DAG.
+
+        Each topological state accumulates the mass and its first-order
+        coefficient, and the same two coefficients weighted by additive
+        path cost. Extension multiplies the mass by the occurrence's
+        weight and adds its cost before multiplying the moment. The
+        product rule preserves a reachable zero with a nonzero direction.
+        Only the final normalized value and action are rounded.
+
+        There are a constant number of rational operations per observed
+        state and occurrence, with one row per pending state. The
+        coefficient bit sizes also depend on path length, input exponents,
+        and the logarithm of prefix multiplicity. The graph limits do
+        not bound runtime in machine-word arithmetic steps.
+
+        Parameters
+        ----------
+        weights, direction
+            Finite raw Markov coordinates and their admitted affine ray.
+        groups
+            One optional fixed scalar cost for every occurrence group.
+
+        Returns
+        -------
+        PathStatisticRightAction
+            The normalized signed expectation and its raw right action.
+
+        Raises
+        ------
+        ValueError
+            If the cost tensors or the path normalizer are invalid.
+        FloatingPointError
+            If a result overflows or a nonzero result rounds to zero.
+        """
+        topology = self._topology
+        sizes = (len(topology.initial), len(topology.arcs), len(topology.final))
+        costs: list[tuple[Fraction, ...]] = []
+        for group, size in zip(groups, sizes, strict=True):
+            if group is None:
+                costs.append(())
+                continue
+            if (
+                group.shape != (size,)
+                or group.dtype != weights.dtype
+                or group.device != weights.device
+                or not bool(torch.isfinite(group).all())
+            ):
+                raise ValueError(
+                    "path right action needs one fixed float64 cost per occurrence"
+                )
+            costs.append(tuple(map(Fraction.from_float, group.detach().tolist())))
+        start_costs, arc_costs, end_costs = costs
+        primals = tuple(map(Fraction.from_float, weights.tolist()))
+        tangents = tuple(map(Fraction.from_float, direction.tolist()))
+
+        zero = Fraction()
+        empty = _PathCostCoefficients(zero, zero, zero, zero)
+        unit = _PathCostCoefficients(Fraction(1), zero, zero, zero)
+        starts = (
+            {
+                mark.state: cost
+                for mark, cost in zip(topology.initial, start_costs, strict=True)
+            }
+            if start_costs
+            else {}
+        )
+        ends = (
+            {
+                mark.state: cost
+                for mark, cost in zip(topology.final, end_costs, strict=True)
+            }
+            if end_costs
+            else {}
+        )
+        prefixes: dict[int, _PathCostCoefficients] = {}
+        for state, slot in self._initial:
+            cost = starts.get(self._original[state], zero)
+            prefixes[state] = unit.extend(primals[slot], tangents[slot], cost)
+        total = empty
+        for state in self._order:
+            prefix = prefixes.pop(state, empty)
+            for target, arc_id in self._arcs[state]:
+                slot = topology.arcs[arc_id].weight
+                cost = arc_costs[arc_id] if arc_costs else zero
+                extended = prefix.extend(primals[slot], tangents[slot], cost)
+                prefixes[target] = prefixes.get(target, empty) + extended
+            if (slot := self._final.get(state)) is not None:
+                cost = ends.get(self._original[state], zero)
+                total += prefix.extend(primals[slot], tangents[slot], cost)
+
+        if total.mass <= 0:
+            raise ValueError("path operation requires a positive finite normalizer")
+        mean = total.weighted_cost / total.mass
+        action = (total.cost_direction - mean * total.mass_direction) / total.mass
+        rounded: list[torch.Tensor] = []
+        for name, exact in (("value", mean), ("tangent", action)):
+            message = (
+                f"path expected cost {name} cannot be represented in linear float64"
+            )
+            try:
+                value = float(exact)
+            except OverflowError as error:
+                raise FloatingPointError(message) from error
+            if not isfinite(value) or (value == 0 and exact):
+                raise FloatingPointError(message)
+            rounded.append(weights.new_tensor(value))
+        return PathStatisticRightAction(value=rounded[0], tangent=rounded[1])
+
+    def _entropy_right_action(
+        self, weights: torch.Tensor, direction: torch.Tensor
+    ) -> PathStatisticRightAction:
+        """Detect exact first-order support openings before finite entropy AD.
+
+        Parameters
+        ----------
+        weights, direction
+            The raw Markov coordinates of the acyclic observation and their
+            admitted affine direction.
+
+        Returns
+        -------
+        PathStatisticRightAction
+            The entropy and its finite right action when no accepting
+            path gains mass of first order.
+
+        Raises
+        ------
+        ValueError
+            If no path has positive mass at the base point.
+        FloatingPointError
+            If the finite action is outside working precision.
+        """
+        positive = weights > 0
+        total, prefix = self._forward.evaluate_acyclic(positive, BOOLEAN)
+        if not bool(total):
+            raise ValueError("path operation requires a positive finite normalizer")
+        _, suffix = self._backward.evaluate_acyclic(positive, BOOLEAN)
+        events = self._events
+        unit = torch.ones(1, dtype=torch.bool, device=weights.device)
+        opening = (
+            _take(torch.cat((prefix, unit)), events.prefix)
+            & _take(torch.cat((suffix, unit)), events.suffix)
+            & _take(~positive & (direction > 0), events.slots)
+        )
+
+        def entropy(all_weights: torch.Tensor) -> torch.Tensor:
+            """Evaluate the same log-domain entropy on this graph.
+
+            Parameters
+            ----------
+            all_weights
+                The raw Markov weights on the fixed observation.
+
+            Returns
+            -------
+            torch.Tensor
+                The entropy of the normalized path law in nats.
+            """
+            return self.statistics(all_weights, MARKOV, None, None, None).entropy
+
+        if bool(opening.any()):
+            return PathStatisticRightAction(
+                entropy(weights), None, "entropy support opens at first order"
+            )
+        pair = torch.func.jvp(entropy, (weights,), (direction,))
+        value, tangent = pair[0], pair[1]
+        if not bool(torch.isfinite(tangent)):
+            raise FloatingPointError(
+                "path entropy right action exceeds float64 precision"
+            )
+        return PathStatisticRightAction(value, tangent)
+
     def counts(self, weights: torch.Tensor, algebra: Semiring) -> ArcCounts:
         algebra = _probability_algebra(weights, algebra)
         normalizer, prefix = self._forward.evaluate(weights, algebra)
@@ -763,4 +1076,4 @@ class _PathWalks:
         return total, moments
 
 
-__all__ = ["ArcCounts", "PathStatistics", "RelationPath"]
+__all__ = ["ArcCounts", "PathStatisticRightAction", "PathStatistics", "RelationPath"]

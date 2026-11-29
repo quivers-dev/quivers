@@ -8,7 +8,7 @@ from graphlib import CycleError, TopologicalSorter
 from quivers.qiec.builtins import RANDOM
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.differentiation import JvpUnsupported
-from quivers.qiec.effects import EMPTY_ROW, EffectRequest, ResumptionGrade
+from quivers.qiec.effects import EMPTY_ROW, EffectRequest, ResumptionGrade, RowEntry
 from quivers.qiec.identifiers import (
     ComputationId,
     ConstructorId,
@@ -98,6 +98,7 @@ def _check_first_order_graph(
     allow_shot_scopes: bool = False,
     allow_authored_control: bool = False,
     require_at_most_one_resume: bool = False,
+    score: RowEntry | None = None,
 ) -> None:
     """Check the reachable graph of a first-order single-instance entry.
 
@@ -124,6 +125,59 @@ def _check_first_order_graph(
         whose clauses introduce no effects, and their discharged shot scopes.
     require_at_most_one_resume : bool
         Limit each admitted authored clause to grade zero, affine or one.
+    score : RowEntry or None
+        An independently checked outward Score row for the fixed replay.
+
+    Raises
+    ------
+    JvpUnsupported
+        If a reachable declaration, term or operation leaves the fragment.
+    """
+    row = owner.type.effects
+    selected = next(entry for entry in row.entries if entry != score)
+    _check_scoped_graph(
+        module,
+        owner,
+        fragment,
+        lambda request: check_request(request, selected.instance),
+        require_acyclic=require_acyclic,
+        allow_closed_cases=allow_closed_cases,
+        allow_shot_scopes=allow_shot_scopes,
+        allow_authored_control=allow_authored_control,
+        require_at_most_one_resume=require_at_most_one_resume,
+        allow_subrows=score is not None,
+    )
+
+
+def _check_scoped_graph(
+    module: QiecModule,
+    owner: NamedComputation,
+    fragment: str,
+    check_request: Callable[[EffectRequest], None],
+    *,
+    require_acyclic: bool = False,
+    allow_closed_cases: bool = False,
+    allow_shot_scopes: bool = False,
+    allow_authored_control: bool = False,
+    require_at_most_one_resume: bool = False,
+    allow_subrows: bool = False,
+    lanes: tuple[RowEntry, ...] = (),
+) -> None:
+    """Check the reachable first-order graph under a bound request rule.
+
+    Parameters
+    ----------
+    module, owner, fragment, check_request
+        The checked graph, selected entry, diagnostic scope and typed
+        rule for its outward requests.
+    require_acyclic, allow_closed_cases, allow_shot_scopes : bool
+        The selected combination of call, finite case and trace conditions.
+    allow_authored_control, require_at_most_one_resume : bool
+        The corresponding local-handler and resumption-grade conditions.
+    allow_subrows : bool
+        Admit callees with a subset of the exact outward row.
+    lanes : tuple of RowEntry
+        The outward deterministic instances checked by their exact identity.
 
     Raises
     ------
@@ -133,7 +187,8 @@ def _check_first_order_graph(
     declarations = {item.id: item for item in module.computations}
     handlers = {item.id: item for item in module.handlers}
     row = owner.type.effects
-    selected = row.entries[0]
+    observed = {entry.effect for entry in row.entries if entry not in lanes}
+    lane_instances = {entry.instance for entry in lanes}
     types: set[TypeExpr] = {REAL, BOOL, UNIT}
     case_constructors: set[ConstructorId] = set()
     if allow_closed_cases:
@@ -203,14 +258,22 @@ def _check_first_order_graph(
         elif isinstance(term, Perform):
             # Module validation closes all other instances at the entry.
             # Those requests run through the checked authored handlers.
-            if not allow_authored_control or term.request.effect == selected.effect:
-                check_request(term.request, selected.instance)
+            if (
+                not allow_authored_control
+                or term.request.effect in observed
+                or term.request.instance in lane_instances
+            ):
+                check_request(term.request)
         elif allow_authored_control and isinstance(term, Handle):
             handler = handlers[term.handler]
+            if term.instance in lane_instances:
+                raise JvpUnsupported(
+                    f"{fragment} has an installed handler on its declared outward instance"
+                )
             if (
                 handler.implementation != "authored"
                 or not handler.total
-                or handler.effect == selected.effect
+                or handler.effect in observed
                 or handler.telescope
                 or handler.introduced != EMPTY_ROW
                 or handler.input_type not in types
@@ -244,9 +307,15 @@ def _check_first_order_graph(
             continue
         elif isinstance(term, Call):
             target = declarations[term.callee]
+            target_row = target.type.effects
+            allowed_row = target_row in (EMPTY_ROW, row) or (
+                allow_subrows
+                and target_row.tail is None
+                and all(entry in row.entries for entry in target_row.entries)
+            )
             if (
                 target.telescope
-                or target.type.effects not in (EMPTY_ROW, row)
+                or not allowed_row
                 or target.type.result not in types
                 or any(parameter.type not in types for parameter in target.parameters)
             ):

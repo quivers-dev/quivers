@@ -14,6 +14,7 @@ from quivers.qiec._random_site_graph import (
     _random_computation,
 )
 from quivers.qiec.bernoulli_estimators import _check_request, _probability_argument
+from quivers.qiec.builtins import SCORE
 from quivers.qiec.differentiation import JvpBoundaryError, JvpLimit, JvpUnsupported
 from quivers.qiec.distributions import RuntimeDistribution
 from quivers.qiec.effects import EMPTY_ROW
@@ -28,7 +29,7 @@ from quivers.qiec.evaluator import (
     _Returned,
 )
 from quivers.qiec.finite_bernoulli_batch import BernoulliRowReplay
-from quivers.qiec.identifiers import ComputationId
+from quivers.qiec.identifiers import ComputationId, EffectInstanceId
 from quivers.qiec.laws import _validate_limit
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.numbers import NumberDomain
@@ -257,7 +258,12 @@ def _literal_branch(condition: Value) -> bool:
 
 
 def _check_tensor_terms(
-    module: QiecModule, owner: NamedComputation, case: _CaseAxis | None = None
+    module: QiecModule,
+    owner: NamedComputation,
+    case: _CaseAxis | None = None,
+    *,
+    allow_score: bool = False,
+    lanes: frozenset[EffectInstanceId] = frozenset(),
 ) -> None:
     """Check the terms acted on by a physical row axis.
 
@@ -269,6 +275,10 @@ def _check_tensor_terms(
         Its selected source entry.
     case : _CaseAxis or None
         The sole admitted dynamic selector, case and draw calls, if present.
+    allow_score : bool
+        Admit the payload of a previously checked direct Score request.
+    lanes : frozenset of EffectInstanceId
+        The exact instances of previously checked deterministic operations.
 
     Raises
     ------
@@ -318,6 +328,14 @@ def _check_tensor_terms(
                 seen.add(term.callee)
                 pending.append(declarations[term.callee].body)
         elif isinstance(term, Perform):
+            if term.request.instance in lanes:
+                pending.extend(term.request.arguments)
+                continue
+            if allow_score and term.request.effect == SCORE:
+                (weight,) = term.request.arguments
+                assert isinstance(weight, PrimitiveApplication)
+                pending.extend(weight.arguments)
+                continue
             if case is not None:
                 if all(term is not request for request in case_requests):
                     raise JvpUnsupported("tensor cases need one checked draw per arm")
@@ -596,6 +614,127 @@ class _BernoulliTensorMachine(Evaluator):
         )
 
 
+def _check_axis_inputs(
+    shared: torch.Tensor,
+    rows: torch.Tensor,
+    shared_arity: int,
+    local_arity: int,
+    max_rows: int,
+) -> None:
+    """Check finite tensor parameters and the row bound.
+
+    Parameters
+    ----------
+    shared, rows : torch.Tensor
+        The shared vector and row-local table.
+    shared_arity, local_arity, max_rows : int
+        The number of shared inputs, local columns and maximum rows.
+
+    Raises
+    ------
+    ValueError
+        If the tensors disagree on a required shape, type or domain.
+    JvpLimit
+        If the number of rows exceeds the bound.
+    """
+    if (
+        shared.shape != (shared_arity,)
+        or rows.ndim != 2
+        or rows.shape[0] < 1
+        or rows.shape[1] != local_arity
+    ):
+        raise ValueError("shared and row tensors must match the source arity")
+    if rows.shape[0] > max_rows:
+        raise JvpLimit(f"Bernoulli tensor axis exceeds {max_rows} rows")
+    if (
+        rows.dtype not in (torch.float32, torch.float64)
+        or shared.dtype != rows.dtype
+        or shared.device != rows.device
+        or rows.layout != torch.strided
+        or shared.layout != torch.strided
+        or not bool(torch.isfinite(shared.detach()).all())
+        or not bool(torch.isfinite(rows.detach()).all())
+    ):
+        raise ValueError("tensor axis inputs need finite dense floats in one domain")
+
+
+def _validate_axis_tapes(
+    axis: str,
+    tapes: tuple[BernoulliRowReplay, ...],
+    row_count: int,
+    *,
+    single_choice: bool = False,
+) -> None:
+    """Validate row identity, choice count and Boolean values.
+
+    Parameters
+    ----------
+    axis : str
+        Expected row axis label.
+    tapes : tuple of BernoulliRowReplay
+        The ordered original choices per row.
+    row_count : int
+        The requested number of rows.
+    single_choice : bool
+        Require exactly one choice for each row.
+
+    Raises
+    ------
+    ValueError
+        If an identity, ordinal, count or choice does not match.
+    """
+    if len(tapes) != row_count:
+        raise ValueError("tensor replay needs one addressed tape per row")
+    for ordinal, tape in enumerate(tapes):
+        if single_choice and len(tape.choices) != 1:
+            raise ValueError("disjoint tensor replay needs one addressed draw per row")
+        if (
+            tape.axis != axis
+            or type(tape.ordinal) is not int
+            or tape.ordinal != ordinal
+            or any(type(bit) is not bool for _, bit in tape.choices)
+        ):
+            raise ValueError(
+                "tensor replay tapes must match the axis and address order"
+            )
+
+
+def _axis_replay_columns(
+    axis: str, tapes: tuple[BernoulliRowReplay, ...], rows: torch.Tensor
+) -> tuple[tuple[_Address, ...], torch.Tensor]:
+    """Prepare one Boolean replay column per chronological source request.
+
+    Parameters
+    ----------
+    axis : str
+        The expected row label.
+    tapes : tuple of BernoulliRowReplay
+        The original address histories and their choices.
+    rows : torch.Tensor
+        The input tensor fixing the row count and device.
+
+    Returns
+    -------
+    tuple
+        The common ordered addresses and Boolean replay table.
+
+    Raises
+    ------
+    ValueError
+        If the tape layout or address schedule differs.
+    """
+    _validate_axis_tapes(axis, tapes, rows.shape[0])
+    shape = tuple(address for address, _ in tapes[0].choices)
+    if any(tuple(address for address, _ in tape.choices) != shape for tape in tapes):
+        raise ValueError("tensor replay tapes must match the axis and address order")
+    bits = torch.tensor(
+        tuple(tuple(bit for _, bit in tape.choices) for tape in tapes),
+        device=rows.device,
+        dtype=torch.bool,
+    )
+    return shape, bits
+
+
 class BernoulliTensorAxis:
     """Check source for native tensor execution over independent rows.
 
@@ -710,28 +849,13 @@ class BernoulliTensorAxis:
         JvpLimit
             If the row bound is exceeded.
         """
-        local_arity = len(self._owner.parameters) - self._shared_arity
-        if (
-            shared.shape != (self._shared_arity,)
-            or rows.ndim != 2
-            or rows.shape[0] < 1
-            or rows.shape[1] != local_arity
-        ):
-            raise ValueError("shared and row tensors must match the source arity")
-        if rows.shape[0] > self._max_rows:
-            raise JvpLimit(f"Bernoulli tensor axis exceeds {self._max_rows} rows")
-        if (
-            rows.dtype not in (torch.float32, torch.float64)
-            or shared.dtype != rows.dtype
-            or shared.device != rows.device
-            or rows.layout != torch.strided
-            or shared.layout != torch.strided
-            or not bool(torch.isfinite(shared.detach()).all())
-            or not bool(torch.isfinite(rows.detach()).all())
-        ):
-            raise ValueError(
-                "tensor axis inputs need finite dense floats in one domain"
-            )
+        _check_axis_inputs(
+            shared,
+            rows,
+            self._shared_arity,
+            len(self._owner.parameters) - self._shared_arity,
+            self._max_rows,
+        )
 
     def _validate_replay_rows(
         self,
@@ -756,22 +880,7 @@ class BernoulliTensorAxis:
         ValueError
             If a row identity, choice type or tape count differs.
         """
-        if len(tapes) != row_count:
-            raise ValueError("tensor replay needs one addressed tape per row")
-        for ordinal, tape in enumerate(tapes):
-            if single_choice and len(tape.choices) != 1:
-                raise ValueError(
-                    "disjoint tensor replay needs one addressed draw per row"
-                )
-            if (
-                tape.axis != self._axis
-                or type(tape.ordinal) is not int
-                or tape.ordinal != ordinal
-                or any(type(bit) is not bool for _, bit in tape.choices)
-            ):
-                raise ValueError(
-                    "tensor replay tapes must match the axis and address order"
-                )
+        _validate_axis_tapes(self._axis, tapes, row_count, single_choice=single_choice)
 
     def _replay_case_columns(
         self, tapes: tuple[BernoulliRowReplay, ...], rows: torch.Tensor
@@ -837,20 +946,7 @@ class BernoulliTensorAxis:
         ValueError
             If any axis, ordinal, address order, outcome type or count disagrees.
         """
-        self._validate_replay_rows(tapes, rows.shape[0])
-        shape = tuple(address for address, _ in tapes[0].choices)
-        if any(
-            tuple(address for address, _ in tape.choices) != shape for tape in tapes
-        ):
-            raise ValueError(
-                "tensor replay tapes must match the axis and address order"
-            )
-        bits = torch.tensor(
-            tuple(tuple(bit for _, bit in tape.choices) for tape in tapes),
-            device=rows.device,
-            dtype=torch.bool,
-        )
-        return shape, bits
+        return _axis_replay_columns(self._axis, tapes, rows)
 
     def _run(
         self,

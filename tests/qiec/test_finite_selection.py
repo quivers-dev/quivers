@@ -121,6 +121,52 @@ def test_ties_are_refused_or_explicitly_return_a_branch_tangent():
     assert result.loss == ExactJvp(Fraction(), Fraction(15))
 
 
+def test_equal_losses_can_select_a_discontinuous_return():
+    source = (
+        _SOURCE.split("define minimizing_reply", 1)[0]
+        + """
+define game(x : Real) : Real !{select_effect} =
+    let reply <- perform select_effect.choose(false)
+    if reply then
+        let written <- perform select_effect.loss(x)
+        return 20.0 + 3.0 * x
+    else
+        let written <- perform select_effect.loss(0.0)
+        return 10.0 + x
+"""
+    )
+    module, entry, ids = _module(source)
+
+    def observe(x, *, choose_first_at_ties=False):
+        return finite_selection_jvp(
+            module,
+            entry,
+            (x,),
+            (1,),
+            choose=ids["choose"],
+            loss=ids["loss"],
+            choose_first_at_ties=choose_first_at_ties,
+        )
+
+    with pytest.raises(JvpBoundaryError, match="equal continuation losses"):
+        observe(0)
+    selected = observe(0, choose_first_at_ties=True)
+    (decision,) = selected.decisions
+    assert selected.ties == 1 and selected.paths == 2
+    assert decision.losses == (0, 0) and not decision.maximize and not decision.choice
+    assert selected.value == ExactJvp(Fraction(10), Fraction(1))
+    assert selected.loss == ExactJvp(Fraction(0), Fraction(0))
+
+    for h in (Fraction(1, 256), Fraction(1, 512)):
+        left, right = observe(-h), observe(h)
+        assert left.ties == right.ties == 0
+        assert left.value == ExactJvp(20 - 3 * h, Fraction(3))
+        assert right.value == ExactJvp(10 + h, Fraction(1))
+        assert left.loss == ExactJvp(-h, Fraction(1)) and right.loss == selected.loss
+        assert (left.value.value - selected.value.value) / -h == 3 - 10 / h
+        assert (right.value.value - selected.value.value) / h == 1
+
+
 def test_checks_operations_context_and_budget_before_reporting():
     module, entry, ids = _module()
     with pytest.raises(JvpUnsupported, match="nominal interface and signature"):

@@ -13,6 +13,7 @@ from quivers.qiec.finite_elimination import (
     FiniteAlgebra,
     FiniteAlgebraLawError,
     FiniteAlgebraProof,
+    FiniteBaseChangeProof,
     FiniteEliminationStep,
     FiniteEliminationWork,
     FiniteFactor,
@@ -26,6 +27,7 @@ from quivers.qiec.finite_elimination import (
     _factor_geometry,
     _IndexedFactor,
     _OperationTable,
+    _prove_base_change,
     _replace_factors,
     _require_pure_factors,
     _Tables,
@@ -41,6 +43,7 @@ from quivers.qiec.laws import (
     FiniteLawLimit,
     FiniteLawUnsupported,
     FiniteValue,
+    _check_reachable,
     _observed,
     _shape,
     _size,
@@ -99,6 +102,49 @@ class FiniteAnswerModuleProof:
     answer_type: TypeExpr
     answer_values: int
     fingerprint: str
+    checks: int
+
+
+@dataclass(frozen=True, slots=True)
+class FiniteAnswerBaseChange:
+    """Named scalar and answer maps between two checked finite modules.
+
+    Parameters
+    ----------
+    target : FiniteAnswerModule
+        The operations and units used for contraction after mapping.
+    scalar_mapping, answer_mapping : ComputationId
+        The closed unary maps from the input scalar and answer carriers.
+    """
+
+    target: FiniteAnswerModule
+    scalar_mapping: ComputationId
+    answer_mapping: ComputationId
+
+
+@dataclass(frozen=True, slots=True)
+class FiniteAnswerBaseChangeProof:
+    """Exhaustive nominal proof of a paired scalar and answer base change.
+
+    Parameters
+    ----------
+    source, target : FiniteAnswerModuleProof
+        The independently checked input and output modules.
+    scalar : FiniteBaseChangeProof
+        The proof that the scalar map preserves both operations and both
+        units. Its check count includes the two scalar-algebra proofs.
+    answer_mapping : ComputationId
+        The checked unary map that preserves answer zero, addition and
+        the left scalar action relative to the scalar map.
+    checks : int
+        The total count of table entries and comparisons, counting each
+        algebra, answer module and map obligation once.
+    """
+
+    source: FiniteAnswerModuleProof
+    target: FiniteAnswerModuleProof
+    scalar: FiniteBaseChangeProof
+    answer_mapping: ComputationId
     checks: int
 
 
@@ -162,6 +208,39 @@ class FiniteAnswerEliminationResult:
     scalar_work: FiniteEliminationWork
     answer_additions: int
     actions: int
+
+
+@dataclass(frozen=True, slots=True)
+class FiniteAnswerBaseChangeResult(FiniteAnswerEliminationResult):
+    """The target answer contraction with a checked pair of base maps.
+
+    The inherited result records the target proof and the executed
+    target contraction. The combined proof also records the source laws.
+
+    Parameters
+    ----------
+    base_change : FiniteAnswerBaseChangeProof
+        The checked scalar and answer maps and their total proof budget.
+    """
+
+    base_change: FiniteAnswerBaseChangeProof
+
+
+def _answer_module_check_count(k: int, a: int) -> int:
+    """Count the scalar and answer-module entries and comparisons.
+
+    Parameters
+    ----------
+    k, a : int
+        The scalar and answer cardinalities.
+
+    Returns
+    -------
+    int
+        The exact number of checks needed for both sets of laws.
+    """
+    answers = a**3 + 2 * a**2 + 4 * a + k + k * a + 2 * k**2 * a + k * a**2
+    return _algebra_check_count(k) + answers
 
 
 def _prove_answer_operations(
@@ -354,8 +433,7 @@ def _answer_tables(
     weight_shape = _shape(signature.weight_type)
     answer_shape = _shape(signature.answer_type)
     k, a = _size(weight_shape), _size(answer_shape)
-    checks = a**3 + 2 * a**2 + 4 * a + k + k * a + 2 * k**2 * a + k * a**2
-    total_checks = _algebra_check_count(k) + checks
+    total_checks = _answer_module_check_count(k, a)
     if total_checks > max_checks:
         raise FiniteLawLimit(
             f"finite answer-module proof needs {total_checks} checks, exceeding {max_checks}"
@@ -371,7 +449,8 @@ def _answer_tables(
         owners,
         require_acyclic=True,
     )
-    scalar = _tables(module, answer_module.scalar, max_checks - checks, fuel)
+    answer_checks = total_checks - _algebra_check_count(k)
+    scalar = _tables(module, answer_module.scalar, max_checks - answer_checks, fuel)
     answers = _values(answer_shape)
     answer_indices = {value: i for i, value in enumerate(answers)}
     zero = answer_indices[answer_zero]
@@ -437,6 +516,214 @@ def _answer_tables(
             add,
             act,
         ),
+    )
+
+
+def _prove_answer_map(
+    module: QiecModule,
+    mapping: NamedComputation,
+    source: _WeightedTables,
+    target: _WeightedTables,
+    source_zero: int,
+    target_zero: int,
+    source_weights: tuple[FiniteValue, ...],
+    weight_image: tuple[int, ...],
+    fuel: int,
+) -> tuple[int, ...]:
+    """Evaluate the actual answer map and prove the three module-map laws.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked source and target operations and map.
+    mapping : NamedComputation
+        The checked closed unary map at the two answer types.
+    source, target : _WeightedTables
+        The proved answer tables in their respective finite orders.
+    source_zero, target_zero : int
+        The declared zeros in those orders.
+    source_weights : tuple of FiniteValue
+        The complete source scalar domain, in its checked order.
+    weight_image : tuple of int
+        The proved scalar image in that order.
+    fuel : int
+        The step limit for each actual map call.
+
+    Returns
+    -------
+    tuple of int
+        The target answer indices for each source answer in order.
+
+    Raises
+    ------
+    FiniteAlgebraLawError
+        If an equation fails on an exact finite assignment.
+    FiniteLawUnsupported
+        If a reachable definition leaves the checked finite fragment.
+    FiniteLawLimit
+        If a map call exceeds the step limit.
+    """
+    _check_reachable(module, mapping, mapping)
+    image = tuple(
+        target.answer_indices[
+            _evaluate_finite(module, mapping.name, (value,), target.answer_shape, fuel)
+        ]
+        for value in source.answer_values
+    )
+
+    def require(
+        law: str, arguments: tuple[FiniteValue, ...], left: int, right: int
+    ) -> None:
+        """Report the exact unequal target answers on any failed law.
+
+        Parameters
+        ----------
+        law : str
+            The equation being checked.
+        arguments : tuple of FiniteValue
+            The ordered source values.
+        left, right : int
+            The two target answer indices.
+
+        Raises
+        ------
+        FiniteAlgebraLawError
+            If the targets differ.
+        """
+        if left != right:
+            raise FiniteAlgebraLawError(
+                law,
+                FiniteLawCounterexample(
+                    arguments, target.answer_values[left], target.answer_values[right]
+                ),
+            )
+
+    answers = source.answer_values
+    require("answer base change preserves zero", (), image[source_zero], target_zero)
+    for a, b in product(range(len(answers)), repeat=2):
+        require(
+            "answer base change preserves addition",
+            (answers[a], answers[b]),
+            image[source.add[a][b]],
+            target.add[image[a]][image[b]],
+        )
+    for k, value in enumerate(source_weights):
+        for a, answer in enumerate(answers):
+            require(
+                "answer base change preserves left scalar action",
+                (value, answer),
+                image[source.act[k][a]],
+                target.act[weight_image[k]][image[a]],
+            )
+    return image
+
+
+def _base_change_tables(
+    module: QiecModule,
+    owners: dict[ComputationId, NamedComputation],
+    source_module: FiniteAnswerModule,
+    signature: _WeightedOperations,
+    change: FiniteAnswerBaseChange,
+    max_checks: int,
+    fuel: int,
+) -> tuple[
+    FiniteAnswerBaseChangeProof,
+    _Tables,
+    _WeightedTables,
+    Mapping[FiniteValue, int],
+    Mapping[FiniteValue, int],
+]:
+    """Prove both modules and both maps before selecting target operations.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked source of all named computational implementations.
+    owners : dict
+        Computation definitions by nominal identity.
+    source_module : FiniteAnswerModule
+        The module for the input factors.
+    signature : _WeightedOperations
+        The checked input weight and answer types and operators.
+    change : FiniteAnswerBaseChange
+        The target module and both named maps.
+    max_checks, fuel : int
+        The combined proof budget and each operator's execution limit.
+
+    Returns
+    -------
+    tuple
+        The paired proof, actual target tables and the two input lookup maps.
+
+    Raises
+    ------
+    FiniteLawLimit
+        If the complete proof or an operator call exceeds its bound.
+    FiniteLawUnsupported
+        If any operator or mapping is outside its checked finite type.
+    FiniteAlgebraLawError
+        If a source, target or map law fails on its complete finite domain.
+    """
+    target_signature = _answer_signature(owners, change.target)
+    k = _size(_shape(signature.weight_type))
+    a = _size(_shape(signature.answer_type))
+    target_k = _size(_shape(target_signature.weight_type))
+    target_a = _size(_shape(target_signature.answer_type))
+    source_checks = _answer_module_check_count(k, a)
+    target_checks = _answer_module_check_count(target_k, target_a)
+    scalar_map_checks = k + 2 + 2 * k**2
+    answer_map_checks = a + 1 + a**2 + k * a
+    checks = source_checks + target_checks + scalar_map_checks + answer_map_checks
+    if checks > max_checks:
+        raise FiniteLawLimit(
+            f"finite answer base-change proof needs {checks} checks, exceeding {max_checks}"
+        )
+    mapping = owners.get(change.answer_mapping)
+    if (
+        mapping is None
+        or mapping.telescope
+        or mapping.type.effects != EMPTY_ROW
+        or tuple(parameter.type for parameter in mapping.parameters)
+        != (signature.answer_type,)
+        or mapping.type.result != target_signature.answer_type
+    ):
+        raise FiniteLawUnsupported(
+            "finite answer base change needs a closed unary answer mapping"
+        )
+    source_proof, source_scalar, source = _answer_tables(
+        module, owners, source_module, signature, source_checks, fuel
+    )
+    target_proof, target_scalar, target = _answer_tables(
+        module, owners, change.target, target_signature, target_checks, fuel
+    )
+    weights = _prove_base_change(
+        module, source_scalar, target_scalar, change.scalar_mapping, fuel
+    )
+    answers = _prove_answer_map(
+        module,
+        mapping,
+        source,
+        target,
+        source.answer_indices[_observed(source.answer_shape, source_module.zero)],
+        target.answer_indices[_observed(target.answer_shape, change.target.zero)],
+        source_scalar.values,
+        weights,
+        fuel,
+    )
+    scalar = FiniteBaseChangeProof(
+        source_scalar.proof,
+        target_scalar.proof,
+        change.scalar_mapping,
+        source_scalar.proof.checks + target_scalar.proof.checks + scalar_map_checks,
+    )
+    return (
+        FiniteAnswerBaseChangeProof(
+            source_proof, target_proof, scalar, change.answer_mapping, checks
+        ),
+        target_scalar,
+        target,
+        dict(zip(source_scalar.values, weights, strict=True)),
+        dict(zip(source.answer_values, answers, strict=True)),
     )
 
 
@@ -625,6 +912,7 @@ def eliminate_finite_answer_module(
     extents: Mapping[str, int],
     *,
     permute: bool = True,
+    base_change: FiniteAnswerBaseChange | None = None,
     max_checks: int = 65_536,
     max_cells: int = 65_536,
     fuel: int = 65_536,
@@ -637,6 +925,9 @@ def eliminate_finite_answer_module(
     a contiguous interval in written order. The rightmost factor carries
     the answer, so a mixed interval replaces a suffix and leaves the new
     answer factor rightmost. The last axis of each table varies fastest.
+    An optional base change proves both maps over the complete domains
+    before mapping input cells. Every contraction then uses the target
+    scalar and answer operations, including the checked zero and one.
 
     Parameters
     ----------
@@ -655,8 +946,12 @@ def eliminate_finite_answer_module(
     permute : bool
         Permit noncontiguous buckets only with proved scalar commutativity.
         False chooses ordered intervals for every admitted scalar algebra.
+        When changing base the target scalar multiplication decides.
+    base_change : FiniteAnswerBaseChange or None
+        The optional target module and named scalar and answer maps.
     max_checks : int
-        Bound on operator entries and comparisons in the finite proof.
+        Bound on operator entries and comparisons in the finite proof,
+        including both modules and both map proofs when changing base.
     max_cells : int
         Bound on any one input, intermediate bag or table, or output.
         The selected schedule is checked before evaluating the operators.
@@ -667,6 +962,8 @@ def eliminate_finite_answer_module(
     -------
     FiniteAnswerEliminationResult
         The exact answer table, proved laws, schedule and lookup counts.
+        With a base change, the result is a FiniteAnswerBaseChangeResult
+        carrying the paired source and target evidence.
 
     Raises
     ------
@@ -700,9 +997,22 @@ def eliminate_finite_answer_module(
     validate_module(module)
     owners = {item.id: item for item in module.computations}
     signature = _answer_signature(owners, answer_module)
-    proof, scalar, tables = _answer_tables(
-        module, owners, answer_module, signature, max_checks, fuel
-    )
+    base_proof = None
+    if base_change is None:
+        proof, scalar, tables = _answer_tables(
+            module, owners, answer_module, signature, max_checks, fuel
+        )
+        weight_indices, answer_indices = tables.weight_indices, tables.answer_indices
+        weight_shape, answer_shape = tables.weight_shape, tables.answer_shape
+    else:
+        base_proof, scalar, tables, weight_indices, answer_indices = (
+            _base_change_tables(
+                module, owners, answer_module, signature, base_change, max_checks, fuel
+            )
+        )
+        proof = base_proof.target
+        weight_shape = _shape(signature.weight_type)
+        answer_shape = _shape(signature.answer_type)
     if permute and proof.scalar.noncommutative is not None:
         raise FiniteLawUnsupported(
             "finite answer elimination requires commutative scalar multiplication"
@@ -711,8 +1021,7 @@ def eliminate_finite_answer_module(
         _IndexedFactor(
             factor.axes,
             tuple(
-                tables.weight_indices[_observed(tables.weight_shape, cell)]
-                for cell in factor.cells
+                weight_indices[_observed(weight_shape, cell)] for cell in factor.cells
             ),
         )
         for factor in scalar_factors
@@ -720,12 +1029,14 @@ def eliminate_finite_answer_module(
     answer = _IndexedFactor(
         answer_factor.axes,
         tuple(
-            tables.answer_indices[_observed(tables.answer_shape, cell)]
+            answer_indices[_observed(answer_shape, cell)]
             for cell in answer_factor.cells
         ),
     )
     active.append(answer)
-    zero = tables.answer_indices[_observed(tables.answer_shape, answer_module.zero)]
+    zero = tables.answer_indices[
+        _observed(tables.answer_shape, proof.answer_module.zero)
+    ]
     scalar_additions = scalar_products = answer_terms = 0
     for step in steps:
         selected = tuple(active[index] for index in step.positions)
@@ -749,7 +1060,7 @@ def eliminate_finite_answer_module(
     )
     scalar_products += len(weights) * assignments
     answer_terms += assignments
-    return FiniteAnswerEliminationResult(
+    observations = (
         FiniteFactor(
             output, tuple(tables.answer_values[index] for index in result.cells)
         ),
@@ -760,9 +1071,15 @@ def eliminate_finite_answer_module(
         answer_terms,
         answer_terms,
     )
+    if base_proof is None:
+        return FiniteAnswerEliminationResult(*observations)
+    return FiniteAnswerBaseChangeResult(*observations, base_change=base_proof)
 
 
 __all__ = [
+    "FiniteAnswerBaseChange",
+    "FiniteAnswerBaseChangeProof",
+    "FiniteAnswerBaseChangeResult",
     "FiniteAnswerEliminationResult",
     "FiniteAnswerModule",
     "FiniteAnswerModuleProof",

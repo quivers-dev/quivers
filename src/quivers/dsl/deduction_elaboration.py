@@ -63,6 +63,11 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
 
+from quivers.dsl._schema_prefix import (
+    _SchemaPrefix,
+    _ground_schema_prefix,
+    _schema_prefix_option,
+)
 from quivers.dsl._deduction_chart import declare_chart, elaborate_chart
 from quivers.dsl._deduction_outcomes import (
     LINEAR_CODE,
@@ -1434,6 +1439,7 @@ class _DeductionElaboration:
             if isinstance(statement, DeductionDecl)
         ]
         self._schema_unary_chain: dict[str, int] = {}
+        self._schema_prefixes: dict[str, _SchemaPrefix] = {}
         schema_parsers = self._schema_parser_declarations()
         declarations.extend(declaration for declaration, _ in schema_parsers)
         if not declarations:
@@ -1709,7 +1715,7 @@ class _DeductionElaboration:
         rule_names: list[str] = []
         for name in parser.rules:
             rule_names.extend(expand(name, frozenset()))
-        selected: list[tuple[SchemaDecl | None, RuleSchema | None]] = []
+        selected: list[tuple[str, SchemaDecl | None, RuleSchema | None]] = []
         for name in rule_names:
             schema = schemas.get(name)
             builtin = SCHEMA_REGISTRY.get(name)
@@ -1722,7 +1728,7 @@ class _DeductionElaboration:
                     "have a finite schema projection",
                     code="qiec-program-gap",
                 )
-            selected.append((schema, builtin))
+            selected.append((name, schema, builtin))
         if not selected:
             self._fail(
                 definition,
@@ -1737,52 +1743,110 @@ class _DeductionElaboration:
             if parser.constructors is not None
             else CategorySystem.from_atoms_and_slash_depth(list(atoms), parser.depth)
         )
+        occupied = set(atoms)
+
+        def fresh(stem: str) -> str:
+            candidate = stem
+            suffix = 0
+            while candidate in occupied:
+                suffix += 1
+                candidate = f"{stem}_{suffix}"
+            occupied.add(candidate)
+            return candidate
+
+        # The position variables live in Nat. A generated unit lives in
+        # Term, alongside atoms, and has its own nullary constructor.
+        start_var, split_var, end_var = (fresh(name) for name in ("I", "K", "J"))
+        unit = None
+        if any(isinstance(category, UnitCategory) for category in categories):
+            unit = fresh("QvrSchemaUnit")
+            atoms = (*atoms, unit)
         category_patterns = tuple(
-            self._category_object(category) for category in categories
+            self._category_object(category, unit) for category in categories
         )
         words = self._schema_parser_terminals(definition, parser, objects)
         learnable = (OptionEntry(key="learnable", value=OptionFlag()),)
+        prefix_options = tuple(
+            option
+            for item in self.source.syntax.statements
+            if isinstance(item, QiecInterpretationDecl)
+            and item.deduction == definition.name
+            for option in item.options
+            if _schema_prefix_option(option)
+        )
+        if len(prefix_options) > 1:
+            self._fail(
+                definition,
+                "a parser admits one grounded pre_fold interpretation",
+                code="qiec-interpretation",
+            )
         schema_runtime = None
-        for schema, builtin in selected:
+        instances = []
+        rule_system = None
+        for name, schema, builtin in selected:
             if builtin is not None:
                 piece = builtin
+            else:
+                assert schema is not None
+                variables = frozenset(
+                    name for parameter in schema.parameters for name in parameter.names
+                )
+                if (
+                    isinstance(schema.domain, ObjectProduct)
+                    and len(schema.domain.components) == 2
+                ):
+                    left, right = schema.domain.components
+                    piece = PatternBinarySchema(
+                        left, right, schema.codomain, variables, schema.name
+                    )
+                else:
+                    piece = PatternUnarySchema(
+                        schema.domain, schema.codomain, variables, schema.name
+                    )
+            if prefix_options:
+                if (
+                    isinstance(piece, PatternUnarySchema)
+                    and piece._modal_endpoints is not None
+                ):
+                    modality, premise, conclusion = piece._modal_endpoints
+                    if modality in categories._modal_patterns and (
+                        premise is None or conclusion is None
+                    ):
+                        self._fail(
+                            schema,
+                            "a registered modal map under pre_fold needs closed plain payloads",
+                            code="qiec-interpretation",
+                        )
+                ground = piece(categories)
+                instances.append((name, ground))
+                rule_system = ground if rule_system is None else rule_system + ground
+            else:
                 schema_runtime = (
                     piece if schema_runtime is None else schema_runtime | piece
                 )
-                continue
-            assert schema is not None
-            variables = frozenset(
-                name for parameter in schema.parameters for name in parameter.names
-            )
-            if not (
-                isinstance(schema.domain, ObjectProduct)
-                and len(schema.domain.components) == 2
-            ):
-                piece = PatternUnarySchema(
-                    schema.domain, schema.codomain, variables, schema.name
+        if prefix_options:
+            assert rule_system is not None
+            try:
+                self._schema_prefixes[definition.name] = _ground_schema_prefix(
+                    prefix_options[0], categories, tuple(instances), rule_system
                 )
-            else:
-                left, right = schema.domain.components
-                piece = PatternBinarySchema(
-                    left,
-                    right,
-                    schema.codomain,
-                    variables,
-                    schema.name,
-                )
-            schema_runtime = piece if schema_runtime is None else schema_runtime | piece
-        assert schema_runtime is not None
-        rule_system = schema_runtime(categories)
+            except ValueError as error:
+                self._fail(prefix_options[0], str(error), code="qiec-interpretation")
+        else:
+            assert schema_runtime is not None
+            rule_system = schema_runtime(categories)
         rules: list[SequentRule] = []
         for index, (result, left, right) in enumerate(rule_system.binary_rules):
             rules.append(
                 SequentRule(
                     name=f"binary_{index}",
                     premises=(
-                        self._span("I", "K", category_patterns[left]),
-                        self._span("K", "J", category_patterns[right]),
+                        self._span(start_var, split_var, category_patterns[left]),
+                        self._span(split_var, end_var, category_patterns[right]),
                     ),
-                    conclusion=self._span("I", "J", category_patterns[result]),
+                    conclusion=self._span(
+                        start_var, end_var, category_patterns[result]
+                    ),
                     options=learnable,
                     line=definition.line,
                     col=definition.col,
@@ -1792,8 +1856,12 @@ class _DeductionElaboration:
             rules.append(
                 SequentRule(
                     name=f"unary_{index}",
-                    premises=(self._span("I", "J", category_patterns[premise]),),
-                    conclusion=self._span("I", "J", category_patterns[result]),
+                    premises=(
+                        self._span(start_var, end_var, category_patterns[premise]),
+                    ),
+                    conclusion=self._span(
+                        start_var, end_var, category_patterns[result]
+                    ),
                     options=learnable,
                     line=definition.line,
                     col=definition.col,
@@ -1801,6 +1869,13 @@ class _DeductionElaboration:
             )
         chain = _longest_unary_chain(rule_system.unary_rules, len(category_patterns))
         if chain is None:
+            if prefix_options:
+                self._fail(
+                    definition,
+                    f"schema parser {definition.name!r} has unary rules that cycle; "
+                    "a checked pre_fold needs a finite ground proof graph",
+                    code="qiec-interpretation",
+                )
             if not self.source.elaborate_programs:
                 # Lowered again after the gap below: the module keeps its
                 # other declarations and records the gap.
@@ -1915,29 +1990,32 @@ class _DeductionElaboration:
             args=(TypeName(name=start), TypeName(name=stop), category),
         )
 
-    def _category_object(self: _Elaborator, category: Category) -> ObjectExpr:
-        """Translate a finite category term back to the QVR object AST."""
+    def _category_object(
+        self: _Elaborator, category: Category, unit: str | None
+    ) -> ObjectExpr:
+        """Encode a finite category with the deduction's allocated unit symbol."""
         if isinstance(category, AtomicCategory):
             return TypeName(name=category.name)
         if isinstance(category, SlashCategory):
             return ObjectSlash(
-                result=self._category_object(category.result),
-                argument=self._category_object(category.argument),
+                result=self._category_object(category.result, unit),
+                argument=self._category_object(category.argument, unit),
                 direction=category.direction,
             )
         if isinstance(category, ProductCategory):
             return ObjectProduct(
                 components=(
-                    self._category_object(category.left),
-                    self._category_object(category.right),
+                    self._category_object(category.left, unit),
+                    self._category_object(category.right, unit),
                 )
             )
         if isinstance(category, UnitCategory):
-            return TypeName(name="I")
+            assert unit is not None
+            return TypeName(name=unit)
         if isinstance(category, ModalCategory):
             return ObjectEffectApply(
                 effect=category.modality,
-                args=(self._category_object(category.inner),),
+                args=(self._category_object(category.inner, unit),),
             )
         self._fail(
             self.source.syntax.statements[0],

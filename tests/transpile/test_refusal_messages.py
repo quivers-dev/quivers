@@ -129,6 +129,10 @@ FORWARDING_SITES: dict[tuple[str, str], str] = {
     ("transpile/qiec_ir.py", "_refuse_outcome_projection"): (
         "the deduction-outcomes capability diagnostics for affected entry computations"
     ),
+    ("transpile/qiec_ir.py", "project_for_target"): (
+        "capability refusals from _pure_application_refusals for each projected "
+        "computation or handler that contains a native ApplyPure"
+    ),
     ("transpile/renderers/_qiec.py", "render_computations_dynamic"): (
         "QIEC capability diagnostics, measured on the support page"
     ),

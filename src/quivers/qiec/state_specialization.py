@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from quivers.qiec._models import QiecModel
+from quivers.qiec._pure_application import _address_inert, _pure_type, _record_layouts
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effects import (
     EMPTY_ROW,
@@ -34,6 +35,7 @@ from quivers.qiec.module import (
     validate_module,
 )
 from quivers.qiec.terms import (
+    ApplyPure,
     Bind,
     Call,
     Case,
@@ -72,14 +74,19 @@ class _LocalNames:
     ----------
     owner : NamedComputation
         The declaration whose lexical names to reserve.
+    collect_reads
+        Whether to also record the local variables read by the body.
     """
 
-    def __init__(self, owner: NamedComputation) -> None:
+    def __init__(self, owner: NamedComputation, *, collect_reads: bool = False) -> None:
         self.occupied: set[str] = set()
+        self.reads: dict[Local, None] = {}
         pending: list[object] = [owner.parameters, owner.body]
         visited: set[int] = set()
         while pending:
             item = pending.pop()
+            if collect_reads and isinstance(item, Var):
+                self.reads[item.local] = None
             if isinstance(item, Local):
                 self.occupied.add(item.name)
             elif id(item) not in visited:
@@ -151,7 +158,7 @@ class _Transition:
     Parameters
     ----------
     parameters : tuple[Local, ...]
-        Request binders followed by the old state binders, in order.
+        The original request binders, in declaration order.
     body : Computation
         The operation clause, checked for one tail resumption or an abort.
     result : TypeExpr
@@ -183,6 +190,25 @@ class _Outcome:
     type: TypeApplication
     continued: ConstructorId
     aborted: ConstructorId
+
+
+@dataclass(frozen=True, slots=True)
+class _StateRecord:
+    """One nominal product for all state coordinates in an installation.
+
+    Parameters
+    ----------
+    family
+        The closed family declaring the record.
+    constructor
+        Its sole constructor, with fields in the original state order.
+    type
+        The applied type of the carried state value.
+    """
+
+    family: FamilyDecl
+    constructor: ConstructorDecl
+    type: TypeApplication
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,6 +303,8 @@ class _Specialization:
         The singleton row of that exact instance.
     max_terms : int
         The bound on constructed computation terms.
+    shared_operations : frozenset of OperationId
+        Directly repeated tail or abort clauses selected to share a definition.
     """
 
     def __init__(
@@ -288,6 +316,7 @@ class _Specialization:
         effect: EffectDef,
         row: EffectRow,
         max_terms: int,
+        shared_operations: frozenset[OperationId],
     ) -> None:
         self.module = module
         self.owner = owner
@@ -309,6 +338,8 @@ class _Specialization:
         self.names = {item.name for item in module.computations}
         self.identities = set(self.computations)
         self.operations: dict[OperationId, _Transition] = {}
+        self.shared_operations = shared_operations
+        self.transitions: dict[OperationId, _Companion] = {}
         self.has_abort = any(
             clause.grade is ResumptionGrade.ZERO for clause in handler.clauses
         )
@@ -321,6 +352,175 @@ class _Specialization:
         self.companions: dict[ComputationId, _Companion] = {}
         self.pending: deque[NamedComputation] = deque()
         self.generated: list[NamedComputation] = []
+        self.state_record = (
+            self.declare_state_record()
+            if shared_operations
+            and len(self.state_types) > 1
+            and all(_pure_type(item) for item in self.state_types)
+            else None
+        )
+        self.carried_types = (
+            (self.state_record.type,)
+            if self.state_record is not None
+            else self.state_types
+        )
+        self.original_state = (
+            tuple(Var(local=item) for item in handler.parameters)
+            if self.state_record is not None
+            else ()
+        )
+
+    def declare_state_record(self) -> _StateRecord:
+        """Allocate one closed index-free record owned by this installation.
+
+        Returns
+        -------
+        _StateRecord
+            The exact registered product shape and its sole constructor.
+        """
+        self.spend(2)
+        ordinal = 0
+        while True:
+            identity = FamilyId.derive(
+                "recursive-state-record-v1", self.owner.id, self.handler.id, ordinal
+            )
+            name = f"__state_record_{identity.digest}"
+            constructor_id = ConstructorId.derive(identity, "state")
+            if (
+                identity not in self.family_ids
+                and name not in self.family_names
+                and constructor_id not in self.constructor_ids
+            ):
+                break
+            ordinal += 1
+        family = FamilyDecl(
+            id=identity,
+            name=name,
+            parameters=(),
+            indices=(),
+            constructors=(constructor_id,),
+        )
+        constructor = ConstructorDecl(
+            id=constructor_id,
+            family=identity,
+            name=f"{name}_state",
+            telescope=(),
+            fields=tuple(
+                FieldDef(name=f"state_{index}", type=type_)
+                for index, type_ in enumerate(self.state_types)
+            ),
+            result_indices=(),
+        )
+        self.family_ids.add(identity)
+        self.family_names.add(name)
+        self.constructor_ids.add(constructor_id)
+        self.generated_families.append(family)
+        self.generated_constructors.append(constructor)
+        return _StateRecord(
+            family, constructor, TypeApplication(constructor=family.type_constructor)
+        )
+
+    def pack_state(self, fields: tuple[Value, ...]) -> tuple[Value, ...]:
+        """Carry all original fields in one checked value when sharing is active.
+
+        Parameters
+        ----------
+        fields
+            The original state operands in source order.
+
+        Returns
+        -------
+        tuple of Value
+            The legacy state fields or the single packed operand.
+        """
+        record = self.state_record
+        if record is None:
+            return fields
+        return (
+            ConstructorValue(
+                constructor=record.constructor.id,
+                static_arguments=(),
+                fields=fields,
+                result_type=record.type,
+            ),
+        )
+
+    def open_state_record(
+        self,
+        package: Value,
+        fields: tuple[Local, ...],
+        output: TypeExpr,
+        body: Computation,
+    ) -> Case:
+        """Bind the original fields of one already evaluated state product.
+
+        Parameters
+        ----------
+        package
+            The current single transported state value.
+        fields
+            The local coordinate binders of the body, in declaration order.
+        output
+            The result type of the enclosed body.
+        body
+            The ordinary clause or return action using those binders.
+
+        Returns
+        -------
+        Case
+            A nominal, call-frame-free unpacking of the state record.
+        """
+        record = self.state_record
+        assert record is not None
+        self.spend(1)
+        return Case(
+            scrutinee=package,
+            motive=CaseMotive(indices=(), result_type=output),
+            branches=(
+                CaseBranch(
+                    constructor=record.constructor.id,
+                    static_arguments=(),
+                    fields=fields,
+                    body=body,
+                    scope=StaticScopeId.derive(
+                        self.owner.id, "state-record-field-scope", self.terms
+                    ),
+                ),
+            ),
+        )
+
+    def use_state_fields(
+        self,
+        state: tuple[Value, ...],
+        names: _LocalNames,
+        output: TypeExpr,
+        body: Callable[[tuple[Value, ...]], Computation],
+    ) -> Computation:
+        """Give an inlined action the ordinary view of the carried state.
+
+        Parameters
+        ----------
+        state
+            The current transported value or legacy coordinate values.
+        names
+            The enclosing computation's fresh lexical names.
+        output
+            The result type of the action.
+        body
+            A builder taking the original fields in declaration order.
+
+        Returns
+        -------
+        Computation
+            The original action under an unpacking only when needed.
+        """
+        if self.state_record is None:
+            return body(state)
+        (package,) = state
+        fields = tuple(names.fresh(type_) for type_ in self.state_types)
+        return self.open_state_record(
+            package, fields, output, body(tuple(Var(local=item) for item in fields))
+        )
 
     def spend(self, terms: int) -> None:
         """Bound the number of constructed computation terms.
@@ -356,7 +556,7 @@ class _Specialization:
         """
         if self.has_abort:
             return self.outcome(result).type
-        return product_type(result, *self.state_types)
+        return product_type(result, *self.carried_types)
 
     def outcome(self, result: TypeExpr) -> _Outcome:
         """Reuse the two checked constructors for one local result type.
@@ -403,7 +603,7 @@ class _Specialization:
         )
         state_fields = tuple(
             FieldDef(name=f"state_{index}", type=type_)
-            for index, type_ in enumerate(self.state_types)
+            for index, type_ in enumerate(self.carried_types)
         )
         self.generated_families.append(family)
         self.generated_constructors.extend(
@@ -454,19 +654,40 @@ class _Specialization:
         Return
             A product return, or a tagged continued return for an abortable handler.
         """
-        fields = (value, *state)
         if self.has_abort:
             outcome = self.outcome(result)
             return Return(
                 value=ConstructorValue(
                     constructor=outcome.continued,
                     static_arguments=(),
-                    fields=fields,
+                    fields=(value, *state),
                     result_type=outcome.type,
                 )
             )
+        return self._state_product(result, value, state)
+
+    def _state_product(
+        self, result: TypeExpr, value: Value, state: tuple[Value, ...]
+    ) -> Return:
+        """Return the raw reply and state without a tagged outcome.
+
+        Parameters
+        ----------
+        result : TypeExpr
+            The reply type.
+        value, state
+            The reply and the simultaneous new state, in evaluation order.
+
+        Returns
+        -------
+        Return
+            The ordinary product accepted by a pure transition definition.
+        """
         return Return(
-            value=TupleValue(items=fields, result_type=self.result_type(result))
+            value=TupleValue(
+                items=(value, *state),
+                result_type=product_type(result, *self.carried_types),
+            )
         )
 
     def aborted(self, result: TypeExpr, answer: Value) -> Return:
@@ -527,7 +748,7 @@ class _Specialization:
         ordinal = self.terms
         shape = self.outcome(result)
         value = names.fresh(result)
-        state = tuple(names.fresh(type_) for type_ in self.state_types)
+        state = tuple(names.fresh(type_) for type_ in self.carried_types)
         answer = names.fresh(self.handler.output_type)
         continued = CaseBranch(
             constructor=shape.continued,
@@ -573,7 +794,7 @@ class _Specialization:
             Projection(value=value, position=0, result_type=result),
             tuple(
                 Projection(value=value, position=position, result_type=type_)
-                for position, type_ in enumerate(self.state_types, start=1)
+                for position, type_ in enumerate(self.carried_types, start=1)
             ),
         )
 
@@ -660,7 +881,14 @@ class _Specialization:
             return term.with_(first=self.pure(term.first), then=self.pure(term.then))
         return term
 
-    def transition(self, term: Computation, result: TypeExpr) -> Computation:
+    def transition(
+        self,
+        term: Computation,
+        result: TypeExpr,
+        *,
+        raw_product: bool = False,
+        current_state: Var | None = None,
+    ) -> Computation:
         """Replace a clause's terminal resume by its reply and simultaneous update.
 
         Parameters
@@ -669,6 +897,10 @@ class _Specialization:
             A recognized tail-position clause term.
         result : TypeExpr
             The original reply type of the operation.
+        raw_product : bool
+            Whether to leave outcome tagging to the site of a pure application.
+        current_state
+            The existing aggregate, which an unchanged resume can forward.
 
         Returns
         -------
@@ -683,19 +915,47 @@ class _Specialization:
         if isinstance(term, If):
             branches = _branches(term)
             if len(branches) == 1:
-                return self.transition(branches[0], result)
+                return self.transition(
+                    branches[0],
+                    result,
+                    raw_product=raw_product,
+                    current_state=current_state,
+                )
             self.spend(1)
             return term.with_(
-                then=self.transition(term.then, result),
-                otherwise=self.transition(term.otherwise, result),
+                then=self.transition(
+                    term.then,
+                    result,
+                    raw_product=raw_product,
+                    current_state=current_state,
+                ),
+                otherwise=self.transition(
+                    term.otherwise,
+                    result,
+                    raw_product=raw_product,
+                    current_state=current_state,
+                ),
             )
         self.spend(1)
         if isinstance(term, Bind):
             return term.with_(
-                first=self.pure(term.first), then=self.transition(term.then, result)
+                first=self.pure(term.first),
+                then=self.transition(
+                    term.then,
+                    result,
+                    raw_product=raw_product,
+                    current_state=current_state,
+                ),
             )
         if isinstance(term, Resume):
-            return self.completed(result, term.value, term.arguments)
+            state = (
+                (current_state,)
+                if current_state is not None and term.arguments == self.original_state
+                else self.pack_state(term.arguments)
+            )
+            if raw_product:
+                return self._state_product(result, term.value, state)
+            return self.completed(result, term.value, state)
         raise StateSpecializationUnsupported(
             "an operation clause does not resume in tail position"
         )
@@ -712,6 +972,22 @@ class _Specialization:
             obstacle = self.ordinary.ordinary(self.handler.return_clause.body)
             if obstacle is not None:
                 raise StateSpecializationUnsupported(f"return action: {obstacle}")
+        record = self.state_record
+        records = (
+            _record_layouts(
+                (record.family,), {record.constructor.id: record.constructor}
+            )
+            if record is not None
+            else None
+        )
+        state_positions = (
+            {
+                parameter: index
+                for index, parameter in enumerate(self.handler.parameters)
+            }
+            if record is not None
+            else {}
+        )
         for clause in self.handler.clauses:
             operation = self.effect.operation(clause.operation)
             if operation.telescope or clause.body is None:
@@ -733,11 +1009,73 @@ class _Specialization:
                     f"operation {operation.name!r} needs a tail resumption on every path"
                 )
             self.operations[operation.id] = _Transition(
-                (*clause.parameters, *self.handler.parameters),
+                clause.parameters,
                 clause.body,
                 operation.result_type,
                 aborts,
             )
+            if operation.id in self.shared_operations:
+                transition = self.operations[operation.id]
+                result = (
+                    self.handler.output_type
+                    if aborts
+                    else product_type(transition.result, *self.carried_types)
+                )
+                self.spend(1)
+                companion = self.allocate("pure-transition", operation.id, result)
+                origin = self.origin("pure-transition", str(operation.id))
+                packed = None
+                if record is not None:
+                    draft = companion.declaration(
+                        clause.parameters, clause.body, origin
+                    )
+                    names = _LocalNames(draft)
+                    packed = names.fresh(record.type)
+                    parameters = (*transition.parameters, packed)
+                else:
+                    parameters = (*transition.parameters, *self.handler.parameters)
+                body = (
+                    self.pure(transition.body)
+                    if aborts
+                    else self.transition(
+                        transition.body,
+                        transition.result,
+                        raw_product=True,
+                        current_state=Var(local=packed) if packed is not None else None,
+                    )
+                )
+                declaration = companion.declaration(parameters, body, origin)
+                if packed is not None:
+                    names = _LocalNames(declaration, collect_reads=True)
+                    read_fields = tuple(
+                        local for local in names.reads if local in state_positions
+                    )
+                    body = self.bind_arguments(
+                        read_fields,
+                        tuple(
+                            Projection(
+                                value=Var(local=packed),
+                                position=state_positions[local],
+                                result_type=local.type,
+                            )
+                            for local in read_fields
+                        ),
+                        body,
+                    )
+                    declaration = declaration.with_(body=body)
+                if (
+                    not _pure_type(result, records)
+                    or any(
+                        not _pure_type(parameter.type, records)
+                        for parameter in declaration.parameters
+                    )
+                    or not _address_inert(body, records)
+                ):
+                    raise StateSpecializationUnsupported(
+                        f"operation {operation.name!r} has no address-inert transition"
+                    )
+                self.transitions[operation.id] = companion
+                self.generated.append(declaration)
 
     def bind_arguments(
         self,
@@ -897,24 +1235,74 @@ class _Specialization:
                     "a request reaches a different instance or requires static specialization"
                 )
             clause = self.operations[request.operation]
+            shared = self.transitions.get(request.operation)
+            if shared is not None:
+                self.spend(1)
+                application = ApplyPure(
+                    callee=shared.id,
+                    arguments=(*request.arguments, *state),
+                    result_type=shared.result,
+                    origin=request.origin.origin,
+                )
+                if not self.has_abort:
+                    return application
+                self.spend(2)
+                bound = names.fresh(shared.result)
+                if clause.aborts:
+                    return Bind(
+                        binder=bound,
+                        first=application,
+                        then=self.aborted(clause.result, Var(local=bound)),
+                    )
+                value, next_state = self.split(bound, clause.result)
+                return Bind(
+                    binder=bound,
+                    first=application,
+                    then=self.completed(clause.result, value, next_state),
+                )
             if clause.aborts:
                 self.spend(2)
                 answer = names.fresh(self.handler.output_type)
                 return Bind(
                     binder=answer,
-                    first=self.inline(
-                        self.pure(clause.body),
-                        clause.parameters,
-                        (*request.arguments, *state),
+                    first=self.use_state_fields(
+                        state,
                         names,
+                        self.handler.output_type,
+                        lambda fields: self.inline(
+                            self.pure(clause.body),
+                            (*clause.parameters, *self.handler.parameters),
+                            (*request.arguments, *fields),
+                            names,
+                        ),
                     ),
                     then=self.aborted(clause.result, Var(local=answer)),
                 )
-            return self.inline(
-                self.transition(clause.body, clause.result),
-                clause.parameters,
-                (*request.arguments, *state),
-                names,
+
+            def inline_transition(fields: tuple[Value, ...]) -> Computation:
+                """Translate the ordinary clause under its flat field bindings.
+
+                Parameters
+                ----------
+                fields
+                    The current state fields in declaration order.
+
+                Returns
+                -------
+                Computation
+                    The original transition with its request and state operands.
+                """
+                return self.inline(
+                    self.transition(clause.body, clause.result),
+                    (*clause.parameters, *self.handler.parameters),
+                    (*request.arguments, *fields),
+                    names,
+                )
+
+            if self.state_record is None:
+                return inline_transition(state)
+            return self.use_state_fields(
+                state, names, self.result_type(clause.result), inline_transition
             )
         if isinstance(term, Call):
             return self.thread_call(term, state, names)
@@ -999,11 +1387,16 @@ class _Specialization:
         if final is None:
             self.spend(1)
             return Return(value=value)
-        return self.inline(
-            self.pure(final.body),
-            (final.binder, *self.handler.parameters),
-            (value, *state),
+        return self.use_state_fields(
+            state,
             names,
+            self.handler.output_type,
+            lambda fields: self.inline(
+                self.pure(final.body),
+                (final.binder, *self.handler.parameters),
+                (value, *fields),
+                names,
+            ),
         )
 
     def body(self) -> Computation:
@@ -1015,7 +1408,7 @@ class _Specialization:
             The replacement body of the named installation.
         """
         names = _LocalNames(self.owner)
-        parameters = tuple(names.fresh(type_) for type_ in self.state_types)
+        parameters = tuple(names.fresh(type_) for type_ in self.carried_types)
         result = self.handler.input_type
         root = self.thread(
             self.installation.computation,
@@ -1046,7 +1439,9 @@ class _Specialization:
                 first=HandlerReturnAddress(handler=self.handler.id),
                 then=root,
             )
-        return self.bind_arguments(parameters, self.installation.arguments, root)
+        return self.bind_arguments(
+            parameters, self.pack_state(self.installation.arguments), root
+        )
 
     def build(self) -> QiecModule:
         """Finish each reachable recursive companion once and recheck the result.
@@ -1061,7 +1456,7 @@ class _Specialization:
         while self.pending:
             source = self.pending.popleft()
             names = _LocalNames(source)
-            parameters = tuple(names.fresh(type_) for type_ in self.state_types)
+            parameters = tuple(names.fresh(type_) for type_ in self.carried_types)
             body = self.thread(
                 source.body,
                 tuple(Var(local=parameter) for parameter in parameters),
@@ -1133,6 +1528,42 @@ def specialize_recursive_state(
     ValueError
         If the computation is absent or the requested bound is invalid.
     """
+    return _specialize_state(module, computation, max_terms, frozenset())
+
+
+def _specialize_state(
+    module: QiecModule,
+    computation: ComputationId,
+    max_terms: int,
+    shared_operations: frozenset[OperationId],
+) -> QiecModule:
+    """Build the checked state companion graph with optional pure transitions.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The original checked graph.
+    computation : ComputationId
+        The selected state installation.
+    max_terms : int
+        The bound on constructed terms.
+    shared_operations : frozenset of OperationId
+        Tail or abort clauses selected for shared pure applications.
+
+    Returns
+    -------
+    QiecModule
+        The rewritten installation and its generated definitions.
+
+    Raises
+    ------
+    StateSpecializationUnsupported
+        If the source or any selected transition falls outside the fragment.
+    StateSpecializationLimit
+        If the transformation exceeds a construction bound.
+    ValueError
+        If the bound or source computation identity is invalid.
+    """
     if type(max_terms) is not int or max_terms < 1:
         raise ValueError("max_terms must be a positive integer")
     registry = validate_module(module)
@@ -1169,7 +1600,7 @@ def specialize_recursive_state(
     row = EffectRow(entries=(instance.entry,))
     try:
         return _Specialization(
-            module, owner, term, handler, effect, row, max_terms
+            module, owner, term, handler, effect, row, max_terms, shared_operations
         ).build()
     except RecursionError as error:
         raise StateSpecializationLimit(

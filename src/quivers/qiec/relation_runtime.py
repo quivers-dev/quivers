@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import partial
 from hashlib import sha256
 
 import torch
 
 from quivers.core.algebras import LOG_PROB, MARKOV, REAL as REAL_ALGEBRA
-from quivers.core.relations import FixedStringQuery
+from quivers.core.relations import FixedStringQuery, PathStatisticRightAction
 from quivers.qiec.builtins import COMPUTE, COMPUTE_APPLY, compute_handler
 from quivers.qiec.canonical import LOG_WEIGHT
+from quivers.qiec.contracts import ParameterId
 from quivers.qiec.effects import EMPTY_ROW, HandlerDef, ResumptionGrade
 from quivers.qiec.evaluator import ClauseContext, RuntimeAttachments
 from quivers.qiec.execution import CoreRuntimeProvider, RuntimeValidator
@@ -43,6 +44,7 @@ from quivers.qiec.relation_transforms import (
 )
 from quivers.qiec.relations import (
     RelationWeightBindings,
+    RelationWeightComplement,
     FixedMinimizedRelationRequest,
     FixedRelationArcCountsRequest,
     FixedRelationCostRequest,
@@ -274,6 +276,11 @@ class FixedRelationRuntimeProvider:
             else ()
         )
         self._score: Callable[[], torch.Tensor]
+        self._right_action: (
+            Callable[[tuple[float, ...]], PathStatisticRightAction] | None
+        ) = None
+        self._right_action_parameters: tuple[ParameterId, ...] = ()
+        self._right_action_complement = False
         self._feature_size: int | None = None
         self._requires_authored_topology = isinstance(
             request, FixedMinimizedRelationRequest
@@ -357,6 +364,12 @@ class FixedRelationRuntimeProvider:
                 )
             )
             self._score = partial(_expected_path_cost, query, initial, arcs, final)
+            self._right_action = partial(
+                query.path_statistic_right_action,
+                initial_costs=initial,
+                arc_costs=arcs,
+                final_costs=final,
+            )
         elif request.operation == "pair_weight":
             self._score = relation.query(request.words, **limits).weight
         elif request.operation == "best_path_weight":
@@ -364,6 +377,7 @@ class FixedRelationRuntimeProvider:
         elif request.operation == "path_entropy":
             query = relation.query(request.words, **limits)
             self._score = lambda: query.path_statistics().entropy
+            self._right_action = query.path_statistic_right_action
         else:
             split = relation.topology.input_tapes
             conditional = relation.conditional(
@@ -373,6 +387,12 @@ class FixedRelationRuntimeProvider:
                 max_closure_size=request.max_closure_size,
             )
             self._score = conditional._fixed_log_prob(request.words[split:])
+        if self._right_action is not None:
+            self._right_action_parameters = request.relation.weight_parameters
+            self._right_action_complement = any(
+                isinstance(parameters[identity], RelationWeightComplement)
+                for identity in set(self._right_action_parameters)
+            )
 
     @classmethod
     def for_score(
@@ -412,6 +432,56 @@ class FixedRelationRuntimeProvider:
         if not isinstance(name, str) or not name:
             raise ValueError("a source-declared relation score requires a name")
         return cls(request, parameters, handler_name=_relation_score_handler_name(name))
+
+    def path_statistic_right_action(
+        self, direction: Mapping[ParameterId, float]
+    ) -> PathStatisticRightAction:
+        """Check an affine right action of this provider's path statistic.
+
+        A direction is indexed by the original parameter identities
+        and copied into every tied slot. Omitted identities are held
+        fixed. The enabled observations are fixed-word path entropy
+        and scalar expected path cost on an acyclic float64 Markov graph.
+
+        Parameters
+        ----------
+        direction
+            One finite coefficient per varied original parameter.
+
+        Returns
+        -------
+        PathStatisticRightAction
+            The same named objective and its explicit finite right action,
+            or its defined entropy value and reason for no finite action.
+
+        Raises
+        ------
+        ValueError
+            If the requested statistics route, direction identity or
+            affine complement bindings are outside the admitted scope.
+        TypeError
+            If a coordinate or the numeric carrier is unsupported.
+        ProductiveEpsilonCycleError
+            If the productive observation is cyclic.
+        FloatingPointError
+            If the finite action is outside working precision.
+        """
+        if self._right_action is None:
+            raise ValueError(
+                "a path right action requires a fixed entropy or cost request"
+            )
+        if self._right_action_complement:
+            raise ValueError("path right action does not accept complement coordinates")
+        if not isinstance(direction, Mapping) or not set(direction).issubset(
+            self._right_action_parameters
+        ):
+            raise ValueError("path right action needs original parameter identities")
+        return self._right_action(
+            tuple(
+                direction.get(identity, 0.0)
+                for identity in self._right_action_parameters
+            )
+        )
 
     def _evaluate(self, argument: object, _context: ClauseContext) -> torch.Tensor:
         """Evaluate the objective with its live values or static snapshot.

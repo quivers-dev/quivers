@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import didactic.api as dx
 
 from quivers.dsl import ast_nodes as surface
+from quivers.dsl._schema_prefix import _schema_prefix_option
 from quivers.dsl.compiler.structural import _signature_from_declaration
 from quivers.dsl.structural_elaboration import _root_sort
 from quivers.qiec import scoped_proof_fold, scoped_proof_types
@@ -358,6 +359,7 @@ def selected_scoped_interpretations(
         for declaration in source.statements
         if isinstance(declaration, surface.QiecInterpretationDecl)
         and declaration.options
+        and not any(_schema_prefix_option(option) for option in declaration.options)
     ]
     if not declarations:
         return ()

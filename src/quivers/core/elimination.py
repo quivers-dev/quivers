@@ -43,7 +43,9 @@ from __future__ import annotations
 
 import functools
 import math
+from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
+from heapq import heapify, heappop, heappush
 from typing import Literal, Protocol
 
 import didactic.api as dx
@@ -172,39 +174,72 @@ def elimination_order(
     kept : Collection of str
         The variables that are not summed out.
     cost : Callable
-        The cost of a bag; its number of variables by default.
+        A deterministic ordered cost of the bag; its size by default.
 
     Returns
     -------
     tuple of str
         The variables not in ``kept``, in elimination order.
     """
-    current = [frozenset(edge) for edge in edges]
+    # Every factor scope induces a clique. Combining the scopes that
+    # contain a variable makes its current neighbors a clique in turn.
+    adjacency: dict[str, set[str]] = {name: set() for name in variables}
+    for edge in edges:
+        scope = frozenset(edge)
+        for name in scope:
+            neighbors = adjacency.setdefault(name, set())
+            neighbors.update(scope)
+            neighbors.discard(name)
+
     position = {name: index for index, name in enumerate(variables)}
-    left = [name for name in variables if name not in kept]
+    remaining = Counter(name for name in variables if name not in kept)
+    scores: dict[str, tuple[float, int, str]] = {}
+    agenda: list[tuple[float, int, str]] = []
+
+    def schedule(name: str) -> None:
+        """Record a variable's priority for its current bag.
+
+        Parameters
+        ----------
+        name : str
+            A variable still in the elimination order.
+        """
+        bag = frozenset(adjacency[name] | {name})
+        score = (cost(bag), position[name], name)
+        scores[name] = score
+        heappush(agenda, score)
+
+    for name in remaining:
+        schedule(name)
+
     chosen: list[str] = []
-    while left:
-
-        def bag(name: str) -> frozenset[str]:
-            """The bag of a variable among the remaining edges.
-
-            Parameters
-            ----------
-            name : str
-                The variable.
-
-            Returns
-            -------
-            frozenset of str
-                The variables of the edges that contain it, and itself.
-            """
-            return frozenset({name}).union(*(edge for edge in current if name in edge))
-
-        best = min(left, key=lambda name: (cost(bag(name)), position[name]))
-        joined = bag(best)
-        current = [edge for edge in current if best not in edge] + [joined - {best}]
-        left.remove(best)
+    while remaining:
+        score = heappop(agenda)
+        best = score[2]
+        if scores.get(best) is not score:
+            continue
+        del scores[best]
         chosen.append(best)
+        remaining[best] -= 1
+        if remaining[best] == 0:
+            del remaining[best]
+
+        neighbors = adjacency[best]
+        adjacency[best] = set()
+        for name in neighbors:
+            other = adjacency[name]
+            other.remove(best)
+            other.update(neighbors)
+            other.discard(name)
+            if name in remaining:
+                schedule(name)
+        if best in remaining:
+            schedule(best)
+
+        # Keep only O(number of variables) heap entries across fill rounds.
+        if len(agenda) > 2 * len(scores):
+            agenda = list(scores.values())
+            heapify(agenda)
     return tuple(chosen)
 
 
@@ -450,38 +485,48 @@ def _planned(
     factors: dict[int, tuple[str, ...]] = {
         key: tuple(letters) for key, letters in enumerate(inputs)
     }
-    pending = list(order)
+    occurrences: dict[str, set[int]] = {name: set() for name in universe}
+    for key, letters in factors.items():
+        for letter in letters:
+            occurrences[letter].add(key)
+    original_position = {name: index for index, name in enumerate(universe)}
+    elimination_position = {name: index for index, name in enumerate(order)}
+    pending = set(order)
     steps: list[ContractionStep] = []
     for name in order:
         if name not in pending:
             continue
-        joined = [key for key, letters in factors.items() if name in letters]
-        bag = tuple(
-            letter
-            for letter in universe
-            if any(letter in factors[key] for key in joined)
-        )
+        joined = occurrences[name].copy()
+        present = {letter for key in joined for letter in factors[key]}
+        bag = tuple(sorted(present, key=original_position.__getitem__))
         letters = tuple(
-            letter
-            for letter in pending
-            if letter in bag
-            and all(key in joined for key, held in factors.items() if letter in held)
+            sorted(
+                (
+                    letter
+                    for letter in present & pending
+                    if occurrences[letter] <= joined
+                ),
+                key=elimination_position.__getitem__,
+            )
         )
-        for letter in letters:
-            pending.remove(letter)
+        pending.difference_update(letters)
         steps.append(
             ContractionStep(
                 letters=letters,
-                factors=tuple(joined),
+                factors=tuple(sorted(joined)),
                 bag=bag,
                 elements=_elements(bag, extents),
             )
         )
         for key in joined:
-            del factors[key]
-        factors[len(inputs) + len(steps) - 1] = tuple(
-            letter for letter in bag if letter not in letters
-        )
+            for letter in factors.pop(key):
+                occurrences[letter].remove(key)
+        key = len(inputs) + len(steps) - 1
+        eliminated = set(letters)
+        kept = tuple(letter for letter in bag if letter not in eliminated)
+        factors[key] = kept
+        for letter in kept:
+            occurrences[letter].add(key)
     largest = max(
         [step.elements for step in steps] + [_elements(output, extents)], default=0
     )

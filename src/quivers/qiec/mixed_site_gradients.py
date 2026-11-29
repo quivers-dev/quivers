@@ -24,7 +24,7 @@ from quivers.qiec.bernoulli_estimators import (
     _probability_argument,
 )
 from quivers.qiec.builtins import RANDOM
-from quivers.qiec.contracts import Condition, SiteEstimator
+from quivers.qiec.contracts import Condition, DerivativeSemantics, SiteEstimator
 from quivers.qiec.differentiation import (
     ExactJvp,
     JvpLimit,
@@ -130,6 +130,21 @@ class MixedSiteGradientPlan:
     normal_visits: tuple[MixedNormalVisit, ...]
     normal_paths: tuple[MixedNormalPath, ...]
     polynomial_work: int
+
+    @property
+    def derivative_semantics(self) -> DerivativeSemantics:
+        """Report the unbiased action and its checked finite and Normal policies.
+
+        Returns
+        -------
+        DerivativeSemantics
+            The policies, with one entry per static site.
+        """
+        normal_policies = (
+            SiteEstimator(site=item.visit.site, estimator=item.estimator)
+            for item in self.normal_visits
+        )
+        return DerivativeSemantics.estimated(*self.finite.policies, *normal_policies)
 
     @property
     def normal_score_domination(self) -> Condition | None:

@@ -75,6 +75,7 @@ from quivers.transpile.renderers._base import (
     BlockKind,
     IRMarginalAtom,
     RendererBase,
+    _ProgramReturnLayout,
     SchemaFragment,
     RenderContext,
     assert_no_dangling_refs,
@@ -264,6 +265,7 @@ class WebPPLRenderer(RendererBase):
         panproto.Schema
             The target program, in the target grammar's theory.
         """
+        self._program_return_layout = None
         assert_no_dangling_refs(ir)
         assert_no_dropped_param_map(ir, self.target)
         proto = self.target_protocol()
@@ -1660,8 +1662,10 @@ class WebPPLRenderer(RendererBase):
         rs = self._fresh(ctx, "rs")
         ctx.sb.vertex(rs, "return_statement")
         if len(names) == 1:
+            self._program_return_layout = _ProgramReturnLayout(names, "single")
             ctx.sb.edge(rs, self._ident(ctx, names[0]), "child_of")
         else:
+            self._program_return_layout = _ProgramReturnLayout(names, "array")
             arr = self._fresh(ctx, "rarr")
             ctx.sb.vertex(arr, "array")
             for var in names:

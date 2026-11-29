@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Declared row-parallel operations.** Replay checked lane-local operations with independent row addresses and verify each operation’s value and derivative against scalar execution through portable receipts.
+- **Checked export classification.** Inspect the actual stage, law claims, and requested derivative evidence for every registered target.
+- **Scored Bernoulli tensor replay.** Check independently addressed Bernoulli draws and additive scores against scalar execution, including fixed-tape derivatives and a verifiable receipt.
+- **Finite answer base change.** Check scalar and answer maps on their finite domains and contract in the target answer module.
+- **Exact acyclic path costs.** Accumulate dyadic path mass and cost in rational arithmetic, then round the normalized value and directional derivative once.
+- **Shared state transitions.** Keep one typed record for the state and share checked tail and abort helpers with direct field access.
 - **Ordered lexical binding.** An indexed binary pre-fold can evaluate a left lexical premise and use its value as the handler argument when interpreting the raw right proof.
 - **Checked Normal score estimators.** Use a local domination check for scalar Normal score actions, including bounded models that combine them with finite estimators and reparameterized draws.
 - **Conditioned finite gradient estimators.** Average an exact finite estimator over unretained script choices and report the covariance reduction while preserving its mean.

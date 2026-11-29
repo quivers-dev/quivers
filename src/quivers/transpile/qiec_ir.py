@@ -18,7 +18,12 @@ from typing import Literal, cast
 import didactic.api as dx
 
 from quivers.qiec import QiecModule
-from quivers.qiec.discharge import DischargedModule, discharge_module
+from quivers.qiec.discharge import (
+    DischargedModule,
+    _discharge_module,
+    _subterms,
+    discharge_module,
+)
 from quivers.qiec._models import QiecModel
 from quivers.qiec import declarations as d
 from quivers.qiec import effects as e
@@ -30,6 +35,7 @@ from quivers.qiec import module as m
 from quivers.qiec import programs as pr
 from quivers.qiec import terms as tm
 from quivers.qiec import types as ty
+from quivers.qiec._pure_application import _product_application
 from quivers.qiec.identifiers import SourceOrigin, StableId
 from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.families import FAMILIES, DistributionFamily
@@ -2607,6 +2613,14 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             result_type=cast(IRQiecStatic, _convert(value.result_type)),
         )
     if isinstance(value, tm.Projection):
+        if isinstance(value.value, tm.Var):
+            source = value.value.local.type
+            if isinstance(source, ty.TypeApplication) and not _product_application(
+                source
+            ):
+                raise UnsupportedConstruct(
+                    "qiec-ir", ["qiec:capability:nominal-record-projection:module"]
+                )
         return IRQiecProjection(
             value=cast(IRQiecValue, _convert(value.value)),
             position=value.position,
@@ -2822,9 +2836,10 @@ def project_for_target(
 ) -> IRQiecModule:
     """Project a checked module as a target reads it.
 
-    A target that renders no handlers gets the discharged module. A
-    handler-capable target uses the checked source by default. Pyro uses
-    the checked tagged state projection for eligible abortable recursion.
+    A target that renders no handlers gets a checked discharge, using
+    bounded ordinary expansion in place of native pure applications.
+    A handler-capable target uses the checked source by default. Pyro
+    uses the checked tagged state projection for eligible abortable recursion.
 
     Parameters
     ----------
@@ -2841,18 +2856,44 @@ def project_for_target(
     -------
     IRQiecModule
         The projection.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the selected graph needs a native pure application with no target
+        representation, or an unsupported outcome operation.
     """
     supported = capabilities or capabilities_for_target(target)
     _refuse_outcome_projection(module, target)
     selected = _target_discharge(module, discharged, target, supported)
+    projected = module if selected is None else selected.module
+    unsupported = _pure_application_refusals(projected)
+    if unsupported:
+        raise UnsupportedConstruct(f"qvr-{target.removeprefix('qvr-')}", unsupported)
     if selected is None:
-        return lower_qiec_ir(module)
-    return lower_qiec_ir(selected.module).with_(
+        return lower_qiec_ir(projected)
+    return lower_qiec_ir(projected).with_(
         obstacles=tuple(
             IRQiecObstacle(computation=item.computation, reason=item.reason)
             for item in selected.obstacles
         )
     )
+
+
+def _pure_application_refusals(module: QiecModule) -> list[str]:
+    """Name the owners of native pure applications in a target projection."""
+    bodies = [(item.name, item.body) for item in module.computations]
+    bodies.extend(
+        (handler.name, item.body)
+        for handler in module.handlers
+        for item in (handler.return_clause, *handler.clauses)
+        if item is not None and item.body is not None
+    )
+    return [
+        f"qiec:capability:pure-application:{name}"
+        for name, body in bodies
+        if any(isinstance(term, tm.ApplyPure) for term in _subterms(body))
+    ]
 
 
 def _target_discharge(
@@ -2863,7 +2904,7 @@ def _target_discharge(
 ) -> DischargedModule | None:
     """Select the checked discharge rewrites actually rendered by a target."""
     if not capabilities.supports("handle"):
-        return discharged
+        return _bounded_pure_transition_projection(module, discharged)
     if target.removeprefix("qvr-") != "pyro" or not capabilities.supports("case"):
         return None
     abortable = {
@@ -2877,6 +2918,7 @@ def _target_discharge(
         if isinstance(computation.body, tm.Handle)
         and computation.body.handler in abortable
     }
+    discharged = _bounded_pure_transition_projection(module, discharged, owners)
     rewrites = tuple(
         rewrite
         for rewrite in discharged.rewrites
@@ -2913,6 +2955,26 @@ def _target_discharge(
         ),
     )
     return DischargedModule(module=selected, obstacles=(), rewrites=rewrites)
+
+
+def _bounded_pure_transition_projection(
+    module: QiecModule,
+    discharged: DischargedModule,
+    eligible: set[ids.ComputationId] | None = None,
+) -> DischargedModule:
+    """Use the ordinary bounded projection for a selected native pure rewrite."""
+    companion_owners = {
+        row.computation
+        for row in discharged.rewrites
+        if row.companions and (eligible is None or row.computation in eligible)
+    }
+    if any(
+        item.id in companion_owners
+        and any(isinstance(term, tm.ApplyPure) for term in _subterms(item.body))
+        for item in discharged.module.computations
+    ):
+        return _discharge_module(module, share_pure_transitions=False)
+    return discharged
 
 
 def _is_deduction_origin(origin: SourceOrigin | IRQiecSourceOrigin) -> bool:

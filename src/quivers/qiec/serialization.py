@@ -138,13 +138,19 @@ from quivers.qiec.effect_stage_schema import (
     EffectClaimRecord,
     EffectDerivativeRequest,
     EffectHelperStageRecord,
+    EffectNativeObservationEvidence,
+    EffectScoredBernoulliTensorEvidence,
+    EffectRowParallelTensorEvidence,
     EffectRankedObservationRequest,
     EffectStageRecord,
     EffectTargetClaimEvidence,
     EffectTargetDerivativeEvidence,
     EffectTargetEvidence,
     EffectTargetHelperEvidence,
+    EffectTargetOutputEvidence,
+    EffectTargetOutputRecord,
     EffectTargetRankedEvidence,
+    EffectWeightedValueEvidence,
 )
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
 from quivers.qiec.pruned_string_graph_runtime import PrunedStringGraphRequest
@@ -213,7 +219,10 @@ from quivers.qiec.string_solvers import (
 )
 from quivers.qiec._scoped_interpretation_binding import ScopedInterpretationBinding
 from quivers.qiec._closed_interpretation_binding import ClosedInterpretationBinding
-from quivers.qiec._proof_interpretation import PrefoldInterpretationDecl
+from quivers.qiec._proof_interpretation import (
+    PrefoldInterpretationDecl,
+    PrefixScopeInterpretationDecl,
+)
 from quivers.qiec._packed_boolean_interpretation import (
     PackedBooleanInterpretationBinding,
 )
@@ -326,6 +335,7 @@ from quivers.qiec.terms import (
     Resume,
     AttachmentRef,
     Bind,
+    ApplyPure,
     Call,
     Case,
     CaseBranch,
@@ -576,13 +586,19 @@ _NODE_CLASSES = (
     EffectClaimRecord,
     EffectDerivativeRequest,
     EffectHelperStageRecord,
+    EffectNativeObservationEvidence,
+    EffectScoredBernoulliTensorEvidence,
+    EffectRowParallelTensorEvidence,
     EffectRankedObservationRequest,
     EffectStageRecord,
     EffectTargetClaimEvidence,
     EffectTargetDerivativeEvidence,
     EffectTargetEvidence,
     EffectTargetHelperEvidence,
+    EffectTargetOutputEvidence,
+    EffectTargetOutputRecord,
     EffectTargetRankedEvidence,
+    EffectWeightedValueEvidence,
     FiniteHandlerInterchange,
     RationalDerivativeDeclaration,
     ProgramEntry,
@@ -634,6 +650,7 @@ _NODE_CLASSES = (
     CaseBranch,
     Case,
     If,
+    ApplyPure,
     Call,
     CallAddress,
     HandlerClauseAddress,
@@ -745,6 +762,7 @@ _NODE_CLASSES = (
     FamilyComponent,
     PresentationAnalysis,
     InterpretationDecl,
+    PrefixScopeInterpretationDecl,
     PrefoldInterpretationDecl,
     ScopedInterpretationBinding,
     ClosedInterpretationBinding,
