@@ -11,6 +11,7 @@ from quivers.dsl import Compiler, parse
 from quivers.qiec import (
     EffectBernoulliAxisObservation,
     EffectNativeObservationEvidence,
+    EffectOutputJvpCheck,
     EffectPlan,
     EffectScalarObservationRequest,
     ExactJvp,
@@ -18,6 +19,7 @@ from quivers.qiec import (
     dumps,
     loads,
 )
+from quivers.qiec import effect_plan
 from tests.qiec.test_effect_output_jvp import (
     _DIRECTION,
     _POINT,
@@ -90,21 +92,69 @@ def test_ordinary_receipt_binds_nominal_body_and_independent_exact_request():
     assert dumps(owner.target_evidence("pyro")) == before
 
 
-def test_shared_fork_receipt_observes_the_selected_graph_and_refuses_unchecked_fallback():
+def test_retained_omega_cannot_certify_ordinary_but_shared_fork_can(monkeypatch):
     plan = _effect(_growth_source())
     direct = EffectScalarObservationRequest(_POINT, _DIRECTION)
     shared = replace(direct, allow_shared_fork=True, max_terms=71, max_shots=2_046)
-    ordinary = plan.native_observation_evidence(direct)
+    legacy = plan.check_jvp(_POINT, _DIRECTION)
+    assert legacy.status == "checked" and legacy.source == legacy.staged
+    assert plan.discharge.module is plan.bundle.module
+    refused = "qiec:native-observation:retained-reference:growth:subject"
+    calls = []
+    exact_jvp = effect_plan.exact_jvp
+
+    def count(module, *args, **kwargs):
+        calls.append(module)
+        return exact_jvp(module, *args, **kwargs)
+
+    # A cached inventory cannot turn the actual retained graph into a direct one.
+    with monkeypatch.context() as instrumented:
+        instrumented.setattr(effect_plan, "exact_jvp", count)
+        checked = replace(plan, stages=()).check_native_observation(direct)
+    assert calls == [plan.bundle.module]
+    assert checked.stage is None and checked.shared_fork is None
+    assert checked.comparison.source == legacy.source
+    assert checked.comparison.staged is None
+    assert checked.comparison.status == "unresolved"
+    assert checked.comparison.staged_obstacle == refused
+    with pytest.raises(ValueError, match=refused):
+        plan.native_observation_evidence(direct)
+    with pytest.raises(ValueError, match=refused):
+        plan.native_observation_evidence(replace(direct, fuel=1))
+
+    # Rebuild the former byte binding for a same-graph successful comparison.
+    digest = sha256(dumps(plan.bundle.module).encode()).hexdigest()
+    old_observation = EffectOutputJvpCheck(legacy, "ordinary", None, None)
+    forged = _roundtrip(
+        EffectNativeObservationEvidence(
+            source_digest=digest,
+            computation=plan.computation,
+            request_digest=effect_plan._native_observation_request_digest(direct),
+            stage="ordinary",
+            staged_digest=digest,
+            observation_digest=effect_plan._native_digest(
+                (
+                    "native-observation-v1",
+                    "ordinary",
+                    effect_plan._native_scalar_observation(old_observation),
+                )
+            ),
+        )
+    )
+    with pytest.raises(ValueError, match=refused):
+        plan.verify_native_observation_evidence(forged, request=direct)
+
     receipt = _roundtrip(plan.native_observation_evidence(shared))
-    assert receipt.stage == "shared-fork" and ordinary.stage == "ordinary"
+    assert receipt.stage == "shared-fork"
     observed = plan.check_native_observation(shared)
     assert observed.shared_fork is not None
+    assert observed.comparison.source == observed.comparison.staged == legacy.source
     assert (
         receipt.staged_digest
         == sha256(dumps(observed.shared_fork.module).encode()).hexdigest()
     )
-    assert receipt.source_digest == ordinary.source_digest
-    assert receipt.staged_digest != ordinary.staged_digest
+    assert receipt.source_digest == digest
+    assert receipt.staged_digest != digest
     assert (
         _effect(_growth_source()).verify_native_observation_evidence(
             receipt, request=shared
@@ -114,6 +164,87 @@ def test_shared_fork_receipt_observes_the_selected_graph_and_refuses_unchecked_f
     for limit in (replace(shared, max_terms=70), replace(shared, max_shots=2_045)):
         with pytest.raises(ValueError, match="unresolved: qiec:shared-fork:limit"):
             plan.native_observation_evidence(limit)
+
+
+def test_reached_callee_reference_refuses_while_unreached_reference_allows_direct():
+    source = (
+        _growth_source()
+        + _SQUARE
+        + """
+define outer(x : Real, base : Real) : Real !{} =
+    subject(x, base)
+"""
+    )
+    compiler = Compiler(parse(source), module_name="native-observation-reachability")
+    outer = compiler.effect_plan("outer")
+    direct = compiler.effect_plan("square")
+    assert outer.discharge.obstacle("subject").kind == "growth"
+    assert outer.discharge.obstacle("outer") is None
+    legacy = outer.check_output_jvp(_POINT, _DIRECTION)
+    assert legacy.stage == "ordinary" and legacy.comparison.status == "checked"
+    for allowed in (False, True):
+        request = EffectScalarObservationRequest(
+            _POINT, _DIRECTION, allow_shared_fork=allowed
+        )
+        check = outer.check_native_observation(request)
+        assert (
+            check.stage is None and check.comparison.source == legacy.comparison.source
+        )
+        assert (
+            check.comparison.staged_obstacle
+            == "qiec:native-observation:retained-reference:growth:subject"
+        )
+    direct_request = EffectScalarObservationRequest((2,), (3,))
+    direct_receipt = _roundtrip(direct.native_observation_evidence(direct_request))
+    assert direct_receipt.stage == "ordinary"
+    assert direct_receipt.source_digest == direct_receipt.staged_digest
+    assert (
+        direct.verify_native_observation_evidence(
+            direct_receipt, request=direct_request
+        )
+        == direct_receipt
+    )
+
+
+def test_ordinary_receipt_accepts_a_genuinely_discharged_scalar_graph():
+    source = """
+effect OnceValue
+    get : Real -> Real
+
+instance once_value : OnceValue
+
+handler once_reader for OnceValue : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    get(x : Real) resumes 1 =>
+        resume(x)
+
+define squared_through_handler(p : Real) : Real !{} =
+    handle once_value with once_reader in
+        let x <- perform once_value.get(p)
+        return x * x
+"""
+    plan = Compiler(parse(source)).effect_plan("squared_through_handler")
+    assert any(
+        step.computation == plan.computation and step.stage == "handler-discharge"
+        for step in plan.stages
+    )
+    request = EffectScalarObservationRequest((2,), (3,), allow_shared_fork=True)
+    check = plan.check_native_observation(request)
+    assert check.stage == "ordinary" and check.shared_fork is None
+    assert (
+        check.comparison.source
+        == check.comparison.staged
+        == ExactJvp(Fraction(4), Fraction(12))
+    )
+    receipt = _roundtrip(plan.native_observation_evidence(request))
+    assert (
+        receipt.stage == "ordinary" and receipt.source_digest != receipt.staged_digest
+    )
+    assert (
+        Compiler(parse(source))
+        .effect_plan("squared_through_handler")
+        .verify_native_observation_evidence(receipt, request=request)
+        == receipt
+    )
 
 
 def test_axis_receipt_binds_full_observed_actions_including_work_and_axis(monkeypatch):

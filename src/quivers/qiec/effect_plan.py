@@ -286,8 +286,8 @@ class EffectOutputJvpCheck:
     stage : {"ordinary", "shared-fork"} or None
         The graph used for the staged observation. Ordinary selects the
         graph of the existing plan, including a retained reference graph
-        when the selected entry does not have a growth obstacle. None
-        means the alternate graph was refused before evaluation.
+        when the older output-only comparison allows it. None means the
+        requested staged representation was unavailable before evaluation.
     ordinary_growth : DischargeObstacle or None
         The independently checked growth obstacle of the selected source
         entry, when it triggered an alternate check.
@@ -831,8 +831,10 @@ class EffectPlan:
     ) -> EffectOutputJvpCheck | EffectBernoulliAxisObservation:
         """Execute the native comparison selected by an explicit request.
 
-        A scalar request compares only returned values and directional
-        actions. An addressed axis request compares original and selected
+        A scalar request compares returned values and directional actions.
+        A reachable retained reference obstacle leaves the staged scalar
+        observation unresolved unless a checked shared fork is selected.
+        An addressed axis request compares original and selected
         Random histories through exact scalar and staged basis execution.
         Each request has its own stages, observations and resource bounds.
 
@@ -867,19 +869,47 @@ class EffectPlan:
         if type(request.allow_shared_fork) is not bool:
             raise ValueError("shared-fork selection must be Boolean")
         _validate_limit("fuel", request.fuel)
-        fresh = discharge_module(self.bundle.module)
+        source = self.bundle.module
+        fresh = discharge_module(source)
         if fresh != self.discharge or _module_digest(fresh.module) != _module_digest(
             self.discharge.module
         ):
             raise ValueError("native observation needs the plan's checked discharge")
+
+        retained = tuple(
+            (stage.computation, stage.obstacle)
+            for stage in _ordinary_stages(source, fresh, self.computation)
+            if stage.stage == "reference" and stage.obstacle is not None
+        )
         if request.allow_shared_fork:
-            return self.check_output_jvp(
+            _validate_limit("max_terms", request.max_terms)
+            _validate_limit("max_shots", request.max_shots)
+            if any(
+                entry == self.computation and obstacle.kind == "growth"
+                for entry, obstacle in retained
+            ):
+                return self.check_output_jvp(
+                    request.arguments,
+                    request.direction,
+                    fuel=request.fuel,
+                    max_terms=request.max_terms,
+                    max_shots=request.max_shots,
+                )
+        if retained:
+            _, obstacle = retained[0]
+            comparison = _compare_jvp(
+                source,
+                None,
+                self.computation,
                 request.arguments,
                 request.direction,
-                fuel=request.fuel,
-                max_terms=request.max_terms,
-                max_shots=request.max_shots,
+                request.fuel,
+                unavailable=(
+                    "qiec:native-observation:retained-reference:"
+                    f"{obstacle.kind}:{obstacle.computation}"
+                ),
             )
+            return EffectOutputJvpCheck(comparison, None, None, None)
         return EffectOutputJvpCheck(
             self.check_jvp(request.arguments, request.direction, fuel=request.fuel),
             "ordinary",
@@ -1089,8 +1119,8 @@ class EffectPlan:
             comparison = observed.comparison
             if comparison.status != "checked" or observed.stage is None:
                 reason = (
-                    comparison.source_obstacle
-                    or comparison.staged_obstacle
+                    comparison.staged_obstacle
+                    or comparison.source_obstacle
                     or "exact results differ"
                 )
                 raise ValueError(
