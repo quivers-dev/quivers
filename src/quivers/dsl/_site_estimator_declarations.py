@@ -12,14 +12,28 @@ from quivers.qiec.contracts import SiteEstimator
 from quivers.qiec.differentiation import JvpUnsupported
 from quivers.qiec.discharge import _subterms
 from quivers.qiec.effects import EffectRequest
-from quivers.qiec.identifiers import SiteId
+from quivers.qiec.families import FAMILIES
+from quivers.qiec.identifiers import EffectInstanceId, SiteId
 from quivers.qiec.module import QiecModule
 from quivers.qiec.normal_pathwise import _check_request as _check_normal_request
-from quivers.qiec.terms import Computation, Perform, SiteValue
+from quivers.qiec.terms import Computation, DistributionValue, Perform, SiteValue
+
+
+def _check_score_request(request: EffectRequest, instance: EffectInstanceId) -> None:
+    """Select the score rule from the checked nominal distribution."""
+    distribution = request.arguments[1]
+    if (
+        isinstance(distribution, DistributionValue)
+        and distribution.family == FAMILIES["Normal"].id
+    ):
+        _check_normal_request(request, instance)
+    else:
+        _check_bernoulli_request(request, instance)
+
 
 _SITE_ESTIMATOR_CHECKS = {
     "enumerate": _check_bernoulli_request,
-    "score": _check_bernoulli_request,
+    "score": _check_score_request,
     "measure": _check_bernoulli_request,
     "reparam": _check_normal_request,
 }

@@ -2500,13 +2500,30 @@ assert plan.at_noise((0,)) == ExactJvp(Fraction(1), Fraction(1))
 
 ::: quivers.qiec.normal_piecewise_pathwise
 
+## Scalar Normal score derivatives
+
+`plan_normal_score` checks one reached scalar Normal draw and a continuation
+that is polynomial in the draw on a neighborhood of the parameter point.
+The scale stays positive on that neighborhood. The plan holds the physical
+draw fixed in the direct derivative and adds the return times the directional
+derivative of the draw's log density. At fixed standard-normal noise `at_noise`
+returns the value and one score estimate. The exact result integrates both
+over the Normal law.
+
+The plan records local domination by a polynomial times Gaussian tails.
+The native claim applies to the checked fragment and does not establish
+support in any particular target.
+
+::: quivers.qiec.normal_score
+
 ## Mixed Bernoulli and Normal estimators
 
 `plan_mixed_site_gradient` checks both kinds of request in the same
 scalar source computation. A Bernoulli site's probability may depend on
 earlier Boolean draws and on the inputs. It must stay strictly between
-zero and one and be independent of Normal noise. Each Normal site
-follows the scalar pathwise rules.
+zero and one and be independent of Normal noise. A Normal site uses
+`reparam` or `score`. A scored location and every scale must be independent
+of earlier continuous draws on each complete finite history.
 
 The source may handle local non-Random scalar control. The handler
 must be total, authored and monomorphic. Its clauses have grade zero,
@@ -2520,9 +2537,9 @@ equalities still fail the derivative check.
 
 The finite estimator combines the conditional returns and derivatives
 linearly, including negative returns. A Bernoulli action accounts for
-its own changing probability exactly once. A Normal action
-differentiates its location and scale at fixed base noise before taking
-the conditional moments. The plan uses finite enumeration to check all
+its own changing probability exactly once. A reparameterized Normal
+action differentiates at fixed base noise. A scored Normal action holds
+the draw fixed and adds its log-density derivative weighted by the return. The plan uses finite enumeration to check all
 local hypotheses and compute the exact expectation and derivative.
 Calling `sample` estimates these quantities by the selected finite
 estimator with the Normal moments integrated at the leaves.
@@ -2537,8 +2554,8 @@ An `effect_law` estimator assignment names a computation, a literal
 sample label, and a method. The label must identify one direct Random
 request in that computation's body. The compiler binds the assignment
 to the request's original static site ID. Use `enumerate`, `score`, or
-`measure` for a checked Bernoulli request and `reparam` for a checked
-Normal request. All occurrences of that
+`measure` for a checked Bernoulli request and `reparam` or `score` for
+a checked Normal request. All occurrences of that
 site use the same policy when the caller passes it to a planner, with
 each occurrence keeping its own address. The planner checks its
 reached sites, support, and arithmetic at the requested point.
@@ -3174,6 +3191,30 @@ thus contributes zero in expectation to that score product. Its
 direct derivative still contributes to the derivative of the return.
 The comparison of tangent variances depends on the cost and the chosen
 point. Omitting a cost can increase the variance.
+
+### Conditional moments of an addressed estimator
+
+`audit_conditioned_bernoulli_gradient` keeps any distinct set of stochastic
+estimator choices from the complete audited law. A `BernoulliChoiceKey`
+identifies the request address and its original source prefix. Two virtual
+arms may visit the same address under different prefixes. An absent
+occurrence has its own observed value distinct from either Boolean.
+
+For an observation with positive probability, the estimator averages
+the original values and directional estimates over its compatible scripts
+using their exact conditional probabilities. The sampler draws from the
+exact marginal law of the retained observations. The two means agree with
+the original audit. The difference of the original and projected covariance
+matrices is the mean within-observation covariance. Thus every linear
+contrast has variance at most its original variance. Differentiating the
+conditional primal would also require the derivative of its conditional
+law. The conditional estimator here concerns the original objective at
+the checked point and direction.
+
+The bounded projection runs after constructing the complete script
+audit, which it keeps in its report. Empty retention returns the
+deterministic mean. Reached sites with deterministic enumeration are
+outside the stochastic projection.
 
 ::: quivers.qiec.finite_estimator_moments
 

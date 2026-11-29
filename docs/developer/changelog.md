@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **Checked Normal score estimators.** Use a local domination check for scalar Normal score actions, including bounded models that combine them with finite estimators and reparameterized draws.
+- **Conditioned finite gradient estimators.** Average an exact finite estimator over unretained script choices and report the covariance reduction while preserving its mean.
 - **Exact derivatives of least fixed points.** Certify the least positive solution of a coupled polynomial system and solve its parameter derivative in exact rational arithmetic.
 - **Typed QVR score bindings.** Use a typed `define` for fixed relation and string-graph scores. The source migration rewrites the earlier declarations to typed bindings with the same checked requests.
 - **Short weighted resumptions.** Write the ordered literal responses and the two combining operations. A structural migration converts the earlier indexed spelling.

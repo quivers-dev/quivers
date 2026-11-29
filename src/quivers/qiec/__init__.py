@@ -242,6 +242,7 @@ from quivers.qiec.normal_pathwise import (
     NormalVisit,
     plan_normal_pathwise,
 )
+from quivers.qiec.normal_score import NormalScorePlan, plan_normal_score
 from quivers.qiec.normal_piecewise_pathwise import (
     NormalPiecewisePathwisePlan,
     NormalTailMoment,
@@ -249,6 +250,7 @@ from quivers.qiec.normal_piecewise_pathwise import (
 )
 from quivers.qiec.mixed_site_gradients import (
     MixedNormalPath,
+    MixedNormalScoreAction,
     MixedNormalVisit,
     MixedSiteGradientPlan,
     plan_mixed_site_gradient,
@@ -305,9 +307,13 @@ from quivers.qiec.finite_clipping import (
     audit_clipped_bernoulli_gradient,
 )
 from quivers.qiec.finite_estimator_moments import (
+    BernoulliChoiceKey,
     BernoulliEstimatorOutcome,
+    ConditionalBernoulliEstimatorOutcome,
     FiniteBernoulliEstimatorMoments,
+    FiniteConditionalBernoulliEstimator,
     audit_bernoulli_gradient_moments,
+    audit_conditioned_bernoulli_gradient,
 )
 from quivers.qiec.binary_concrete_bias import (
     BinaryConcreteBiasAudit,
@@ -1426,6 +1432,7 @@ __all__ += [
     "plan_bernoulli_gradient",
 ]
 __all__ += ["NormalPathwisePlan", "NormalVisit", "plan_normal_pathwise"]
+__all__ += ["NormalScorePlan", "plan_normal_score"]
 __all__ += [
     "NormalPiecewisePathwisePlan",
     "NormalTailMoment",
@@ -1433,6 +1440,7 @@ __all__ += [
 ]
 __all__ += [
     "MixedNormalPath",
+    "MixedNormalScoreAction",
     "MixedNormalVisit",
     "MixedSiteGradientPlan",
     "plan_mixed_site_gradient",
@@ -1479,9 +1487,13 @@ __all__ += [
     "ClippedEstimatorOutcome",
     "FiniteClippedEstimatorAudit",
     "audit_clipped_bernoulli_gradient",
+    "BernoulliChoiceKey",
     "BernoulliEstimatorOutcome",
+    "ConditionalBernoulliEstimatorOutcome",
     "FiniteBernoulliEstimatorMoments",
+    "FiniteConditionalBernoulliEstimator",
     "audit_bernoulli_gradient_moments",
+    "audit_conditioned_bernoulli_gradient",
     "BinaryConcreteBiasAudit",
     "audit_binary_concrete_bias",
     "FiniteStraightThroughBernoulliAudit",
