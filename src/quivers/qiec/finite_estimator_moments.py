@@ -220,6 +220,7 @@ def audit_bernoulli_gradient_moments(
     max_outcomes: int = 4096,
     max_paths: int = 4096,
     fuel: int = 50_000,
+    omit_independent_cost: bool = False,
 ) -> FiniteBernoulliEstimatorMoments:
     """Audit the joint moments of a checked finite Bernoulli estimator.
 
@@ -245,6 +246,10 @@ def audit_bernoulli_gradient_moments(
         The maximum number of complete estimator scripts.
     max_paths, fuel : int
         The independent source path bound and source replay step limit.
+    omit_independent_cost : bool
+        Request the checked single-site score omission in
+        :func:`plan_bernoulli_gradient`. The moments then describe the
+        estimator with that omission.
 
     Returns
     -------
@@ -275,6 +280,7 @@ def audit_bernoulli_gradient_moments(
         policies,
         max_paths=max_paths,
         fuel=fuel,
+        omit_independent_cost=omit_independent_cost,
     )
     outcomes, replays, mean = _estimator_outcomes(
         source, max_outcomes, audit="Bernoulli moment audit"

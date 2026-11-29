@@ -2783,6 +2783,22 @@ assert audit.tangent_variance == 3
 assert audit.covariance == Fraction(3, 4)
 ```
 
+Pass `omit_independent_cost=True` to the plan or the moment audit to
+exclude a checked additive cost from one Bernoulli score product. The
+entry binds a pure Real cost before its original score draw and returns
+the nominal Real sum of that binding and a pure Real continuation result.
+The audit keeps the full primal and all direct derivatives. It reads the
+cost from the source scope before the request and uses only its primal
+in the score product. The visit records this cost and its direct tangent.
+
+For a draw with probability $p$ and directional derivative $\dot p$,
+the conditional score has mean
+$(1-p)(-\dot p/(1-p)) + p(\dot p/p)=0$. A cost known before the draw
+thus contributes zero in expectation to that score product. Its
+direct derivative still contributes to the derivative of the return.
+The comparison of tangent variances depends on the cost and the chosen
+point. Omitting a cost can increase the variance.
+
 ::: quivers.qiec.finite_estimator_moments
 
 ## Bias of finite gradient clipping
