@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - **Reference measure normalization.** Reject zero or nonfinite base mass when sampling or scoring a normalized measure or querying its mass. Check mass in log space so positive measures that underflow in real space can still be normalized.
 - **Grouped product indices.** Check each coordinate against its factor before gathering or flattening, and reject product extents outside the signed index range.
+- **Morphism scope in QVR recipes.** A module-level recipe keeps its morphism bindings when a program applies it. A lexical morphism parameter resolves in the program that declares it.
 
 ## [0.71.0] - 2026-11-29
 

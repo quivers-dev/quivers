@@ -152,3 +152,86 @@ def test_marginalized_cell_check_uses_the_resolved_operand() -> None:
     addressed = _CELL.replace("ACTUAL", "prior").replace("apply p", "p()")
     with pytest.raises(QiecDiagnosticError, match="scan:marginal:entry:p"):
         lower_qvr_to_qiec(parse(addressed), module_name="cell_shadow")
+
+
+def _recipe_leaf_source(recipe: str, application: str, codomain: str) -> str:
+    return (
+        _SHADOWING.replace(
+            _CHAIN,
+            f"morphism p : Row -> {codomain} [role=kernel] ~ Normal(loc=0.0, scale=2.0)\n"
+            f"define recipe = {recipe}\n",
+        )
+        .replace("    let x <- apply p\n", f"    {application}\n    let x <- apply p\n")
+        .replace("ACTUAL", "actual")
+    )
+
+
+def _rename_recipe_leaf(source: str, recipe: str, replacement: str) -> str:
+    return source.replace("morphism p :", "morphism global_p :").replace(
+        f"define recipe = {recipe}\n", f"define recipe = {replacement}\n"
+    )
+
+
+def _fixed_normal_log_prob(value: float, scale: float) -> float:
+    return -math.log(2 * math.pi) / 2 - math.log(scale) - (value / scale) ** 2 / 2
+
+
+def test_composed_recipe_leaf_retains_its_global_draw_type() -> None:
+    source = _recipe_leaf_source("p >> g", "let independent <- apply recipe", "Row")
+    value = 0.3
+    replay = {"x$independent_chain_1": value, "x$independent": [value], "x": [value]}
+    expected = sum(_fixed_normal_log_prob(value, scale) for scale in (2, 3, 4))
+    for version in (source, _rename_recipe_leaf(source, "p >> g", "global_p >> g")):
+        core = lower_qvr_to_qiec(parse(version), module_name="composed_recipe")
+        assert tuple(
+            site.name for site in program_entry(core, "caller").sites
+        ) == tuple(replay)
+        result = run_program(core, "caller", data={}, sites=replay)
+        assert result.value.tolist() == [value]
+        assert float(result.log_joint) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("application", "site_kind"),
+    [
+        ("let independent <- apply recipe", "sample"),
+        ("observe independent <- recipe", "observe"),
+    ],
+)
+def test_recipe_leaf_alpha_renaming_preserves_checked_and_native_density(
+    application: str, site_kind: str
+) -> None:
+    source = _recipe_leaf_source("repeat(p, 1)", application, "Out")
+    renamed = _rename_recipe_leaf(source, "repeat(p, 1)", "repeat(global_p, 1)")
+    # This predecessor has no ambiguous direct draw through a global recipe.
+    # Verify that the old spelling also migrates to the same checked source.
+    predecessor = re.sub(
+        r"(?m)^(    )let (\w+) <- (?:sample|program|apply) ",
+        r"\1sample \2 <- ",
+        renamed,
+    )
+    migrated = compose_migration("v0.71.0", "HEAD")(predecessor.encode()).decode()
+    assert migrated == renamed
+    value = 0.3
+    data = {"x$independent": [value]} if site_kind == "observe" else {}
+    sites = {"x": [value]}
+    if site_kind == "sample":
+        sites["x$independent"] = [value]
+    expected = sum(_fixed_normal_log_prob(value, scale) for scale in (2, 4))
+    for version in (source, migrated):
+        core = lower_qvr_to_qiec(parse(version), module_name="single_recipe")
+        entry = program_entry(core, "caller")
+        assert [(site.name, site.kind) for site in entry.sites] == [
+            ("x$independent", site_kind),
+            ("x", "sample"),
+        ]
+        result = run_program(core, "caller", data=data, sites=sites)
+        assert result.value.tolist() == [value]
+        assert float(result.log_joint) == pytest.approx(expected)
+        native = Compiler(parse(version), lower_qiec=False).compile().morphism
+        native_values = {
+            name: torch.tensor(values, dtype=torch.float64)
+            for name, values in (sites | data).items()
+        }
+        log_joint = native.log_joint(torch.tensor([0]), native_values)
+        assert float(log_joint.sum()) == pytest.approx(expected)
