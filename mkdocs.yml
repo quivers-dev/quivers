@@ -170,52 +170,60 @@ nav:
   - QVR:
     - Guides:
       - Overview: guides/index.md
-      - Core Types & Algebras: guides/core.md
-      - Transformations and Composition Rules: guides/transformations.md
-      - Morphisms & Composition: guides/morphisms.md
-      - "The QVR DSL: Overview": guides/dsl-overview.md
-      - DSL Declarations: guides/dsl-declarations.md
-      - DSL Programs and Let-Expressions: guides/dsl-programs-and-lets.md
-      - DSL Contractions: guides/dsl-contractions.md
-      - Probabilistic Programs: guides/programs.md
-      - Model Data and Fitting: guides/model-data-and-fitting.md
-      - Updating and Refitting: guides/model-refits.md
-      - Hierarchical Programs: guides/programs-hierarchical.md
-      - Continuous Spaces and Morphisms: guides/continuous-spaces.md
-      - Continuous Distribution Families: guides/continuous-families.md
-      - Stochastic Morphisms: guides/stochastic.md
-      - Inference Foundations: guides/inference-foundations.md
-      - "Variational Inference: Guides, Objectives, and SVI": guides/inference-svi.md
-      - MCMC and Hybrid Samplers: guides/inference-mcmc.md
-      - Categorical Structures: guides/categorical.md
-      - Monads & Comonads: guides/monadic.md
-      - Enriched Category Theory: guides/enriched.md
-      - Compositional Effects: guides/effects.md
-      - Weighted Deduction Systems: guides/deduction.md
-      - "Tree and Graph Autoencoders: Signatures and Encoders": guides/structural-compression-signatures-and-encoders.md
-      - "Tree and Graph Autoencoders: Decoders and Losses": guides/structural-compression-decoders-and-losses.md
-      - "Analysis: Data and Formulas": guides/analysis-data-and-formulas.md
-      - Structured Predictor Terms: guides/formula-special-predictors.md
-      - Grouping Terms: guides/formula-grouping.md
-      - Residual Dependence Structures: guides/formula-dependence.md
-      - Multivariate Formula Models: guides/formula-multivariate.md
-      - Mixtures, Category Formulas, and Rates: guides/formula-mixtures.md
-      - Missing Data and Measurement Error: guides/formula-missing-data.md
-      - Priors, Formula Options, and Fitting Controls: guides/formula-priors-and-options.md
-      - "Analysis: Fitting and Diagnostics": guides/analysis-fitting-and-diagnostics.md
-      - Conditional Effects: guides/conditional-effects.md
-      - "Interactive tools: REPL, kernel, and language server": guides/repl-and-lsp.md
-      - Migrating .qvr source between grammar revisions: guides/migration.md
+      - QVR source and tools:
+        - "The QVR DSL: Overview": guides/dsl-overview.md
+        - DSL Declarations: guides/dsl-declarations.md
+        - DSL Programs and Let-Expressions: guides/dsl-programs-and-lets.md
+        - DSL Contractions: guides/dsl-contractions.md
+        - "Interactive tools: REPL, kernel, and language server": guides/repl-and-lsp.md
+        - Migrating .qvr source between grammar revisions: guides/migration.md
+      - Morphisms and composition:
+        - Core Types & Algebras: guides/core.md
+        - Transformations and Composition Rules: guides/transformations.md
+        - Morphisms & Composition: guides/morphisms.md
+        - Continuous Spaces and Morphisms: guides/continuous-spaces.md
+        - Continuous Distribution Families: guides/continuous-families.md
+        - Stochastic Morphisms: guides/stochastic.md
+        - Categorical Structures: guides/categorical.md
+        - Monads & Comonads: guides/monadic.md
+        - Enriched Category Theory: guides/enriched.md
+      - Probabilistic models and inference:
+        - Probabilistic Programs: guides/programs.md
+        - Model Data and Fitting: guides/model-data-and-fitting.md
+        - Updating and Refitting: guides/model-refits.md
+        - Hierarchical Programs: guides/programs-hierarchical.md
+        - Inference Foundations: guides/inference-foundations.md
+        - "Variational Inference: Guides, Objectives, and SVI": guides/inference-svi.md
+        - MCMC and Hybrid Samplers: guides/inference-mcmc.md
+      - Effects, deductions, and structural models:
+        - Compositional Effects: guides/effects.md
+        - Conditional Effects: guides/conditional-effects.md
+        - Weighted Deduction Systems: guides/deduction.md
+        - "Tree and Graph Autoencoders: Signatures and Encoders": guides/structural-compression-signatures-and-encoders.md
+        - "Tree and Graph Autoencoders: Decoders and Losses": guides/structural-compression-decoders-and-losses.md
+      - Formula models and diagnostics:
+        - "Analysis: Data and Formulas": guides/analysis-data-and-formulas.md
+        - Structured Predictor Terms: guides/formula-special-predictors.md
+        - Grouping Terms: guides/formula-grouping.md
+        - Residual Dependence Structures: guides/formula-dependence.md
+        - Multivariate Formula Models: guides/formula-multivariate.md
+        - Mixtures, Category Formulas, and Rates: guides/formula-mixtures.md
+        - Missing Data and Measurement Error: guides/formula-missing-data.md
+        - Priors, Formula Options, and Fitting Controls: guides/formula-priors-and-options.md
+        - "Analysis: Fitting and Diagnostics": guides/analysis-fitting-and-diagnostics.md
     - Language reference:
       - Overview: reference/qvr/index.md
-      - Types and indexed families: reference/qvr/types-and-indexed-families.md
-      - Effects and handlers: reference/qvr/effects-and-handlers.md
-      - Computations: reference/qvr/computations.md
-      - Finite collection expressions: reference/qvr/collection-expressions.md
-      - Probabilistic programs: reference/qvr/probabilistic-programs.md
-      - Generated computation graphs: reference/qvr/generated-computations.md
-      - Execution and tooling: reference/qvr/execution-and-tooling.md
-      - Transpilation support: transpile-support.md
+      - Types and computations:
+        - Types and indexed families: reference/qvr/types-and-indexed-families.md
+        - Computations: reference/qvr/computations.md
+        - Finite collection expressions: reference/qvr/collection-expressions.md
+      - Probabilistic programs and effects:
+        - Probabilistic programs: reference/qvr/probabilistic-programs.md
+        - Effects and handlers: reference/qvr/effects-and-handlers.md
+        - Generated computation graphs: reference/qvr/generated-computations.md
+      - Execution and targets:
+        - Execution and tooling: reference/qvr/execution-and-tooling.md
+        - Transpilation support: transpile-support.md
   - Semantics:
     - Overview: semantics/index.md
     - Setting and notation: semantics/setting.md
@@ -248,68 +256,74 @@ nav:
       - WebPPL: semantics/transpile-correctness/webppl.md
   - Examples:
     - Overview: examples/index.md
-    - Bayesian Semantics Case Study: examples/bayesian-semantics-case-study.md
-    - Referent Choice and Pronoun Judgments: examples/referent-judgments.md
-    - Bayesian Linear Regression: examples/bayesian-regression.md
-    - Beta Regression: examples/beta-regression.md
-    - Gamma Regression: examples/gamma-regression.md
-    - Horseshoe Regression: examples/horseshoe-regression.md
-    - Logistic-Noise Regression: examples/logistic-noise-regression.md
-    - Hierarchical Regression (HalfStudentT): examples/half-student-t-hierarchical.md
-    - Negative Binomial Regression: examples/negbin-regression.md
-    - Zero-Inflated Poisson Regression: examples/zip-regression.md
-    - Kumaraswamy Bounded-Outcome Regression: examples/kumaraswamy-bounded-outcome.md
-    - Beta-Binomial A/B Test: examples/beta-binomial-ab-test.md
-    - LKJCholesky Correlation Prior: examples/lkj-cholesky-correlation.md
-    - Factor Analysis: examples/factor-analysis.md
-    - Probabilistic PCA: examples/ppca.md
-    - Latent Dirichlet Allocation: examples/lda.md
-    - Vowel Inventories: examples/vowel-inventory.md
-    - "Item Response Theory (2PL)": examples/irt-2pl.md
-    - Parametric Partial Pooling: examples/parametric-pooling.md
-    - Probabilistic Matrix Factorization: examples/pmf.md
-    - Bilinear Tensor Contraction: examples/tensor-contraction.md
-    - Bayesian Neural Network: examples/bnn.md
-    - Gaussian Mixture Model: examples/mixture-model.md
-    - Variational Autoencoder: examples/vae.md
-    - "Hidden Markov Model (Discrete)": examples/hmm.md
-    - Finite-State Dirichlet Allocation: examples/finite-state-dirichlet-allocation.md
-    - "Hidden Markov Model (Continuous)": examples/continuous-hmm.md
-    - Linear-Gaussian SSM: examples/linear-gaussian-ssm.md
-    - Deep Markov Model: examples/deep-markov.md
-    - AR(1): examples/ar1.md
-    - Stochastic Volatility: examples/stochastic-volatility.md
-    - Changepoint Model: examples/changepoint.md
-    - Weibull Survival: examples/survival-weibull.md
-    - Vanilla RNN LM: examples/vanilla-rnn-lm.md
-    - Stacked RNN LM: examples/stacked-rnn-lm.md
-    - LSTM LM: examples/lstm-lm.md
-    - GRU LM: examples/gru-lm.md
-    - Bidirectional RNN LM: examples/bidirectional-rnn-lm.md
-    - Transformer LM: examples/transformer-lm.md
-    - Sequence-to-Sequence: examples/seq2seq.md
-    - PCFG: examples/pcfg.md
-    - CCG: examples/ccg.md
-    - "Type-Logical Grammar (Lambek)": examples/type-logical.md
-    - Multimodal TLG: examples/multimodal-tlg.md
-    - Custom Sequent Rules: examples/custom-rules.md
-    - Quantifier Scope: examples/quantifier-scope.md
-    - Tree-Structured Categorical: examples/tree-categorical.md
-    - Montague NLI: examples/montague-nli.md
-    - Weighted Multiple Context-Free Grammar: examples/wmcfg.md
-    - Schema-Bundled Chart Parser: examples/schema-chart-parser.md
-    - A Noisy Deletion Channel: examples/noisy-deletion-channel.md
-    - Name Phylogeny: examples/name-phylogeny.md
-    - Mention Phylogeny: examples/mention-phylogeny.md
-    - A Contextual Edit Channel: examples/contextual-edit-channel.md
-    - Contrastive Estimation: examples/contrastive-estimation.md
-    - Minimum-Risk Annealing: examples/minimum-risk-annealing.md
-    - Variational Information Bottleneck for Parsing: examples/variational-parsing-bottleneck.md
-    - Language Modeling Difficulty: examples/language-difficulty.md
-    - Path-Dependent Particle Smoothing: examples/path-dependent-particle-smoothing.md
-    - Term Autoencoder: examples/term-autoencoder.md
-    - Latent Morphs and Phonology: examples/latent-morph-phonology.md
-    - Morphological Paradigm Reanalysis: examples/paradigm-reanalysis.md
+    - Regression and comparison:
+      - Bayesian Linear Regression: examples/bayesian-regression.md
+      - Beta Regression: examples/beta-regression.md
+      - Gamma Regression: examples/gamma-regression.md
+      - Horseshoe Regression: examples/horseshoe-regression.md
+      - Logistic-Noise Regression: examples/logistic-noise-regression.md
+      - Hierarchical Regression (HalfStudentT): examples/half-student-t-hierarchical.md
+      - Negative Binomial Regression: examples/negbin-regression.md
+      - Zero-Inflated Poisson Regression: examples/zip-regression.md
+      - Kumaraswamy Bounded-Outcome Regression: examples/kumaraswamy-bounded-outcome.md
+      - Beta-Binomial A/B Test: examples/beta-binomial-ab-test.md
+      - Parametric Partial Pooling: examples/parametric-pooling.md
+      - Weibull Survival: examples/survival-weibull.md
+    - Latent-variable and neural models:
+      - LKJCholesky Correlation Prior: examples/lkj-cholesky-correlation.md
+      - Factor Analysis: examples/factor-analysis.md
+      - Probabilistic PCA: examples/ppca.md
+      - Latent Dirichlet Allocation: examples/lda.md
+      - Finite-State Dirichlet Allocation: examples/finite-state-dirichlet-allocation.md
+      - Vowel Inventories: examples/vowel-inventory.md
+      - "Item Response Theory (2PL)": examples/irt-2pl.md
+      - Probabilistic Matrix Factorization: examples/pmf.md
+      - Bilinear Tensor Contraction: examples/tensor-contraction.md
+      - Bayesian Neural Network: examples/bnn.md
+      - Gaussian Mixture Model: examples/mixture-model.md
+      - Variational Autoencoder: examples/vae.md
+    - Time series:
+      - "Hidden Markov Model (Discrete)": examples/hmm.md
+      - "Hidden Markov Model (Continuous)": examples/continuous-hmm.md
+      - Linear-Gaussian SSM: examples/linear-gaussian-ssm.md
+      - Deep Markov Model: examples/deep-markov.md
+      - AR(1): examples/ar1.md
+      - Stochastic Volatility: examples/stochastic-volatility.md
+      - Changepoint Model: examples/changepoint.md
+      - Path-Dependent Particle Smoothing: examples/path-dependent-particle-smoothing.md
+    - Language models:
+      - Vanilla RNN LM: examples/vanilla-rnn-lm.md
+      - Stacked RNN LM: examples/stacked-rnn-lm.md
+      - LSTM LM: examples/lstm-lm.md
+      - GRU LM: examples/gru-lm.md
+      - Bidirectional RNN LM: examples/bidirectional-rnn-lm.md
+      - Transformer LM: examples/transformer-lm.md
+      - Sequence-to-Sequence: examples/seq2seq.md
+      - Language Modeling Difficulty: examples/language-difficulty.md
+    - Syntax, semantics, and structured prediction:
+      - Bayesian Semantics Case Study: examples/bayesian-semantics-case-study.md
+      - Referent Choice and Pronoun Judgments: examples/referent-judgments.md
+      - PCFG: examples/pcfg.md
+      - CCG: examples/ccg.md
+      - "Type-Logical Grammar (Lambek)": examples/type-logical.md
+      - Multimodal TLG: examples/multimodal-tlg.md
+      - Custom Sequent Rules: examples/custom-rules.md
+      - Quantifier Scope: examples/quantifier-scope.md
+      - Tree-Structured Categorical: examples/tree-categorical.md
+      - Montague NLI: examples/montague-nli.md
+      - Weighted Multiple Context-Free Grammar: examples/wmcfg.md
+      - Schema-Bundled Chart Parser: examples/schema-chart-parser.md
+      - Variational Information Bottleneck for Parsing: examples/variational-parsing-bottleneck.md
+      - Term Autoencoder: examples/term-autoencoder.md
+    - String models and morphology:
+      - A Noisy Deletion Channel: examples/noisy-deletion-channel.md
+      - Name Phylogeny: examples/name-phylogeny.md
+      - Mention Phylogeny: examples/mention-phylogeny.md
+      - A Contextual Edit Channel: examples/contextual-edit-channel.md
+      - Contrastive Estimation: examples/contrastive-estimation.md
+      - Minimum-Risk Annealing: examples/minimum-risk-annealing.md
+      - Latent Morphs and Phonology: examples/latent-morph-phonology.md
+      - Morphological Paradigm Reanalysis: examples/paradigm-reanalysis.md
   - API:
     - Overview: api/index.md
     - Core:

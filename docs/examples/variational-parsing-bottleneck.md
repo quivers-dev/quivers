@@ -1,5 +1,7 @@
 # Variational Information Bottleneck for Parsing
 
+## Overview
+
 How much information about a word's context does a parser need? Li and Eisner's
 variational information bottleneck (VIB) learns a distribution over compressed
 token representations, using a parsing loss and two Kullback–Leibler (KL)
@@ -7,7 +9,13 @@ penalties. We use the continuous objective in their equation (3) with a scalar
 Gaussian encoder and a globally normalized, unlabeled projective decoder.
 [Li and Eisner (2019)](https://aclanthology.org/D19-1276/)
 
-## Objective
+## QVR source
+
+[Open the complete QVR source](qiec/variational-parsing-bottleneck.qvr). The program computes the Gaussian encodings, projective tree loss, and analytic KL terms.
+
+## Understanding the model
+
+### Objective
 
 For each token, the encoder maps a contextual feature $x_i$ to a Normal
 distribution $p_i=\mathcal{N}(\mu_i,\sigma_i^2)$. The reference distribution
@@ -39,6 +47,10 @@ differentiation under the Gaussian expectation. For a sentence of length
 $n$ with scalar codes, the dense arc construction costs $O(n^2)$ and the tree
 partition and its first reverse pass each cost $O(n^3)$ time and $O(n^2)$
 space. Averaging $k$ independent draws multiplies the parsing work by $k$.
+
+## Walkthrough
+
+At fixed noise values, compare the objective and gradient with explicit tree enumeration and the closed-form Gaussian KL. The final fit averages the loss over sampled noises and updates the four parameter groups together.
 
 ## Try it
 

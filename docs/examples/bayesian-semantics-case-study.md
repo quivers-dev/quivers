@@ -11,6 +11,8 @@ item-level analysis exactly.
 
 Each component has a typed entry, and calls between entries form a checked computation graph. The reading-time program does not use the autoencoder codes. The autoencoder parameters are trained by reconstruction loss, so this specification does not amortize inference for the reading-time model.
 
+## QVR source
+
 [Open the complete QVR source](qiec/amortized-bayesian-semantics.qvr).
 
 ## Understanding the model
@@ -25,7 +27,7 @@ The [structural encoder and decoder](../tutorials/qvr/12-structural-autoencoders
 the `reconstruct` loss. No entry of the response program calls them, so their
 parameters receive no gradient from the reading-time likelihood.
 
-## Statistical structure
+### Statistical structure
 
 For trial $n$ with participant $p[n]$ and item $i[n]$, the response model is
 
@@ -81,7 +83,9 @@ flowchart LR
     class J,D qv-output
 ```
 
-## Indexed missingness
+## Walkthrough
+
+### Indexed missingness
 
 The `Measurement` family makes observation status part of the type:
 
@@ -126,7 +130,7 @@ without introducing a sampled mixture label. A caller cannot construct
 flag. The reading-time program calls `complete[Missing]` at the model's
 intercept and residual scale, so the held-out site's density is that mixture.
 
-## Authored scale handler
+### Authored scale handler
 
 The program samples its intercept on a standardized scale and asks a handler
 to place it on the measurement scale:
@@ -160,7 +164,7 @@ $-0.91 + 0.5\,z$ (since $\log 0.403 \approx -0.91$) and leave the model text alo
 `locate_intercept` is pure after handling, though its trace still records the
 request, the clause, and the resumption.
 
-## Parser and structural heads
+### Parser and structural heads
 
 The parser instantiates three schemas over the depth-one free residuated
 inventory on $\{N, NP, S\}$, that is, the three atoms and the eighteen
@@ -186,7 +190,7 @@ handler and the parser search. The structural loss also needs the compiled
 PyTorch attachments. A transpiler must preserve the capability of every entry
 the selected program can reach.
 
-## Grouped exact marginalization
+### Grouped exact marginalization
 
 The response model gives each item its own probability over two analyses:
 

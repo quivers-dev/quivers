@@ -1,5 +1,7 @@
 # Minimum-risk annealing
 
+## Overview
+
 A latent alignment path $p$ has a log score $s_\theta(p)$ and an
 additive loss $C(p)$. At inverse temperature $\gamma$, the risk is
 
@@ -9,14 +11,18 @@ R_\gamma(\theta)
        {\sum_p \exp(\gamma s_\theta(p))}.
 $$
 
+## QVR source
+
+The [script below](#try-it) defines a QVR relation with an extra tape for the score class. The objective uses that tape to query the class mass, entropy, and expected loss.
+
+## Understanding the model
+
 The example keeps the same finite set of paths and successively fits
 the live parameter at $\gamma=0, 1/2, 1, 2$. At zero, the fixed support
 has a uniform distribution. At one, the objective is ordinary expected
 path loss. Increasing $\gamma$ favors high-scoring paths. Each stage
 uses the fixed-$\gamma$ expected-loss objective from equation (6).
 [Smith and Eisner (2006), §3](https://aclanthology.org/P06-2101/).
-
-## Try it
 
 The relation has an extra tape identifying two score classes. In each
 class $j$, all $m_j$ paths have the same finite log score $s_j$ for every
@@ -35,6 +41,14 @@ The distribution within each class remains uniform. QVR can thus reuse
 the class expected loss and combine the class masses in one authored
 objective. The equality of path scores follows from the shared weight
 occurrences in this relation. It is a precondition for this construction.
+
+## Walkthrough
+
+Evaluate the objective at four inverse temperatures. At the final value
+of $\gamma$, temper each class sum directly to see how that changes both
+the objective and its derivative.
+
+## Try it
 
 <!-- python: run -->
 ```python

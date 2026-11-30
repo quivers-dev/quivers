@@ -1,11 +1,19 @@
 # Path-dependent particle smoothing
 
+## Overview
+
 Two marked arcs can emit the same symbols and end in the same
 transducer state while leaving different recurrent states. A later
 arc can then have a different score on each history. A particle
 represents one of those histories, retaining the original action
 indices when it copies an ancestor.
 [Lin, Zhu, Gormley, and Eisner (2019), §§2–3](https://aclanthology.org/N19-1024/).
+
+## QVR source
+
+The [script below](#try-it) defines the target transition, lookahead, and proposal objective as checked QVR computations. Python supplies the particle population, the resampling schedule, and the parameter updates.
+
+## Understanding the model
 
 Here the input has two symbols. Each stage has two possible actions.
 The actions at the first stage both emit 0. An action at the second
@@ -14,13 +22,17 @@ the next state and target log potential. A second computation uses
 the remaining input to choose a positive lookahead twist.
 [Lin and Eisner (2018), §§3–4](https://www.cs.jhu.edu/~jason/papers/lin%2Beisner.naacl18.pdf).
 
-## Try it
-
 The target and lookahead run as checked QVR computations. The
 particle engine applies the proposal correction and resamples
 between stages. The last weighted population estimates
 the probability of each output. It also gives a target gradient
 estimate for the **unnormalized mass** of the paths ending in 1.
+
+## Walkthrough
+
+Evaluate the filter at a fixed parameter and compare its estimates with enumeration of the four histories. Then fit the lookahead and compare its proposal with the exact one-step odds.
+
+## Try it
 
 <!-- python: run -->
 ```python

@@ -1,5 +1,7 @@
 # Finite-state Dirichlet allocation
 
+## Overview
+
 Two documents follow the same two-state hidden Markov topology. Each
 document $d$ draws its own transition row $A_{di}$ for every source state
 $i$. Rows for the same source state share a concentration vector
@@ -8,6 +10,15 @@ The program draws each $\alpha_{ij}$ from $\mathrm{Gamma}(2,1)$ and uses
 one initial distribution $\pi$ and emission matrix $B$ across documents.
 Every transition emits one symbol, and the sequence length comes from
 the observations.
+
+## QVR source
+
+<!-- compile: false -->
+```qvr
+--8<-- "docs/examples/source/finite_state_dirichlet_allocation.qvr"
+```
+
+## Understanding the model
 
 Given the rows, document $d$ contributes the likelihood
 
@@ -27,20 +38,13 @@ probabilistic finite-state model with silent transitions and halting and
 learns the Dirichlet concentrations by variational empirical Bayes.
 [Cui and Eisner (2006), §§1.3, 2.2, and 3](https://www.cs.jhu.edu/~jason/papers/cui%2Beisner.clsp06.pdf).
 
-## QVR source
-
-<!-- compile: false -->
-```qvr
---8<-- "docs/examples/source/finite_state_dirichlet_allocation.qvr"
-```
+## Walkthrough
 
 Each `scan` carries a marginalized state and scores one document.
 The first uses the sequence input as its observations. The second
 takes an observation sequence with the same extent through `symbol_b`.
 The initial state emits nothing. Each chain starts with its own
 initial state distributed as $\pi$.
-
-## Try it
 
 The complete log joint and its gradients are checked by independently
 enumerating the 32 paths for each of two four-symbol documents.
@@ -51,6 +55,8 @@ of times it uses the edge $i\to j$. The derivative of the document's
 log likelihood is the path-weighted mean of those derivatives. The
 Dirichlet and Gamma density derivatives give the remaining joint
 terms.
+
+## Try it
 
 <!-- python: run -->
 ```python

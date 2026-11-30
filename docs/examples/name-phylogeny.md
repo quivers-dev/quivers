@@ -1,9 +1,17 @@
 # Name phylogeny
 
+## Overview
+
 The observed data are name types $w_1,\ldots,w_n$ and their token counts
 $n_1,\ldots,n_n$. Each name has one parent in a directed tree rooted at a
 distinguished source $\diamond$. An edge from the source generates a new
 name. An edge from another name derives the child by string transduction.
+
+## QVR source
+
+The [script below](#try-it) builds the source language and edit relation in QVR. The program reads their fixed-word scores through a typed request and sums over directed spanning trees.
+
+## Understanding the model
 
 We use the edge-factored approximation in §5.2 of
 [Andrews, Eisner, and Dredze (2012)](https://aclanthology.org/D12-1032/).
@@ -26,6 +34,10 @@ flips to the other symbol of the binary alphabet otherwise. These three
 possibilities sum to one at each input position, so the transducer is a
 normalized conditional distribution for every fixed input. Its fixed-word
 queries sum all deletion alignments.
+
+## Walkthrough
+
+Enumerate root-connected trees to check the partition and each edge marginal. Then fit the shared edit weight and check whether derivatives through the nominal attachment agree with the independent calculation.
 
 ## Try it
 

@@ -1,11 +1,19 @@
 # Latent morphs and phonology
 
+## Overview
+
 One underlying form can occur in several observed words. In this model,
 each stem and suffix has one latent underlying form, with a uniform
 prior on two segments. A three-tape relation concatenates the stem
 and suffix. A phonological transducer then generates the surface form.
 This follows the generative structure of
 [Cotterell, Peng, and Eisner (2015)](https://aclanthology.org/Q15-1031/).
+
+## QVR source
+
+The [script below](#try-it) builds the stem and suffix relations, the phonological channel, and the factor graphs from the same QVR declarations. The tree and loopy requests keep the original weight identifiers.
+
+## Understanding the model
 
 Let $x,y$ be the underlying segments of a word and let $f(z\mid x)$
 copy its input with probability $1-\eta$ and flip it with probability
@@ -23,6 +31,10 @@ the second segment has the original copy and flip probabilities. When
 they differ, the surface agrees with the stem with probability
 $q=\eta+(1-2\eta)p$. The remaining probability is $1-q$. Both
 weights read the same trainable parameter $q$.
+
+## Walkthrough
+
+Fit the tree using its exact partition and compare the suffix posterior and training gradient with all sixteen lexicons. Add one more observed word to make a cycle, and compare the resulting beliefs with the same enumeration.
 
 ## Try it
 

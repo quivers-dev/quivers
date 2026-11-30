@@ -1,5 +1,7 @@
 # Language Modeling Difficulty
 
+## Overview
+
 A language model may assign high surprisal to a sentence because the sentence
 expresses more information, or because the model predicts that language less
 well. Mielke et al.'s multiplicative mixed-effects regression uses aligned texts
@@ -7,7 +9,13 @@ to estimate these sources separately. We implement their heteroscedastic
 Model 2 with explicit priors and a small partially aligned dataset.
 [Mielke et al. (2019), §3](https://aclanthology.org/P19-1491/)
 
-## Model
+## QVR source
+
+[Open the complete QVR source](qiec/language-difficulty.qvr). The program reads parallel intent and language indices and scores only their observed rows.
+
+## Understanding the model
+
+### Model
 
 An intent $i$ has size $n_i>0$. Language $j$ has log difficulty $d_j$.
 To motivate the observation model, suppose that each of the $n_i$ units
@@ -46,6 +54,10 @@ Computing the log joint and its first derivatives requires linear time and
 space in the number of intents, languages, and observed pairs. The
 [QVR source](qiec/language-difficulty.qvr) uses four intents, three languages,
 and eight observed pairs in the example below.
+
+## Walkthrough
+
+Use the same eight pairs to compare the checked and compiled joints with an independent log-normal calculation. Fit the posterior mode and compare language difficulties on the partially aligned data.
 
 ## Try it
 

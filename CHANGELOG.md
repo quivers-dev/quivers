@@ -4,6 +4,16 @@ All notable changes to the quivers library are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Runnable demos.** Compare Bayesian calibration across QVR, PyTorch, Pyro, NumPyro, and Stan. Check a finite device-fault model against independent PyTorch and Haskell calculations.
+
+### Changed
+
+- **Documentation navigation and examples.** Group the QVR reference and examples by topic, simplify the home page, and use the same five sections across the examples gallery.
+
 ## [0.72.0] - 2026-11-30
 
 ### Changed

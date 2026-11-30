@@ -11,13 +11,13 @@ hide:
 <section class="qv-hero" markdown="block">
 <div class="qv-hero__copy" markdown="block">
 
-# Functional probabilistic programming for PyTorch.
+# Probabilistic programs and weighted relations
 
-<p class="qv-hero__lede">quivers is a Python library for typed composition of weighted relations, Markov kernels, and probabilistic programs, with a PyTorch runtime.</p>
+<p class="qv-hero__lede">Quivers is a Python library for probabilistic modeling. In QVR, its modeling language, you can compose weighted relations and Markov kernels, sum over discrete alternatives, and fit Bayesian models in PyTorch.</p>
 
 <div class="qv-hero__actions">
-  <a href="getting-started/installation/" class="md-button md-button--primary">Install quivers</a>
-  <a href="getting-started/quickstart/" class="md-button">Run the quickstart</a>
+  <a href="getting-started/quickstart/" class="md-button md-button--primary">Fit a first model</a>
+  <a href="examples/" class="md-button">Browse the examples</a>
 </div>
 
 </div>
@@ -41,85 +41,16 @@ export regression
 </div>
 </section>
 
-<nav class="qv-pathways" aria-label="Choose a documentation path" markdown="block">
-<article class="qv-pathway" markdown="block">
-
-## [Fit a model](getting-started/quickstart.md)
-
-Install quivers, write a regression in QVR, fit it with variational inference, and read the posterior.
-
-</article>
-<article class="qv-pathway" markdown="block">
-
-## [Learn QVR](tutorials/qvr/01-first-model.md)
-
-From a first regression through hierarchical models, mixtures, effect handlers, weighted deduction, and transpilation.
-
-</article>
-<article class="qv-pathway" markdown="block">
-
-## [Read the semantics](semantics/index.md)
-
-The denotation of each well-typed QVR phrase and the conditions under which its laws hold.
-
-</article>
-<article class="qv-pathway" markdown="block">
-
-## [Read the source](getting-started/architecture.md)
-
-The subpackages of the library, what each provides, and how they depend on one another.
-
-</article>
-</nav>
-
-## The modeling language
-
-QVR is the modeling language of quivers. Programs are written in `.qvr` files,
-which the compiler parses, checks, and elaborates to a typed core language, the
-[Quivers Indexed Effect Core (QIEC)](reference/qvr/index.md), before running,
-fitting, or transpiling them.
+## A regression in QVR
 
 The program above is a [Bayesian linear regression](https://en.wikipedia.org/wiki/Bayesian_linear_regression).
-Each `sample` step draws a latent variable from its prior, `let` computes a value
-from earlier ones, and `observe` scores the responses `y` under the likelihood,
-with one draw for each element of the finite set `Item`. The name `x` is bound
-nowhere in the program, so the compiler treats it as a
-[data input](reference/qvr/probabilistic-programs.md#host-data), a value the
-program reads and the caller gives at run time. The option
+The `let … <- sample` bindings draw the scale and coefficients from their priors.
+The pure `let` binding computes the mean, and `observe` scores one response
+for each element of the finite set `Item`. The compiler treats `x` as a
+[data input](reference/qvr/probabilistic-programs.md#host-data) that the caller
+provides at run time. The option
 `[effects=[Sample, Score]]` declares the effects the body may perform, and the
 compiler rejects a body that performs any other.
-
-## Syntax, denotation, and implementation
-
-<div class="qv-crosswalk" markdown="block">
-<section class="qv-crosswalk__stage" markdown="block">
-
-### QVR syntax
-
-Probabilistic programs, effects and handlers, indexed families, weighted deduction systems, and tree autoencoders share one typed source language.
-
-[Read the language reference](reference/qvr/index.md)
-
-</section>
-<section class="qv-crosswalk__stage" markdown="block">
-
-### Denotation
-
-Each well-typed phrase denotes a weighted relation between finite sets, a [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel), or a computation with effects.
-
-[Open the semantics](semantics/index.md)
-
-</section>
-<section class="qv-crosswalk__stage" markdown="block">
-
-### Implementation
-
-The compiler elaborates checked QVR to QIEC, runs it in PyTorch, and transpiles it to eleven other probabilistic programming languages.
-
-[Inspect the API](api/index.md)
-
-</section>
-</div>
 
 ## What composes
 
@@ -147,57 +78,26 @@ with `deduction` (for instance a [CKY](https://en.wikipedia.org/wiki/CYK_algorit
 parser), and tree autoencoders declared with `signature` elaborate to the same
 core language.
 
-The library also provides:
+## Fitting and inspecting models
 
-- [Distribution families](api/continuous/families.md): more than fifty, discrete and continuous
-- [Stochastic variational inference (SVI)](guides/inference-svi.md): automatic guides and several objectives
-- [Hamiltonian Monte Carlo (HMC)](guides/inference-mcmc.md), with the No-U-Turn Sampler (NUTS) [@hoffman2014nuts]
-- [Diagnostics](guides/analysis-fitting-and-diagnostics.md): convergence statistics, posterior predictive checks, and model comparison through ArviZ
-- [Formulas](guides/analysis-data-and-formulas.md): mixed-effects regression from R-style formulas
-- [Static analysis](api/analysis/index.md) of program structure, including plate diagrams
-- [Interactive tools](guides/repl-and-lsp.md): a REPL, a Jupyter kernel, and a language server
-- [Transpilation](transpile-support.md) to Stan, PyMC, NumPyro, Pyro, Edward2, Turing, Gen, Church, WebPPL, BUGS, and JAGS. A target that cannot express a feature the program uses reports it at the feature's source location.
+Quivers fits QVR programs and [mixed-effects formulas](guides/analysis-data-and-formulas.md)
+with [stochastic variational inference (SVI)](guides/inference-svi.md) or
+[Hamiltonian Monte Carlo (HMC)](guides/inference-mcmc.md), including the
+No-U-Turn Sampler (NUTS) [@hoffman2014nuts]. The
+[diagnostic tools](guides/analysis-fitting-and-diagnostics.md) provide convergence
+statistics, posterior predictive checks, and model comparison through ArviZ.
+Models use the [discrete and continuous distribution families](api/continuous/families.md)
+and can be inspected through [static analyses](api/analysis/index.md), including plate diagrams.
 
-## Architecture
-
-Solid arrows are computation steps, and dotted arrows are interpretation.
-
-```mermaid
-flowchart LR
-    subgraph AUTHOR["1 · Author"]
-        direction TB
-        QVR["QVR source<br/><small>programs · effects · handlers</small>"]
-        PY["Python API<br/><small>morphisms · algebras · composition</small>"]
-    end
-
-    subgraph CHECK["2 · Parse, elaborate, and check"]
-        direction TB
-        AST["Source AST"] -->|"elaborate + check"| QIEC["Checked QIEC module<br/><small>indexed types · effect rows</small>"]
-    end
-
-    subgraph USE["3 · Use the checked program"]
-        direction TB
-        RUN["Execute + infer<br/><small>SVI · HMC · NUTS</small>"]
-        INSPECT["Inspect<br/><small>analysis · diagnostics · LSP</small>"]
-        TARGET["Translate<br/><small>11 target languages</small>"]
-    end
-
-    subgraph SEM["4 · Denotation"]
-        FOUNDATION["Weighted relations · Markov kernels<br/><small>computations with effects</small>"]
-    end
-
-    QVR -->|"parse"| AST
-    QIEC -->|"run"| RUN
-    QIEC -->|"analyze"| INSPECT
-    QIEC -->|"lower"| TARGET
-    QIEC -. interpret .-> FOUNDATION
-    PY -->|"construct"| FOUNDATION
-
-    class QVR,PY qv-input
-    class AST,QIEC qv-checked
-    class RUN,INSPECT,TARGET qv-output
-    class FOUNDATION qv-foundation
-```
+The compiler elaborates QVR source to the [Quivers Indexed Effect Core (QIEC)](reference/qvr/index.md)
+and checks its types and effects.
+Inspect a checked model with the [interactive tools](guides/repl-and-lsp.md)
+or use the [Python API](api/index.md) to assemble morphisms and run inference
+directly. The [transpilation support table](transpile-support.md) shows which
+constructs the compiler can emit for Stan, PyMC, NumPyro, Pyro, and seven
+other targets. The compiler locates unsupported constructs at their source.
+The [calibration demo](https://github.com/quivers-dev/quivers/tree/main/demos#calibrate-an-instrument)
+compares the same log joint in QVR, PyTorch, and the emitted Stan, Pyro, and NumPyro models.
 
 ## Foundations
 
@@ -208,5 +108,7 @@ probability [@giry1982categorical; @fritz2020synthetic], and the monadic
 semantics of effects [@moggi1991notions]. The inference algorithms follow the
 standard sources for SVI [@hoffman2013svi], HMC [@neal2011mcmc], and NUTS
 [@hoffman2014nuts].
+The [architecture guide](getting-started/architecture.md) traces this
+interpretation through the compiler and runtime.
 
 </div>

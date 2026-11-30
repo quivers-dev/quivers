@@ -1,5 +1,7 @@
 # Mention Phylogeny
 
+## Overview
+
 An entity may be mentioned under several names. Conversely, two observed
 mentions with the same name may have different referents. In a mention
 phylogeny, each mention either starts an entity or copies an earlier mention
@@ -7,7 +9,13 @@ from a latent ordering, with a stochastic edit channel relating the two
 names. We use observed contexts and a single entity type in this example.
 [Andrews, Eisner, and Dredze (2014), §§3–5](https://aclanthology.org/P14-1073/)
 
-## Model and inference
+## QVR source
+
+[Open the complete QVR source](qiec/mention-phylogeny.qvr). The program scores one proposed order using the fixed-word edit masses and the parent logits.
+
+## Understanding the model
+
+### Model and inference
 
 Let $S_j$ be the set of mentions earlier than mention $j$ in the proposed
 order. The parent candidates are $S_j\cup\{\diamond\}$, where $\diamond$
@@ -39,6 +47,10 @@ $O(n)$ work on this snapshot. Drawing the complete parent block costs
 $O(n^2)$. Finite-run cluster frequencies are Monte Carlo estimates of
 posterior quantities. The example checks stationarity by enumeration and
 uses the exact small-order likelihood when checking derivatives.
+
+## Walkthrough
+
+Precompute the edit scores, enumerate the order posterior, and compare it with Metropolis samples. At a sampled order, draw the parent choices and group mentions by the first ancestor below the root.
 
 ## Try it
 
