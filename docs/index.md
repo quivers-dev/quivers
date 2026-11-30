@@ -96,6 +96,8 @@ or use the [Python API](api/index.md) to assemble morphisms and run inference
 directly. The [transpilation support table](transpile-support.md) shows which
 constructs the compiler can emit for Stan, PyMC, NumPyro, Pyro, and seven
 other targets. The compiler locates unsupported constructs at their source.
+The [calibration demo](https://github.com/quivers-dev/quivers/tree/main/demos#calibrate-an-instrument)
+compares the same log joint in QVR, PyTorch, and the emitted Stan, Pyro, and NumPyro models.
 
 ## Foundations
 
