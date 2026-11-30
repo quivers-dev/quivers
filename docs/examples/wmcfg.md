@@ -144,7 +144,7 @@ Every production and lexical entry carries `#[learnable]`. A learnable rule's lo
 
 The `score_sentence` program connects the grammar to a probabilistic program: `parse(WMCFG, sentence)` runs the deduction on an observed sentence, and `score log_Z = chart.goal_weight()` adds $\log Z(s)$ to the program's log-joint. That is an unnormalized factor. The fit below divides by the length-$n$ total explicitly.
 
-## DSL features
+### DSL features
 
 - **Tuple-valued chart items** for nonterminals of rank $\ge 2$. The `vc(I1, J1, I2, J2)` item is a four-position structural pattern. The chart engine pattern-matches it the same way it does the rank-1 `span(I, J, X)`.
 - **Linear yield functions** as ordinary sequent rules. Concatenation and interleaving of components are expressed by where each position variable appears in the premises and the conclusion.

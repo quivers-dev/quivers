@@ -256,74 +256,76 @@ nav:
       - WebPPL: semantics/transpile-correctness/webppl.md
   - Examples:
     - Overview: examples/index.md
-    - Regression and comparison:
+    - Regressions and A/B tests:
       - Bayesian Linear Regression: examples/bayesian-regression.md
+      - Beta-Binomial A/B Test: examples/beta-binomial-ab-test.md
+      - Logistic-Noise Regression: examples/logistic-noise-regression.md
       - Beta Regression: examples/beta-regression.md
       - Gamma Regression: examples/gamma-regression.md
-      - Horseshoe Regression: examples/horseshoe-regression.md
-      - Logistic-Noise Regression: examples/logistic-noise-regression.md
-      - Hierarchical Regression (HalfStudentT): examples/half-student-t-hierarchical.md
-      - Negative Binomial Regression: examples/negbin-regression.md
-      - Zero-Inflated Poisson Regression: examples/zip-regression.md
       - Kumaraswamy Bounded-Outcome Regression: examples/kumaraswamy-bounded-outcome.md
-      - Beta-Binomial A/B Test: examples/beta-binomial-ab-test.md
-      - Parametric Partial Pooling: examples/parametric-pooling.md
+      - Negative Binomial Regression: examples/negbin-regression.md
       - Weibull Survival: examples/survival-weibull.md
-    - Latent-variable and neural models:
+    - Grouped and latent-variable models:
+      - Parametric Partial Pooling: examples/parametric-pooling.md
+      - Hierarchical Regression (HalfStudentT): examples/half-student-t-hierarchical.md
+      - Horseshoe Regression: examples/horseshoe-regression.md
+      - Gaussian Mixture Model: examples/mixture-model.md
+      - Zero-Inflated Poisson Regression: examples/zip-regression.md
       - LKJCholesky Correlation Prior: examples/lkj-cholesky-correlation.md
-      - Factor Analysis: examples/factor-analysis.md
       - Probabilistic PCA: examples/ppca.md
-      - Latent Dirichlet Allocation: examples/lda.md
-      - Finite-State Dirichlet Allocation: examples/finite-state-dirichlet-allocation.md
-      - Vowel Inventories: examples/vowel-inventory.md
+      - Factor Analysis: examples/factor-analysis.md
       - "Item Response Theory (2PL)": examples/irt-2pl.md
       - Probabilistic Matrix Factorization: examples/pmf.md
-      - Bilinear Tensor Contraction: examples/tensor-contraction.md
-      - Bayesian Neural Network: examples/bnn.md
-      - Gaussian Mixture Model: examples/mixture-model.md
-      - Variational Autoencoder: examples/vae.md
-    - Time series:
-      - "Hidden Markov Model (Discrete)": examples/hmm.md
-      - "Hidden Markov Model (Continuous)": examples/continuous-hmm.md
-      - Linear-Gaussian SSM: examples/linear-gaussian-ssm.md
-      - Deep Markov Model: examples/deep-markov.md
+      - Latent Dirichlet Allocation: examples/lda.md
+      - Vowel Inventories: examples/vowel-inventory.md
+      - Tree-Structured Categorical: examples/tree-categorical.md
+      - Language Modeling Difficulty: examples/language-difficulty.md
+    - State-space and time-series models:
       - AR(1): examples/ar1.md
-      - Stochastic Volatility: examples/stochastic-volatility.md
       - Changepoint Model: examples/changepoint.md
+      - "Hidden Markov Model (Discrete)": examples/hmm.md
+      - Linear-Gaussian SSM: examples/linear-gaussian-ssm.md
+      - Stochastic Volatility: examples/stochastic-volatility.md
+      - "Hidden Markov Model (Continuous)": examples/continuous-hmm.md
+      - Finite-State Dirichlet Allocation: examples/finite-state-dirichlet-allocation.md
+      - Deep Markov Model: examples/deep-markov.md
       - Path-Dependent Particle Smoothing: examples/path-dependent-particle-smoothing.md
-    - Language models:
+    - Neural and language models:
+      - Bayesian Neural Network: examples/bnn.md
       - Vanilla RNN LM: examples/vanilla-rnn-lm.md
       - Stacked RNN LM: examples/stacked-rnn-lm.md
-      - LSTM LM: examples/lstm-lm.md
       - GRU LM: examples/gru-lm.md
+      - LSTM LM: examples/lstm-lm.md
       - Bidirectional RNN LM: examples/bidirectional-rnn-lm.md
+      - Variational Autoencoder: examples/vae.md
+      - Bilinear Tensor Contraction: examples/tensor-contraction.md
       - Transformer LM: examples/transformer-lm.md
       - Sequence-to-Sequence: examples/seq2seq.md
-      - Language Modeling Difficulty: examples/language-difficulty.md
-    - Syntax, semantics, and structured prediction:
-      - Bayesian Semantics Case Study: examples/bayesian-semantics-case-study.md
-      - Referent Choice and Pronoun Judgments: examples/referent-judgments.md
+    - Weighted parsing:
       - PCFG: examples/pcfg.md
-      - CCG: examples/ccg.md
-      - "Type-Logical Grammar (Lambek)": examples/type-logical.md
-      - Multimodal TLG: examples/multimodal-tlg.md
       - Custom Sequent Rules: examples/custom-rules.md
-      - Quantifier Scope: examples/quantifier-scope.md
-      - Tree-Structured Categorical: examples/tree-categorical.md
-      - Montague NLI: examples/montague-nli.md
-      - Weighted Multiple Context-Free Grammar: examples/wmcfg.md
+      - CCG: examples/ccg.md
       - Schema-Bundled Chart Parser: examples/schema-chart-parser.md
+      - "Type-Logical Grammar (Lambek)": examples/type-logical.md
+      - Weighted Multiple Context-Free Grammar: examples/wmcfg.md
+      - Multimodal TLG: examples/multimodal-tlg.md
       - Variational Information Bottleneck for Parsing: examples/variational-parsing-bottleneck.md
-      - Term Autoencoder: examples/term-autoencoder.md
     - String models and morphology:
       - A Noisy Deletion Channel: examples/noisy-deletion-channel.md
-      - Name Phylogeny: examples/name-phylogeny.md
-      - Mention Phylogeny: examples/mention-phylogeny.md
       - A Contextual Edit Channel: examples/contextual-edit-channel.md
       - Contrastive Estimation: examples/contrastive-estimation.md
       - Minimum-Risk Annealing: examples/minimum-risk-annealing.md
+      - Name Phylogeny: examples/name-phylogeny.md
+      - Mention Phylogeny: examples/mention-phylogeny.md
       - Latent Morphs and Phonology: examples/latent-morph-phonology.md
       - Morphological Paradigm Reanalysis: examples/paradigm-reanalysis.md
+    - Semantics and integrated examples:
+      - Quantifier Scope: examples/quantifier-scope.md
+      - Montague NLI: examples/montague-nli.md
+      - Referent Choice and Pronoun Judgments: examples/referent-judgments.md
+      - Term Autoencoder: examples/term-autoencoder.md
+      - Lexical-Uncertainty RSA: examples/lexical-uncertainty-rsa.md
+      - Bayesian Semantics Case Study: examples/bayesian-semantics-case-study.md
   - API:
     - Overview: api/index.md
     - Core:

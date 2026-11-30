@@ -1,0 +1,19 @@
+instance batch : Compute[Unit, Tensor[LogWeight]([4])]
+handler contextual_edits for Compute[Unit, Tensor[LogWeight]([4])] : Tensor[LogWeight]([4]) -> Tensor[LogWeight]([4]) [coverage=total, forwards=none, implementation=foreign]
+    apply resumes 1
+
+define likelihoods : Tensor[LogWeight]([4]) !{} =
+    handle batch with contextual_edits in
+        let values <- perform batch.apply(unit)
+        return values
+
+object Trial : FinSet 1
+object Result : Real 1
+
+program observed_pairs : Trial -> Result
+    let values <- likelihoods()
+    let terms = map([0, 1, 2, 3], i -> weight_value(values[i]))
+    score pairs = sum(terms)
+    return pairs
+
+export observed_pairs

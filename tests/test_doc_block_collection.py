@@ -1,6 +1,43 @@
 """Explicit example markers extend the tutorial execution contract to all docs."""
 
+import re
+
 from tests import test_doc_blocks as examples
+
+
+def test_qvr_collection_checks_gallery_source_includes(tmp_path, monkeypatch):
+    docs = tmp_path / "docs"
+    gallery = docs / "examples"
+    gallery.mkdir(parents=True)
+    source = "define one() : Int !{} =\n    return 1\n"
+    (gallery / "one.qvr").write_text(source)
+    (gallery / "one.md").write_text(
+        '<!-- compile: qiec -->\n```qvr\n--8<-- "docs/examples/one.qvr"\n```\n'
+    )
+    monkeypatch.setattr(examples, "_REPO_ROOT", tmp_path)
+    monkeypatch.setattr(examples, "_DOC_ROOTS", (docs,))
+    assert examples._collect_qvr_blocks() == [
+        ("docs/examples/one.md", 0, "qiec", source)
+    ]
+
+
+def test_gallery_articles_show_qvr_before_the_walkthrough():
+    gallery = examples._REPO_ROOT / "docs" / "examples"
+    headings = (
+        "Overview",
+        "QVR source",
+        "Understanding the model",
+        "Walkthrough",
+        "Try it",
+    )
+    for path in sorted(gallery.glob("*.md")):
+        if path.name in {"index.md", "README.md"}:
+            continue
+        text = path.read_text()
+        sections = list(re.finditer(r"^## ([^\n]+)$", text, re.M))
+        assert tuple(match[1] for match in sections[:5]) == headings, path.name
+        source = text[sections[1].end() : sections[2].start()]
+        assert examples._QVR_FENCE_RE.search(source), path.name
 
 
 def test_python_collection_respects_page_defaults_and_explicit_markers(

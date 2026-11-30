@@ -71,7 +71,7 @@ The three `sample` lines draw the prior parameters as global scalars: `let sigma
 
 `observe y : Resp <- Normal(loc=mu, scale=sigma)` scores the observed response under the Gaussian likelihood, accumulating $\log p(y \mid \mu, \sigma)$ into the program's score effect. `return y` projects the program's joint [kernel](https://en.wikipedia.org/wiki/Markov_kernel) onto the response site, and `export bayesian_regression` makes the program addressable from the loader.
 
-## DSL features
+### DSL features
 
 - **`program` keyword**: Declares a probabilistic program with a type signature (`InputType -> OutputType`) and a monadic body.
 - **`<-` (bind)**: Samples a random variable from a distribution. Subsequent statements can depend on the sampled value.

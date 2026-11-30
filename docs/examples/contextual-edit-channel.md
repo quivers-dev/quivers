@@ -9,7 +9,12 @@ parameters score all alignments of all observed pairs.
 
 ## QVR source
 
-The [script below](#try-it) builds the QVR module with a typed `Compute` request. The request evaluates a batch of input and output pairs against the same contextual edit network, and the program adds their conditional log probabilities.
+The `batch` request returns one log weight per observed pair. The program sums those weights. The Python script binds the foreign handler to the edit network.
+
+<!-- compile: qiec -->
+```qvr
+--8<-- "docs/examples/qiec/contextual-edit-channel.qvr"
+```
 
 ## Understanding the model
 
@@ -27,8 +32,12 @@ when it scores the batch again.
 
 ## Try it
 
+Run this from the repository root.
+
 <!-- python: run -->
 ```python
+from pathlib import Path
+
 import torch
 from torch import nn
 
@@ -76,28 +85,9 @@ request = FixedContextualEditRequest(
     max_states=256,
     max_work=512,
 )
-handler = request.handler_name
-score_type = "Tensor[LogWeight]([4])"
-source = f"""instance batch : Compute[Unit, {score_type}]
-handler {handler} for Compute[Unit, {score_type}] : {score_type} -> {score_type} [coverage=total, forwards=none, implementation=foreign]
-    apply resumes 1
-
-define likelihoods : {score_type} !{{}} =
-    handle batch with {handler} in
-        let values <- perform batch.apply(unit)
-        return values
-
-object Trial : FinSet 1
-object Result : Real 1
-
-program observed_pairs : Trial -> Result
-    let values <- likelihoods()
-    let terms = map([0, 1, 2, 3], i -> weight_value(values[i]))
-    score pairs = sum(terms)
-    return pairs
-
-export observed_pairs
-"""
+source = Path("docs/examples/qiec/contextual-edit-channel.qvr").read_text().replace(
+    "contextual_edits", request.handler_name
+)
 compiler = Compiler(parse(source), module_name="contextual_edit")
 compiler.compile()
 module = compiler.qiec_module

@@ -91,6 +91,8 @@ The QIEC lowering instantiates that same finite rule system as a deduction. Its 
 
 ## Try it
 
+### Compare checked search with the classic chart
+
 ```python
 import math
 import torch

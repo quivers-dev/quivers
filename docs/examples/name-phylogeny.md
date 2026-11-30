@@ -9,7 +9,12 @@ name. An edge from another name derives the child by string transduction.
 
 ## QVR source
 
-The [script below](#try-it) builds the source language and edit relation in QVR. The program reads their fixed-word scores through a typed request and sums over directed spanning trees.
+The `likelihood` computation combines string edit scores and count factors into arc weights, then sums over rooted trees. The Python script binds the foreign handler that computes the edit scores.
+
+<!-- compile: qiec -->
+```qvr
+--8<-- "docs/examples/qiec/name-phylogeny.qvr"
+```
 
 ## Understanding the model
 
@@ -41,8 +46,12 @@ Enumerate root-connected trees to check the partition and each edge marginal. Th
 
 ## Try it
 
+Run this from the repository root.
+
 <!-- python: run -->
 ```python
+from pathlib import Path
+
 from itertools import combinations, permutations, product
 from math import log
 
@@ -111,27 +120,9 @@ request = FixedContextualEditRequest(
     max_states=256,
     max_work=512,
 )
-handler = request.handler_name
-batch_type = "Tensor[LogWeight]([6])"
-source = f"""instance edits : Compute[Unit, {batch_type}]
-handler {handler} for Compute[Unit, {batch_type}] : {batch_type} -> {batch_type} [coverage=total, forwards=none, implementation=foreign]
-    apply resumes 1
-
-define alignment_scores : {batch_type} !{{}} =
-    handle edits with {handler} in
-        let scores <- perform edits.apply(unit)
-        return scores
-
-define likelihood(root_arcs : Tensor[Real]([3]), count_factors : Tensor[Real]([6]), mask : Tensor[Bool]([4, 4])) : LogWeight * Tensor[Real]([4, 4]) !{{}} =
-    let scores <- alignment_scores()
-    let root_row = [0.0, root_arcs[0], root_arcs[1], root_arcs[2]]
-    let ana_row = [0.0, 0.0, weight_value(scores[0]) + count_factors[0], weight_value(scores[1]) + count_factors[1]]
-    let ann_row = [0.0, weight_value(scores[2]) + count_factors[2], 0.0, weight_value(scores[3]) + count_factors[3]]
-    let an_row = [0.0, weight_value(scores[4]) + count_factors[4], weight_value(scores[5]) + count_factors[5], 0.0]
-    let arcs = [root_row, ana_row, ann_row, an_row]
-    let total = directed_tree_log_partition(arcs, 0, mask)
-    return (total, arcs)
-"""
+source = Path("docs/examples/qiec/name-phylogeny.qvr").read_text().replace(
+    "name_edit_scores", request.handler_name
+)
 compiler = Compiler(parse(source), module_name="name_phylogeny")
 wire = dumps(compiler.qiec_module)
 module = loads(wire)

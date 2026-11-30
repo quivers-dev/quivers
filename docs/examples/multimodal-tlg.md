@@ -113,6 +113,8 @@ The `depth=3` option bounds the constructor depth of rule conclusions. It admits
 
 ## Try it
 
+### Check the modal rules by proof search
+
 The first block implements an independent decision procedure for L with `Dia`, `Box`, and P (cut-free backward search) and checks residuation, every chart rule's sequent, and the failure of the unmarked counterparts of `perm_arg` and `x_comp`.
 
 ```python

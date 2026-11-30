@@ -109,7 +109,7 @@ The non-centered form routes `spread` through the `let` arithmetic (`effect = sp
 
 `return (effects: theta, mean: mu)` labels the output tuple. The compiled program's [`rsample`](../api/continuous/programs.md) returns a dict keyed by the labels (`effects`, `mean`) rather than by the internal variable names, and [`log_joint`](../api/continuous/programs.md) accepts intermediates keyed either way. `export pooled` selects which host the compiled module wraps. The [`Compiler`](../api/dsl/compiler.md#quivers.dsl.compiler.Compiler) environment holds all three.
 
-## DSL features
+### DSL features
 
 - **Parameter telescopes**: `[K : FinSet](spread : Real)` separates static object specialization from runtime values, using the convention shared with computations.
 - **Template instantiation**: `let v <- sample template[Object](value)` inlines the specialized, alpha-renamed body at the call site, with a literal or sampled runtime argument.

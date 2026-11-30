@@ -118,10 +118,10 @@ def test_unbounded_deletion_channel_evidence_posterior_and_tied_gradient(
 
 @pytest.fixture(scope="module")
 def authored_channel():
-    page = (
-        Path(__file__).resolve().parents[1] / "docs/examples/noisy-deletion-channel.md"
-    ).read_text()
-    source = page.split('source = """\n', 1)[1].split('\n"""', 1)[0]
+    source = (
+        Path(__file__).resolve().parents[1]
+        / "docs/examples/qiec/noisy-deletion-channel.qvr"
+    ).read_text(encoding="utf-8")
     compiler = Compiler(parse(source), module_name="native-noisy-channel-test")
     module = compiler.qiec_module
     assert module is not None

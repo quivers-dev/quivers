@@ -1,0 +1,18 @@
+instance edits : Compute[Unit, Tensor[LogWeight]([6])]
+handler name_edit_scores for Compute[Unit, Tensor[LogWeight]([6])] : Tensor[LogWeight]([6]) -> Tensor[LogWeight]([6]) [coverage=total, forwards=none, implementation=foreign]
+    apply resumes 1
+
+define alignment_scores : Tensor[LogWeight]([6]) !{} =
+    handle edits with name_edit_scores in
+        let scores <- perform edits.apply(unit)
+        return scores
+
+define likelihood(root_arcs : Tensor[Real]([3]), count_factors : Tensor[Real]([6]), mask : Tensor[Bool]([4, 4])) : LogWeight * Tensor[Real]([4, 4]) !{} =
+    let scores <- alignment_scores()
+    let root_row = [0.0, root_arcs[0], root_arcs[1], root_arcs[2]]
+    let ana_row = [0.0, 0.0, weight_value(scores[0]) + count_factors[0], weight_value(scores[1]) + count_factors[1]]
+    let ann_row = [0.0, weight_value(scores[2]) + count_factors[2], 0.0, weight_value(scores[3]) + count_factors[3]]
+    let an_row = [0.0, weight_value(scores[4]) + count_factors[4], weight_value(scores[5]) + count_factors[5], 0.0]
+    let arcs = [root_row, ana_row, ann_row, an_row]
+    let total = directed_tree_log_partition(arcs, 0, mask)
+    return (total, arcs)

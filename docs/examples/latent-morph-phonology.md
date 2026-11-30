@@ -3,15 +3,56 @@
 ## Overview
 
 One underlying form can occur in several observed words. In this model,
-each stem and suffix has one latent underlying form, with a uniform
-prior on two segments. A three-tape relation concatenates the stem
-and suffix. A phonological transducer then generates the surface form.
+the underlying form of each stem or suffix consists of one of two segments,
+each with prior probability $1/2$. A three-tape relation concatenates the
+stem and suffix. A phonological transducer then generates the surface form.
 This follows the generative structure of
 [Cotterell, Peng, and Eisner (2015)](https://aclanthology.org/Q15-1031/).
 
 ## QVR source
 
-The [script below](#try-it) builds the stem and suffix relations, the phonological channel, and the factor graphs from the same QVR declarations. The tree and loopy requests keep the original weight identifiers.
+These relations define the prior on morphs, concatenation, and the spelling model. The script in [Try it](#try-it) uses them to construct two graphs with different sets of observed words.
+
+<!-- compile: qiec -->
+```qvr
+object Segments : FinSet 2
+
+relation prior [algebra=markov, states=2]
+    output Segments
+    initial 0 [weight=one]
+    arc 0 -> 1 [labels=(0), weight=uniform]
+    arc 0 -> 1 [labels=(1), weight=uniform]
+    final 1 [weight=one]
+
+relation concat [algebra=markov, states=3]
+    input Segments
+    input Segments
+    output Segments
+    initial 0 [weight=one]
+    arc 0 -> 1 [labels=(0, eps, 0), weight=one]
+    arc 0 -> 1 [labels=(1, eps, 1), weight=one]
+    arc 1 -> 2 [labels=(eps, 0, 0), weight=one]
+    arc 1 -> 2 [labels=(eps, 1, 1), weight=one]
+    final 2 [weight=one]
+
+relation phonology [algebra=markov, states=4]
+    input Segments
+    output Segments
+    initial 0 [weight=one]
+    arc 0 -> 1 [labels=(0, 0), weight=copy]
+    arc 0 -> 1 [labels=(0, 1), weight=flip]
+    arc 0 -> 2 [labels=(1, 0), weight=flip]
+    arc 0 -> 2 [labels=(1, 1), weight=copy]
+    arc 1 -> 3 [labels=(0, 0), weight=copy]
+    arc 1 -> 3 [labels=(0, 1), weight=flip]
+    arc 1 -> 3 [labels=(1, 0), weight=match_stem]
+    arc 1 -> 3 [labels=(1, 1), weight=match_suffix]
+    arc 2 -> 3 [labels=(0, 0), weight=match_suffix]
+    arc 2 -> 3 [labels=(0, 1), weight=match_stem]
+    arc 2 -> 3 [labels=(1, 0), weight=flip]
+    arc 2 -> 3 [labels=(1, 1), weight=copy]
+    final 3 [weight=one]
+```
 
 ## Understanding the model
 
