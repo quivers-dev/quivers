@@ -150,6 +150,12 @@ GRAMMAR_ASSETS: dict[str, GrammarAsset] = {
         parser_c_sha256="cd68187477621c39b62ffe2f29b5bfda6916d676382dd28a367ccfbbb78c5327",
         compiled_inputs_sha256="6c0138554b845e006b4550aee399ef5ffb6297c62d76cabafbdd97a11265c3aa",
     ),
+    "v0.72.0": GrammarAsset(
+        grammar_json_sha256="9fc1d8aab9552634c1d47cb9bd0be38bd9768e84f1c2f6df9678c9717fa71f6c",
+        node_types_sha256="16d68189c340e863e85798710dab7a895d982ffdccf68c78df08031eef048598",
+        parser_c_sha256="d3dfae2748349405d6e25362baeeb8d3f14929e6c082f3157b635bb6e0517c8f",
+        compiled_inputs_sha256="cbccba8c72bb77ca3d4a341b77953e1dfc24fa6c84ded3964ccbff2ed8ef7a22",
+    ),
     "HEAD": GrammarAsset(
         grammar_json_sha256="9fc1d8aab9552634c1d47cb9bd0be38bd9768e84f1c2f6df9678c9717fa71f6c",
         node_types_sha256="16d68189c340e863e85798710dab7a895d982ffdccf68c78df08031eef048598",
@@ -188,6 +194,7 @@ REVISION_SNAPSHOTS: dict[str, str] = {
     "v0.71.0": "v0.71.0",
     "named-law-values": "named-law-values",
     "explicit-model-bindings": "explicit-model-bindings",
+    "v0.72.0": "v0.72.0",
     "HEAD": "HEAD",
 }
 
@@ -221,6 +228,7 @@ SCHEMA_COMMITS: dict[str, str] = {
     "v0.71.0": "3bdfb7ddf38d1ebec2b533e51540b873952589156e10ba7f2a442cadbb71f250",
     "named-law-values": "ac1198dc8d9e76c5e9615fcbc35d0aa62cc31f29e08c7308099b6439418e457f",
     "explicit-model-bindings": "c9fa87497f27f0fb862561602731a2c68def76d643616c5777d247354fe0aeb5",
+    "v0.72.0": "cc279318096d3438f001eac32796de7ee48f84dda8ca088ebe5119dcc0a26dc4",
     "HEAD": "cc279318096d3438f001eac32796de7ee48f84dda8ca088ebe5119dcc0a26dc4",
 }
 

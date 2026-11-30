@@ -164,6 +164,7 @@ def test_chain_has_every_release_and_explicit_head_terminus() -> None:
         "v0.71.0",
         "named-law-values",
         "explicit-model-bindings",
+        "v0.72.0",
         "HEAD",
     )
     assert CHAIN[-len(recent_revisions) :] == recent_revisions
@@ -176,6 +177,19 @@ def test_released_identity_segment_shares_one_grammar_commit() -> None:
     commits = {commit_id(ref) for ref in ("v0.15.0", "v0.16.0", "v0.17.0", "v0.18.0")}
     assert len(commits) == 1
     assert "" not in commits
+
+
+def test_v072_identity_hop_checks_and_preserves_factor_source() -> None:
+    source = (
+        b"object Axis : FinSet 2\r\n"
+        b"define indexed() : Tensor[Real]([2]) !{} =\r\n"
+        b"    return factor i : Axis in {0 -> real(i), 1 -> real(i)}\r\n"
+    )
+    migrate = compose_migration("v0.72.0", "HEAD")
+    assert ("v0.72.0", "HEAD") in IDENTITY_PAIRS
+    assert migrate(source) == source
+    with pytest.raises(MigrationError, match="does not parse under identity target"):
+        migrate(b"\x00\x00\x00")
 
 
 def test_v014_hop_uses_pinned_v015_parser() -> None:
@@ -347,7 +361,7 @@ def test_vcs_coverage_spans_every_chain_edge() -> None:
     law_values = by_edge["v0.71.0", "named-law-values"]
     assert "let_named_argument" in law_values.added_rules
     assert not law_values.removed_rules
-    site_estimators = by_edge["explicit-model-bindings", "HEAD"]
+    site_estimators = by_edge["explicit-model-bindings", "v0.72.0"]
     assert "effect_law_owner_decl" in site_estimators.added_rules
     assert "effect_site_estimator" in site_estimators.added_rules
     assert not site_estimators.removed_rules
