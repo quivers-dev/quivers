@@ -4434,34 +4434,14 @@ class _Context:
 
             return self.entry_weight(index, entry, weighted)
 
-        def dispatch(chosen: Local, index: int) -> Computation:
-            """Select the chosen entry by index.
-
-            Parameters
-            ----------
-            chosen : Local
-                The chosen index.
-            index : int
-                The entry tested here.
-
-            Returns
-            -------
-            Computation
-                The chain of tests from this entry on.
-            """
-            if index == len(entries):
-                return self.fail(self.system.item, "lexicon", "none")
+        def matched_entry(index: int) -> Computation:
             entry = entries[index]
             return If(
-                condition=self.primitive("eq_int", Var(local=chosen), _int(index)),
-                then=If(
-                    condition=self.primitive(
-                        "eq_string", Var(local=token), _string(entry.word)
-                    ),
-                    then=entry_body(index, entry),
-                    otherwise=self.fail(self.system.item, "lexicon", index, "mismatch"),
+                condition=self.primitive(
+                    "eq_string", Var(local=token), _string(entry.word)
                 ),
-                otherwise=dispatch(chosen, index + 1),
+                then=entry_body(index, entry),
+                otherwise=self.fail(self.system.item, "lexicon", index, "mismatch"),
             )
 
         body = Bind(
@@ -4483,7 +4463,12 @@ class _Context:
                     "lexicon",
                     "choose",
                 ),
-                lambda chosen: dispatch(chosen, 0),
+                lambda chosen: self._choice_dispatch(
+                    chosen,
+                    len(entries),
+                    matched_entry,
+                    lambda: self.fail(self.system.item, "lexicon", "none"),
+                ),
             ),
         )
         return self.computation(signature, (position, tokens), body)
@@ -4978,29 +4963,6 @@ class _Context:
 
             return choose_positions(list(group.splits), {"L": start, "R": stop})
 
-        def dispatch(chosen: Local, index: int) -> Computation:
-            """Select the chosen alternative by index.
-
-            Parameters
-            ----------
-            chosen : Local
-                The chosen index, ``-1`` for an axiom.
-            index : int
-                The group tested here.
-
-            Returns
-            -------
-            Computation
-                The chain of tests from this group on.
-            """
-            if index == len(groups):
-                return self.fail(item, "derive", "none")
-            return If(
-                condition=self.primitive("eq_int", Var(local=chosen), _int(index)),
-                then=group_body(index, groups[index]),
-                otherwise=dispatch(chosen, index + 1),
-            )
-
         base = self.bind(
             "alternative",
             INT,
@@ -5014,7 +4976,12 @@ class _Context:
             lambda chosen: If(
                 condition=self.primitive("eq_int", Var(local=chosen), _int(-1)),
                 then=axiom_alternative,
-                otherwise=dispatch(chosen, 0),
+                otherwise=self._choice_dispatch(
+                    chosen,
+                    len(groups),
+                    lambda index: group_body(index, groups[index]),
+                    lambda: self.fail(item, "derive", "none"),
+                ),
             ),
         )
         body: Computation = If(
@@ -5527,6 +5494,54 @@ class _Context:
         )
         return self.computation(signature, (item,), body)
 
+    def _choice_dispatch(
+        self,
+        chosen: Local,
+        size: int,
+        branch: Callable[[int], Computation],
+        missing: Callable[[], Computation],
+    ) -> Computation:
+        """Select a generated branch without a linear-depth checked term.
+
+        A large finite choice first checks the position's range. Each split
+        then preserves a half-open interval of possible positions, so a
+        singleton interval has exactly one matching branch. Branches are
+        built in ordinal order and only the selected body executes.
+        """
+        selected = Var(local=chosen)
+
+        def chain(index: int) -> Computation:
+            if index == size:
+                return missing()
+            return If(
+                condition=self.primitive("eq_int", selected, _int(index)),
+                then=branch(index),
+                otherwise=chain(index + 1),
+            )
+
+        if size <= 8:
+            return chain(0)
+
+        def split(start: int, stop: int) -> Computation:
+            if stop - start == 1:
+                return branch(start)
+            middle = (start + stop) // 2
+            return If(
+                condition=self.primitive("lt_int", selected, _int(middle)),
+                then=split(start, middle),
+                otherwise=split(middle, stop),
+            )
+
+        return If(
+            condition=self.primitive(
+                "and",
+                self.primitive("le_int", _int(0), selected),
+                self.primitive("lt_int", selected, _int(size)),
+            ),
+            then=split(0, size),
+            otherwise=missing(),
+        )
+
     def apply_group(
         self,
         group: _Group,
@@ -5614,29 +5629,6 @@ class _Context:
             ),
         )
 
-        def dispatch(selected: Local, position: int) -> Computation:
-            """Select the chosen rule by index.
-
-            Parameters
-            ----------
-            selected : Local
-                The chosen index.
-            position : int
-                The rule tested here.
-
-            Returns
-            -------
-            Computation
-                The chain of tests from this rule on.
-            """
-            if position == len(group.rules):
-                return self.fail(item, *path, "rule", "none")
-            return If(
-                condition=self.primitive("eq_int", Var(local=selected), _int(position)),
-                then=match_rule(group.rules[position]),
-                otherwise=dispatch(selected, position + 1),
-            )
-
         return self.bind(
             "rule",
             INT,
@@ -5647,7 +5639,12 @@ class _Context:
                 *path,
                 "rule",
             ),
-            lambda selected: dispatch(selected, 0),
+            lambda selected: self._choice_dispatch(
+                selected,
+                len(group.rules),
+                lambda position: match_rule(group.rules[position]),
+                lambda: self.fail(item, *path, "rule", "none"),
+            ),
         )
 
     def choose_position(self, *path: str | int) -> Perform:
@@ -5834,29 +5831,6 @@ class _Context:
                 position,
             )
 
-        def dispatch(chosen: Local, position: int) -> Computation:
-            """Select the chosen unary rule by position.
-
-            Parameters
-            ----------
-            chosen : Local
-                The chosen position, ``-1`` to stop.
-            position : int
-                The rule tested here.
-
-            Returns
-            -------
-            Computation
-                The chain of tests from this rule on.
-            """
-            if position == len(rules):
-                return self.fail(item, "close", "none")
-            return If(
-                condition=self.primitive("eq_int", Var(local=chosen), _int(position)),
-                then=apply(position),
-                otherwise=dispatch(chosen, position + 1),
-            )
-
         body = self.bind(
             "step",
             INT,
@@ -5870,7 +5844,9 @@ class _Context:
             lambda chosen: If(
                 condition=self.primitive("eq_int", Var(local=chosen), _int(-1)),
                 then=Return(value=Var(local=current)),
-                otherwise=dispatch(chosen, 0),
+                otherwise=self._choice_dispatch(
+                    chosen, len(rules), apply, lambda: self.fail(item, "close", "none")
+                ),
             ),
         )
         return self.computation(signature, parameters, body)
