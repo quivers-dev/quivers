@@ -11,8 +11,8 @@
 # recover it. Used as the Tier-3 algorithm-separation benchmark.
 object Obs : FinSet 50
 program correlated_regression : Obs -> Obs
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = a + b * x_design
     observe y : Obs <- Normal(loc=mu, scale=0.5)
     return mu

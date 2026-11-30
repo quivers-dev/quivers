@@ -59,7 +59,7 @@ def _site_program(draw: str) -> str:
         The module source.
     """
     return (
-        _HEADER + f"program p : One -> One\n    sample v <- {draw}\n"
+        _HEADER + f"program p : One -> One\n    let v <- sample {draw}\n"
         "    return v\nexport p\n"
     )
 

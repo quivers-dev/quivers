@@ -51,7 +51,7 @@ def test_parse_distribution_call_arg() -> None:
     src = """
 object Resp : FinSet 4
 program m : Resp -> Resp
-    sample foo <- Normal(loc=0.0, scale=1.0)
+    let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Restrict(base=Normal(loc=0.0, scale=1.0), low=0.0, high=1.0)
     return y
 export m
@@ -71,7 +71,7 @@ def test_parse_list_arg() -> None:
     src = """
 object Resp : FinSet 4
 program m : Resp -> Resp
-    sample foo <- Normal(loc=0.0, scale=1.0)
+    let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Mixture(weights=[0.3, 0.7], components=[PointMass(value=0.0), Poisson(rate=2.0)])
     return y
 export m
@@ -93,7 +93,7 @@ def test_parse_nested_operator_calls() -> None:
     src = """
 object Resp : FinSet 4
 program m : Resp -> Resp
-    sample foo <- Normal(loc=0.0, scale=1.0)
+    let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Mixture(weights=[0.5, 0.5], components=[PointMass(value=0.0), Pushforward(base=Normal(loc=0.0, scale=1.0), bijector=Exp)])
     return y
 export m
@@ -126,7 +126,7 @@ def test_pointmass_observe() -> None:
     program = loads("""
 object Resp : FinSet 3
 program m : Resp -> Resp
-    sample foo <- Normal(loc=0.0, scale=1.0)
+    let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- PointMass(value=0.0)
     return y
 export m
@@ -141,7 +141,7 @@ def test_restrict_observe() -> None:
     program = loads("""
 object Resp : FinSet 4
 program m : Resp -> Resp
-    sample foo <- Normal(loc=0.0, scale=1.0)
+    let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Restrict(base=Normal(loc=0.0, scale=1.0), low=0.0, high=1.0)
     return y
 export m
@@ -156,7 +156,7 @@ def test_pushforward_lognormal() -> None:
     program = loads("""
 object Resp : FinSet 4
 program m : Resp -> Resp
-    sample foo <- Normal(loc=0.0, scale=1.0)
+    let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Pushforward(base=Normal(loc=0.0, scale=1.0), bijector=Exp)
     return y
 export m
@@ -171,7 +171,7 @@ def test_mixture_observe() -> None:
     program = loads("""
 object Resp : FinSet 4
 program m : Resp -> Resp
-    sample foo <- Normal(loc=0.0, scale=1.0)
+    let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Mixture(weights=[0.3, 0.7], components=[PointMass(value=0.0), Poisson(rate=2.0)])
     return y
 export m
@@ -186,7 +186,7 @@ def test_mixture_pushforward_composition() -> None:
     program = loads("""
 object Resp : FinSet 3
 program m : Resp -> Resp
-    sample foo <- Normal(loc=0.0, scale=1.0)
+    let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Mixture(weights=[0.5, 0.5], components=[Pushforward(base=Normal(loc=0.0, scale=1.0), bijector=Exp), Pushforward(base=Normal(loc=1.0, scale=0.5), bijector=Exp)])
     return y
 export m
@@ -271,7 +271,7 @@ def test_truncated_normal_equals_restrict_normal() -> None:
         """
 object Resp : FinSet 4
 program m : Resp -> Resp
-    sample foo <- Normal(loc=0.0, scale=1.0)
+    let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- TruncatedNormal(mu=0.0, sigma=1.0, low=0.0, high=1.0)
     return y
 export m
@@ -282,7 +282,7 @@ export m
         """
 object Resp : FinSet 4
 program m : Resp -> Resp
-    sample foo <- Normal(loc=0.0, scale=1.0)
+    let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Restrict(base=Normal(loc=0.0, scale=1.0), low=0.0, high=1.0)
     return y
 export m
@@ -298,7 +298,7 @@ def test_half_normal_equals_restrict_normal_at_zero() -> None:
         """
 object Resp : FinSet 4
 program m : Resp -> Resp
-    sample foo <- Normal(loc=0.0, scale=1.0)
+    let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- HalfNormal(scale=2.0)
     return y
 export m
@@ -309,7 +309,7 @@ export m
         """
 object Resp : FinSet 4
 program m : Resp -> Resp
-    sample foo <- Normal(loc=0.0, scale=1.0)
+    let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Restrict(base=Normal(loc=0.0, scale=2.0), low=0.0)
     return y
 export m
@@ -325,7 +325,7 @@ def test_half_cauchy_equals_restrict_cauchy_at_zero() -> None:
         """
 object Resp : FinSet 4
 program m : Resp -> Resp
-    sample foo <- Normal(loc=0.0, scale=1.0)
+    let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- HalfCauchy(scale=2.5)
     return y
 export m
@@ -336,7 +336,7 @@ export m
         """
 object Resp : FinSet 4
 program m : Resp -> Resp
-    sample foo <- Normal(loc=0.0, scale=1.0)
+    let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Restrict(base=Cauchy(loc=0.0, scale=2.5), low=0.0)
     return y
 export m
@@ -393,7 +393,7 @@ def test_zip_via_existing_inline_family() -> None:
     program = loads("""
 object Resp : FinSet 4
 program m : Resp -> Resp
-    sample foo <- Normal(loc=0.0, scale=1.0)
+    let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- ZeroInflatedPoisson(zero_prob=pi, rate=rate)
     return y
 export m
@@ -420,7 +420,7 @@ def test_truncated_normal_with_literal_args_matches_explicit_operator() -> None:
         """
 object Resp : FinSet 1
 program m : Resp -> Resp
-    sample foo <- Normal(loc=0.0, scale=1.0)
+    let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- TruncatedNormal(mu=0.0, sigma=1.0, low=-2.0, high=2.0)
     return y
 export m
@@ -431,7 +431,7 @@ export m
         """
 object Resp : FinSet 1
 program m : Resp -> Resp
-    sample foo <- Normal(loc=0.0, scale=1.0)
+    let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Restrict(base=Normal(loc=0.0, scale=1.0), low=-2.0, high=2.0)
     return y
 export m

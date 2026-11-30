@@ -12,7 +12,7 @@
 object Item : FinSet 8
 object Comp : FinSet 4
 program categorical_fixture : Item -> Item
-    sample probs <- Dirichlet(concentration=concentration) [over=Comp]
+    let probs <- sample Dirichlet(concentration=concentration) [over=Comp]
     observe cls : Item <- Categorical(probs=probs)
     marginalize z : Comp <- Categorical(probs=probs) [over=Item, reduction=logsumexp]
         observe r : Item <- Normal(loc=0.0, scale=1.0) [via=idx]

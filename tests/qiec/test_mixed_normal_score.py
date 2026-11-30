@@ -40,11 +40,12 @@ define mixed(p : Real, q : Real, r : Real, m : Real, s : Real, t : Real, k : Rea
     let y <- perform random.sample[Real](site("y"), Normal(loc=k * x, scale=t))
     return (a + f + g) * (x * y + k * y * y) + t * x
 
-effect_law continuous_score [computation=mixed, site="x", estimator=score]
-effect_law exact_choice [computation=mixed, site="e", estimator=enumerate]
-effect_law sampled_choice [computation=mixed, site="b", estimator=score]
-effect_law weak_choice [computation=mixed, site="c", estimator=measure]
-effect_law pathwise_noise [computation=mixed, site="y", estimator=reparam]
+effect_law for mixed
+    estimator continuous_score at "x" = score
+    estimator exact_choice at "e" = enumerate
+    estimator sampled_choice at "b" = score
+    estimator weak_choice at "c" = measure
+    estimator pathwise_noise at "y" = reparam
 """
 _POINT = (
     Fraction(1, 3),
@@ -209,7 +210,7 @@ def test_combined_derivative_semantics_deduplicates_sites_and_rejects_conflicts(
         _ = conflicting.derivative_semantics
 
     alternate, alternate_compiler = _compiled(
-        _SOURCE.replace('site="x", estimator=score', 'site="x", estimator=reparam')
+        _SOURCE.replace('at "x" = score', 'at "x" = reparam')
     )
     assert alternate.exact == plan.exact
     assert set(alternate.derivative_semantics.estimators) == set(
@@ -221,7 +222,7 @@ def test_combined_derivative_semantics_deduplicates_sites_and_rejects_conflicts(
 def test_two_scored_normals_add_both_density_actions():
     source = _SOURCE.replace(
         "Normal(loc=k * x, scale=t)", "Normal(loc=k, scale=t)"
-    ).replace("estimator=reparam", "estimator=score")
+    ).replace(" = reparam", " = score")
     plan, _ = _compiled(source)
     assert plan.exact == ExactJvp(
         _mean(0, independent_y=True), _slope(lambda h: _mean(h, independent_y=True))
@@ -259,7 +260,7 @@ def test_mixed_action_matches_autograd_of_independent_finite_quadrature():
             "positive and noise-independent",
         ),
         (
-            _SOURCE.replace("estimator=reparam", "estimator=score"),
+            _SOURCE.replace(" = reparam", " = score"),
             "scored Normal location must be noise-independent",
         ),
         (

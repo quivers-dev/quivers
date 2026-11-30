@@ -53,8 +53,8 @@ SOURCE = """
 object Item : FinSet 3
 
 program regression : Item -> Item
-    sample mu <- Normal(loc=0.0, scale=1.0)
-    sample beta : Item <- Normal(loc=0.0, scale=2.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    let beta : Item <- sample Normal(loc=0.0, scale=2.0)
     let m = mu + beta * x_design
     observe y : Item <- Normal(loc=m, scale=0.5)
     return y

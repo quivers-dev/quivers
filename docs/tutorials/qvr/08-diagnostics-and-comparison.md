@@ -16,9 +16,9 @@ REGRESSION_SRC = """
 object Item : FinSet 100
 
 program regression : Item -> Item
-    sample sigma  <- HalfNormal(scale=1.0)
-    sample beta_0 <- Normal(loc=0.0, scale=5.0)
-    sample beta_1 <- Normal(loc=0.0, scale=2.0)
+    let sigma <- sample HalfNormal(scale=1.0)
+    let beta_0 <- sample Normal(loc=0.0, scale=5.0)
+    let beta_1 <- sample Normal(loc=0.0, scale=2.0)
     let mu = beta_0 + beta_1 * x_design
     observe y : Item <- Normal(loc=mu, scale=sigma)
     return y
@@ -152,7 +152,7 @@ tree_linear = to_datatree(
 
 QUADRATIC_SRC = REGRESSION_SRC.replace(
     "    let mu = beta_0 + beta_1 * x_design\n",
-    "    sample beta_2 <- Normal(loc=0.0, scale=2.0)\n"
+    "    let beta_2 <- sample Normal(loc=0.0, scale=2.0)\n"
     "    let mu = beta_0 + beta_1 * x_design + beta_2 * x_design * x_design\n",
 )
 quadratic = loads(QUADRATIC_SRC).morphism

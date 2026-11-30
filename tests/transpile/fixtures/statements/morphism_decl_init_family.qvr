@@ -2,6 +2,6 @@
 object Obs : Real 1
 morphism prior : Obs -> Obs [role=kernel, scale=0.5] ~ Normal
 program prog : Obs -> Obs
-    sample x <- prior
+    let x <- sample prior
     return x
 export prog

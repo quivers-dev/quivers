@@ -37,6 +37,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecImplicitDerivativeDecl,
     QiecRationalDerivativeDecl,
     QiecSiteEstimatorDecl,
+    QiecSiteEstimatorsDecl,
     QiecScopedOperationDecl,
     QiecHandlerInterchangeDecl,
     QiecEffectRef,
@@ -105,6 +106,7 @@ _QIEC_STATEMENT_KINDS = frozenset(
         "effect_decl",
         "effect_instance_decl",
         "effect_law_decl",
+        "effect_law_owner_decl",
         "scoped_operation_decl",
         "handler_decl",
         "computation_decl",
@@ -123,6 +125,8 @@ def _walk_qiec_statement(t: _Tree, vid: str):
     kind = t.kind(vid)
     line, col = t.line_col(vid)
     docs = _docs(t, vid)
+    if kind == "effect_law_owner_decl":
+        return _walk_site_estimators(t, vid, docs, line, col)
     if kind == "index_decl":
         return QiecIndexDecl(
             name=_field_text(t, vid, "name"),
@@ -411,6 +415,31 @@ def _walk_scoped_operation(
     )
 
 
+def _walk_site_estimators(
+    t: _Tree, vid: str, docs: tuple[str, ...], line: int, col: int
+) -> QiecSiteEstimatorsDecl:
+    """Collect ordered site assignments and their lexical computation owner."""
+    rows = []
+    for row in t.fields(vid, "estimators"):
+        row_line, row_col = t.line_col(row)
+        rows.append(
+            QiecSiteEstimatorDecl(
+                name=_field_text(t, row, "name"),
+                site=_field_text(t, row, "site")[1:-1],
+                estimator=_field_text(t, row, "method"),
+                line=row_line,
+                col=row_col,
+            )
+        )
+    return QiecSiteEstimatorsDecl(
+        computation=_field_text(t, vid, "owner"),
+        estimators=tuple(rows),
+        docs=docs,
+        line=line,
+        col=col,
+    )
+
+
 def _walk_effect_law(
     t: _Tree, vid: str, docs: tuple[str, ...], line: int, col: int
 ) -> (
@@ -420,7 +449,6 @@ def _walk_effect_law(
     | QiecCheckpointDerivativeDecl
     | QiecImplicitDerivativeDecl
     | QiecRationalDerivativeDecl
-    | QiecSiteEstimatorDecl
 ):
     """Read a nominal claim from the shared effect law option block.
 
@@ -438,7 +466,7 @@ def _walk_effect_law(
     Returns
     -------
     Statement
-        The equation, interchange, derivative claim, site assignment, or completion.
+        The equation, interchange, derivative claim or completion.
 
     Raises
     ------
@@ -447,7 +475,6 @@ def _walk_effect_law(
     """
     keys = ("instance", "operations", "left", "right", "handlers")
     derivative_keys = ("primal", "jvp", "vjp")
-    estimator_keys = ("computation", "site", "estimator")
     completion_keys = ("completion", "sites", "probabilities")
     options: dict[str, OptionEntry] = {}
     for entry in _walk_option_block(t, _required_field(t, vid, "options")):
@@ -455,7 +482,6 @@ def _walk_effect_law(
             *keys,
             *derivative_keys,
             *completion_keys,
-            *estimator_keys,
             "method",
             "interchange",
             "residual",
@@ -586,28 +612,6 @@ def _walk_effect_law(
             primal=name("primal"),
             jvp=name("jvp") if "jvp" in options else None,
             vjp=vjp,
-            docs=docs,
-            line=line,
-            col=col,
-        )
-
-    if any(key in options for key in estimator_keys):
-        if set(options) != set(estimator_keys):
-            raise ParseError(
-                "an effect law estimator needs computation, site, and estimator, "
-                f"with no other options, at line {line}, col {col}"
-            )
-        entry = options["site"]
-        if not isinstance(entry.value, OptionString):
-            raise ParseError(
-                "effect law option 'site' needs a literal label "
-                f"at line {entry.line}, col {entry.col}"
-            )
-        return QiecSiteEstimatorDecl(
-            name=_field_text(t, vid, "name"),
-            computation=name("computation"),
-            site=entry.value.value,
-            estimator=name("estimator"),
             docs=docs,
             line=line,
             col=col,
@@ -1150,6 +1154,24 @@ def _walk_local(t: _Tree, vid: str) -> QiecLocalBinding:
     )
 
 
+def _walk_binding_head(
+    t: _Tree, vid: str, rhs_field: Literal["value", "first", "call"]
+) -> tuple[QiecLocalBinding, str]:
+    """Read the local and RHS of either surface's lexical binding."""
+    binder_vid = t.field(vid, "binder")
+    if binder_vid is not None:
+        binding = _walk_local(t, binder_vid)
+    else:
+        name_vid = t.field(vid, "name") or _required_field(t, vid, "vars")
+        line, col = t.line_col(name_vid)
+        if t.kind(name_vid) != "identifier" or t.field(vid, "index") is not None:
+            raise ParseError(
+                f"line {line}, column {col}: an addressed call binds one bare local"
+            )
+        binding = QiecLocalBinding(name=t.text(name_vid), line=line, col=col)
+    return binding, _required_field(t, vid, rhs_field)
+
+
 def _walk_value(t: _Tree, vid: str) -> QiecValue:
     """Walk a QIEC value: a constructor application or a pure expression.
 
@@ -1220,9 +1242,10 @@ def _walk_computation(t: _Tree, vid: str) -> QiecComputation:
             col=col,
         )
     if kind == "qiec_bind_computation":
+        binder, first_vid = _walk_binding_head(t, vid, "first")
         return QiecBindComputation(
-            binder=_walk_local(t, _required_field(t, vid, "binder")),
-            first=_walk_computation(t, _required_field(t, vid, "first")),
+            binder=binder,
+            first=_walk_computation(t, first_vid),
             then=_walk_computation(t, _required_field(t, vid, "then")),
             line=line,
             col=col,
@@ -1272,9 +1295,10 @@ def _walk_computation(t: _Tree, vid: str) -> QiecComputation:
             col=col,
         )
     if kind == "qiec_pure_binding":
+        binder, value_vid = _walk_binding_head(t, vid, "value")
         return QiecPureBinding(
-            binder=_walk_local(t, _required_field(t, vid, "binder")),
-            value=_walk_value(t, _required_field(t, vid, "value")),
+            binder=binder,
+            value=_walk_value(t, value_vid),
             then=_walk_computation(t, _required_field(t, vid, "then")),
             line=line,
             col=col,

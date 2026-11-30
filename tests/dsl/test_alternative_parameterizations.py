@@ -195,8 +195,8 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
         "MultivariateNormal",
         "covariance_matrix",
         "program p : One -> D\n"
-        "    sample m <- Normal(loc=0.0, scale=1.0) [over=Two]\n"
-        f"    sample v <- MultivariateNormal(loc=m, covariance_matrix={_COVARIANCE})\n"
+        "    let m <- sample Normal(loc=0.0, scale=1.0) [over=Two]\n"
+        f"    let v <- sample MultivariateNormal(loc=m, covariance_matrix={_COVARIANCE})\n"
         "    return v\n",
         {},
         {"m": [0.3, -0.2], "v": [0.9, 0.4]},
@@ -211,7 +211,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
         "MultivariateNormal",
         "covariance_matrix",
         "program p : One -> D\n"
-        "    sample v <- MultivariateNormal(loc=m0, covariance_matrix=S)\n"
+        "    let v <- sample MultivariateNormal(loc=m0, covariance_matrix=S)\n"
         "    return v\n",
         {"m0": [0.1, -0.3], "S": _COVARIANCE},
         {"v": [0.9, 0.4]},
@@ -223,8 +223,8 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
         "MultivariateNormal",
         "precision_matrix",
         "program p : One -> D\n"
-        "    sample m <- Normal(loc=0.0, scale=1.0) [over=Two]\n"
-        f"    sample v <- MultivariateNormal(loc=m, precision_matrix={_PRECISION})\n"
+        "    let m <- sample Normal(loc=0.0, scale=1.0) [over=Two]\n"
+        f"    let v <- sample MultivariateNormal(loc=m, precision_matrix={_PRECISION})\n"
         "    return v\n",
         {},
         {"m": [0.3, -0.2], "v": [0.9, 0.4]},
@@ -239,7 +239,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
         "MultivariateNormal",
         "precision_matrix",
         "program p : One -> D\n"
-        "    sample v <- MultivariateNormal(loc=m0, precision_matrix=P)\n"
+        "    let v <- sample MultivariateNormal(loc=m0, precision_matrix=P)\n"
         "    observe y : Row <- MultivariateNormal(loc=v, precision_matrix=P) "
         "[over=Two]\n"
         "    return v\n",
@@ -262,7 +262,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
         "Wishart",
         "covariance_matrix",
         "program p : One -> D\n"
-        f"    sample W <- Wishart(df=4.0, covariance_matrix={_COVARIANCE})\n"
+        f"    let W <- sample Wishart(df=4.0, covariance_matrix={_COVARIANCE})\n"
         "    return W\n",
         {},
         {"W": _SCALE},
@@ -274,7 +274,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
         "Wishart",
         "precision_matrix",
         "program p : One -> D\n"
-        "    sample W <- Wishart(df=4.0, precision_matrix=P)\n"
+        "    let W <- sample Wishart(df=4.0, precision_matrix=P)\n"
         "    return W\n",
         {"P": _PRECISION},
         {"W": _SCALE},
@@ -284,7 +284,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
         "Bernoulli",
         "logits",
         "program p : One -> One\n"
-        "    sample eta <- Normal(loc=0.0, scale=2.0)\n"
+        "    let eta <- sample Normal(loc=0.0, scale=2.0)\n"
         "    observe y : Row <- Bernoulli(logits=eta)\n"
         "    return eta\n",
         {"y": [True, False, True, True]},
@@ -298,7 +298,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
         "Binomial",
         "logits",
         "program p : One -> One\n"
-        "    sample eta <- Normal(loc=0.0, scale=2.0)\n"
+        "    let eta <- sample Normal(loc=0.0, scale=2.0)\n"
         "    observe y : Row <- Binomial(total_count=10, logits=eta)\n"
         "    return eta\n",
         {"y": [3, 7, 5, 9]},
@@ -312,7 +312,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
         "Geometric",
         "logits",
         "program p : One -> One\n"
-        "    sample eta <- Normal(loc=0.0, scale=2.0)\n"
+        "    let eta <- sample Normal(loc=0.0, scale=2.0)\n"
         "    observe y : Row <- Geometric(logits=eta)\n"
         "    return eta\n",
         {"y": [0, 2, 5, 1]},
@@ -326,7 +326,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
         "ContinuousBernoulli",
         "logits",
         "program p : One -> One\n"
-        "    sample eta <- Normal(loc=0.0, scale=2.0)\n"
+        "    let eta <- sample Normal(loc=0.0, scale=2.0)\n"
         "    observe y : Row <- ContinuousBernoulli(logits=eta)\n"
         "    return eta\n",
         {"y": [0.1, 0.45, 0.8, 0.97]},
@@ -340,7 +340,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
         "NegativeBinomial",
         "logits",
         "program p : One -> One\n"
-        "    sample eta <- Normal(loc=0.0, scale=2.0)\n"
+        "    let eta <- sample Normal(loc=0.0, scale=2.0)\n"
         "    observe y : Row <- NegativeBinomial(total_count=3.0, logits=eta)\n"
         "    return eta\n",
         {"y": [0, 4, 2, 7]},
@@ -607,7 +607,7 @@ def test_two_parameterizations_in_one_draw_are_refused_at_the_draw(
 ) -> None:
     source = (
         _HEADER
-        + f"program p : One -> One\n    sample v <- {call}\n    return v\nexport p\n"
+        + f"program p : One -> One\n    let v <- sample {call}\n    return v\nexport p\n"
     )
     with pytest.raises((QiecDiagnosticError, CompileError)) as caught:
         _ = loads(source).qiec

@@ -110,7 +110,7 @@ def test_incomplete_retained_joint_is_refused_before_ordinary_replay(
 ):
     source = SOURCE.replace(
         "    observe y",
-        "    sample a <- Normal(loc=0.0,scale=1.0)\n    sample b <- Normal(loc=a,scale=1.0)\n    observe y",
+        "    let a <- sample Normal(loc=0.0,scale=1.0)\n    let b <- sample Normal(loc=a,scale=1.0)\n    observe y",
     )
     bound = Model(source).bind({"y": torch.zeros(2)})
     fitted = ModelFit(

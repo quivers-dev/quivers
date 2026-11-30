@@ -22,7 +22,7 @@ object Two : FinSet 2
 
 program trial(w : Tensor[Real]([Two]), m : Tensor[Real]([Two])) : One -> One
     marginalize component <- Categorical(probs=w)
-        sample y <- Normal(loc=m[component], scale=0.5)
+        let y <- sample Normal(loc=m[component], scale=0.5)
     return y
 
 export trial

@@ -26,7 +26,7 @@ object Out:Real 1
 program model(s:Real,rho:Real):Out->Out
     let loc=factor i:D in 0.1*real(i)
     let L=factor i:D, j:D in select(i==j,s,select(i>j,rho,0.0))
-    sample b:G <- MultivariateNormal(loc=loc,scale_tril=L) [over=D,iid_over=G]
+    let b:G <- sample MultivariateNormal(loc=loc,scale_tril=L) [over=D,iid_over=G]
     return b
 export model
 """
@@ -440,7 +440,7 @@ def test_layout_preserves_distinct_raw_sites_and_sums_joint_member_widths(coordi
 def test_plated_parameter_layout_keeps_integer_validation_before_float_packing():
     source = """object G:FinSet 2
 program model(n:Tensor[Int]([G]),p:Tensor[Real]([G])):G->G
-    sample y:G<-Binomial(total_count=n,probs=p)
+    let y:G <- sample Binomial(total_count=n,probs=p)
     return y
 export model
 """

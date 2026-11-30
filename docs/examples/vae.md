@@ -61,7 +61,7 @@ morphism decoder : Latent -> ObsSpace [param_source=mlp(32)] ~ Normal
 define reconstruct = encoder >> decoder
 
 program vae : Row -> ObsSpace
-    sample z : Row <- Normal(loc=0.0, scale=1.0) [over=Latent]
+    let z : Row <- sample Normal(loc=0.0, scale=1.0) [over=Latent]
     observe y : Row <- decoder(z)
     return y
 
@@ -83,7 +83,7 @@ The network weights are point estimates, not random variables. Only $z$ and $y$ 
 
 `morphism decoder : Latent -> ObsSpace [param_source=mlp(32)] ~ Normal` declares the decoder as a single conditional-Normal [kernel](https://en.wikipedia.org/wiki/Markov_kernel). The [`MLPSource`](../api/continuous/param_source.md#quivers.continuous.param_source.MLPSource) behind it maps a code through one tanh layer of width 32 to a mean and a log-scale for each of the five observation coordinates, so the hidden layer is deterministic and the only randomness is the Normal draw at the output. `encoder` is the same construction in the other direction, from an observation to a mean and log-scale for each code coordinate.
 
-`program vae : Row -> ObsSpace` is the generative model. `sample z : Row <- Normal(loc=0.0, scale=1.0) [over=Latent]` draws one standard-Normal code per row, and `observe y : Row <- decoder(z)` scores each row's observation under the decoder at that row's code. `define reconstruct = encoder >> decoder` is the composite kernel from an observation to the distribution of its reconstruction. The four exports make `prog.encoder`, `prog.decoder` and `prog.reconstruct` available next to the program, and all of them share one set of network weights.
+`program vae : Row -> ObsSpace` is the generative model. `let z : Row <- sample Normal(loc=0.0, scale=1.0) [over=Latent]` draws one standard-Normal code per row, and `observe y : Row <- decoder(z)` scores each row's observation under the decoder at that row's code. `define reconstruct = encoder >> decoder` is the composite kernel from an observation to the distribution of its reconstruction. The four exports make `prog.encoder`, `prog.decoder` and `prog.reconstruct` available next to the program, and all of them share one set of network weights.
 
 The declared `encoder` is the variational posterior. [`AmortizedGuide`](../api/inference/guide.md#quivers.inference.guides.AmortizedGuide) takes the program, its observed sites, and a map from each latent site to the morphism that proposes it and the datum it reads, here `{"z": (encoder, "y")}`: it draws `z` from `encoder(y)` row by row and scores the draw under the same kernel, so one set of encoder weights serves every observation, $q(z_n \mid y_n) = \mathrm{encoder}(y_n)$. The guide's parameters are the encoder's own, and [`SVI`](../api/inference/svi.md#quivers.inference.svi.SVI) (stochastic variational inference) with the [`ELBO`](../api/inference/elbo.md) objective optimizes them together with the decoder's weights (the program's parameters), which is Kingma and Welling's training procedure. `guide.observe` points the same guide at new observations, which is how the held-out checks below get the posterior of data the networks never saw.
 

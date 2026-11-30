@@ -20,12 +20,12 @@ object Group : FinSet 2
 object Val : Real 1
 
 program part(tau : Real) : Row -> Val
-    sample effect : Group <- Normal(loc=0.0, scale=tau)
+    let effect : Group <- sample Normal(loc=0.0, scale=tau)
     let row_effect = effect[group_idx]
     return row_effect
 
 program caller : Row -> Val
-    sample a <- part(0.7)
+    let a <- program part(0.7)
     observe y : Row <- Normal(loc=a, scale=1.0)
     return y
 

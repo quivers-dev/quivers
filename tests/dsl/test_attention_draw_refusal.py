@@ -32,7 +32,7 @@ morphism attn : Latent -> Latent [param_source=attention] ~ Normal
 morphism lm_head : Latent -> Token ~ Categorical
 define layer = tok_embed >> attn
 program lm : Token -> Token
-    sample h <- layer
+    let h <- apply layer
     observe next_token <- lm_head(h)
     return next_token
 export lm
@@ -42,7 +42,7 @@ _DIRECT = """
 object Latent : Real 8
 morphism attn : Latent -> Latent [param_source=attention] ~ Normal
 program p : Latent -> Latent
-    sample h <- attn
+    let h <- sample attn
     return h
 export p
 """

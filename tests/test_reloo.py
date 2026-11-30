@@ -139,7 +139,7 @@ def test_existing_source_and_formula_recipes_feed_the_same_exact_refit_adapter(s
         specification = Model("""object Row : FinSet _
 object Out : Real 1
 program regression(y: Tensor[Real]([Row])) : Row -> Out
-    sample intercept <- Normal(loc=0.0, scale=1.0)
+    let intercept <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Normal(loc=intercept, scale=1.0)
     return intercept
 export regression

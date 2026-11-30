@@ -73,7 +73,7 @@ def test_checked_matrix_normal_retains_rectangular_event_axes(
 object Rows : FinSet {rows}
 object Cols : FinSet {cols}
 program p(loc:Tensor[Real]([Rows,Cols]), U:Tensor[Real]([Rows,Rows]), V:Tensor[Real]([Cols,Cols])) : Out -> Out
-    sample M <- MatrixNormal(loc=loc,row_covariance=U,col_covariance=V){axes}
+    let M <- sample MatrixNormal(loc=loc,row_covariance=U,col_covariance=V){axes}
     return M
 export p
 """

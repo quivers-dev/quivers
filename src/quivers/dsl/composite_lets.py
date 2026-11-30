@@ -29,6 +29,7 @@ from quivers.dsl.ast_nodes import (
     MarginalizeStep,
     Module,
     MorphismDecl,
+    MorphismParam,
     ObjectExpr,
     ObjectProduct,
     ObserveStep,
@@ -106,6 +107,87 @@ class _ParallelLeaf(_ChainElem):
     kind: Literal["parallel"] = "parallel"
 
 
+class ModelBindError(StepResolutionError):
+    """A model bind names a term outside its operation's namespace."""
+
+    def __init__(self, step: SampleStep, expected: str) -> None:
+        self.step = step
+        super().__init__(
+            "qvr-expand",
+            ["program:model-bind"],
+            explanation=(f"{step.morphism!r} requires `<- {expected}` in this scope"),
+        )
+
+
+def _validate_draw_operations(
+    steps: tuple[ProgramStep, ...],
+    program: _Program,
+    morphism_formals: frozenset[str],
+) -> None:
+    for step in steps:
+        if isinstance(step, MarginalizeStep):
+            _validate_draw_operations(step.scope, program, morphism_formals)
+        if not isinstance(step, SampleStep):
+            continue
+        name = step.morphism
+        if name in morphism_formals or (
+            name in program.lets
+            and _resolve_to_chain(
+                name, morphisms=dict(program.morphisms), lets=program.lets
+            )
+        ):
+            expected = "apply"
+        elif name in program.programs:
+            expected = "program"
+        else:
+            expected = "sample"
+        if step.operation != expected:
+            raise ModelBindError(step, expected)
+
+
+def _morphism_formals(declaration: ProgramDecl) -> frozenset[str]:
+    return frozenset(
+        parameter.name
+        for parameter in declaration.type_params or ()
+        if isinstance(parameter, MorphismParam)
+    )
+
+
+def validate_model_binds(module: Module) -> None:
+    """Check each explicit model operation against its source namespace."""
+    morphisms, lets, programs = _model_tables(module)
+    for declaration in programs.values():
+        program = _Program(morphisms, lets, programs, (), ())
+        _validate_draw_operations(
+            declaration.draws,
+            program,
+            _morphism_formals(declaration),
+        )
+
+
+def _model_tables(
+    module: Module,
+) -> tuple[dict[str, MorphismDecl], dict[str, Expr], dict[str, ProgramDecl]]:
+    return (
+        {
+            name: statement
+            for statement in module.statements
+            if isinstance(statement, MorphismDecl)
+            for name in statement.names
+        },
+        {
+            statement.name: statement.expr
+            for statement in module.statements
+            if isinstance(statement, DefineDecl)
+        },
+        {
+            statement.name: statement
+            for statement in module.statements
+            if isinstance(statement, ProgramDecl)
+        },
+    )
+
+
 def expand_composite_lets(
     module: Module,
     *,
@@ -132,18 +214,8 @@ def expand_composite_lets(
     accepted so callers can name the backend they are compiling for
     without the pass branching on it.
     """
-    morphism_table: dict[str, MorphismDecl] = {
-        name: s
-        for s in module.statements
-        if isinstance(s, MorphismDecl)
-        for name in s.names
-    }
-    let_table: dict[str, Expr] = {
-        s.name: s.expr for s in module.statements if isinstance(s, DefineDecl)
-    }
-    program_table: dict[str, ProgramDecl] = {
-        s.name: s for s in module.statements if isinstance(s, ProgramDecl)
-    }
+    validate_model_binds(module)
+    morphism_table, let_table, program_table = _model_tables(module)
 
     del target
     declared = set(morphism_table)
@@ -158,8 +230,9 @@ def expand_composite_lets(
                 _domain_names(stmt),
                 _domain_factors(stmt.domain),
             )
-            _refuse_cell_uses(stmt.draws, program_table)
-            new_draws = _expand_draws(stmt.draws, program)
+            morphism_formals = _morphism_formals(stmt)
+            refuse_program_cell_calls(stmt.draws, program_table, morphism_formals)
+            new_draws = _expand_draws(stmt.draws, program, morphism_formals)
             refuse_marginal_chain_reads(tuple(new_draws), stmt.return_vars)
             # A scan's step program is declared before the program that
             # scans with it, so a consumer reading in order sees it.
@@ -332,7 +405,7 @@ def expand_program_scans(
 ) -> tuple[tuple[ProgramStep, ...], dict[str, ProgramDecl]]:
     """Expand the draws of one program that run a scan.
 
-    A ``sample`` or ``observe`` step whose morphism resolves to a chain
+    A static application or an observation whose morphism resolves to a chain
     with a ``scan`` is rewritten exactly as
     [`expand_composite_lets`][quivers.dsl.composite_lets.expand_composite_lets]
     rewrites it: a ``let h = scan(step, xs)`` over a step program, with
@@ -355,25 +428,11 @@ def expand_program_scans(
         and the step programs the expansion declared, by
         name, each after the step programs it scans with.
     """
-    morphisms: dict[str, MorphismDecl] = {
-        name: statement
-        for statement in module.statements
-        if isinstance(statement, MorphismDecl)
-        for name in statement.names
-    }
-    lets: dict[str, Expr] = {
-        statement.name: statement.expr
-        for statement in module.statements
-        if isinstance(statement, DefineDecl)
-    }
-    programs: dict[str, ProgramDecl] = {
-        statement.name: statement
-        for statement in module.statements
-        if isinstance(statement, ProgramDecl)
-    }
+    morphisms, lets, programs = _model_tables(module)
     declared = set(programs)
-    _refuse_cell_uses(declaration.draws, programs)
-    if not _selects(declaration.draws, morphisms, lets, _scans):
+    morphism_formals = _morphism_formals(declaration)
+    refuse_program_cell_calls(declaration.draws, programs, morphism_formals)
+    if not _selects(declaration.draws, morphisms, lets, morphism_formals, _scans):
         return declaration.draws, {}
     program = _Program(
         morphisms,
@@ -385,6 +444,7 @@ def expand_program_scans(
     draws = _expand_draws(
         declaration.draws,
         program,
+        morphism_formals,
         select=_scans,
     )
     refuse_marginal_chain_reads(draws, declaration.return_vars)
@@ -398,6 +458,7 @@ def _selects(
     draws: tuple[ProgramStep, ...],
     morphisms: dict[str, MorphismDecl],
     lets: dict[str, Expr],
+    morphism_formals: frozenset[str],
     select: Callable[[tuple[_ChainElem, ...]], bool],
 ) -> bool:
     """Whether some draw of a body resolves to a chain a predicate selects.
@@ -410,6 +471,8 @@ def _selects(
         The morphism table.
     lets : dict[str, Expr]
         The define table.
+    morphism_formals : frozenset[str]
+        Lexical morphism formals that still await substitution.
     select : Callable[[tuple[_ChainElem, ...]], bool]
         The predicate.
 
@@ -421,9 +484,12 @@ def _selects(
     """
     for step in draws:
         if isinstance(step, MarginalizeStep):
-            if _selects(step.scope, morphisms, lets, select):
+            if _selects(step.scope, morphisms, lets, morphism_formals, select):
                 return True
-        elif isinstance(step, (SampleStep, ObserveStep)):
+        elif (
+            isinstance(step, (SampleStep, ObserveStep))
+            and step.morphism not in morphism_formals
+        ):
             chain = _resolve_to_chain(
                 step.morphism, morphisms=dict(morphisms), lets=lets
             )
@@ -459,6 +525,7 @@ def _scans(chain: tuple[_ChainElem, ...]) -> bool:
 def _expand_draws(
     draws: tuple[ProgramStep, ...],
     program: _Program,
+    morphism_formals: frozenset[str],
     select: Callable[[tuple[_ChainElem, ...]], bool] | None = None,
 ) -> tuple[ProgramStep, ...]:
     """Expand every SampleStep / ObserveStep whose morphism slot
@@ -477,6 +544,8 @@ def _expand_draws(
         The steps.
     program
         The enclosing program's expansion.
+    morphism_formals
+        Lexical morphism formals that still await substitution.
     select
         Which chains' expansions replace their steps; ``None`` selects
         every chain. A chain not selected is still expanded, so the
@@ -493,14 +562,19 @@ def _expand_draws(
     out: list[ProgramStep] = []
     for step in draws:
         if isinstance(step, MarginalizeStep):
-            scope_expanded = _expand_draws(step.scope, program, select)
+            scope_expanded = _expand_draws(
+                step.scope, program, morphism_formals, select
+            )
             if scope_expanded is step.scope:
                 out.append(step)
             else:
                 any_changed = True
                 out.append(step.with_(scope=scope_expanded))
             continue
-        if isinstance(step, (SampleStep, ObserveStep)):
+        if (
+            isinstance(step, (SampleStep, ObserveStep))
+            and step.morphism not in morphism_formals
+        ):
             chain = _resolve_to_chain(
                 step.morphism,
                 morphisms=program.morphisms,
@@ -870,7 +944,7 @@ def _refuse_program_leaves(
 ) -> None:
     """Refuse a chain that composes a program other than as a scan's cell.
 
-    A program composes with ``sample y <- p(x)``, or runs at every
+    A program composes with ``let y <- program p(x)``, or runs at every
     position as the cell of ``scan(p)``. Composed with ``>>``, repeated
     with ``repeat``, stacked with ``stack``, or bundled with ``fan`` or
     ``@``, it would be read as a host function of its input, which it
@@ -905,7 +979,7 @@ def _refuse_program_leaves(
                     f"the morphism {step.morphism!r} drawn at line {step.line} "
                     f"composes the program {elem.name!r} with `>>`, `repeat`, "
                     f"`stack`, `fan`, or `@`; a program composes by drawing "
-                    f"from it, `sample y <- {elem.name}(x)`, or runs at every "
+                    f"from it, `let y <- program {elem.name}(x)`, or runs at every "
                     f"position as the cell of `scan({elem.name})`"
                 ),
             )
@@ -956,7 +1030,7 @@ def _refuse_sequence_function_leaves(
                 f"composes {name!r}, which reads a whole sequence at once, in "
                 f"a chain or a scan that applies it one position at a time; "
                 f"bind the sequence and apply it in a let, as in "
-                f"`sample xs <- states` then `let ys = {name}(xs)`"
+                f"`let xs <- apply states` then `let ys = {name}(xs)`"
             ),
         )
 
@@ -1398,8 +1472,10 @@ def refuse_marginal_chain_reads(
             )
 
 
-def _refuse_cell_uses(
-    draws: tuple[ProgramStep, ...], programs: dict[str, ProgramDecl]
+def refuse_program_cell_calls(
+    draws: tuple[ProgramStep, ...],
+    programs: dict[str, ProgramDecl],
+    morphism_formals: frozenset[str] = frozenset(),
 ) -> None:
     """Refuse every draw or call of a cell that returns a marginalized latent.
 
@@ -1409,6 +1485,8 @@ def _refuse_cell_uses(
         A program body, searched through marginalization scopes.
     programs : dict[str, ProgramDecl]
         The module's programs by name.
+    morphism_formals : frozenset[str]
+        Lexical morphism formals that still await substitution.
 
     Raises
     ------
@@ -1418,8 +1496,11 @@ def _refuse_cell_uses(
     """
     for step in draws:
         if isinstance(step, MarginalizeStep):
-            _refuse_cell_uses(step.scope, programs)
-        else:
+            refuse_program_cell_calls(step.scope, programs, morphism_formals)
+        elif not (
+            isinstance(step, (SampleStep, ObserveStep))
+            and step.morphism in morphism_formals
+        ):
             _refuse_cell_use(step, programs)
 
 
@@ -1445,12 +1526,18 @@ def _refuse_cell_use(step: ProgramStep, programs: dict[str, ProgramDecl]) -> Non
     elif isinstance(step, CallStep):
         name = step.call.callee
     cell = programs.get(name) if name is not None else None
-    if cell is not None and returns_marginalized_latent(cell):
+    if cell is not None:
+        refuse_standalone_cell(cell, step.line)
+
+
+def refuse_standalone_cell(cell: ProgramDecl, line: int) -> None:
+    """Refuse a concrete call of a program that only runs as a scan cell."""
+    if returns_marginalized_latent(cell):
         raise StepResolutionError(
             "qvr-expand",
             [f"scan:marginal:entry:{cell.name}"],
             explanation=(
-                f"the step at line {step.line} runs {cell.name!r}, which returns "
+                f"the step at line {line} runs {cell.name!r}, which returns "
                 f"the latent it marginalizes and so has no value of its own; it "
                 f"runs only as the cell of `scan({cell.name}, init=p)`"
             ),

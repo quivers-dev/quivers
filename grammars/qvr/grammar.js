@@ -100,6 +100,7 @@ module.exports = grammar({
       $.indexed_family_decl,
       $.effect_decl,
       $.effect_instance_decl,
+      $.effect_law_owner_decl,
       $.effect_law_decl,
       $.scoped_operation_decl,
       $.handler_decl,
@@ -229,8 +230,29 @@ module.exports = grammar({
     effect_law_decl: $ => seq(
       optional(field('docs', $.doc_comment_group)),
       'effect_law',
-      field('name', $.identifier),
+      field('name', choice($.identifier, alias('for', $.identifier))),
       field('options', $.option_block),
+      $._newline,
+    ),
+
+    effect_law_owner_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'effect_law',
+      'for',
+      field('owner', $.identifier),
+      $._newline,
+      $._indent,
+      repeat1(choice(field('estimators', $.effect_site_estimator), $._newline)),
+      $._dedent,
+    ),
+
+    effect_site_estimator: $ => seq(
+      'estimator',
+      field('name', $.identifier),
+      'at',
+      field('site', $.string),
+      '=',
+      field('method', $.identifier),
       $._newline,
     ),
 
@@ -1786,10 +1808,19 @@ module.exports = grammar({
     ),
 
     sample_step: $ => seq(
-      'sample',
+      'let',
+      $._model_draw_binder,
+      field('operation', $.identifier),
+      $._model_draw_tail,
+    ),
+
+    _model_draw_binder: $ => seq(
       field('vars', $._var_pattern),
       optional(seq(':', field('index', $._object_expr))),
       '<-',
+    ),
+
+    _model_draw_tail: $ => seq(
       field('morphism', $.identifier),
       optional($._program_arguments),
       optional(field('options', $.option_block)),
@@ -1834,8 +1865,7 @@ module.exports = grammar({
     // program's row.
     call_step: $ => seq(
       'let',
-      field('name', $.identifier),
-      '<-',
+      $._model_draw_binder,
       field('call', $.qiec_call_computation),
     ),
 

@@ -3,7 +3,7 @@
 # its scale takes the reciprocal of every row.
 object Resp : FinSet 4
 program regress : Resp -> Resp
-    sample nu <- Gamma(concentration=2.0, rate=0.5)
+    let nu <- sample Gamma(concentration=2.0, rate=0.5)
     let rate = nu / x
     observe y : Resp <- Gamma(concentration=nu, rate=rate)
     return y

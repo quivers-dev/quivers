@@ -6,9 +6,9 @@ object Row : FinSet 4
 object Val : Real 1
 
 program rows : Row -> Val
-    sample a : Group <- Normal(loc=0.0, scale=1.0)
+    let a : Group <- sample Normal(loc=0.0, scale=1.0)
     let table = factor g : Group, k : Class in real(k) * sigmoid(a[g]) + (1.0 - real(k)) * (1.0 - sigmoid(a[g]))
-    sample group : Row <- Categorical(probs=[0.25, 0.75])
+    let group : Row <- sample Categorical(probs=[0.25, 0.75])
     let row_table = table[group]
     observe y : Row <- Categorical(probs=row_table)
     return a

@@ -24,14 +24,14 @@ morphism transition : State -> State ~ Normal
 morphism emission : State -> Obs ~ Normal
 
 program step(u_t, s_prev) : Tick * State -> State
-    sample s <- transition(s_prev)
+    let s <- sample transition(s_prev)
     observe o <- emission(s)
     return s
 
 define run_all = scan(step)
 
 program continuous_hmm : Tick -> State
-    sample s_last <- run_all
+    let s_last <- apply run_all
     return s_last
 
 export continuous_hmm

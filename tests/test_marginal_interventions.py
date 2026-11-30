@@ -73,8 +73,8 @@ object A : FinSet 2
 object Val : Real 1
 
 program pair : Row -> Val
-    sample mu : A <- Normal(loc=0.0, scale=1.0)
-    sample pa : A <- HalfNormal(scale=1.0)
+    let mu : A <- sample Normal(loc=0.0, scale=1.0)
+    let pa : A <- sample HalfNormal(scale=1.0)
     marginalize a : A <- Categorical(probs=pa) [over=G]
         observe y : Row <- Normal(loc=mu[a], scale=1.0) [via=idx]
         observe w : Row <- Normal(loc=mu[a], scale=0.5) [via=jdx]
@@ -315,10 +315,10 @@ object B : FinSet 3
 object Val : Real 1
 
 program nest : Row -> Val
-    sample mu : A <- Normal(loc=0.0, scale=1.0)
-    sample nu : B <- Normal(loc=0.0, scale=1.0)
-    sample pa : A <- HalfNormal(scale=1.0)
-    sample pb : B <- HalfNormal(scale=1.0)
+    let mu : A <- sample Normal(loc=0.0, scale=1.0)
+    let nu : B <- sample Normal(loc=0.0, scale=1.0)
+    let pa : A <- sample HalfNormal(scale=1.0)
+    let pb : B <- sample HalfNormal(scale=1.0)
     marginalize a : A <- Categorical(probs=pa) [over=G]
         marginalize b : B <- Categorical(probs=pb) [over=G]
             let loc_y = mu[a] + nu[b]
@@ -396,8 +396,8 @@ object A : FinSet 3
 object Val : Real 1
 
 program shared : Row -> Val
-    sample mu : A <- Normal(loc=0.0, scale=1.0)
-    sample pa : A <- HalfNormal(scale=1.0)
+    let mu : A <- sample Normal(loc=0.0, scale=1.0)
+    let pa : A <- sample HalfNormal(scale=1.0)
     marginalize a : A <- Categorical(probs=pa)
         observe y : Row <- Normal(loc=mu[a], scale=1.0)
     let after = 2.0 * y
@@ -463,8 +463,8 @@ object A : FinSet 2
 object Val : Real 1
 
 program by_row : Row -> Val
-    sample mu : A <- Normal(loc=0.0, scale=1.0)
-    sample pa : A <- HalfNormal(scale=1.0)
+    let mu : A <- sample Normal(loc=0.0, scale=1.0)
+    let pa : A <- sample HalfNormal(scale=1.0)
     marginalize a : A <- Categorical(probs=pa) [over=Row]
         observe y : Row <- Normal(loc=mu[a], scale=1.0) [via=idx]
     return mu
@@ -489,8 +489,8 @@ object A : FinSet 2
 object Val : Real 1
 
 program indexed : Row -> Val
-    sample mu : A <- Normal(loc=0.0, scale=1.0)
-    sample pa : Row <- Beta(concentration1=1.0, concentration0=1.0)
+    let mu : A <- sample Normal(loc=0.0, scale=1.0)
+    let pa : Row <- sample Beta(concentration1=1.0, concentration0=1.0)
     marginalize z : Row <- Bernoulli(probs=pa)
         let loc_y = mu[0] + real(z) * 1.5
         observe y : Row <- Normal(loc=loc_y, scale=1.0) [weights=power]
@@ -713,8 +713,8 @@ object A : FinSet 2
 object Val : Real 1
 
 program two : Row -> Val
-    sample mu : A <- Normal(loc=0.0, scale=1.0)
-    sample pa : A <- HalfNormal(scale=1.0)
+    let mu : A <- sample Normal(loc=0.0, scale=1.0)
+    let pa : A <- sample HalfNormal(scale=1.0)
     marginalize a : A <- Categorical(probs=pa) [over=G]
         observe y : Row <- Normal(loc=mu[a], scale=1.0) [via=idx]
         observe w : Col <- Normal(loc=mu[a], scale=0.5) [via=jdx]
@@ -767,10 +767,10 @@ object B : FinSet 2
 object Val : Real 1
 
 program nested_plates : Row -> Val
-    sample mu : A <- Normal(loc=0.0, scale=1.0)
-    sample nu : B <- Normal(loc=0.0, scale=1.0)
-    sample pa : A <- HalfNormal(scale=1.0)
-    sample pb : B <- HalfNormal(scale=1.0)
+    let mu : A <- sample Normal(loc=0.0, scale=1.0)
+    let nu : B <- sample Normal(loc=0.0, scale=1.0)
+    let pa : A <- sample HalfNormal(scale=1.0)
+    let pb : B <- sample HalfNormal(scale=1.0)
     marginalize a : A <- Categorical(probs=pa) [over=G]
         marginalize b : B <- Categorical(probs=pb) [over=[G, H]]
             observe y : Row <- Normal(loc=nu[b], scale=1.0) [via=[g, h]]

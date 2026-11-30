@@ -12,7 +12,7 @@ _PROGRAM = """
 object Obs : FinSet 4
 
 program public_model : Obs -> Obs
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 
 export public_model

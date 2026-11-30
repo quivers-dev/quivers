@@ -50,9 +50,9 @@ object Resp : FinSet 200
 object Weights : Real 3
 
 program gmm(alpha : Real) : Resp -> Weights
-    sample probs <- Dirichlet(concentration=alpha) [over=Component]
-    sample mu : Component <- Normal(loc=0.0, scale=5.0)
-    sample sigma : Component <- HalfNormal(scale=1.0)
+    let probs <- sample Dirichlet(concentration=alpha) [over=Component]
+    let mu : Component <- sample Normal(loc=0.0, scale=5.0)
+    let sigma : Component <- sample HalfNormal(scale=1.0)
 
     observe r : Resp <- MixtureNormal(weights=probs, loc=mu, scale=sigma)
 
@@ -83,11 +83,11 @@ the fitted locations.
 
 The three `sample` steps draw the shared per-component parameters:
 
-- `sample probs <- Dirichlet(alpha) [over=Component]` draws the mixing weights as a single point on the `Component` simplex. `over=Component` names the family's event axis (Dirichlet event-rank 1).
-- `sample mu : Component <- Normal(0.0, 5.0)` draws the $K$ component locations as [plate](https://en.wikipedia.org/wiki/Plate_notation)-bound continuous latents, one per component.
-- `sample sigma : Component <- HalfNormal(1.0)` draws the $K$ positive component scales the same way.
+- `let probs <- sample Dirichlet(concentration=alpha) [over=Component]` draws the mixing weights as a single point on the `Component` simplex. `over=Component` names the family's event axis (Dirichlet event-rank 1).
+- `let mu : Component <- sample Normal(loc=0.0, scale=5.0)` draws the $K$ component locations as [plate](https://en.wikipedia.org/wiki/Plate_notation)-bound continuous latents, one per component.
+- `let sigma : Component <- sample HalfNormal(scale=1.0)` draws the $K$ positive component scales the same way.
 
-`observe r : Resp <- MixtureNormal(probs, mu, sigma)` scores each observed row against the $K$-component mixture the three shared vectors define. `MixtureNormal` takes the mixing weights, the locations, and the scales as three per-component vectors, each broadcast across every row of the `Resp` plate, and returns the per-row marginal $\sum_k \mathrm{probs}[k]\,\mathcal{N}(r_n;\,\mu[k],\,\sigma[k])$ in closed form. No component-assignment latent is sampled: the mixture likelihood integrates it out.
+`observe r : Resp <- MixtureNormal(weights=probs, loc=mu, scale=sigma)` scores each observed row against the $K$-component mixture the three shared vectors define. `MixtureNormal` takes the mixing weights, the locations, and the scales as three per-component vectors, each broadcast across every row of the `Resp` plate, and returns the per-row marginal $\sum_k \mathrm{probs}[k]\,\mathcal{N}(r_n;\,\mu[k],\,\sigma[k])$ in closed form. No component-assignment latent is sampled: the mixture likelihood integrates it out.
 
 `return probs` projects the program's joint [kernel](https://en.wikipedia.org/wiki/Markov_kernel) onto the mixing-weight site.
 

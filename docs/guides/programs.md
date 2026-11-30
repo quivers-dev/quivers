@@ -22,14 +22,14 @@ write programs in the same sequential style [@bingham2019pyro; @phan2019numpyro]
 <!-- compile: false -->
 ```qvr
 program name : domain -> codomain
-    sample x_1 <- morphism_1
-    sample x_2 <- morphism_2(x_1)
+    let x_1 <- sample morphism_1
+    let x_2 <- sample morphism_2(x_1)
     let y = x_1 + x_2
     observe z <- morphism_3(y)
     return y
 ```
 
-Each `sample ... <- ...` step draws from a conditional distribution and binds the
+Each `let x <- sample F(...)` step draws from a conditional distribution and binds the
 result, and `observe` scores an observed value instead of drawing it.
 
 ## Program structure
@@ -84,20 +84,20 @@ Each row of a program's input is one independent run
 
 A draw gives a random value a name for the later steps, as Pyro's `sample` does
 [@pyroIntroduction]. In
-[`sample y <- f(x)`](../reference/qvr/probabilistic-programs.md#step-reference), `y` is
+[`let y <- program f(x)`](../reference/qvr/probabilistic-programs.md#step-reference), `y` is
 drawn given the particular value of `x` drawn earlier in the same run, and running the
 program again draws new values. A draw takes a morphism with no arguments, a morphism
 applied to earlier names, or several names at once from a morphism into a product:
 
 <!-- compile: false -->
 ```qvr
-sample x <- prior_f
-sample y <- likelihood_f(x)
-sample (u, v) <- joint_f(z, w)
+let x <- sample prior_f
+let y <- sample likelihood_f(x)
+let (u, v) <- sample joint_f(z, w)
 ```
 
 In the last form the names are bound to the components of the product in order. A
-draw over a plate, `sample v : A <- F(args)`, draws one value per element of `A`
+draw over a plate, `let v : A <- sample F(args)`, draws one value per element of `A`
 ([plates](dsl-programs-and-lets.md#indexed-bind-plate)).
 
 ## Let steps
@@ -261,7 +261,7 @@ object Z : Real 1
 morphism g : A * B -> Z ~ Normal
 
 program f(a_val, b_val) : A * B -> Z
-    sample z <- g(a_val, b_val)
+    let z <- sample g(a_val, b_val)
     return z
 
 export f
@@ -280,9 +280,9 @@ object Unit : FinSet 1
 object R1 : Real 1
 
 program model : Unit -> R1
-    sample mu <- Normal(loc=0.0, scale=1.0)
-    sample sigma <- LogNormal(loc=0.0, scale=1.0)
-    sample y <- Normal(loc=mu, scale=sigma)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    let sigma <- sample LogNormal(loc=0.0, scale=1.0)
+    let y <- sample Normal(loc=mu, scale=sigma)
     return y
 
 export model
@@ -314,13 +314,13 @@ morphism some_morphism : X -> Y ~ Normal
 morphism g : Y * Y -> Z ~ Normal
 
 program sub : X -> Y * Y
-    sample a <- some_morphism
-    sample b <- some_morphism
+    let a <- sample some_morphism
+    let b <- sample some_morphism
     return (a, b)
 
 program main : X -> Z
-    sample (u, v) <- sub
-    sample w <- g(u, v)
+    let (u, v) <- program sub
+    let w <- sample g(u, v)
     return w
 
 export main
@@ -354,7 +354,7 @@ source. The step records are:
 
 | Record | Source form | Fields |
 |---|---|---|
-| [`Draw`](../api/continuous/program_steps.md#quivers.continuous.program_steps.Draw) | `sample x <- f(a, b)` | `names`, `morphism`, `args` |
+| [`Draw`](../api/continuous/program_steps.md#quivers.continuous.program_steps.Draw) | `let x <- program f(a, b)` | `names`, `morphism`, `args` |
 | [`Observe`](../api/continuous/program_steps.md#quivers.continuous.program_steps.Observe) | `observe y <- f(a, b)` | `names`, `morphism`, `args`, and `law` inside a `marginalize` block |
 | [`Let`](../api/continuous/program_steps.md#quivers.continuous.program_steps.Let) | `let w = expression` | `name`, `value`, `batched` |
 | [`Score`](../api/continuous/program_steps.md#quivers.continuous.program_steps.Score) | a `marginalize` block | `name`, `score`, `role`, `batched`, `units` |
@@ -376,7 +376,7 @@ from a `make_fixed_*` factory such as
 [`make_fixed_normal`](../api/continuous/inline.md#quivers.continuous.inline.make_fixed_normal),
 a family whose parameters are bindings is a
 [`MixedInlineDistribution`](../api/continuous/inline.md#quivers.continuous.inline.MixedInlineDistribution)
-over the stacked arguments, a draw over a plate `sample v : A <- F(...)` is a
+over the stacked arguments, a draw over a plate `let v : A <- sample F(...)` is a
 [`PlateDraw`](../api/continuous/plate.md#quivers.continuous.plate.PlateDraw) of one
 draw per element of `A`, and a plated observe is a
 [`VectorisedObserve`](../api/continuous/plate.md#quivers.continuous.plate.VectorisedObserve).
@@ -410,8 +410,8 @@ object Row : FinSet 6
 object Val : Real 1
 
 program model : Row -> Val
-    sample mu : Group <- Normal(loc=0.0, scale=1.0)
-    sample sigma <- HalfNormal(scale=1.0)
+    let mu : Group <- sample Normal(loc=0.0, scale=1.0)
+    let sigma <- sample HalfNormal(scale=1.0)
     let m = mu[group]
     observe y : Row <- Normal(loc=m, scale=sigma)
     return y
@@ -432,12 +432,12 @@ built = MonadicProgram(
     Row,
     Val,
     steps=[
-        # sample mu : Group <- Normal(0, 1), one mean per group
+        # let mu : Group <- sample Normal(0, 1), one mean per group
         Draw(
             names=("mu",),
             morphism=PlateDraw(3, make_fixed_normal(0.0, 1.0, Val), domain=Unit),
         ),
-        # sample sigma <- HalfNormal(1)
+        # let sigma <- sample HalfNormal(1)
         Draw(names=("sigma",), morphism=make_fixed_halfnormal(1.0, Val)),
         # observe y : Row <- Normal(mu[group], sigma)
         Observe(

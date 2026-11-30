@@ -415,7 +415,7 @@ def test_target_refusal_is_located_and_unrelated_export_remains_available() -> N
         + """\
 
 program independent : Token -> Token
-    sample z <- Normal(loc=0.0, scale=1.0)
+    let z <- sample Normal(loc=0.0, scale=1.0)
     return z
 """
     )

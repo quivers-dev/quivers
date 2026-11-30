@@ -43,13 +43,13 @@ object LeafProb : Real 4
 # of leaf probabilities, one real coordinate per class.
 
 program tree_categorical : Resp -> LeafProb
-    sample a_root <- Normal(loc=0.0, scale=1.5)
-    sample a_left <- Normal(loc=0.0, scale=1.5)
-    sample a_right <- Normal(loc=0.0, scale=1.5)
-    sample sigma_v <- HalfNormal(scale=1.0)
-    sample e_root : Verb <- Normal(loc=0.0, scale=1.0)
-    sample e_left : Verb <- Normal(loc=0.0, scale=1.0)
-    sample e_right : Verb <- Normal(loc=0.0, scale=1.0)
+    let a_root <- sample Normal(loc=0.0, scale=1.5)
+    let a_left <- sample Normal(loc=0.0, scale=1.5)
+    let a_right <- sample Normal(loc=0.0, scale=1.5)
+    let sigma_v <- sample HalfNormal(scale=1.0)
+    let e_root : Verb <- sample Normal(loc=0.0, scale=1.0)
+    let e_left : Verb <- sample Normal(loc=0.0, scale=1.0)
+    let e_right : Verb <- sample Normal(loc=0.0, scale=1.0)
 
     let eta_root = a_root + sigma_v * e_root
     let eta_left = a_left + sigma_v * e_left

@@ -688,7 +688,7 @@ def test_proof_target_refusal_is_reached_only_by_its_own_entry(cap_option: str) 
         + QUERY[: QUERY.index("export assess")]
         + """
 program independent : Token -> Result
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 """
     )

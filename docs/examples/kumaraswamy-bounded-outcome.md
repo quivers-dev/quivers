@@ -53,9 +53,9 @@ object Resp : FinSet 200
 object Val : Real 1
 
 program kumaraswamy_regression : Resp -> Val
-    sample b <- HalfNormal(scale=2.0)
-    sample gamma_0 <- Normal(loc=0.0, scale=1.0)
-    sample gamma_1 <- Normal(loc=0.0, scale=1.0)
+    let b <- sample HalfNormal(scale=2.0)
+    let gamma_0 <- sample Normal(loc=0.0, scale=1.0)
+    let gamma_1 <- sample Normal(loc=0.0, scale=1.0)
 
     let eta = gamma_0 + gamma_1 * x
     let a = exp(eta)
@@ -84,7 +84,7 @@ different predictor values can be more interpretable than comparing the raw
 
 `object Resp : FinSet 200` is the [plate](https://en.wikipedia.org/wiki/Plate_notation) the responses are observed over, and `object Val : Real 1` is the value space of what the program returns, so the signature reads `Resp -> Val`. The domain names the plate. The codomain names the space the returned value lives in, which for a real scalar is `Real 1`.
 
-`sample b <- HalfNormal(2.0)` gives the global second shape parameter a weakly informative positive prior. The uniform Kumaraswamy occurs at $a = b = 1$. A half-Normal is not centered specifically on that value. The two coefficients carry unit-Normal priors, `let eta = gamma_0 + gamma_1 * x` binds the linear predictor over the exogenous covariate `x`, and `let a = exp(eta)` maps it into the positive first shape parameter. `return a` exposes the per-row fitted shape. The implied mean is $E[Y_n] = b\,B(1 + 1/a_n, b)$. This parameterization has no standard one-number concentration equal to `1 / (1 + 1 / b)`.
+`let b <- sample HalfNormal(scale=2.0)` gives the global second shape parameter a weakly informative positive prior. The uniform Kumaraswamy occurs at $a = b = 1$. A half-Normal is not centered specifically on that value. The two coefficients carry unit-Normal priors, `let eta = gamma_0 + gamma_1 * x` binds the linear predictor over the exogenous covariate `x`, and `let a = exp(eta)` maps it into the positive first shape parameter. `return a` exposes the per-row fitted shape. The implied mean is $E[Y_n] = b\,B(1 + 1/a_n, b)$. This parameterization has no standard one-number concentration equal to `1 / (1 + 1 / b)`.
 
 ## Try it
 

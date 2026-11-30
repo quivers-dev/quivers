@@ -29,11 +29,11 @@ object Resp : FinSet 120
 object Val : Real 1
 
 program hierarchical_regression : Resp -> Val
-    sample sigma <- HalfStudentT(df=3.0, scale=1.0)
-    sample tau <- HalfStudentT(df=3.0, scale=1.0)
-    sample beta_0 <- Normal(loc=0.0, scale=5.0)
-    sample beta_1 <- Normal(loc=0.0, scale=2.0)
-    sample u : Group <- Normal(loc=0.0, scale=tau)
+    let sigma <- sample HalfStudentT(df=3.0, scale=1.0)
+    let tau <- sample HalfStudentT(df=3.0, scale=1.0)
+    let beta_0 <- sample Normal(loc=0.0, scale=5.0)
+    let beta_1 <- sample Normal(loc=0.0, scale=2.0)
+    let u : Group <- sample Normal(loc=0.0, scale=tau)
 
     let group_effect = u[group_idx]
     let mu = beta_0 + group_effect + beta_1 * x

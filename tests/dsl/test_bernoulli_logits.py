@@ -26,7 +26,7 @@ object Resp : FinSet 1
 object Val : Real 1
 
 program p : Resp -> Val
-    sample eta <- Normal(loc=0.0, scale=10.0)
+    let eta <- sample Normal(loc=0.0, scale=10.0)
     observe y : Resp <- Bernoulli(logits=eta)
     return eta
 
@@ -38,7 +38,7 @@ object Resp : FinSet 1
 object Val : Real 1
 
 program p : Resp -> Val
-    sample eta <- Normal(loc=0.0, scale=10.0)
+    let eta <- sample Normal(loc=0.0, scale=10.0)
     let prob = sigmoid(eta)
     observe y : Resp <- Bernoulli(probs=prob)
     return eta
@@ -50,7 +50,7 @@ _LATENT = """\
 object One : FinSet 1
 
 program q : One -> One
-    sample z <- Bernoulli(logits=2.0)
+    let z <- sample Bernoulli(logits=2.0)
     return z
 
 export q

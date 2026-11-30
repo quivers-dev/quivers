@@ -17,9 +17,9 @@
 # Tier-2 hierarchical-Bayes stress for mean-field VI.
 object School : FinSet 8
 program eight_schools_centered : School -> School
-    sample mu <- Normal(loc=0.0, scale=10.0)
-    sample tau <- HalfCauchy(scale=5.0)
-    sample theta : School <- Normal(loc=mu, scale=tau)
+    let mu <- sample Normal(loc=0.0, scale=10.0)
+    let tau <- sample HalfCauchy(scale=5.0)
+    let theta : School <- sample Normal(loc=mu, scale=tau)
     observe y : School <- Normal(loc=theta, scale=12.0)
     return theta
 export eight_schools_centered

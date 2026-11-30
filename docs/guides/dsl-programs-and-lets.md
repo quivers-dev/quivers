@@ -24,14 +24,14 @@ morphism f : Y -> Y ~ Normal
 morphism g : Y * Z -> Y ~ Normal
 
 program my_prog : X -> Y
-    sample mu <- LogitNormal(mu=0.0, sigma=1.0)
-    sample x <- Normal(loc=mu, scale=1.0)
+    let mu <- sample LogitNormal(mu=0.0, sigma=1.0)
+    let x <- sample Normal(loc=mu, scale=1.0)
     return x
 
 program with_params(a, b) : Y * Z -> Y
     let w = a
-    sample x <- f(w)
-    sample y <- g(x, b)
+    let x <- sample f(w)
+    let y <- sample g(x, b)
     return y
 ```
 
@@ -67,7 +67,7 @@ object X : FinSet 1
 object Y : Real 1
 
 program prior : X -> Y [effects=[Sample]]
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     return mu
 
 program deterministic : Y -> Y [effects=[Pure]]
@@ -111,7 +111,7 @@ The checker handles the module's call graph one strongly connected component at 
 time, so mutually recursive computations need no forward declarations, and a recursive
 computation must reach a `case` branch or an `if` arm that does not call again. A
 scoped instance may not remain in its body's row. A program draws from another program
-with `sample x <- sub(args)` (or `sample (a, b) <- sub` for a pair), which runs `sub`'s
+with `let x <- program sub(args)` (or `let (a, b) <- program sub` for a pair), which runs `sub`'s
 steps in place under names of its own (`sub`'s local `z` becomes `x$z`), and calls a
 computation with `let x <- f(args)`. [Computations](../reference/qvr/computations.md)
 and [probabilistic programs](../reference/qvr/probabilistic-programs.md) give the full
@@ -147,7 +147,7 @@ define jitter(x : Real) : Real !{random} =
     return z
 
 program grouped : Group -> Group
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let center <- shifted(a)
     let base = factor k : Group in center
     let effects <- traverse(base, t -> jitter(t))
@@ -195,23 +195,25 @@ Program calls with static arguments use the specialization described under
 
 ### Draws {#kleisli-bind-syntax}
 
-`sample` introduces a draw, and `<-` separates the bound name from the distribution:
+A distribution draw uses `let x <- sample F(...)`, with the bound name giving the site its label.
 
 <!-- compile: false -->
 ```qvr
-sample x <- Normal(loc=0.0, scale=1.0)
+let x <- sample Normal(loc=0.0, scale=1.0)
 ```
 
-The step binds `x` to a value drawn from the family. `observe` and `marginalize` use
-the same `<-`.
+The draw binds `x` to a value from the checked distribution. The same binding form
+also instantiates a template with `program` or applies a static recipe with `apply`.
+An addressed call such as `let x <- f(args)` uses the callee’s checked signature and
+retains its call frame.
 
 ### Indexed draws (plates) {#indexed-bind-plate}
 
 A [plate](https://en.wikipedia.org/wiki/Plate_notation) repeats a draw over an index
-set [@koller2009probabilistic]. `sample v : A <- F(args)` draws one value of `F` for
+set [@koller2009probabilistic]. `let v : A <- sample F(args)` draws one value of `F` for
 each element of `A`, independently given the arguments, so the joint distribution of
 `v` is the product of the distributions of its elements. If `Subject` has four elements,
-`sample by_subject : Subject <- Normal(loc=0.0, scale=sigma)` draws four subject
+`let by_subject : Subject <- sample Normal(loc=0.0, scale=sigma)` draws four subject
 effects. They are independent given the shared scale `sigma` and become dependent once
 uncertainty about `sigma` is taken into account: one unusually large effect raises the
 inferred scale and so widens the plausible range of the others. To make draws
@@ -224,9 +226,9 @@ object Subject : FinSet 4
 object Out : Real 1
 
 program p : Out -> Out
-    sample sigma <- HalfNormal(scale=1.0)
-    sample duration_incr : Item <- HalfNormal(scale=1.0)
-    sample by_subject : Subject <- Normal(loc=0.0, scale=sigma)
+    let sigma <- sample HalfNormal(scale=1.0)
+    let duration_incr : Item <- sample HalfNormal(scale=1.0)
+    let by_subject : Subject <- sample Normal(loc=0.0, scale=sigma)
     return sigma
 ```
 
@@ -244,7 +246,7 @@ object RespCloze : FinSet 10
 object Out : Real 1
 
 program p : Out -> Out
-    sample intercept_cloze <- Beta(concentration1=1.0, concentration0=1.0)
+    let intercept_cloze <- sample Beta(concentration1=1.0, concentration0=1.0)
     observe cloze_resp : RespCloze <- Bernoulli(probs=intercept_cloze)
     return intercept_cloze
 ```
@@ -266,8 +268,8 @@ object Row : FinSet 6
 object Component : FinSet 2
 
 program mixture1 : Row -> Row
-    sample probs <- Dirichlet(concentration=2.0) [over=Component]
-    sample mean : Component <- Normal(loc=0.0, scale=3.0)
+    let probs <- sample Dirichlet(concentration=2.0) [over=Component]
+    let mean : Component <- sample Normal(loc=0.0, scale=3.0)
     marginalize z : Component <- Categorical(probs=probs)
         observe y : Row <- Normal(loc=mean[z], scale=1.0)
     return mean
@@ -298,8 +300,8 @@ object Item : FinSet 5
 object Out : Real 1
 
 program p : Out -> Out
-    sample sigma <- HalfNormal(scale=1.0)
-    sample by_verb : Verb <- Normal(loc=0.0, scale=sigma)
+    let sigma <- sample HalfNormal(scale=1.0)
+    let by_verb : Verb <- sample Normal(loc=0.0, scale=sigma)
     let intercept_for_item = by_verb[verb_of_item]
     observe y : Item <- Normal(loc=intercept_for_item, scale=1.0)
     return sigma
@@ -325,8 +327,8 @@ object Rating : FinSet 12
 object Out : Real 1
 
 program p : Out -> Out
-    sample user : User <- Normal(loc=0.0, scale=1.0)
-    sample item : Item <- Normal(loc=0.0, scale=1.0)
+    let user : User <- sample Normal(loc=0.0, scale=1.0)
+    let item : Item <- sample Normal(loc=0.0, scale=1.0)
     let affinity = factor u : User, i : Item in user[u] * item[i]
     let mu = affinity[user_of, item_of]
     observe rating : Rating <- Normal(loc=mu, scale=1.0)
@@ -349,7 +351,7 @@ the specialized types. The relevant forms are:
 | `(x : Tensor[Real]([G]))` | a runtime tensor over the specialized object `G` |
 
 The compiler does not build a `MonadicProgram` for a template by itself. It inlines the
-template at each call, `sample v <- template[static_args](value_args)`, substituting the
+template at each call, `let v <- program template[static_args](value_args)`, substituting the
 static arguments and binding runtime values, then renaming the template's internal names with the prefix
 `v$` and its returned value to `v`, as α-renaming in the
 [lambda calculus](https://en.wikipedia.org/wiki/Lambda_calculus) does. Each call thus
@@ -376,12 +378,12 @@ object Out : Real 1
 # One HalfNormal scale and a Normal(0, sigma) plate over the grouping
 # object G, with the half-normal scale as a parameter.
 program random_intercepts[G : FinSet](prior_scale : Real) : G -> Real 1
-    sample sigma <- HalfNormal(scale=prior_scale)
-    sample v : G <- Normal(loc=0.0, scale=sigma)
+    let sigma <- sample HalfNormal(scale=prior_scale)
+    let v : G <- sample Normal(loc=0.0, scale=sigma)
     return v
 
 program uses : Out -> Out
-    sample a <- random_intercepts[Subject](1.0)
+    let a <- program random_intercepts[Subject](1.0)
     return a
 ```
 
@@ -402,7 +404,7 @@ object Item : FinSet 2
 object Out : Real 1
 
 program scored : Item -> Out
-    sample logit <- Normal(loc=0.0, scale=1.0)
+    let logit <- sample Normal(loc=0.0, scale=1.0)
     return logit
 
 program success_prob(logit : Real) : Item -> Out [effects=[Pure], posterior_of=scored]
@@ -441,7 +443,7 @@ The clause goes in the option block of every form that carries a family. On a
 
 ```text
 morphism NAME : A -> B [..., over=<axes>, iid_over=<axes>] ~ Family(args)
-sample NAME : Plate <- Family(args) [over=<axes>, iid_over=<axes>]
+let NAME : Plate <- sample Family(args) [over=<axes>, iid_over=<axes>]
 ```
 
 `over=<axes>` names the event axes, one name bare (`over=A`) and several in a list
@@ -451,8 +453,8 @@ sample NAME : Plate <- Family(args) [over=<axes>, iid_over=<axes>]
 
 On a `sample` or `observe` step, `over` may list more axes than that. The leading
 extra axes then index independent outcomes, and the trailing ones are the event axes:
-`sample w : A <- Normal(loc=0.0, scale=1.0) [over=[B, C]]` draws an `(A, B, C)` array of
-independent normals, and `sample p : A <- Dirichlet(concentration=1.0) [over=[B, K]]`
+`let w : A <- sample Normal(loc=0.0, scale=1.0) [over=[B, C]]` draws an `(A, B, C)` array of
+independent normals, and `let p : A <- sample Dirichlet(concentration=1.0) [over=[B, K]]`
 draws one `K`-simplex point per element of `A` and `B`, an `(A, B, K)` array. The site
 holds every listed axis in the order written, after the plate, so a body reads it as
 `w[a, b, c]`, and the extra axes are batch axes as if listed in `iid_over`. A matrix
@@ -461,12 +463,12 @@ family takes no such extra axes.
 `iid_over=<axes>` names the batch axes and is optional: every axis not in `over` is a
 batch axis anyway, with independent draws along it. On a sample step, the plate
 annotation `: A` beside an `over` clause is the batch plate, so
-`sample rows : Doc <- Dirichlet(concentration=1.0) [over=Topic]` draws one point of
+`let rows : Doc <- sample Dirichlet(concentration=1.0) [over=Topic]` draws one point of
 the `Topic` simplex per document. Without `over`, the annotation on a vector family
 names the family's own axis when nothing else fixes it
-(`sample pi : K <- Dirichlet(concentration=1.0)` draws one `K`-simplex point) and the
+(`let pi : K <- sample Dirichlet(concentration=1.0)` draws one `K`-simplex point) and the
 batch plate when the arguments fix the event
-(`sample pc : Item <- Dirichlet(concentration=[1.0, 2.0, 3.0])` draws one point of the
+(`let pc : Item <- sample Dirichlet(concentration=[1.0, 2.0, 3.0])` draws one point of the
 three-simplex per item).
 
 A vector family's parameter is named like every other parameter:
@@ -509,7 +511,7 @@ morphism W : D -> K [role=parameter, over=[dom, cod]] ~ MatrixNormal(loc=0.0, ro
 
 program p : Out -> Out
     # A five-dimensional multivariate normal, then one per observation row
-    sample mu <- MultivariateNormal(loc=m0, scale_tril=L) [over=Dk]
+    let mu <- sample MultivariateNormal(loc=m0, scale_tril=L) [over=Dk]
     observe y : N <- MultivariateNormal(loc=mu, scale_tril=L) [over=Dk]
     return mu
 ```
@@ -529,10 +531,10 @@ object Row : FinSet 3
 object Out : Real 1
 
 program p : Out -> Out
-    sample mu <- Normal(loc=0.0, scale=1.0)
-    sample sigma <- HalfNormal(scale=1.0)
-    sample z_raw <- Normal(loc=0.0, scale=1.0)
-    sample lapse <- Beta(concentration1=1.0, concentration0=9.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    let sigma <- sample HalfNormal(scale=1.0)
+    let z_raw <- sample Normal(loc=0.0, scale=1.0)
+    let lapse <- sample Beta(concentration1=1.0, concentration0=9.0)
     # arithmetic: +, -, *, /
     let eta = mu + sigma * z_raw
     let p_raw = sigmoid(eta)
@@ -592,7 +594,7 @@ object Pos : FinSet 4
 object Out : Real 1
 
 program p : Out -> Out
-    sample margin <- Normal(loc=0.0, scale=1.0)
+    let margin <- sample Normal(loc=0.0, scale=1.0)
     let causal = factor i : Pos, j : Pos in real(j <= i)
     let hinge = select(margin < 1.0, 1.0 - margin, 0.0)
     return hinge
@@ -711,8 +713,8 @@ object Class : FinSet 4
 object Out : Real 1
 
 program p : Out -> Out
-    sample coef : Verb <- Normal(loc=0.0, scale=1.0) [over=Class]
-    sample weight <- Normal(loc=0.0, scale=1.0) [over=Class]
+    let coef : Verb <- sample Normal(loc=0.0, scale=1.0) [over=Class]
+    let weight <- sample Normal(loc=0.0, scale=1.0) [over=Class]
     # One score per verb and class: shape (40, 4)
     let cell = factor v : Verb, cls : Class in coef[v, cls] * weight[cls]
     return weight
@@ -728,9 +730,9 @@ object Class : FinSet 4
 object Out : Real 1
 
 program p : Out -> Out
-    sample prob_dur <- Beta(concentration1=1.0, concentration0=1.0)
-    sample prob_telic_nodur <- Beta(concentration1=1.0, concentration0=1.0)
-    sample prob_telic_dur <- Beta(concentration1=1.0, concentration0=1.0)
+    let prob_dur <- sample Beta(concentration1=1.0, concentration0=1.0)
+    let prob_telic_nodur <- sample Beta(concentration1=1.0, concentration0=1.0)
+    let prob_telic_dur <- sample Beta(concentration1=1.0, concentration0=1.0)
     let class_probs = factor cls : Class in {
         0 -> (1.0 - prob_dur) * (1.0 - prob_telic_nodur),
         1 -> (1.0 - prob_dur) * prob_telic_nodur,
@@ -754,15 +756,15 @@ object Out : Real 1
 
 program p : Out -> Out
     # literal arguments
-    sample x <- Normal(loc=0.0, scale=1.0)
-    sample prob <- Beta(concentration1=2.0, concentration0=5.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
+    let prob <- sample Beta(concentration1=2.0, concentration0=5.0)
     # bound arguments
-    sample sigma <- HalfNormal(scale=1.0)
-    sample y <- Normal(loc=x, scale=sigma)
-    sample b <- Bernoulli(probs=prob)
+    let sigma <- sample HalfNormal(scale=1.0)
+    let y <- sample Normal(loc=x, scale=sigma)
+    let b <- sample Bernoulli(probs=prob)
     # a mix, and a family with differently named parameters
-    sample z <- Normal(loc=-1.5, scale=0.3)
-    sample r <- TruncatedNormal(mu=x, sigma=sigma, low=0.0, high=1.0)
+    let z <- sample Normal(loc=-1.5, scale=0.3)
+    let r <- sample TruncatedNormal(mu=x, sigma=sigma, low=0.0, high=1.0)
     return y
 ```
 
@@ -817,7 +819,7 @@ object D : Real 3
 program shrinkage : Row -> D
     # m0 is a 3-vector and L a 3 x 3 factor: the plated observe's
     # event axis Dk fixes the extent the two data share.
-    sample mu <- MultivariateNormal(loc=m0, scale_tril=L)
+    let mu <- sample MultivariateNormal(loc=m0, scale_tril=L)
     observe y : Row <- MultivariateNormal(loc=mu, scale_tril=L) [over=Dk]
     return mu
 
@@ -867,17 +869,17 @@ object Rows : FinSet 2
 object Cols : FinSet 3
 
 program ordinal : One -> One
-    sample eta <- Normal(loc=0.0, scale=1.0)
+    let eta <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- OrderedProbit(eta=eta, cutpoints=[-1.0, 0.0, 1.5])
     return eta
 
 program covariance : One -> One
-    sample sigma : Dim <- InverseWishart(df=5.0, scale_tril=[[1.0, 0.0], [0.3, 0.8]])
+    let sigma : Dim <- sample InverseWishart(df=5.0, scale_tril=[[1.0, 0.0], [0.3, 0.8]])
     observe x : Row <- MultivariateNormal(loc=[0.0, 0.0], covariance_matrix=sigma) [over=Dim]
     return sigma
 
 program regression : One -> One
-    sample B <- MatrixNormal(loc=B0, row_covariance=U, col_covariance=V) [over=[Rows, Cols]]
+    let B <- sample MatrixNormal(loc=B0, row_covariance=U, col_covariance=V) [over=[Rows, Cols]]
     return B
 
 export ordinal
@@ -911,9 +913,9 @@ object Row : FinSet 4
 object One : FinSet 1
 
 program correlated : One -> One
-    sample L : Dk <- LKJCholesky(concentration=2.0)
-    sample sigma : Dk <- HalfNormal(scale=1.0)
-    sample mu : Dk <- Normal(loc=0.0, scale=1.0)
+    let L : Dk <- sample LKJCholesky(concentration=2.0)
+    let sigma : Dk <- sample HalfNormal(scale=1.0)
+    let mu : Dk <- sample Normal(loc=0.0, scale=1.0)
     let Ls = factor i : Dk, j : Dk in sigma[i] * L[i, j]
     observe y : Row <- MultivariateNormal(loc=mu, scale_tril=Ls) [over=Dk]
     return mu
@@ -943,13 +945,13 @@ object One : FinSet 1
 object Dim : FinSet 2
 
 program logistic : One -> One
-    sample eta <- Normal(loc=0.0, scale=2.0)
+    let eta <- sample Normal(loc=0.0, scale=2.0)
     # The log-odds go straight to the family: no sigmoid in a let.
     observe y : Row <- Bernoulli(logits=eta)
     return eta
 
 program gaussian_precision : One -> One
-    sample v <- MultivariateNormal(loc=[0.0, 0.0], precision_matrix=[[2.0, -0.5], [-0.5, 1.0]]) [over=Dim]
+    let v <- sample MultivariateNormal(loc=[0.0, 0.0], precision_matrix=[[2.0, -0.5], [-0.5, 1.0]]) [over=Dim]
     return v
 
 export logistic
@@ -978,8 +980,8 @@ object Row : FinSet 4
 object One : FinSet 1
 
 program zip : Row -> One
-    sample a <- Normal(loc=0.0, scale=5.0)
-    sample b <- Normal(loc=0.0, scale=5.0)
+    let a <- sample Normal(loc=0.0, scale=5.0)
+    let b <- sample Normal(loc=0.0, scale=5.0)
     # The gate's log-odds: no sigmoid, and no `1.0 - ...` complement.
     let eta = a + b * x
     marginalize z : Row <- Bernoulli(logits=eta)
@@ -1037,8 +1039,8 @@ object Data : FinSet 1
 object Y : Real 1
 
 program regression : Data -> Y
-    sample theta <- LogitNormal(mu=0.0, sigma=1.0)
-    sample y <- Normal(loc=theta, scale=0.5)
+    let theta <- sample LogitNormal(mu=0.0, sigma=1.0)
+    let y <- sample Normal(loc=theta, scale=0.5)
     observe y_obs <- Normal(loc=y, scale=0.1)
     return y
 

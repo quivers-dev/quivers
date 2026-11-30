@@ -111,9 +111,9 @@ def _step_node(step):  # type: ignore[no-untyped-def]
     cls = type(step).__name__
     if cls == "SampleStep":
         vars_ = getattr(step, "vars", ()) or ()
-        var = vars_[0] if vars_ else "?"
+        var = vars_[0] if len(vars_) == 1 else f"({', '.join(vars_)})"
         idx = _index_suffix(getattr(step, "index", None))
-        return f"sample {var}{idx} <- {_call_str(step)}", []
+        return f"let {var}{idx} <- {step.operation} {_call_str(step)}", []
     if cls == "ObserveStep":
         vars_ = getattr(step, "vars", ()) or ()
         var = ", ".join(vars_) if vars_ else "?"

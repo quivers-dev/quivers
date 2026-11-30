@@ -26,7 +26,7 @@ object Driver : Real 2
 object State : Real 3
 morphism transition : Driver * State -> State {options}~ {family}
 program step(u_t, s_prev) : Driver * State -> State
-    sample s <- transition(u_t, s_prev)
+    let s <- sample transition(u_t, s_prev)
     return s
 export step
 """
@@ -36,7 +36,7 @@ object X : Real 2
 object V : Real 3
 morphism k : X -> V ~ {family}
 program p : X -> V
-    sample s <- k
+    let s <- sample k
     return s
 export p
 """

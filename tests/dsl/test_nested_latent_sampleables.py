@@ -42,7 +42,7 @@ object Output:Real {width}
 morphism net:Input->Output [param_source={source_kind},weights=latent,prior_scale=0.5] ~ Normal
 define alias = net
 program model:Input->Output
-    sample b <- {operator}
+    let b <- sample {operator}
     return b
 export model
 """
@@ -119,7 +119,7 @@ object Output:Real 1
 morphism net:Input->Output [weights=latent] ~ Normal
 program model:Input->Output
     let net__raw_b = 0.2
-    sample b <- Restrict(base=net,low=-1.0,high=1.0)
+    let b <- sample Restrict(base=net,low=-1.0,high=1.0)
     return b
 export model
 """
@@ -187,7 +187,7 @@ object Output:Real 1
 morphism net:Input->Output [weights=latent,prior_scale=0.5] ~ Normal
 define alias = net
 program model(x:Tensor[Real]([2])):Input->Output
-    sample b <- alias(x)
+    let b <- sample alias(x)
     return b
 export model
 """
@@ -214,7 +214,7 @@ def test_numeric_lexical_shadow_does_not_create_unused_latent_priors():
 object Output:Real 1
 morphism net:Input->Output [weights=latent] ~ Normal
 program model(net:Real):Input->Output
-    sample b <- Normal(loc=net,scale=1.0)
+    let b <- sample Normal(loc=net,scale=1.0)
     return b
 export model
 """

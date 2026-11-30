@@ -85,7 +85,7 @@ def test_resolve_click_target_skips_category_nodes():
 def test_resolve_click_target_ignores_nested_children():
     # Step / rule / sort children of expandable declarations carry no
     # data; the handler must NOT dispatch :info against their labels.
-    assert _resolve(_FakeNode(data=None, label="sample theta <- Dirichlet")) is None
+    assert _resolve(_FakeNode(data=None, label="let theta <- sample Dirichlet")) is None
 
 
 def test_resolve_click_target_rejects_non_identifier_data():
@@ -152,9 +152,9 @@ def test_program_builder_renders_full_signature(lda_session):
     # First three children are the two sample sites + the marginalize block.
     # The marginalize child has its own nested observe child.
     assert children, children
-    sample_labels = [c[0] for c in children if c[0].startswith("sample")]
-    assert any("sample theta" in lbl for lbl in sample_labels)
-    assert any("sample phi" in lbl for lbl in sample_labels)
+    sample_labels = [c[0] for c in children if "<- sample " in c[0]]
+    assert any("let theta" in lbl for lbl in sample_labels)
+    assert any("let phi" in lbl for lbl in sample_labels)
     marg = next((c for c in children if c[0].startswith("marginalize")), None)
     assert marg is not None
     marg_head, marg_kids = marg
@@ -312,8 +312,8 @@ def test_browse_includes_program_and_nested_steps(lda_session):
     assert "programs:" in body
     assert "lda(alpha : Real, beta : Real) : Token -> Mix" in body
     for needle in (
-        "sample theta",
-        "sample phi",
+        "let theta",
+        "let phi",
         "marginalize z",
         "observe w",
         "return theta",
@@ -575,7 +575,7 @@ def test_symbolic_model_tree_exposes_declared_data():
     result = s.dispatch("""object Row : FinSet _
 object Out : Real 1
 program p(x : Tensor[Real]([Row])) : Row -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
     return b

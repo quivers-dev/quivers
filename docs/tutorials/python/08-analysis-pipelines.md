@@ -72,10 +72,10 @@ print(result.qvr_source)
 object Resp : FinSet 200
 
 program model : Resp -> Resp
-    sample intercept <- Normal(loc=0.0, scale=5.0)
-    sample beta_x <- Normal(loc=0.0, scale=4.883378911472473)
+    let intercept <- sample Normal(loc=0.0, scale=5.0)
+    let beta_x <- sample Normal(loc=0.0, scale=4.883378911472473)
     let beta_x_per_row = beta_x * x
-    sample sigma <- HalfCauchy(scale=2.0)
+    let sigma <- sample HalfCauchy(scale=2.0)
     let eta = intercept + beta_x_per_row
     let mu = eta
     observe y : Resp <- Normal(loc=mu, scale=sigma)
@@ -176,14 +176,14 @@ object Resp : FinSet 96
 object g : FinSet 8
 
 program model(g_idx : Tensor[Int]([Resp])) : Resp -> Resp
-    sample intercept <- Normal(loc=0.0, scale=5.0)
-    sample beta_x <- Normal(loc=0.0, scale=5.019989651784464)
+    let intercept <- sample Normal(loc=0.0, scale=5.0)
+    let beta_x <- sample Normal(loc=0.0, scale=5.019989651784464)
     let beta_x_per_row = beta_x * x
-    sample sigma_g_Intercept <- HalfNormal(scale=1.0)
-    sample z_g_Intercept : g <- Normal(loc=0.0, scale=1.0)
+    let sigma_g_Intercept <- sample HalfNormal(scale=1.0)
+    let z_g_Intercept : g <- sample Normal(loc=0.0, scale=1.0)
     let alpha_g = sigma_g_Intercept * z_g_Intercept
     let alpha_g_per_row = alpha_g[g_idx]
-    sample sigma <- HalfCauchy(scale=2.0)
+    let sigma <- sample HalfCauchy(scale=2.0)
     let eta = intercept + beta_x_per_row + alpha_g_per_row
     let mu = eta
     observe y : Resp <- Normal(loc=mu, scale=sigma)

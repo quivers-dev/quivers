@@ -36,7 +36,7 @@ def test_the_blocks_share_one_group_block() -> None:
     assert "response_y__intercept" in source
     assert "response_z__intercept" in source
     # The program's own scale keeps its law under its block's namespace.
-    assert "sample response_y__sigma <- HalfNormal(scale=1.0)" in source
+    assert "let response_y__sigma <- sample HalfNormal(scale=1.0)" in source
 
 
 def test_readers_key_each_block_by_its_response() -> None:

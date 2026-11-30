@@ -18,13 +18,13 @@ define chain_a = scan(step_a, init=initial)
 define chain_b = scan(step_b, init=initial)
 
 program fsda : Symbol -> StateProbs
-    sample alpha : State <- Gamma(concentration=2.0, rate=1.0) [over=State, iid_over=State]
-    sample transition_a : State <- Dirichlet(concentration=alpha) [over=State, iid_over=State]
-    sample transition_b : State <- Dirichlet(concentration=alpha) [over=State, iid_over=State]
-    sample emission : State <- Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    sample initial <- Dirichlet(concentration=1.0) [over=State]
-    sample path_a <- chain_a
-    sample path_b <- chain_b
+    let alpha : State <- sample Gamma(concentration=2.0, rate=1.0) [over=State, iid_over=State]
+    let transition_a : State <- sample Dirichlet(concentration=alpha) [over=State, iid_over=State]
+    let transition_b : State <- sample Dirichlet(concentration=alpha) [over=State, iid_over=State]
+    let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
+    let initial <- sample Dirichlet(concentration=1.0) [over=State]
+    let path_a <- apply chain_a
+    let path_b <- apply chain_b
     return initial
 
 export fsda

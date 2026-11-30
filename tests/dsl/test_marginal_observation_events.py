@@ -13,8 +13,8 @@ object Group : FinSet 2
 object Class : FinSet 2
 object Out : Real 1
 program mixture : Row -> Out
-    sample mu : Class <- Normal(loc=0.0, scale=1.0)
-    sample pi : Group <- Dirichlet(concentration=1.0) [over=Class, iid_over=Group]
+    let mu : Class <- sample Normal(loc=0.0, scale=1.0)
+    let pi : Group <- sample Dirichlet(concentration=1.0) [over=Class, iid_over=Group]
     marginalize z : Class <- Categorical(probs=pi) [over=Group]
         observe y : Row <- Normal(loc=mu[z], scale=1.0) [via=group, cens=status, cens_upper=upper, trunc_lower=-1.0, trunc_upper=2.0, weights=weight]
     return mu
@@ -31,8 +31,8 @@ def test_native_marginal_events_match_independent_finite_sum_and_every_gradient(
         SOURCE
         if grouped
         else SOURCE.replace(
-            "sample pi : Group <- Dirichlet(concentration=1.0) [over=Class, iid_over=Group]",
-            "sample pi <- Dirichlet(concentration=1.0) [over=Class]",
+            "let pi : Group <- sample Dirichlet(concentration=1.0) [over=Class, iid_over=Group]",
+            "let pi <- sample Dirichlet(concentration=1.0) [over=Class]",
         )
         .replace(" [over=Group]\n", "\n")
         .replace("via=group, ", "")
@@ -113,7 +113,7 @@ object Group : FinSet 2
 object Class : FinSet 2
 object Out : Real 1
 program mixture : Row -> Out
-    sample pi : Group <- Dirichlet(concentration=1.0) [over=Class, iid_over=Group]
+    let pi : Group <- sample Dirichlet(concentration=1.0) [over=Class, iid_over=Group]
     marginalize z : Class <- Categorical(probs=pi) [over=Group]
         observe y : Row <- Poisson(rate=rate[z]) [via=group]
     return pi
@@ -122,8 +122,8 @@ export mixture
     if not grouped:
         source = (
             source.replace(
-                "sample pi : Group <- Dirichlet(concentration=1.0) [over=Class, iid_over=Group]",
-                "sample pi <- Dirichlet(concentration=1.0) [over=Class]",
+                "let pi : Group <- sample Dirichlet(concentration=1.0) [over=Class, iid_over=Group]",
+                "let pi <- sample Dirichlet(concentration=1.0) [over=Class]",
             )
             .replace(" [over=Group]\n", "\n")
             .replace(" [via=group]", "")

@@ -98,7 +98,7 @@ program reassign(words : Tensor[Int]([Token]), tables : Tensor[Int]([Token]), se
     score spelling = log_predictive
     let check_mass = positive_parameter(select(marginal > log_probability(0.0), 1.0, 0.0))
     let logits = candidates - marginal * check_mass
-    sample placement <- Categorical(logits=logits)
+    let placement <- sample Categorical(logits=logits)
     let placements = [0, 0, 1, 1, 2, 2]
     let seat_numbers = [0, 1, 0, 1, 0, 1]
     let table_choice = placements[placement]
@@ -124,7 +124,7 @@ program reassign_retained(hist : Tensor[Int]([3, 2, 2]), next_word : Int, table_
     score spelling = log_predictive
     let check_mass = positive_parameter(select(marginal > log_probability(0.0), 1.0, 0.0))
     let logits = candidates - marginal * check_mass
-    sample placement <- Categorical(logits=logits)
+    let placement <- sample Categorical(logits=logits)
     return (logits, spelling, placement)
 
 export reassign_retained

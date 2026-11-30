@@ -30,9 +30,9 @@ object Resp : FinSet 200
 object Val : Real 1
 
 program kumaraswamy_regression : Resp -> Val
-    sample b <- HalfNormal(scale=2.0)
-    sample gamma_0 <- Normal(loc=0.0, scale=1.0)
-    sample gamma_1 <- Normal(loc=0.0, scale=1.0)
+    let b <- sample HalfNormal(scale=2.0)
+    let gamma_0 <- sample Normal(loc=0.0, scale=1.0)
+    let gamma_1 <- sample Normal(loc=0.0, scale=1.0)
 
     let eta = gamma_0 + gamma_1 * x
     let a = exp(eta)

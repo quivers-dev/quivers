@@ -19,7 +19,7 @@ object Row : FinSet 4
 object Group : FinSet 2
 object Val : Real 1
 program p : Row -> Val
-    sample effect : Group <- Normal(loc=0.0, scale=1.0)
+    let effect : Group <- sample Normal(loc=0.0, scale=1.0)
 {lets}
     observe y : Row <- Normal(loc=chosen, scale=1.0)
     return y

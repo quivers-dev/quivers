@@ -3,7 +3,7 @@
 object Dim : FinSet 2
 object One : FinSet 1
 program mvn_precision : One -> One
-    sample m <- Normal(loc=0.0, scale=1.0) [over=Dim]
-    sample v <- MultivariateNormal(loc=m, precision_matrix=[[1.25, -0.5], [-0.5, 1.0]]) [over=Dim]
+    let m <- sample Normal(loc=0.0, scale=1.0) [over=Dim]
+    let v <- sample MultivariateNormal(loc=m, precision_matrix=[[1.25, -0.5], [-0.5, 1.0]]) [over=Dim]
     return v
 export mvn_precision

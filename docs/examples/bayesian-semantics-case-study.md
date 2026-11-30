@@ -192,7 +192,7 @@ The response model gives each item its own probability over two analyses:
 
 <!-- compile: false -->
 ```qvr
-sample analysis_prob : Item <- Dirichlet(concentration=concentration) [over=Analysis, iid_over=Item]
+let analysis_prob : Item <- sample Dirichlet(concentration=concentration) [over=Analysis, iid_over=Item]
 
 marginalize analysis : Analysis <- Categorical(probs=analysis_prob) [over=Item, reduction=logsumexp]
     observe ambiguity_rating : Trial <- Normal(loc=analysis_shift[analysis], scale=residual_scale) [via=item_idx]

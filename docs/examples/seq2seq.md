@@ -40,18 +40,18 @@ object TgtPos : FinSet 4
 object Emb : FinSet 4
 
 program seq2seq : TgtPos -> TgtPos
-    sample E : Token <- Normal(loc=0.0, scale=1.0) [over=Emb, iid_over=Token]
-    sample P_src : SrcPos <- Normal(loc=0.0, scale=1.0) [over=Emb, iid_over=SrcPos]
-    sample P_tgt : TgtPos <- Normal(loc=0.0, scale=1.0) [over=Emb, iid_over=TgtPos]
-    sample Wq_enc : Emb <- Normal(loc=0.0, scale=0.5) [over=Emb, iid_over=Emb]
-    sample Wk_enc : Emb <- Normal(loc=0.0, scale=0.5) [over=Emb, iid_over=Emb]
-    sample Wv_enc : Emb <- Normal(loc=0.0, scale=0.5) [over=Emb, iid_over=Emb]
-    sample Wq_dec : Emb <- Normal(loc=0.0, scale=0.5) [over=Emb, iid_over=Emb]
-    sample Wk_dec : Emb <- Normal(loc=0.0, scale=0.5) [over=Emb, iid_over=Emb]
-    sample Wv_dec : Emb <- Normal(loc=0.0, scale=0.5) [over=Emb, iid_over=Emb]
-    sample Wq_cross : Emb <- Normal(loc=0.0, scale=0.5) [over=Emb, iid_over=Emb]
-    sample Wk_cross : Emb <- Normal(loc=0.0, scale=0.5) [over=Emb, iid_over=Emb]
-    sample Wv_cross : Emb <- Normal(loc=0.0, scale=0.5) [over=Emb, iid_over=Emb]
+    let E : Token <- sample Normal(loc=0.0, scale=1.0) [over=Emb, iid_over=Token]
+    let P_src : SrcPos <- sample Normal(loc=0.0, scale=1.0) [over=Emb, iid_over=SrcPos]
+    let P_tgt : TgtPos <- sample Normal(loc=0.0, scale=1.0) [over=Emb, iid_over=TgtPos]
+    let Wq_enc : Emb <- sample Normal(loc=0.0, scale=0.5) [over=Emb, iid_over=Emb]
+    let Wk_enc : Emb <- sample Normal(loc=0.0, scale=0.5) [over=Emb, iid_over=Emb]
+    let Wv_enc : Emb <- sample Normal(loc=0.0, scale=0.5) [over=Emb, iid_over=Emb]
+    let Wq_dec : Emb <- sample Normal(loc=0.0, scale=0.5) [over=Emb, iid_over=Emb]
+    let Wk_dec : Emb <- sample Normal(loc=0.0, scale=0.5) [over=Emb, iid_over=Emb]
+    let Wv_dec : Emb <- sample Normal(loc=0.0, scale=0.5) [over=Emb, iid_over=Emb]
+    let Wq_cross : Emb <- sample Normal(loc=0.0, scale=0.5) [over=Emb, iid_over=Emb]
+    let Wk_cross : Emb <- sample Normal(loc=0.0, scale=0.5) [over=Emb, iid_over=Emb]
+    let Wv_cross : Emb <- sample Normal(loc=0.0, scale=0.5) [over=Emb, iid_over=Emb]
 
     let X = factor p : SrcPos, k : Emb in E[int(source[p]), k] + P_src[p, k]
     let Q_enc = factor p : SrcPos, d : Emb in sum(factor k : Emb in X[p, k] * Wq_enc[k, d])

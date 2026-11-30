@@ -164,7 +164,7 @@ def _compiled_program(eta: float, d: int) -> torch.Tensor:
         f"object Dim : FinSet {d}\n"
         f"object Factor : Real {d}\n\n"
         "program lkj_prior : Dim -> Factor\n"
-        f"    sample chol : Dim <- LKJCholesky(concentration={eta})\n"
+        f"    let chol : Dim <- sample LKJCholesky(concentration={eta})\n"
         "    return chol\n\n"
         "export lkj_prior\n"
     )

@@ -38,7 +38,7 @@ def _checked_shape(program) -> tuple[int, ...]:  # type: ignore[no-untyped-def]
 
 def test_a_scalar_observe_over_two_axes_draws_its_checked_shape() -> None:
     program = _program(
-        "    sample mu <- Normal(loc=0.0, scale=1.0)\n"
+        "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
         "    observe y : N <- Normal(loc=mu, scale=1.0) [over=[B, C]]"
     )
     assert _checked_shape(program) == (2, 3, 2)
@@ -56,7 +56,7 @@ def test_a_scalar_observe_over_two_axes_draws_its_checked_shape() -> None:
 
 def test_each_row_draws_its_array_at_its_own_parameters() -> None:
     program = _program(
-        "    sample z : N <- Normal(loc=0.0, scale=10.0)\n"
+        "    let z : N <- sample Normal(loc=0.0, scale=10.0)\n"
         "    observe y : N <- Normal(loc=z, scale=0.01) [over=[B, C]]"
     )
     torch.manual_seed(0)

@@ -82,7 +82,7 @@ define guarded(x:Real):Real !{{}} =
     else
         return 0.0
 program p : Out -> Out
-    sample x <- Normal(loc=0.0,scale=1.0)
+    let x <- sample Normal(loc=0.0,scale=1.0)
     let mu <- guarded(x)
     observe y <- Normal(loc=mu,scale=1.0)
     return mu

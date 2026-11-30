@@ -70,8 +70,8 @@ def _location_scale_model(scale: float = 1.0) -> MonadicProgram:
     model = loads(
         "object Obs : FinSet 20\n"
         "program p : Obs -> Obs\n"
-        f"    sample mu <- Normal(loc=0.0, scale={scale})\n"
-        "    sample tau <- HalfNormal(scale=1.0)\n"
+        f"    let mu <- sample Normal(loc=0.0, scale={scale})\n"
+        "    let tau <- sample HalfNormal(scale=1.0)\n"
         "    observe y : Obs <- Normal(loc=mu, scale=tau)\n"
         "    return mu\n"
         "export p\n"
@@ -455,9 +455,9 @@ deduction PCFG : Term -> Term [semiring=LogProb, start=S, depth=4, normalize=lhs
         "runs"   : V   = runs
 
 program bayesian_pcfg : Term -> Weight
-    sample p_det <- Dirichlet(concentration=[1.0, 1.0])
-    sample p_n <- Dirichlet(concentration=[1.0, 1.0])
-    sample p_v <- Dirichlet(concentration=[1.0, 1.0])
+    let p_det <- sample Dirichlet(concentration=[1.0, 1.0])
+    let p_n <- sample Dirichlet(concentration=[1.0, 1.0])
+    let p_v <- sample Dirichlet(concentration=[1.0, 1.0])
     let chart = parse(PCFG, corpus, Sentence, ("Det", p_det), ("N", p_n), ("V", p_v))
     score evidence = chart.goal_weight()
     return evidence

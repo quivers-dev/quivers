@@ -3034,6 +3034,7 @@ type QiecFeature = Literal[
     "deduction-linear-goal",
     "deduction-rule-guard",
     "rule-log-weight",
+    "bounded-index",
     "reduction",
     "projective-tree-partition",
     "dpp-log-prob",

@@ -1038,7 +1038,7 @@ name, and extents, so it loads without the source file.
 
 `response=` selects the observed site to report. `parameters=` maps sample
 sites or program inputs to formulas. A row-indexed draw such as
-`sample mu : Trial <- Normal(...)` can take a constant or row-varying formula.
+`let mu : Trial <- sample Normal(...)` can take a constant or row-varying formula.
 When `mu` has a formula, it serves as the fit's location predictor. A program
 may keep its authored location and regress a different parameter, such as
 `sigma`. Call
@@ -1119,8 +1119,8 @@ normal_source = """object Trial : FinSet 4
 object Val : Real 1
 
 program normal_with_scale : Trial -> Val
-    sample mu <- Normal(loc=0.0, scale=2.0)
-    sample sigma <- HalfNormal(scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=2.0)
+    let sigma <- sample HalfNormal(scale=1.0)
     observe y : Trial <- Normal(loc=mu, scale=sigma)
     return mu
 
@@ -1163,8 +1163,8 @@ object Res : FinSet 3
 object Val : Real 1
 
 program around(trial_idx : Tensor[Int]([Trial])) : Trial -> Val
-    sample res_logits <- Normal(loc=0.0, scale=1.0) [over=Res]
-    sample noise <- Beta(concentration1=1.0, concentration0=20.0)
+    let res_logits <- sample Normal(loc=0.0, scale=1.0) [over=Res]
+    let noise <- sample Beta(concentration1=1.0, concentration0=20.0)
     let res_probs = softmax(res_logits)
     marginalize r : Res <- Categorical(probs=res_probs) [over=Trial, reduction=logsumexp]
         let inside = real(dist <= halfwidth[r])

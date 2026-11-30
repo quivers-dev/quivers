@@ -9,7 +9,7 @@
 # recover the analytical posterior mean to within a small tolerance.
 object Obs : FinSet 50
 program beta_bernoulli : Obs -> Obs
-    sample theta <- Beta(concentration1=2.0, concentration0=2.0)
+    let theta <- sample Beta(concentration1=2.0, concentration0=2.0)
     observe y : Obs <- Bernoulli(probs=theta)
     return theta
 export beta_bernoulli

@@ -4,6 +4,6 @@ object Doc : FinSet 5
 object Topic : FinSet 3
 object Resp : FinSet 4
 program prog : Resp -> Resp
-    sample theta : Doc <- Dirichlet(concentration=concentration) [over=Topic, iid_over=Doc]
+    let theta : Doc <- sample Dirichlet(concentration=concentration) [over=Topic, iid_over=Doc]
     return theta
 export prog

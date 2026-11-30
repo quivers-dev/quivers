@@ -3,7 +3,7 @@
 # target reads it at the row it scores.
 object School : FinSet 4
 program pool : School -> School
-    sample mu <- Normal(loc=0.0, scale=10.0)
+    let mu <- sample Normal(loc=0.0, scale=10.0)
     observe y : School <- Normal(loc=mu, scale=se)
     return y
 export pool

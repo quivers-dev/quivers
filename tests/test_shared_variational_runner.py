@@ -17,7 +17,7 @@ SOURCE = """
 object Unit : FinSet 1
 object Value : Real 1
 program model : Unit -> Value
-    sample theta <- Normal(loc=0.0, scale=1.0)
+    let theta <- sample Normal(loc=0.0, scale=1.0)
     observe y <- Normal(loc=theta, scale=1.0)
     return theta
 export model

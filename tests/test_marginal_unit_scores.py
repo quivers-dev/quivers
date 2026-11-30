@@ -96,8 +96,8 @@ object Res : FinSet 3
 object Val : Real 1
 
 program around : Trial -> Val
-    sample res_logits <- Normal(loc=0.0, scale=1.0) [over=Res]
-    sample noise <- Beta(concentration1=1.0, concentration0=20.0)
+    let res_logits <- sample Normal(loc=0.0, scale=1.0) [over=Res]
+    let noise <- sample Beta(concentration1=1.0, concentration0=20.0)
     let res_probs = softmax(res_logits)
     marginalize r : Res <- Categorical(probs=res_probs) [reduction=logsumexp]
         let inside = real(dist <= halfwidth[r])
@@ -255,12 +255,12 @@ object C : FinSet 2
 object Val : Real 1
 
 program nest : Row -> Val
-    sample mu : A <- Normal(loc=0.0, scale=1.0)
-    sample nu : B <- Normal(loc=0.0, scale=1.0)
-    sample tau : C <- Normal(loc=0.0, scale=1.0)
-    sample pa : A <- HalfNormal(scale=1.0)
-    sample pb : B <- HalfNormal(scale=1.0)
-    sample pc : C <- HalfNormal(scale=1.0)
+    let mu : A <- sample Normal(loc=0.0, scale=1.0)
+    let nu : B <- sample Normal(loc=0.0, scale=1.0)
+    let tau : C <- sample Normal(loc=0.0, scale=1.0)
+    let pa : A <- sample HalfNormal(scale=1.0)
+    let pb : B <- sample HalfNormal(scale=1.0)
+    let pc : C <- sample HalfNormal(scale=1.0)
     marginalize a : A <- Categorical(probs=pa) [over=G]
         marginalize b : B <- Categorical(probs=pb) [over=G]
             let loc_y = mu[a] + nu[b]
@@ -399,8 +399,8 @@ object A : FinSet 3
 object Val : Real 1
 
 program product_plate : Row -> Val
-    sample mu : A <- Normal(loc=0.0, scale=1.0)
-    sample pa : A <- HalfNormal(scale=1.0)
+    let mu : A <- sample Normal(loc=0.0, scale=1.0)
+    let pa : A <- sample HalfNormal(scale=1.0)
     marginalize a : A <- Categorical(probs=pa) [over=[G, H]]
         observe y : Row <- Normal(loc=mu[a], scale=1.0) [via=[g, h], weights=power]
     return mu
@@ -467,7 +467,7 @@ object G : FinSet 2
 object Val : Real 1
 
 program indexed : Row -> Val
-    sample eta <- Normal(loc=0.0, scale=1.0)
+    let eta <- sample Normal(loc=0.0, scale=1.0)
     marginalize z : Row <- Bernoulli(probs=p)
         let q = real(z) * 3.0 + 1.0
         observe y : Row <- Poisson(rate=q)
@@ -540,10 +540,10 @@ program cell(symbol, z_prev) : Symbol * State -> State
 define chain = scan(cell, init=start)
 
 program prog : Symbol -> State
-    sample start <- Dirichlet(concentration=1.0) [over=State]
-    sample transition : State <- Dirichlet(concentration=1.0) [over=State, iid_over=State]
-    sample emission : State <- Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    sample path <- chain
+    let start <- sample Dirichlet(concentration=1.0) [over=State]
+    let transition : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
+    let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
+    let path <- apply chain
     return start
 
 export prog
@@ -646,8 +646,8 @@ object A : FinSet 2
 object Val : Real 1
 
 program pair : Row -> Val
-    sample rate : A <- Beta(concentration1=1.0, concentration0=1.0)
-    sample pa : A <- HalfNormal(scale=1.0)
+    let rate : A <- sample Beta(concentration1=1.0, concentration0=1.0)
+    let pa : A <- sample HalfNormal(scale=1.0)
     marginalize a : A <- Categorical(probs=pa) [over=G]
         observe y : Row <- Bernoulli(probs=rate[a]) [via=idx]
         observe w : Row <- Bernoulli(probs=rate[a]) [via=jdx]
@@ -765,10 +765,10 @@ object B : FinSet 2
 object Val : Real 1
 
 program deep : Row -> Val
-    sample rate : A <- Beta(concentration1=1.0, concentration0=1.0)
-    sample shift : B <- Beta(concentration1=1.0, concentration0=1.0)
-    sample pa : A <- HalfNormal(scale=1.0)
-    sample pb : B <- HalfNormal(scale=1.0)
+    let rate : A <- sample Beta(concentration1=1.0, concentration0=1.0)
+    let shift : B <- sample Beta(concentration1=1.0, concentration0=1.0)
+    let pa : A <- sample HalfNormal(scale=1.0)
+    let pb : B <- sample HalfNormal(scale=1.0)
     marginalize a : A <- Categorical(probs=pa) [over=G]
         marginalize b : B <- Categorical(probs=pb) [over=G]
             let q = rate[a] * shift[b]
@@ -918,8 +918,8 @@ object W : FinSet 3
 object Val : Real 1
 
 program topics : Row -> Val
-    sample phi : A <- Dirichlet(concentration=1.0) [over=W]
-    sample pa : A <- HalfNormal(scale=1.0)
+    let phi : A <- sample Dirichlet(concentration=1.0) [over=W]
+    let pa : A <- sample HalfNormal(scale=1.0)
     marginalize a : A <- Categorical(probs=pa) [over=Row]
         observe w : Row <- Categorical(probs=phi[a]) [via=idx]
     return pa

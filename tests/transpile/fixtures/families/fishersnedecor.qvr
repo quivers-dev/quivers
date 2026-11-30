@@ -4,6 +4,6 @@
 object Obs : Real 4
 morphism fishersnedecor_kernel : Obs -> Obs [role=kernel] ~ FisherSnedecor(df1=5.0, df2=5.0)
 program fishersnedecor_fixture : Obs -> Obs
-    sample x <- fishersnedecor_kernel
+    let x <- sample fishersnedecor_kernel
     return x
 export fishersnedecor_fixture

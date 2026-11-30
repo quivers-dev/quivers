@@ -273,7 +273,7 @@ def test_checked_source_preserves_original_count_until_capacity_validation(
 
     source = f"""object Out : Real 1
 program count[n: Nat](y: Tensor[Int]([n])): n -> Out
-    sample theta <- Normal(loc=0.0, scale=1.0)
+    let theta <- sample Normal(loc=0.0, scale=1.0)
     observe y: n <- {family}({arguments})
     return theta
 export count

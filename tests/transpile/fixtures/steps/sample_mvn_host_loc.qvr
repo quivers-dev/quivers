@@ -3,7 +3,7 @@
 object Dim : Real 2
 object One : FinSet 1
 program mvn_host_loc : One -> Dim
-    sample mu <- MultivariateNormal(loc=m0, scale_tril=[[1.0, 0.0], [0.5, 1.0]])
+    let mu <- sample MultivariateNormal(loc=m0, scale_tril=[[1.0, 0.0], [0.5, 1.0]])
     observe y <- MultivariateNormal(loc=mu, scale_tril=[[1.5, 0.0], [-0.3, 0.8]])
     return mu
 export mvn_host_loc

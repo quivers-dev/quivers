@@ -335,7 +335,7 @@ def test_native_target_refuses_packed_query_and_can_render_unrelated_export():
         "export fit",
         """
 program independent : Token -> Result
-    sample value <- Normal(loc=0.0, scale=1.0)
+    let value <- sample Normal(loc=0.0, scale=1.0)
     return value
 
 export independent

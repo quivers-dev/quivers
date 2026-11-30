@@ -64,9 +64,9 @@ define true_mass(rows : Vote__BooleanOutcomes) : Real !{} =
 """
 
 PRIORS = """\
-    sample p_s <- Dirichlet(concentration=[1.0, 1.0])
-    sample p_a <- Dirichlet(concentration=[1.0, 1.0])
-    sample p_b <- Dirichlet(concentration=[1.0, 1.0])
+    let p_s <- sample Dirichlet(concentration=[1.0, 1.0])
+    let p_a <- sample Dirichlet(concentration=[1.0, 1.0])
+    let p_b <- sample Dirichlet(concentration=[1.0, 1.0])
 """
 
 BINDINGS = '("B", p_b), ("S", p_s), ("A", p_a)'
@@ -203,15 +203,15 @@ def test_program_weights_keep_the_same_nominal_interpretation():
         (SOURCE.replace('("B", p_b), ', '("unknown", p_b), '), "unknown"),
         (
             SOURCE.replace(
-                "sample p_s <- Dirichlet(concentration=[1.0, 1.0])",
-                "sample p_s <- Dirichlet(concentration=[1.0, 1.0, 1.0])",
+                "let p_s <- sample Dirichlet(concentration=[1.0, 1.0])",
+                "let p_s <- sample Dirichlet(concentration=[1.0, 1.0, 1.0])",
             ),
             "takes a probability vector",
         ),
         (
             SOURCE.replace(
-                "sample p_s <- Dirichlet(concentration=[1.0, 1.0])",
-                "sample p_s <- Normal(loc=[0.25, 0.75], scale=[1.0, 1.0])",
+                "let p_s <- sample Dirichlet(concentration=[1.0, 1.0])",
+                "let p_s <- sample Normal(loc=[0.25, 0.75], scale=[1.0, 1.0])",
             ),
             "production probabilities lie on the simplex",
         ),

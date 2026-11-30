@@ -9,7 +9,7 @@ surface step into one of these specialized IR shapes at the entry to
 
 Surface AST (what the parser emits):
 
-* `SampleStep` - ``sample v[: A] <- F(args) [options]``
+* `SampleStep` - ``let v[: A] <- sample F(args) [options]``
 * `ObserveStep` - ``observe v[: A] <- F(args) [options]``
 * `MarginalizeStep` - ``marginalize c[: K] <- F(args) [options] : scope``
 * `LetStep` - ``let x = expr``
@@ -174,21 +174,20 @@ class ProgramStep(dx.TaggedUnion, discriminator="kind"):
 # ---------------------------------------------------------------------------
 
 
+type ModelBindOperation = Literal["sample", "program", "apply"]
+MODEL_BIND_OPERATIONS: tuple[ModelBindOperation, ...] = ("sample", "program", "apply")
+
+
 class SampleStep(ProgramStep):
-    """``sample vars[: index] <- morphism(args) [options]``.
+    """A model bind with an explicit draw, template, or recipe operation.
 
-    Surface forms::
-
-        sample v <- F(args)                         # scalar draw
-        sample v : A <- F(args)                     # A-indexed plate
-        sample (a, b) <- F(args)                    # destructuring tuple
-
-    Optional ``[options]`` block carries axis-role and other
-    family-level config (``[over=[...], iid=[...]]``).
+    The optional index and axis options constrain the model's plate.
+    A template may destructure its return and may take static arguments.
     """
 
     vars: tuple[str, ...]
     morphism: str
+    operation: Literal["sample", "program", "apply"] = "sample"
     args: tuple[DrawArg, ...] | None = None
     static_args: tuple[DrawArg, ...] = ()
     index: ObjectExpr | None = None

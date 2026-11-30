@@ -18,7 +18,7 @@ define label() : String !{} =
 PROGRAM = """\
 object Out : Real 1
 program model : Out -> Out
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 export model
 """

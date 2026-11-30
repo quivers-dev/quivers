@@ -45,15 +45,15 @@ object State : Real 2
 MEANS = {
     "scalar": (
         "w * h_prev + x_t",
-        "    sample w <- Normal(loc=0.0, scale=0.5)\n",
+        "    let w <- sample Normal(loc=0.0, scale=0.5)\n",
     ),
     "vector": (
         "b * h_prev + x_t",
-        "    sample b : Hid <- Normal(loc=0.0, scale=0.5)\n",
+        "    let b : Hid <- sample Normal(loc=0.0, scale=0.5)\n",
     ),
     "matrix": (
         "sum(factor i : Hid, j : Hid in W[i, j] * h_prev[j]) + x_t",
-        "    sample W : Hid <- Normal(loc=0.0, scale=0.5) [over=Hid, iid_over=Hid]\n",
+        "    let W : Hid <- sample Normal(loc=0.0, scale=0.5) [over=Hid, iid_over=Hid]\n",
     ),
     "host matrix": (
         "sum(factor i : Hid, j : Hid in M[i, j] * h_prev[j]) + x_t",
@@ -63,7 +63,7 @@ MEANS = {
 
 CELLS = {
     "sample": """
-    sample s <- Normal(loc=m, scale=0.5)
+    let s <- sample Normal(loc=m, scale=0.5)
     observe o <- Normal(loc=s, scale=0.3)
     return s
 """,
@@ -85,7 +85,7 @@ def _source(binding: str, position: str) -> str:
         + "\ndefine run_all = scan(cell)\n\n"
         + "program model : In -> State\n"
         + declaration
-        + "    sample h <- run_all\n    return h\n\nexport model\n"
+        + "    let h <- apply run_all\n    return h\n\nexport model\n"
     )
 
 
@@ -225,7 +225,7 @@ def test_a_cell_reading_an_unbound_vector_name_keeps_the_host_data_rule() -> Non
     # Without a binding before the scan, the name is host data of the
     # scanning program, typed from the cell's use (a scalar here).
     source = _source("vector", "observe").replace(
-        "    sample b : Hid <- Normal(loc=0.0, scale=0.5)\n", ""
+        "    let b : Hid <- sample Normal(loc=0.0, scale=0.5)\n", ""
     )
     program = loads(source)
     entry = next(item for item in program.entry_points() if item.name == "model")
@@ -243,15 +243,15 @@ object St : Real 1
 
 program cell(x_t, h_prev) : In * St -> St
     let m = 0.5 * h_prev + sum(b * x_t)
-    sample s <- Normal(loc=m, scale=1.0)
+    let s <- sample Normal(loc=m, scale=1.0)
     observe o <- Normal(loc=s, scale=0.5)
     return s
 
 define run_all = scan(cell)
 
 program model : In -> St
-    sample b : Hid <- Normal(loc=0.0, scale=1.0)
-    sample h <- run_all
+    let b : Hid <- sample Normal(loc=0.0, scale=1.0)
+    let h <- apply run_all
     return h
 
 export model
@@ -366,8 +366,8 @@ def test_svi_recovers_the_exact_posterior_mean_of_the_per_position_sites() -> No
 
 def test_a_cell_reads_a_let_bound_vector_of_the_scanning_program() -> None:
     source = _source("vector", "observe").replace(
-        "    sample b : Hid <- Normal(loc=0.0, scale=0.5)\n",
-        "    sample a : Hid <- Normal(loc=0.0, scale=0.5)\n    let b = 2.0 * a\n",
+        "    let b : Hid <- sample Normal(loc=0.0, scale=0.5)\n",
+        "    let a : Hid <- sample Normal(loc=0.0, scale=0.5)\n    let b = 2.0 * a\n",
     )
     program = loads(source)
     x, o, _ = _inputs(6)
@@ -383,8 +383,8 @@ def test_a_cell_reads_a_let_bound_vector_of_the_scanning_program() -> None:
 
 def test_a_cell_that_indexes_a_scalar_binding_is_refused_where_it_reads_it() -> None:
     source = _source("matrix", "observe").replace(
-        "    sample W : Hid <- Normal(loc=0.0, scale=0.5) [over=Hid, iid_over=Hid]\n",
-        "    sample W <- Normal(loc=0.0, scale=0.5)\n",
+        "    let W : Hid <- sample Normal(loc=0.0, scale=0.5) [over=Hid, iid_over=Hid]\n",
+        "    let W <- sample Normal(loc=0.0, scale=0.5)\n",
     )
     with pytest.raises(QiecDiagnosticError, match="Real"):
         loads(source)

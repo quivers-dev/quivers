@@ -14,7 +14,7 @@ def _program(weighted=False):
     return loads(
         "object Row : FinSet 3\n"
         "program model(raw: Tensor[Real]([Row]), weights: Tensor[Real]([Row])) : Row -> Row\n"
-        "    sample theta <- Normal(loc=0.0, scale=1.0)\n"
+        "    let theta <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let y = 2.0 * raw + theta\n"
         f"    observe y : Row <- Normal(loc=theta, scale=1.0){weight}\n"
         "    return y\n"
@@ -82,7 +82,7 @@ def test_scanned_observation_recomputes_each_position_and_each_run():
         "define run = scan(cell, init=initial)\n"
         "program model : Val -> Val\n"
         "    let initial = 0.0\n"
-        "    sample last <- run\n"
+        "    let last <- apply run\n"
         "    return last\n"
         "export model\n"
     ).morphism.double()

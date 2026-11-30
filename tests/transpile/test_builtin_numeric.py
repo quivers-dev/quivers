@@ -225,7 +225,7 @@ def _source(names: list[str]) -> str:
             "object Val : Real 1",
             "",
             "program p : Step -> Val",
-            "    sample mu <- Normal(loc=0.0, scale=1.0)",
+            "    let mu <- sample Normal(loc=0.0, scale=1.0)",
             "    observe y : Step <- Normal(loc=mu, scale=1.0)",
             *steps,
             "    return mu",
@@ -437,7 +437,7 @@ def _computation_source(names: list[str]) -> str:
         ]
     lines += [
         "program p : Step -> Val",
-        "    sample mu <- Normal(loc=0.0, scale=1.0)",
+        "    let mu <- sample Normal(loc=0.0, scale=1.0)",
         "    observe y : Step <- Normal(loc=mu, scale=1.0)",
     ]
     for index, name in enumerate(names):

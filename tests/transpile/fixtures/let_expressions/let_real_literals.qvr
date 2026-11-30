@@ -5,7 +5,7 @@ object Item : FinSet 3
 object Val : Real 1
 
 program p : Item -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Item <- Normal(loc=mu, scale=1.0)
     let wide = 3000000000.0 * 4000000000.0 * 1.0e-18
     let ratio = 7.0 / 2.0

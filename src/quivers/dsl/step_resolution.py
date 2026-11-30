@@ -163,7 +163,7 @@ class ResolvedDist(dx.Model):
     """The (family, args) pair a sample / observe step resolves to.
 
     ``family`` is the canonical QVR family name, exactly as it would
-    appear if the user had written ``sample x <- family(args)``.
+    appear if the user had written ``let x <- sample family(args)``.
     ``args`` is the tuple of positional arguments after resolution,
     held in the legacy wire form ``str | int | float`` for backends that
     have not migrated to the structural `DrawArg` representation.

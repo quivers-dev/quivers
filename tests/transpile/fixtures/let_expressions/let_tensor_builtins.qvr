@@ -6,8 +6,8 @@ object Out : FinSet 2
 object Step : FinSet 2
 
 program p : Step -> Step
-    sample W : Out <- Normal(loc=0.0, scale=1.0) [over=In]
-    sample x : In <- Normal(loc=0.0, scale=1.0)
+    let W : Out <- sample Normal(loc=0.0, scale=1.0) [over=In]
+    let x : In <- sample Normal(loc=0.0, scale=1.0)
     let z = matmul(W, x)
     let d = matmul(x, x)
     let ln = layer_norm(x)

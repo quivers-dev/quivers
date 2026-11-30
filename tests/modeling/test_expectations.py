@@ -164,7 +164,7 @@ def test_nominal_and_ordinal_laws_return_probabilities(family, arguments):
     source = f"""object Row:FinSet _
 object Out:Real 1
 program p(y:Tensor[Int]([Row])):Row->Out
-    sample b<-Normal(loc=0.0,scale=1.0)
+    let b <- sample Normal(loc=0.0,scale=1.0)
     let logits = [0.0,b]
     observe y:Row<-{family}({arguments})
     return b
@@ -185,7 +185,7 @@ def test_vector_events_follow_checked_response_shape():
 object Coordinate:FinSet 2
 object Out:Real 1
 program p(x:Tensor[Real]([Row,Coordinate]),y:Tensor[Real]([Row,Coordinate])):Row->Out
-    sample b<-Normal(loc=0.0,scale=1.0)
+    let b <- sample Normal(loc=0.0,scale=1.0)
     let mu=b*x
     observe y:Row<-MultivariateNormal(loc=mu,scale_tril=[[1.0,0.0],[0.0,1.0]]) [over=Coordinate]
     return b
@@ -365,7 +365,7 @@ def test_source_group_maps_keep_joint_group_draws_across_every_grid_point():
 object Group : FinSet 2
 object Out : Real 1
 program p(x : Tensor[Real]([Row]), group_idx : Tensor[Int]([Row]), y : Tensor[Real]([Row])) : Row -> Out
-    sample intercept : Group <- Normal(loc=0.0, scale=1.0)
+    let intercept : Group <- sample Normal(loc=0.0, scale=1.0)
     let selected = intercept[group_idx]
     let mu = x + selected
     observe y : Row <- Normal(loc=mu, scale=1.0)

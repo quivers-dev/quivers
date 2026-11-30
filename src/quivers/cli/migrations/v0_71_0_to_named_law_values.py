@@ -18,6 +18,7 @@ from quivers.cli.migrations._grammar import _snapshot_dir
 
 
 SOURCE_REVISION = "v0.71.0"
+TARGET_REVISION = "named-law-values"
 SOURCE_RULE_COVERAGE = frozenset({"let_call"})
 
 _PROGRAM_VALUE_FIELDS = frozenset({("let_step", "value"), ("score_step", "value")})
@@ -316,13 +317,13 @@ def migrate(source: bytes) -> bytes:
         schema = parse_validated_source(SOURCE_REVISION, source)
     except MigrationError as predecessor_error:
         try:
-            schema = parse_validated_source("HEAD", source)
+            schema = parse_validated_source(TARGET_REVISION, source)
         except MigrationError:
             raise predecessor_error from None
         if not any(vertex.kind == "let_named_argument" for vertex in schema.vertices):
             raise predecessor_error
     target = _rewrite_source(schema, source)
-    parse_validated_source("HEAD", target, role="named law value target")
+    parse_validated_source(TARGET_REVISION, target, role="named law value target")
     return target
 
 

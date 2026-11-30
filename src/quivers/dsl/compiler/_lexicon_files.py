@@ -78,7 +78,7 @@ def load_lexicon_tsv(
                 "morphism lex_source : LexTerm -> LexTerm "
                 "[role=parameter]\n"
                 "program lex_program : LexTerm -> LexTerm\n"
-                "    sample lex_value : LexTerm <- lex_source\n"
+                "    let lex_value : LexTerm <- sample lex_source\n"
                 f"    let lex_lf = {lf_text}\n"
                 "    return lex_value\n"
             )

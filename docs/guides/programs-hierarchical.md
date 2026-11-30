@@ -25,15 +25,15 @@ object Verb : FinSet 100
 object Resp : FinSet 5000
 
 program random_intercepts[G : FinSet](prior_scale : Real) : G -> Real 1
-    sample sigma <- HalfNormal(scale=prior_scale)
-    sample v : G <- Normal(loc=0.0, scale=sigma)
+    let sigma <- sample HalfNormal(scale=prior_scale)
+    let v : G <- sample Normal(loc=0.0, scale=sigma)
     return v
 
 program crossed : Resp -> Resp
-    sample intercept <- Normal(loc=0.0, scale=1.0)
+    let intercept <- sample Normal(loc=0.0, scale=1.0)
 
-    sample by_subject <- random_intercepts[Subject](1.0)
-    sample by_verb    <- random_intercepts[Verb](1.0)
+    let by_subject <- program random_intercepts[Subject](1.0)
+    let by_verb    <- program random_intercepts[Verb](1.0)
 
     let eta = intercept + by_subject[subject_idx] + by_verb[verb_idx]
     observe response : Resp <- Bernoulli(logits=eta)
@@ -80,9 +80,9 @@ object K : FinSet 2
 object Out : Real 1
 
 program grouped : Out -> Out
-    sample probs <- Dirichlet(concentration=1.0) [over=K]
-    sample mu_a : K <- Normal(loc=0.0, scale=1.0)
-    sample theta_b : K <- Beta(concentration1=1.0, concentration0=1.0)
+    let probs <- sample Dirichlet(concentration=1.0) [over=K]
+    let mu_a : K <- sample Normal(loc=0.0, scale=1.0)
+    let theta_b : K <- sample Beta(concentration1=1.0, concentration0=1.0)
     marginalize c : K <- Categorical(probs=probs) [over=Item]
         observe r_a : RespA <- Normal(loc=mu_a[c], scale=1.0) [via=idx_a]
         observe r_b : RespB <- Bernoulli(probs=theta_b[c]) [via=idx_b]
@@ -152,8 +152,8 @@ object Subject : FinSet 3
 object Row : FinSet 8
 
 program by_pair : Out -> Out
-    sample probs2 <- Dirichlet(concentration=1.0) [over=K]
-    sample mu : K <- Normal(loc=0.0, scale=1.0)
+    let probs2 <- sample Dirichlet(concentration=1.0) [over=K]
+    let mu : K <- sample Normal(loc=0.0, scale=1.0)
     marginalize c : K <- Categorical(probs=probs2) [over=[School, Subject]]
         observe y : Row <- Normal(loc=mu[c], scale=1.0) [via=[school_idx, subject_idx]]
     return probs2

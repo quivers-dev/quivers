@@ -20,8 +20,8 @@ object K : FinSet 4
 object Val : Real 1
 
 program p : Step -> Val
-    sample mu : K <- Normal(loc=0.0, scale=1.0)
-    sample prior <- Dirichlet(concentration=1.0) [over=K]
+    let mu : K <- sample Normal(loc=0.0, scale=1.0)
+    let prior <- sample Dirichlet(concentration=1.0) [over=K]
     marginalize z : K <- Categorical(probs=prior) [reduction=logsumexp]
         let value = real(z)
         observe y : Step <- Normal(loc={loc}, scale={scale})
@@ -70,8 +70,8 @@ object K : FinSet 4
 object Val : Real 1
 
 program p : Step -> Val
-    sample r <- HalfNormal(scale=1.0)
-    sample prior <- Dirichlet(concentration=1.0) [over=K]
+    let r <- sample HalfNormal(scale=1.0)
+    let prior <- sample Dirichlet(concentration=1.0) [over=K]
     marginalize z : K <- Categorical(probs=prior) [reduction=logsumexp]
         let shift = real(z)
         let spread = real(z) + 0.5
@@ -127,7 +127,7 @@ def test_every_parameter_source_scores_the_mixture(loc: str, scale: str) -> None
 def test_a_let_over_the_latent_beside_a_sampled_scale_scores_the_mixture() -> None:
     model = loads(
         SOURCE.replace(
-            "    sample mu", "    sample r <- HalfNormal(scale=1.0)\n    sample mu"
+            "    let mu", "    let r <- sample HalfNormal(scale=1.0)\n    let mu"
         ).format(loc="value", scale="r")
     ).morphism
     r = torch.tensor([0.7])

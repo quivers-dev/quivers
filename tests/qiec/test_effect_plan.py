@@ -379,7 +379,7 @@ def test_compiler_reports_the_elaborated_program_identity():
 object Obs : FinSet 4
 
 program sampled : Obs -> Obs
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 
 export sampled
@@ -631,11 +631,11 @@ _PROGRAM_EXPORT_SOURCE = (
 object Obs : FinSet 4
 
 program primary : Obs -> Obs
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 
 program alternative : Obs -> Obs
-    sample y <- Normal(loc=5.0, scale=1.0)
+    let y <- sample Normal(loc=5.0, scale=1.0)
     return y
 
 export primary
@@ -712,7 +712,7 @@ def test_program_receipt_keeps_projection_when_there_are_no_helpers(target, proj
 object Obs : FinSet 4
 
 program sample_model : Obs -> Obs
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 """
     parsed = parse(source)

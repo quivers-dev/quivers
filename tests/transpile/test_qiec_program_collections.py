@@ -33,7 +33,7 @@ object Row : FinSet 3
 object Value : Real 1
 
 program shifted : Row -> Value
-    sample offset <- Normal(loc=0.0, scale=1.0)
+    let offset <- sample Normal(loc=0.0, scale=1.0)
     let locations <- traverse(
         [1.0, 2.0, 3.0],
         value -> shift(value, offset),
@@ -186,7 +186,7 @@ object Step : FinSet 3
 object Val : Real 1
 
 program p : Step -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     let ys = [1.0, 2.0, 3.0]
     let doubled = map(ys, y -> 2.0 * y)
     let shifted = ys * mu + [0.5, 0.0, -0.5]

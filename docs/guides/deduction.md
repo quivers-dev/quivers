@@ -391,9 +391,9 @@ deduction PCFG : Term -> Term [semiring=LogProb, start=S, depth=4, normalize=lhs
         "runs"   : V   = runs
 
 program bayesian_pcfg : Term -> Weight
-    sample p_det <- Dirichlet(concentration=[1.0, 1.0])
-    sample p_n <- Dirichlet(concentration=[1.0, 1.0])
-    sample p_v <- Dirichlet(concentration=[1.0, 1.0])
+    let p_det <- sample Dirichlet(concentration=[1.0, 1.0])
+    let p_n <- sample Dirichlet(concentration=[1.0, 1.0])
+    let p_v <- sample Dirichlet(concentration=[1.0, 1.0])
     let chart = parse(PCFG, corpus, Sentence, ("Det", p_det), ("N", p_n), ("V", p_v))
     score evidence = chart.goal_weight()
     return evidence

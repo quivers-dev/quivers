@@ -4,6 +4,6 @@
 object Obs : Real 4
 morphism relaxedbernoulli_kernel : Obs -> Obs [role=kernel] ~ RelaxedBernoulli(temperature=0.5, probs=1.0)
 program relaxedbernoulli_fixture : Obs -> Obs
-    sample x <- relaxedbernoulli_kernel
+    let x <- sample relaxedbernoulli_kernel
     return x
 export relaxedbernoulli_fixture

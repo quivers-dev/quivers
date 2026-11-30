@@ -176,7 +176,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecCheckpointDerivativeDecl,
     QiecImplicitDerivativeDecl,
     QiecRationalDerivativeDecl,
-    QiecSiteEstimatorDecl,
+    QiecSiteEstimatorsDecl,
     QiecScopedOperationDecl,
     QiecHandlerInterchangeDecl,
     QiecEffectRef,
@@ -848,6 +848,7 @@ def _emit_draw_head(
     options: tuple[OptionEntry, ...],
     indent: int,
     static_args: tuple[DrawArg, ...] = (),
+    operation: str = "",
 ) -> str:
     static = (
         "[" + ", ".join(_emit_draw_arg(a) for a in static_args) + "]"
@@ -856,8 +857,9 @@ def _emit_draw_head(
     )
     if index is not None:
         binder = f"{binder} : {_emit_object_expr(index)}"
+    operand = f"{operation} {morphism}" if operation else morphism
     return (
-        f"{_pad(indent)}{keyword} {binder} <- {morphism}{static}"
+        f"{_pad(indent)}{keyword} {binder} <- {operand}{static}"
         f"{_emit_draw_args(args) if args else '()' if static_args else ''}{_emit_options(options)}"
     )
 
@@ -867,7 +869,7 @@ def _emit_program_step(step: ProgramStep, indent: int) -> list[str]:
         binder = _emit_var_pattern(step.vars)
         return [
             _emit_draw_head(
-                "sample",
+                "let",
                 binder,
                 step.index,
                 step.morphism,
@@ -875,6 +877,7 @@ def _emit_program_step(step: ProgramStep, indent: int) -> list[str]:
                 step.options,
                 indent,
                 step.static_args,
+                operation=step.operation,
             )
         ]
     if isinstance(step, ObserveStep):
@@ -1068,13 +1071,15 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
             f"effect_law {stmt.name} [completion={stmt.computation}, "
             f"sites=[{sites}], probabilities=[{probabilities}]]",
         )
-    if isinstance(stmt, QiecSiteEstimatorDecl):
-        return _with_docs(
-            stmt.docs,
-            indent,
-            f"effect_law {stmt.name} [computation={stmt.computation}, "
-            f"site={_emit_string(stmt.site)}, estimator={stmt.estimator}]",
-        )
+    if isinstance(stmt, QiecSiteEstimatorsDecl):
+        lines = _doc_lines(stmt.docs, indent)
+        lines.append(f"{_pad(indent)}effect_law for {stmt.computation}")
+        for row in stmt.estimators:
+            lines.append(
+                f"{_pad(indent + 1)}estimator {row.name} at {_emit_string(row.site)}"
+                f" = {row.estimator}"
+            )
+        return "\n".join(lines)
     if isinstance(stmt, QiecHandlerInterchangeDecl):
         lines = _doc_lines(stmt.docs, indent)
         lines.append(

@@ -31,7 +31,7 @@ object Row : FinSet 3
 object Val : Real 1
 
 program plain : Row -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Normal(loc=mu, scale=1.0)
     return y
 
@@ -110,7 +110,7 @@ def test_browse_lists_a_program_once_with_its_body(tmp_path: Path, source: str) 
     assert output.count("plain") >= 1
     heads = [line for line in output.splitlines() if line.lstrip().startswith("plain")]
     assert len(heads) == 1, heads
-    assert "sample mu" in output
+    assert "let mu" in output
 
 
 @SOURCES
@@ -166,7 +166,7 @@ def test_lsp_hover_on_a_program_site_path(source: str) -> None:
         ),
     )
     assert hover is not None
-    assert "sample mu <- Normal" in hover.contents.value
+    assert "let mu <- sample Normal" in hover.contents.value
     assert "sample-site `plain::mu`" in hover.contents.value
 
 
@@ -183,7 +183,7 @@ def test_lsp_definition_of_a_program_site_path(source: str) -> None:
     assert locations is not None and len(locations) == 1
     start = locations[0].range.start
     lines = text.splitlines()
-    assert lines[start.line].strip().startswith("sample mu")
+    assert lines[start.line].strip().startswith("let mu")
     assert lines[start.line][start.character : start.character + 2] == "mu"
 
 

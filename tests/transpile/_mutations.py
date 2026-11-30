@@ -1277,9 +1277,9 @@ CATALOGUE: tuple[Mutation, ...] = (
 MARGINALIZE_SOURCE = """object Cls : FinSet 2
 object Obs : FinSet 20
 program normal_mix : Obs -> Obs
-    sample probs <- Dirichlet(concentration=1.0) [over=Cls]
-    sample mu_low <- Normal(loc=-2.0, scale=1.0)
-    sample mu_diff <- HalfNormal(scale=1.0)
+    let probs <- sample Dirichlet(concentration=1.0) [over=Cls]
+    let mu_low <- sample Normal(loc=-2.0, scale=1.0)
+    let mu_diff <- sample HalfNormal(scale=1.0)
     let mu = factor c : Cls in mu_low + c * mu_diff
     let sigma = 0.5
     marginalize cls : Cls <- Categorical(probs=probs) [over=Obs, reduction=logsumexp]

@@ -4,6 +4,6 @@
 object Obs : Real 4
 morphism studentt_kernel : Obs -> Obs [role=kernel] ~ StudentT(df=5.0, loc=0.0, scale=1.0)
 program studentt_fixture : Obs -> Obs
-    sample x <- studentt_kernel
+    let x <- sample studentt_kernel
     return x
 export studentt_fixture

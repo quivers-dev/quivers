@@ -24,7 +24,7 @@ def double_literals():
 def _source(constructor, *, initializer=""):
     return f"""object Out : Real 1
 {initializer}program model : Out -> Out
-    sample b <- {constructor}
+    let b <- sample {constructor}
     return b
 export model
 """

@@ -1104,7 +1104,7 @@ class ReplSession:
         """Render a single-line type signature for any scoped binding.
 
         Dispatches on ``ref.kind`` so a sample-site shows its
-        ``sample NAME : INDEX <- FAMILY(args) [opts]`` line, a
+        ``let NAME : INDEX <- sample FAMILY(args) [opts]`` line, a
         deduction rule shows its ``RULE : LHS |- RHS``, a sort
         shows ``sort NAME : kind [dim=...]``, and so on.
         """
@@ -3103,9 +3103,11 @@ def _drop_leading_keyword(line: str, name: str) -> str | None:
 
 def _render_sample_line(step: Any) -> str:
     vars_ = getattr(step, "vars", ()) or ()
-    var = vars_[0] if vars_ else "?"
+    var = vars_[0] if len(vars_) == 1 else f"({', '.join(vars_)})"
     idx = _index_suffix(getattr(step, "index", None))
-    return f"sample {var}{idx} <- {_call_str(step)}{_options_suffix(step)}"
+    return (
+        f"let {var}{idx} <- {step.operation} {_call_str(step)}{_options_suffix(step)}"
+    )
 
 
 def _render_observe_line(step: Any) -> str:

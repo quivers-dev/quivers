@@ -5,9 +5,9 @@ fixed literal values or direct variable values, without learned
 neural-network transformations. Used by the DSL compiler for inline
 draw steps like::
 
-    sample x <- LogitNormal(mu=0.0, sigma=1.0)                   # fixed
-    sample b <- Bernoulli(probs=x)                              # variable
-    sample r <- TruncatedNormal(mu=mu, sigma=sigma, low=0.0, high=1.0)
+    let x <- sample LogitNormal(mu=0.0, sigma=1.0)                   # fixed
+    let b <- sample Bernoulli(probs=x)                              # variable
+    let r <- sample TruncatedNormal(mu=mu, sigma=sigma, low=0.0, high=1.0)
 
 Terminology
 -----------
@@ -476,10 +476,10 @@ class MixedInlineDistribution(ContinuousMorphism):
     This is the general mechanism underlying all inline distribution
     patterns in the DSL::
 
-        sample x <- Normal(loc=0.0, scale=1.0)       # all fixed
-        sample y <- Normal(loc=mu, scale=sigma)     # all variable
-        sample z <- Normal(loc=mu, scale=0.5)       # mixed
-        sample w <- TruncatedNormal(mu=mu, sigma=0.5, low=0.0, high=1.0)
+        let x <- sample Normal(loc=0.0, scale=1.0)       # all fixed
+        let y <- sample Normal(loc=mu, scale=sigma)     # all variable
+        let z <- sample Normal(loc=mu, scale=0.5)       # mixed
+        let w <- sample TruncatedNormal(mu=mu, sigma=0.5, low=0.0, high=1.0)
 
     Parameters
     ----------

@@ -1078,3 +1078,50 @@ handler bounded for Choice : Bool -> Bool [coverage=total]
         (integer))
       (qiec_resume_computation
         (let_bool)))))
+
+==================
+Grouped site estimators and contextual identifiers
+==================
+effect_law for [primal=objective, jvp=at]
+
+effect_law for for
+    estimator at at "coin" = score
+    estimator estimator at "noise" = reparam
+
+define at(estimator : Real) : Real !{} =
+    return estimator
+---
+
+(source_file
+  (effect_law_decl
+    (identifier)
+    (option_block
+      (option_entry
+        (identifier)
+        (identifier))
+      (option_entry
+        (identifier)
+        (identifier))))
+  (effect_law_owner_decl
+    (identifier)
+    (effect_site_estimator
+      (identifier)
+      (string)
+      (identifier))
+    (effect_site_estimator
+      (identifier)
+      (string)
+      (identifier)))
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_var
+        (identifier)))))

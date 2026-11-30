@@ -53,7 +53,7 @@ _WEIBULL_SRC = """
 object Obs : Real 4
 morphism weibull_kernel : Obs -> Obs [role=kernel] ~ Weibull(scale=1.5, concentration=2.0)
 program weibull_fixture : Obs -> Obs
-    sample x <- weibull_kernel
+    let x <- sample weibull_kernel
     return x
 export weibull_fixture
 """
@@ -73,9 +73,9 @@ object Out : FinSet 3
 object Resp : FinSet 63
 
 program negbin_regression : Resp -> Resp
-    sample beta_0 : Out <- Normal(loc=0.0, scale=5.0)
-    sample beta_1 : Out <- Normal(loc=0.0, scale=5.0)
-    sample dispersion : Out <- Gamma(concentration=2.0, rate=0.5)
+    let beta_0 : Out <- sample Normal(loc=0.0, scale=5.0)
+    let beta_1 : Out <- sample Normal(loc=0.0, scale=5.0)
+    let dispersion : Out <- sample Gamma(concentration=2.0, rate=0.5)
 
     let b0 = beta_0[out_idx]
     let b1 = beta_1[out_idx]
@@ -107,7 +107,7 @@ def test_negbinomial_neg_binomial_2_conversion() -> None:
 _LOGITNORMAL_SRC = """
 object Obs : FinSet 8
 program logitnormal_fixture : Obs -> Obs
-    sample theta <- LogitNormal(mu=0.0, sigma=1.0)
+    let theta <- sample LogitNormal(mu=0.0, sigma=1.0)
     return theta
 export logitnormal_fixture
 """
@@ -144,9 +144,9 @@ def test_promoted_component_vectors_retain_scalar_support(family, arguments, bou
 object Obs : FinSet 3
 object Comp : FinSet 2
 program components(concentration: Tensor[Real]([Comp])) : Obs -> Obs
-    sample weights <- Dirichlet(concentration=concentration) [over=Comp]
-    sample loc <- {family}({arguments}) [over=Comp]
-    sample scale <- HalfNormal(scale=1.0) [over=Comp]
+    let weights <- sample Dirichlet(concentration=concentration) [over=Comp]
+    let loc <- sample {family}({arguments}) [over=Comp]
+    let scale <- sample HalfNormal(scale=1.0) [over=Comp]
     observe y : Obs <- MixtureNormal(weights=weights, loc=loc, scale=scale)
     return y
 export components

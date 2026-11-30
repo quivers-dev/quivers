@@ -54,28 +54,28 @@ object Effect : Real 1
 object Mean : Real 1
 
 program school_effects[K : FinSet](spread : Real) : K -> Effect
-    sample z : K <- Normal(loc=0.0, scale=1.0)
+    let z : K <- sample Normal(loc=0.0, scale=1.0)
     let effect = spread * z
     return effect
 
 program pooled : School -> Effect * Mean
-    sample mu <- Normal(loc=0.0, scale=10.0)
-    sample tau <- HalfCauchy(scale=5.0)
-    sample theta <- school_effects[School](tau)
+    let mu <- sample Normal(loc=0.0, scale=10.0)
+    let tau <- sample HalfCauchy(scale=5.0)
+    let theta <- program school_effects[School](tau)
     let school_mean = mu + theta
     observe y : School <- Normal(loc=school_mean, scale=se)
     return (effects: theta, mean: mu)
 
 program pooled_tight : School -> Effect * Mean
-    sample mu <- Normal(loc=0.0, scale=10.0)
-    sample theta <- school_effects[School](2.0)
+    let mu <- sample Normal(loc=0.0, scale=10.0)
+    let theta <- program school_effects[School](2.0)
     let school_mean = mu + theta
     observe y : School <- Normal(loc=school_mean, scale=se)
     return (effects: theta, mean: mu)
 
 program pooled_loose : School -> Effect * Mean
-    sample mu <- Normal(loc=0.0, scale=10.0)
-    sample theta <- school_effects[School](20.0)
+    let mu <- sample Normal(loc=0.0, scale=10.0)
+    let theta <- program school_effects[School](20.0)
     let school_mean = mu + theta
     observe y : School <- Normal(loc=school_mean, scale=se)
     return (effects: theta, mean: mu)
@@ -94,7 +94,7 @@ The standard errors `se` are input data, as in Rubin's analysis, where each scho
 ## Walkthrough
 
 `school_effects` separates its static grouping object `K` from the runtime
-scalar `spread`. The draw `sample theta <- school_effects[School](tau)`
+scalar `spread`. The draw `let theta <- program school_effects[School](tau)`
 specializes `K` to `School`, binds `spread` to `tau`, and runs an alpha-renamed
 copy of the body. The local `z` becomes `theta$z` and the returned `effect`
 becomes `theta` on the [reference machine](../developer/qiec.md#reference-evaluator),
@@ -112,7 +112,7 @@ The non-centered form routes `spread` through the `let` arithmetic (`effect = sp
 ## DSL features
 
 - **Parameter telescopes**: `[K : FinSet](spread : Real)` separates static object specialization from runtime values, using the convention shared with computations.
-- **Template instantiation**: `sample v <- template[Object](value)` inlines the specialized, alpha-renamed body at the call site, with a literal or sampled runtime argument.
+- **Template instantiation**: `let v <- sample template[Object](value)` inlines the specialized, alpha-renamed body at the call site, with a literal or sampled runtime argument.
 - **Labeled return tuple**: `return (label: var, ...)` names the program's outputs on the compiled output path.
 - **`export`**: selects the module's exported morphism among the declared candidates.
 

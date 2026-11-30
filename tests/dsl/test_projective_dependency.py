@@ -234,7 +234,7 @@ def test_sampled_score_matrix_loses_its_plate_and_keeps_live_scalar_score():
 object Result : Real 1
 
 program score_tree : Row -> Result
-    sample arcs : Row <- Dirichlet(concentration=1.0) [over=Row, iid_over=Row]
+    let arcs : Row <- sample Dirichlet(concentration=1.0) [over=Row, iid_over=Row]
     let mass = projective_tree_partition(arcs)
     let answer = mass + bias
     score result = answer
@@ -332,7 +332,7 @@ def test_target_refuses_only_the_entry_requiring_projective_reduction():
     source = SOURCE.replace(
         "export dependency_partition",
         """program unrelated : Sentence -> Result
-    sample independent <- Normal(loc=0.0, scale=1.0)
+    let independent <- sample Normal(loc=0.0, scale=1.0)
     return independent
 export dependency_partition
 export unrelated

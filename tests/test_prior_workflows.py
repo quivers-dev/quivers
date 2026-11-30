@@ -13,8 +13,8 @@ from quivers.inference import prior_draws, PriorDraws
 def test_ancestral_joint_draws_preserve_hierarchical_moments_and_rng():
     source = """object R:Real 1
 program p:R->R
-    sample a <- Normal(loc=1.0,scale=2.0)
-    sample b <- Normal(loc=a,scale=0.5)
+    let a <- sample Normal(loc=1.0,scale=2.0)
+    let b <- sample Normal(loc=a,scale=0.5)
     observe y <- Normal(loc=b,scale=1.0)
     return b
 export p
@@ -49,7 +49,7 @@ export p
 def test_independent_draws_use_declared_support_without_a_continuous_bijector(
     family, arguments, kind
 ):
-    source = f"object R:Real 1\nprogram p:R->R\n    sample z <- {family}({arguments})\n    return z\nexport p\n"
+    source = f"object R:Real 1\nprogram p:R->R\n    let z <- sample {family}({arguments})\n    return z\nexport p\n"
     values = prior_draws(
         loads(source).morphism, torch.zeros(1, 1), num_samples=20, seed=11
     ).samples["z"]
@@ -69,7 +69,7 @@ def test_independent_simplex_plate_axes_and_registry_share_geometry():
 object Category:FinSet 3
 object R:Real 1
 program p:Row->R
-    sample pi:Row <- Dirichlet(concentration=1.0) [over=Category,iid_over=Row]
+    let pi:Row <- sample Dirichlet(concentration=1.0) [over=Category,iid_over=Row]
     return pi
 export p
 """
@@ -167,7 +167,7 @@ def test_prior_projection_preserves_scan_sites_and_feedback_without_its_downstre
     real = Euclidean(name="R", dim=1)
     normal = (
         loads(
-            "object R:Real 1\nprogram p:R->R\n    sample e <- Normal(loc=0.0,scale=1.0)\n    return e\nexport p\n"
+            "object R:Real 1\nprogram p:R->R\n    let e <- sample Normal(loc=0.0,scale=1.0)\n    return e\nexport p\n"
         )
         .morphism.steps[0]
         .morphism
@@ -221,7 +221,7 @@ def test_prior_container_rejects_inconsistent_axes(shape, count):
 def test_normalized_measure_prior_remains_a_proper_conditional_kernel():
     source = """object R:Real 1
 program p:R->R
-    sample z <- Normalize(base=Restrict(base=Normal(loc=0.0,scale=1.0),low=-1.0,high=1.0))
+    let z <- sample Normalize(base=Restrict(base=Normal(loc=0.0,scale=1.0),low=-1.0,high=1.0))
     return z
 export p
 """
@@ -255,7 +255,7 @@ def test_prediction_law_does_not_score_a_censored_count_dummy_but_raw_likelihood
 def test_data_dependent_prior_keeps_its_inputs_and_reuses_exact_random_stream():
     source = """object R:Real 1
 program p(h:Real,y:Real):R->R
-    sample b <- Normal(loc=h,scale=1.0)
+    let b <- sample Normal(loc=h,scale=1.0)
     observe y <- Normal(loc=b,scale=1.0)
     return b
 export p
@@ -285,7 +285,7 @@ def test_shared_geometry_preserves_registered_intervention_extraction():
     from quivers.inference import LatentRegistry, trace
 
     program = loads(
-        "object R:Real 1\nprogram p:R->R\n    sample z <- Normal(loc=0.0,scale=1.0)\n    return z\nexport p\n"
+        "object R:Real 1\nprogram p:R->R\n    let z <- sample Normal(loc=0.0,scale=1.0)\n    return z\nexport p\n"
     ).morphism
     registry = LatentRegistry.from_model(program, set())
     with do({"z": torch.tensor([2.0])}):

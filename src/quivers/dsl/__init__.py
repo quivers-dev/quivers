@@ -21,7 +21,7 @@ Quick start
         object Resp : FinSet 8
         morphism bias : Resp -> Real 1 ~ Normal(0.0, 5.0)
         program m : Resp -> Resp
-            sample b <- bias
+            let b <- sample bias
             observe y : Resp <- Normal(b, 1.0)
             return y
         export m

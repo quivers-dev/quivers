@@ -4,6 +4,6 @@
 object Obs : Real 4
 morphism pareto_kernel : Obs -> Obs [role=kernel] ~ Pareto(scale=1.0, alpha=2.0)
 program pareto_fixture : Obs -> Obs
-    sample x <- pareto_kernel
+    let x <- sample pareto_kernel
     return x
 export pareto_fixture

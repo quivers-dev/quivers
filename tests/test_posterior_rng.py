@@ -36,7 +36,7 @@ DEVICES = [
 def _guide():
     program = loads("""object Out : Real 1
 program model : Out -> Out
-    sample z <- Normal(loc=0.0,scale=1.0)
+    let z <- sample Normal(loc=0.0,scale=1.0)
     return z
 export model
 """).morphism

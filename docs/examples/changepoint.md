@@ -39,8 +39,8 @@ object Tau : FinSet 64
 object Val : Real 1
 
 program changepoint : Step -> Val
-    sample rate_before <- Gamma(concentration=2.0, rate=1.0)
-    sample rate_after <- Gamma(concentration=2.0, rate=1.0)
+    let rate_before <- sample Gamma(concentration=2.0, rate=1.0)
+    let rate_after <- sample Gamma(concentration=2.0, rate=1.0)
 
     let tau_prior = factor k : Tau in 1.0 / 64.0
 

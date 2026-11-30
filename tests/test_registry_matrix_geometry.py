@@ -22,7 +22,7 @@ object Columns : FinSet {columns}
 object Batch : FinSet 2
 object One : FinSet 1
 program matrices : One -> One
-    sample value{binding} <- MatrixNormal(loc={location}, row_covariance={row_covariance}, col_covariance={col_covariance}) [over=[Rows, Columns]]
+    let value{binding} <- sample MatrixNormal(loc={location}, row_covariance={row_covariance}, col_covariance={col_covariance}) [over=[Rows, Columns]]
     return value
 export matrices
 """).morphism

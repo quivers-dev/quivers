@@ -14,7 +14,7 @@ from quivers.modeling import Model, ModelFit
 SOURCE = """object Row : FinSet 3
 object Out : Real 1
 program regression(w : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Normal(loc=b, scale=1.0) [weights=w]
     return b
 export regression
@@ -243,7 +243,7 @@ program sub[A : FinSet](y : Tensor[Real]([A]), weight : Real) : Row -> Out
     return y
 program main : Row -> Out
     let w = 19.0
-    sample z <- sub[Row](response, {actual})
+    let z <- program sub[Row](response, {actual})
     return z
 export main
 """
@@ -282,12 +282,12 @@ def test_scan_observation_weights_are_captured_without_weighting_transitions(wei
 object State : Real 1
 morphism transition : Input * State -> State ~ Normal
 program cell(x_t, h_prev) : Input * State -> State
-    sample state <- transition(x_t, h_prev)
+    let state <- sample transition(x_t, h_prev)
     observe o <- Normal(loc=state, scale=1.0) [weights=importance]
     return state
 define run_all = scan(cell)
 program main(importance : Real) : Input -> State
-    sample h <- run_all
+    let h <- apply run_all
     return h
 export main
 """

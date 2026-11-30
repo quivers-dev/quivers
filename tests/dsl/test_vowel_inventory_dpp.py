@@ -285,7 +285,7 @@ def test_target_refusals_are_source_located_and_reachable_only():
         SOURCE
         + """
 program ordinary : Vowel -> Result
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 
 export ordinary

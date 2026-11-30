@@ -588,10 +588,10 @@ program head_step(h_t, s_prev) : Model * Model -> Model
 define embedded = scan(embed_step, outputs=all)
 define scored = scan(head_step, outputs=all)
 program lm : Vocab -> Model
-    sample e <- embedded
+    let e <- apply embedded
     let x = pos(e)
     let h = x + attn(x)
-    sample out <- scored(h)
+    let out <- apply scored(h)
     return out
 export lm
 """
@@ -697,13 +697,13 @@ def test_a_sequence_function_in_a_chain_is_refused() -> None:
         "define scored = scan(head_step, outputs=all)\n"
         "define chained = scan(embed_step, outputs=all) >> attn >> "
         "scan(head_step, outputs=all)",
-    ).replace("    sample out <- scored(h)", "    sample out <- chained")
+    ).replace("    let out <- apply scored(h)", "    let out <- apply chained")
     with pytest.raises(CompileError, match="chain:sequence-function:attn"):
         loads(source)
 
 
 def test_drawing_from_a_sequence_function_is_refused() -> None:
-    source = HOST_CALL.replace("let h = attn(x)", "sample h <- attn(x)")
+    source = HOST_CALL.replace("let h = attn(x)", "let h <- sample attn(x)")
     with pytest.raises(
         (QiecDiagnosticError, CompileError), match="'attn' is deterministic"
     ):

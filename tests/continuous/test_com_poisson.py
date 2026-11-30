@@ -197,7 +197,7 @@ def test_checked_source_rate_and_log_rate_schemas():
     for parameter in ["rate=2.0", "log_rate=0.6931471805599453"]:
         source = f"""object Out : Real 1
 program count[n: Nat](y: Tensor[Int]([n])): n -> Out
-    sample theta <- Normal(loc=0.0, scale=1.0)
+    let theta <- sample Normal(loc=0.0, scale=1.0)
     observe y: n <- COMPoisson({parameter}, dispersion=1.3)
     return theta
 export count

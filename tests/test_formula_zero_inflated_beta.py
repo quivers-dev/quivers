@@ -125,7 +125,7 @@ def test_distributional_zero_inflation_and_precision_match_independent_density(d
     assert lens.backward(module, complement) == location
     source = module_to_source(module)
     assert "coi=0.0" in source
-    assert "sample coi" not in source and "sample zoi" not in source
+    assert "let coi <- sample" not in source and "let zoi <- sample" not in source
     loads(source)
     program = Compiler(module).compile().morphism
     values = {

@@ -126,7 +126,7 @@ export fg
 ### Draws from a parameter morphism {#latent-morphism-prior}
 
 A `parameter` declaration may end with `~ Family(args)`, which fixes the distribution of
-a program draw using the given literal hyperparameters. A program step `sample v <- W`
+a program draw using the given literal hyperparameters. A program step `let v <- sample W`
 draws `v` from that family and scores it under it, on the compiled runtime, the
 reference machine, and every transpilation target that supports the declaration.
 
@@ -234,7 +234,7 @@ parameter source. A literal may be a number, a vector, or a matrix, as in
 `~ Dirichlet(concentration=[1.0, 2.0, 3.0])`. A family argument that reads a name,
 such as `~ Normal(scale=q)`, is refused, since a declaration binds no value for it to
 read and a kernel does not mix learned and given parameters. A draw with a given scale
-around a computed mean belongs in a program step, `sample s <- Normal(loc=m, scale=q)`,
+around a computed mean belongs in a program step, `let s <- sample Normal(loc=m, scale=q)`,
 where both values are bound.
 
 ```qvr
@@ -366,7 +366,7 @@ morphism cell : Feature * Hidden -> Hidden [role=function, param_source=mlp(16, 
 - **No site.** The function is the [Dirac kernel](https://en.wikipedia.org/wiki/Dirac_measure)
   at its output: every input goes to a point mass. A program calls it as a value,
   `let z = proj(x)`, with one argument per factor of its domain, and never draws from
-  it, so `sample z <- proj(x)` is refused. In a chain it composes like any morphism,
+  it, so `let z <- sample proj(x)` is refused. In a chain it composes like any morphism,
   and as the cell of a scan it gives a deterministic recurrence.
 - **Weights as point estimates.** Its weights are parameters of the compiled program,
   fit by whatever objective trains the model, as a network kernel's are. The checked
@@ -393,7 +393,7 @@ morphism emission : State -> Obs [role=function]
 
 program step(u_t, s_prev) : Driver * State -> State
     let mean = transition(u_t, s_prev)
-    sample s <- Normal(loc=mean, scale=q)
+    let s <- sample Normal(loc=mean, scale=q)
     let center = emission(s)
     observe o <- Normal(loc=center, scale=r)
     return s
@@ -401,9 +401,9 @@ program step(u_t, s_prev) : Driver * State -> State
 define run_all = scan(step)
 
 program ssm : Driver -> State
-    sample q <- HalfNormal(scale=1.0)
-    sample r <- HalfNormal(scale=1.0)
-    sample last <- run_all
+    let q <- sample HalfNormal(scale=1.0)
+    let r <- sample HalfNormal(scale=1.0)
+    let last <- apply run_all
     return last
 
 export ssm
@@ -477,10 +477,10 @@ define embedded = scan(embed_step, outputs=all)
 define scored = scan(head_step, outputs=all)
 
 program transformer_lm : Vocab -> Model
-    sample e <- embedded
+    let e <- apply embedded
     let u = positions(e)
     let h = u + attn(layer_norm(u))
-    sample out <- scored(h)
+    let out <- apply scored(h)
     return out
 
 export transformer_lm
@@ -807,7 +807,7 @@ so $h_t$ is the state after reading $x_t$.
   a [learned function](#function) (`[role=function]`, a deterministic recurrence with
   no site), or a program (`program cell(x, h) : A * H -> H`). Inside a program a scan's
   step runs once per position. A kernel cell is drawn at the scan's binding, with sites
-  `h@0`, `h@1`, ..., for `sample h <- scan(cell)`. A program cell reads the bindings its
+  `h@0`, `h@1`, ..., for `let h <- sample scan(cell)`. A program cell reads the bindings its
   caller makes before the scan, its sites are addressed `s@0`, `s@1`, ..., and an
   `observe` in the cell scores one observation per position. The
   [scans reference](../reference/qvr/probabilistic-programs.md#scans) states the rules.
@@ -858,7 +858,7 @@ define backward_states = tok_embed >> scan(backward_cell, outputs=all, reverse=t
 define tagger = fan(forward_states, backward_states) >> scan(tag_cell, outputs=all)
 
 program tag_sequence : Token -> Tag
-    sample tags <- tagger
+    let tags <- apply tagger
     return tags
 
 export tag_sequence
@@ -890,10 +890,10 @@ program hmm_step(symbol, z_prev) : Symbol * State -> State
 define chain = scan(hmm_step, init=start)
 
 program hmm : Symbol -> StartProbs
-    sample start <- Dirichlet(concentration=1.0) [over=State]
-    sample transition : State <- Dirichlet(concentration=1.0) [over=State, iid_over=State]
-    sample emission : State <- Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    sample path <- chain
+    let start <- sample Dirichlet(concentration=1.0) [over=State]
+    let transition : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
+    let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
+    let path <- apply chain
     return start
 
 export hmm

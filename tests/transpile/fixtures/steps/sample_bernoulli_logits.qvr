@@ -2,7 +2,7 @@
 # at the log-odds a sampled linear predictor gives.
 object Row : FinSet 3
 program draw_logits : Row -> Row
-    sample eta <- Normal(loc=0.0, scale=10.0)
-    sample z : Row <- Bernoulli(logits=eta)
+    let eta <- sample Normal(loc=0.0, scale=10.0)
+    let z : Row <- sample Bernoulli(logits=eta)
     return z
 export draw_logits

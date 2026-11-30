@@ -225,12 +225,54 @@
           }
         ]
       },
-      "name": {
+      "index": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "continuous_constructor",
+            "named": true
+          },
+          {
+            "type": "discrete_constructor",
+            "named": true
+          },
+          {
+            "type": "object_atom",
+            "named": true
+          },
+          {
+            "type": "object_coproduct",
+            "named": true
+          },
+          {
+            "type": "object_effect_apply",
+            "named": true
+          },
+          {
+            "type": "object_paren",
+            "named": true
+          },
+          {
+            "type": "object_product",
+            "named": true
+          },
+          {
+            "type": "object_slash",
+            "named": true
+          }
+        ]
+      },
+      "vars": {
         "multiple": false,
         "required": true,
         "types": [
           {
             "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "var_tuple",
             "named": true
           }
         ]
@@ -2353,6 +2395,78 @@
         "types": [
           {
             "type": "option_block",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "effect_law_owner_decl",
+    "named": true,
+    "fields": {
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "estimators": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "effect_site_estimator",
+            "named": true
+          }
+        ]
+      },
+      "owner": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "effect_site_estimator",
+    "named": true,
+    "fields": {
+      "method": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "site": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "string",
             "named": true
           }
         ]
@@ -11042,6 +11156,16 @@
           }
         ]
       },
+      "operation": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
       "options": {
         "multiple": false,
         "required": false,
@@ -11804,6 +11928,10 @@
         },
         {
           "type": "effect_law_decl",
+          "named": true
+        },
+        {
+          "type": "effect_law_owner_decl",
           "named": true
         },
         {
@@ -12722,6 +12850,10 @@
     "named": false
   },
   {
+    "type": "at",
+    "named": false
+  },
+  {
     "type": "atoms",
     "named": false
   },
@@ -12912,6 +13044,10 @@
   },
   {
     "type": "eps",
+    "named": false
+  },
+  {
+    "type": "estimator",
     "named": false
   },
   {
@@ -13265,10 +13401,6 @@
   },
   {
     "type": "rules",
-    "named": false
-  },
-  {
-    "type": "sample",
     "named": false
   },
   {

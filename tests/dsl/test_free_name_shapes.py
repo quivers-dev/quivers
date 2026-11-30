@@ -26,7 +26,7 @@ object Item : FinSet 4
 object Val : Real 1
 
 program weighted : Item -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Item <- Normal(loc=mu, scale=1.0)
 BODY
     return mu
@@ -195,7 +195,7 @@ object Pair : FinSet 2
 object Val : Real 1
 
 program clash : Item -> Val
-    sample v : Pair <- Normal(loc=0.0, scale=1.0)
+    let v : Pair <- sample Normal(loc=0.0, scale=1.0)
     let m = sum(x * v) + z
     observe y : Item <- Normal(loc=m, scale=1.0)
     return y

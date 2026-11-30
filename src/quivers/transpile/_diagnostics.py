@@ -1536,7 +1536,7 @@ def _render_chain_kind(backend: str, tail: str, explained: bool) -> str:
             f"program is not a morphism the chain's operators compose"
         )
         remedy = (
-            f"Draw from it with `sample y <- {name}(x)`, or run it at every "
+            f"Draw from it with `let y <- program {name}(x)`, or run it at every "
             f"position as the cell of `scan({name})`."
         )
     elif reason == "sequence-function":
@@ -1546,7 +1546,7 @@ def _render_chain_kind(backend: str, tail: str, explained: bool) -> str:
         )
         remedy = (
             f"Bind the sequence and apply `{name}` to it in a `let`, as in "
-            f"`sample xs <- states` then `let ys = {name}(xs)`."
+            f"`let xs <- apply states` then `let ys = {name}(xs)`."
         )
     else:
         raise UnregisteredRefusalKind(f"chain:{tail}")
@@ -1622,6 +1622,8 @@ def _render_program_kind(backend: str, tail: str, explained: bool) -> str:
             f"and never takes as an input. Bind it, or take it as a "
             f"program input."
         )
+    if reason == "model-bind":
+        return "the model binding's operation cannot use this right-hand side"
     if reason == "elaboration":
         return (
             f"the elaboration of the program into the checked module refused "

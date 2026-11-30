@@ -51,6 +51,7 @@ type PrimitiveCapability = Literal[
     "weight",
     "probability",
     "rule-log-weight",
+    "bounded-index",
 ]
 """The feature a target must support to render a primitive."""
 
@@ -947,6 +948,51 @@ def _finite_parameter(value: torch.Tensor) -> torch.Tensor:
     return value
 
 
+def _check_index_range(
+    _domain: NumberDomain, index: torch.Tensor, extent: torch.Tensor
+) -> torch.Tensor:
+    """Check each coordinate against its factor's extent.
+
+    Parameters
+    ----------
+    _domain : NumberDomain
+        The run's numbers, unused for this integer check.
+    index : torch.Tensor
+        The coordinates to check.
+    extent : torch.Tensor
+        The size of the destination factor.
+
+    Returns
+    -------
+    torch.Tensor
+        The index, unchanged at every valid position.
+
+    Raises
+    ------
+    ValueError
+        If a coordinate is outside the extent.
+    """
+
+    def outside() -> ValueError:
+        """Return the index-range diagnostic at the point of use.
+
+        Returns
+        -------
+        ValueError
+            The error for the attempted coordinate.
+        """
+        return ValueError("product index coordinate is outside its factor extent")
+
+    if index.numel():
+        # The generated extent is static. There is no valid placeholder
+        # to pass downstream for a nonempty map into an empty product.
+        demand(extent > 0, outside)
+    valid = (index >= 0) & (index < extent)
+    demand(valid, outside)
+    # A deferred position failure must not flow through arbitrary arithmetic.
+    return torch.where(valid, index, 0)
+
+
 def positive_parameter(value: torch.Tensor) -> torch.Tensor:
     """Validate a positive real parameter without changing it.
 
@@ -1192,6 +1238,9 @@ def _signature(
 _F = torch.nn.functional
 
 _ENTRIES: tuple[tuple[PrimitiveSignature, Implementation], ...] = (
+    _signature(
+        "check_index_range", (INT, INT), INT, "bounded-index", _check_index_range
+    ),
     _signature("add_int", (INT, INT), INT, "arithmetic", _total(torch.add), total=True),
     _signature("sub_int", (INT, INT), INT, "arithmetic", _total(torch.sub), total=True),
     _signature("mul_int", (INT, INT), INT, "arithmetic", _total(torch.mul), total=True),

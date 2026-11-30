@@ -47,6 +47,22 @@ def _classify(spans: list[Span]) -> list[tuple[str, str]]:
     return [(sp.token, sp.text) for sp in spans if sp.text.strip()]
 
 
+def test_model_operation_words_are_highlighted_only_at_the_rhs_head() -> None:
+    source = """\
+object Row : FinSet 1
+define sample(x : Real) : Real !{} =
+    return x
+program p : Row -> Real 1
+    let z <- sample Normal(loc=0.0, scale=1.0)
+    let y <- sample(z)
+    return y
+"""
+    names = [
+        (span.line, span.token) for span in tokenize(source) if span.text == "sample"
+    ]
+    assert names == [(1, "function"), (4, "keyword"), (5, "function")]
+
+
 def test_tokenize_classifies_keywords_and_punctuation() -> None:
     pairs = _classify(tokenize(SAMPLE))
     # Order matters: this is a structural snapshot of the grammar.

@@ -90,7 +90,7 @@ def test_distributional_group_effects_run_and_keep_coefficient_names(
     )
     assert "dpar_sigma_intercept" in result.qvr_source
     assert "dpar_sigma_sigma_g_Intercept" in result.qvr_source
-    assert "sigma <- HalfCauchy" not in result.qvr_source
+    assert "sigma <- sample HalfCauchy" not in result.qvr_source
     assert result.distributional["sigma"].group_levels == {"g": ("a", "b")}
     assert np.array_equal(
         result.observations["dpar_sigma_z"].numpy(), data.z.to_numpy()
@@ -489,7 +489,7 @@ def test_fixed_quantile_regression_fits_without_quantile_latent(data, method):
         **counts,
     )
     assert "let quantile = 0.8" in result.qvr_source
-    assert "sample quantile" not in result.qvr_source
+    assert "let quantile <- sample" not in result.qvr_source
     assert result.fixed_parameters == {"quantile": 0.8}
     loads(result.qvr_source)
 

@@ -1,8 +1,8 @@
 # Exercises LetStep (in-body let binding).
 object Obs : FinSet 4
 program prog : Obs -> Obs
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = a + b
     observe y <- Normal(loc=mu, scale=0.5)
     return mu

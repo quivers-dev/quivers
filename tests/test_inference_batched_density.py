@@ -152,27 +152,27 @@ def _program(body: str, returns: str, domain: str = "Row") -> str:
 
 
 _LATENTS = {
-    "normal": "sample a <- Normal(loc=0.0, scale=1.0)",
-    "half_normal": "sample a <- HalfNormal(scale=2.0)",
-    "half_cauchy": "sample a <- HalfCauchy(scale=1.0)",
-    "gamma": "sample a <- Gamma(concentration=2.0, rate=1.5)",
-    "inverse_gamma": "sample a <- InverseGamma(concentration=3.0, rate=2.0)",
-    "beta": "sample a <- Beta(concentration1=2.0, concentration0=3.0)",
-    "exponential": "sample a <- Exponential(rate=1.5)",
-    "log_normal": "sample a <- LogNormal(loc=0.0, scale=0.5)",
-    "student_t": "sample a <- StudentT(df=4.0, loc=0.0, scale=1.0)",
-    "cauchy": "sample a <- Cauchy(loc=0.0, scale=1.0)",
-    "uniform": "sample a <- Uniform(low=-1.0, high=2.0)",
-    "weibull": "sample a <- Weibull(scale=1.0, concentration=1.5)",
+    "normal": "let a <- sample Normal(loc=0.0, scale=1.0)",
+    "half_normal": "let a <- sample HalfNormal(scale=2.0)",
+    "half_cauchy": "let a <- sample HalfCauchy(scale=1.0)",
+    "gamma": "let a <- sample Gamma(concentration=2.0, rate=1.5)",
+    "inverse_gamma": "let a <- sample InverseGamma(concentration=3.0, rate=2.0)",
+    "beta": "let a <- sample Beta(concentration1=2.0, concentration0=3.0)",
+    "exponential": "let a <- sample Exponential(rate=1.5)",
+    "log_normal": "let a <- sample LogNormal(loc=0.0, scale=0.5)",
+    "student_t": "let a <- sample StudentT(df=4.0, loc=0.0, scale=1.0)",
+    "cauchy": "let a <- sample Cauchy(loc=0.0, scale=1.0)",
+    "uniform": "let a <- sample Uniform(low=-1.0, high=2.0)",
+    "weibull": "let a <- sample Weibull(scale=1.0, concentration=1.5)",
     "truncated_normal": (
-        "sample a <- TruncatedNormal(mu=0.3, sigma=1.0, low=0.0, high=2.0)"
+        "let a <- sample TruncatedNormal(mu=0.3, sigma=1.0, low=0.0, high=2.0)"
     ),
-    "dirichlet": "sample a <- Dirichlet(concentration=2.0) [over=K]",
-    "lkj": "sample a : K <- LKJCholesky(concentration=2.0)",
-    "vector": "sample a <- Normal(loc=0.0, scale=1.0) [over=K]",
-    "plate": "sample a : Group <- Normal(loc=0.0, scale=2.0)",
-    "plated_simplex": "sample a : Group <- Dirichlet(concentration=2.0) [over=K]",
-    "plated_vector": "sample a : Group <- Normal(loc=0.0, scale=1.0) [over=K]",
+    "dirichlet": "let a <- sample Dirichlet(concentration=2.0) [over=K]",
+    "lkj": "let a : K <- sample LKJCholesky(concentration=2.0)",
+    "vector": "let a <- sample Normal(loc=0.0, scale=1.0) [over=K]",
+    "plate": "let a : Group <- sample Normal(loc=0.0, scale=2.0)",
+    "plated_simplex": "let a : Group <- sample Dirichlet(concentration=2.0) [over=K]",
+    "plated_vector": "let a : Group <- sample Normal(loc=0.0, scale=1.0) [over=K]",
 }
 
 
@@ -217,10 +217,10 @@ def test_each_kind_of_plated_response(name: str, rows: int) -> None:
     """The row counts are one, the latent plate's extent, and the data's."""
     family, response = _RESPONSES[name]
     body = f"""
-sample mu <- Normal(loc=0.0, scale=1.0)
-sample sigma <- HalfNormal(scale=2.0)
-sample alpha : Group <- Normal(loc=mu, scale=1.0)
-sample slope <- Normal(loc=0.0, scale=1.0)
+let mu <- sample Normal(loc=0.0, scale=1.0)
+let sigma <- sample HalfNormal(scale=2.0)
+let alpha : Group <- sample Normal(loc=mu, scale=1.0)
+let slope <- sample Normal(loc=0.0, scale=1.0)
 let eta = alpha[group] + slope * x
 let rate = exp(eta)
 let prob = sigmoid(eta)
@@ -236,9 +236,9 @@ observe y : Row <- {family}
 _STRUCTURES = {
     "correlated_rows": (
         """
-sample tau : K <- HalfNormal(scale=1.0)
-sample corr : K <- LKJCholesky(concentration=2.0)
-sample mu : K <- Normal(loc=0.0, scale=1.0)
+let tau : K <- sample HalfNormal(scale=1.0)
+let corr : K <- sample LKJCholesky(concentration=2.0)
+let mu : K <- sample Normal(loc=0.0, scale=1.0)
 let factors = factor i : K, j : K in tau[i] * corr[i, j]
 observe y : Group <- MultivariateNormal(loc=mu, scale_tril=factors) [over=K]
 """,
@@ -247,8 +247,8 @@ observe y : Group <- MultivariateNormal(loc=mu, scale_tril=factors) [over=K]
     ),
     "let_chain": (
         """
-sample a <- Normal(loc=0.0, scale=1.0)
-sample v : Group <- Normal(loc=0.0, scale=1.0)
+let a <- sample Normal(loc=0.0, scale=1.0)
+let v : Group <- sample Normal(loc=0.0, scale=1.0)
 let centered = v - mean(v)
 let w = softmax(centered)
 let table = factor g : Group in a * real(g) + centered[g]
@@ -261,8 +261,8 @@ observe y : Row <- Normal(loc=loc, scale=1.0)
     ),
     "marginalize": (
         """
-sample w <- Dirichlet(concentration=1.0) [over=K]
-sample m <- Normal(loc=0.0, scale=2.0) [over=K]
+let w <- sample Dirichlet(concentration=1.0) [over=K]
+let m <- sample Normal(loc=0.0, scale=2.0) [over=K]
 marginalize c : Row <- Categorical(probs=w) [reduction=logsumexp]
     let loc = m[c]
     observe y : Row <- Normal(loc=loc, scale=1.0)
@@ -272,7 +272,7 @@ marginalize c : Row <- Categorical(probs=w) [reduction=logsumexp]
     ),
     "weighted": (
         """
-sample a <- Normal(loc=0.0, scale=1.0)
+let a <- sample Normal(loc=0.0, scale=1.0)
 observe y : Row <- Normal(loc=a, scale=1.0) [weights=w]
 """,
         "a",
@@ -558,7 +558,7 @@ def test_a_validator_refuses_its_rows_alone() -> None:
     potential = _source_potential(
         _program(
             """
-sample a <- Normal(loc=0.0, scale=1.0)
+let a <- sample Normal(loc=0.0, scale=1.0)
 observe y : Row <- Normal(loc=0.0, scale=a)
 """,
             "a",
@@ -574,7 +574,7 @@ def test_a_density_that_is_not_finite_refuses_its_row() -> None:
     potential = _source_potential(
         _program(
             """
-sample a <- Normal(loc=0.0, scale=1.0)
+let a <- sample Normal(loc=0.0, scale=1.0)
 let b = a * a - 1.0
 score s = log(b)
 """,
@@ -620,7 +620,7 @@ def test_a_budget_refuses_its_rows_alone() -> None:
     potential = _source_potential(
         _program(
             """
-sample a <- Normal(loc=0.0, scale=1.0)
+let a <- sample Normal(loc=0.0, scale=1.0)
 let nu = exp(a)
 observe y : Row <- COMPoisson(log_rate=3.0, dispersion=nu)
 """,
@@ -661,7 +661,7 @@ def test_a_defect_raises_as_it_does_at_one_position() -> None:
     model = _compiled(
         _program(
             """
-sample a <- Normal(loc=0.0, scale=1.0)
+let a <- sample Normal(loc=0.0, scale=1.0)
 let p = log1mexp(a)
 score s = p
 """,
@@ -872,7 +872,7 @@ def test_a_site_given_no_value_is_refused() -> None:
     model = _compiled(
         _program(
             """
-sample a <- Normal(loc=0.0, scale=1.0)
+let a <- sample Normal(loc=0.0, scale=1.0)
 observe y : Row <- Normal(loc=a, scale=1.0)
 """,
             "a",
@@ -887,7 +887,7 @@ observe y : Row <- Normal(loc=a, scale=1.0)
 def test_weights_that_depend_on_a_latent_are_refused() -> None:
     """A zero weight drops its row, so which rows are scored would vary."""
     body = """
-sample a <- Normal(loc=0.0, scale=1.0)
+let a <- sample Normal(loc=0.0, scale=1.0)
 let w = exp(a * x)
 observe y : Row <- Normal(loc=a, scale=1.0) [weights=w]
 """
@@ -919,7 +919,7 @@ def test_no_rows_and_no_coordinates() -> None:
     values, grads = potential.value_and_grad_batch(torch.zeros(0, 1))
     assert values.shape == (0,) and grads.shape == (0, 1)
     held = _source_potential(
-        _program("sample a <- Normal(loc=0.0, scale=1.0)", "a"), {}
+        _program("let a <- sample Normal(loc=0.0, scale=1.0)", "a"), {}
     )
     model = held._model
     registry = LatentRegistry.from_model(model, {"a"})
@@ -1022,8 +1022,8 @@ def test_a_tempered_potential_scores_a_population() -> None:
 
 def test_a_conditioned_potential_holds_its_sites_for_every_row() -> None:
     body = """
-sample a <- Normal(loc=0.0, scale=1.0)
-sample v : Group <- Normal(loc=a, scale=1.0)
+let a <- sample Normal(loc=0.0, scale=1.0)
+let v : Group <- sample Normal(loc=a, scale=1.0)
 let loc = v[group]
 observe y : Row <- Normal(loc=loc, scale=1.0)
 """
@@ -1094,8 +1094,8 @@ def _runs(rows: int) -> tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tens
     model = _compiled(
         _program(
             """
-sample a <- Normal(loc=0.0, scale=1.0)
-sample v : Group <- Normal(loc=a, scale=2.0)
+let a <- sample Normal(loc=0.0, scale=1.0)
+let v : Group <- sample Normal(loc=a, scale=2.0)
 let centered = v - mean(v)
 score s = sum(centered) * a
 """,
@@ -1143,8 +1143,8 @@ def test_a_failing_run_of_a_joint_raises_its_own_error() -> None:
     model = _compiled(
         _program(
             """
-sample a <- Normal(loc=0.0, scale=1.0)
-sample v : Group <- Normal(loc=0.0, scale=a)
+let a <- sample Normal(loc=0.0, scale=1.0)
+let v : Group <- sample Normal(loc=0.0, scale=a)
 """,
             "a",
             "Val",
@@ -1161,8 +1161,8 @@ sample v : Group <- Normal(loc=0.0, scale=a)
 def test_the_parameters_of_a_family_are_differentiated_in_a_batch() -> None:
     """A learned family's parameters take the gradient of one call per row."""
     body = """
-sample a <- Normal(loc=0.0, scale=1.0)
-sample b <- f(a)
+let a <- sample Normal(loc=0.0, scale=1.0)
+let b <- sample f(a)
 """
     source = (
         "object X : Real 1\nmorphism f : X -> X ~ Normal\nprogram p : X -> X\n"
@@ -1185,7 +1185,7 @@ sample b <- f(a)
 def test_the_log_jacobian_of_every_row_is_its_own() -> None:
     """A half-normal prior alone has the density of its exponential map."""
     potential = _source_potential(
-        _program("sample a <- HalfNormal(scale=2.0)", "a", "Val"), {}
+        _program("let a <- sample HalfNormal(scale=2.0)", "a", "Val"), {}
     )
     rows = torch.linspace(-2.0, 1.0, 6).unsqueeze(-1)
     constrained, log_det = potential.registry.to_constrained(

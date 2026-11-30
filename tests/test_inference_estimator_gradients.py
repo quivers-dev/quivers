@@ -594,7 +594,7 @@ def test_chivi_sandwiches_the_evidence_of_a_conjugate_model() -> None:
     model = loads(
         "object One : FinSet 1\n"
         "program p : One -> One\n"
-        "    sample z <- Normal(loc=0.0, scale=1.0)\n"
+        "    let z <- sample Normal(loc=0.0, scale=1.0)\n"
         "    observe y : One <- Normal(loc=z, scale=0.5)\n"
         "    return z\n"
         "export p\n"

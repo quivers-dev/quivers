@@ -11,7 +11,7 @@ def test_repeated_runs_keep_fresh_observations_gradients_and_handler_state():
 object Row : FinSet 3
 object Out : Real 1
 program model : Row -> Out
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Normal(loc=mu, scale=1.0)
     return mu
 export model

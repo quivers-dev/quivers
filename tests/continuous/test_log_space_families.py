@@ -568,8 +568,8 @@ _SOURCE = """\
 object Item : FinSet 4
 
 program shrink : Item -> Item
-    sample rate <- LogGamma(concentration=0.002, rate=1.5)
-    sample weight <- LogitBeta(concentration1=0.01, concentration0=2.0)
+    let rate <- sample LogGamma(concentration=0.002, rate=1.5)
+    let weight <- sample LogitBeta(concentration1=0.01, concentration0=2.0)
     let spread = exp(rate) + 1.0
     observe y : Item <- Normal(loc=weight, scale=spread)
     return weight

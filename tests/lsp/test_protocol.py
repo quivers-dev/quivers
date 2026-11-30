@@ -67,7 +67,7 @@ def test_lsp_stdio_handshake_diagnostics_and_close() -> None:
                         "object Row : FinSet _\n"
                         "object Out : Real 1\n"
                         "program regression(x : Tensor[Real]([Row])) : Row -> Out\n"
-                        "    sample b <- Normal(loc=0.0, scale=1.0)\n"
+                        "    let b <- sample Normal(loc=0.0, scale=1.0)\n"
                         "    let mu = b * x\n"
                         "    observe y : Row <- Normal(loc=mu, scale=1.0)\n"
                         "    return b\n"

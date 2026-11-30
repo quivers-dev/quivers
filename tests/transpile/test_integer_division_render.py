@@ -18,7 +18,7 @@ object Step : FinSet 2
 object Val : Real 1
 
 program p : Step -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     let q = factor t : Step in real((t - 3) / 2)
     let r = factor t : Step in real((t - 3) % 2)
     score s = mu * (sum(q) + sum(r))

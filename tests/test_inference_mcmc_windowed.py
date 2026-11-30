@@ -410,8 +410,8 @@ def _location_scale_model() -> MonadicProgram:
     return loads(
         "object Obs : FinSet 20\n"
         "program p : Obs -> Obs\n"
-        "    sample mu <- Normal(loc=0.0, scale=1.0)\n"
-        "    sample tau <- HalfNormal(scale=1.0)\n"
+        "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
+        "    let tau <- sample HalfNormal(scale=1.0)\n"
         "    observe y : Obs <- Normal(loc=mu, scale=tau)\n"
         "    return mu\n"
         "export p\n"
@@ -541,7 +541,7 @@ def _normal_normal_model() -> MonadicProgram:
     return loads(
         "object Obs : FinSet 20\n"
         "program p : Obs -> Obs\n"
-        "    sample mu <- Normal(loc=0.0, scale=1.0)\n"
+        "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
         "    observe y : Obs <- Normal(loc=mu, scale=1.0)\n"
         "    return mu\n"
         "export p\n"

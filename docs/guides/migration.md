@@ -48,7 +48,7 @@ becomes:
 ```text
 program random_intercepts[G : FinSet](prior_scale : Real) : G -> Out
     ...
-sample effects <- random_intercepts[Subject](1.0)
+let effects <- program random_intercepts[Subject](1.0)
 ```
 
 Object and morphism parameters move to the static telescope with their call
@@ -83,6 +83,39 @@ The parameter annotation checks the type of `y`; `observe` determines its
 likelihood role. The [parameter reference](../reference/qvr/index.md#parameter-telescopes)
 explains this separation across language constructs, including the deliberate
 static family-index notation `Vec[A](n)`.
+
+## Model bindings
+
+To migrate a model written for 0.71.0, run `qvr migrate --from v0.71.0`.
+The migration selects the model binding operation from its predecessor scope.
+A direct distribution draw becomes `let z <- sample Normal(...)`. A program
+instantiation becomes `let z <- program prior(...)`, and an application of a
+static recipe becomes `let z <- apply recipe`.
+
+The migration reports a source location if a draw or observation names
+both a lexical `Mor[A, B]` parameter and a global recipe. The predecessor
+could expand the global recipe at that step. Current syntax resolves a
+direct application of the formal in its lexical scope, so migrating this
+case requires disambiguating the predecessor source.
+
+When a direct draw names a law known only to an external family catalog,
+`qvr migrate` stops at that name. To migrate the draw by hand, write
+`let z <- sample Family(...)` with the parameters named as in the catalog,
+then check the result with the same catalog used to compile the model.
+
+## Site estimator policies
+
+An `effect_law for` block names the computation that owns the sample sites
+in its estimator rows. The migration groups assignments that share an
+owner while preserving their order, literal site labels, and comments.
+
+```text
+effect_law for toss
+    estimator coin_gradient at "coin" = score
+```
+
+The [computation reference](../reference/qvr/computations.md#site-estimator-policies)
+describes how the checker resolves each row to a sample request.
 
 ## What `qvr migrate` does {#what-qvr-migrate-does}
 

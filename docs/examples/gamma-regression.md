@@ -39,9 +39,9 @@ object Resp : FinSet 300
 object Val : Real 1
 
 program gamma_regression : Resp -> Val
-    sample beta_0 : Cat <- Normal(loc=0.0, scale=2.0)
-    sample beta_1 : Cat <- Normal(loc=0.0, scale=2.0)
-    sample shape : Cat <- Gamma(concentration=2.0, rate=0.5)
+    let beta_0 : Cat <- sample Normal(loc=0.0, scale=2.0)
+    let beta_1 : Cat <- sample Normal(loc=0.0, scale=2.0)
+    let shape : Cat <- sample Gamma(concentration=2.0, rate=0.5)
 
     let b0 = beta_0[cat_idx]
     let b1 = beta_1[cat_idx]

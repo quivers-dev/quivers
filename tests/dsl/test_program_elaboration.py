@@ -37,6 +37,7 @@ from quivers.qiec import (
     loads,
     tensor_type,
 )
+from quivers.qiec.evaluator import EvaluationError
 from quivers.qiec.program_runtime import program_entry, run_program
 from quivers.qiec.types import IndexLiteral, render_static
 from quivers.qiec.kinds import NAT
@@ -45,7 +46,7 @@ from quivers.qiec.numbers import host_value
 BETA_BERNOULLI = """\
 object Obs : FinSet 4
 program prog : Obs -> Obs
-    sample theta <- Beta(concentration1=2.0, concentration0=2.0)
+    let theta <- sample Beta(concentration1=2.0, concentration0=2.0)
     observe y <- Bernoulli(probs=theta)
     return theta
 export prog
@@ -54,8 +55,8 @@ export prog
 LET_STEP = """\
 object Obs : FinSet 4
 program prog : Obs -> Obs
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = a + b
     observe y <- Normal(loc=mu, scale=0.5)
     return mu
@@ -66,7 +67,7 @@ IID_PLATE = """\
 object N : FinSet 3
 object Obs : FinSet 8
 program prog : Obs -> Obs
-    sample xs : N <- Normal(loc=0.0, scale=1.0)
+    let xs : N <- sample Normal(loc=0.0, scale=1.0)
     observe y : N <- Normal(loc=xs, scale=0.5)
     return xs
 export prog
@@ -77,9 +78,9 @@ object Component : FinSet 3
 object Item : FinSet 2
 object Resp : FinSet 4
 program prog(concentration : Real) : Resp -> Resp
-    sample probs <- Dirichlet(concentration=concentration) [over=Component]
-    sample mu : Component <- Normal(loc=0.0, scale=5.0)
-    sample sigma : Component <- HalfNormal(scale=1.0)
+    let probs <- sample Dirichlet(concentration=concentration) [over=Component]
+    let mu : Component <- sample Normal(loc=0.0, scale=5.0)
+    let sigma : Component <- sample HalfNormal(scale=1.0)
     marginalize cls : Component <- Categorical(probs=probs) [over=Item, reduction=logsumexp]
         observe r : Resp <- Normal(loc=mu[cls], scale=sigma[cls]) [via=idx]
     return probs
@@ -90,7 +91,7 @@ KERNEL = """\
 object Obs : Real 2
 morphism kernel : Obs -> Obs [role=kernel] ~ Normal
 program prog : Obs -> Obs
-    sample x <- kernel
+    let x <- sample kernel
     return x
 export prog
 """
@@ -98,7 +99,7 @@ export prog
 SCORED = """\
 object Obs : FinSet 4
 program prog : Obs -> Obs
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     score penalty = x * x
     return x
 export prog
@@ -107,7 +108,7 @@ export prog
 CATEGORICAL_LOGITS = """\
 object Category : FinSet 3
 program prog : Category -> Category
-    sample logits : Category <- Normal(loc=0.0, scale=1.0)
+    let logits : Category <- sample Normal(loc=0.0, scale=1.0)
     observe y <- Categorical(logits=logits)
     return y
 export prog
@@ -303,8 +304,8 @@ def test_categorical_rejects_probs_and_logits_together() -> None:
     source = """\
 object Category : FinSet 3
 program prog : Category -> Category
-    sample probs : Category <- HalfNormal(scale=1.0)
-    sample logits : Category <- Normal(loc=0.0, scale=1.0)
+    let probs : Category <- sample HalfNormal(scale=1.0)
+    let logits : Category <- sample Normal(loc=0.0, scale=1.0)
     observe y <- Categorical(probs=probs, logits=logits)
     return y
 export prog
@@ -397,7 +398,7 @@ def test_scores_add_as_weights() -> None:
     ("body", "fragment"),
     [
         (
-            "    sample (a, b) <- Normal(loc=0.0, scale=1.0)\n    return a\n",
+            "    let (a, b) <- sample Normal(loc=0.0, scale=1.0)\n    return a\n",
             "a family draw binds one name",
         ),
         (
@@ -428,20 +429,20 @@ _PAIRED = """\
 object X : FinSet 2
 object R : FinSet 2
 program sub : X -> R * R
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- Normal(loc=a, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=a, scale=1.0)
     return (a, b)
 program main : X -> R
-    sample (u, v) <- sub
+    let (u, v) <- program sub
     let s = u + v
-    sample w <- Normal(loc=s, scale=1.0)
+    let w <- sample Normal(loc=s, scale=1.0)
     return w
 export main
 """
 
 
 def test_a_program_draw_runs_the_program_in_place_under_the_pattern() -> None:
-    """``sample (u, v) <- sub`` runs ``sub``'s steps in the caller: the
+    """``let (u, v) <- program sub`` runs ``sub``'s steps in the caller: the
     names it returns become the pattern's, so its sites are ``u`` and
     ``v``, and the joint is the two programs' together."""
     module = _module(_PAIRED)
@@ -458,12 +459,12 @@ def test_a_program_draw_runs_the_program_in_place_under_the_pattern() -> None:
 
 
 def test_a_program_draw_under_one_name_prefixes_the_program_locals() -> None:
-    """``sample pair <- sub`` binds ``pair`` to the pair ``sub`` returns
+    """``let pair <- program sub`` binds ``pair`` to the pair ``sub`` returns
     and names ``sub``'s locals ``pair$a`` and ``pair$b``, as the torch
     runtime names a template's inlined latents."""
     source = _PAIRED.replace(
-        "    sample (u, v) <- sub\n    let s = u + v\n",
-        "    sample pair <- sub\n    let s = pair[0] + pair[1]\n",
+        "    let (u, v) <- program sub\n    let s = u + v\n",
+        "    let pair <- program sub\n    let s = pair[0] + pair[1]\n",
     )
     module = _module(source)
     run = run_program(
@@ -480,7 +481,9 @@ def test_a_program_draw_under_one_name_prefixes_the_program_locals() -> None:
 
 
 def test_a_pattern_of_the_wrong_arity_is_reported_at_the_step() -> None:
-    source = _PAIRED.replace("sample (u, v) <- sub", "sample (u, v, t) <- sub")
+    source = _PAIRED.replace(
+        "let (u, v) <- program sub", "let (u, v, t) <- program sub"
+    )
     with pytest.raises(QiecDiagnosticError) as captured:
         _module(source)
     assert captured.value.code == "qiec-program"
@@ -493,12 +496,12 @@ _TEMPLATE = """\
 object School : FinSet 8
 object Effect : Real 1
 program school_effects[K : FinSet](spread : Real) : K -> Effect
-    sample z : K <- Normal(loc=0.0, scale=1.0)
+    let z : K <- sample Normal(loc=0.0, scale=1.0)
     let effect = spread * z
     return effect
 program pooled : School -> Effect
-    sample theta <- school_effects[School](0.6)
-    sample sigma <- LogNormal(loc=0.0, scale=0.5)
+    let theta <- program school_effects[School](0.6)
+    let sigma <- sample LogNormal(loc=0.0, scale=0.5)
     observe y : School <- Normal(loc=theta, scale=sigma)
     return theta
 export pooled
@@ -553,11 +556,11 @@ def test_a_template_draw_preserves_categorical_parameterization(
     source = f"""\
 object Class : FinSet 3
 program choice[K : FinSet] : K -> K
-    sample scores : K <- Normal(loc=0.0, scale=1.0)
-    sample z <- Categorical({parameter}=scores)
+    let scores : K <- sample Normal(loc=0.0, scale=1.0)
+    let z <- sample Categorical({parameter}=scores)
     return z
 program main : Class -> Class
-    sample outcome <- choice[Class]()
+    let outcome <- program choice[Class]()
     return outcome
 export main
 """
@@ -569,10 +572,10 @@ object Subj : FinSet 5
 object UnitSpace : Real 1
 morphism my_prior : Subj -> UnitSpace [role=kernel] ~ Normal(loc=0.0, scale=1.0)
 program with_prior[G : FinSet, prior : Mor[Subj, UnitSpace]] : G -> Real 1
-    sample v : G <- prior
+    let v : G <- apply prior
     return v
 program demo : Subj -> Subj
-    sample by_subj <- with_prior[Subj, my_prior]()
+    let by_subj <- program with_prior[Subj, my_prior]()
     return by_subj
 export demo
 """
@@ -580,7 +583,7 @@ export demo
 
 def test_a_template_over_a_morphism_draws_through_the_morphism_it_is_given() -> None:
     """A morphism parameter takes a declared morphism at the draw: the
-    template's `sample v : G <- prior` becomes a draw through
+    template's `let v : G <- apply prior` becomes a draw through
     `my_prior` over `Subj`, named `by_subj` in the caller. The template
     itself is no entry point, since invocation cannot supply a declared morphism
     through the runtime entry interface."""
@@ -620,8 +623,8 @@ def test_a_template_over_a_morphism_draws_through_the_morphism_it_is_given() -> 
 
 def test_a_template_draw_with_the_wrong_arguments_is_reported() -> None:
     source = _TEMPLATE.replace(
-        "sample theta <- school_effects[School](0.6)",
-        "sample theta <- school_effects[0.6](School)",
+        "let theta <- program school_effects[School](0.6)",
+        "let theta <- program school_effects[0.6](School)",
     )
     with pytest.raises(QiecDiagnosticError) as captured:
         _module(source)
@@ -635,7 +638,7 @@ def test_an_input_without_a_plate_gets_a_static_extent() -> None:
     with torch on."""
     module = _module(
         "object Obs : FinSet 3\nprogram prog : Obs -> Obs\n"
-        "    sample x <- Dirichlet(concentration=alpha)\n    return x\nexport prog\n"
+        "    let x <- sample Dirichlet(concentration=alpha)\n    return x\nexport prog\n"
     )
     computation = next(item for item in module.computations if item.name == "prog")
     assert [binder.name for binder in computation.telescope] == ["alpha_extent"]
@@ -672,7 +675,7 @@ define noisy(x : Real) : Real !{random} =
 instance random : Random
 
 program prog : Obs -> Obs
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- shift(a, 2.0)
     let c <- noisy(b)
     observe y <- Normal(loc=c, scale=0.5)
@@ -758,7 +761,7 @@ def test_open_extents_reach_marginal_helpers_and_callers() -> None:
     module = _module(
         "object Obs : FinSet 3\n"
         "program prog : Obs -> Obs\n"
-        "    sample probs <- Dirichlet(concentration=alpha)\n"
+        "    let probs <- sample Dirichlet(concentration=alpha)\n"
         "    marginalize z <- Categorical(probs=probs)\n"
         "        observe y <- Normal(loc=mu[z], scale=1.0)\n"
         "    return probs\n"
@@ -806,9 +809,9 @@ object Component : FinSet 3
 object Item : FinSet 2
 object Resp : FinSet 4
 program prog : Resp -> Resp
-    sample probs <- Dirichlet(concentration=1.5) [over=Component]
-    sample mu : Component <- Normal(loc=0.0, scale=5.0)
-    sample sigma : Component <- HalfNormal(scale=1.0)
+    let probs <- sample Dirichlet(concentration=1.5) [over=Component]
+    let mu : Component <- sample Normal(loc=0.0, scale=5.0)
+    let sigma : Component <- sample HalfNormal(scale=1.0)
     marginalize cls : Component <- Categorical(probs=probs) [over=Item, reduction=REDUCTION]
         observe r : Resp <- Normal(loc=mu[cls], scale=sigma[cls]) [via=idx]
     return probs
@@ -821,9 +824,9 @@ object Item : FinSet 2
 object Subj : FinSet 3
 object Resp : FinSet 6
 program prog : Resp -> Resp
-    sample probs <- Dirichlet(concentration=1.0) [over=Component]
-    sample mu : Component <- Normal(loc=0.0, scale=5.0)
-    sample sigma : Component <- HalfNormal(scale=1.0)
+    let probs <- sample Dirichlet(concentration=1.0) [over=Component]
+    let mu : Component <- sample Normal(loc=0.0, scale=5.0)
+    let sigma : Component <- sample HalfNormal(scale=1.0)
     marginalize cls : Component <- Categorical(probs=probs) [over=[Item, Subj]]
         observe r : Resp <- Normal(loc=mu[cls], scale=sigma[cls]) [via=[item_idx, subj_idx]]
     return probs
@@ -836,10 +839,10 @@ object Inner : FinSet 2
 object Item : FinSet 2
 object Resp : FinSet 4
 program prog : Resp -> Resp
-    sample probs_outer <- Dirichlet(concentration=1.0) [over=Outer]
-    sample probs_inner : Outer <- Dirichlet(concentration=1.0) [over=Inner]
-    sample mu : Inner <- Normal(loc=0.0, scale=5.0)
-    sample sigma : Inner <- HalfNormal(scale=1.0)
+    let probs_outer <- sample Dirichlet(concentration=1.0) [over=Outer]
+    let probs_inner : Outer <- sample Dirichlet(concentration=1.0) [over=Inner]
+    let mu : Inner <- sample Normal(loc=0.0, scale=5.0)
+    let sigma : Inner <- sample HalfNormal(scale=1.0)
     marginalize z : Outer <- Categorical(probs=probs_outer) [over=Item]
         marginalize s : Inner <- Categorical(probs=probs_inner[z]) [over=Item]
             observe r : Resp <- Normal(loc=mu[s], scale=sigma[s]) [via=idx]
@@ -854,10 +857,10 @@ object Item : FinSet 2
 object Subj : FinSet 2
 object Resp : FinSet 4
 program prog : Resp -> Resp
-    sample probs_outer <- Dirichlet(concentration=1.0) [over=Outer]
-    sample probs_inner : Outer <- Dirichlet(concentration=1.0) [over=Inner]
-    sample mu : Inner <- Normal(loc=0.0, scale=5.0)
-    sample sigma : Inner <- HalfNormal(scale=1.0)
+    let probs_outer <- sample Dirichlet(concentration=1.0) [over=Outer]
+    let probs_inner : Outer <- sample Dirichlet(concentration=1.0) [over=Inner]
+    let mu : Inner <- sample Normal(loc=0.0, scale=5.0)
+    let sigma : Inner <- sample HalfNormal(scale=1.0)
     marginalize z : Outer <- Categorical(probs=probs_outer) [over=Item]
         marginalize s : Inner <- Categorical(probs=probs_inner[z]) [over=[Item, Subj]]
             observe r : Resp <- Normal(loc=mu[s], scale=sigma[s]) [via=[item_idx, subj_idx]]
@@ -869,9 +872,9 @@ HOISTED_DRAW = """\
 object Component : FinSet 2
 object Resp : FinSet 4
 program prog : Resp -> Resp
-    sample probs <- Dirichlet(concentration=1.0) [over=Component]
+    let probs <- sample Dirichlet(concentration=1.0) [over=Component]
     marginalize cls : Component <- Categorical(probs=probs)
-        sample mu : Component <- Normal(loc=0.0, scale=5.0)
+        let mu : Component <- sample Normal(loc=0.0, scale=5.0)
         observe r : Resp <- Normal(loc=mu[cls], scale=1.0)
     return probs
 export prog
@@ -1099,19 +1102,101 @@ def test_a_nested_grouped_marginalization_adds_per_group_marginals() -> None:
     assert run.log_joint == pytest.approx(float(closed), rel=1e-5)
 
 
+_PRODUCT_GROUP_DATA = {
+    "r": (0.1, 0.5, -0.3, 2.0),
+    "item_idx": (0, 0, 1, 1),
+    "subj_idx": (0, 1, 0, 1),
+}
+_PRODUCT_GROUP_SITES = {
+    "probs_outer": (0.3, 0.7),
+    "probs_inner": ((0.5, 0.5), (0.1, 0.9)),
+    "mu": (0.0, 1.0),
+    "sigma": (1.0, 1.0),
+}
+
+
+@pytest.mark.parametrize(
+    ("row", "item", "subject"),
+    [
+        (2, 0, 2),
+        (1, 1, -1),
+        (2, 2, -2),
+        (2, -(2**63 - 1), 0),
+    ],
+)
+def test_a_product_group_checks_each_coordinate_before_flattening(
+    row: int, item: int, subject: int
+) -> None:
+    data = dict(_PRODUCT_GROUP_DATA)
+    item_idx, subj_idx = list(data["item_idx"]), list(data["subj_idx"])
+    item_idx[row], subj_idx[row] = item, subject
+    data.update(item_idx=tuple(item_idx), subj_idx=tuple(subj_idx))
+    with pytest.raises(EvaluationError, match="product index coordinate is outside"):
+        run_program(
+            _module(NESTED_PROJECTED), "prog", data=data, sites=_PRODUCT_GROUP_SITES
+        )
+
+
+@pytest.mark.parametrize(
+    ("loc", "message"),
+    [
+        ("mu[s]", "product index coordinate is outside"),
+        ("0.0", "expected a positive input"),
+    ],
+)
+def test_product_map_validation_runs_only_at_its_first_consumer(
+    loc: str, message: str
+) -> None:
+    source = NESTED_PROJECTED.replace(
+        "loc=mu[s], scale=sigma[s]", f"loc={loc}, scale=-1.0"
+    )
+    data = dict(_PRODUCT_GROUP_DATA, item_idx=(8, 0, 1, 1))
+    with pytest.raises(EvaluationError, match=message):
+        run_program(_module(source), "prog", data=data, sites=_PRODUCT_GROUP_SITES)
+
+
+def test_a_product_group_extent_must_fit_the_signed_index_range() -> None:
+    source = NESTED_PROJECTED.replace("Item : FinSet 2", f"Item : FinSet {2**32}")
+    source = source.replace("Subj : FinSet 2", f"Subj : FinSet {2**32}")
+    with pytest.raises(QiecDiagnosticError, match="product group extent exceeds"):
+        _module(source)
+
+
+@pytest.mark.parametrize(("row_count", "unit_count"), [(0, 2), (0, 0), (2, 0)])
+def test_a_product_map_into_an_empty_group_requires_empty_rows(
+    row_count: int, unit_count: int
+) -> None:
+    module = _module(f"""object Choice : FinSet 2
+object Outer : FinSet 2
+object Unit : FinSet {unit_count}
+object Row : FinSet {row_count}
+program grouped : Row -> Row
+    let probs = [0.75, 0.25]
+    let rates = [0.1, 0.9]
+    marginalize z : Choice <- Categorical(probs=probs) [over=[Outer, Unit]]
+        observe y : Row <- Bernoulli(probs=rates[z]) [via=[outer_idx, idx]]
+    return y
+export grouped
+""")
+    data = {
+        "y": (True,) * row_count,
+        "idx": (0,) * row_count,
+        "outer_idx": (0,) * row_count,
+    }
+    if row_count:
+        with pytest.raises(
+            EvaluationError, match="product index coordinate is outside"
+        ):
+            run_program(module, "grouped", data=data, sites={})
+    else:
+        run = run_program(module, "grouped", data=data, sites={})
+        assert run.log_joint.item() == pytest.approx(0.0)
+
+
 def test_a_nested_product_group_projects_onto_the_outer_group() -> None:
     module = _module(NESTED_PROJECTED)
-    data = {
-        "r": (0.1, 0.5, -0.3, 2.0),
-        "item_idx": (0, 0, 1, 1),
-        "subj_idx": (0, 1, 0, 1),
-    }
-    sites = {
-        "probs_outer": (0.3, 0.7),
-        "probs_inner": ((0.5, 0.5), (0.1, 0.9)),
-        "mu": (0.0, 1.0),
-        "sigma": (1.0, 1.0),
-    }
+    data = dict(_PRODUCT_GROUP_DATA)
+    sites = _PRODUCT_GROUP_SITES
     run = run_program(module, "prog", data=data, sites=sites)
     flat = torch.tensor(data["item_idx"]) * 2 + torch.tensor(data["subj_idx"])
     closed = _nested_closed_form(
@@ -1160,8 +1245,8 @@ def test_a_draw_inside_a_block_is_drawn_once_before_it() -> None:
 
 def test_a_draw_reading_the_latent_inside_a_block_is_refused() -> None:
     source = HOISTED_DRAW.replace(
-        "sample mu : Component <- Normal(loc=0.0, scale=5.0)",
-        "sample mu <- Normal(loc=cls, scale=5.0)",
+        "let mu : Component <- sample Normal(loc=0.0, scale=5.0)",
+        "let mu <- sample Normal(loc=cls, scale=5.0)",
     ).replace("Normal(loc=mu[cls], scale=1.0)", "Normal(loc=mu, scale=1.0)")
     with pytest.raises(QiecDiagnosticError) as captured:
         _module(source)
@@ -1171,11 +1256,11 @@ def test_a_draw_reading_the_latent_inside_a_block_is_refused() -> None:
 @pytest.mark.parametrize(
     ("draw", "shape"),
     [
-        ("sample pc <- Dirichlet(concentration=1.0)", (3,)),
-        ("sample pc : Cat <- Dirichlet(concentration=1.0)", (3,)),
-        ("sample pc : Item <- Dirichlet(concentration=[1.0, 2.0])", (5, 2)),
-        ("sample pc : Item <- Dirichlet(concentration=1.0) [over=Cat]", (5, 3)),
-        ("sample pc <- Dirichlet(concentration=[1.0, 2.0, 3.0, 4.0])", (4,)),
+        ("let pc <- sample Dirichlet(concentration=1.0)", (3,)),
+        ("let pc : Cat <- sample Dirichlet(concentration=1.0)", (3,)),
+        ("let pc : Item <- sample Dirichlet(concentration=[1.0, 2.0])", (5, 2)),
+        ("let pc : Item <- sample Dirichlet(concentration=1.0) [over=Cat]", (5, 3)),
+        ("let pc <- sample Dirichlet(concentration=[1.0, 2.0, 3.0, 4.0])", (4,)),
     ],
 )
 def test_a_vector_family_gathers_its_spread_literals(
@@ -1193,8 +1278,8 @@ def test_a_vector_family_gathers_its_spread_literals(
 def test_an_integer_atom_beside_an_integer_family_shares_its_element() -> None:
     source = (
         "object Obs : FinSet 4\nprogram prog : Obs -> Obs\n"
-        "    sample rate <- Gamma(concentration=2.0, rate=1.0)\n"
-        "    sample y <- Mixture(weights=[0.3, 0.7], components=[PointMass(value=0.0), Poisson(rate=rate)])\n"
+        "    let rate <- sample Gamma(concentration=2.0, rate=1.0)\n"
+        "    let y <- sample Mixture(weights=[0.3, 0.7], components=[PointMass(value=0.0), Poisson(rate=rate)])\n"
         "    return rate\nexport prog\n"
     )
     module = _module(source)
@@ -1211,7 +1296,7 @@ object Cls : FinSet 3
 object Obs : Real 2
 morphism kernel : Cls -> Obs [role=kernel] ~ Normal
 program prog : Cls -> Obs
-    sample x <- kernel
+    let x <- sample kernel
     return x
 export prog
 """
@@ -1418,7 +1503,7 @@ morphism head : Latent -> HeadOut [replicate=2, param_source=mlp(3)] ~ Normal
 morphism out : Wide -> Latent ~ Normal
 define tower = emb >> fan(head) >> out
 program prog : Token -> Latent
-    sample h <- tower
+    let h <- apply tower
     return h
 export prog
 """
@@ -1519,7 +1604,7 @@ morphism join : Wide -> Latent ~ Normal
 define tower = left_embed >> stack(deep, 2)
 define backbone = (tower @ right_embed) >> join
 program prog : Left * Right -> Latent
-    sample h <- backbone
+    let h <- apply backbone
     return h
 export prog
 """
@@ -1550,7 +1635,7 @@ object Latent : Real 2
 object Pos : FinSet 3
 morphism emb : Token -> Latent [role=embed]
 program prog : Pos -> Latent
-    sample e : Pos <- emb(tokens)
+    let e : Pos <- sample emb(tokens)
     return e
 export prog
 """
@@ -1586,7 +1671,7 @@ object In : Real 2
 object Out : {codomain}
 morphism kernel : In -> Out ~ {family}
 program prog : In -> Out
-    sample x <- kernel
+    let x <- sample kernel
     return x
 export prog
 """
@@ -1643,7 +1728,7 @@ object Hidden : Real 3
 morphism cell : Input * Hidden -> Hidden ~ Normal
 define rnn = scan(cell)
 program prog : Input -> Hidden
-    sample h <- rnn
+    let h <- apply rnn
     return h
 export prog
 """
@@ -1710,12 +1795,12 @@ morphism tok_embed : Token -> Embedded [role=embed]
 morphism cell : Embedded * Hidden -> Hidden ~ LogitNormal
 morphism lm_head : Hidden -> Token ~ Categorical
 program rnn_cell(x_t, h_prev) : Embedded * Hidden -> Hidden
-    sample squashed <- cell(x_t, h_prev)
+    let squashed <- sample cell(x_t, h_prev)
     let h_new = 2.0 * squashed - 1.0
     return h_new
 define backbone = tok_embed >> scan(rnn_cell)
 program lm : Token -> Token
-    sample h <- backbone
+    let h <- apply backbone
     observe next_token <- lm_head(h)
     return next_token
 export lm
@@ -1808,7 +1893,7 @@ def test_a_scalar_family_broadcasts_over_a_vector_argument() -> None:
 object Obs : Real 3
 program prog : Obs -> Obs
     let mu = [0.5, -1.0, 2.0]
-    sample h <- Normal(loc=mu, scale=0.5)
+    let h <- sample Normal(loc=mu, scale=0.5)
     return h
 export prog
 """
@@ -1829,7 +1914,7 @@ object In : Real 2
 object Out : Real 1
 morphism kernel : In -> Out ~ Normal
 program inner(x) : In -> Out
-    sample y <- kernel(x)
+    let y <- sample kernel(x)
     return y
 program outer : In -> Out
     let y <- inner(in)

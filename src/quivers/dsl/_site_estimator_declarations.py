@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from typing import NoReturn
 
-from quivers.dsl.ast_nodes import Module, QiecComputationDecl, QiecSiteEstimatorDecl
+from quivers.dsl.ast_nodes import (
+    Module,
+    QiecComputationDecl,
+    QiecSiteEstimatorDecl,
+    QiecSiteEstimatorsDecl,
+)
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.bernoulli_estimators import _check_request as _check_bernoulli_request
 from quivers.qiec.builtins import RANDOM, RANDOM_SAMPLE
@@ -89,7 +94,10 @@ def _authored_site_estimators(
         Each group retains the source's declaration order.
     """
     declarations = tuple(
-        item for item in source.statements if isinstance(item, QiecSiteEstimatorDecl)
+        (group.computation, row)
+        for group in source.statements
+        if isinstance(group, QiecSiteEstimatorsDecl)
+        for row in group.estimators
     )
     if not declarations:
         return {}
@@ -127,11 +135,10 @@ def _authored_site_estimators(
     names: set[str] = set()
     sites: set[SiteId] = set()
     policies: dict[str, list[SiteEstimator]] = {}
-    for declaration in declarations:
+    for computation, declaration in declarations:
         if declaration.name in names:
             error(declaration, "is already declared")
         names.add(declaration.name)
-        computation = declaration.computation
         body = owners.get(computation)
         if body is None:
             error(declaration, f"names unknown authored computation `{computation}`")

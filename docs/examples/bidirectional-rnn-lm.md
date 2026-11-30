@@ -55,13 +55,13 @@ define backward_states = scan(backward_step, outputs=all, reverse=true)
 define contextual = fan(forward_states, backward_states)
 
 program bidirectional_rnn_lm : Token -> Context
-    sample Uf : Token <- Normal(loc=0.0, scale=1.0) [over=Hid, iid_over=Token]
-    sample Wf : Hid <- Normal(loc=0.0, scale=0.5) [over=Hid, iid_over=Hid]
-    sample Vf : Token <- Normal(loc=0.0, scale=1.0) [over=Hid, iid_over=Token]
-    sample Ub : Token <- Normal(loc=0.0, scale=1.0) [over=Hid, iid_over=Token]
-    sample Wb : Hid <- Normal(loc=0.0, scale=0.5) [over=Hid, iid_over=Hid]
-    sample Vb : Token <- Normal(loc=0.0, scale=1.0) [over=Hid, iid_over=Token]
-    sample context <- contextual
+    let Uf : Token <- sample Normal(loc=0.0, scale=1.0) [over=Hid, iid_over=Token]
+    let Wf : Hid <- sample Normal(loc=0.0, scale=0.5) [over=Hid, iid_over=Hid]
+    let Vf : Token <- sample Normal(loc=0.0, scale=1.0) [over=Hid, iid_over=Token]
+    let Ub : Token <- sample Normal(loc=0.0, scale=1.0) [over=Hid, iid_over=Token]
+    let Wb : Hid <- sample Normal(loc=0.0, scale=0.5) [over=Hid, iid_over=Hid]
+    let Vb : Token <- sample Normal(loc=0.0, scale=1.0) [over=Hid, iid_over=Token]
+    let context <- apply contextual
     return context
 
 export bidirectional_rnn_lm

@@ -351,7 +351,7 @@ def test_reference_gamma_tail_iteration_limit_is_explicit(monkeypatch):
 def test_explicit_truncated_gamma_reference_preserves_log_domain_tail():
     source = """object Out : Real 1
 program model : Out -> Out
-    sample value <- Truncated(base=Gamma(concentration=2.0, rate=1000.0), low=1.0, high=2.0)
+    let value <- sample Truncated(base=Gamma(concentration=2.0, rate=1000.0), low=1.0, high=2.0)
     return value
 export model
 """

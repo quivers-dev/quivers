@@ -43,10 +43,10 @@ object Resp : FinSet 400
 object Val : Real 1
 
 program zip_regression : Resp -> Val
-    sample alpha_zero : Out <- Normal(loc=0.0, scale=5.0)
-    sample beta_zero : Out <- Normal(loc=0.0, scale=5.0)
-    sample alpha_rate : Out <- Normal(loc=0.0, scale=5.0)
-    sample beta_rate : Out <- Normal(loc=0.0, scale=5.0)
+    let alpha_zero : Out <- sample Normal(loc=0.0, scale=5.0)
+    let beta_zero : Out <- sample Normal(loc=0.0, scale=5.0)
+    let alpha_rate : Out <- sample Normal(loc=0.0, scale=5.0)
+    let beta_rate : Out <- sample Normal(loc=0.0, scale=5.0)
 
     let az = alpha_zero[out_idx]
     let bz = beta_zero[out_idx]

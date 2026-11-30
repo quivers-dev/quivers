@@ -23,10 +23,10 @@ SOURCE = """object K:FinSet 1
 object Group:FinSet 2
 object Out:Real 1
 program model:Out->Out
-    sample p:K <- Dirichlet(concentration=[2.0])
-    sample profiles:Group <- Dirichlet(concentration=[3.0]) [over=K,iid_over=Group]
-    sample a <- Normal(loc=0.0,scale=1.0)
-    sample b <- Normal(loc=0.0,scale=1.0)
+    let p:K <- sample Dirichlet(concentration=[2.0])
+    let profiles:Group <- sample Dirichlet(concentration=[3.0]) [over=K,iid_over=Group]
+    let a <- sample Normal(loc=0.0,scale=1.0)
+    let b <- sample Normal(loc=0.0,scale=1.0)
     return p
 export model
 """

@@ -16,7 +16,7 @@ from quivers.qiec.types import IndexLiteral
 
 
 OPEN_REGRESSION = """program regression(x : Tensor[Real]([Row])) : Row -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
     return b
@@ -56,7 +56,7 @@ def test_extent_used_only_by_body_plate_is_retained_and_requires_specialization(
 object Unused : FinSet _
 object Out : Real 1
 program prior : Out -> Out
-    sample latent : Batch <- Normal(loc=0.0, scale=1.0)
+    let latent : Batch <- sample Normal(loc=0.0, scale=1.0)
     let zero = 0.0
     return zero
 """

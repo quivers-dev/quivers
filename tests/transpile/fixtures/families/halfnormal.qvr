@@ -2,6 +2,6 @@
 # Regenerate via tests/transpile/fixtures/_generate_families.py.
 object Obs : FinSet 8
 program halfnormal_fixture : Obs -> Obs
-    sample theta <- HalfNormal(scale=1.0)
+    let theta <- sample HalfNormal(scale=1.0)
     return theta
 export halfnormal_fixture

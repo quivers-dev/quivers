@@ -352,14 +352,14 @@ program two_shots(p : Real, mu_a : Real, mu_b : Real) : UnitInput -> Output
     return x
 
 program disjoint(p : Real, p_left : Real, p_right : Real) : UnitInput -> Output
-    sample first <- Bernoulli(probs=p)
+    let first <- sample Bernoulli(probs=p)
     let x <- selected_draw(first, p_left, p_right)
     return x
 
 program completed(p : Real, p_left : Real, p_right : Real) : UnitInput -> Output
-    sample first <- Bernoulli(probs=p)
-    sample left <- Bernoulli(probs=p_left)
-    sample right <- Bernoulli(probs=p_right)
+    let first <- sample Bernoulli(probs=p)
+    let left <- sample Bernoulli(probs=p_left)
+    let right <- sample Bernoulli(probs=p_right)
     let x <- selected_value(first, left, right)
     return x
 
@@ -1007,7 +1007,7 @@ source = """
 object Row : FinSet 4
 
 program draws : Row -> Row
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 
 export draws
@@ -2605,9 +2605,10 @@ is keyed by its canonical address and the finite choices made before
 it. Branches share the coordinates from their common history and use
 separate coordinates after they diverge.
 
-An `effect_law` estimator assignment names a computation, a literal
-sample label, and a method. The label must identify one direct Random
-request in that computation's body. The compiler binds the assignment
+An `effect_law for` block names the computation that owns its estimator
+assignments. Each `estimator` row binds a policy name to a literal sample
+label and a method. The label must identify one direct Random request in
+the named computation's body. The compiler binds the assignment
 to the request's original static site ID. Use `enumerate`, `score`, or
 `measure` for a checked Bernoulli request and `reparam` or `score` for
 a checked Normal request. All occurrences of that
@@ -2631,8 +2632,9 @@ define signed_reward(p : Real, s : Real) : Real !{random} =
     else
         return -x * x
 
-effect_law normal_pathwise [computation=signed_reward, site="x", estimator=reparam]
-effect_law finite_score [computation=signed_reward, site="positive", estimator=score]
+effect_law for signed_reward
+    estimator normal_pathwise at "x" = reparam
+    estimator finite_score at "positive" = score
 """
 compiler = Compiler(parse(source), module_name="mixed-estimator")
 module = compiler.qiec_module
@@ -2681,8 +2683,9 @@ define reward(p : Real, c : Real) : Real !{random} =
         let x <- perform random.sample[Real](site("noise"), Normal(loc=loc, scale=1.0))
         return x * x
 
-effect_law coin [computation=reward, site="choose", estimator=score]
-effect_law normal [computation=reward, site="noise", estimator=reparam]
+effect_law for reward
+    estimator coin at "choose" = score
+    estimator normal at "noise" = reparam
 '''
 compiler = Compiler(parse(source), module_name="branch-local-reward")
 module = compiler.qiec_module
@@ -2743,8 +2746,10 @@ define response(p : Real, m : Real, s : Real) : Real !{random} =
     else
         return 1.0
 
-effect_law coin [computation=response, site="choose", estimator=score]
-effect_law noise [computation=positive, site="x", estimator=reparam]
+effect_law for response
+    estimator coin at "choose" = score
+effect_law for positive
+    estimator noise at "x" = reparam
 """
 compiler = Compiler(parse(source))
 module = compiler.qiec_module

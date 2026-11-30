@@ -74,7 +74,7 @@ object K : FinSet 4
 object Val : Real 1
 
 program p : Step -> Val
-    sample r <- Gamma(concentration=2.0, rate=1.0)
+    let r <- sample Gamma(concentration=2.0, rate=1.0)
     let prior = factor k : K in 0.25
     marginalize z{index} <- Categorical(probs=prior) [reduction=logsumexp]
         let rate = r * real(z + 1)

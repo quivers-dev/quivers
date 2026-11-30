@@ -41,9 +41,9 @@ object Rating : FinSet 800
 object Val : Real 1
 
 program pmf : Rating -> Val
-    sample sigma <- HalfCauchy(scale=2.5)
-    sample U : User <- Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=User]
-    sample V : Movie <- Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=Movie]
+    let sigma <- sample HalfCauchy(scale=2.5)
+    let U : User <- sample Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=User]
+    let V : Movie <- sample Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=Movie]
 
     let u_row = U[user_idx]
     let v_row = V[movie_idx]
@@ -67,7 +67,7 @@ Different factor coordinates can produce the same predicted ratings: for any inv
 
 `object User : FinSet 50` and `object Movie : FinSet 40` declare the two sides of the rating matrix, `object LatentDim : FinSet 2` the latent dimension $K$, and `object Rating : FinSet 800` the [plate](https://en.wikipedia.org/wiki/Plate_notation) of observed ratings: 800 of the $50 \times 40 = 2000$ cells. `object Val : Real 1` is the value space of a rating.
 
-The three `sample` steps draw the noise scale and the two factor tables. `sample U : User <- Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=User]` draws one $K$-vector per user, and the `Movie` table is drawn the same way. The input data `user_idx` and `movie_idx` are integer vectors over the `Rating` plate, giving the user and item of each observed rating. The two gathers `U[user_idx]` and `V[movie_idx]` return `Rating`-by-`LatentDim` tables, and `sum(u_row * v_row)` reduces their last axis, giving each observed rating's score $U_{u_n}^\top V_{m_n}$. `observe r : Rating <- Normal(loc=score, scale=sigma)` scores the observed ratings and nothing else. The same per-row inner-product idiom appears in the [PPCA](ppca.md#walkthrough) example, where every cell of the matrix is observed.
+The three `sample` steps draw the noise scale and the two factor tables. `let U : User <- sample Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=User]` draws one $K$-vector per user, and the `Movie` table is drawn the same way. The input data `user_idx` and `movie_idx` are integer vectors over the `Rating` plate, giving the user and item of each observed rating. The two gathers `U[user_idx]` and `V[movie_idx]` return `Rating`-by-`LatentDim` tables, and `sum(u_row * v_row)` reduces their last axis, giving each observed rating's score $U_{u_n}^\top V_{m_n}$. `observe r : Rating <- Normal(loc=score, scale=sigma)` scores the observed ratings and nothing else. The same per-row inner-product idiom appears in the [PPCA](ppca.md#walkthrough) example, where every cell of the matrix is observed.
 
 ## Try it
 

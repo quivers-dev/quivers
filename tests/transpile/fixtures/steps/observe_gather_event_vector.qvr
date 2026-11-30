@@ -5,8 +5,8 @@ object Row : FinSet 4
 object Val : Real 1
 
 program p : Row -> Val
-    sample mu <- Normal(loc=0.0, scale=2.0) [over=Class]
-    sample z : Row <- Categorical(probs=[0.2, 0.3, 0.5])
+    let mu <- sample Normal(loc=0.0, scale=2.0) [over=Class]
+    let z : Row <- sample Categorical(probs=[0.2, 0.3, 0.5])
     observe x : Row <- Normal(loc=mu[z], scale=1.0)
     return z
 

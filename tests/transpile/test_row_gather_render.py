@@ -31,7 +31,7 @@ object Resp : FinSet 6
 object Out : Real 4
 
 program p : Resp -> Out
-    sample e : Kind <- Normal(loc=0.0, scale=1.0)
+    let e : Kind <- sample Normal(loc=0.0, scale=1.0)
     let table = factor k : Kind, c : Class in sigmoid(e[k] + real(c))
     let row_probs = table[idx]
     observe y : Resp <- Categorical(probs=row_probs)

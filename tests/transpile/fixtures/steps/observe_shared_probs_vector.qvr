@@ -3,7 +3,7 @@
 # over `K` too, so no row reads a single entry of `w`.
 object K : FinSet 3
 program p : K -> K
-    sample w : K <- Dirichlet(concentration=1.0)
+    let w : K <- sample Dirichlet(concentration=1.0)
     observe y : K <- Categorical(probs=w)
     return w
 export p

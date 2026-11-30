@@ -37,8 +37,8 @@ from tests.transpile._gallery_data import (
 REGRESSION = """\
 object Resp : FinSet 5
 program prog : Resp -> Resp
-    sample alpha <- Normal(loc=0.0, scale=5.0)
-    sample beta <- Normal(loc=0.0, scale=5.0)
+    let alpha <- sample Normal(loc=0.0, scale=5.0)
+    let beta <- sample Normal(loc=0.0, scale=5.0)
     let mu = alpha + beta * x
     score penalty = -0.5 * alpha * alpha
     observe y : Resp <- Normal(loc=mu, scale=1.0)
@@ -50,7 +50,7 @@ GROUPED = """\
 object Item : FinSet 8
 object Comp : FinSet 4
 program prog : Item -> Item
-    sample probs <- Dirichlet(concentration=1.0) [over=Comp]
+    let probs <- sample Dirichlet(concentration=1.0) [over=Comp]
     marginalize z : Comp <- Categorical(probs=probs) [over=Item, reduction=logsumexp]
         observe r : Item <- Normal(loc=0.0, scale=1.0) [via=idx]
     return probs
@@ -61,8 +61,8 @@ GATED = """\
 object Resp : FinSet 6
 object Out : Real 1
 program prog : Out -> Out
-    sample p <- Beta(concentration1=2.0, concentration0=2.0)
-    sample rate <- Gamma(concentration=2.0, rate=1.0)
+    let p <- sample Beta(concentration1=2.0, concentration0=2.0)
+    let rate <- sample Gamma(concentration=2.0, rate=1.0)
     marginalize z : Resp <- Bernoulli(probs=p)
         let gated = real(z) * rate
         observe y : Resp <- Poisson(rate=gated)
@@ -74,7 +74,7 @@ KERNEL = """\
 object Obs : Real 2
 morphism kernel : Obs -> Obs [role=kernel] ~ Normal
 program prog : Obs -> Obs
-    sample x <- kernel
+    let x <- sample kernel
     return x
 export prog
 """
@@ -294,11 +294,11 @@ def test_a_program_template_draw_is_planned_in_place() -> None:
 object School : FinSet 3
 object Effect : Real 1
 program effects[K : FinSet](spread : Real) : K -> Effect
-    sample z : K <- Normal(loc=0.0, scale=1.0)
+    let z : K <- sample Normal(loc=0.0, scale=1.0)
     let effect = spread * z
     return effect
 program prog : School -> Effect
-    sample theta <- effects[School](0.5)
+    let theta <- program effects[School](0.5)
     return theta
 export prog
 """
@@ -346,7 +346,7 @@ program model[
     count : Nat,
     scale : Real,
 ) : n -> Out
-    sample b <- Normal(loc=0.0, scale=scale)
+    let b <- sample Normal(loc=0.0, scale=scale)
     return b
 export model
 """
@@ -380,7 +380,7 @@ define noisy(x : Real) : Real !{random} =
 instance random : Random
 
 program prog : Obs -> Obs
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- shift(a, 2.0)
     let c <- noisy(b)
     observe y : Obs <- Normal(loc=c, scale=0.5)

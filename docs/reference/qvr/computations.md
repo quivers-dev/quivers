@@ -79,6 +79,28 @@ uses `<-`, and joins `helper`'s effects into the caller's row. Folds,
 [normalization](../../guides/stochastic.md#normalization), and the shape restrictions are
 specified in [Finite collection expressions](collection-expressions.md).
 
+## Site estimator policies
+
+An `effect_law for` block groups estimator assignments by their lexical
+computation owner. Each row names one literal site and the estimator to use
+when planning derivatives. The order of the rows is preserved when the compiler
+returns the checked policies for that computation.
+
+<!-- compile: qiec -->
+```qvr
+instance random : Random
+
+define toss(p : Real) : Bool !{random} =
+    perform random.sample[Bool](site("coin"), Bernoulli(probs=p))
+
+effect_law for toss
+    estimator coin_gradient at "coin" = score
+```
+
+The compiler checks the label against the sample request in `toss`. The
+[estimator API](../../api/qiec/effects.md#mixed-bernoulli-and-normal-estimators)
+describes how callers pass the resulting policy to a planner.
+
 ## Calls and row propagation
 
 The *residual row* of a computation is the effect row left after its own

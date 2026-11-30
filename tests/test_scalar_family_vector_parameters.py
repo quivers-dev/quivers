@@ -54,10 +54,10 @@ def test_a_scalar_family_at_a_vector_location_draws_its_extent(scale: str) -> No
     expression, scale_of = SCALE_SOURCES[scale]
     program = loads(
         _cell(
-            "    sample g <- gate(x_in, h_prev)\n"
+            "    let g <- sample gate(x_in, h_prev)\n"
             "    let centre = g * h_prev\n"
             "    let spread = exp(h_prev * 0.5)\n"
-            f"    sample w <- Normal(loc=centre, scale={expression})\n"
+            f"    let w <- sample Normal(loc=centre, scale={expression})\n"
             "    return w"
         )
     )
@@ -78,7 +78,7 @@ def test_a_scalar_family_at_a_vector_location_draws_its_extent(scale: str) -> No
 def test_an_observation_at_a_vector_location_has_its_extent() -> None:
     program = loads(
         _cell(
-            "    sample g <- gate(x_in, h_prev)\n"
+            "    let g <- sample gate(x_in, h_prev)\n"
             "    let centre = g * h_prev\n"
             "    observe w <- Normal(loc=centre, scale=0.5)\n"
             "    return centre"
@@ -91,10 +91,10 @@ def test_an_observation_at_a_vector_location_has_its_extent() -> None:
 
 def test_parameters_of_different_extents_are_refused_at_the_draw() -> None:
     source = _cell(
-        "    sample g <- gate(x_in, h_prev)\n"
-        "    sample v <- wide(x_in, h_prev)\n"
+        "    let g <- sample gate(x_in, h_prev)\n"
+        "    let v <- sample wide(x_in, h_prev)\n"
         "    let centre = g * h_prev\n"
-        "    sample w <- Normal(loc=centre, scale=v)\n"
+        "    let w <- sample Normal(loc=centre, scale=v)\n"
         "    return centre"
     )
     message = "Normal draw of 'w' reads parameters of 4 and 3 entries, which do not"
@@ -102,7 +102,8 @@ def test_parameters_of_different_extents_are_refused_at_the_draw() -> None:
         lower_qvr_to_qiec(parse(source), module_name="mismatch")
     assert (
         checked.value.line
-        == source.splitlines().index("    sample w <- Normal(loc=centre, scale=v)") + 1
+        == source.splitlines().index("    let w <- sample Normal(loc=centre, scale=v)")
+        + 1
     )
     with pytest.raises(CompileError, match=message):
         loads(source)
@@ -115,15 +116,15 @@ object Tok : FinSet 5
 morphism embed : Tok -> E [role=embed]
 
 program cell(x_in, h_prev) : E * H -> H
-    sample g <- gate(x_in, h_prev)
+    let g <- sample gate(x_in, h_prev)
     let centre = g * h_prev
-    sample h_cand <- Normal(loc=centre, scale=0.5)
+    let h_cand <- sample Normal(loc=centre, scale=0.5)
     return h_cand
 
 define backbone = embed >> scan(cell)
 
 program p : Tok -> H
-    sample h <- backbone
+    let h <- apply backbone
     return h
 
 export p

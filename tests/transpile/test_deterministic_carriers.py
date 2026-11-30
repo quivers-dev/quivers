@@ -66,7 +66,7 @@ export p
 """
 LATENT = """object Out:Real 1
 program p(y:Real):Out->Out
-    sample a <- Normal(loc=0.0,scale=1.0)
+    let a <- sample Normal(loc=0.0,scale=1.0)
     let untouched = 2.0 * a
     let flag = a < 0.0
     let mu = select(flag,untouched,-2.0)

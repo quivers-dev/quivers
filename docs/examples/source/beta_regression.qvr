@@ -24,9 +24,9 @@ object Resp : FinSet 300
 object Val : Real 1
 
 program beta_regression : Resp -> Val
-    sample beta_0 : Out <- Normal(loc=0.0, scale=5.0)
-    sample beta_1 : Out <- Normal(loc=0.0, scale=5.0)
-    sample phi : Out <- HalfCauchy(scale=2.5)
+    let beta_0 : Out <- sample Normal(loc=0.0, scale=5.0)
+    let beta_1 : Out <- sample Normal(loc=0.0, scale=5.0)
+    let phi : Out <- sample HalfCauchy(scale=2.5)
 
     let b0 = beta_0[out_idx]
     let b1 = beta_1[out_idx]

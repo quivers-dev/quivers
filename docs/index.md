@@ -28,9 +28,9 @@ hide:
 object Item : FinSet 100
 
 program regression : Item -> Item [effects=[Sample, Score]]
-    sample sigma  <- HalfNormal(scale=1.0)
-    sample beta_0 <- Normal(loc=0.0, scale=5.0)
-    sample beta_1 <- Normal(loc=0.0, scale=2.0)
+    let sigma  <- sample HalfNormal(scale=1.0)
+    let beta_0 <- sample Normal(loc=0.0, scale=5.0)
+    let beta_1 <- sample Normal(loc=0.0, scale=2.0)
     let mu = beta_0 + beta_1 * x
     observe y : Item <- Normal(loc=mu, scale=sigma)
     return y

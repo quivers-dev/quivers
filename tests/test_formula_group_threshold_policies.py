@@ -267,7 +267,7 @@ def test_binary_positive_profile_has_only_its_reused_group_location(family, poli
     formula = formula_from_data("y~1+(1|g)", frame)
     module, _ = lens.forward(formula)
     source = module_to_source(module)
-    assert "sample cutpoint_log_spacing" not in source
+    assert "let cutpoint_log_spacing <- sample" not in source
     location = torch.tensor([0.2, -0.3], requires_grad=True)
     values = {
         "intercept": torch.tensor(0.1),

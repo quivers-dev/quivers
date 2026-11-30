@@ -55,7 +55,7 @@ def test_trial_bound_rejects_exact_authored_integer_before_rounding(number, surf
     else:
         declarations = "program part(n : Nat) : Row -> Row\n    observe y : Row <- Binomial(total_count=n, probs=0.5)\n    return y\n"
         if surface == "program":
-            body = f"    sample z <- part({number})\n    return z\n"
+            body = f"    let z <- program part({number})\n    return z\n"
         else:
             with pytest.raises(ValueError, match="2\\*\\*53"):
                 compiled = loads(

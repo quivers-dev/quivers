@@ -24,8 +24,8 @@ define clamp(x : Real, low : Real, high : Real) : Real !{} =
             return x
 
 program p : Step -> Step
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let m <- shifted(a, 0.5)
     let c <- clamp(b, -0.5, 0.5)
     let mean = m + c

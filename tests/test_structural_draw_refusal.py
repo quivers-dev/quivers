@@ -40,7 +40,7 @@ def _source(step: str) -> str:
         + f"""
 object Code : FinSet 24
 program p : Code -> Code
-    sample h : Code <- Normal(loc=0.0, scale=1.0)
+    let h : Code <- sample Normal(loc=0.0, scale=1.0)
     {step}
     return h
 export p
@@ -51,9 +51,9 @@ export p
 @pytest.mark.parametrize(
     ("step", "message"),
     [
-        ("sample t <- Dec(h)", "'Dec' is a decoder"),
+        ("let t <- sample Dec(h)", "'Dec' is a decoder"),
         ("observe t <- Dec(h)", "'Dec' is a decoder"),
-        ("sample t <- Enc(h)", "'Enc' is an encoder"),
+        ("let t <- sample Enc(h)", "'Enc' is an encoder"),
     ],
 )
 def test_structural_draw_is_a_located_compile_error(step: str, message: str) -> None:
@@ -71,4 +71,4 @@ def test_structural_draw_is_a_located_compile_error(step: str, message: str) -> 
 
 def test_a_family_draw_in_the_same_program_compiles() -> None:
     """The refusal is specific to the structural kernel: a family draw compiles."""
-    loads(_source("sample t <- Normal(loc=h, scale=1.0)"))
+    loads(_source("let t <- sample Normal(loc=h, scale=1.0)"))

@@ -230,8 +230,8 @@ object Feat : Real 3
 object Out : Real 2
 morphism proj : Feat * Feat -> Out [role=function, param_source=mlp(4), activation=relu, output=tanh]
 program p : Feat -> Out
-    sample a <- Normal(loc=0.0, scale=1.0) [over=Feat]
-    sample b <- Normal(loc=0.0, scale=1.0) [over=Feat]
+    let a <- sample Normal(loc=0.0, scale=1.0) [over=Feat]
+    let b <- sample Normal(loc=0.0, scale=1.0) [over=Feat]
     let z = 2.0 * proj(a, b) + 1.0
     observe y <- Normal(loc=z, scale=0.5)
     return z
@@ -391,7 +391,7 @@ def test_a_call_that_misses_the_domain_is_refused(let: str, message: str) -> Non
         "object Out : Real 2", "object Out : Real 2\nobject K : FinSet 2"
     ).replace(
         "    let z = 2.0 * proj(a, b) + 1.0",
-        "    sample c <- Normal(loc=0.0, scale=1.0)\n    " + let,
+        "    let c <- sample Normal(loc=0.0, scale=1.0)\n    " + let,
     )
     with pytest.raises((QiecDiagnosticError, CompileError), match=message):
         loads(source)
@@ -399,7 +399,7 @@ def test_a_call_that_misses_the_domain_is_refused(let: str, message: str) -> Non
 
 def test_drawing_from_a_function_is_refused() -> None:
     source = LET_CALL.replace(
-        "let z = 2.0 * proj(a, b) + 1.0", "sample z <- proj(a, b)"
+        "let z = 2.0 * proj(a, b) + 1.0", "let z <- sample proj(a, b)"
     )
     with pytest.raises(CompileError, match="'proj' is deterministic, so no step draws"):
         loads(source)
@@ -422,7 +422,7 @@ program step(u_t, h_prev) : Driver * Hidden -> Hidden
     return h
 define run_all = scan(step)
 program rnn : Driver -> Hidden
-    sample last <- run_all
+    let last <- apply run_all
     return last
 export rnn
 """
@@ -501,7 +501,7 @@ morphism tok_embed : Token -> Embedded [role=embed]
 morphism cell : Embedded * Hidden -> Hidden [role=function, param_source=mlp(8), output=tanh]
 define backbone = tok_embed >> scan(cell)
 program lm : Token -> Hidden
-    sample h <- backbone
+    let h <- apply backbone
     return h
 export lm
 """

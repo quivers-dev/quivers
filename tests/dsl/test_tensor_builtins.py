@@ -29,9 +29,9 @@ object In : FinSet 3
 object Out : FinSet 2
 object Seq : FinSet 4
 program p : Row -> Row
-    sample W : Out <- Normal(loc=0.0, scale=1.0) [over=In]
-    sample x : In <- Normal(loc=0.0, scale=1.0)
-    sample X : Seq <- Normal(loc=0.0, scale=1.0) [over=In]
+    let W : Out <- sample Normal(loc=0.0, scale=1.0) [over=In]
+    let x : In <- sample Normal(loc=0.0, scale=1.0)
+    let X : Seq <- sample Normal(loc=0.0, scale=1.0) [over=In]
     let Wt = factor i : In, o : Out in W[o, i]
     let z = matmul(W, x)
     let Z = matmul(X, Wt)
@@ -220,10 +220,10 @@ object Row : FinSet 1
 object In : FinSet 3
 object Out : FinSet 2
 program p : Row -> Row
-    sample W : Out <- Normal(loc=0.0, scale=1.0) [over=In]
-    sample x : In <- Normal(loc=0.0, scale=1.0)
-    sample u : Out <- Normal(loc=0.0, scale=1.0)
-    sample s <- Normal(loc=0.0, scale=1.0)
+    let W : Out <- sample Normal(loc=0.0, scale=1.0) [over=In]
+    let x : In <- sample Normal(loc=0.0, scale=1.0)
+    let u : Out <- sample Normal(loc=0.0, scale=1.0)
+    let s <- sample Normal(loc=0.0, scale=1.0)
     LET
     observe y <- Normal(loc=0.0, scale=1.0)
     return y

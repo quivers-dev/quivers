@@ -41,9 +41,9 @@ object Resp : FinSet 2400
 object Val : Real 1
 
 program factor_analysis : Resp -> Val
-    sample psi : ObsDim <- HalfCauchy(scale=2.5)
-    sample Z : Item <- Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=Item]
-    sample W : ObsDim <- Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=ObsDim]
+    let psi : ObsDim <- sample HalfCauchy(scale=2.5)
+    let Z : Item <- sample Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=Item]
+    let W : ObsDim <- sample Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=ObsDim]
 
     let z_row = Z[item_idx]
     let w_row = W[obs_idx]
@@ -68,15 +68,15 @@ The same object declaration can identify an axis in several roles. Read the posi
 
 | Use | Meaning in this model |
 |---|---|
-| `sample Z : Item <- ... [over=LatentDim]` | A table with one row per item and one column per factor. |
-| `sample W : ObsDim <- ... [over=LatentDim]` | A table with one row per observed coordinate: the loading matrix. |
-| `sample psi : ObsDim <- ...` | One positive uniqueness per observed coordinate. |
+| `let Z : Item <- sample ... [over=LatentDim]` | A table with one row per item and one column per factor. |
+| `let W : ObsDim <- sample ... [over=LatentDim]` | A table with one row per observed coordinate: the loading matrix. |
+| `let psi : ObsDim <- sample ...` | One positive uniqueness per observed coordinate. |
 | `observe y : Resp <- Normal(...)` | One scored response per cell of the flattened data matrix. |
 | `program ... : Resp -> Val` | A response-indexed program returning real values. `Val` is `Real 1`. |
 
 `object Item : FinSet 400` and `object ObsDim : FinSet 6` give the data matrix its $400 \times 6$ shape, and `object Resp : FinSet 2400` is that matrix flattened into one response per cell. The input data `item_idx` and `obs_idx` record which item and which coordinate each response belongs to.
 
-`sample psi : ObsDim <- HalfCauchy(scale=2.5)` draws one uniqueness per coordinate. The two gathers `Z[item_idx]` and `W[obs_idx]` return `Resp`-by-`LatentDim` tables, and `sum(z_row * w_row)` reduces their last axis, giving each response's mean $\sum_k Z_{i,k} W_{d,k}$. The third gather, `psi[obs_idx]`, gives each response the uniqueness of its own coordinate, and that per-row scale is the only line in which this program differs from the [PPCA program](ppca.md#walkthrough).
+`let psi : ObsDim <- sample HalfCauchy(scale=2.5)` draws one uniqueness per coordinate. The two gathers `Z[item_idx]` and `W[obs_idx]` return `Resp`-by-`LatentDim` tables, and `sum(z_row * w_row)` reduces their last axis, giving each response's mean $\sum_k Z_{i,k} W_{d,k}$. The third gather, `psi[obs_idx]`, gives each response the uniqueness of its own coordinate, and that per-row scale is the only line in which this program differs from the [PPCA program](ppca.md#walkthrough).
 
 ## Try it
 

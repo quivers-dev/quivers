@@ -103,8 +103,8 @@ def test_graph_default_step_view(lda):
     assert "program lda" in r.body
     # Each step kind + variable appears in the body.
     for needle in (
-        "sample theta",
-        "sample phi",
+        "let theta",
+        "let phi",
         "marginalize z",
         "observe w",
     ):

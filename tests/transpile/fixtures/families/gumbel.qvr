@@ -4,6 +4,6 @@
 object Obs : Real 4
 morphism gumbel_kernel : Obs -> Obs [role=kernel] ~ Gumbel(loc=0.0, scale=1.0)
 program gumbel_fixture : Obs -> Obs
-    sample x <- gumbel_kernel
+    let x <- sample gumbel_kernel
     return x
 export gumbel_fixture

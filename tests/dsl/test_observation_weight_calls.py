@@ -20,7 +20,7 @@ SOURCE = """define reweight(w : Real, density : Real) : Real !{} =
 object Row : FinSet 3
 object Out : Real 1
 program main(w : Real, density : Real) : Row -> Out
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let contribution <- reweight(w, density)
     score weighted = contribution
     return a

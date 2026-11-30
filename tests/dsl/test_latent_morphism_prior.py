@@ -1,7 +1,7 @@
 """A latent morphism's `~ Family(...)` prior is the law a draw from it has.
 
 `morphism W : A -> B [role=parameter] ~ Normal(loc=0.0, scale=2.0)` declares
-the prior of a draw `sample v <- W`. The reference machine and every
+the prior of a draw `let v <- sample W`. The reference machine and every
 transpile target score such a draw under the declared family; the compiled
 runtime has to as well, rather than reading the morphism as its learned
 table (which has no density, so the draw could not be scored at all). The
@@ -26,7 +26,7 @@ object B : FinSet 2
 object Row : FinSet 4
 morphism W : A -> B [role=parameter] ~ Normal(loc=0.5, scale=2.0)
 program p : Row -> Row
-    sample v : Row <- W
+    let v : Row <- sample W
     return v
 export p
 """
@@ -81,7 +81,7 @@ def test_the_oracle_rejects_the_unit_normal() -> None:
 
 
 def test_a_draw_that_passes_arguments_to_the_prior_is_refused() -> None:
-    source = _SOURCE.replace("sample v : Row <- W", "sample v : Row <- W(x)")
+    source = _SOURCE.replace("let v : Row <- sample W", "let v : Row <- sample W(x)")
     with pytest.raises(CompileError, match="draw from it without arguments"):
         loads(source)
 
@@ -108,7 +108,7 @@ def test_every_target_refuses_an_embedding_with_an_initializer() -> None:
         "object Row : FinSet 2\n"
         "morphism e : Word -> Vec [role=embed] ~ Normal(loc=0.0, scale=1.0)\n"
         "program p : Row -> Row\n"
-        "    sample v : Row <- e(w)\n"
+        "    let v : Row <- sample e(w)\n"
         "    return v\n"
         "export p\n"
     )

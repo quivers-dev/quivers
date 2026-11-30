@@ -26,8 +26,8 @@ object Token : FinSet 6
 object Mix : Real 2
 
 program lda : Token -> Mix
-    sample theta : Doc <- Dirichlet(concentration=1.0) [over=Topic, iid_over=Doc]
-    sample phi : Topic <- Dirichlet(concentration=0.5) [over=Vocab, iid_over=Topic]
+    let theta : Doc <- sample Dirichlet(concentration=1.0) [over=Topic, iid_over=Doc]
+    let phi : Topic <- sample Dirichlet(concentration=0.5) [over=Vocab, iid_over=Topic]
     let theta_tok = theta[doc_idx]
     marginalize z : Topic <- Categorical(probs=theta_tok) [over=Token, reduction=logsumexp]
         observe w : Token <- Categorical(probs=phi[z]) [via=token_idx]
@@ -59,7 +59,7 @@ def _body(session: ReplSession, command: str) -> str:
 
 
 def test_scoped_info_prints_keyword_arguments(session: ReplSession) -> None:
-    assert f"sample theta : Doc <- {_THETA}" in _body(session, ":info lda::theta")
+    assert f"let theta : Doc <- sample {_THETA}" in _body(session, ":info lda::theta")
 
 
 def test_browse_prints_every_draw_as_written(session: ReplSession) -> None:
@@ -77,8 +77,8 @@ def test_scoped_browse_prints_the_marginalize_scope(session: ReplSession) -> Non
 def test_graph_keeps_literal_arguments(session: ReplSession) -> None:
     body = _body(session, ":graph lda")
     for line in (
-        f"sample theta : Doc <- {_THETA}",
-        f"sample phi : Topic <- {_PHI}",
+        f"let theta : Doc <- sample {_THETA}",
+        f"let phi : Topic <- sample {_PHI}",
         "let theta_tok = …",
         f"marginalize z : Topic <- {_Z}",
         f"observe w : Token <- {_W}",
@@ -98,7 +98,7 @@ def test_graph_keeps_literal_arguments(session: ReplSession) -> None:
     ],
 )
 def test_a_draw_call_reads_back_as_its_source(call: str) -> None:
-    source = f"object A : FinSet 2\nprogram p : A -> A\n    sample x <- {call}\n    return x\n"
+    source = f"object A : FinSet 2\nprogram p : A -> A\n    let x <- sample {call}\n    return x\n"
     (program,) = (
         statement
         for statement in parse(source).statements

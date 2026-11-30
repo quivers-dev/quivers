@@ -42,6 +42,18 @@ def test_textmate_effect_law_keyword_is_contextual() -> None:
     assert declaration.match("define effect_law(value : Bool)") is None
 
 
+def test_textmate_site_estimator_tokens_are_contextual() -> None:
+    repository = _repository()
+    owner = re.compile(repository["site-estimator-owner"]["match"])
+    row = re.compile(repository["site-estimator-row"]["match"])
+    match = owner.match("effect_law for for")
+    assert match is not None and match.groups() == ("effect_law", "for", "for")
+    assert owner.match("effect_law for [primal=subject, jvp=push]") is None
+    match = row.match('    estimator at at "coin" = score')
+    assert match is not None and match.groups() == ("estimator", "at", "at")
+    assert row.match("    let estimator = at") is None
+
+
 def test_textmate_recognizes_the_complete_qiec_vocabulary() -> None:
     repository = _repository()
     source = (
@@ -211,7 +223,7 @@ _CORPUS = (
     "\n"
     "object Row : FinSet 8\n"
     "program regression : Row -> Row [effects=[Sample, Score]]\n"
-    "    sample location <- Normal(loc=0.0, scale=2.0)\n"
+    "    let location <- sample Normal(loc=0.0, scale=2.0)\n"
     "    observe y : Row <- Normal(loc=location, scale=1.0)\n"
     "    return y\n"
     "\n"
@@ -414,7 +426,14 @@ def _textmate_classes() -> dict[tuple[int, str], str]:
         "type": ("builtin-type", "distribution-family"),
     }
     out: dict[tuple[int, str], str] = {}
-    for (line, text), expected in _EXPECTED.items():
+    source_lines = _CORPUS.splitlines()
+    operation = re.compile(repository["model-bind-operation"]["match"])
+    for line, text in _EXPECTED:
+        if any(
+            match.group(2) == text for match in operation.finditer(source_lines[line])
+        ):
+            out[(line, text)] = "keyword"
+            continue
         word = text.lstrip("[")
         for name, rule_names in rules.items():
             if any(

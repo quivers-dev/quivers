@@ -21,7 +21,7 @@ from quivers.modeling import MCMCMethod, Model, VariationalMethod
 SOURCE = """object Row:FinSet _
 object Out:Real 1
 program regression(y:Tensor[Real]([Row])):Row->Out
-    sample mu <- Normal(loc=0.0,scale=1.0)
+    let mu <- sample Normal(loc=0.0,scale=1.0)
     observe y:Row <- Normal(loc=mu,scale=1.0)
     return mu
 export regression

@@ -6,8 +6,8 @@ object B : FinSet 2
 object Row : FinSet 4
 
 program p : Row -> Row
-    sample a : A <- Normal(loc=0.0, scale=1.0)
-    sample b : B <- Normal(loc=0.0, scale=1.0)
+    let a : A <- sample Normal(loc=0.0, scale=1.0)
+    let b : B <- sample Normal(loc=0.0, scale=1.0)
     let table = factor i : A, j : B in a[i] * b[j]
     let m = M[r_idx, c_idx]
     let t = table[r_idx, c_idx]

@@ -2,8 +2,8 @@
 object Coef : FinSet 3
 object Obs : FinSet 4
 program prog : Obs -> Obs
-    sample x <- Normal(loc=0.0, scale=1.0)
-    sample coefs : Coef <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
+    let coefs : Coef <- sample Normal(loc=0.0, scale=1.0)
     let pick = coefs[0]
     let scaled = pick * x
     observe y <- Normal(loc=scaled, scale=1.0)

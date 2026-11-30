@@ -26,9 +26,9 @@ object Resp : FinSet 2400
 object Val : Real 1
 
 program factor_analysis : Resp -> Val
-    sample psi : ObsDim <- HalfCauchy(scale=2.5)
-    sample Z : Item <- Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=Item]
-    sample W : ObsDim <- Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=ObsDim]
+    let psi : ObsDim <- sample HalfCauchy(scale=2.5)
+    let Z : Item <- sample Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=Item]
+    let W : ObsDim <- sample Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=ObsDim]
 
     let z_row = Z[item_idx]
     let w_row = W[obs_idx]

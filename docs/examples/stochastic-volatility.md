@@ -36,7 +36,7 @@ object Val : Real 1
 
 program sv_step(u_t, h_prev) : Val * Val -> Val
     let h_mean = mu + phi * (h_prev - mu)
-    sample h <- Normal(loc=h_mean, scale=sigma_h)
+    let h <- sample Normal(loc=h_mean, scale=sigma_h)
     let scale = exp(0.5 * h)
     observe r <- Normal(loc=0.0, scale=scale)
     return h
@@ -44,12 +44,12 @@ program sv_step(u_t, h_prev) : Val * Val -> Val
 define run_all = scan(sv_step, init=h0)
 
 program stochastic_volatility : Val -> Val
-    sample mu <- Normal(loc=0.0, scale=10.0)
-    sample phi <- Uniform(low=-1.0, high=1.0)
-    sample sigma_h <- HalfCauchy(scale=2.5)
+    let mu <- sample Normal(loc=0.0, scale=10.0)
+    let phi <- sample Uniform(low=-1.0, high=1.0)
+    let sigma_h <- sample HalfCauchy(scale=2.5)
     let stationary_scale = sigma_h / sqrt(1.0 - phi * phi)
-    sample h0 <- Normal(loc=mu, scale=stationary_scale)
-    sample h_last <- run_all
+    let h0 <- sample Normal(loc=mu, scale=stationary_scale)
+    let h_last <- apply run_all
     return h_last
 
 export stochastic_volatility

@@ -56,8 +56,8 @@ def _two_class_mixture_model() -> str:
     object Class : FinSet 2
 
     program two_class_mix : Resp -> Resp
-        sample probs : Class <- HalfNormal(scale=1.0)
-        sample mu_shift <- Normal(loc=0.0, scale=1.0)
+        let probs : Class <- sample HalfNormal(scale=1.0)
+        let mu_shift <- sample Normal(loc=0.0, scale=1.0)
         marginalize cls : Class <- Categorical(probs=probs) [over=Item]
             observe r : Resp <- Normal(loc=mu_shift, scale=1.0) [via=idx]
         return mu_shift
@@ -104,7 +104,7 @@ def test_grouped_categorical_logits_use_log_softmax() -> None:
     object Class : FinSet 2
 
     program mix : Resp -> Resp
-        sample logits : Class <- Normal(loc=0.0, scale=1.0)
+        let logits : Class <- sample Normal(loc=0.0, scale=1.0)
         marginalize cls : Class <- Categorical(logits=logits) [over=Item]
             observe r : Resp <- Normal(loc=0.0, scale=1.0) [via=idx]
         return logits
@@ -221,8 +221,8 @@ def test_grouped_marginalize_recovers_mixture_proportions() -> None:
     object Class : FinSet 2
 
     program recovery : Resp -> Resp
-        sample probs : Class <- HalfNormal(scale=1.0)
-        sample mu_shift <- Normal(loc=0.0, scale=1.0)
+        let probs : Class <- sample HalfNormal(scale=1.0)
+        let mu_shift <- sample Normal(loc=0.0, scale=1.0)
         marginalize cls : Class <- Categorical(probs=probs) [over=Item]
             observe r : Resp <- Normal(loc=mu_shift, scale=1.0) [via=idx]
         return probs
@@ -289,7 +289,7 @@ def _two_task_mixture_model() -> str:
     object Class : FinSet 2
 
     program two_task_mix : Item -> Item
-        sample probs : Class <- HalfNormal(scale=1.0)
+        let probs : Class <- sample HalfNormal(scale=1.0)
         marginalize cls : Class <- Categorical(probs=probs) [over=Item]
             observe r_a : RespA <- HalfNormal(scale=1.0) [via=idx_a]
             observe r_b : RespB <- HalfNormal(scale=1.0) [via=idx_b]

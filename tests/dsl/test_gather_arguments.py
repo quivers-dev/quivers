@@ -27,7 +27,7 @@ _HEAD = (
     "object Class : FinSet 3\nobject Dim : FinSet 2\nobject Row : FinSet 4\n"
     "object Val : Real 1\nprogram p : Row -> Val\n"
 )
-_CLASSES = "    sample z : Row <- Categorical(probs=[0.2, 0.3, 0.5])\n"
+_CLASSES = "    let z : Row <- sample Categorical(probs=[0.2, 0.3, 0.5])\n"
 _PROBS = torch.tensor([0.2, 0.3, 0.5])
 _Z = torch.tensor([0, 2, 1, 2])
 _VECTOR = torch.tensor([-1.0, 0.5, 2.0])
@@ -39,22 +39,22 @@ _X_ROWS = torch.tensor([[0.1, -0.3], [1.7, 0.2], [1.2, 1.1], [2.4, -0.8]])
 #: gathered element is a row of two entries.
 _SOURCES: dict[str, tuple[str, torch.Tensor, bool]] = {
     "event-vector": (
-        "    sample mu <- Normal(loc=0.0, scale=2.0) [over=Class]\n",
+        "    let mu <- sample Normal(loc=0.0, scale=2.0) [over=Class]\n",
         _VECTOR,
         False,
     ),
     "plated-site": (
-        "    sample mu : Class <- Normal(loc=0.0, scale=2.0)\n",
+        "    let mu : Class <- sample Normal(loc=0.0, scale=2.0)\n",
         _VECTOR,
         False,
     ),
     "plated-rows": (
-        "    sample mu : Class <- Normal(loc=0.0, scale=2.0) [over=Dim]\n",
+        "    let mu : Class <- sample Normal(loc=0.0, scale=2.0) [over=Dim]\n",
         _MATRIX,
         True,
     ),
     "matrix-over-two-axes": (
-        "    sample mu <- Normal(loc=0.0, scale=2.0) [over=[Class, Dim]]\n",
+        "    let mu <- sample Normal(loc=0.0, scale=2.0) [over=[Class, Dim]]\n",
         _MATRIX,
         True,
     ),
@@ -98,11 +98,12 @@ def _case(source: str, step: str) -> tuple[str, torch.Tensor, torch.Tensor, floa
     declaration, mu, rows = _SOURCES[source]
     over = " [over=Dim]" if rows else ""
     x = _X_ROWS if rows else _X
+    binding = "let x : Row <- sample" if step == "sample" else "observe x : Row <-"
     program = (
         _HEAD
         + declaration
         + _CLASSES
-        + f"    {step} x : Row <- Normal(loc=mu[z], scale=1.0){over}\n"
+        + f"    {binding} Normal(loc=mu[z], scale=1.0){over}\n"
         + "    return z\nexport p\n"
     )
     expected = (

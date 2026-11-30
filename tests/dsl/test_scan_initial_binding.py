@@ -31,7 +31,7 @@ object Val : Real 1
 
 program sv_step(u_t, h_prev) : Val * Val -> Val
     let m = mu + phi * (h_prev - mu)
-    sample h <- Normal(loc=m, scale=sigma_h)
+    let h <- sample Normal(loc=m, scale=sigma_h)
     let vol = exp(0.5 * h)
     observe r <- Normal(loc=0.0, scale=vol)
     return h
@@ -39,12 +39,12 @@ program sv_step(u_t, h_prev) : Val * Val -> Val
 define run_all = scan(sv_step, init=h0)
 
 program stochastic_volatility : Val -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
-    sample phi <- Uniform(low=-1.0, high=1.0)
-    sample sigma_h <- HalfNormal(scale=0.5)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    let phi <- sample Uniform(low=-1.0, high=1.0)
+    let sigma_h <- sample HalfNormal(scale=0.5)
     let s0 = sigma_h / sqrt(1.0 - phi * phi)
-    sample h0 <- Normal(loc=mu, scale=s0)
-    sample final <- run_all
+    let h0 <- sample Normal(loc=mu, scale=s0)
+    let final <- apply run_all
     return final
 
 export stochastic_volatility
@@ -124,15 +124,15 @@ object State : Real 2
 
 program cell(x_t, h_prev) : In * State -> State
     let m = 0.5 * h_prev + x_t
-    sample s <- Normal(loc=m, scale=0.5)
+    let s <- sample Normal(loc=m, scale=0.5)
     observe o <- Normal(loc=s, scale=0.3)
     return s
 
 define run_all = scan(cell, init=start)
 
 program model : In -> State
-    sample start : Hid <- Normal(loc=0.0, scale=1.0)
-    sample h <- run_all
+    let start : Hid <- sample Normal(loc=0.0, scale=1.0)
+    let h <- apply run_all
     return h
 
 export model
@@ -241,8 +241,8 @@ def test_an_initial_state_the_program_does_not_bind_is_refused() -> None:
 
 def test_an_initial_state_of_another_type_is_refused() -> None:
     source = VECTOR.replace(
-        "    sample start : Hid <- Normal(loc=0.0, scale=1.0)\n",
-        "    sample start <- Normal(loc=0.0, scale=1.0)\n",
+        "    let start : Hid <- sample Normal(loc=0.0, scale=1.0)\n",
+        "    let start <- sample Normal(loc=0.0, scale=1.0)\n",
     )
     with pytest.raises((CompileError, QiecDiagnosticError), match="start"):
         loads(source)
@@ -290,15 +290,15 @@ object Val : Real 1
 
 program ar_step(u_t, s_prev) : Val * Val -> Val
     let m = 0.8 * s_prev
-    sample s <- Normal(loc=m, scale=0.5)
+    let s <- sample Normal(loc=m, scale=0.5)
     observe o <- Normal(loc=s, scale=0.5)
     return s
 
 define run_all = scan(ar_step, init=h0)
 
 program ar : Val -> Val
-    sample h0 <- Normal(loc=0.0, scale=1.0)
-    sample last <- run_all
+    let h0 <- sample Normal(loc=0.0, scale=1.0)
+    let last <- apply run_all
     return last
 
 export ar

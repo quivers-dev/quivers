@@ -30,9 +30,9 @@ def test_option_renames_preserve_every_unrelated_byte() -> None:
         .replace(b"over = model", b"posterior_of = model")
     )
     result = compose_migration("v0.62.0", "HEAD")(SOURCE)
-    assert result == expected
+    assert keywords.migrate(SOURCE) == expected
+    assert result == expected.replace(b"sample x <- Normal", b"let x <- sample Normal")
     assert result != SOURCE.replace(b"latent", b"parameter")
-    assert keywords.migrate(result) == result
     parse(result.decode())
 
 
@@ -88,7 +88,7 @@ def test_posterior_option_compiles_and_rejects_removed_option() -> None:
     source = """object Item : FinSet 1
 object R : Real 1
 program model : Item -> R
-    sample z <- Normal(loc=0.0, scale=1.0)
+    let z <- sample Normal(loc=0.0, scale=1.0)
     return z
 program post(z : Real) : Item -> R [effects=Pure, posterior_of=model]
     return z

@@ -3,7 +3,7 @@
 object Dim : FinSet 2
 object One : FinSet 1
 program mvn_sampled_loc : One -> One
-    sample m <- Normal(loc=0.0, scale=1.0) [over=Dim]
-    sample v <- MultivariateNormal(loc=m, scale_tril=[[1.0, 0.0], [0.5, 1.0]]) [over=Dim]
+    let m <- sample Normal(loc=0.0, scale=1.0) [over=Dim]
+    let v <- sample MultivariateNormal(loc=m, scale_tril=[[1.0, 0.0], [0.5, 1.0]]) [over=Dim]
     return v
 export mvn_sampled_loc

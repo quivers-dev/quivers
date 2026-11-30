@@ -38,11 +38,11 @@ object Resp : FinSet 100
 object Val : Real 1
 
 program horseshoe_regression : Resp -> Val
-    sample tau <- HalfCauchy(scale=1.0)
-    sample lambda_local : Coef <- HalfCauchy(scale=1.0)
-    sample z_raw : Coef <- Normal(loc=0.0, scale=1.0)
-    sample alpha <- Normal(loc=0.0, scale=5.0)
-    sample sigma <- HalfCauchy(scale=2.0)
+    let tau <- sample HalfCauchy(scale=1.0)
+    let lambda_local : Coef <- sample HalfCauchy(scale=1.0)
+    let z_raw : Coef <- sample Normal(loc=0.0, scale=1.0)
+    let alpha <- sample Normal(loc=0.0, scale=5.0)
+    let sigma <- sample HalfCauchy(scale=2.0)
 
     let beta = tau * lambda_local * z_raw
     let signal_a = beta[0] * x_0 + beta[1] * x_1 + beta[2] * x_2 + beta[3] * x_3 + beta[4] * x_4
@@ -65,8 +65,8 @@ The global scale has a half-Cauchy prior with scale 1. Scaling it by the observa
 
 ## Walkthrough
 
-`tau ~ HalfCauchy(1)` is the global scale. `lambda_local : Coef <- HalfCauchy(1)`
-is the [plate](https://en.wikipedia.org/wiki/Plate_notation) of twenty local scales and `z_raw : Coef <- Normal(0, 1)` the plate
+`let tau <- sample HalfCauchy(scale=1.0)` is the global scale. `let lambda_local : Coef <- sample HalfCauchy(scale=1.0)`
+is the [plate](https://en.wikipedia.org/wiki/Plate_notation) of twenty local scales and `let z_raw : Coef <- sample Normal(loc=0.0, scale=1.0)` the plate
 of standard-Normal raw draws. The deterministic product `beta = tau * lambda * z`
 gives the twenty coefficients. The design matrix arrives as its twenty columns
 `x_0`, ..., `x_19`, each a host vector over the 100 response rows, and the

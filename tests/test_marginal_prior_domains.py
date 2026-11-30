@@ -28,7 +28,7 @@ def _source(family: str, grouped: bool) -> str:
     binding = (
         ""
         if family == "Bernoulli"
-        else "    sample weights : K <- Normal(loc=0.0, scale=1.0)\n"
+        else "    let weights : K <- sample Normal(loc=0.0, scale=1.0)\n"
     )
     group = " [over=G]" if grouped else ""
     via = " [via=idx]" if grouped else ""
@@ -38,7 +38,7 @@ object K : FinSet 2
 object G : FinSet 1
 object Out : Real 1
 program p : Obs -> Out
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
 {binding}    marginalize z{annotation} <- {prior}{group}
         let probability = real(z)
         observe y : Obs <- Bernoulli(probs=probability){via}

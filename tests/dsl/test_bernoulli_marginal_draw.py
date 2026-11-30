@@ -19,7 +19,7 @@ program bit(p : Real, shift : Real) : One -> One
     marginalize branch <- Bernoulli(probs=p)
         let base = select(branch, 2.0, -1.0)
         let loc = base + shift
-        sample y <- Normal(loc=loc, scale=0.5)
+        let y <- sample Normal(loc=loc, scale=0.5)
     return y
 export bit
 """

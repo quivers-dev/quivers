@@ -14,7 +14,7 @@ SOURCE = """object Row:FinSet 3
 object Other:FinSet 3
 object Out:Real 1
 program p(x:Tensor[Real]([Row]),w:Tensor[Real]([Other]),y:Tensor[Real]([Row])):Row->Out
-    sample b<-Normal(loc=0.0,scale=1.0)
+    let b <- sample Normal(loc=0.0,scale=1.0)
     let shift=sum(w)
     let mu=b*x+shift
     observe y:Row<-Normal(loc=mu,scale=1.0)

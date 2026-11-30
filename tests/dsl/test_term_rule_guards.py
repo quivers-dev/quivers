@@ -262,7 +262,7 @@ def test_term_guard_refusal_is_specific_to_reached_checked_entry(checked):
         SOURCE
         + """
 program independent : Token -> Result
-    sample x <- Normal(loc=0.0, scale=1.0)
+    let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 export independent
 """

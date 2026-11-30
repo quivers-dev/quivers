@@ -441,7 +441,7 @@ class Step(dx.TaggedUnion, ValueModel, discriminator="kind"):
 class Draw(Step):
     """Bind names to a sample from a morphism.
 
-    In source, ``sample x <- f(a, b)``. With no arguments the morphism
+    In source, ``let x <- sample f(a, b)``. With no arguments the morphism
     reads the program input; with one, it reads that binding; with
     several, it reads their concatenation along the feature axis, each
     placed by the declared parameter shape when the morphism is an
@@ -663,7 +663,7 @@ class Call(Step):
 class Scan(Step):
     """Bind a name to the state of a step program run along a sequence.
 
-    In source, ``sample h <- f >> scan(cell)`` with ``cell`` a program.
+    In source, ``let h <- sample f >> scan(cell)`` with ``cell`` a program.
     The step program takes one position's entry and the previous state,
     ``(x_t, h_prev)``, and returns the next state; the scan runs it at
     every position of the sequence, left to right (or right to left,

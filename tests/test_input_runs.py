@@ -42,7 +42,7 @@ Y = torch.linspace(-1.0, 2.0, ROWS)
 CONJUGATE = f"""
 object Obs : FinSet {ROWS}
 program p : Obs -> Obs
-    sample mu <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Obs <- Normal(loc=mu, scale=1.0)
     return mu
 export p
@@ -51,8 +51,8 @@ export p
 LOCATION_SCALE = f"""
 object Obs : FinSet {ROWS}
 program p : Obs -> Obs
-    sample mu <- Normal(loc=0.0, scale=1.0)
-    sample sigma <- HalfNormal(scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    let sigma <- sample HalfNormal(scale=1.0)
     observe y : Obs <- Normal(loc=mu, scale=sigma)
     return mu
 export p
@@ -63,7 +63,7 @@ object Step : FinSet 2
 object Val : Real 1
 
 program p : Val -> Val
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let k = factor t : Step in a * (real(t) + 1.0)
     score s = sum(k)
     return a
@@ -76,8 +76,8 @@ object Row : FinSet 3
 object Val : Real 1
 
 program shifted : Row -> Val
-    sample mu <- Normal(loc=0.0, scale=1.0)
-    sample z : Row <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    let z : Row <- sample Normal(loc=0.0, scale=1.0)
     let m = mu + z
     observe y : Row <- Normal(loc=m, scale=se)
     return y
@@ -90,8 +90,8 @@ object Resp : FinSet 5
 object K : FinSet 2
 object Val : Real 1
 program p : Resp -> Val
-    sample w <- Dirichlet(concentration=1.0) [over=K]
-    sample m <- Normal(loc=0.0, scale=2.0) [over=K]
+    let w <- sample Dirichlet(concentration=1.0) [over=K]
+    let m <- sample Normal(loc=0.0, scale=2.0) [over=K]
     marginalize c : Resp <- Categorical(probs=w) [reduction=logsumexp]
         let loc = m[c]
         observe y : Resp <- Normal(loc=loc, scale=1.0)
@@ -106,13 +106,13 @@ object State : Real 3
 morphism transition : Driver * State -> State ~ Normal
 
 program step(u_t, s_prev) : Driver * State -> State
-    sample s <- transition(u_t, s_prev)
+    let s <- sample transition(u_t, s_prev)
     return s
 
 define run_all = scan(step)
 
 program ssm : Driver -> State
-    sample h <- run_all
+    let h <- apply run_all
     return h
 
 export ssm
@@ -121,15 +121,16 @@ export ssm
 CLASSES = (
     "object Class : FinSet 3\nobject Row : FinSet 4\nobject Val : Real 1\n"
     "program p : Row -> Val\n"
-    "    sample probs <- Dirichlet(concentration=1.0) [over=Class]\n"
+    "    let probs <- sample Dirichlet(concentration=1.0) [over=Class]\n"
 )
 GATHERED = (
-    CLASSES + "    sample mu <- Normal(loc=0.0, scale=2.0) [over=Class]\n"
-    "    sample z : Row <- Categorical(probs=probs)\n"
+    CLASSES + "    let mu <- sample Normal(loc=0.0, scale=2.0) [over=Class]\n"
+    "    let z : Row <- sample Categorical(probs=probs)\n"
     "    observe x : Row <- Normal(loc=mu[z], scale=1.0)\n    return z\nexport p\n"
 )
 DRAWN_CLASSES = (
-    CLASSES + "    sample z : Row <- Categorical(probs=probs)\n    return z\nexport p\n"
+    CLASSES
+    + "    let z : Row <- sample Categorical(probs=probs)\n    return z\nexport p\n"
 )
 
 
@@ -308,7 +309,7 @@ object Resp : FinSet 5
 morphism enc : In -> Hidden ~ Normal
 morphism head : Hidden -> Tok ~ Categorical
 program p : In -> Tok
-    sample h <- enc
+    let h <- sample enc
     observe y : Resp <- head(h)
     return y
 export p

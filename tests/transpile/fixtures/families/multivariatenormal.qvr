@@ -3,6 +3,6 @@ object Dim : FinSet 4
 object Obs : Real 4
 morphism mvn_kernel : Obs -> Obs [role=kernel] ~ MultivariateNormal
 program multivariatenormal_fixture : Obs -> Obs
-    sample x <- mvn_kernel
+    let x <- sample mvn_kernel
     return x
 export multivariatenormal_fixture

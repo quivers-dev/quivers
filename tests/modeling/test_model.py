@@ -14,7 +14,7 @@ from quivers.modeling import MCMCMethod, Model, VariationalMethod
 SOURCE = """object Row : FinSet _
 object Out : Real 1
 program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
     return b
@@ -204,7 +204,7 @@ GROUPED = """object Row : FinSet _
 object Group : FinSet _
 object Out : Real 1
 program grouped : Row -> Out
-    sample a : Group <- Normal(loc=0.0, scale=1.0)
+    let a : Group <- sample Normal(loc=0.0, scale=1.0)
     let mu = a[group_idx]
     observe y : Row <- Normal(loc=mu, scale=1.0)
     return a
@@ -302,7 +302,7 @@ def test_template_object_substitution_preserves_declared_data_types():
 object Group : FinSet 2
 object Out : Real 1
 program grouped[G : FinSet](group_idx : Tensor[Int]([Row]), y : Tensor[Real]([Row])) : Row -> Out
-    sample a : G <- Normal(loc=0.0, scale=1.0)
+    let a : G <- sample Normal(loc=0.0, scale=1.0)
     let mu = a[group_idx]
     observe y : Row <- Normal(loc=mu, scale=1.0)
     return a

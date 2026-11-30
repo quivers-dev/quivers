@@ -7,7 +7,7 @@ object Resp : FinSet 6
 morphism decoder : Feature -> Target [param_source=mlp(4.0)] ~ Normal
 
 program regression : Resp -> Target
-    sample tau <- HalfNormal(scale=1.0)
+    let tau <- sample HalfNormal(scale=1.0)
     observe y : Resp <- decoder(x)
     return tau
 

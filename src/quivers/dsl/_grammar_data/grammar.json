@@ -60,6 +60,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "effect_law_owner_decl"
+        },
+        {
+          "type": "SYMBOL",
           "name": "effect_law_decl"
         },
         {
@@ -763,8 +767,22 @@
           "type": "FIELD",
           "name": "name",
           "content": {
-            "type": "SYMBOL",
-            "name": "identifier"
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "identifier"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "STRING",
+                  "value": "for"
+                },
+                "named": true,
+                "value": "identifier"
+              }
+            ]
           }
         },
         {
@@ -773,6 +791,120 @@
           "content": {
             "type": "SYMBOL",
             "name": "option_block"
+          }
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_newline"
+        }
+      ]
+    },
+    "effect_law_owner_decl": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "docs",
+              "content": {
+                "type": "SYMBOL",
+                "name": "doc_comment_group"
+              }
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "effect_law"
+        },
+        {
+          "type": "STRING",
+          "value": "for"
+        },
+        {
+          "type": "FIELD",
+          "name": "owner",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_newline"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_indent"
+        },
+        {
+          "type": "REPEAT1",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "FIELD",
+                "name": "estimators",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "effect_site_estimator"
+                }
+              },
+              {
+                "type": "SYMBOL",
+                "name": "_newline"
+              }
+            ]
+          }
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_dedent"
+        }
+      ]
+    },
+    "effect_site_estimator": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "estimator"
+        },
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "at"
+        },
+        {
+          "type": "FIELD",
+          "name": "site",
+          "content": {
+            "type": "SYMBOL",
+            "name": "string"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "="
+        },
+        {
+          "type": "FIELD",
+          "name": "method",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
           }
         },
         {
@@ -15743,8 +15875,29 @@
       "members": [
         {
           "type": "STRING",
-          "value": "sample"
+          "value": "let"
         },
+        {
+          "type": "SYMBOL",
+          "name": "_model_draw_binder"
+        },
+        {
+          "type": "FIELD",
+          "name": "operation",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_model_draw_tail"
+        }
+      ]
+    },
+    "_model_draw_binder": {
+      "type": "SEQ",
+      "members": [
         {
           "type": "FIELD",
           "name": "vars",
@@ -15781,7 +15934,12 @@
         {
           "type": "STRING",
           "value": "<-"
-        },
+        }
+      ]
+    },
+    "_model_draw_tail": {
+      "type": "SEQ",
+      "members": [
         {
           "type": "FIELD",
           "name": "morphism",
@@ -16065,16 +16223,8 @@
           "value": "let"
         },
         {
-          "type": "FIELD",
-          "name": "name",
-          "content": {
-            "type": "SYMBOL",
-            "name": "identifier"
-          }
-        },
-        {
-          "type": "STRING",
-          "value": "<-"
+          "type": "SYMBOL",
+          "name": "_model_draw_binder"
         },
         {
           "type": "FIELD",

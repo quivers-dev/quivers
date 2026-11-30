@@ -18,7 +18,7 @@ from quivers.qiec.primitives import IMPLEMENTATIONS
 from quivers.qiec.program_runtime import program_entry, run_program
 
 HEAD = "object Row : FinSet 3\nobject Out : Real 1\n"
-BODY = """    sample a <- Normal(loc=0.0, scale=1.0)
+BODY = """    let a <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Normal(loc=a, scale=1.0) [weights=w]
     return a
 export main
@@ -165,7 +165,7 @@ def test_computed_weight_is_checked_even_when_it_is_not_an_external_input() -> N
     source = (
         HEAD
         + """program main : Row -> Out
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let w = a - 1.0
     observe y : Row <- Normal(loc=0.0, scale=1.0) [weights=w]
     return a
@@ -207,7 +207,7 @@ def test_template_weight_formal_and_local_are_capture_avoiding() -> None:
     return y
 program main : Row -> Out
     let w = 19.0
-    sample z <- sub[Row](response, 1.0)
+    let z <- program sub[Row](response, 1.0)
     return z
 export main
 """
@@ -233,7 +233,7 @@ def test_template_weight_actual_substitutes_literal_and_external_name() -> None:
     observe y : A <- Normal(loc=0.0, scale=1.0) [weights=weight]
     return y
 program main : Row -> Out
-    sample z <- sub[Row](response, {actual})
+    let z <- program sub[Row](response, {actual})
     return z
 export main
 """

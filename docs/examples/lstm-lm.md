@@ -43,7 +43,7 @@ program lstm_step(x_t, state) : Vocab * State -> State
 define run_all = scan(lstm_step)
 
 program lstm_lm : Vocab -> State
-    sample last <- run_all
+    let last <- apply run_all
     return last
 
 export lstm_lm

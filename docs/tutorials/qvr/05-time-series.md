@@ -15,7 +15,7 @@ A plate binds one value for each element of a finite set:
 <!-- compile: false -->
 ```qvr
 object School : FinSet 8
-sample theta : School <- Normal(loc=mu, scale=tau)
+let theta : School <- sample Normal(loc=mu, scale=tau)
 ```
 
 This is NumPyro's `with plate("schools", 8): theta = sample("theta", dist.Normal(mu, tau))`. The result has shape `(8,)`, and later `let` arithmetic broadcasts over it. A vectorized observe statement over a plate has the same shape:
@@ -62,10 +62,10 @@ program hmm_step(symbol, z_prev) : Symbol * State -> State
 define chain = scan(hmm_step, init=start)
 
 program hmm : Symbol -> StartProbs
-    sample start <- Dirichlet(concentration=1.0) [over=State]
-    sample transition : State <- Dirichlet(concentration=1.0) [over=State, iid_over=State]
-    sample emission : State <- Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    sample path <- chain
+    let start <- sample Dirichlet(concentration=1.0) [over=State]
+    let transition : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
+    let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
+    let path <- apply chain
     return start
 
 export hmm
@@ -93,10 +93,10 @@ program hmm_step(symbol, z_prev) : Symbol * State -> State
 define chain = scan(hmm_step, init=start)
 
 program hmm : Symbol -> StartProbs
-    sample start <- Dirichlet(concentration=1.0) [over=State]
-    sample transition : State <- Dirichlet(concentration=1.0) [over=State, iid_over=State]
-    sample emission : State <- Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    sample path <- chain
+    let start <- sample Dirichlet(concentration=1.0) [over=State]
+    let transition : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
+    let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
+    let path <- apply chain
     return start
 
 export hmm
@@ -173,14 +173,14 @@ morphism transition : Driver * State -> State ~ Normal
 morphism emission : State -> Obs ~ Normal
 
 program step(u_t, s_prev) : Driver * State -> State
-    sample s <- transition(u_t, s_prev)
+    let s <- sample transition(u_t, s_prev)
     observe o <- emission(s)
     return s
 
 define run_all = scan(step)
 
 program ssm : Driver -> State
-    sample h <- run_all
+    let h <- apply run_all
     return h
 
 export ssm

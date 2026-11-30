@@ -56,7 +56,7 @@ object Trial : FinSet 4
 object Val : Real 1
 
 program uses_handler : Trial -> Val
-    sample base <- HalfNormal(scale=1.0)
+    let base <- sample HalfNormal(scale=1.0)
     let w <- width_from_store(base)
     observe y : Trial <- Normal(loc=0.0, scale=w)
     return base
@@ -69,7 +69,7 @@ object Trial : FinSet 4
 object Val : Real 1
 
 program uses_handler : Trial -> Val
-    sample base <- HalfNormal(scale=1.0)
+    let base <- sample HalfNormal(scale=1.0)
     let w = 2.0 + base
     observe y : Trial <- Normal(loc=0.0, scale=w)
     return base
@@ -207,8 +207,8 @@ _HEAD = """
 object Row : FinSet 4
 
 program fitted : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
 """
 _TAIL = """
     observe y : Row <- Normal(loc=m, scale=1.5)
@@ -347,8 +347,8 @@ object Component : FinSet 3
 object Row : FinSet 1
 
 program mixed : Row -> Component
-    sample logits : Component <- Normal(loc=0.0, scale=1.0)
-    sample mean : Component <- Normal(loc=0.0, scale=2.0)
+    let logits : Component <- sample Normal(loc=0.0, scale=1.0)
+    let mean : Component <- sample Normal(loc=0.0, scale=2.0)
     let l <- mixture(1.25, logits, mean)
     score s = l
     return mean
@@ -401,7 +401,7 @@ define scored(x : Real, a : Real) : Real !{} =
 object Row : FinSet 4
 
 program fitted(t : Tensor[Real]([Row])) : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let m <- traverse(t, x -> scored(x, a))
     observe y : Row <- Normal(loc=m, scale=1.5)
     return y
@@ -413,7 +413,7 @@ export fitted
 object Row : FinSet 4
 
 program fitted(t : Tensor[Real]([Row])) : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let m = (a + t) * t + 0.5 * (a + t)
     observe y : Row <- Normal(loc=m, scale=1.5)
     return y
@@ -449,7 +449,7 @@ define drawn(a : Real) : Real !{random} =
 object Row : FinSet 4
 
 program fitted : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
     let m <- drawn(a)
     observe y : Row <- Normal(loc=m, scale=1.5)
     return y
@@ -555,9 +555,9 @@ define judged(a : Real, b : Real, w : Real) : Real !{} =
 object Row : FinSet 4
 
 program judgments : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- Normal(loc=0.0, scale=1.0)
-    sample w <- Beta(concentration1=2.0, concentration0=2.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
+    let w <- sample Beta(concentration1=2.0, concentration0=2.0)
     let m <- judged(a, b, w)
     observe y : Row <- Normal(loc=m, scale=1.0)
     return y
@@ -569,9 +569,9 @@ DISCOURSE_ELIMINATED = """
 object Row : FinSet 4
 
 program judgments : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- Normal(loc=0.0, scale=1.0)
-    sample w <- Beta(concentration1=2.0, concentration0=2.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
+    let w <- sample Beta(concentration1=2.0, concentration0=2.0)
     let left = select(a > 0.0, 3.0 * a, -1.0)
     let right = select(b > 0.0, 3.0 * b, -1.0)
     let m = w * left + (1.0 - w) * right
@@ -631,8 +631,8 @@ def test_a_random_handler_program_compiles_to_its_reference_joint(seed: int) -> 
 object Row : FinSet 4
 
 program fitted : Row -> Row
-    sample a <- Normal(loc=0.0, scale=1.0)
-    sample b <- Normal(loc=0.0, scale=1.0)
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
     let m <- handled(a, b)
     observe y : Row <- Normal(loc=m, scale=2.0)
     return y

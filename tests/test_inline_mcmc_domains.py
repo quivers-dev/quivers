@@ -56,7 +56,7 @@ def test_closed_domain_proposal_rejection_keeps_initial_validation_strict() -> N
 object Obs : FinSet 1
 object Out : Real 1
 program p : Obs -> Out
-    sample q <- Normal(loc=0.5, scale=1.0)
+    let q <- sample Normal(loc=0.5, scale=1.0)
     observe y : Obs <- Bernoulli(probs=q)
     return q
 export p

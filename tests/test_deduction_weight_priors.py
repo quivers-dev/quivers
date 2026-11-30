@@ -69,7 +69,7 @@ def _program(rows: int, prior: dict[str, list[float]] = PRIOR) -> str:
         The QVR source.
     """
     draws = "\n".join(
-        f"    sample p_{label.lower()} <- Dirichlet(concentration={values})"
+        f"    let p_{label.lower()} <- sample Dirichlet(concentration={values})"
         for label, values in prior.items()
     )
     bindings = ", ".join(f'("{label}", p_{label.lower()})' for label in prior)
@@ -288,10 +288,10 @@ def test_a_sentence_and_a_corpus_agree() -> None:
         GRAMMAR
         + """
 program one : Term -> Weight
-    sample p_det <- Dirichlet(concentration=[1.0, 1.0])
-    sample p_n <- Dirichlet(concentration=[1.0, 1.0])
-    sample p_v <- Dirichlet(concentration=[1.0, 1.0])
-    sample p_adv <- Dirichlet(concentration=[1.0, 1.0])
+    let p_det <- sample Dirichlet(concentration=[1.0, 1.0])
+    let p_n <- sample Dirichlet(concentration=[1.0, 1.0])
+    let p_v <- sample Dirichlet(concentration=[1.0, 1.0])
+    let p_adv <- sample Dirichlet(concentration=[1.0, 1.0])
     let chart = parse(PCFG, sentence, ("Det", p_det), ("N", p_n), ("V", p_v), ("Adv", p_adv))
     score evidence = chart.goal_weight()
     return evidence
@@ -312,10 +312,10 @@ export one
 # ---------------------------------------------------------------------------
 
 _BINDINGS = '("Det", p_det), ("N", p_n), ("V", p_v), ("Adv", p_adv)'
-_DRAWS = """    sample p_det <- Dirichlet(concentration=[1.0, 1.0])
-    sample p_n <- Dirichlet(concentration=[1.0, 1.0])
-    sample p_v <- Dirichlet(concentration=[1.0, 1.0])
-    sample p_adv <- Dirichlet(concentration=[1.0, 1.0])
+_DRAWS = """    let p_det <- sample Dirichlet(concentration=[1.0, 1.0])
+    let p_n <- sample Dirichlet(concentration=[1.0, 1.0])
+    let p_v <- sample Dirichlet(concentration=[1.0, 1.0])
+    let p_adv <- sample Dirichlet(concentration=[1.0, 1.0])
 """
 
 
@@ -387,8 +387,8 @@ def _refused(grammar: str, draws: str, call: str) -> tuple[QiecDiagnosticError, 
         (
             GRAMMAR,
             _DRAWS.replace(
-                "p_v <- Dirichlet(concentration=[1.0, 1.0])",
-                "p_v <- Dirichlet(concentration=[1.0, 1.0, 1.0])",
+                "let p_v <- sample Dirichlet(concentration=[1.0, 1.0])",
+                "let p_v <- sample Dirichlet(concentration=[1.0, 1.0, 1.0])",
             ),
             f"parse(PCFG, corpus, Sentence, {_BINDINGS})",
             '\'V\' has 2 productions ("sleeps", "runs")',
@@ -396,8 +396,8 @@ def _refused(grammar: str, draws: str, call: str) -> tuple[QiecDiagnosticError, 
         (
             GRAMMAR,
             _DRAWS.replace(
-                "p_v <- Dirichlet(concentration=[1.0, 1.0])",
-                "p_v : Rule2 <- Normal(loc=0.0, scale=1.0)",
+                "let p_v <- sample Dirichlet(concentration=[1.0, 1.0])",
+                "let p_v : Rule2 <- sample Normal(loc=0.0, scale=1.0)",
             ),
             f"parse(PCFG, corpus, Sentence, {_BINDINGS})",
             "drawn from a family whose support is real",
@@ -435,10 +435,10 @@ LOGISTIC_NORMAL = (
 object Two : FinSet 2
 
 program one : Term -> Weight
-    sample z_det : Two <- Normal(loc=0.0, scale=1.0)
-    sample z_n : Two <- Normal(loc=0.0, scale=1.0)
-    sample z_v : Two <- Normal(loc=0.0, scale=1.0)
-    sample z_adv : Two <- Normal(loc=0.0, scale=1.0)
+    let z_det : Two <- sample Normal(loc=0.0, scale=1.0)
+    let z_n : Two <- sample Normal(loc=0.0, scale=1.0)
+    let z_v : Two <- sample Normal(loc=0.0, scale=1.0)
+    let z_adv : Two <- sample Normal(loc=0.0, scale=1.0)
     let chart = parse(PCFG, sentence, ("Det", softmax(z_det)), ("N", softmax(z_n)), ("V", softmax(z_v)), ("Adv", softmax(z_adv)))
     score evidence = chart.goal_weight()
     return evidence

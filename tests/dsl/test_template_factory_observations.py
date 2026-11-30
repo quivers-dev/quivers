@@ -29,7 +29,7 @@ def test_factory_preserves_observation_names_and_checked_reference(
     source = f"""object Row : FinSet 3
 object Out : Real 1
 program response[{static}]({header}) : {axis} -> Out
-    sample z <- Normal(loc=0.0, scale=1.0)
+    let z <- sample Normal(loc=0.0, scale=1.0)
     let mu = x + z
     observe y : {tensor_axis} <- Normal(loc=mu, scale=s)
     return {returned}
@@ -123,12 +123,12 @@ program response[n : Nat](s : Real) : n -> Out
 def test_standalone_outer_factory_preserves_distinct_nested_observations():
     source = """object Out : Real 1
 program component[n : Nat](s : Real) : n -> Out
-    sample z <- Normal(loc=0.0, scale=1.0)
+    let z <- sample Normal(loc=0.0, scale=1.0)
     observe y : n <- Normal(loc=z, scale=s)
     return z
 program outer[n : Nat](s : Real) : n -> Out
-    sample a <- component[n](s)
-    sample b <- component[n](s)
+    let a <- program component[n](s)
+    let b <- program component[n](s)
     return (a, b)
 export outer
 """
@@ -159,7 +159,7 @@ export outer
 def test_standalone_specialization_does_not_capture_a_renamed_actual():
     source = """object Out : Real 1
 program response[n : Nat](loc : Real) : n -> Out
-    sample z <- Normal(loc=0.0, scale=1.0)
+    let z <- sample Normal(loc=0.0, scale=1.0)
     let mu = loc + z
     observe y : n <- Normal(loc=mu, scale=1.0)
     return loc
@@ -191,7 +191,7 @@ program component(s : Real) : Row -> Out
     observe y : Row <- Normal(loc=0.0, scale=s)
     return s
 program outer(s : Real) : Row -> Out
-    sample a <- component(s)
+    let a <- program component(s)
     return a
 export outer
 """

@@ -5,8 +5,8 @@ object Grp : FinSet 2
 object K : FinSet 2
 object Row : FinSet 3
 program grouped : Row -> Row
-    sample pi : Grp <- Dirichlet(concentration=1.0) [over=K, iid_over=Grp]
-    sample mu : K <- Normal(loc=0.0, scale=5.0)
+    let pi : Grp <- sample Dirichlet(concentration=1.0) [over=K, iid_over=Grp]
+    let mu : K <- sample Normal(loc=0.0, scale=5.0)
     marginalize c : K <- Categorical(probs=pi) [over=Grp, reduction=logsumexp]
         observe y : Row <- Normal(loc=mu[c], scale=1.0) [via=idx]
     return y

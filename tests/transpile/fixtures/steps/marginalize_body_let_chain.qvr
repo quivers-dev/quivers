@@ -5,8 +5,8 @@ object K : FinSet 4
 object Val : Real 1
 
 program p : Step -> Val
-    sample r <- Gamma(concentration=2.0, rate=1.0)
-    sample prior <- Dirichlet(concentration=1.0) [over=K]
+    let r <- sample Gamma(concentration=2.0, rate=1.0)
+    let prior <- sample Dirichlet(concentration=1.0) [over=K]
     marginalize z : K <- Categorical(probs=prior) [reduction=logsumexp]
         let doubled = 2.0 * r
         let rate = doubled + 1.0

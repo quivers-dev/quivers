@@ -27,7 +27,7 @@ def test_matrix_event_size_counts_all_carrier_entries():
 def test_conditioned_matrix_events_preserve_shapes_and_log_density(
     runs, per_run, project
 ):
-    source = "object K : FinSet 2\nobject Out : Real 1\nprogram prior : K -> Out\n    sample L : K <- LKJCholesky(concentration=1.5)\n"
+    source = "object K : FinSet 2\nobject Out : Real 1\nprogram prior : K -> Out\n    let L : K <- sample LKJCholesky(concentration=1.5)\n"
     source += (
         "    let result = L[1, 0]\n    return result\n" if project else "    return L\n"
     )

@@ -262,7 +262,7 @@ QIEC_STATEMENT_TYPES = (
     surface.QiecCheckpointDerivativeDecl,
     surface.QiecImplicitDerivativeDecl,
     surface.QiecRationalDerivativeDecl,
-    surface.QiecSiteEstimatorDecl,
+    surface.QiecSiteEstimatorsDecl,
     surface.QiecScopedOperationDecl,
     surface.QiecHandlerInterchangeDecl,
     surface.QiecHandlerDecl,

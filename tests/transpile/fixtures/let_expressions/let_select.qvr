@@ -6,8 +6,8 @@ object H : FinSet 3
 object Step : FinSet 2
 
 program p : Step -> Step
-    sample v : H <- Normal(loc=0.0, scale=1.0)
-    sample s <- Normal(loc=0.0, scale=1.0)
+    let v : H <- sample Normal(loc=0.0, scale=1.0)
+    let s <- sample Normal(loc=0.0, scale=1.0)
     let clipped = select(v > 0.0, v, 0.1 * v)
     let hinge = select(s < 0.5, s, 1.0 - s)
     let positive = real(v > 0.2)

@@ -20,9 +20,9 @@ object Resp : FinSet 64
 object Val : Real 1
 
 program logistic_noise_regression : Resp -> Val
-    sample scale <- HalfNormal(scale=2.0)
-    sample beta_0 <- Normal(loc=0.0, scale=5.0)
-    sample beta_1 <- Normal(loc=0.0, scale=2.0)
+    let scale <- sample HalfNormal(scale=2.0)
+    let beta_0 <- sample Normal(loc=0.0, scale=5.0)
+    let beta_1 <- sample Normal(loc=0.0, scale=2.0)
 
     let mu = beta_0 + beta_1 * x
 

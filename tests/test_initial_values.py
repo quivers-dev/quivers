@@ -20,11 +20,11 @@ _SOURCE = """
 object Obs : FinSet 3
 object Comp : FinSet 3
 program p : Obs -> Obs
-    sample mu <- Normal(loc=0.0, scale=1.0)
-    sample sigma <- HalfNormal(scale=1.0)
-    sample fraction <- Uniform(low=-2.0, high=3.0)
-    sample mix : Comp <- Dirichlet(concentration=1.0)
-    sample by_row : Obs <- Normal(loc=0.0, scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    let sigma <- sample HalfNormal(scale=1.0)
+    let fraction <- sample Uniform(low=-2.0, high=3.0)
+    let mix : Comp <- sample Dirichlet(concentration=1.0)
+    let by_row : Obs <- sample Normal(loc=0.0, scale=1.0)
     observe y : Obs <- Normal(loc=mu, scale=sigma)
     return mu
 export p

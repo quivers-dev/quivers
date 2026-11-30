@@ -76,7 +76,7 @@ object Category : FinSet 3
 object Input : Real 1
 object Output : Real 3
 program prior(alpha : Real) : Input -> Output
-    sample theta : Group <- Dirichlet(concentration=alpha) [over=Category]
+    let theta : Group <- sample Dirichlet(concentration=alpha) [over=Category]
     return theta
 export prior
 """

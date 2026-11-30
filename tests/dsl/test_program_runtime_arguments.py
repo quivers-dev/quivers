@@ -32,7 +32,7 @@ from quivers.qiec.numbers import host_value
 
 HEAD = "object Row : FinSet 3\nobject Out : Real 1\n"
 TENSOR_SUB = """program sub[A : FinSet](x : Tensor[Real]([A]), s : Real) : Row -> Out
-    sample z : A <- Normal(loc=x, scale=s)
+    let z : A <- sample Normal(loc=x, scale=s)
     return z
 """
 
@@ -58,7 +58,7 @@ def test_returned_input_and_duplicate_return_values(
     source = (
         HEAD
         + f"program sub(x : Real) : Row -> Out\n    let z = x + 1.0\n    return {returned}\n"
-        + f"program main : Row -> Out\n    sample {pattern} <- sub(2.0)\n    return {output}\nexport main\n"
+        + f"program main : Row -> Out\n    let {pattern} <- program sub(2.0)\n    return {output}\nexport main\n"
     )
     run = run_program(_module(source), "main", data={}, sites={})
     assert host_value(run.value) == result
@@ -70,7 +70,7 @@ def test_typed_tensor_arguments_preserve_shape_and_density() -> None:
         HEAD
         + TENSOR_SUB
         + """program main(x : Tensor[Real]([Row])) : Row -> Out
-    sample y <- sub[Row](x, 0.5)
+    let y <- program sub[Row](x, 0.5)
     return y
 export main
 """
@@ -95,7 +95,7 @@ def test_free_actual_gets_the_formals_declared_tensor_type() -> None:
         HEAD
         + TENSOR_SUB
         + """program main : Row -> Out
-    sample y <- sub[Row](features, 0.5)
+    let y <- program sub[Row](features, 0.5)
     return y
 export main
 """
@@ -133,15 +133,17 @@ def test_application_rejects_stage_arity_shape_and_element_mismatches(
     source = (
         HEAD
         + TENSOR_SUB
-        + f"program main({header}) : Row -> Out\n    sample y <- {call}\n    return y\nexport main\n"
+        + f"program main({header}) : Row -> Out\n    let y <- program {call}\n    return y\nexport main\n"
     )
     with pytest.raises(QiecDiagnosticError, match=fragment):
         _module(source)
 
 
-@pytest.mark.parametrize("step", ["sample y", "observe y", "marginalize y"])
+@pytest.mark.parametrize(
+    "step", ["let y <- sample", "observe y <-", "marginalize y <-"]
+)
 def test_primitive_families_reject_static_arguments(step: str) -> None:
-    body = f"    {step} <- Normal[Row](0.0, 1.0)\n"
+    body = f"    {step} Normal[Row](0.0, 1.0)\n"
     if step.startswith("marginalize"):
         body += "        observe z <- Normal(0.0, 1.0)\n"
     source = HEAD + "program main : Row -> Out\n" + body + "    return y\nexport main\n"
@@ -154,10 +156,10 @@ def test_typed_array_parameter_is_substituted_inside_draw_indexing() -> None:
         HEAD
         + """program sub(x : Tensor[Real]([Row])) : Row -> Out
     let i = 1
-    sample z <- Normal(loc=x[i], scale=1.0)
+    let z <- sample Normal(loc=x[i], scale=1.0)
     return z
 program main(data : Tensor[Real]([Row])) : Row -> Out
-    sample y <- sub(data)
+    let y <- program sub(data)
     return y
 export main
 """
@@ -173,10 +175,10 @@ def test_nested_calls_forward_static_object_and_runtime_arguments() -> None:
         HEAD
         + TENSOR_SUB
         + """program outer[B : FinSet](input : Tensor[Real]([B])) : Row -> Out
-    sample z <- sub[B](input, 0.5)
+    let z <- program sub[B](input, 0.5)
     return z
 program main(data : Tensor[Real]([Row])) : Row -> Out
-    sample y <- outer[Row](data)
+    let y <- program outer[Row](data)
     return y
 export main
 """
@@ -221,7 +223,7 @@ def test_template_renaming_captures_the_runtime_actual_name() -> None:
     module = parse(
         HEAD
         + """program sub(x : Tensor[Real]([Row])) : Row -> Out
-    sample data <- Normal(loc=x[idx], scale=1.0)
+    let data <- sample Normal(loc=x[idx], scale=1.0)
     return data
 """
     )
@@ -296,7 +298,7 @@ def test_runtime_nat_refuses_invalid_literal_actuals(actual: str) -> None:
         + f"""program sub(n : Nat) : Row -> Out
     return n
 program main : Row -> Out
-    sample y <- sub({actual})
+    let y <- program sub({actual})
     return y
 export main
 """
@@ -311,8 +313,8 @@ def test_runtime_nat_refuses_a_local_integer_without_a_nonnegative_proof() -> No
         + """program sub(n : Nat) : Row -> Out
     return n
 program main : Row -> Out
-    sample count <- Poisson(rate=1.0)
-    sample y <- sub(count)
+    let count <- sample Poisson(rate=1.0)
+    let y <- program sub(count)
     return y
 export main
 """
@@ -327,10 +329,10 @@ def test_forwarded_nat_constraint_is_preserved() -> None:
         + """program sub(n : Nat) : Row -> Out
     return n
 program outer(input : Nat) : Row -> Out
-    sample z <- sub(input)
+    let z <- program sub(input)
     return z
 program main : Row -> Out
-    sample y <- outer(count)
+    let y <- program outer(count)
     return y
 export main
 """
@@ -347,7 +349,7 @@ def test_native_runtime_tensor_subprogram_matches_the_checked_reference() -> Non
         HEAD
         + TENSOR_SUB
         + """program main(x : Tensor[Real]([Row])) : Row -> Out
-    sample y <- sub[Row](x, 0.5)
+    let y <- program sub[Row](x, 0.5)
     return y
 export main
 """
@@ -372,7 +374,7 @@ def test_native_runtime_direct_return_of_tensor_input() -> None:
         + """program identity(x : Tensor[Real]([Row])) : Row -> Out
     return x
 program main(features : Tensor[Real]([Row])) : Row -> Out
-    sample y <- identity(features)
+    let y <- program identity(features)
     return y
 export main
 """
@@ -387,10 +389,10 @@ def test_static_natural_extent_specializes_an_inlined_sample_plate() -> None:
     source = (
         HEAD
         + """program sub[n : Nat](x : Tensor[Real]([n])) : Row -> Out
-    sample z : n <- Normal(loc=x, scale=1.0)
+    let z : n <- sample Normal(loc=x, scale=1.0)
     return z
 program main(features : Tensor[Real]([Row])) : Row -> Out
-    sample y <- sub[3](features)
+    let y <- program sub[3](features)
     return y
 export main
 """
@@ -429,7 +431,7 @@ def test_runtime_arguments_use_declared_value_types(
     source = (
         HEAD
         + subprogram
-        + f"program main : Row -> Out\n    sample y <- {application}\n    return y\nexport main\n"
+        + f"program main : Row -> Out\n    let y <- program {application}\n    return y\nexport main\n"
     )
     assert (
         host_value(run_program(_module(source), "main", data={}, sites={}).value)
@@ -442,13 +444,13 @@ def test_natural_extent_can_fill_a_forwarded_static_parameter(kind: str) -> None
     source = (
         HEAD
         + """program sub[A : FinSet](x : Tensor[Real]([A])) : Row -> Out
-    sample z : A <- Normal(loc=x, scale=1.0)
+    let z : A <- sample Normal(loc=x, scale=1.0)
     return z
 program outer[n : Nat](x : Tensor[Real]([n])) : Row -> Out
-    sample z <- sub[n](x)
+    let z <- program sub[n](x)
     return z
 program main(features : Tensor[Real]([Row])) : Row -> Out
-    sample y <- outer[3](features)
+    let y <- program outer[3](features)
     return y
 export main
 """

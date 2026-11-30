@@ -25,9 +25,9 @@ object Rating : FinSet 800
 object Val : Real 1
 
 program pmf : Rating -> Val
-    sample sigma <- HalfCauchy(scale=2.5)
-    sample U : User <- Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=User]
-    sample V : Movie <- Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=Movie]
+    let sigma <- sample HalfCauchy(scale=2.5)
+    let U : User <- sample Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=User]
+    let V : Movie <- sample Normal(loc=0.0, scale=1.0) [over=LatentDim, iid_over=Movie]
 
     let u_row = U[user_idx]
     let v_row = V[movie_idx]

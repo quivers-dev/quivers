@@ -60,7 +60,7 @@ def test_autonormal_guide_samples_in_support(dist_spec: str, predicate) -> None:
     src = (
         "object N : FinSet 4\n"
         "program p : N -> N\n"
-        f"    sample v <- {dist_spec}\n"
+        f"    let v <- sample {dist_spec}\n"
         "    return v\n"
         "export p\n"
     )
@@ -94,7 +94,7 @@ def test_autodelta_guide_samples_in_support(dist_spec: str, predicate) -> None:
     src = (
         "object N : FinSet 4\n"
         "program p : N -> N\n"
-        f"    sample v <- {dist_spec}\n"
+        f"    let v <- sample {dist_spec}\n"
         "    return v\n"
         "export p\n"
     )
@@ -112,7 +112,7 @@ def test_autonormal_gradient_flows_through_bijector() -> None:
     prog = loads(
         "object N : FinSet 1\n"
         "program p : N -> N\n"
-        "    sample sigma <- HalfNormal(scale=1.0)\n"
+        "    let sigma <- sample HalfNormal(scale=1.0)\n"
         "    return sigma\n"
         "export p\n"
     )
@@ -140,7 +140,7 @@ def test_condition_data_dict_visible_to_let_expression() -> None:
         "object Resp : FinSet 12\n"
         "\n"
         "program p : Resp -> Resp\n"
-        "    sample by_subj : Subj <- Normal(loc=0.0, scale=1.0)\n"
+        "    let by_subj : Subj <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let mu = by_subj[subj_idx]\n"
         "    return mu\n"
         "export p\n"
@@ -173,7 +173,7 @@ def test_hierarchical_regression_svi_step_runs() -> None:
         "object Resp : FinSet 12\n"
         "\n"
         "program p : Resp -> Resp\n"
-        "    sample by_subj : Subj <- Normal(loc=0.0, scale=1.0)\n"
+        "    let by_subj : Subj <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let mu = sigmoid(by_subj[subj_idx])\n"
         "    observe r : Resp <- Bernoulli(probs=mu)\n"
         "    return mu\n"
@@ -220,7 +220,7 @@ def test_hierarchical_regression_observation_kernel_composes() -> None:
         "object Resp : FinSet 12\n"
         "\n"
         "program p : Resp -> Resp\n"
-        "    sample by_subj : Subj <- Normal(loc=0.0, scale=1.0)\n"
+        "    let by_subj : Subj <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let mu = sigmoid(by_subj[subj_idx])\n"
         "    observe r : Resp <- Bernoulli(probs=mu)\n"
         "    return mu\n"
@@ -247,7 +247,7 @@ def test_condition_data_dict_alongside_observations() -> None:
         "object Resp : FinSet 6\n"
         "\n"
         "program p : Resp -> Resp\n"
-        "    sample by_subj : Subj <- Normal(loc=0.0, scale=1.0)\n"
+        "    let by_subj : Subj <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let mu = by_subj[subj_idx]\n"
         "    observe r : Resp <- Normal(loc=mu, scale=1.0)\n"
         "    return r\n"
@@ -277,7 +277,7 @@ def test_inline_dirichlet_scalar_concentration() -> None:
     prog = loads(
         "object Cat : FinSet 3\n"
         "program p : Cat -> Cat\n"
-        "    sample pc <- Dirichlet(concentration=1.0)\n"
+        "    let pc <- sample Dirichlet(concentration=1.0)\n"
         "    return pc\n"
         "export p\n"
     )
@@ -300,7 +300,7 @@ def test_inline_dirichlet_vector_concentration() -> None:
     prog = loads(
         "object Item : FinSet 8\n"
         "program p : Item -> Item\n"
-        "    sample pc : Item <- Dirichlet(concentration=[1.0, 2.0, 3.0])\n"
+        "    let pc : Item <- sample Dirichlet(concentration=[1.0, 2.0, 3.0])\n"
         "    return pc\n"
         "export p\n"
     )
@@ -317,7 +317,7 @@ def test_inline_dirichlet_under_autonormal_guide() -> None:
     prog = loads(
         "object Cat : FinSet 4\n"
         "program p : Cat -> Cat\n"
-        "    sample pc <- Dirichlet(concentration=2.0)\n"
+        "    let pc <- sample Dirichlet(concentration=2.0)\n"
         "    return pc\n"
         "export p\n"
     )
@@ -340,7 +340,7 @@ def test_inline_dirichlet_score_under_prior() -> None:
     prog = loads(
         "object Cat : FinSet 3\n"
         "program p : Cat -> Cat\n"
-        "    sample pc <- Dirichlet(concentration=1.0)\n"
+        "    let pc <- sample Dirichlet(concentration=1.0)\n"
         "    return pc\n"
         "export p\n"
     )

@@ -25,6 +25,15 @@
       "include": "#keyword-control"
     },
     {
+      "include": "#model-bind-operation"
+    },
+    {
+      "include": "#site-estimator-owner"
+    },
+    {
+      "include": "#site-estimator-row"
+    },
+    {
       "include": "#effect-law-declaration"
     },
     {
@@ -135,7 +144,18 @@
     },
     "keyword-control": {
       "name": "keyword.control.qvr",
-      "match": "\\b(sample|observe|marginalize|score|return|let|where|in|from|as|export|perform|handle|case|motive|resumes|resume|lacks|construct|for|with|if|then|else|not)\\b"
+      "match": "\\b(observe|marginalize|score|return|let|where|in|from|as|export|perform|handle|case|motive|resumes|resume|lacks|construct|for|with|if|then|else|not)\\b"
+    },
+    "model-bind-operation": {
+      "match": "(<-)[ \t]+(sample|program|apply)(?=[ \t]+[A-Za-z_])",
+      "captures": {
+        "1": {
+          "name": "keyword.operator.qvr"
+        },
+        "2": {
+          "name": "keyword.control.qvr"
+        }
+      }
     },
     "weighted-total": {
       "begin": "^\\s*(resume)[ \\t]*(?=\\[)",
@@ -176,6 +196,34 @@
           "include": "#identifier"
         }
       ]
+    },
+    "site-estimator-owner": {
+      "match": "^\\s*(effect_law)\\s+(for)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*(?:#|$))",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.qvr"
+        },
+        "2": {
+          "name": "keyword.control.qvr"
+        },
+        "3": {
+          "name": "entity.name.function.qvr"
+        }
+      }
+    },
+    "site-estimator-row": {
+      "match": "^\\s*(estimator)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+(at)\\s+(?=\")",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.qvr"
+        },
+        "2": {
+          "name": "entity.name.function.qvr"
+        },
+        "3": {
+          "name": "keyword.control.qvr"
+        }
+      }
     },
     "effect-law-declaration": {
       "match": "^\\s*(effect_law|scoped_operation)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\[)",
@@ -246,7 +294,7 @@
         {
           "comment": "Sequent arrow used in deduction rules.",
           "name": "keyword.operator.sequent.qvr",
-          "match": "\\|-|\u22a2"
+          "match": "\\|-|⊢"
         },
         {
           "comment": "Compose arrows (longest-first; trans-compose first).",

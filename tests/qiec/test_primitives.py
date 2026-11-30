@@ -28,6 +28,7 @@ from quivers.qiec import (
     PRIMITIVES,
     IMPLEMENTATIONS,
 )
+from quivers.qiec.discharge import _value_may_fail
 from quivers.qiec.evaluator import EvaluationError
 from quivers.qiec.identifiers import SourceOrigin
 from quivers.qiec.substitution import StaticSubstitution, substitute_value
@@ -126,6 +127,16 @@ def test_primitives_check_and_evaluate(
 def test_integer_division_by_zero_is_an_evaluation_error() -> None:
     with pytest.raises(EvaluationError, match="div_int"):
         Evaluator().evaluate(Return(value=_apply("div_int", 1, 0)))
+
+
+def test_an_index_range_check_is_partial_in_the_kernel_and_discharge() -> None:
+    valid = _apply("check_index_range", 1, 2)
+    invalid = _apply("check_index_range", -1, 2)
+    assert infer_value(valid, KernelRegistry()) == INT
+    assert _value_may_fail(valid)
+    assert Evaluator().evaluate(Return(value=valid)) == 1
+    with pytest.raises(EvaluationError, match="product index coordinate is outside"):
+        Evaluator().evaluate(Return(value=invalid))
 
 
 def test_primitive_applications_are_checked_against_the_registry() -> None:

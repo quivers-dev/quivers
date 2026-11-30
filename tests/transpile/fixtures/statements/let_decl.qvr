@@ -4,6 +4,6 @@ morphism prior : Obs -> Obs [role=kernel] ~ Normal
 morphism likelihood : Obs -> Obs [role=kernel] ~ Normal
 define chain = prior >> likelihood
 program prog : Obs -> Obs
-    sample x <- chain
+    let x <- apply chain
     return x
 export prog

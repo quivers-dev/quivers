@@ -47,12 +47,12 @@ program upper_step(a_t, b_prev) : HidVec * HidVec -> HidVec
 define deep = scan(lower_step, outputs=all) >> scan(upper_step)
 
 program stacked_rnn_lm : Token -> HidVec
-    sample U1 : Token <- Normal(loc=0.0, scale=1.0) [over=Hid, iid_over=Token]
-    sample W1 : Hid <- Normal(loc=0.0, scale=0.5) [over=Hid, iid_over=Hid]
-    sample U2 : Hid <- Normal(loc=0.0, scale=0.5) [over=Hid, iid_over=Hid]
-    sample W2 : Hid <- Normal(loc=0.0, scale=0.5) [over=Hid, iid_over=Hid]
-    sample V : Token <- Normal(loc=0.0, scale=1.0) [over=Hid, iid_over=Token]
-    sample top <- deep
+    let U1 : Token <- sample Normal(loc=0.0, scale=1.0) [over=Hid, iid_over=Token]
+    let W1 : Hid <- sample Normal(loc=0.0, scale=0.5) [over=Hid, iid_over=Hid]
+    let U2 : Hid <- sample Normal(loc=0.0, scale=0.5) [over=Hid, iid_over=Hid]
+    let W2 : Hid <- sample Normal(loc=0.0, scale=0.5) [over=Hid, iid_over=Hid]
+    let V : Token <- sample Normal(loc=0.0, scale=1.0) [over=Hid, iid_over=Token]
+    let top <- apply deep
     return top
 
 export stacked_rnn_lm

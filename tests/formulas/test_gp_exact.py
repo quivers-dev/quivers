@@ -114,7 +114,9 @@ def test_inputs_row_maps_and_default_priors_equal_brms(case):
 def test_the_program_is_brms_non_centered_construction():
     assert all(ORACLE["exact_stan"].values())
     text = formula_to_qvr("y ~ gp(x)", data=FRAME)
-    assert "sample gp_gpx_z : gp_gpx_Coordinate <- Normal(loc=0.0, scale=1.0)" in text
+    assert (
+        "let gp_gpx_z : gp_gpx_Coordinate <- sample Normal(loc=0.0, scale=1.0)" in text
+    )
     assert "let gp_gpx_factor = cholesky(gp_gpx_kernel)" in text
     assert "let gp_gpx_coefficients = matmul(gp_gpx_factor, gp_gpx_z)" in text
     formula = formula_from_data("y ~ gp(x)", FRAME)

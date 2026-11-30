@@ -212,7 +212,7 @@ class TestGroupedMarginalizeSurface:
         object Class : FinSet 3
 
         program demo : Item -> Item
-            sample probs : Class <- HalfNormal(scale=1.0)
+            let probs : Class <- sample HalfNormal(scale=1.0)
             marginalize cls : Class <- Categorical(probs=probs) [over=Item, reduction=logsumexp]
                 observe r : Resp <- HalfNormal(scale=1.0) [via=idx]
             return probs
@@ -233,7 +233,7 @@ class TestGroupedMarginalizeSurface:
         object Class : FinSet 3
 
         program demo : Item -> Item
-            sample probs : Class <- HalfNormal(scale=1.0)
+            let probs : Class <- sample HalfNormal(scale=1.0)
             marginalize cls : Class <- Categorical(probs=probs) [over=Item]
                 observe r : Resp <- HalfNormal(scale=1.0)
             return probs
@@ -254,9 +254,9 @@ class TestGroupedMarginalizeSurface:
         object Class : FinSet 3
 
         program demo : Item -> Item
-            sample probs : Class <- HalfNormal(scale=1.0)
+            let probs : Class <- sample HalfNormal(scale=1.0)
             marginalize cls <- Categorical(probs=probs) [over=Item]
-                sample inner : Resp <- HalfNormal(scale=1.0)
+                let inner : Resp <- sample HalfNormal(scale=1.0)
             return probs
 
         export demo
@@ -275,9 +275,9 @@ class TestGroupedMarginalizeSurface:
         object Class : FinSet 3
 
         program demo : Item -> Item
-            sample probs : Class <- HalfNormal(scale=1.0)
+            let probs : Class <- sample HalfNormal(scale=1.0)
             marginalize cls : Class <- Categorical(probs=probs) [over=NotAnObject]
-                sample inner : Resp <- HalfNormal(scale=1.0)
+                let inner : Resp <- sample HalfNormal(scale=1.0)
             return probs
 
         export demo
@@ -295,9 +295,9 @@ class TestGroupedMarginalizeSurface:
         object Class : FinSet 3
 
         program demo : Item -> Item
-            sample probs : Class <- HalfNormal(scale=1.0)
+            let probs : Class <- sample HalfNormal(scale=1.0)
             marginalize cls : Class <- Categorical(probs=probs)
-                sample z : Item <- Normal(loc=0.0, scale=1.0)
+                let z : Item <- sample Normal(loc=0.0, scale=1.0)
             return probs
 
         export demo

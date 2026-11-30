@@ -73,7 +73,7 @@ def test_typed_coupled_arguments_check_in_every_order_and_source_roundtrip(
 ):
     source = f"""object Out:Real 1
 program model({headers}):Out->Out
-    sample y <- CoupledShapeTest({arguments})
+    let y <- sample CoupledShapeTest({arguments})
     return y
 export model
 """
@@ -95,7 +95,7 @@ def test_literal_coupled_arguments_are_collected_before_inference(
     Compiler(
         parse(f"""object Out:Real 1
 program model:Out->Out
-    sample y <- CoupledShapeTest({arguments})
+    let y <- sample CoupledShapeTest({arguments})
     return y
 export model
 """)
@@ -108,7 +108,7 @@ def test_negative_natural_solutions_fail_at_the_source_application(
 ):
     source = f"""object Out:Real 1
 program model(a:Tensor[Real]([{first}]),b:Tensor[Real]([{second}])):Out->Out
-    sample y <- CoupledShapeTest(a=a,b=b)
+    let y <- sample CoupledShapeTest(a=a,b=b)
     return y
 """
     with pytest.raises(QiecDiagnosticError, match="extent"):
@@ -118,7 +118,7 @@ program model(a:Tensor[Real]([{first}]),b:Tensor[Real]([{second}])):Out->Out
 def test_underdetermined_family_evidence_is_not_guessed(coupled_family):
     source = """object Out:Real 1
 program model(a:Tensor[Real]([5])):Out->Out
-    sample y <- CoupledShapeTest(a=a,b=b)
+    let y <- sample CoupledShapeTest(a=a,b=b)
     return y
 """
     with pytest.raises(QiecDiagnosticError, match="underdetermined|extent"):
@@ -130,7 +130,7 @@ def test_declared_caller_indices_are_not_solved_from_coupled_family_constraints(
 ):
     source = """object Out:Real 1
 program model[k:Nat](a:Tensor[Real]([k]),b:Tensor[Real]([8])):Out->Out
-    sample y <- CoupledShapeTest(a=a,b=b)
+    let y <- sample CoupledShapeTest(a=a,b=b)
     return y
 """
     with pytest.raises(QiecDiagnosticError, match="extent"):
@@ -161,7 +161,7 @@ def test_fractional_joint_solutions_are_refused(coupled_family, monkeypatch):
         monkeypatch.setattr(module, "FAMILIES", registry)
     source = """object Out:Real 1
 program model(a:Tensor[Real]([5]),b:Tensor[Real]([8])):Out->Out
-    sample y <- CoupledShapeTest(a=a,b=b)
+    let y <- sample CoupledShapeTest(a=a,b=b)
     return y
 """
     with pytest.raises(QiecDiagnosticError, match="extent"):

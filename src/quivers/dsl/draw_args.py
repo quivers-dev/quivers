@@ -279,7 +279,7 @@ def kernel_argument_refusal(
         f"literals that fix every parameter, or absent, when every parameter "
         f"comes from the kernel's learned parameter source. To draw with "
         f"`{text}` as a parameter, draw from the family in a program step, "
-        f"where the value is bound (`sample s <- {family}(..., {text})`)."
+        f"where the value is bound (`let s <- sample {family}(..., {text})`)."
     )
 
 
