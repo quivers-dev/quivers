@@ -1227,6 +1227,10 @@ body.qv-focus .md-content__inner {
     padding-top: 1.55rem;
   }
 
+  .qv-home .qv-hero h1 {
+    font-size: clamp(1.8rem, 9.2vw, 2.2rem);
+  }
+
   .qv-hero__code,
   .qv-hero__copy {
     width: 100%;
