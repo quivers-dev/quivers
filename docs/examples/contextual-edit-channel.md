@@ -1,15 +1,29 @@
 # A contextual edit channel
 
+## Overview
+
 A channel can assign different edit probabilities to the same symbol
 depending on what follows it. In this example, an embedding of the
 remaining input predicts the logits for the next edit. The same
 parameters score all alignments of all observed pairs.
+
+## QVR source
+
+The [script below](#try-it) builds the QVR module with a typed `Compute` request. The request evaluates a batch of input and output pairs against the same contextual edit network, and the program adds their conditional log probabilities.
+
+## Understanding the model
 
 The channel allows deletion, replacement, and insertion. It allows
 one consecutive insertion, including at the end of the input. At
 each step, the normalization includes all legal edits, including
 edits incompatible with the observed output. The likelihood then
 sums just the alignments of the observed pair.
+
+## Walkthrough
+
+Score the four input–output pairs and take one optimizer step on the
+contextual network. The same checked program reads the updated weights
+when it scores the batch again.
 
 ## Try it
 

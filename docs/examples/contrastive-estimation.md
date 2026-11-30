@@ -1,5 +1,7 @@
 # Contrastive estimation
 
+## Overview
+
 For an observed word $x$, contrastive estimation chooses a neighborhood
 $N(x)$ that contains $x$. Let $W_\theta(y)$ be the sum of the unnormalized
 weights of all model paths that emit $y$. The training objective for
@@ -10,14 +12,18 @@ $$
 = \log W_\theta(x) - \log \sum_{y\in N(x)} W_\theta(y).
 $$
 
+## QVR source
+
+The [script below](#try-it) joins the QVR model's candidate tape to a neighborhood relation. One query fixes both the context and candidate to the observed word, and a second projects away the candidate tape to sum its neighbors.
+
+## Understanding the model
+
 The neighborhood in this example contains $x$, the results of deleting
 one symbol, and the results of swapping two adjacent symbols. If two
 deletions produce the same word, that word contributes once to the
 denominator. Each of its distinct model paths still contributes its
 weight. The paper calls this neighborhood DELORTRANS1.
 [Smith and Eisner (2005), §§3–4](https://aclanthology.org/P05-1044/).
-
-## Try it
 
 The Python code constructs a unit-weight trie and passes it to QVR as a
 two-tape relation. Its first tape consumes the observed context $x$. Its
@@ -28,6 +34,12 @@ including when either operand takes epsilon steps. Scoring both tapes
 gives $W_\theta(x)$ when $y=x$. Projection erases the candidate labels
 and retains the individual path weights, giving the neighborhood sum
 at the same context. Both scores use the model's original parameter.
+
+## Walkthrough
+
+At the initial parameter, the two partitions have masses 2 and 5. Compare the objective and derivative with enumeration, then omit the transposed word and admit a word outside the neighborhood in separate runs.
+
+## Try it
 
 <!-- python: run -->
 ```python

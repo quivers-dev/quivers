@@ -1,5 +1,7 @@
 # Referent choice and pronoun judgments
 
+## Overview
+
 A sentence introduces one of two discourse referents, $a$ or $b$.
 The pronoun either resolves to that referent or picks a fixed alternative
 $c$. The QVR program stores the introduced referent in a named state
@@ -7,7 +9,17 @@ instance. Two choice instances weight the readings with separate logits.
 The handler for the store runs inside the two choices, so each lexical
 reading supplies its own value to the pronoun.
 
-## Likelihood
+## QVR source
+
+In the [complete QVR source](source/referent_judgments.qvr), `sentence`
+selects and writes the referent, then selects the pronoun reading and reads
+back the stored value. The weighted handler resumes both alternatives and
+sums their answers. The exported `judgment` program observes one
+Bernoulli response at the resulting probability.
+
+## Understanding the model
+
+### Likelihood
 
 Let $p=\operatorname{sigmoid}(\theta)$ be the prior probability of
 introducing $a$ and $\lambda=\operatorname{sigmoid}(\phi)$ the prior
@@ -31,13 +43,7 @@ judgment the same identities hold with $m$ replaced by $1-m$. In either
 case the identities follow by differentiating the Bernoulli prior masses
 before summing the four products.
 
-## QVR source
-
-In the [complete QVR source](source/referent_judgments.qvr), `sentence`
-selects and writes the referent, then selects the pronoun reading and reads
-back the stored value. The weighted handler resumes both alternatives and
-sums their answers. The exported `judgment` program observes one
-Bernoulli response at the resulting probability.
+## Walkthrough
 
 The reference machine makes one lexical request, two pronoun requests,
 two writes and four reads before it scores the judgment. The four reads

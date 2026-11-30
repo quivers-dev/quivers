@@ -1,10 +1,18 @@
 # A noisy deletion channel
 
+## Overview
+
 A source produces a string over a one-symbol alphabet. It repeats the
 symbol with probability $p$ and stops with probability $1-p$. The
 channel deletes each source symbol with probability $p$ and keeps it
 with probability $1-p$. Both relations read the same parameter.
 The source terminates almost surely for $0\leq p<1$.
+
+## QVR source
+
+The [script below](#try-it) defines the geometric source and deletion channel in QVR. It uses `join` to keep the source word in the paired relation and `project` to compute the marginal evidence at the observed output.
+
+## Understanding the model
 
 We observe a word of length $m$ and infer the source length $n$. For
 $n\geq m$, the weight of the paired words is
@@ -18,6 +26,12 @@ positions the channel keeps. A single-tape join retains the source
 word through composition, and conditioning fixes the channel's
 output. The resulting unary relation sums the compatible alignments
 at every source word.
+
+## Walkthrough
+
+Score a fixed target word, then sum over possible source lengths through
+the checked relation. The direct geometric calculation checks the
+posterior and the derivative of its log normalizer.
 
 ## Try it
 

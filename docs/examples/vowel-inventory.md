@@ -1,5 +1,7 @@
 # A determinantal model of vowel inventories
 
+## Overview
+
 A finite determinantal point process (DPP) assigns probability to subsets
 of a fixed vowel inventory. Give each vowel $i$ an embedding $x_i$ and
 let $X$ have these embeddings as rows. The kernel $L=XX^\top$ is positive
@@ -9,7 +11,14 @@ vowels this is $\lVert x_i\rVert^2\lVert x_j\rVert^2\sin^2\theta$. Thus
 the lengths control the individual masses, and similar directions reduce
 the mass of their co-occurrence. [Cotterell and Eisner (2017), §3.3](https://aclanthology.org/P17-1109/).
 
-## Try it
+## QVR source
+
+<!-- compile: false -->
+```qvr
+--8<-- "docs/examples/qiec/vowel-inventory.qvr"
+```
+
+## Understanding the model
 
 This example uses four vowels, `[i, e, a, u]`, and three prototypes.
 `formants` holds two acoustic coordinates for each vowel, and `centers` holds the fixed
@@ -19,15 +28,14 @@ log scale with a Normal prior. This specializes the Gaussian prototype
 responses to equal prototype weights and a fixed width. The coordinates
 below are synthetic. [Cotterell and Eisner (2017), §5.2](https://aclanthology.org/P17-1109/).
 
-<!-- compile: false -->
-```qvr
---8<-- "docs/examples/qiec/vowel-inventory.qvr"
-```
+## Walkthrough
 
 The program reads one inventory, in ground-set order, as Boolean membership.
 `dpp_log_prob(features, membership)` computes a scalar log probability.
 The `score` statement adds it to the joint density at the current draw of
 `log_scale`. The trace and variational fit expose that same likelihood.
+
+## Try it
 
 <!-- python: run -->
 ```python
