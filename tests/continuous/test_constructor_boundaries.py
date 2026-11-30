@@ -5,6 +5,8 @@ import math
 import pytest
 import torch
 
+from quivers.continuous import TensorBackend
+from quivers.continuous._batch_selection import select_batch
 from quivers.continuous.inline import (
     _build_operator_value,
     _literal_scalar,
@@ -13,6 +15,9 @@ from quivers.continuous.inline import (
 )
 from quivers.continuous.measure import Independent
 from quivers.core.objects import FinSet
+from quivers.dsl import parse
+from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
+from quivers.qiec import run_program, sample_program
 
 
 def _operator(name, values):
@@ -135,6 +140,99 @@ def test_literal_tensor_endpoints_keep_autograd_identity():
         strict=True,
     ):
         torch.testing.assert_close(measured, oracle, rtol=2e-11, atol=2e-11)
+
+
+def test_checked_logitnormal_trace_retains_density_and_pathwise_gradients():
+    source = """\
+object Row : FinSet 1
+
+program projection(location : Real, scale : Real) : Row -> Row
+    let p <- sample LogitNormal(mu=location, sigma=scale)
+    return p
+
+export projection
+"""
+    module = lower_qvr_to_qiec(parse(source))
+    location, scale, point = (
+        torch.tensor(x, dtype=torch.float64, requires_grad=True)
+        for x in (-0.3, 0.85, 0.6)
+    )
+    data = {"location": location, "scale": scale}
+    backend = TensorBackend()
+    observed = run_program(
+        module, "projection", sites={"p": point}, data=data, distributions=backend
+    )
+    logit = point.log() - torch.log1p(-point)
+    residual = (logit - location) / scale
+    expected = (
+        -0.5 * residual.square()
+        - scale.log()
+        - 0.5 * math.log(2 * math.pi)
+        - point.log()
+        - torch.log1p(-point)
+    )
+    assert observed.log_joint.dtype == torch.float64
+    torch.testing.assert_close(observed.log_joint, expected)
+    actual = torch.autograd.grad(observed.log_joint, (location, scale, point))
+    intended = torch.autograd.grad(expected, (location, scale, point))
+    for measured, oracle in zip(actual, intended, strict=True):
+        torch.testing.assert_close(measured, oracle)
+
+    with torch.random.fork_rng():
+        torch.manual_seed(17)
+        drawn = sample_program(
+            module, "projection", data=data, distributions=backend
+        ).value
+    assert isinstance(drawn, torch.Tensor)
+    assert 0 < drawn < 1
+    assert drawn.dtype == location.dtype
+    assert drawn.device == location.device
+    derivative = torch.autograd.grad(drawn, location)[0]
+    torch.testing.assert_close(derivative, drawn * (1 - drawn))
+
+
+@pytest.mark.parametrize("names", [("loc", "scale"), ("mu", "sigma")])
+def test_raw_logitnormal_preserves_open_support_and_does_not_clip_the_density(names):
+    zero = torch.zeros((), dtype=torch.float64)
+    one = torch.ones_like(zero)
+    distribution = _raw_distribution_value("LogitNormal", dict(zip(names, (zero, one))))
+    neighbour = torch.nextafter(one, zero)
+    points = torch.stack((zero - 1, zero, neighbour, one, one + 1))
+    scored = distribution.log_prob(points)
+    logit = neighbour.log() - torch.log1p(-neighbour)
+    expected = (
+        -0.5 * logit.square()
+        - 0.5 * math.log(2 * math.pi)
+        - neighbour.log()
+        - torch.log1p(-neighbour)
+    )
+    torch.testing.assert_close(scored[2], expected, rtol=1e-13, atol=0)
+    assert torch.isneginf(scored[[0, 1, 3, 4]]).all()
+    with pytest.raises(ValueError, match="must be greater than zero"):
+        _raw_distribution_value("LogitNormal", dict(zip(names, (zero, zero))))
+
+
+def test_logitnormal_batch_selection_preserves_the_unclipped_density():
+    means = torch.tensor([-0.2, 0.3], dtype=torch.float64, requires_grad=True)
+    distribution = _raw_distribution_value("LogitNormal", {"loc": means, "scale": 1.0})
+    values = torch.stack(
+        (
+            means.new_tensor(0.0),
+            torch.nextafter(means.new_tensor(1.0), means.new_tensor(0.0)),
+        )
+    )
+    active = torch.tensor([[False, True], [True, True]])
+    expanded = distribution.expand(active.shape)
+    selected = select_batch(expanded, active)
+    scores = expanded.log_prob(values)
+    expected = scores[active]
+    actual = selected.log_prob(values.expand(active.shape)[active])
+    torch.testing.assert_close(actual, expected)
+    assert torch.isneginf(actual[1])
+    torch.testing.assert_close(
+        torch.autograd.grad(actual.sum(), means)[0],
+        torch.autograd.grad(expected.sum(), means)[0],
+    )
 
 
 @pytest.mark.parametrize("values", [0.5, [1, 3], (1.0, 3.0), torch.tensor(0.5)])

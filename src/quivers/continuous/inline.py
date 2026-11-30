@@ -76,7 +76,7 @@ from quivers.continuous.family_spec import (
     FamilySpec,
 )
 import quivers.continuous.param_transforms as parameter_domains
-from quivers.continuous.bijectors import BIJECTORS_BY_NAME, Bijector
+from quivers.continuous.bijectors import BIJECTORS_BY_NAME, Bijector, SigmoidBijector
 from quivers.continuous.program_steps import Indexed, StepArgument
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec.families import FAMILIES
@@ -1070,8 +1070,7 @@ def make_fixed_logitnormal(
     def builder(batch: int, device: torch.device) -> D.Distribution:
         mu_t = torch.full((batch, *coordinate_shape), mu, device=device)
         sigma_t = torch.full((batch, *coordinate_shape), sigma, device=device)
-        base = D.Normal(mu_t, sigma_t)
-        return D.TransformedDistribution(base, [D.SigmoidTransform()])
+        return _logitnormal_builder([mu_t, sigma_t])
 
     return FixedDistribution(
         codomain, builder, support=_constraints.unit_interval, mappable=True
@@ -1756,10 +1755,41 @@ def _truncated_normal_builder(params: list[torch.Tensor]) -> D.Distribution:
     return TruncatedNormal(mu, parameter_domains.positive_parameter(sigma), low, high)
 
 
+class _LogitNormal(D.TransformedDistribution):
+    """A sigmoid-transformed Normal with density on the open unit interval."""
+
+    _batch_parameter_ranks = {"loc": 0, "scale": 0}
+    _sigmoid = SigmoidBijector()
+
+    def __init__(
+        self, loc: torch.Tensor, scale: torch.Tensor, validate_args: bool | None = None
+    ) -> None:
+        base = D.Normal(loc, scale, validate_args=validate_args)
+        self.loc, self.scale = base.loc, base.scale
+        super().__init__(base, [D.SigmoidTransform()], validate_args=validate_args)
+
+    def expand(self, batch_shape, _instance=None):
+        return _LogitNormal(
+            self.loc.expand(batch_shape),
+            self.scale.expand(batch_shape),
+            validate_args=self._validate_args,
+        )
+
+    def log_prob(self, value: torch.Tensor) -> torch.Tensor:
+        # Only evaluate the inverse in its domain, including in the backward pass.
+        inside = (value > 0) & (value < 1)
+        point = torch.where(inside, value, 0.5)
+        return torch.where(
+            inside,
+            self.base_dist.log_prob(self._sigmoid.inverse(point))
+            + self._sigmoid.inverse_log_det_jacobian(point),
+            -torch.inf,
+        )
+
+
 def _logitnormal_builder(params: list[torch.Tensor]) -> D.Distribution:
     """Build LogitNormal from [mu, sigma]."""
-    base = D.Normal(params[0], parameter_domains.positive_parameter(params[1]))
-    return D.TransformedDistribution(base, [D.SigmoidTransform()])
+    return _LogitNormal(params[0], parameter_domains.positive_parameter(params[1]))
 
 
 def _logit_beta_builder(params: list[torch.Tensor]) -> D.Distribution:
@@ -3160,6 +3190,16 @@ def _raw_distribution_value(
             {},
             bound=True,
             parameter_names=tuple(values),
+        )
+    if family == "LogitNormal":
+        aliases = PARAMETER_ALIASES[family]
+        canonical = {aliases.get(name, name): value for name, value in values.items()}
+        if len(values) != 2 or canonical.keys() != {"loc", "scale"}:
+            raise ValueError(
+                f"{family} has no native constructor for parameters {tuple(arguments)}"
+            )
+        return _logitnormal_builder(
+            [torch.as_tensor(canonical["loc"]), torch.as_tensor(canonical["scale"])]
         )
     spec = FAMILY_REGISTRY.get(family)
     if spec is not None:
