@@ -20,26 +20,20 @@ QVR corpus
 Doc blocks
 ----------
 
-Each fenced ```qvr block under ``docs/`` (and ``README.md``) is a
-test case, following the discovery convention of
-``tests/test_doc_blocks.py``: a ``<!-- compile: false -->`` marker on
-the line immediately preceding the fence excludes the block
-(illustrative fragment); a ``<!-- compile: cumulative -->`` marker
-concatenates the block with every prior cumulative block in the same
-file, so the round-tripped source matches what the doc-block suite
-compiles.
+The round-trip suite uses the source collected by ``tests/test_doc_blocks.py``.
+Illustrative fragments are excluded, cumulative blocks are joined, and
+source includes are expanded before parsing.
 """
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest
 
-
 from quivers.dsl import parse
 from quivers.dsl.emit import module_to_source
+from tests.test_doc_blocks import _QVR_BLOCKS
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _QVR_ROOTS = (
@@ -47,12 +41,6 @@ _QVR_ROOTS = (
     _REPO_ROOT / "tests" / "benchmarks" / "models",
 )
 _QVR_FILES = (_REPO_ROOT / "regression.qvr",)
-_DOC_ROOTS = (_REPO_ROOT / "docs", _REPO_ROOT / "README.md")
-
-_QVR_FENCE_RE = re.compile(r"^([ \t]*)```qvr\n(.*?)^\1```", re.M | re.S)
-_QVR_MARKER_RE = re.compile(
-    r"<!--\s*compile:\s*(false|standalone|cumulative|qiec)\s*-->"
-)
 
 
 def _collect_qvr_files() -> list[Path]:
@@ -63,60 +51,7 @@ def _collect_qvr_files() -> list[Path]:
     return files
 
 
-def _dedent_fence_body(indent: str, body: str) -> str:
-    if not indent:
-        return body
-    out_lines: list[str] = []
-    for line in body.splitlines(keepends=True):
-        if line.startswith(indent):
-            out_lines.append(line[len(indent) :])
-        else:
-            out_lines.append(line)
-    return "".join(out_lines)
-
-
-def _qvr_marker_before(text: str, fence_start: int) -> str:
-    line_start = text.rfind("\n", 0, fence_start - 1)
-    prev_line = text[line_start + 1 : fence_start].strip()
-    m = _QVR_MARKER_RE.search(prev_line)
-    return m.group(1) if m else "standalone"
-
-
-def _iter_md_files() -> list[Path]:
-    files: list[Path] = []
-    for root in _DOC_ROOTS:
-        if root.is_dir():
-            files.extend(sorted(root.rglob("*.md")))
-        elif root.is_file():
-            files.append(root)
-    return files
-
-
-def _collect_qvr_blocks() -> list[tuple[str, int, str]]:
-    """Return ``(rel_path, block_index, source)`` for every compiled
-    qvr block (blocks marked ``compile: false`` are excluded)."""
-    out: list[tuple[str, int, str]] = []
-    for md in _iter_md_files():
-        text = md.read_text()
-        rel = str(md.relative_to(_REPO_ROOT))
-        cumulative_prefix = ""
-        for idx, m in enumerate(_QVR_FENCE_RE.finditer(text)):
-            indent, body = m.group(1), m.group(2)
-            body = _dedent_fence_body(indent, body)
-            mode = _qvr_marker_before(text, m.start())
-            if mode == "cumulative":
-                source = cumulative_prefix + body
-                cumulative_prefix = source + "\n"
-            else:
-                source = body
-            if mode == "false":
-                continue
-            out.append((rel, idx, source))
-    return out
-
-
 _CORPUS_FILES = _collect_qvr_files()
-_DOC_QVR_BLOCKS = _collect_qvr_blocks()
 
 
 def _assert_roundtrip(source: str) -> None:
@@ -137,10 +72,9 @@ def test_qvr_file_roundtrip(path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("path", "index", "source"),
-    _DOC_QVR_BLOCKS,
-    ids=[f"{p}:blk{i}" for p, i, _ in _DOC_QVR_BLOCKS],
+    "source",
+    [source for _, _, _, source in _QVR_BLOCKS],
+    ids=[f"{path}:blk{index}" for path, index, _, _ in _QVR_BLOCKS],
 )
-def test_qvr_doc_block_roundtrip(path: str, index: int, source: str) -> None:
-    del path, index  # carried only for readable test ids
+def test_qvr_doc_block_roundtrip(source: str) -> None:
     _assert_roundtrip(source)
