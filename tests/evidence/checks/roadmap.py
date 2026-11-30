@@ -39,8 +39,7 @@ _EXAMPLES = Path(__file__).resolve().parents[3] / "docs/examples"
 def _noisy_channel(
     n: int, m: int, p: torch.Tensor, *, max_work: int = 128
 ) -> tuple[QiecModule, RuntimeConfiguration]:
-    page = (_EXAMPLES / "noisy-deletion-channel.md").read_text()
-    source = page.split('source = """\n', 1)[1].split('\n"""', 1)[0]
+    source = (_EXAMPLES / "qiec/noisy-deletion-channel.qvr").read_text(encoding="utf-8")
     compiler = Compiler(parse(source), module_name="evidence_noisy_grid")
     module = loads(dumps(compiler.qiec_module))
     assert isinstance(module, QiecModule)
