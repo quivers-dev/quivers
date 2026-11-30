@@ -1,0 +1,19 @@
+object Device : FinSet 2
+object Reading : FinSet 4
+object State : FinSet 2
+object Result : Real 1
+
+program shared(p : Real, device : Tensor[Int]([Reading])) : Reading -> Result
+    let state = [1.0 - p, p]
+    let sensitivity = [0.1, 0.9]
+    marginalize faulty : State <- Categorical(probs=state) [over=Device, reduction=logsumexp]
+        observe positive : Reading <- Bernoulli(probs=sensitivity[faulty]) [via=device]
+    return p
+
+program independent(p : Real) : Reading -> Result
+    let positive_probability = 0.1 + 0.8 * p
+    observe positive : Reading <- Bernoulli(probs=positive_probability)
+    return p
+
+export shared
+export independent
