@@ -183,6 +183,8 @@ class SampleStep(ProgramStep):
 
     The optional index and axis options constrain the model's plate.
     A template may destructure its return and may take static arguments.
+    A leaf resolved by the recipe expander names a module binding and
+    is independent of the enclosing program's morphism formals.
     """
 
     vars: tuple[str, ...]
@@ -193,6 +195,7 @@ class SampleStep(ProgramStep):
     index: ObjectExpr | None = None
     axes: AxisSpec | None = None
     options: tuple[OptionEntry, ...] = ()
+    morphism_is_module_bound: bool = False
     line: int = 0
     col: int = 0
     kind: Literal["sample_step"] = "sample_step"
@@ -206,6 +209,8 @@ class ObserveStep(ProgramStep):
     sub-probabilistic. ``vars`` shares the pattern shape with
     `SampleStep` (a bare name or a parenthesized tuple); the compiler
     validates arity against the morphism's codomain.
+    A leaf resolved by the recipe expander names a module binding and
+    is independent of the enclosing program's morphism formals.
     """
 
     vars: tuple[str, ...]
@@ -217,6 +222,7 @@ class ObserveStep(ProgramStep):
     via: str | None = None
     via_axes: tuple[str, ...] | None = None
     options: tuple[OptionEntry, ...] = ()
+    morphism_is_module_bound: bool = False
     line: int = 0
     col: int = 0
     kind: Literal["observe_step"] = "observe_step"

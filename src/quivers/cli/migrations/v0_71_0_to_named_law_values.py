@@ -25,6 +25,10 @@ _PROGRAM_VALUE_FIELDS = frozenset({("let_step", "value"), ("score_step", "value"
 _CALLABLE_DECLARATIONS = frozenset(
     {"computation_decl", "program_decl", "define_decl", "encoder_decl", "decoder_decl"}
 )
+# The predecessor's checked collection operators resolve bare names in
+# these positions as lambda macros. Ordinary variable references read value binders.
+_COLLECTION_CALLBACK_ARGUMENTS = {"map": 1, "fold": 2}
+_VALUE_BUILTINS_BEFORE_MACROS = frozenset({"site", "log_prob", "log_mass"})
 
 
 class _Scheme(TypedDict):
@@ -162,6 +166,24 @@ def _local_macros(
     return names
 
 
+def _is_collection_callback(
+    view: SchemaView, ancestors: tuple[tuple[str, str, str], ...]
+) -> bool:
+    """Recognize a value-side lookup in the predecessor's callable scope."""
+    for parent, child, field in ancestors:
+        kind = view.kind(parent)
+        if kind == "let_paren":
+            continue
+        if kind != "let_call" or field != "args":
+            return False
+        position = _COLLECTION_CALLBACK_ARGUMENTS.get(_field_text(view, parent, "func"))
+        return (
+            position is not None
+            and view.fields(parent, "args").index(child) == position
+        )
+    return False
+
+
 def _traverse_body_calls(
     view: SchemaView, schema: panproto.Schema, parents: dict[str, tuple[str, str]]
 ) -> tuple[set[str], set[str]]:
@@ -199,16 +221,23 @@ def _traverse_body_calls(
 
     mixed: set[str] = set()
     if macro_roots:
+        preceding_calls = _tables()["families"].keys() | _VALUE_BUILTINS_BEFORE_MACROS
         for vertex in schema.vertices:
             if vertex.kind == "let_var" and vertex.id not in macro_args:
                 name = view.text(vertex.id)
+                if name not in macro_names:
+                    continue
+                ancestors = _ancestry(vertex.id, parents)
+                if not _is_collection_callback(view, ancestors):
+                    continue
             elif vertex.kind == "let_call" and vertex.id not in roots:
                 name = _field_text(view, vertex.id, "func")
+                if name not in macro_names or name in preceding_calls:
+                    continue
+                ancestors = _ancestry(vertex.id, parents)
             else:
                 continue
-            if name not in macro_names:
-                continue
-            macros = _local_macros(view, _ancestry(vertex.id, parents))
+            macros = _local_macros(view, ancestors)
             function = macros.get(name)
             if function is not None and function in macro_roots:
                 mixed.add(macro_roots[function])

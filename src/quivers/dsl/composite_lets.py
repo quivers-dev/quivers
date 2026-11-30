@@ -130,7 +130,9 @@ def _validate_draw_operations(
         if not isinstance(step, SampleStep):
             continue
         name = step.morphism
-        if name in morphism_formals or (
+        if step.morphism_is_module_bound and name in program.morphisms:
+            expected = "sample"
+        elif name in morphism_formals or (
             name in program.lets
             and _resolve_to_chain(
                 name, morphisms=dict(program.morphisms), lets=program.lets
@@ -488,6 +490,7 @@ def _selects(
                 return True
         elif (
             isinstance(step, (SampleStep, ObserveStep))
+            and not step.morphism_is_module_bound
             and step.morphism not in morphism_formals
         ):
             chain = _resolve_to_chain(
@@ -573,6 +576,7 @@ def _expand_draws(
             continue
         if (
             isinstance(step, (SampleStep, ObserveStep))
+            and not step.morphism_is_module_bound
             and step.morphism not in morphism_formals
         ):
             chain = _resolve_to_chain(
@@ -1090,6 +1094,7 @@ def _expand_step(
                 ObserveStep(
                     vars=(base_name,),
                     morphism=elem.name,
+                    morphism_is_module_bound=True,
                     args=step.args,
                     index=step.index,
                     axes=step.axes,
@@ -1104,6 +1109,7 @@ def _expand_step(
             SampleStep(
                 vars=(base_name,),
                 morphism=elem.name,
+                morphism_is_module_bound=True,
                 args=step.args,
                 index=step.index,
                 axes=step.axes,
@@ -1499,6 +1505,7 @@ def refuse_program_cell_calls(
             refuse_program_cell_calls(step.scope, programs, morphism_formals)
         elif not (
             isinstance(step, (SampleStep, ObserveStep))
+            and not step.morphism_is_module_bound
             and step.morphism in morphism_formals
         ):
             _refuse_cell_use(step, programs)
@@ -1826,6 +1833,7 @@ def _scan_step_program(
             SampleStep(
                 vars=(label,),
                 morphism=cell,
+                morphism_is_module_bound=True,
                 args=(DrawArgName(text=fed), DrawArgName(text=state)),
                 line=original.line,
                 col=original.col,
@@ -1934,6 +1942,7 @@ def _emit_chain_elem(
                 ObserveStep(
                     vars=(terminal_var,),
                     morphism=elem.name,
+                    morphism_is_module_bound=True,
                     args=args,
                     index=original.index,
                     axes=original.axes,
@@ -1957,6 +1966,7 @@ def _emit_chain_elem(
             SampleStep(
                 vars=(terminal_var,),
                 morphism=elem.name,
+                morphism_is_module_bound=True,
                 args=args,
                 index=sample_index,
                 axes=sample_axes,

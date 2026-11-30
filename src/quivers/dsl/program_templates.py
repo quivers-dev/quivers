@@ -491,7 +491,11 @@ def _rename_step(
         renamed = step.with_(
             vars=tuple(variables),
             static_args=_rename_static_args(step.static_args, bindings),
-            morphism=_rename_morphism(step.morphism, morphisms, rename),
+            morphism=(
+                step.morphism
+                if step.morphism_is_module_bound
+                else _rename_morphism(step.morphism, morphisms, rename)
+            ),
             args=_rename_args(step.args, values, rename),
             index=None if step.index is None else _rename_object(step.index, objects),
             axes=_rename_axes(step.axes, objects),
