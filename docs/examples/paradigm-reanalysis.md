@@ -11,7 +11,7 @@ proposed assignment of tokens to lexemes and slots. [Dreyer and Eisner (2011), Â
 
 ## QVR source
 
-<!-- compile: false -->
+<!-- compile: qiec -->
 ```qvr
 --8<-- "docs/examples/qiec/paradigm-reanalysis.qvr"
 ```
@@ -180,7 +180,7 @@ with torch.random.fork_rng(devices=[]):
     assert next_step.log_joint.isfinite()
 ```
 
-The [assignment helper](helpers/paradigm_reanalysis.py) owns the corpus,
+The [assignment helper](https://github.com/quivers-dev/quivers/blob/main/docs/examples/helpers/paradigm_reanalysis.py) owns the corpus,
 the current assignments and their integer counts. Its `step` method
 calls the checked `reassign_retained` program with the retained counts
 and held spelling. Passing `placement` replays the named `Categorical`

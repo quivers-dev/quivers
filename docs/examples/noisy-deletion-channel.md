@@ -10,7 +10,12 @@ The source terminates almost surely for $0\leq p<1$.
 
 ## QVR source
 
-The [script below](#try-it) defines the geometric source and deletion channel in QVR. It uses `join` to keep the source word in the paired relation and `project` to compute the marginal evidence at the observed output.
+The `geometric` relation provides the length prior. The `deletion` relation writes the observed symbols. The joined relation retains the source string for the posterior length calculation.
+
+<!-- compile: qiec -->
+```qvr
+--8<-- "docs/examples/qiec/noisy-deletion-channel.qvr"
+```
 
 ## Understanding the model
 
@@ -35,8 +40,12 @@ posterior and the derivative of its log normalizer.
 
 ## Try it
 
+Run this from the repository root.
+
 <!-- python: run -->
 ```python
+from pathlib import Path
+
 import torch
 
 from quivers.dsl import Compiler, parse
@@ -50,46 +59,7 @@ from quivers.qiec import (
     run_program,
 )
 
-source = """
-object UnaryAlphabet : FinSet 1
-
-relation geometric [algebra=markov, states=1]
-    output UnaryAlphabet
-    initial 0 [weight=unit_weight]
-    arc 0 -> 0 [labels=(0), weight=repeat_or_delete]
-    final 0 [weight=stop_or_keep]
-
-relation deletion [algebra=markov, states=1]
-    input UnaryAlphabet
-    output UnaryAlphabet
-    initial 0 [weight=unit_weight]
-    arc 0 -> 0 [labels=(0, eps), weight=repeat_or_delete]
-    arc 0 -> 0 [labels=(0, 0), weight=stop_or_keep]
-    final 0 [weight=unit_weight]
-
-relation joint = join(geometric, deletion, 0, 0, keep_shared=true)
-relation observed = project(joint, (1))
-define evidence : Real = pair_weight(observed)
-define mass : Real = pair_weight(joint)
-
-define observation_log_prob() : Real !{} =
-    let z <- evidence()
-    return log(z)
-
-define posterior_length() : Real !{} =
-    let z <- evidence()
-    let w <- mass()
-    return w / z
-
-object Likelihood : Real 1
-
-program score_observation : UnaryAlphabet -> Likelihood
-    let log_evidence <- observation_log_prob()
-    score observed_word = log_evidence
-    return observed_word
-
-export score_observation
-"""
+source = Path("docs/examples/qiec/noisy-deletion-channel.qvr").read_text()
 
 compiler = Compiler(parse(source), module_name="noisy-deletion")
 module = compiler.qiec_module

@@ -11,7 +11,12 @@ Model 2 with explicit priors and a small partially aligned dataset.
 
 ## QVR source
 
-[Open the complete QVR source](qiec/language-difficulty.qvr). The program reads parallel intent and language indices and scores only their observed rows.
+[Open the complete QVR source](https://github.com/quivers-dev/quivers/blob/main/docs/examples/qiec/language-difficulty.qvr). The program reads parallel intent and language indices and scores only their observed rows.
+
+<!-- compile: qiec -->
+```qvr
+--8<-- "docs/examples/qiec/language-difficulty.qvr"
+```
 
 ## Understanding the model
 
@@ -43,30 +48,37 @@ $$
 This gives less variable log surprisals to larger intents. QVR computes the
 variance in log space and observes the positive surprisal in bits, so the
 log-normal density includes the Jacobian for that outcome scale. Each observed
-row supplies an intent index and a language index. The likelihood is a product
+row provides an intent index and a language index. The likelihood is a product
 over those rows, with no imputed scores for absent translations. Interpreting
 the fitted difficulties requires assumptions about the absence of translations,
 such as the missing-completely-at-random assumption discussed in Appendix A
-of the paper. The difficulties describe the language models that supplied the
+of the paper. The difficulties describe the language models that provided the
 surprisals.
 
 Computing the log joint and its first derivatives requires linear time and
 space in the number of intents, languages, and observed pairs. The
-[QVR source](qiec/language-difficulty.qvr) uses four intents, three languages,
+[QVR source](https://github.com/quivers-dev/quivers/blob/main/docs/examples/qiec/language-difficulty.qvr) uses four intents, three languages,
 and eight observed pairs in the example below.
 
 ## Walkthrough
 
-Use the same eight pairs to compare the checked and compiled joints with an independent log-normal calculation. Fit the posterior mode and compare language difficulties on the partially aligned data.
+### Check the likelihood
+
+For each observed pair, evaluate the Normal log density at the log surprisal
+and subtract that log surprisal to obtain the log density on the original
+scale. Add the log prior terms, then compare the result and its gradient with
+both QVR execution paths.
+
+### Fit and compare the languages
+
+Fit the joint posterior mode. The observed pairs overlap across languages even
+though no intent occurs in all three, so the model can compare difficulties
+through shared intents.
 
 ## Try it
 
-We evaluate the compiled and reference programs against an independent
-calculation on the positive outcome scale. Then we fit the model's joint
-posterior mode using the checked QIEC objective. We compare languages whose
-surprisals overlap on some intents, even though no intent occurs in all three
-languages. We set the default dtype so that authored distribution constants
-and the independent calculations both use binary64.
+Run this from the repository root. The script uses binary64 for both the
+authored distribution constants and the independent calculations.
 
 ```python
 from pathlib import Path

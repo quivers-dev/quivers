@@ -13,7 +13,12 @@ Each component has a typed entry, and calls between entries form a checked compu
 
 ## QVR source
 
-[Open the complete QVR source](qiec/amortized-bayesian-semantics.qvr).
+[Open the complete QVR source](https://github.com/quivers-dev/quivers/blob/main/docs/examples/qiec/amortized-bayesian-semantics.qvr).
+
+<!-- compile: qiec -->
+```qvr
+--8<-- "docs/examples/qiec/amortized-bayesian-semantics.qvr"
+```
 
 ## Understanding the model
 

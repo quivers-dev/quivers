@@ -106,6 +106,8 @@ Pattern variables (single uppercase letters such as `A`, `B`, `I`, `J`) bind at 
 
 ## Try it
 
+### Check the chart rules against the calculus
+
 The first block types each word, as in the source, and implements an independent decision procedure for L: cut-free backward proof search, which terminates because every sequent rule removes a connective and is complete by Lambek's cut-elimination theorem. It then checks that each chart rule's sequent is an L-theorem and that the two projections a weakening rule would use are not.
 
 ```python

@@ -1,0 +1,13 @@
+define target(previous : Real, symbol : Real, action : Real, theta : Real) : Real * LogWeight !{} =
+    let state = tanh(0.4 * previous + theta * (1.0 + action) + 0.1 * symbol)
+    return (state, weight((1.0 + action) * previous + 0.25 * state))
+
+define lookahead(state : Real, following : Real, phi : Real) : Real !{} =
+    return phi * tanh(state * following)
+
+define proposal_kl(target_odds : Real, base_odds : Real, feature_gap : Real, phi : Real) : Real !{} =
+    let odds = base_odds + phi * feature_gap
+    let q = 1.0 / (1.0 + exp(-odds))
+    let log_q0 = -log(1.0 + exp(odds))
+    let log_p0 = -log(1.0 + exp(target_odds))
+    return log_q0 - log_p0 + q * (odds - target_odds)

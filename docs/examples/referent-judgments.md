@@ -11,11 +11,16 @@ reading supplies its own value to the pronoun.
 
 ## QVR source
 
-In the [complete QVR source](source/referent_judgments.qvr), `sentence`
+In the [complete QVR source](https://github.com/quivers-dev/quivers/blob/main/docs/examples/source/referent_judgments.qvr), `sentence`
 selects and writes the referent, then selects the pronoun reading and reads
 back the stored value. The weighted handler resumes both alternatives and
 sums their answers. The exported `judgment` program observes one
 Bernoulli response at the resulting probability.
+
+<!-- compile: qiec -->
+```qvr
+--8<-- "docs/examples/source/referent_judgments.qvr"
+```
 
 ## Understanding the model
 

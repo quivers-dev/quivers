@@ -13,7 +13,7 @@ the mass of their co-occurrence. [Cotterell and Eisner (2017), §3.3](https://ac
 
 ## QVR source
 
-<!-- compile: false -->
+<!-- compile: qiec -->
 ```qvr
 --8<-- "docs/examples/qiec/vowel-inventory.qvr"
 ```

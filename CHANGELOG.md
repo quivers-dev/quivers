@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
+- **Examples gallery.** Start with smaller models, display the checked QVR source on example pages, and open linked source files in the browser. Add a worked lexical-uncertainty example.
 - **Documentation navigation and examples.** Group the QVR reference and examples by topic, simplify the home page, and use the same five sections across the examples gallery.
 
 ### Fixed

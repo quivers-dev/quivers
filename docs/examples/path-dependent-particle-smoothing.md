@@ -11,7 +11,12 @@ indices when it copies an ancestor.
 
 ## QVR source
 
-The [script below](#try-it) defines the target transition, lookahead, and proposal objective as checked QVR computations. Python supplies the particle population, the resampling schedule, and the parameter updates.
+The QVR computations define the recurrent state and path weight, a lookahead depending on the next observation, and the objective used to train the proposal.
+
+<!-- compile: qiec -->
+```qvr
+--8<-- "docs/examples/qiec/path-dependent-particle-smoothing.qvr"
+```
 
 ## Understanding the model
 
@@ -34,9 +39,14 @@ Evaluate the filter at a fixed parameter and compare its estimates with enumerat
 
 ## Try it
 
+Run this from the repository root.
+
+### Check the particle estimates against enumeration
+
 <!-- python: run -->
 ```python
 import math
+from pathlib import Path
 
 import torch
 
@@ -44,21 +54,7 @@ from quivers.dsl import Compiler, parse
 from quivers.inference import sequence_particle_filter
 from quivers.qiec import dumps, loads, run_named
 
-source = """
-define target(previous : Real, symbol : Real, action : Real, theta : Real) : Real * LogWeight !{} =
-    let state = tanh(0.4 * previous + theta * (1.0 + action) + 0.1 * symbol)
-    return (state, weight((1.0 + action) * previous + 0.25 * state))
-
-define lookahead(state : Real, following : Real, phi : Real) : Real !{} =
-    return phi * tanh(state * following)
-
-define proposal_kl(target_odds : Real, base_odds : Real, feature_gap : Real, phi : Real) : Real !{} =
-    let odds = base_odds + phi * feature_gap
-    let q = 1.0 / (1.0 + exp(-odds))
-    let log_q0 = -log(1.0 + exp(odds))
-    let log_p0 = -log(1.0 + exp(target_odds))
-    return log_q0 - log_p0 + q * (odds - target_odds)
-"""
+source = Path("docs/examples/qiec/path-dependent-particle-smoothing.qvr").read_text()
 module = loads(dumps(Compiler(parse(source)).qiec_module))
 theta = torch.nn.Parameter(torch.tensor(0.3, dtype=torch.float64))
 phi = torch.nn.Parameter(theta.new_tensor(0.5))

@@ -63,6 +63,7 @@ _TUTORIAL_ROOT = _REPO_ROOT / "docs" / "tutorials"
 
 _QVR_FENCE_RE = re.compile(r"^([ \t]*)```(?:qvr|R)\n(.*?)^\1```", re.M | re.S)
 _PY_FENCE_RE = re.compile(r"^([ \t]*)```python\n(.*?)^\1```", re.M | re.S)
+_QVR_INCLUDE_RE = re.compile(r'--8<-- "(docs/examples/[a-zA-Z0-9_/-]+\.qvr)"')
 
 
 def _dedent_fence_body(indent: str, body: str) -> str:
@@ -131,6 +132,9 @@ def _collect_qvr_blocks() -> list[tuple[str, int, str, str]]:
             mode = _qvr_marker_before(text, m.start())
             if mode == "false":
                 continue
+            include = _QVR_INCLUDE_RE.fullmatch(body.strip())
+            if include is not None:
+                body = (_REPO_ROOT / include[1]).read_text(encoding="utf-8")
             if mode in ("cumulative", "qiec-cumulative"):
                 source = cumulative_prefix + body
                 cumulative_prefix = source + "\n"

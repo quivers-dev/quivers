@@ -13,7 +13,7 @@ the observations.
 
 ## QVR source
 
-<!-- compile: false -->
+<!-- compile: standalone -->
 ```qvr
 --8<-- "docs/examples/source/finite_state_dirichlet_allocation.qvr"
 ```

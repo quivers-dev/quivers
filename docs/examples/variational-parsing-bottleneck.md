@@ -11,7 +11,12 @@ Gaussian encoder and a globally normalized, unlabeled projective decoder.
 
 ## QVR source
 
-[Open the complete QVR source](qiec/variational-parsing-bottleneck.qvr). The program computes the Gaussian encodings, projective tree loss, and analytic KL terms.
+[Open the complete QVR source](https://github.com/quivers-dev/quivers/blob/main/docs/examples/qiec/variational-parsing-bottleneck.qvr). The program computes the Gaussian encodings, projective tree loss, and analytic KL terms.
+
+<!-- compile: qiec -->
+```qvr
+--8<-- "docs/examples/qiec/variational-parsing-bottleneck.qvr"
+```
 
 ## Understanding the model
 
@@ -50,15 +55,22 @@ space. Averaging $k$ independent draws multiplies the parsing work by $k$.
 
 ## Walkthrough
 
-At fixed noise values, compare the objective and gradient with explicit tree enumeration and the closed-form Gaussian KL. The final fit averages the loss over sampled noises and updates the four parameter groups together.
+### Check the loss and its derivative
+
+Fix the encoder noise so the QVR computation and the independent calculation
+score the same codes. Enumerate projective trees for the partition term and
+compute both Gaussian KL terms in closed form. Compare the QVR derivative with
+the derivative of this calculation and with a directional finite difference.
+
+### Fit the encoder and decoder
+
+Average the loss over sampled noises for two synthetic sentences. The
+optimizer updates both encoders, the shared reference distribution, and the
+decoder, including its artificial root code.
 
 ## Try it
 
-The [QVR source](qiec/variational-parsing-bottleneck.qvr) implements the scalar
-loss. The Python code supplies observed trees, base noise, and optimizer state.
-It first compares the loss and its gradient with explicit tree enumeration and
-analytic Gaussian KL divergence. The last step fits the four parameter groups
-jointly on two synthetic sentences.
+Run this from the repository root. The Python code provides the observed trees, the encoder noise, and the optimizer state.
 
 ```python
 from itertools import product

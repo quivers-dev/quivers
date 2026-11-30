@@ -119,6 +119,8 @@ Categories use Lambek notation [@lambek1958mathematics], as in the [type-logical
 
 ## Try it
 
+### Check the logical forms of the readings
+
 The first block reads the logical forms of the full-sentence `S` items and checks them against hand-built terms: the two readings for the doubly quantified sentence and a single reading for each sentence with at most one quantifier. Both readings are in beta-normal form and closed.
 
 ```python

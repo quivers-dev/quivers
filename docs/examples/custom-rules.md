@@ -117,7 +117,7 @@ Every rule and lexical entry carries `#[learnable]`. A learnable rule's log-weig
 
 The `score_sentence` program connects the grammar to a probabilistic program: `parse(AB, sentence)` runs the deduction on an observed sentence, and `score log_Z = chart.goal_weight()` adds $\log Z(s)$ to the program's log-joint. That is an unnormalized factor. The fit below divides by the length-$n$ total explicitly.
 
-## DSL features
+### DSL features
 
 - **`rule NAME : premises |- conclusion`**: a sequent rule. Arbitrary-arity premise lists are supported. The compiler dispatches to the appropriate chart-cell shape.
 - **Pattern variables vs atoms**: single-uppercase identifiers bind as wildcards. Every other identifier in a rule pattern must appear in the `atoms` list.
@@ -125,7 +125,7 @@ The `score_sentence` program connects the grammar to a probabilistic program: `p
 - **Several entries per word**: `Mary` is listed twice, as `NP` and as the type-raised `S/(S\NP)`. The lexicon injects one axiom per entry, and the chart sums over both.
 - **`parse(D, sentence)` in a program**: a program body can run a deduction and score its goal weight.
 
-## Pattern Matching and Unification
+### Pattern Matching and Unification
 
 The compiler uses first-order pattern matching with occurs-checking-free unification to fire rules:
 
@@ -134,7 +134,7 @@ The compiler uses first-order pattern matching with occurs-checking-free unifica
 
 The agenda fires each rule at every chart cell (unary) or every combination of cells (binary and higher) whose items unify with the rule's premises. The conclusion item is then inserted into the chart under the rule's weight.
 
-## Extending the Rule Set
+### Extending the Rule Set
 
 Additional combinators are spelled out as more sequent rules in the same block. Every variable in a conclusion must be bound by a premise, because the chart holds only ground items. General type-raising, `span(I, J, X) |- span(I, J, Fwd(Y, Bwd(Y, X)))`, leaves the result category `Y` free, and the compiler rejects it with `rule 'type_raise' concludes with 'Y', which no premise binds`. Fixing the raised-over category makes the rule well formed. Subject type-raising to `S/(S\NP)`, the category `Mary` carries lexically above, compiles and fires:
 

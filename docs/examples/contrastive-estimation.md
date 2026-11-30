@@ -14,7 +14,32 @@ $$
 
 ## QVR source
 
-The [script below](#try-it) joins the QVR model's candidate tape to a neighborhood relation. One query fixes both the context and candidate to the observed word, and a second projects away the candidate tape to sum its neighbors.
+The `model` relation assigns weights to paths that read candidate words. The script in [Try it](#try-it) builds a neighborhood relation and joins it to this model.
+
+<!-- compile: qiec -->
+```qvr
+object Symbols : FinSet 2
+
+relation model [algebra=logprob, states=11]
+    input Symbols
+    initial 0 [weight=unit_weight]
+    arc 0 -> 1 [labels=(0), weight=feature]
+    arc 1 -> 2 [labels=(0), weight=unit_weight]
+    arc 1 -> 2 [labels=(0), weight=feature]
+    arc 2 -> 3 [labels=(1), weight=unit_weight]
+    arc 0 -> 4 [labels=(0), weight=unit_weight]
+    arc 4 -> 5 [labels=(0), weight=unit_weight]
+    arc 1 -> 6 [labels=(1), weight=unit_weight]
+    arc 6 -> 7 [labels=(eps), weight=feature]
+    arc 7 -> 8 [labels=(0), weight=feature]
+    arc 0 -> 9 [labels=(1), weight=feature]
+    arc 9 -> 10 [labels=(1), weight=feature]
+    final 3 [weight=unit_weight]
+    final 5 [weight=unit_weight]
+    final 6 [weight=unit_weight]
+    final 8 [weight=unit_weight]
+    final 10 [weight=unit_weight]
+```
 
 ## Understanding the model
 

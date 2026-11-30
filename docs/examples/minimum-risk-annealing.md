@@ -13,7 +13,12 @@ $$
 
 ## QVR source
 
-The [script below](#try-it) defines a QVR relation with an extra tape for the score class. The objective uses that tape to query the class mass, entropy, and expected loss.
+The QVR program queries path mass, entropy, and expected cost for two groups, then computes the annealed risk.
+
+<!-- compile: qiec -->
+```qvr
+--8<-- "docs/examples/qiec/minimum-risk-annealing.qvr"
+```
 
 ## Understanding the model
 
@@ -50,9 +55,12 @@ the objective and its derivative.
 
 ## Try it
 
+Run this from the repository root.
+
 <!-- python: run -->
 ```python
 import math
+from pathlib import Path
 
 import torch
 
@@ -68,44 +76,7 @@ from quivers.qiec import (
     run_named,
 )
 
-source = """
-object Letters : FinSet 2
-object ScoreClass : FinSet 2
-
-relation aligner [algebra=logprob, states=4]
-    input Letters
-    output Letters
-    output ScoreClass
-    initial 0 [weight=unit_weight]
-    arc 0 -> 1 [labels=(0, eps, 0), weight=feature]
-    arc 0 -> 1 [labels=(0, eps, 0), weight=feature]
-    arc 1 -> 2 [labels=(eps, 1, eps), weight=feature]
-    arc 0 -> 3 [labels=(0, 1, 1), weight=unit_weight]
-    arc 0 -> 2 [labels=(0, 0, 0), weight=unit_weight]
-    final 2 [weight=unit_weight]
-    final 3 [weight=bonus]
-
-define left_partition : LogWeight = pair_weight(aligner)
-define right_partition : LogWeight = pair_weight(aligner)
-define left_entropy : Real = path_entropy(aligner)
-define right_entropy : Real = path_entropy(aligner)
-define left_loss : Real = expected_path_cost(aligner)
-define right_loss : Real = expected_path_cost(aligner)
-
-define temper(log_mass : LogWeight, entropy : Real, gamma : Real) : Real !{} =
-    return exp(gamma * (weight_value(log_mass) - entropy) + entropy)
-
-define annealed_risk(gamma : Real) : Real !{} =
-    let z0 <- left_partition()
-    let z1 <- right_partition()
-    let h0 <- left_entropy()
-    let h1 <- right_entropy()
-    let r0 <- left_loss()
-    let r1 <- right_loss()
-    let a <- temper(z0, h0, gamma)
-    let b <- temper(z1, h1, gamma)
-    return (a * r0 + b * r1) / (a + b)
-"""
+source = Path("docs/examples/qiec/minimum-risk-annealing.qvr").read_text()
 
 module_name = "annealed_minimum_risk"
 compiler = Compiler(parse(source), module_name=module_name)

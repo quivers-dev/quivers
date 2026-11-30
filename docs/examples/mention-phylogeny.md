@@ -11,7 +11,12 @@ names. We use observed contexts and a single entity type in this example.
 
 ## QVR source
 
-[Open the complete QVR source](qiec/mention-phylogeny.qvr). The program scores one proposed order using the fixed-word edit masses and the parent logits.
+[Open the complete QVR source](https://github.com/quivers-dev/quivers/blob/main/docs/examples/qiec/mention-phylogeny.qvr). The program scores one proposed order using the fixed-word edit masses and the parent logits.
+
+<!-- compile: qiec -->
+```qvr
+--8<-- "docs/examples/qiec/mention-phylogeny.qvr"
+```
 
 ## Understanding the model
 
@@ -19,7 +24,7 @@ names. We use observed contexts and a single entity type in this example.
 
 Let $S_j$ be the set of mentions earlier than mention $j$ in the proposed
 order. The parent candidates are $S_j\cup\{\diamond\}$, where $\diamond$
-starts a new entity and supplies the empty name to the edit channel.
+starts a new entity and passes the empty name to the edit channel.
 At a fixed order, a prior logit $a_{jp}$ controls how likely $j$ is to
 choose parent $p$ and the edit channel assigns probability $m_{jp}$ to
 the name at $j$ given the name at $p$. The marginal likelihood of the
@@ -32,7 +37,7 @@ $$
 
 Because the parent choices are independent given the order and observed
 names, we can sum them out before sampling the order. The
-[QVR source](qiec/mention-phylogeny.qvr) returns the log product of these
+[QVR source](https://github.com/quivers-dev/quivers/blob/main/docs/examples/qiec/mention-phylogeny.qvr) returns the log product of these
 likelihoods. Under a uniform order prior, a proposal that swaps one adjacent
 pair has a Metropolis acceptance probability given by the clipped ratio
 of this product at the proposed order and the current order. The candidate
@@ -50,9 +55,21 @@ uses the exact small-order likelihood when checking derivatives.
 
 ## Walkthrough
 
-Precompute the edit scores, enumerate the order posterior, and compare it with Metropolis samples. At a sampled order, draw the parent choices and group mentions by the first ancestor below the root.
+### Score and sample mention orders
+
+Precompute the edit scores for ordered mention pairs and for links from the
+empty-name root. Enumerate the order posterior for the three mentions and
+verify that it is stationary under the adjacent-swap Metropolis transition.
+
+### Draw the parent choices
+
+At a sampled order, draw a parent for each mention from its earlier candidates
+and the root. Group mentions that descend from the same first ancestor below
+the root.
 
 ## Try it
+
+Run this from the repository root.
 
 ```python
 from itertools import permutations, product

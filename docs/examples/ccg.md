@@ -142,7 +142,7 @@ The header's option block sets the remaining knobs: the `semiring=LogProb` optio
 
 The `score_sentence` program connects the grammar to a probabilistic program: `parse(CCG, sentence)` runs the deduction on an observed sentence, and `score log_Z = chart.goal_weight()` adds $\log Z(s)$ to the program's log-joint. That is an unnormalized factor. The fit below divides by the length-$n$ total explicitly.
 
-## DSL features
+### DSL features
 
 - **`deduction Name : Dom -> Cod [options]` header plus indented body**: declares the agenda-based weighted deduction in a single construct. The header's option block sets the semiring, the start symbol, and the depth bound. The body provides the item algebra (via `atoms`), the rule set, and the lexicon that serves as the axiom source.
 - **`atoms NAME, NAME, ...`**: closes the constructor universe. Identifiers listed here match literally in rule patterns. Any identifier not listed is bound as a wildcard, with single uppercase letters (`X`, `Y`, `Z`, `I`, `J`, `K`) as the convention.
