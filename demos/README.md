@@ -4,7 +4,7 @@ These two demos check the output of a QVR program against a separate calculation
 
 ## Calibrate an instrument
 
-Five reference readings relate known settings to noisy measurements. The [QVR model](calibration/calibration.qvr) gives the intercept and slope independent Normal priors and uses a Normal observation law with known scale 0.5. The checked input type records the five settings.
+Five reference readings relate known settings to noisy measurements. The [QVR model](calibration/calibration.qvr) gives the intercept and slope independent Normal priors and uses a Normal observation law with known scale 0.5. The input type requires five real-valued settings.
 
 From the repository root, run the check with uv. [uv installation](https://docs.astral.sh/uv/getting-started/installation/)
 
@@ -12,7 +12,9 @@ From the repository root, run the check with uv. [uv installation](https://docs.
 uv run --locked python demos/calibration/check.py
 ```
 
-The check evaluates the QVR model at three coefficient pairs and compares the log joints with PyTorch. It also computes the normalized posterior and marginal likelihood analytically. Their log densities sum to the same joint at each pair. At setting 2, a new reading has predictive mean 1.6648 and standard deviation 0.5946. The predictive variance includes posterior uncertainty about the coefficients as well as noise in the new reading.
+The check evaluates the QVR model at three coefficient pairs and compares the log joints with PyTorch. It also computes the posterior and marginal likelihood analytically. At each coefficient pair, the posterior log density plus the log marginal likelihood of the data recovers the log joint.
+
+At setting 2, a new reading has predictive mean 1.6648 and standard deviation 0.5946. The predictive variance includes posterior uncertainty about the coefficients as well as noise in the new reading.
 
 Run the QVR command line directly to score one of those coefficient pairs.
 
@@ -40,7 +42,7 @@ To inspect the source, run `uv run --locked qvr transpile demos/calibration/cali
 
 Two devices each report twice. Device 1 reports two positives and device 0 reports two negatives. A faulty device reports positive with probability 0.9, and a working device reports positive with probability 0.1.
 
-The [QVR program](device-faults/device_faults.qvr) compares two models. In `shared`, both reports from a device depend on the same latent fault state, and QVR sums out that state inside the device group. In `independent`, the state is redrawn for each report, so each positive report has probability `0.1 + 0.8 * p`, where `p` is the fault probability.
+The [QVR program](device-faults/device_faults.qvr) compares two models. In `shared`, both reports from a device depend on the same latent fault state, and QVR sums out that state inside the device group. In `independent`, the state is redrawn for each report, so the probability of a positive report is `0.1 + 0.8 * p`, where `p` is the fault probability.
 
 ```bash
 uv run --locked python demos/device-faults/check.py
