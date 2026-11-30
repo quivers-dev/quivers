@@ -6429,8 +6429,9 @@ class _Elaborator(
         Returns
         -------
         Value
-            A comprehension per binder, innermost last; the case form is
-            a comprehension whose body branches on the index.
+            A comprehension per binder, innermost last. The case form
+            stacks the branches in index order, binding each branch's
+            index to its label.
 
         Raises
         ------
@@ -6471,17 +6472,20 @@ class _Elaborator(
             inner = context.extend(local)
             ordered = sorted(authored.cases, key=lambda case: case.label)
             entries = tuple(
-                self._lower_value(
-                    case.value,
-                    scope,
-                    inner,
-                    static_bindings,
-                    (*path, "cases", case.label),
+                _replace_locals(
+                    self._lower_value(
+                        case.value,
+                        scope,
+                        inner,
+                        static_bindings,
+                        (*path, "cases", case.label),
+                    ),
+                    {local: LiteralValue(value=case.label, type=INT)},
                 )
                 for case in ordered
             )
             types = [
-                self._value_type(entry, inner, case.value)
+                self._value_type(entry, context, case.value)
                 for entry, case in zip(entries, ordered, strict=True)
             ]
             if any(item != types[0] for item in types[1:]):
