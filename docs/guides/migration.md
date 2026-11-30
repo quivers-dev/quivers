@@ -98,12 +98,10 @@ could expand the global recipe at that step. Current syntax resolves a
 direct application of the formal in its lexical scope, so migrating this
 case requires disambiguating the predecessor source.
 
-When a direct draw names a law known only to a compilation-local catalog,
-the CLI reports the position of that name. For source already migrated to
-the `named-law-values` intermediate revision, the Python function
-`quivers.cli.migrations.named_law_values_to_model_binds.migrate` accepts the
-historical catalog's names through `external_families=frozenset(catalog)`.
-The CLI has no catalog argument.
+When a direct draw names a law known only to an external family catalog,
+`qvr migrate` stops at that name. To migrate the draw by hand, write
+`let z <- sample Family(...)` with the parameters named as in the catalog,
+then check the result with the same catalog used to compile the model.
 
 ## Site estimator policies
 

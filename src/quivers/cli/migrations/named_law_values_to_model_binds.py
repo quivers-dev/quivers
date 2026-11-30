@@ -185,8 +185,7 @@ def _rewrite(source: bytes, external_families: frozenset[str]) -> bytes:
                 col = offset - source.rfind(b"\n", 0, offset)
                 raise MigrationError(
                     f"{line}:{col}: cannot resolve model draw {name!r}; "
-                    "for an external law, pass its catalog name as external_families "
-                    "to named_law_values_to_model_binds.migrate() in Python"
+                    "the migration has no catalog entry for this name"
                 )
             if source[start : start + 6] != b"sample":
                 raise MigrationError("predecessor draw lacks its sample keyword")
@@ -211,3 +210,6 @@ def migrate(source: bytes, *, external_families: frozenset[str] = frozenset()) -
         "explicit-model-bindings", target, role="explicit model binding target"
     )
     return target
+
+
+__all__ = []
