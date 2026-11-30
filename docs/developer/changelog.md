@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Fixed
 
 - **Reference measure normalization.** Reject zero or nonfinite base mass when sampling or scoring a normalized measure or querying its mass. Check mass in log space so positive measures that underflow in real space can still be normalized.
+- **Migration callback scope.** Resolve callable and scalar uses separately when converting v0.71.0 law arguments, including uses inside collection callbacks and factors.
+- **Nested laws in model checks.** Check mixtures of named distribution values through the checked compiler, including components with their own parameters and constraints.
 - **Grouped product indices.** Check each coordinate against its factor before gathering or flattening, and reject product extents outside the signed index range.
 - **Morphism scope in QVR recipes.** A module-level recipe keeps its morphism bindings when a program applies it. A lexical morphism parameter resolves in the program that declares it.
 
