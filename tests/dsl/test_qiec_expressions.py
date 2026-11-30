@@ -308,6 +308,19 @@ define table() : Tensor[Real]([3, 2]) !{} =
     assert module_to_source(parse(source)) == source
 
 
+def test_factor_cases_bind_their_labels_as_indices() -> None:
+    source = """\
+object K : FinSet 3
+
+define table(offset : Real, xs : Tensor[Real]([3])) : Tensor[Real]([3, 2]) !{} =
+    let rows = factor i : K in { 2 -> [xs[i], real(i)], 0 -> [xs[i], real(i)], 1 -> (factor j : FinSet 2 in xs[i + j]) + real(i) }
+    return rows + offset
+"""
+    module = lower_qvr_to_qiec(parse(source), file_path="factor-cases.qvr")
+    result = run_named(module, "table", (10.0, (4.0, 8.0, 16.0)))
+    assert host_value(result.value) == ((14.0, 10.0), (19.0, 27.0), (26.0, 12.0))
+
+
 def test_tensor_expressions_are_rejected_at_the_wrong_shapes() -> None:
     with pytest.raises(QiecDiagnosticError, match="differing shapes"):
         lower_qvr_to_qiec(
