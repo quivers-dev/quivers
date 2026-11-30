@@ -13,6 +13,7 @@ from quivers.cli.migrations._common import (
 
 
 SOURCE_REVISION = "explicit-model-bindings"
+TARGET_REVISION = "v0.72.0"
 SOURCE_RULE_COVERAGE = frozenset({"effect_law_decl"})
 _ESTIMATOR_FIELDS = {"computation", "site", "estimator"}
 _FIELD_KINDS = {
@@ -100,7 +101,7 @@ def migrate(source: bytes) -> bytes:
         # The target syntax tree can also locate old option blocks in a
         # partly migrated file. The current AST parser checks every output row.
         schema = parse_validated_source(
-            "HEAD", source, role="mixed site estimator source"
+            TARGET_REVISION, source, role="mixed site estimator source"
         )
     view = SchemaView(schema, source)
     comments = sorted(
@@ -147,7 +148,9 @@ def migrate(source: bytes) -> bytes:
         previous = row
     output.extend(source[cursor:])
     target = bytes(output)
-    target_tree = parse_validated_source("HEAD", target, role="site estimator target")
+    target_tree = parse_validated_source(
+        TARGET_REVISION, target, role="site estimator target"
+    )
     target_view = SchemaView(target_tree, target)
     for declaration in target_view.top_level_decls():
         if _policy_row(target_view, declaration) is not None:
