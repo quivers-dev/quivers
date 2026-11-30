@@ -74,12 +74,7 @@ from quivers.dsl.ast_nodes._shared import (
     OptionNumber,
     OptionString,
 )
-from quivers.dsl.draw_args import (
-    encode_index,
-    is_matrix,
-    list_atoms,
-    matrix_rows,
-)
+from quivers.dsl.draw_args import encode_index, list_items
 
 
 class StepResolutionError(ValueError):
@@ -209,13 +204,8 @@ def _draw_arg_to_wire(arg: DrawArg) -> str | int | float:
             [f"nested-distribution-arg:{arg.family}"],
         )
     if isinstance(arg, DrawArgList):
-        if is_matrix(arg):
-            rows = ", ".join(
-                "[" + ", ".join(_atom_to_text(e) for e in row) + "]"
-                for row in matrix_rows(arg)
-            )
-            return f"[{rows}]"
-        return "[" + ", ".join(_atom_to_text(e) for e in list_atoms(arg)) + "]"
+        items = (_draw_arg_to_wire(item) for item in list_items(arg))
+        return "[" + ", ".join(_atom_to_text(item) for item in items) + "]"
     raise TypeError(f"_draw_arg_to_wire: unsupported arg variant {type(arg).__name__}")
 
 

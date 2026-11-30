@@ -1,10 +1,12 @@
 """Measure normalization must retain specific external capability diagnoses."""
 
 import math
+from pathlib import Path
 
 import pytest
 import torch
 
+from quivers.cli.check import check_file
 from quivers.dsl import loads
 from quivers.dsl.parser import parse
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
@@ -46,9 +48,12 @@ def test_nested_measure_refusal_names_the_construction_through_its_plate(
 
 @pytest.mark.parametrize("family", ["Mixture", "Transformed"])
 def test_normalized_product_density_is_preserved_before_external_refusal(
-    family: str,
+    family: str, tmp_path: Path
 ) -> None:
     source = _source(family, True)
+    model_path = tmp_path / "nested_measure.qvr"
+    model_path.write_text(source, encoding="utf-8")
+    assert check_file(model_path) == []
     module = lower_qvr_to_qiec(parse(source))
     body = module.computations[-1].body
     assert isinstance(body, Bind) and isinstance(body.first, Perform)
