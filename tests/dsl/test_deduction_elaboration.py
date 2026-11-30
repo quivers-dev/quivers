@@ -30,6 +30,7 @@ from quivers.qiec.program_runtime import (
     run_deduction,
     run_program,
 )
+from quivers.qiec.terms import Bind, Case, If
 from quivers.qiec.types import render_static
 
 _EXAMPLES = Path(__file__).resolve().parents[2] / "docs" / "examples" / "source"
@@ -225,6 +226,45 @@ def test_an_ambiguous_sentence_sums_over_its_derivations() -> None:
     assert run.weight == pytest.approx(float(whole))
     assert float(view.goal_weight()) == pytest.approx(math.log(2.0))
     assert [item for item, _ in view.goal_items] == [("span", 0, 5, ("atom", "S"))]
+
+
+def test_many_rule_choices_preserve_mass_without_linear_control_depth() -> None:
+    alternatives = 33
+    rules = "\n".join(
+        f"    rule choice_{index} : span(I, K, A), span(K, J, B) |- span(I, J, S)"
+        for index in range(alternatives)
+    )
+    source = f"""\
+object Token : FinSet 2
+
+deduction Choices : Token -> Token [semiring=LogProb, start=S]
+    atoms span, A, B, S, word
+{rules}
+    lexicon
+        "x" : A = word
+        "y" : B = word
+"""
+    module = _module(source)
+    derive = next(
+        item.body for item in module.computations if item.name == "Choices__derive"
+    )
+    pending = [(derive, 0)]
+    max_depth = 0
+    while pending:
+        computation, depth = pending.pop()
+        max_depth = max(max_depth, depth)
+        match computation:
+            case If(then=then, otherwise=otherwise):
+                pending.extend(((then, depth + 1), (otherwise, depth + 1)))
+            case Bind(first=first, then=then):
+                pending.extend(((first, depth), (then, depth)))
+            case Case(branches=branches):
+                pending.extend((branch.body, depth) for branch in branches)
+    assert max_depth < alternatives
+
+    found = run_deduction(module, "Choices", tokens=["x", "y"])
+    assert found.weight == pytest.approx(math.log(alternatives))
+    assert run_deduction(module, "Choices", tokens=["y", "x"]).weight == -math.inf
 
 
 @pytest.mark.parametrize(

@@ -14,6 +14,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - **Documentation navigation and examples.** Group the QVR reference and examples by topic, simplify the home page, and use the same five sections across the examples gallery.
 
+### Fixed
+
+- **Large QVR deductions.** Balance compiler-generated choices among rules and lexical entries so large grammars compile without exceeding the host recursion limit. Each choice retains its original effect address.
+- **Native logit-normal distributions.** Map checked parameters to the sigmoid-transformed Normal on the tensor backend. Preserve pathwise gradients and score points outside the open unit interval as zero mass.
+
 ## [0.72.0] - 2026-11-30
 
 ### Changed
