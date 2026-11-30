@@ -209,6 +209,95 @@ define mixed() : LogWeight !{} =
         compose_migration("v0.71.0", "HEAD")(source)
 
 
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            b"    let values = map([1.0, 2.0], callback -> callback + 1.0)\n"
+            b"    return walked + values\n",
+            [6.0, 8.0],
+        ),
+        (
+            b"    let values = factor callback : Axis in real(callback)\n"
+            b"    return walked + values\n",
+            [4.0, 6.0],
+        ),
+        (
+            b"    let callback = 2.0\n    return walked + [callback, callback]\n",
+            [6.0, 7.0],
+        ),
+        (
+            b"    let callback <- constant()\n    return walked + [callback, callback]\n",
+            [6.0, 7.0],
+        ),
+    ],
+)
+def test_traverse_macro_and_same_spelled_values_have_separate_meanings(body, expected):
+    source = (
+        b"""\
+object Axis : FinSet 2
+define Normal(x : Real, y : Real) : Real !{} =
+    return x + y
+define constant() : Real !{} =
+    return 2.0
+define reviewed() : Tensor[Real]([2]) !{} =
+    let callback = x -> Normal(x, 3.0)
+    let walked <- traverse([1.0, 2.0], callback)
+"""
+        + body
+    )
+    migrated = compose_migration("v0.71.0", "HEAD")(source)
+    assert migrated == source
+    module = lower_qvr_to_qiec(parse(migrated))
+    assert run_named(module, "reviewed").value.tolist() == expected
+
+
+@pytest.mark.parametrize(
+    "value_use",
+    [
+        b"map([1.0, 2.0], (callback))",
+        b"map([1.0, 2.0], callback -> weight_value(log_prob(callback(callback), 0.0)))",
+    ],
+)
+def test_traverse_still_refuses_callable_uses_in_value_positions(value_use):
+    source = (
+        b"""\
+define Normal(x : Real, y : Real) : Real !{} =
+    return x + y
+define shared() : Tensor[Real]([2]) !{} =
+    let callback = x -> Normal(x, 3.0)
+    let walked <- traverse([1.0, 2.0], callback)
+    let values = """
+        + value_use
+        + b"\n    return walked\n"
+    )
+    with pytest.raises(
+        MigrationError, match=r"4:24: .*'Normal'.*shared traverse callback"
+    ):
+        compose_migration("v0.71.0", "HEAD")(source)
+
+
+def test_a_checked_family_call_does_not_use_a_same_spelled_traverse_macro():
+    source = b"""\
+define Normal(x : Real, y : Real) : Real !{} =
+    return x + y
+define separate() : Tensor[Real]([2]) !{} =
+    let Normal = x -> Normal(x, 3.0)
+    let walked <- traverse([1.0, 2.0], Normal)
+    let log_density = weight_value(log_prob(Normal(0.0, 1.0), 0.0))
+    return walked + log_density
+"""
+    migrated = compose_migration("v0.71.0", "HEAD")(source)
+    assert migrated == source.replace(
+        b"Normal(0.0, 1.0)", b"Normal(loc=0.0, scale=1.0)"
+    )
+    module = lower_qvr_to_qiec(parse(migrated))
+    log_density = -0.5 * math.log(2.0 * math.pi)
+    assert run_named(module, "separate").value.tolist() == pytest.approx(
+        [4.0 + log_density, 5.0 + log_density]
+    )
+
+
 def test_migration_leaves_a_learned_morphism_call_in_its_program_namespace():
     source = b"""\
 object Features : Real 2
