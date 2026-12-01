@@ -16,7 +16,6 @@ from collections.abc import Sequence
 
 import didactic.api as dx
 
-from quivers._values import HeldValue
 from quivers.qiec.content_hash import tagged_digest
 
 
@@ -87,16 +86,21 @@ def provenance_digest(
     )
 
 
+type SyntaxValue = (
+    dx.Model | tuple[SyntaxValue, ...] | str | int | float | bool | None
+)
+"""A syntax node, a tuple of them, or a leaf of a syntax tree."""
+
 _POSITION_FIELDS = frozenset({"line", "col", "docs"})
 """Syntax fields that record where and how code was written, not what it says."""
 
 
-def canonical_syntax(node: HeldValue) -> str:
+def canonical_syntax(node: SyntaxValue) -> str:
     """Render source syntax canonically, without positions or doc comments.
 
     Parameters
     ----------
-    node : HeldValue
+    node : SyntaxValue
         A syntax node, a tuple of them, or a leaf.
 
     Returns
@@ -118,4 +122,4 @@ def canonical_syntax(node: HeldValue) -> str:
     return repr(node)
 
 
-__all__ = ["MetaProvenance", "canonical_syntax", "provenance_digest"]
+__all__ = ["MetaProvenance", "SyntaxValue", "canonical_syntax", "provenance_digest"]

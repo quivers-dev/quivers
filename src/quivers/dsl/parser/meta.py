@@ -101,4 +101,4 @@ def walk_meta_statement(t: _Tree, vid: str) -> Statement:
     raise ParseError(f"unexpected meta-phase statement kind: {kind}")
 
 
-__all__ = ["META_STATEMENT_KINDS", "walk_meta_statement"]
+__all__: list[str] = []
