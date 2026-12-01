@@ -116,9 +116,15 @@ from quivers.dsl._row_elaboration import _RowElaboration
 from quivers.dsl._hole_elaboration import _HoleElaboration, qualify_holes
 from quivers.qiec.holes import has_holes
 from quivers.dsl.ast_nodes.holes import LetExprHole, QiecTypeHole
+from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.ast_nodes.rows import QiecRecordDecl, QiecRowKind, QiecRowPredicate
 from quivers.qiec.kinds import DATA_ROW
 from quivers.qiec.module import row_theory
+from quivers.qiec.hefty import (
+    HigherOrderElaboration,
+    elaborate_higher_order,
+    elaborator_obstacle,
+)
 from quivers.qiec.tunneling import tunnel_body
 from quivers.qiec.types import RecordType, VariantType
 from quivers.dsl.latent_weights import LatentWeightsError, expand_latent_weights
@@ -308,7 +314,8 @@ drops them, so the tuple fixes where the two routes divide a module.
 
 #: Declarations the program elaboration reads beside the QIEC statements:
 #: the programs and deductions themselves and the objects, morphisms, and
-#: let aliases their steps refer to. They stay in the ordinary compiler's
+#: let aliases their steps refer to, and the ``share`` statements that tie
+#: their sites and parameters. They stay in the ordinary compiler's
 #: projection as well, since it builds the runtime program from them.
 PROGRAM_CONTEXT_TYPES = (
     surface.ProgramDecl,
@@ -322,6 +329,7 @@ PROGRAM_CONTEXT_TYPES = (
     surface.EncoderDecl,
     surface.DecoderDecl,
     surface.LossDecl,
+    surface.ShareDecl,
 )
 
 
@@ -979,7 +987,7 @@ def _pointwise_selection(
     """Select one entry per position of a subscript's index tensors.
 
     ``t[e_1, ..., e_k]`` with two or more indices, at least one of them
-    a ``Tensor[Int]``, reads the indices together, as advanced indexing
+    an ``Int`` tensor, reads the indices together, as advanced indexing
     does in NumPy and ``t[r[n], c[n]]`` does in a Stan loop: every index
     tensor has one shape ``S``, an ``Int`` index stands for the same
     value at every position, and the result has shape ``S`` followed by
@@ -997,7 +1005,7 @@ def _pointwise_selection(
     indices : tuple[Value, ...]
         The indices, outermost axis first.
     index_types : tuple[TypeExpr, ...]
-        Their types: ``Int`` or ``Tensor[Int]``.
+        Their types: ``Int`` or ``Int`` tensor.
     path : tuple[str | int, ...]
         Structural path of the subscript, which names the binders.
     occupied : frozenset[str]
@@ -1012,7 +1020,7 @@ def _pointwise_selection(
     ------
     _PointwiseGatherError
         If the tensor has fewer axes than indices, an index is neither
-        an ``Int`` nor a ``Tensor[Int]``, or the index tensors differ in
+        an ``Int`` nor an ``Int`` tensor, or the index tensors differ in
         shape.
     """
     split = tensor_shape(source_type)
@@ -1029,7 +1037,7 @@ def _pointwise_selection(
         index_shape = tensor_shape(index_type)
         if index_shape is None or index_shape[0] != INT:
             raise _PointwiseGatherError(
-                f"index {position} of the subscript is neither an Int nor a Tensor[Int]"
+                f"index {position} of the subscript is neither an Int nor an Int tensor"
             )
         if shape is None:
             shape = index_shape[1]
@@ -1934,6 +1942,9 @@ class _Elaborator(
         self.scoped_operations: dict[
             str, tuple[ScopedOperation, ScopedHandlerElaboration]
         ] = {}
+        self.higher_order: list[
+            tuple[surface.QiecScopedOperationDecl, HigherOrderElaboration]
+        ] = []
         self.computation_signatures: dict[str, ComputationSignature] = {}
         self._deduction_guard_bodies: dict[str, NamedComputation] = {}
         self._prechecked: dict[str, NamedComputation] = (
@@ -1957,6 +1968,7 @@ class _Elaborator(
         self._program_morphisms: dict[str, surface.MorphismDecl] = {}
         self._program_lets: dict[str, surface.Expr] = {}
         self._program_declarations: dict[str, surface.ProgramDecl] = {}
+        self._site_ties: SiteTies | None = None
         # Types fixed for free names of the program being elaborated: a
         # scan cell specialized to its scanning program reads each name
         # that program binds before the scan at that binding's type.
@@ -2002,11 +2014,14 @@ class _Elaborator(
         self._declare_family_headers()
         self._declare_type_holes()
         self._declare_effect_headers()
+        # Instances need only their interface's header, and an operation of
+        # a higher-order interface may take a computation that performs on
+        # one, so instances come before operations.
+        self._declare_instances()
         self._declare_effect_operations()
         self._declare_constructors()
         self._declare_structural_declarations()
         self._validate_indexed_language()
-        self._declare_instances()
         self._declare_program_instances()
         self._build_registry()
         term_guards = self._uses_deduction_item_guards()
@@ -2066,20 +2081,79 @@ class _Elaborator(
         check_packed_boolean_bodies(self, bodies, boolean_operations)
         self._check_computed_rule_weight_bodies(bodies)
         self._check_weighted_total_operators(bodies)
-        return QiecModule(
-            module=self.source.module_name,
-            source_protocol=QVR_SOURCE_VERSION,
-            distribution_families=self.source.distribution_families,
-            index_sorts=tuple(self.index_sorts.values()),
-            families=tuple(self.families.values()),
-            constructors=tuple(self.constructors.values()),
-            effects=tuple(self.effects.values()),
-            instances=tuple(self.instances.values()),
-            handlers=tuple(self.handlers.values()),
-            computations=bodies,
-            entries=tuple(self.entries),
-            structures=self.source.structures,
+        return self._elaborate_higher_order(
+            QiecModule(
+                module=self.source.module_name,
+                source_protocol=QVR_SOURCE_VERSION,
+                distribution_families=self.source.distribution_families,
+                index_sorts=tuple(self.index_sorts.values()),
+                families=tuple(self.families.values()),
+                constructors=tuple(self.constructors.values()),
+                effects=tuple(self.effects.values()),
+                instances=tuple(self.instances.values()),
+                handlers=tuple(self.handlers.values()),
+                computations=bodies,
+                entries=tuple(self.entries),
+                structures=self.source.structures,
+            )
         )
+
+    def _elaborated_later(self, actual: ComputationType, declared: ComputationType) -> bool:
+        """Whether a body's row is checked only once higher-order requests are elaborated.
+
+        An elaboration introduces effects at each request it replaces, and a
+        handler the body installs may answer them; so when either row names
+        an elaborated instance, the body is held to its declared row in the
+        elaborated module rather than here.
+
+        Parameters
+        ----------
+        actual : ComputationType
+            The body's inferred type.
+        declared : ComputationType
+            The declared type.
+
+        Returns
+        -------
+        bool
+            True when either row names an instance with a higher-order
+            elaborator.
+        """
+        elaborated = {elaboration.instance for _, elaboration in self.higher_order}
+        return any(
+            row.contains(instance)
+            for row in (actual.effects, declared.effects)
+            for instance in elaborated
+        )
+
+    def _elaborate_higher_order(self, module: QiecModule) -> QiecModule:
+        """Elaborate the requests to every instance with a higher-order elaborator.
+
+        Parameters
+        ----------
+        module : QiecModule
+            The lowered module, whose bodies may request higher-order
+            operations.
+
+        Returns
+        -------
+        QiecModule
+            The module with each such request replaced by its elaboration.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the elaboration fails, located at the elaborating
+            declaration.
+        """
+        if not self.higher_order:
+            return module
+        try:
+            return elaborate_higher_order(
+                module, tuple(elaboration for _, elaboration in self.higher_order)
+            )
+        except KernelError as error:
+            self._fail(self.higher_order[0][0], str(error), code="qiec-elaboration")
 
     def _validate_indexed_language(self) -> None:
         """Check the QVR GADT projection through Didactic's public language API."""
@@ -2976,6 +3050,20 @@ class _Elaborator(
                     "scoped elaborator has a different nominal effect application",
                     code=code,
                 )
+            if not declaration.body_effects:
+                reason = elaborator_obstacle(handler)
+                if reason is not None:
+                    self._fail(declaration, reason, code="qiec-elaboration")
+                self.higher_order.append(
+                    (
+                        declaration,
+                        HigherOrderElaboration(
+                            instance=selected.entry.instance, handler=handler.id
+                        ),
+                    )
+                )
+                self.registry.elaborated[selected.entry.instance] = handler.introduced
+                continue
             entries: list[RowEntry] = []
             for instance_name in declaration.body_effects:
                 instance = self.instances.get(instance_name)
@@ -3168,7 +3256,9 @@ class _Elaborator(
             elif isinstance(node, tuple):
                 pending.extend(node)
             elif isinstance(node, QiecModel):
-                pending.extend(getattr(node, name) for name in type(node).__field_specs__)
+                pending.extend(
+                    getattr(node, name) for name in type(node).__field_specs__
+                )
 
     def _declare_computations(
         self, *, only: frozenset[str] | None = None
@@ -3332,7 +3422,9 @@ class _Elaborator(
                 f"expected {render_static(computation.type.result)}",
                 code="qiec-kind",
             )
-        if not computation_type_conforms(actual, computation.type):
+        if not computation_type_conforms(
+            actual, computation.type
+        ) and not self._elaborated_later(actual, computation.type):
             self._fail(
                 declaration,
                 f"computation body has effect row "
@@ -3627,7 +3719,7 @@ class _Elaborator(
         ----------
         authored : surface.QiecTypeApplication
             The application, such as ``Sampleable[Real]`` or
-            ``Tensor[Real]([3])``.
+            ``Real[Fin 3]``.
         constructor : TypeConstructorRef
             The builtin constructor named.
         scope : Telescope
@@ -4427,7 +4519,7 @@ class _Elaborator(
                 ):
                     self._fail(
                         authored,
-                        f"builtin {authored.func!r} takes one Tensor[Real] whose "
+                        f"builtin {authored.func!r} takes one Real tensor whose "
                         "last two axes have one extent",
                         code="qiec-primitive",
                     )
@@ -4436,7 +4528,7 @@ class _Elaborator(
                 if len(arguments) != 1 or tensor_shape(types[0]) is None:
                     self._fail(
                         authored,
-                        f"builtin {authored.func!r} takes one Tensor[Real]",
+                        f"builtin {authored.func!r} takes one Real tensor",
                         code="qiec-primitive",
                     )
                 return Rowwise(
@@ -5146,7 +5238,7 @@ class _Elaborator(
         Returns
         -------
         TensorValue
-            The tensor, typed ``Tensor[E]([n, ...])`` with ``n`` the
+            The tensor, typed ``E[Fin n, Fin ...]`` with ``n`` the
             entry count.
 
         Raises
@@ -5999,7 +6091,7 @@ class _Elaborator(
                 if index_shape is None or index_shape[0] != INT:
                     self._fail(
                         index,
-                        f"a tensor is indexed by an Int or a Tensor[Int], not "
+                        f"a tensor is indexed by an Int or an Int tensor, not "
                         f"{self._render(index_type)}",
                         code="qiec-primitive",
                     )
@@ -6188,7 +6280,7 @@ class _Elaborator(
         argument_type: TypeExpr,
         ranks: tuple[int, ...] | None = None,
     ) -> tuple[IndexTerm, ...]:
-        """The dimensions of a ``Tensor[Real]`` argument of a tensor builtin.
+        """The dimensions of a ``Real`` tensor argument of a tensor builtin.
 
         Parameters
         ----------
@@ -6217,7 +6309,7 @@ class _Elaborator(
         if split is None or split[0] != REAL:
             self._fail(
                 source,
-                f"{authored.func} takes a Tensor[Real] at argument {position + 1}, "
+                f"{authored.func} takes a Real tensor at argument {position + 1}, "
                 f"not {self._render(argument_type)}",
                 code="qiec-primitive",
             )
@@ -6787,7 +6879,7 @@ class _Elaborator(
         ------
         QiecDiagnosticError
             If the tensor has fewer axes than indices, an index is
-            neither an ``Int`` nor a ``Tensor[Int]``, or the index
+            neither an ``Int`` nor an ``Int`` tensor, or the index
             tensors differ in shape.
         """
         try:

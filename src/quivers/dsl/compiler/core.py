@@ -79,6 +79,8 @@ from quivers.dsl._effect_law_declarations import (
     _authored_implicit_derivatives,
 )
 from quivers.dsl._site_estimator_declarations import _authored_site_estimators
+from quivers.dsl.ast_nodes.linking import ShareDecl
+from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.qiec_lowering import (
     CheckedQvrQiec,
     QiecDiagnosticError,
@@ -238,6 +240,7 @@ class Compiler(
             module = expand_latent_weights(module, LATENT_WEIGHT_HEADS)
         except LatentWeightsError as error:
             raise CompileError(str(error), error.line, error.col) from error
+        self._shares = module
         structured = self._read_structures(module)
         if lower_qiec and has_qiec_surface(module):
             self._qiec_source = module
@@ -245,6 +248,8 @@ class Compiler(
         else:
             module = structured
         self._module = module
+        self._site_ties: SiteTies | None = None
+        self._drawn_sites: dict[tuple[str, str], tuple[str, tuple[str, str]]] = {}
         self._algebra: Algebra = PRODUCT_FUZZY
         self._categories: list[str] = []
         self._rules: dict = {}
@@ -970,11 +975,40 @@ class Compiler(
                     (hole.origin for hole in error.holes if hole.origin is not None),
                     None,
                 )
-                raise CompileError(
-                    str(error),
-                    first.line or 0 if first is not None else 0,
-                    first.column or 0 if first is not None else 0,
-                ) from error
+                line = 0 if first is None else first.line or 0
+                column = 0 if first is None else first.column or 0
+                raise CompileError(str(error), line, column) from error
+        return self._build_program()
+
+    def check(self) -> None:
+        """Compile the module to check it, without keeping a Program.
+
+        Every check `compile` makes is made, but no compiled program
+        leaves the call, so a module with typed holes is checked around
+        them: a hole is well typed at its goal, and only a compiled form
+        has nowhere to put it.
+
+        Raises
+        ------
+        CompileError
+            On semantic errors, as `compile` raises them.
+        """
+        self._specialize_data_objects()
+        self._build_program()
+
+    def _build_program(self) -> Program:
+        """Compile every statement and assemble the Program.
+
+        Returns
+        -------
+        Program
+            The compiled program.
+
+        Raises
+        ------
+        CompileError
+            On semantic errors.
+        """
         for stmt in self._module.statements:
             self._compile_statement(stmt)
         self._finish_object_languages(tuple(self._module.statements))
@@ -1487,6 +1521,10 @@ class Compiler(
             self._compile_loss(stmt)
         elif isinstance(stmt, TheoryDecl | ViewDecl | ModelDecl):
             self._theory_layer.add(stmt)
+        elif isinstance(stmt, ShareDecl):
+            # A share ties sites and parameters where programs draw from
+            # programs; checking it here reports a mismatch at the share.
+            self._declared_site_ties()
         else:
             raise CompileError(f"unknown statement type: {type(stmt).__name__}")
 

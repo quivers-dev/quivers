@@ -37,6 +37,8 @@ from pathlib import Path
 
 from quivers.dsl.ast_nodes import Module
 from quivers.dsl.compiler import Compiler, CompileError
+from quivers.qiec.holes import HoleError, refuse_holes
+from quivers.qiec.module import QiecModule
 from quivers.dsl.constraints import Violation, check_constraints
 from quivers.dsl.emit import EmitError, module_to_source, static_argument_to_source
 from quivers.dsl.family_schemas import (
@@ -75,6 +77,7 @@ from quivers.dsl.modules import (
     SourceLocation,
     interpret_file,
     interpret_source,
+    module_error,
 )
 from quivers.dsl.modules.elaborate import mentions_abstract_item
 from quivers.dsl.parser import ParseError, parse, parse_file
@@ -136,10 +139,29 @@ def _compile_flat(
     CompileError
         If the flat program does not compile; an error in an imported
         module names that module's file and line.
+    ModuleError
+        With code ``hole-unfilled`` if the program needs a hole that no
+        link fills (the package itself still checks).
     """
-    check_module_language(
+    checking = check_module_language(
         flat, module_name=module_name, file_path=file_path, data=data
     )
+    if checking is not None:
+        # A functor body is in the checking program even when no
+        # application puts it in the run-time program; its holes are holes
+        # of the module all the same.
+        try:
+            refuse_holes(checking, action="compilation to PyTorch")
+        except HoleError as error:
+            raise CompileError(str(error), 0, 0) from error
+    if flat.unfilled:
+        raise module_error(
+            "hole-unfilled",
+            "the program needs holes no link fills: "
+            + ", ".join(".".join(hole.path) for hole in flat.unfilled)
+            + "; fill each with `link <hole> = <module>`",
+            SourceLocation(file=file_path),
+        )
     compiler = Compiler(flat.module, module_name=module_name, file_path=file_path)
     if data is not None:
         compiler.bind_data(data)
@@ -161,7 +183,7 @@ def check_module_language(
     module_name: str = "source",
     file_path: str = "<source>",
     data: dict | None = None,
-) -> None:
+) -> QiecModule | None:
     """Check a flat program's module layer through its checking program.
 
     The checking program keeps the abstract families of functor parameters
@@ -183,6 +205,13 @@ def check_module_language(
     data : dict | None
         Bindings for ``from_data("KEY")`` initializers.
 
+    Returns
+    -------
+    QiecModule | None
+        The checked core of the checking program, which holds every
+        functor body once (typed holes included), or None when the program
+        has no checking program.
+
     Raises
     ------
     ModuleError
@@ -196,12 +225,14 @@ def check_module_language(
         reason.
     """
     if flat.checking is None:
-        return
+        return None
     compiler = Compiler(flat.checking, module_name=module_name, file_path=file_path)
     if data is not None:
         compiler.bind_data(data)
     try:
-        compiler.compile()
+        # Checking, not compiling for use: generic code with typed holes is
+        # checked around them, and the run-time program is what refuses them.
+        compiler.check()
     except (CompileError, QiecDiagnosticError) as error:
         if isinstance(error, QiecDiagnosticError):
             line, column = error.line, error.column
@@ -239,6 +270,7 @@ def check_module_language(
         raise CompileError(
             f"{located.file}: {message}", located.line, located.column
         ) from error
+    return compiler.qiec_module
 
 
 def loads(

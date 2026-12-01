@@ -91,6 +91,8 @@ from quivers.continuous.spaces import (
 )
 from quivers.core.objects import FinSet, ProductSet, SetObject
 from quivers.core.wiring import EinsumWiring
+from quivers.dsl.modules.sites import ShareError, SiteTies, site_ties
+from quivers.dsl.program_templates import instantiate_tied
 from quivers.dsl.ast_nodes import (
     AxisSpec,
     BindStep,
@@ -393,7 +395,7 @@ def _checked_real_space(name: str, type_: TypeExpr, per_row: bool) -> Euclidean 
     Returns
     -------
     Euclidean | None
-        One coordinate for ``Real``; for ``Tensor[Real]`` of fixed
+        One coordinate for ``Real``; for a ``Real`` tensor of fixed
         extents its entries, as rows of its leading extent when it
         ranges over a plate. ``None`` for any other element type or an
         extent no literal fixes.
@@ -1981,6 +1983,31 @@ class _ProgramsMixin:
     _scan_step_declarations: dict[str, ProgramDecl]
     _scan_step_programs: dict[str, MonadicProgram]
     _scan_initial_states: dict[str, torch.nn.Parameter]
+    _shares: Module
+    _site_ties: SiteTies | None
+    _drawn_sites: dict[tuple[str, str], tuple[str, tuple[str, str]]]
+
+    def _declared_site_ties(self) -> SiteTies:
+        """The sharing the program's ``share`` statements declare.
+
+        Returns
+        -------
+        SiteTies
+            The tied sample sites and parameter owners.
+
+        Raises
+        ------
+        CompileError
+            At a ``share`` whose sides do not correspond.
+        """
+        if self._site_ties is None:
+            try:
+                self._site_ties = site_ties(self._shares)
+            except ShareError as error:
+                raise CompileError(
+                    str(error), error.statement.line, error.statement.col
+                ) from error
+        return self._site_ties
 
     # ``_resolve_type``, ``_resolve_any_space``, ``_resolve_index_size``
     # come from `_ResolutionMixin` via the ``Compiler`` MRO.
@@ -2816,7 +2843,6 @@ class _ProgramsMixin:
             prefix = "_".join(binders)
             from quivers.dsl.program_templates import (
                 TemplateError,
-                instantiate_program,
                 runtime_program_parameters,
                 static_program_parameters,
                 template_bindings,
@@ -2878,8 +2904,13 @@ class _ProgramsMixin:
                 return self._expand_bind_steps(
                     (
                         *captures,
-                        *instantiate_program(
-                            tmpl, binders, bindings, preserve_names=preserve_names
+                        *instantiate_tied(
+                            tmpl,
+                            binders,
+                            bindings,
+                            self._declared_site_ties(),
+                            self._drawn_sites,
+                            preserve_names=preserve_names,
                         ),
                     )
                 )
@@ -4370,6 +4401,7 @@ class _ProgramsMixin:
         # joint kernel.
         from quivers.dsl.program_templates import _is_standalone_application
 
+        self._drawn_sites = {}
         expanded_draws = self._expand_template_calls(
             ir_draws, preserve_names=_is_standalone_application(decl)
         )
