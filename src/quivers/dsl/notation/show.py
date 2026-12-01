@@ -6,7 +6,7 @@ instead of from the signature alone. The instance is ordinary QIEC code:
 one computation per production tries the production's template against a
 term (case analysis on its constructors, the generated ``occurs`` and
 ``subst`` operations to strengthen a subterm past a binder the template
-introduces, and ``equal`` for a hole the template uses twice), and one
+introduces, and ``eq`` for a hole the template uses twice), and one
 computation per sort tries the productions most specific first and falls
 back to the constructor application ``Op(...)``. Parentheses follow the
 precedence DAG exactly as the host printer's do, and a bound variable is
@@ -370,7 +370,7 @@ class _Generator:
         equal = self.local("equal")
         lines.append(
             f"{pad}let {equal} <- "
-            f"{self.operation(production.syntax, sort, 'equal')}({previous[0]}, {current})"
+            f"{self.operation(production.syntax, sort, 'eq')}({previous[0]}, {current})"
         )
         lines.append(f"{pad}if {equal} then")
         lines.extend(then(depth + 1))

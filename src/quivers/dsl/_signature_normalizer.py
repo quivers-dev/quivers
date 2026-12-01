@@ -8,7 +8,7 @@ its sort families, next to the term operations of
   contract the root by that rule, or by the first rule that matches,
   returning ``Sig.S.Step.some(u)``, or ``Sig.S.Step.none`` when the root is
   not a redex. Matching is a nested case analysis on the rule's left side;
-  a repeated metavariable compares with ``equal``, and a metavariable under
+  a repeated metavariable compares with ``eq``, and a metavariable under
   binders it does not take must not use them (``occurs``) and is lowered
   out of them (``shift`` by a negative amount).
 - ``Sig.S.normalize(t)``: innermost normalization (normalize the
@@ -462,7 +462,7 @@ class SignatureNormalizer:
                     "same",
                     BOOL,
                     ops.call(
-                        ops.op(sort, "equal"), Var(local=solved[0]), Var(local=local)
+                        ops.op(sort, "eq"), Var(local=solved[0]), Var(local=local)
                     ),
                     lambda same: If(
                         condition=Var(local=same), then=then(state), otherwise=fail()
@@ -1242,7 +1242,7 @@ class SignatureNormalizer:
                     ),
                 ),
                 lambda normal: ops.call(
-                    ops.op(sort, "equal"), Var(local=normal[0]), Var(local=normal[1])
+                    ops.op(sort, "eq"), Var(local=normal[0]), Var(local=normal[1])
                 ),
             )
 

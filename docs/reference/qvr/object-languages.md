@@ -90,12 +90,12 @@ from the declaration:
 | `Σ.S.subst.V(t, index, value)` | substitute `value` of sort `V` for the variable `index`, weakening `value` under binders and lowering the indices above `index` |
 | `Σ.S.instantiate.V(t, value)` | substitute for the innermost variable of a scope body |
 | `Σ.S.occurs(t, index)` | whether the variable `index` is free in `t` |
-| `Σ.S.equal(a, b)` | alpha-equality, which is structural equality on de Bruijn terms |
-| `Σ.S.compare(a, b)` | a total order agreeing with `equal`, as `-1`, `0`, or `1` |
-| `Σ.S.hash(t)` | a hash agreeing with `equal` |
+| `Σ.S.eq(a, b)` | alpha-equality, which is structural equality on de Bruijn terms |
+| `Σ.S.ord(a, b)` | a total order agreeing with `eq`, as `-1`, `0`, or `1` |
+| `Σ.S.hash(t)` | a hash agreeing with `eq` |
 | `Σ.S.show(t)` | the term printed with fresh variable names |
 
-`compare` and `hash` are generated when every data sort of the syntax holds one type of value, and
+`eq`, `ord`, and `hash` are generated when every data sort of the syntax holds one type of value, and
 `show` when every data sort holds strings or integers; `Σ.Names` then holds the display names of the
 bound variables. Each operation agrees with its host counterpart in
 [`quivers.structural.binding`][quivers.structural.binding].

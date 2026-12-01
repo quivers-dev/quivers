@@ -115,7 +115,7 @@ a generic fold whose algebra receives each bound argument as a `Scoped` value. T
 generates them as checked computations of the module, one per object sort $s$ (§[Generated
 computations](../reference/qvr/generated-computations.md#structural-signatures-and-autoencoders)):
 `Σ.s.shift`, `Σ.s.subst.v` for each variable sort $v$, `Σ.s.instantiate.v`, `Σ.s.occurs`,
-`Σ.s.equal`, `Σ.s.compare`, `Σ.s.hash`, and `Σ.s.show`. Each generated operation agrees with the host
+`Σ.s.eq`, `Σ.s.ord`, `Σ.s.hash`, and `Σ.s.show`. Each generated operation agrees with the host
 function on every term; the agreement is checked differentially by the test suite.
 
 ### 1.3 Graph signatures {#13-graph-signatures}

@@ -156,8 +156,8 @@ def test_operations_are_generated_per_sort(compiled) -> None:  # type: ignore[no
             "instantiate.Term",
             "instantiate.Type",
             "occurs",
-            "equal",
-            "compare",
+            "eq",
+            "ord",
             "hash",
             "show",
         ):
@@ -197,7 +197,7 @@ def test_shift_and_substitution_agree_with_the_host(compiled) -> None:  # type: 
             assert families.term(general) == substitute(term, sigma, signature)
 
 
-def test_occurs_equal_compare_hash_and_show_agree(compiled) -> None:  # type: ignore[no-untyped-def]
+def test_occurs_eq_ord_hash_and_show_agree(compiled) -> None:  # type: ignore[no-untyped-def]
     """Differential: the observers agree with the host operations."""
     _, module, signature, families = compiled
     cases = _cases(signature)
@@ -214,9 +214,9 @@ def test_occurs_equal_compare_hash_and_show_agree(compiled) -> None:  # type: ig
         if sort != other:
             continue
         one, two = families.value(left, sort), families.value(right, sort)
-        equal = run_named(module, f"Lambda.{sort}.equal", (one, two)).value
+        equal = run_named(module, f"Lambda.{sort}.eq", (one, two)).value
         assert bool(equal) is (left == right)
-        order = run_named(module, f"Lambda.{sort}.compare", (one, two)).value
+        order = run_named(module, f"Lambda.{sort}.ord", (one, two)).value
         assert host_index(order, "order") == compare(left, right)
         digest = host_index(
             run_named(module, f"Lambda.{sort}.hash", (one,)).value, "hash"
@@ -224,10 +224,10 @@ def test_occurs_equal_compare_hash_and_show_agree(compiled) -> None:  # type: ig
         assert hashes.setdefault(left, digest) == digest
     for _, sort, term in cases[:10]:
         value = families.value(term, sort)
-        assert bool(run_named(module, f"Lambda.{sort}.equal", (value, value)).value)
+        assert bool(run_named(module, f"Lambda.{sort}.eq", (value, value)).value)
         assert (
             host_index(
-                run_named(module, f"Lambda.{sort}.compare", (value, value)).value,
+                run_named(module, f"Lambda.{sort}.ord", (value, value)).value,
                 "order",
             )
             == 0
@@ -261,7 +261,7 @@ syntax Lambda
 
 define stable(t : Lambda.Term) : Int !{} =
     let shifted <- Lambda.Term.shift(t, 0, 1)
-    let same <- Lambda.Term.equal(t, shifted)
+    let same <- Lambda.Term.eq(t, shifted)
     if same then
         return 1
     else
@@ -285,7 +285,7 @@ REFUSED = {
 def test_generated_operations_transpile_where_computations_do(target: str) -> None:
     """Require each capable target to render the generated operations."""
     rendered = str(transpile(parse(TRANSPILED), target=target))
-    assert "shift" in rendered and "equal" in rendered
+    assert "Lambda__Term__shift" in rendered and "Lambda__Term__eq" in rendered
 
 
 @pytest.mark.parametrize("target", sorted(REFUSED))

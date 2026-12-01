@@ -2,7 +2,8 @@
 
 A signature's sorts are ordinary families, so a family may take a field of a
 sort and derive its instances over it, calling the sort's generated
-``Sig.S.show`` and ``Sig.S.hash``; meta code quotes terms of a sort; and a
+instances ``Sig.S.eq``, ``Sig.S.ord``, ``Sig.S.hash`` and ``Sig.S.show``
+rather than deriving second ones; meta code quotes terms of a sort; and a
 failed static assertion prints terms through the module's open notations.
 """
 
@@ -13,6 +14,7 @@ import random
 import pytest
 
 from quivers.dsl import parse
+from quivers.dsl.meta import expand_meta
 from quivers.dsl.notation.elaborate import notation_program
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
@@ -54,7 +56,7 @@ meta define once : Lambda.Term !{} =
     return [| λx. x |]
 
 meta define same(a : Lambda.Term, b : Lambda.Term) : Bool !{} =
-    let result <- Lambda.Term.equal(a, b)
+    let result <- Lambda.Term.eq(a, b)
     return result
 
 static assert same(twice(), once())
@@ -104,19 +106,51 @@ def test_derived_hash_combines_the_sort_hash() -> None:
     assert as_int(run_named(module, "hashed", (term,)).value) == field % 2147483647
 
 
-def test_eq_and_ord_derived_for_a_sort_agree_with_its_generated_ones() -> None:
-    source = LAMBDA_SOURCE + "\nderiving (Eq, Ord) for Lambda.Term\n"
+PAIRS = """
+family Pair : Type deriving (Eq, Ord)
+    constructor Two : Lambda.Term * Lambda.Term -> Pair
+
+define pair_eq(a : Lambda.Term, b : Lambda.Term) : Bool !{} =
+    let left = (Two(a, b) : Pair)
+    let right = (Two(b, a) : Pair)
+    let same <- Pair.eq(left, right)
+    return same
+
+define pair_ord(a : Lambda.Term, b : Lambda.Term) : Int !{} =
+    let left = (Two(a, b) : Pair)
+    let right = (Two(b, a) : Pair)
+    let order <- Pair.ord(left, right)
+    return order
+"""
+
+
+def test_derived_eq_and_ord_reuse_the_sort_instances() -> None:
+    source = LAMBDA_SOURCE + PAIRS
+    expansion = expand_meta(parse(source), module_name="sorts", file_path="s.qvr")
+    generated = {item.name: item for item in expansion.generated}
+    assert {"Pair.eq", "Pair.ord"} <= set(generated)
+    assert not [name for name in generated if name.startswith("Lambda.")]
     module = _compile(source)
+    bodies = {item.name: repr(item.body) for item in module.computations}
+    assert "name='Lambda.Term.eq'" in bodies["Pair.eq"]
+    assert "name='Lambda.Term.ord'" in bodies["Pair.ord"]
     rng = random.Random(SEED)
     for _ in range(SAMPLES):
-        left = _term(source, random_term(rng, DEPTH, 0))
-        right = _term(source, random_term(rng, DEPTH, 0))
-        for x, y in ((left, right), (left, left)):
-            derived = bool(run_named(module, "Lambda.Term.eq", (x, y)).value)
-            generated = bool(run_named(module, "Lambda.Term.equal", (x, y)).value)
-            assert derived == generated
-            order = as_int(run_named(module, "Lambda.Term.ord", (x, y)).value)
-            assert (order == 0) == generated
+        x = _term(source, random_term(rng, DEPTH, 0))
+        y = _term(source, random_term(rng, DEPTH, 0))
+        same = bool(run_named(module, "Lambda.Term.eq", (x, y)).value)
+        assert bool(run_named(module, "pair_eq", (x, y)).value) == same
+        order = as_int(run_named(module, "Lambda.Term.ord", (x, y)).value)
+        assert as_int(run_named(module, "pair_ord", (x, y)).value) == order
+        assert (order == 0) == same
+
+
+def test_deriving_an_instance_a_sort_already_has_is_refused() -> None:
+    source = LAMBDA_SOURCE + "\nderiving (Eq) for Lambda.Term\n"
+    with pytest.raises(
+        QiecDiagnosticError, match="already has the instance Lambda.Term.eq"
+    ):
+        _compile(source)
 
 
 def test_a_failed_static_assertion_prints_terms_in_the_open_notation() -> None:

@@ -176,7 +176,7 @@ syntax `Σ`, beside the operations of
 | `Σ.s.equal_modulo` | `Σ.s, Σ.s -> Bool` | equality of normal forms |
 
 Matching compiles to nested case analysis on the left side. A repeated metavariable compares its
-occurrences with `Σ.s.equal`, and a metavariable that does not take the binders around it must not
+occurrences with `Σ.s.eq`, and a metavariable that does not take the binders around it must not
 use them, which `Σ.s.occurs` checks, and is lowered out of them with `Σ.s.shift`. The right side
 instantiates a metavariable with `Σ.s.shift` and `Σ.s.subst.v`. The generated computations cover the
 rule sets whose left-side metavariables take all of the binders around them, innermost last, or none

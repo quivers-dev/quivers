@@ -129,7 +129,7 @@ A `syntax` declares typed terms: data leaves, recursive constructors whose argum
 variables, and variables written as [de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index).
 Each object sort `S` of a syntax `Σ` lowers to an ordinary checked family `Σ.S` with the variable
 constructor `Σ.S.var`, together with the generated term operations (`Σ.S.shift`, `Σ.S.subst.V`,
-`Σ.S.instantiate.V`, `Σ.S.occurs`, `Σ.S.equal`, `Σ.S.compare`, `Σ.S.hash`, `Σ.S.show`) and, when its
+`Σ.S.instantiate.V`, `Σ.S.occurs`, `Σ.S.eq`, `Σ.S.ord`, `Σ.S.hash`, `Σ.S.show`) and, when its
 equations have oriented rules in the supported fragment, `Σ.S.rewrite`, `Σ.S.normalize`, and
 `Σ.S.equal_modulo` ([Object languages](object-languages.md#generated-term-operations)). These are
 checked computations like any `define`, so every target that runs the core runs them.

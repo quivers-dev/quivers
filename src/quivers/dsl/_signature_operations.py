@@ -14,11 +14,11 @@ the computations that call them do:
   ``Sig.S.instantiate.V(body, value)``, the same at index zero, which is
   the ``M[N]`` of beta reduction;
 - ``Sig.S.occurs(t, index)``: whether the variable ``index`` occurs free;
-- ``Sig.S.equal(a, b)``: alpha-equality, which on de Bruijn terms is
+- ``Sig.S.eq(a, b)``: alpha-equality, which on de Bruijn terms is
   structural equality;
-- ``Sig.S.compare(a, b)``: ``-1``, ``0`` or ``1`` in the total order of
+- ``Sig.S.ord(a, b)``: ``-1``, ``0`` or ``1`` in the total order of
   `quivers.structural.binding.sort_key`;
-- ``Sig.S.hash(t)``: an integer hash consistent with ``equal``;
+- ``Sig.S.hash(t)``: an integer hash consistent with ``eq``;
 - ``Sig.S.show(t)``: the term printed with each bound variable named by its
   declared name and its de Bruijn level, so names are fresh by
   construction, as `quivers.structural.binding.show` with
@@ -726,8 +726,8 @@ class SignatureOperations:
                     self._declare_subst(sort, variable_sort)
                 self._declare_occurs(sort)
             if self.comparable:
-                self._declare_equal(sort)
-                self._declare_compare(sort)
+                self._declare_eq(sort)
+                self._declare_ord(sort)
                 self._declare_hash(sort)
             if self.printable:
                 self._declare_show(sort)
@@ -1207,15 +1207,15 @@ class SignatureOperations:
         )
         return Return(value=self.prim(primitive, Var(local=left), Var(local=right)))
 
-    def _declare_equal(self, sort: str) -> None:
-        """Declare ``Sig.S.equal``.
+    def _declare_eq(self, sort: str) -> None:
+        """Declare ``Sig.S.eq``, the sort's ``Eq`` instance.
 
         Parameters
         ----------
         sort : str
             The sort.
         """
-        name = self.op(sort, "equal")
+        name = self.op(sort, "eq")
         family = self.type_of(sort)
 
         def body(parameters: tuple[Local, ...]) -> Computation:
@@ -1280,7 +1280,7 @@ class SignatureOperations:
                         if self.kind(field_sort) == "object":
                             checks.append(
                                 self.call(
-                                    self.op(field_sort, "equal"),
+                                    self.op(field_sort, "eq"),
                                     Var(local=one),
                                     Var(local=two),
                                 )
@@ -1367,15 +1367,15 @@ class SignatureOperations:
             ),
         )
 
-    def _declare_compare(self, sort: str) -> None:
-        """Declare ``Sig.S.compare``.
+    def _declare_ord(self, sort: str) -> None:
+        """Declare ``Sig.S.ord``, the sort's ``Ord`` instance.
 
         Parameters
         ----------
         sort : str
             The sort.
         """
-        name = self.op(sort, "compare")
+        name = self.op(sort, "ord")
         family = self.type_of(sort)
 
         def body(parameters: tuple[Local, ...]) -> Computation:
@@ -1437,7 +1437,7 @@ class SignatureOperations:
                         if self.kind(field_sort) == "object":
                             comparisons.append(
                                 self.call(
-                                    self.op(field_sort, "compare"),
+                                    self.op(field_sort, "ord"),
                                     Var(local=one),
                                     Var(local=two),
                                 )
