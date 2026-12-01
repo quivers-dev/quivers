@@ -49,6 +49,7 @@ from quivers.dsl.modules.interpret import (
     SourceMap,
     SourceSpan,
     interpret,
+    meta_only_modules,
     name_view,
     symbol_flat_name,
 )
@@ -284,6 +285,7 @@ __all__ = [
     "check_module",
     "flat_name",
     "interpret",
+    "meta_only_modules",
     "interpret_file",
     "interpret_module",
     "interpret_source",
