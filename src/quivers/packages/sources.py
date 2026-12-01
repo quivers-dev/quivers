@@ -16,7 +16,11 @@ import didactic.api as dx
 
 import quivers
 from quivers.dsl.modules.identity import parse_module_path
-from quivers.dsl.modules.loader import MODULE_SUFFIX
+from quivers.dsl.modules.loader import (
+    MODULE_SUFFIX,
+    STANDARD_LIBRARY_NAME,
+    STANDARD_LIBRARY_ROOT,
+)
 from quivers.packages.git import GitCache
 from quivers.packages.lockfile import LockedModule, SourceKind
 from quivers.packages.manifest import (
@@ -27,12 +31,6 @@ from quivers.packages.manifest import (
     read_manifest,
 )
 from quivers.packages.versions import Version
-
-STANDARD_LIBRARY = "std"
-"""The name of the package that ships with quivers."""
-
-STANDARD_LIBRARY_ROOT = Path(quivers.__file__).resolve().parent / "stdlib"
-"""The directory the standard library's modules live in, as ``std/...``."""
 
 
 class Package(dx.Model):
@@ -166,7 +164,7 @@ def standard_library(root: Path = STANDARD_LIBRARY_ROOT) -> Package:
         The package.
     """
     manifest = Manifest(
-        name=STANDARD_LIBRARY,
+        name=STANDARD_LIBRARY_NAME,
         version=Version.parse(quivers.__version__.split("+")[0].split(".dev")[0]),
     )
     package = Package(
@@ -320,7 +318,5 @@ def _relative(path: Path, start: Path) -> str:
 __all__ = [
     "Package",
     "PackageSources",
-    "STANDARD_LIBRARY",
-    "STANDARD_LIBRARY_ROOT",
     "standard_library",
 ]

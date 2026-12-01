@@ -36,12 +36,11 @@ from quivers.packages.manifest import (
     PathSource,
 )
 from quivers.packages.sources import (
-    STANDARD_LIBRARY,
-    STANDARD_LIBRARY_ROOT,
     Package,
     PackageSources,
     standard_library,
 )
+from quivers.dsl.modules.loader import STANDARD_LIBRARY_NAME, STANDARD_LIBRARY_ROOT
 from quivers.packages.versions import Version
 
 
@@ -495,16 +494,16 @@ class Resolver:
                     ),
                 )
             )
-        if dependent is None or dependent.name != STANDARD_LIBRARY:
-            if manifest.dependency(STANDARD_LIBRARY) is None:
+        if dependent is None or dependent.name != STANDARD_LIBRARY_NAME:
+            if manifest.dependency(STANDARD_LIBRARY_NAME) is None:
                 origin = Origin(kind="builtin")
                 found.append(
                     Requirement(
                         dependent=dependent,
-                        name=STANDARD_LIBRARY,
+                        name=STANDARD_LIBRARY_NAME,
                         origin=origin,
                         written=_requirement_text(
-                            STANDARD_LIBRARY, origin, None, self.sources.root
+                            STANDARD_LIBRARY_NAME, origin, None, self.sources.root
                         ),
                     )
                 )
@@ -529,9 +528,9 @@ class Resolver:
             If a repository cannot be read.
         """
         root = self.sources.root_package()
-        if root.manifest.dependency(STANDARD_LIBRARY) is not None:
+        if root.manifest.dependency(STANDARD_LIBRARY_NAME) is not None:
             raise ResolutionError(
-                f"package {root.name} names {STANDARD_LIBRARY} as a dependency; the "
+                f"package {root.name} names {STANDARD_LIBRARY_NAME} as a dependency; the "
                 "standard library ships with quivers and every package depends on it"
             )
         by_node: dict[str, Requirement] = {}
@@ -627,15 +626,15 @@ class Resolver:
                         ),
                     )
                 )
-            if node.name != STANDARD_LIBRARY:
+            if node.name != STANDARD_LIBRARY_NAME:
                 origin = Origin(kind="builtin")
                 found.append(
                     Requirement(
                         dependent=node,
-                        name=STANDARD_LIBRARY,
+                        name=STANDARD_LIBRARY_NAME,
                         origin=origin,
                         written=_requirement_text(
-                            STANDARD_LIBRARY, origin, None, self.sources.root
+                            STANDARD_LIBRARY_NAME, origin, None, self.sources.root
                         ),
                     )
                 )

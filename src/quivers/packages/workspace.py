@@ -63,8 +63,8 @@ from quivers.packages.manifest import (
 )
 from quivers.packages.index import PackageIndex
 from quivers.packages.resolve import Edge, Resolution, Resolver
+from quivers.dsl.modules.loader import STANDARD_LIBRARY_ROOT
 from quivers.packages.sources import (
-    STANDARD_LIBRARY_ROOT,
     Package,
     PackageSources,
     standard_library,
@@ -277,16 +277,23 @@ class Workspace:
         self.standard_library_root = standard_library_root
 
     @classmethod
-    def discover(cls, start: Path, **options: GitCache | Path) -> Workspace:
+    def discover(
+        cls,
+        start: Path,
+        *,
+        cache: GitCache | None = None,
+        standard_library_root: Path = STANDARD_LIBRARY_ROOT,
+    ) -> Workspace:
         """The workspace of the package containing a path.
 
         Parameters
         ----------
         start : Path
             A file or directory inside the package.
-        **options : GitCache | Path
-            ``cache`` and ``standard_library_root``, as for the
-            constructor.
+        cache : GitCache | None
+            The git cache, as for the constructor.
+        standard_library_root : Path
+            Where the standard library's modules are.
 
         Returns
         -------
@@ -304,15 +311,7 @@ class Workspace:
                 f"no qvr.toml at or above {start}: a package is a directory with a "
                 "qvr.toml manifest"
             )
-        cache = options.get("cache")
-        library = options.get("standard_library_root", STANDARD_LIBRARY_ROOT)
-        return cls(
-            root,
-            cache=cache if isinstance(cache, GitCache) else None,
-            standard_library_root=library
-            if isinstance(library, Path)
-            else STANDARD_LIBRARY_ROOT,
-        )
+        return cls(root, cache=cache, standard_library_root=standard_library_root)
 
     # -- resolution -----------------------------------------------------------
 

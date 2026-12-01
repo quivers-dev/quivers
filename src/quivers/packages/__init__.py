@@ -71,8 +71,6 @@ from quivers.packages.index import (
 from quivers.packages.sources import (
     Package,
     PackageSources,
-    STANDARD_LIBRARY,
-    STANDARD_LIBRARY_ROOT,
     standard_library,
 )
 from quivers.packages.resolve import (
@@ -202,8 +200,6 @@ __all__ = [
     "ResolutionError",
     "Resolver",
     "SIGNATURE_KINDS",
-    "STANDARD_LIBRARY",
-    "STANDARD_LIBRARY_ROOT",
     "SiteReport",
     "SourceKind",
     "TomlValue",
