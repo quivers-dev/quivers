@@ -113,6 +113,7 @@ from quivers.qiec.terms import (
     Local,
     PlateAxis,
     RecursiveBinding,
+    ParameterName,
     SiteValue,
     Var,
     VariantBranch,
@@ -416,6 +417,7 @@ _FIELD_ROLES: dict[type[dx.Model], dict[str, _FieldRole]] = {
     DistributionValue: {"name": "metadata"},
     # Names the core resolves by spelling.
     SiteValue: {"label": "name"},
+    ParameterName: {"owner": "name"},
     ProgramSite: {"name": "name", "family": "family-name"},
     ProgramParameter: {"name": "name", "axes": "name"},
     PlateAxis: {"name": "name"},

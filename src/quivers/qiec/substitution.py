@@ -65,6 +65,7 @@ from quivers.qiec.terms import (
     Resume,
     WithTraceAddresses,
     Return,
+    ParameterName,
     SiteValue,
     TransportValue,
     TensorValue,
@@ -963,6 +964,8 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
                 for axis in value.batch
             ),
         )
+    if isinstance(value, ParameterName):
+        return value
     if isinstance(value, SiteValue):
         return SiteValue(
             label=value.label,

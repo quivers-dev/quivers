@@ -104,6 +104,7 @@ from quivers.qiec.terms import (
     Projection,
     Resume,
     Return,
+    ParameterName,
     SiteValue,
     WithTraceAddresses,
     TransportValue,
@@ -3277,6 +3278,8 @@ class Evaluator:
                 raise EvaluationError(f"log_prob failed: {error}") from error
         if isinstance(value, SiteValue):
             return value.label
+        if isinstance(value, ParameterName):
+            return value.spelled()
         if isinstance(value, Gather):
             return _gather(
                 self._value(value.value, environment),

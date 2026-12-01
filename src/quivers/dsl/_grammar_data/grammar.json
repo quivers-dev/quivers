@@ -4956,6 +4956,10 @@
         {
           "type": "SYMBOL",
           "name": "model_decl"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "typed_hole_decl"
         }
       ]
     },
@@ -10325,6 +10329,10 @@
       "members": [
         {
           "type": "SYMBOL",
+          "name": "qiec_type_hole"
+        },
+        {
+          "type": "SYMBOL",
           "name": "qiec_function_type"
         },
         {
@@ -10354,6 +10362,14 @@
         {
           "type": "SYMBOL",
           "name": "qiec_variant_type"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "qiec_fin_type"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "qiec_tensor_type"
         }
       ]
     },
@@ -10530,6 +10546,10 @@
       "members": [
         {
           "type": "SYMBOL",
+          "name": "qiec_type_hole"
+        },
+        {
+          "type": "SYMBOL",
           "name": "qiec_type_application"
         },
         {
@@ -10547,6 +10567,14 @@
         {
           "type": "SYMBOL",
           "name": "qiec_variant_type"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "qiec_fin_type"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "qiec_tensor_type"
         }
       ]
     },
@@ -10863,6 +10891,97 @@
           "value": ")"
         }
       ]
+    },
+    "qiec_fin_type": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "Fin"
+        },
+        {
+          "type": "FIELD",
+          "name": "extent",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_qiec_index_term"
+          }
+        }
+      ]
+    },
+    "qiec_tensor_type": {
+      "type": "PREC_LEFT",
+      "value": 0,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "FIELD",
+            "name": "element",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "qiec_type_paren"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "qiec_tensor_type"
+                }
+              ]
+            }
+          },
+          {
+            "type": "STRING",
+            "value": "["
+          },
+          {
+            "type": "FIELD",
+            "name": "axes",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_qiec_type_expr"
+            }
+          },
+          {
+            "type": "REPEAT",
+            "content": {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": ","
+                },
+                {
+                  "type": "FIELD",
+                  "name": "axes",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "_qiec_type_expr"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "STRING",
+                "value": ","
+              },
+              {
+                "type": "BLANK"
+              }
+            ]
+          },
+          {
+            "type": "STRING",
+            "value": "]"
+          }
+        ]
+      }
     },
     "_qiec_index_term": {
       "type": "CHOICE",
@@ -13261,6 +13380,162 @@
         {
           "type": "STRING",
           "value": ")"
+        }
+      ]
+    },
+    "let_hole": {
+      "type": "PREC_RIGHT",
+      "value": 0,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "STRING",
+            "value": "?"
+          },
+          {
+            "type": "FIELD",
+            "name": "name",
+            "content": {
+              "type": "SYMBOL",
+              "name": "identifier"
+            }
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SEQ",
+                "members": [
+                  {
+                    "type": "STRING",
+                    "value": ":"
+                  },
+                  {
+                    "type": "FIELD",
+                    "name": "type",
+                    "content": {
+                      "type": "SYMBOL",
+                      "name": "_qiec_type_expr"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "BLANK"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "qiec_type_hole": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "?"
+        },
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        }
+      ]
+    },
+    "typed_hole_decl": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "docs",
+              "content": {
+                "type": "SYMBOL",
+                "name": "doc_comment_group"
+              }
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "?"
+        },
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "binders",
+              "content": {
+                "type": "SYMBOL",
+                "name": "qiec_static_telescope"
+              }
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_qiec_value_parameters"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": ":"
+        },
+        {
+          "type": "FIELD",
+          "name": "result",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_qiec_type_expr"
+          }
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "row",
+              "content": {
+                "type": "SYMBOL",
+                "name": "qiec_effect_row"
+              }
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_newline"
         }
       ]
     },
@@ -26334,6 +26609,10 @@
       "members": [
         {
           "type": "SYMBOL",
+          "name": "let_hole"
+        },
+        {
+          "type": "SYMBOL",
           "name": "qiec_annotated_value"
         },
         {
@@ -26367,6 +26646,14 @@
         {
           "type": "SYMBOL",
           "name": "let_lambda"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "let_tabulation"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "let_reduction"
         },
         {
           "type": "SYMBOL",
@@ -27002,6 +27289,145 @@
           }
         ]
       }
+    },
+    "let_tabulation": {
+      "type": "PREC_RIGHT",
+      "value": 0,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "STRING",
+            "value": "for"
+          },
+          {
+            "type": "FIELD",
+            "name": "binders",
+            "content": {
+              "type": "SYMBOL",
+              "name": "let_axis_binder"
+            }
+          },
+          {
+            "type": "REPEAT",
+            "content": {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": ","
+                },
+                {
+                  "type": "FIELD",
+                  "name": "binders",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "let_axis_binder"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "type": "STRING",
+            "value": "."
+          },
+          {
+            "type": "FIELD",
+            "name": "body",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_let_arith"
+            }
+          }
+        ]
+      }
+    },
+    "let_reduction": {
+      "type": "PREC_RIGHT",
+      "value": 0,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "FIELD",
+            "name": "operator",
+            "content": {
+              "type": "SYMBOL",
+              "name": "identifier"
+            }
+          },
+          {
+            "type": "STRING",
+            "value": "over"
+          },
+          {
+            "type": "FIELD",
+            "name": "binders",
+            "content": {
+              "type": "SYMBOL",
+              "name": "let_axis_binder"
+            }
+          },
+          {
+            "type": "REPEAT",
+            "content": {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": ","
+                },
+                {
+                  "type": "FIELD",
+                  "name": "binders",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "let_axis_binder"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "type": "STRING",
+            "value": "."
+          },
+          {
+            "type": "FIELD",
+            "name": "body",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_let_arith"
+            }
+          }
+        ]
+      }
+    },
+    "let_axis_binder": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": ":"
+        },
+        {
+          "type": "FIELD",
+          "name": "axis",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_qiec_type_expr"
+          }
+        }
+      ]
     },
     "let_paren": {
       "type": "SEQ",

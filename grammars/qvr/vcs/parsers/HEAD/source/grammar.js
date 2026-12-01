@@ -208,6 +208,7 @@ module.exports = grammar({
       $.theory_decl,
       $.view_decl,
       $.model_decl,
+      $.typed_hole_decl,
     ),
 
     // -----------------------------------------------------------------
@@ -884,6 +885,7 @@ module.exports = grammar({
     qiec_user_index_sort: $ => field('name', $.identifier),
 
     _qiec_type_expr: $ => choice(
+      $.qiec_type_hole,
       $.qiec_function_type,
       $.qiec_effectful_function_type,
       $.qiec_product_type,
@@ -892,6 +894,8 @@ module.exports = grammar({
       $.qiec_type_paren,
       $.qiec_record_type,
       $.qiec_variant_type,
+      $.qiec_fin_type,
+      $.qiec_tensor_type,
     ),
 
     /* Records and variants share one row syntax: entries ``label : T``,
@@ -919,11 +923,14 @@ module.exports = grammar({
      * nested expression node. Parentheses remain available when a genuinely
      * higher-order argument type is needed. */
     _qiec_value_type: $ => choice(
+      $.qiec_type_hole,
       $.qiec_type_application,
       $.qiec_type_name,
       $.qiec_type_paren,
       $.qiec_record_type,
       $.qiec_variant_type,
+      $.qiec_fin_type,
+      $.qiec_tensor_type,
     ),
 
     qiec_function_type: $ => prec.right(1, seq(
@@ -984,6 +991,22 @@ module.exports = grammar({
     )),
     qiec_type_name: $ => field('name', $.identifier),
     qiec_type_paren: $ => seq('(', field('type', $._qiec_type_expr), ')'),
+
+    /* ``Fin n``: the positions ``0`` to ``n - 1``, a tensor's positional
+     * axis. ``Real[Fin 3, Fin 2]`` is a 3-by-2 array read by position;
+     * ``Real[World]`` is read by the values of the finite type ``World``,
+     * as the type application ``Real[World]`` with a saturated head. */
+    qiec_fin_type: $ => seq('Fin', field('extent', $._qiec_index_term)),
+
+    /* A tensor of a compound element type: ``(Pair[Int])[World]``. */
+    qiec_tensor_type: $ => prec.left(seq(
+      field('element', choice($.qiec_type_paren, $.qiec_tensor_type)),
+      '[',
+      field('axes', $._qiec_type_expr),
+      repeat(seq(',', field('axes', $._qiec_type_expr))),
+      optional(','),
+      ']',
+    )),
 
     _qiec_index_term: $ => choice(
       $.qiec_index_application,
@@ -1403,6 +1426,34 @@ module.exports = grammar({
       field('constructor', $.identifier),
       '[', commaSep1(field('static_arguments', $.qiec_static_argument)), ']',
       '(', commaSep(field('fields', $._let_arith)), ')',
+    ),
+
+    /* A typed hole ``?name`` stands for a value the author has not written
+     * yet; ``?name : T`` states its goal type, which a checking position
+     * otherwise supplies. ``?`` begins nothing else in the language. */
+    let_hole: $ => prec.right(seq(
+      '?',
+      field('name', $.identifier),
+      optional(seq(':', field('type', $._qiec_type_expr))),
+    )),
+
+    /* ``?A`` in a type position is a type hole: an unknown type, distinct
+     * from every other type until it is filled. */
+    qiec_type_hole: $ => seq('?', field('name', $.identifier)),
+
+    /* ``?f(x : A) : B !{e}`` declares a computation whose body is a hole: a
+     * ``define`` header without its body. Calls of ``f`` check against the
+     * header. */
+    typed_hole_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      '?',
+      field('name', $.identifier),
+      optional(field('binders', $.qiec_static_telescope)),
+      optional($._qiec_value_parameters),
+      ':',
+      field('result', $._qiec_type_expr),
+      optional(field('row', $.qiec_effect_row)),
+      $._newline,
     ),
 
     /* ``(e : T)`` checks ``e`` against ``T``. */
@@ -3454,6 +3505,7 @@ module.exports = grammar({
     _let_arith: $ => choice($.let_binop, $.let_unary, $._let_atom),
 
     _let_atom: $ => choice(
+      $.let_hole,
       $.qiec_annotated_value,
       $.qiec_constructor_value,
       $.let_paren,
@@ -3463,6 +3515,8 @@ module.exports = grammar({
       $.let_list,
       $.let_factor,
       $.let_lambda,
+      $.let_tabulation,
+      $.let_reduction,
       $.let_record,
       $.let_injection,
       $.let_case_value,
@@ -3581,6 +3635,33 @@ module.exports = grammar({
       field('array', $.let_var),
       $._let_indices,
     )),
+
+    /* ``for w : World, s : Subject. e`` tabulates ``e`` over finite
+     * types into a tensor indexed by them; ``logsumexp over w : World. e``
+     * reduces over them. The space after ``.`` is required, since
+     * ``World.e`` is one qualified name. */
+    let_tabulation: $ => prec.right(seq(
+      'for',
+      field('binders', $.let_axis_binder),
+      repeat(seq(',', field('binders', $.let_axis_binder))),
+      '.',
+      field('body', $._let_arith),
+    )),
+
+    let_reduction: $ => prec.right(seq(
+      field('operator', $.identifier),
+      'over',
+      field('binders', $.let_axis_binder),
+      repeat(seq(',', field('binders', $.let_axis_binder))),
+      '.',
+      field('body', $._let_arith),
+    )),
+
+    let_axis_binder: $ => seq(
+      field('name', $.identifier),
+      ':',
+      field('axis', $._qiec_type_expr),
+    ),
 
     let_paren: $ => seq('(', $._let_arith, ')'),
     let_var: $ => $.identifier,

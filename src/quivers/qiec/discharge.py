@@ -122,6 +122,7 @@ from quivers.qiec.terms import (
     Projection,
     Resume,
     Return,
+    ParameterName,
     SiteValue,
     TensorValue,
     TransportValue,
@@ -653,7 +654,7 @@ type _Term = (
 """A value term or one of the parts a substitution descends into."""
 
 #: The value terms that are read in place rather than bound to a name.
-_ATOMS = (Var, LiteralValue, SiteValue, EvidenceValue)
+_ATOMS = (Var, LiteralValue, SiteValue, ParameterName, EvidenceValue)
 
 #: The value variants, as one runtime tuple.
 _VALUES: tuple[type, ...] = tuple(

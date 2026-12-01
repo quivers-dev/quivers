@@ -2451,6 +2451,12 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
         return IRQiecLiteralValue(
             value=_literal(value.value), type=cast(IRQiecStatic, _convert(value.type))
         )
+    if isinstance(value, tm.ParameterName):
+        # A target reads a learned parameter under its spelled name.
+        return IRQiecLiteralValue(
+            value=_literal(value.spelled()),
+            type=cast(IRQiecStatic, _convert(ty.STRING)),
+        )
     if isinstance(value, tm.ConstructorValue):
         return IRQiecConstructorValue(
             constructor=_id(value.constructor),

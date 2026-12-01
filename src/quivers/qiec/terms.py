@@ -774,6 +774,42 @@ class SiteValue(QiecModel):
     tag: Literal["site"] = "site"
 
 
+class ParameterName(QiecModel):
+    """The name of a learned parameter that a declaration owns.
+
+    A declaration with learned parameters (a deduction's weighted lexicon
+    and rules) reads each one through ``Param.get`` by a ``String`` name.
+    The name is the owner's name followed by the parameter's member path
+    below it. The owner is a name the core resolves by spelling, so content
+    identity treats it as a name, not as data: renaming the owner leaves
+    every declaration that reads its parameters with the same hash, while a
+    run reads the spelled name.
+
+    Parameters
+    ----------
+    owner
+        The owning declaration's name.
+    member
+        The parameter's path below the owner, such as ``lex.0``.
+    tag
+        The serialization discriminator; always ``"parameter_name"``.
+    """
+
+    owner: str
+    member: str
+    tag: Literal["parameter_name"] = "parameter_name"
+
+    def spelled(self) -> str:
+        """The name a run reads the parameter under.
+
+        Returns
+        -------
+        str
+            ``owner.member``.
+        """
+        return f"{self.owner}.{self.member}"
+
+
 class LogMass(QiecModel):
     """Total mass of a sampleable, preserving declared batch axes.
 
@@ -1062,6 +1098,7 @@ type Value = (
     | LogMass
     | LogDensity
     | SiteValue
+    | ParameterName
     | Gather
     | WeightSum
     | SegmentSum
@@ -1751,6 +1788,7 @@ __all__ = [
     "RowwiseOperator",
     "SCALE_FLOOR",
     "SegmentSum",
+    "ParameterName",
     "SiteValue",
     "TableMap",
     "TensorValue",

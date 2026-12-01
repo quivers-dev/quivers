@@ -17,6 +17,7 @@
 ; ---------------------------------------------------------------------------
 
 [
+  "Fin"
   "aff"
   "algebra"
   "along"
@@ -125,6 +126,7 @@
   "motive"
   "none"
   "not"
+  "notation"
   "observe"
   "observed"
   "of"
@@ -459,6 +461,7 @@
   ">="
   ">>"
   ">>>"
+  "?"
   "@"
   "\\"
   "|"
@@ -644,6 +647,10 @@
 (judgment_sort    name: (identifier) @type)
 (judgment_sort    argument: (identifier) @type)
 (judgment_rule    name: (identifier) @function)
+; Typed holes.
+(let_hole         name: (identifier) @variable.special)
+(qiec_type_hole   name: (identifier) @type)
+(typed_hole_decl  name: (identifier) @function)
 ; Theories, views, and models.
 (theory_decl      name: (identifier) @type)
 (theory_parameter name: (identifier) @variable.parameter)

@@ -224,6 +224,7 @@ from quivers.qiec.terms import (
     Perform,
     Projection,
     Reduction,
+    ParameterName,
     Return,
     TensorValue,
     Value,
@@ -3846,7 +3847,8 @@ class _Context:
         Parameters
         ----------
         name : Value
-            The parameter's name, a ``String``.
+            The parameter's name, a ``String``: a `parameter_name`, or one
+            concatenated with a suffix the run computes.
         *path : str | int
             The request's path.
 
@@ -3856,6 +3858,23 @@ class _Context:
             The request, answered with a ``Real``.
         """
         return self.request(self.params, "get", (REAL,), (name,), REAL, *path)
+
+    def parameter_name(self, member: str) -> ParameterName:
+        """The name of one of the deduction's learned parameters.
+
+        Parameters
+        ----------
+        member : str
+            The parameter's path below the deduction (``lex.0``,
+            ``rule.app:``).
+
+        Returns
+        -------
+        ParameterName
+            The name, owned by the deduction, so the deduction's spelling
+            is a name of the core rather than data.
+        """
+        return ParameterName(owner=self.system.decl.name, member=member)
 
     def constructor(self, symbol: str, fields: tuple[Value, ...]) -> ConstructorValue:
         """Apply one of the item family's constructors.
@@ -4379,7 +4398,7 @@ class _Context:
                 "weight",
                 REAL,
                 self.parameter(
-                    _string(f"{self.system.decl.name}.lex.{index}"),
+                    self.parameter_name(f"lex.{index}"),
                     "lexicon",
                     index,
                     "parameter",
@@ -4539,7 +4558,7 @@ class _Context:
                 "weight",
                 REAL,
                 self.parameter(
-                    _string(f"{system.decl.name}.lex.{flat_index}"),
+                    self.parameter_name(f"lex.{flat_index}"),
                     "lexicon",
                     flat_index,
                     "parameter",
@@ -5074,7 +5093,7 @@ class _Context:
                 "raw",
                 REAL,
                 self.parameter(
-                    _string(f"{system.decl.name}.rule.{rule.source.name}:"),
+                    self.parameter_name(f"rule.{rule.source.name}:"),
                     "derive",
                     "rule",
                     index,
@@ -6866,7 +6885,7 @@ class _Context:
                 return then(LiteralValue(value=0.0, type=REAL))
             key = self.primitive(
                 "concat",
-                _string(f"{self.system.decl.name}.rule.{chain.source.name}:"),
+                self.parameter_name(f"rule.{chain.source.name}:"),
                 suffix,
             )
 
@@ -7041,7 +7060,7 @@ class _Context:
             "free",
             REAL,
             self.parameter(
-                _string(self.parameter_name(production)),
+                self.production_parameter(production),
                 "productions",
                 group.label,
                 "parameter",
@@ -7049,7 +7068,7 @@ class _Context:
             lambda free: normalized(Var(local=free)),
         )
 
-    def parameter_name(self, production: Production) -> str:
+    def production_parameter(self, production: Production) -> ParameterName:
         """The ``Param`` name of a learnable production's free weight.
 
         Parameters
@@ -7059,15 +7078,15 @@ class _Context:
 
         Returns
         -------
-        str
+        ParameterName
             ``<D>.rule.<r>:`` for a rule, ``<D>.lex.<i>`` for an entry.
         """
         system = self.system
         if production.kind == "rule":
-            return (
-                f"{system.decl.name}.rule.{system.decl.rules[production.index].name}:"
+            return self.parameter_name(
+                f"rule.{system.decl.rules[production.index].name}:"
             )
-        return f"{system.decl.name}.lex.{production.index}"
+        return self.parameter_name(f"lex.{production.index}")
 
     def normalizer(
         self, signature: ComputationSignature, group: ProductionGroup
@@ -7114,7 +7133,7 @@ class _Context:
                 "free",
                 REAL,
                 self.parameter(
-                    _string(self.parameter_name(production)),
+                    self.production_parameter(production),
                     "normalizers",
                     group.label,
                     position,

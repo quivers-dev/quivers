@@ -146,6 +146,7 @@ from quivers.qiec.terms import (
     PrimitiveApplication,
     Projection,
     Return,
+    ParameterName,
     SiteValue,
     PlateShape,
     Gather,
@@ -2867,6 +2868,12 @@ def infer_value(
         return then
     if isinstance(value, DistributionValue):
         return _infer_distribution(value, registry, context)
+    if isinstance(value, ParameterName):
+        if not value.owner or not value.member:
+            raise KernelError(
+                "a parameter name needs an owner and a member path", "qiec-value"
+            )
+        return STRING
     if isinstance(value, SiteValue):
         if not value.label:
             raise KernelError("a site label cannot be empty", "qiec-distribution")
