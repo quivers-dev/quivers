@@ -122,6 +122,12 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
         "qiec-relation-declaration",
         "qiec-string-graph-declaration",
         "qiec-string-graph-score",
+        "qiec-static-assert",
+        "qiec-splice",
+        "qiec-deriving",
+        "qiec-phase",
+        "qiec-meta",
+        "qiec-meta-name",
     }
 )
 
