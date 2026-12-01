@@ -18,6 +18,7 @@ their result.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 from quivers.dsl.modules.errors import (
@@ -96,6 +97,7 @@ def load_file_graph(
     *,
     roots: tuple[str | Path, ...] | None = None,
     loader: ModuleLoader | None = None,
+    links: Mapping[str, str] | None = None,
 ) -> ModuleGraph:
     """Load and check the module graph rooted at a file.
 
@@ -109,6 +111,9 @@ def load_file_graph(
     loader : ModuleLoader | None
         Consulted before the roots, for sources not on disk (an editor's
         unsaved buffers).
+    links : Mapping[str, str] | None
+        Fillings of the package's holes, hole path to module path, besides
+        the graph's own ``link`` statements.
 
     Returns
     -------
@@ -134,7 +139,7 @@ def load_file_graph(
         text=file.read_text(encoding="utf-8"),
         file=str(file),
     )
-    return load_graph(root, _loader(search, loader))
+    return load_graph(root, _loader(search, loader), links=links)
 
 
 def interpret_file(
@@ -142,6 +147,7 @@ def interpret_file(
     *,
     roots: tuple[str | Path, ...] | None = None,
     loader: ModuleLoader | None = None,
+    links: Mapping[str, str] | None = None,
 ) -> FlatProgram:
     """Interpret the module graph rooted at a file as one flat program.
 
@@ -154,6 +160,9 @@ def interpret_file(
         directory when omitted.
     loader : ModuleLoader | None
         Consulted before the roots.
+    links : Mapping[str, str] | None
+        Fillings of the package's holes, hole path to module path, besides
+        the graph's own ``link`` statements.
 
     Returns
     -------
@@ -169,7 +178,7 @@ def interpret_file(
     ModuleError
         If the graph does not load or a name does not resolve.
     """
-    return interpret(load_file_graph(path, roots=roots, loader=loader))
+    return interpret(load_file_graph(path, roots=roots, loader=loader, links=links))
 
 
 def interpret_module(
@@ -177,6 +186,7 @@ def interpret_module(
     *,
     roots: tuple[str | Path, ...] = (Path("."),),
     loader: ModuleLoader | None = None,
+    links: Mapping[str, str] | None = None,
 ) -> FlatProgram:
     """Interpret the module graph rooted at a module path.
 
@@ -188,6 +198,9 @@ def interpret_module(
         The directories module paths are relative to.
     loader : ModuleLoader | None
         Consulted before the roots.
+    links : Mapping[str, str] | None
+        Fillings of the package's holes, hole path to module path, besides
+        the graph's own ``link`` statements.
 
     Returns
     -------
@@ -225,7 +238,7 @@ def interpret_module(
             )
         )
     source = next(iter(found))
-    return interpret(load_graph(source, combined))
+    return interpret(load_graph(source, combined, links=links))
 
 
 def interpret_source(
@@ -235,6 +248,7 @@ def interpret_source(
     module_path: str = ROOT_MODULE_NAME,
     loader: ModuleLoader | None = None,
     roots: tuple[str | Path, ...] = (),
+    links: Mapping[str, str] | None = None,
 ) -> FlatProgram:
     """Interpret source text, as the root module, with its imports.
 
@@ -250,6 +264,9 @@ def interpret_source(
         Finds the modules it imports.
     roots : tuple[str | Path, ...]
         Directories searched after ``loader``.
+    links : Mapping[str, str] | None
+        Fillings of the package's holes, hole path to module path, besides
+        the graph's own ``link`` statements.
 
     Returns
     -------
@@ -268,7 +285,7 @@ def interpret_source(
         label=label,
         text=text,
     )
-    return interpret(load_graph(root, combined))
+    return interpret(load_graph(root, combined, links=links))
 
 
 __all__ = [

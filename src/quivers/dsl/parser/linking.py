@@ -130,8 +130,8 @@ LINKING_WALKERS: dict[str, Callable[[_Tree, str], Statement]] = {
 """The walker of each linking statement kind."""
 
 PREAMBLE_KINDS: frozenset[str] = frozenset({"hole_decl", "link_decl"})
-"""Linking statements that belong with a module's imports, before its
-declarations."""
+"""Linking statements that may stand among a module's imports: they do not
+end the imports, and may also follow declarations."""
 
 
 __all__ = [

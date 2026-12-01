@@ -17,7 +17,7 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.parser._registry import ParseError, _Tree, _registry
-from quivers.dsl.parser.linking import LINKING_WALKERS, PREAMBLE_KINDS
+from quivers.dsl.parser.linking import LINKING_WALKERS
 from quivers.dsl.parser.names import local_name_view
 from quivers.dsl.parser.scopes import (
     FileNames,
@@ -188,13 +188,13 @@ def file_names(
         if kind == "exported_decl":
             inner = tree.field(vid, "declaration")
             kind = tree.kind(inner) if inner is not None else kind
-        if kind in ("import_decl", "open_decl") or kind in PREAMBLE_KINDS:
+        if kind in ("import_decl", "open_decl"):
             line, col = tree.line_col(vid)
-            word = kind.removesuffix("_decl")
+            word = "import" if kind == "import_decl" else "open"
             raise ParseError(
                 f"{file_path}: `{word}` at line {line}, col {col} follows a "
-                "declaration; a module's imports, opens, holes, and links come "
-                "before its declarations"
+                "declaration; a module's imports and opens come before its "
+                "declarations"
             )
     return names
 

@@ -34,6 +34,12 @@ type ModuleErrorCode = Literal[
     "module-recursion",
     "implicit-ambiguous",
     "implicit-missing",
+    "hole-conflict",
+    "hole-signature",
+    "hole-unfilled",
+    "link-unknown-hole",
+    "link-conflict",
+    "link-recursion",
 ]
 """The codes a module diagnostic carries."""
 

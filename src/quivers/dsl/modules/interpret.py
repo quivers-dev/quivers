@@ -36,10 +36,9 @@ from quivers.dsl.modules.elaborate import ModuleSystem, uses_module_language
 from quivers.dsl.modules.errors import SourceLocation
 from quivers.dsl.modules.graph import ModuleGraph
 from quivers.dsl.modules.identity import (
+    HoleModule,
     ModuleIdentity,
-    SourceModule,
     flat_name,
-    parse_module_path,
 )
 from quivers.dsl.modules.interface import ModuleInterface
 from quivers.dsl.modules.resolve import CheckedModule, Symbol
@@ -169,6 +168,11 @@ class FlatProgram(dx.Model):
         It is compiled to check the module layer and discarded.
     checks : tuple[CheckSite, ...]
         The witnesses of the checking program.
+    unfilled : tuple[HoleModule, ...]
+        The holes the root needs that no link fills. The checking program
+        checks the package with them abstract; the run-time program then
+        holds only the modules that need none of them, and compiling it
+        is refused.
     """
 
     module: Module
@@ -177,6 +181,7 @@ class FlatProgram(dx.Model):
     interfaces: tuple[ModuleInterface, ...] = ()
     checking: Module | None = None
     checks: tuple[CheckSite, ...] = ()
+    unfilled: tuple[HoleModule, ...] = ()
 
     def interface(self, identity: ModuleIdentity) -> ModuleInterface:
         """One module's interface.
@@ -292,8 +297,9 @@ def meta_only_modules(graph: ModuleGraph) -> frozenset[ModuleIdentity]:
     """The modules of a graph that serve its meta phase only.
 
     A module is run-time code when the root reaches it along imports that
-    are not ``meta import``s; every other module of the graph is reached
-    only through a ``meta import`` and serves the meta phase alone.
+    are not ``meta import``s, or fills a hole of run-time code; every other
+    module of the graph is reached only through a ``meta import`` and
+    serves the meta phase alone.
 
     Parameters
     ----------
@@ -307,12 +313,18 @@ def meta_only_modules(graph: ModuleGraph) -> frozenset[ModuleIdentity]:
     """
     run_time: set[ModuleIdentity] = {graph.root}
     pending = [graph.root]
+    fillings = graph.fillings()
     while pending:
         identity = pending.pop()
-        for record in graph.loaded[identity].names.imports:
-            if record.meta:
+        for resolved in graph.checked[identity].imports:
+            if resolved.record.meta:
                 continue
-            target = SourceModule(path=parse_module_path(record.path))
+            target = resolved.module
+            if isinstance(target, HoleModule):
+                filler = fillings.get(target)
+                if filler is None:
+                    continue
+                target = filler
             if target not in run_time:
                 run_time.add(target)
                 pending.append(target)
@@ -483,6 +495,11 @@ def _interpret_module_language(
         interfaces=tuple(graph.checked[identity].interface for identity in graph.order),
         checking=Module(statements=tuple(checking)),
         checks=tuple(checks),
+        unfilled=tuple(
+            hole
+            for hole in graph.hole_closure().get(graph.root, ())
+            if hole not in graph.links
+        ),
     )
 
 
