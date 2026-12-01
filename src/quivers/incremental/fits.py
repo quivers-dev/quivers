@@ -42,6 +42,7 @@ import didactic.api as dx
 import torch
 
 from quivers import __version__
+from quivers.incremental.identity import statements_digest
 from quivers.incremental.store import ArtifactStore
 from quivers.modeling._artifact_codec import ArtifactFactory, _Codec
 from quivers.modeling.artifact import load_fit, save_fit
@@ -127,6 +128,11 @@ class FitKey(dx.Model):
     companions : str
         The digest of the checked interpretation bindings the entry runs with,
         in the module's content context.
+    source : str
+        For a fit, the digest of the source's alpha-normalized statement
+        hashes ([`statements_digest`][quivers.incremental.identity.statements_digest]),
+        which covers what the checked core does not record; empty for a run,
+        which the reference machine executes from the checked core alone.
     names : tuple[str, ...]
         The entry's observable names, in ordinal order.
     data : tuple[KeyedDigest, ...]
@@ -145,6 +151,7 @@ class FitKey(dx.Model):
     kind: FitKind
     entry: str
     companions: str
+    source: str
     names: tuple[str, ...]
     data: tuple[KeyedDigest, ...]
     fixed_sites: tuple[KeyedDigest, ...]
@@ -166,6 +173,7 @@ class FitKey(dx.Model):
                 self.kind,
                 self.entry,
                 self.companions,
+                self.source,
                 list(self.names),
                 [[item.position, item.digest] for item in self.data],
                 [[item.position, item.digest] for item in self.fixed_sites],
@@ -480,6 +488,7 @@ class FitCache:
             kind="fit",
             entry=entry.hash,
             companions=companions,
+            source=statements_digest(model.source),
             names=entry.names,
             data=tuple(
                 KeyedDigest(position=position, digest=digest)
@@ -681,6 +690,7 @@ class FitCache:
             kind="run",
             entry=declaration.hash,
             companions="",
+            source="",
             names=declaration.names,
             data=tuple(
                 KeyedDigest(position=position, digest=digest)

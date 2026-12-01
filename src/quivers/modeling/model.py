@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Protocol, Literal, cast
+from typing import TYPE_CHECKING, Protocol, Literal, cast
 
 import didactic.api as dx
 import torch
@@ -66,6 +66,9 @@ from quivers.modeling.refit import RefitRecipe, SnapshotPolicy
 # Pathfinder draws report variational provenance.
 from quivers.inference.pathfinder import draw_provenance
 from quivers.inference.units import UnitLogLikelihood
+
+if TYPE_CHECKING:
+    from quivers.incremental.fits import ExternalValue, FitCache
 
 
 class ModelSchema(ValueModel):
@@ -315,6 +318,7 @@ class Model:
         num_prior_samples: int = 100,
         prior_seed: int = 1,
         snapshot_policy: SnapshotPolicy = "clone",
+        cache: FitCache | None = None,
     ) -> Result:
         """Bind external data and apply an inference method in one call.
 
@@ -341,12 +345,39 @@ class Model:
         snapshot_policy : {"clone", "reference"}
             Refit-data ownership. Clone retains one independent training-data
             copy; reference explicitly shares later caller mutations.
+        cache : FitCache or None
+            A [`FitCache`][quivers.incremental.fits.FitCache] to reuse a stored
+            fit from, keyed by the content hash of the entry, the data, the
+            method, every option here, the seeds, and the engine; None fits
+            unconditionally. A cached fit requires a method returning
+            [`ModelFit`][quivers.modeling.model.ModelFit].
 
         Returns
         -------
         Result
             The method's result with its own type and semantics.
+
+        Raises
+        ------
+        FitCacheError
+            When ``cache`` is given and the fit has no content identity.
         """
+        if cache is not None:
+            return cast(
+                Result,
+                cache.fit(
+                    self,
+                    cast("Mapping[str, ExternalValue]", data),
+                    method=cast(InferenceMethod[ModelFit], method),
+                    parameters=cast("Mapping[str, ExternalValue] | None", parameters),
+                    input=input,
+                    seed=seed,
+                    sample_prior=sample_prior,
+                    num_prior_samples=num_prior_samples,
+                    prior_seed=prior_seed,
+                    snapshot_policy=snapshot_policy,
+                ),
+            )
         return self.bind(data, parameters=parameters, input=input, seed=seed).infer(
             method,
             sample_prior=sample_prior,

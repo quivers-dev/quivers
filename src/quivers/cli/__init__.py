@@ -17,6 +17,12 @@ Subcommands:
 - ``qvr test PATHS...``: run the ``test``, ``property`` and ``example``
   declarations of ``.qvr`` modules and packages; ``--mutate`` reports the
   mutants of a module's code that its tests do not reject.
+- ``qvr hash FILES...``: print the content hash of every checked
+  declaration, each statement's source hash, and the file's digests;
+  ``--check-migrations`` checks that every syntactic migration hop
+  preserves every core hash.
+- ``qvr cache {info,list,clear,prune,limit}``: inspect and manage the
+  project's persistent cache of checked modules, fits, and runs.
 
 Output format: human-readable by default, structured JSON when
 ``--json`` is supplied. Each diagnostic carries:
@@ -112,6 +118,8 @@ _COMMAND_MODULES: dict[str, str] = {
     "kernel": "quivers.kernel.install",
     "transpile": "quivers.cli.transpile",
     "test": "quivers.cli.test",
+    "hash": "quivers.cli.hash",
+    "cache": "quivers.cli.cache",
 }
 
 
@@ -416,6 +424,69 @@ def main() -> int:
             "Run each module's tests against every mutant of its rules, "
             "lexical entries, and constants, and report the survivors."
         ),
+    )
+
+    hash_sub = sub.add_parser(
+        "hash",
+        help="Print the content hashes of checked .qvr files.",
+    )
+    hash_sub.add_argument(
+        "files",
+        nargs="*",
+        help=".qvr files; with --check-migrations, files or directories "
+        "(the corpus when omitted).",
+    )
+    hash_sub.add_argument("--json", action="store_true", help="Print JSON.")
+    hash_sub.add_argument(
+        "--normal-form",
+        default=None,
+        metavar="KIND:NAME",
+        help="Print the canonical core form one declaration's hash digests.",
+    )
+    hash_sub.add_argument(
+        "--check-migrations",
+        action="store_true",
+        help="Check that every syntactic migration hop preserves every core hash.",
+    )
+
+    cache_sub = sub.add_parser(
+        "cache",
+        help="Inspect and manage the project's persistent cache.",
+    )
+    cache_sub.add_argument(
+        "--dir",
+        default=None,
+        metavar="PATH",
+        help="The cache directory; default $QVR_CACHE_DIR, else .qvr/cache "
+        "at the project root.",
+    )
+    cache_sub.add_argument("--json", action="store_true", help="Print JSON.")
+    cache_actions = cache_sub.add_subparsers(dest="cache_cmd")
+    cache_actions.add_parser("info", help="Show the directory, limit, and usage.")
+    cache_list = cache_actions.add_parser(
+        "list", help="List entries, most recently used first."
+    )
+    cache_list.add_argument("--namespace", default=None, help="Only this namespace.")
+    cache_clear = cache_actions.add_parser("clear", help="Delete entries.")
+    cache_clear.add_argument("--namespace", default=None, help="Only this namespace.")
+    cache_prune = cache_actions.add_parser(
+        "prune", help="Evict unused entries, then the least recently used."
+    )
+    cache_prune.add_argument(
+        "--max-size",
+        default=None,
+        metavar="SIZE",
+        help="Evict down to this size (default: the limit).",
+    )
+    cache_prune.add_argument(
+        "--older-than",
+        default=None,
+        metavar="AGE",
+        help="First evict entries unused for this long (e.g. 7d).",
+    )
+    cache_limit = cache_actions.add_parser("limit", help="Show or set the size limit.")
+    cache_limit.add_argument(
+        "size", nargs="?", default=None, metavar="SIZE", help="The new limit (e.g. 2G)."
     )
 
     args = parser.parse_args()

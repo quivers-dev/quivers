@@ -684,6 +684,54 @@ def check_source(source: bytes, *, module_name: str, file_path: str) -> QiecModu
     return module
 
 
+def statements_digest(
+    source: str | bytes,
+    *,
+    file_path: str = "<source>",
+    grammar: str | None = None,
+) -> str:
+    """The digest of a source's statement hashes, without checking it.
+
+    Parameters
+    ----------
+    source : str or bytes
+        The source text.
+    file_path : str
+        The path diagnostics name.
+    grammar : str or None
+        The schema commit of the grammar the source is written in;
+        `head_grammar` when None.
+
+    Returns
+    -------
+    str
+        The digest of the grammar commit and the multiset of the statements'
+        alpha-normalized source hashes: invariant under renaming, reordering,
+        comments, and formatting, and changed by any other edit to any
+        statement.
+
+    Raises
+    ------
+    IdentityError
+        If the source does not parse.
+    """
+    data = source.encode("utf-8") if isinstance(source, str) else source
+    commit = head_grammar() if grammar is None else grammar
+    try:
+        tree = parse_tree(data, file_path)
+        names = file_names(tree, file_path)
+    except Exception as error:
+        raise IdentityError(f"{file_path}: {error}") from error
+    pairs: list[CoreJson] = [
+        [kind, digest]
+        for kind, digest in sorted(
+            (statement.kind, statement.hash)
+            for statement in statement_hashes(data, tree, names)
+        )
+    ]
+    return tagged_digest("statements-digest", [commit, pairs])
+
+
 def identify(
     source: str | bytes,
     *,
@@ -746,4 +794,5 @@ __all__ = [
     "identify",
     "source_hash",
     "statement_hashes",
+    "statements_digest",
 ]
