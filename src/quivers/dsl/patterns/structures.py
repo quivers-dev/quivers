@@ -1,0 +1,861 @@
+"""The matching structure of a QIEC value type.
+
+A pattern is checked against a type, and what it may say about a value of
+that type is fixed by the type's *structure*: the alternatives a value is
+built from, which of them the type's static indices rule out, the types of
+each alternative's fields, and how a test on the value is lowered to the
+core. A [`MatchStructure`][quivers.dsl.patterns.structures.MatchStructure]
+answers those questions for one type.
+
+Structures come from providers. The built-in providers cover declared
+families (generically, from their constructors), ``Bool``, ``Unit``,
+tuples, and the literal domains ``Int`` and ``String``. A feature that adds
+value types registers its own provider with
+[`register_structure_provider`][quivers.dsl.patterns.structures.register_structure_provider];
+patterns over its types then resolve, are covered, and compile through
+the same machinery with no change here.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Literal, Protocol, cast
+
+import didactic.api as dx
+
+from quivers._values import OPAQUE_BY_VALUE
+from quivers.qiec.checking import KernelError, KernelRegistry
+from quivers.qiec.coverage import Reachability, constructor_skolems, refine_branch
+from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
+from quivers.qiec.identifiers import ConstructorId, StaticScopeId
+from quivers.qiec.kinds import Telescope
+from quivers.qiec.substitution import (
+    StaticSubstitution,
+    instantiate_telescope,
+    substitute_type,
+)
+from quivers.qiec.terms import Computation, Local, Projection, Value
+from quivers.qiec.types import (
+    BOOL,
+    INT,
+    STRING,
+    UNIT,
+    StaticArgument,
+    TypeApplication,
+    TypeExpr,
+    product_type,
+)
+
+
+type Lowering = Literal["case", "boolean", "product", "literal", "opaque", "custom"]
+"""How a test on a value of the type is lowered to the core.
+
+``case`` is a core ``case`` over a declared family; ``boolean`` an ``if``;
+``product`` needs no test and reads fields by projection; ``literal`` is a
+chain of equality tests; ``opaque`` admits no test at all; ``custom`` defers
+to the structure's own [`switch`][quivers.dsl.patterns.structures.MatchStructure.switch].
+"""
+
+
+class Alternative(dx.Model):
+    """One way a value of a type can be built.
+
+    Parameters
+    ----------
+    key
+        A stable key, unique among the type's alternatives.
+    name
+        The name a pattern uses for the alternative, and the name a
+        witness prints.
+    arity
+        The number of fields.
+    form
+        How a witness prints the alternative: a constructor applied to
+        its fields, a tuple, a record, or a bare name.
+    labels
+        The field labels, for an alternative whose fields are labelled.
+    telescope
+        The static binders the alternative brings into scope, which a
+        pattern may name in brackets.
+    binders
+        For each field, the keys of the alternatives that build the
+        variables the field binds, in binding order; empty for a field
+        that binds nothing.
+    """
+
+    key: str
+    name: str
+    arity: int
+    form: Literal["constructor", "tuple", "record", "name"] = "constructor"
+    labels: tuple[str, ...] = ()
+    telescope: Telescope = dx.field(default=(), opaque=True, extras=OPAQUE_BY_VALUE)
+    binders: tuple[tuple[str, ...], ...] = ()
+
+
+type BranchBody = Callable[[tuple[Local, ...]], tuple[Computation, TypeExpr]]
+"""Lowers one arm of a custom switch, given the locals its fields are bound to."""
+
+
+class MatchStructure(Protocol):
+    """What patterns may say about values of one type.
+
+    Attributes
+    ----------
+    type
+        The type described.
+    lowering
+        How a test on a value of the type is lowered.
+    """
+
+    @property
+    def type(self) -> TypeExpr:
+        """The type this structure describes."""
+        ...
+
+    @property
+    def lowering(self) -> Lowering:
+        """How a test on a value of the type is lowered."""
+        ...
+
+    def alternatives(self) -> tuple[Alternative, ...]:
+        """Every alternative, in declaration order.
+
+        Returns
+        -------
+        tuple[Alternative, ...]
+            The alternatives; empty for a literal or opaque type.
+        """
+        ...
+
+    def possible(self, alternative: Alternative) -> bool:
+        """Whether a value of this type can be built by an alternative.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            One of this structure's alternatives.
+
+        Returns
+        -------
+        bool
+            False only when the type's static indices rule it out.
+        """
+        ...
+
+    def skolems(
+        self, alternative: Alternative, scope: StaticScopeId
+    ) -> tuple[StaticArgument, ...]:
+        """Rigid variables for an alternative's telescope in one scope.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            One of this structure's alternatives.
+        scope : StaticScopeId
+            The scope the variables are minted in.
+
+        Returns
+        -------
+        tuple[StaticArgument, ...]
+            One variable per telescope binder.
+        """
+        ...
+
+    def field_types(
+        self, alternative: Alternative, statics: tuple[StaticArgument, ...]
+    ) -> tuple[TypeExpr, ...]:
+        """The types of an alternative's fields at given statics.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            One of this structure's alternatives.
+        statics : tuple[StaticArgument, ...]
+            Arguments for the alternative's telescope.
+
+        Returns
+        -------
+        tuple[TypeExpr, ...]
+            One type per field.
+        """
+        ...
+
+    def project(self, value: Value, alternative: Alternative, position: int) -> Value:
+        """Read one field of a product value.
+
+        Parameters
+        ----------
+        value : Value
+            A value of this type.
+        alternative : Alternative
+            The structure's only alternative.
+        position : int
+            The field's position.
+
+        Returns
+        -------
+        Value
+            The field, as a pure value.
+        """
+        ...
+
+    def switch(
+        self,
+        scrutinee: Value,
+        branches: tuple[tuple[Alternative, BranchBody], ...],
+    ) -> tuple[Computation, TypeExpr]:
+        """Lower a test on a value for a ``custom`` structure.
+
+        Parameters
+        ----------
+        scrutinee : Value
+            The value tested.
+        branches : tuple[tuple[Alternative, BranchBody], ...]
+            For every possible alternative, the function lowering its arm.
+
+        Returns
+        -------
+        tuple[Computation, TypeExpr]
+            The test and the type every arm produces.
+        """
+        ...
+
+
+class FamilyStructure(dx.Model):
+    """The structure of a declared family application.
+
+    Parameters
+    ----------
+    type
+        The family application.
+    family
+        The family it applies.
+    constructors
+        The family's constructors, in declaration order.
+    bindings
+        For each constructor that has binder fields, the variable
+        constructors each field binds.
+    """
+
+    type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    family: FamilyDecl = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    constructors: tuple[ConstructorDecl, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    bindings: dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+    @property
+    def lowering(self) -> Lowering:
+        """A family is tested by a core ``case``."""
+        return "case"
+
+    def constructor(self, alternative: Alternative) -> ConstructorDecl:
+        """The constructor an alternative stands for.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            One of this structure's alternatives.
+
+        Returns
+        -------
+        ConstructorDecl
+            The declaration.
+
+        Raises
+        ------
+        KeyError
+            If the alternative is not one of this family's.
+        """
+        for constructor in self.constructors:
+            if str(constructor.id) == alternative.key:
+                return constructor
+        raise KeyError(alternative.key)
+
+    def alternatives(self) -> tuple[Alternative, ...]:
+        """One alternative per constructor, in declaration order.
+
+        Returns
+        -------
+        tuple[Alternative, ...]
+            The alternatives.
+        """
+        return tuple(
+            Alternative(
+                key=str(constructor.id),
+                name=constructor.name,
+                arity=len(constructor.fields),
+                form="constructor" if constructor.fields else "name",
+                telescope=constructor.telescope,
+                binders=tuple(
+                    tuple(str(variable) for variable in field)
+                    for field in self.bindings.get(constructor.id, ())
+                ),
+            )
+            for constructor in self.constructors
+        )
+
+    def possible(self, alternative: Alternative) -> bool:
+        """Whether the application's indices admit a constructor.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            One of this structure's alternatives.
+
+        Returns
+        -------
+        bool
+            False only when the constructor's result indices are distinct
+            from the application's by distinct closed constructors, the
+            rule the core's coverage check applies.
+        """
+        constructor = self.constructor(alternative)
+        scope = StaticScopeId.derive(
+            "pattern-possibility", self.family.id, constructor.id, self.type
+        )
+        refinement = refine_branch(
+            self.family,
+            constructor,
+            self.type,
+            constructor_skolems(constructor, scope),
+        )
+        return refinement.reachability is not Reachability.IMPOSSIBLE
+
+    def skolems(
+        self, alternative: Alternative, scope: StaticScopeId
+    ) -> tuple[StaticArgument, ...]:
+        """The constructor's rigid variables in a branch scope.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            One of this structure's alternatives.
+        scope : StaticScopeId
+            The branch scope.
+
+        Returns
+        -------
+        tuple[StaticArgument, ...]
+            The canonical skolems the core expects of a branch.
+        """
+        return constructor_skolems(self.constructor(alternative), scope)
+
+    def field_types(
+        self, alternative: Alternative, statics: tuple[StaticArgument, ...]
+    ) -> tuple[TypeExpr, ...]:
+        """The constructor's field types at the application and statics.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            One of this structure's alternatives.
+        statics : tuple[StaticArgument, ...]
+            Arguments for the constructor's own telescope.
+
+        Returns
+        -------
+        tuple[TypeExpr, ...]
+            One type per field.
+        """
+        constructor = self.constructor(alternative)
+        count = len(self.family.parameters)
+        parameters = instantiate_telescope(
+            self.family.parameters, self.type.arguments[:count]
+        )
+        local = instantiate_telescope(constructor.telescope, statics)
+        substitution = StaticSubstitution(
+            types=(*parameters.types, *local.types),
+            indices=(*parameters.indices, *local.indices),
+            effects=(*parameters.effects, *local.effects),
+        )
+        return tuple(
+            substitute_type(field.type, substitution) for field in constructor.fields
+        )
+
+    def project(self, value: Value, alternative: Alternative, position: int) -> Value:
+        """Families are not products.
+
+        Parameters
+        ----------
+        value : Value
+            Unused.
+        alternative : Alternative
+            Unused.
+        position : int
+            Unused.
+
+        Returns
+        -------
+        Value
+            Never returns.
+
+        Raises
+        ------
+        TypeError
+            Always: a family value's fields are bound by a ``case``.
+        """
+        raise TypeError("a family value's fields are bound by a case, not projected")
+
+    def switch(
+        self,
+        scrutinee: Value,
+        branches: tuple[tuple[Alternative, BranchBody], ...],
+    ) -> tuple[Computation, TypeExpr]:
+        """Families are lowered by the elaborator's own ``case``.
+
+        Parameters
+        ----------
+        scrutinee : Value
+            Unused.
+        branches : tuple[tuple[Alternative, BranchBody], ...]
+            Unused.
+
+        Returns
+        -------
+        tuple[Computation, TypeExpr]
+            Never returns.
+
+        Raises
+        ------
+        TypeError
+            Always.
+        """
+        raise TypeError("a family is lowered to a core case by the elaborator")
+
+
+class FiniteStructure(dx.Model):
+    """A finite structure with no core family behind it.
+
+    ``Bool`` has the alternatives ``true`` and ``false``, tested by ``if``.
+    A tuple type has one alternative whose fields are its components, and
+    ``Unit`` one alternative with no fields; neither needs a test.
+
+    Parameters
+    ----------
+    type
+        The type described.
+    lowering
+        ``boolean`` or ``product``.
+    choices
+        The alternatives.
+    """
+
+    type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    lowering: Lowering
+    choices: tuple[Alternative, ...]
+
+    def alternatives(self) -> tuple[Alternative, ...]:
+        """The alternatives.
+
+        Returns
+        -------
+        tuple[Alternative, ...]
+            The structure's alternatives.
+        """
+        return self.choices
+
+    def possible(self, alternative: Alternative) -> bool:
+        """Every alternative is possible.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            Unused.
+
+        Returns
+        -------
+        bool
+            True.
+        """
+        return True
+
+    def skolems(
+        self, alternative: Alternative, scope: StaticScopeId
+    ) -> tuple[StaticArgument, ...]:
+        """No alternative binds statics.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            Unused.
+        scope : StaticScopeId
+            Unused.
+
+        Returns
+        -------
+        tuple[StaticArgument, ...]
+            The empty tuple.
+        """
+        return ()
+
+    def field_types(
+        self, alternative: Alternative, statics: tuple[StaticArgument, ...]
+    ) -> tuple[TypeExpr, ...]:
+        """A tuple's components, or no fields.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            One of this structure's alternatives.
+        statics : tuple[StaticArgument, ...]
+            Unused.
+
+        Returns
+        -------
+        tuple[TypeExpr, ...]
+            The component types of a tuple, else the empty tuple.
+        """
+        if alternative.arity == 0 or not isinstance(self.type, TypeApplication):
+            return ()
+        return tuple(cast(TypeExpr, argument) for argument in self.type.arguments)
+
+    def project(self, value: Value, alternative: Alternative, position: int) -> Value:
+        """Read a tuple component.
+
+        Parameters
+        ----------
+        value : Value
+            A tuple value.
+        alternative : Alternative
+            The tuple alternative.
+        position : int
+            The component.
+
+        Returns
+        -------
+        Value
+            The projection.
+        """
+        return Projection(
+            value=value,
+            position=position,
+            result_type=self.field_types(alternative, ())[position],
+        )
+
+    def switch(
+        self,
+        scrutinee: Value,
+        branches: tuple[tuple[Alternative, BranchBody], ...],
+    ) -> tuple[Computation, TypeExpr]:
+        """Finite structures are lowered by the elaborator.
+
+        Parameters
+        ----------
+        scrutinee : Value
+            Unused.
+        branches : tuple[tuple[Alternative, BranchBody], ...]
+            Unused.
+
+        Returns
+        -------
+        tuple[Computation, TypeExpr]
+            Never returns.
+
+        Raises
+        ------
+        TypeError
+            Always.
+        """
+        raise TypeError("a finite structure is lowered by the elaborator")
+
+
+class LiteralStructure(dx.Model):
+    """An infinite domain matched by literals, ``Int`` or ``String``.
+
+    A literal domain also stands for a type with no alternatives a pattern
+    can name (``Real``, a tensor, a rigid type variable), which is the
+    ``opaque`` lowering: only variables and wildcards match it.
+
+    Parameters
+    ----------
+    type
+        The type described.
+    lowering
+        ``literal`` or ``opaque``.
+    """
+
+    type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    lowering: Lowering
+
+    def alternatives(self) -> tuple[Alternative, ...]:
+        """No finite list of alternatives.
+
+        Returns
+        -------
+        tuple[Alternative, ...]
+            The empty tuple.
+        """
+        return ()
+
+    def possible(self, alternative: Alternative) -> bool:
+        """No alternative is possible.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            Unused.
+
+        Returns
+        -------
+        bool
+            False.
+        """
+        return False
+
+    def skolems(
+        self, alternative: Alternative, scope: StaticScopeId
+    ) -> tuple[StaticArgument, ...]:
+        """No statics.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            Unused.
+        scope : StaticScopeId
+            Unused.
+
+        Returns
+        -------
+        tuple[StaticArgument, ...]
+            The empty tuple.
+        """
+        return ()
+
+    def field_types(
+        self, alternative: Alternative, statics: tuple[StaticArgument, ...]
+    ) -> tuple[TypeExpr, ...]:
+        """No fields.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            Unused.
+        statics : tuple[StaticArgument, ...]
+            Unused.
+
+        Returns
+        -------
+        tuple[TypeExpr, ...]
+            The empty tuple.
+        """
+        return ()
+
+    def project(self, value: Value, alternative: Alternative, position: int) -> Value:
+        """Literal values have no fields.
+
+        Parameters
+        ----------
+        value : Value
+            Unused.
+        alternative : Alternative
+            Unused.
+        position : int
+            Unused.
+
+        Returns
+        -------
+        Value
+            Never returns.
+
+        Raises
+        ------
+        TypeError
+            Always.
+        """
+        raise TypeError("a literal value has no fields")
+
+    def switch(
+        self,
+        scrutinee: Value,
+        branches: tuple[tuple[Alternative, BranchBody], ...],
+    ) -> tuple[Computation, TypeExpr]:
+        """Literal tests are lowered by the elaborator.
+
+        Parameters
+        ----------
+        scrutinee : Value
+            Unused.
+        branches : tuple[tuple[Alternative, BranchBody], ...]
+            Unused.
+
+        Returns
+        -------
+        tuple[Computation, TypeExpr]
+            Never returns.
+
+        Raises
+        ------
+        TypeError
+            Always.
+        """
+        raise TypeError("a literal test is lowered by the elaborator")
+
+
+type StructureProvider = Callable[
+    [TypeExpr, KernelRegistry, dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]]],
+    MatchStructure | None,
+]
+"""Describe a type's matching structure, or return ``None`` to decline it.
+
+The provider receives the type, the registry it is checked against, and
+the binding arities of the module's constructors.
+"""
+
+
+_PROVIDERS: list[StructureProvider] = []
+
+
+def register_structure_provider(provider: StructureProvider) -> None:
+    """Add a provider consulted before the built-in ones.
+
+    Parameters
+    ----------
+    provider : StructureProvider
+        A function describing the types it knows and declining the rest.
+    """
+    _PROVIDERS.append(provider)
+
+
+TRUE = Alternative(key="true", name="true", arity=0, form="name")
+"""The alternative ``true`` of ``Bool``."""
+
+FALSE = Alternative(key="false", name="false", arity=0, form="name")
+"""The alternative ``false`` of ``Bool``."""
+
+UNIT_VALUE = Alternative(key="unit", name="unit", arity=0, form="name")
+"""The only alternative of ``Unit``."""
+
+
+def tuple_alternative(arity: int) -> Alternative:
+    """The single alternative of a tuple type.
+
+    Parameters
+    ----------
+    arity : int
+        The number of components.
+
+    Returns
+    -------
+    Alternative
+        The alternative, keyed by its arity.
+    """
+    return Alternative(key=f"tuple{arity}", name="tuple", arity=arity, form="tuple")
+
+
+def structure_of(
+    type_: TypeExpr,
+    registry: KernelRegistry,
+    bindings: dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]],
+) -> MatchStructure:
+    """Describe a type's matching structure.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The type a pattern is checked against.
+    registry : KernelRegistry
+        The registry declaring the module's families.
+    bindings : dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]]
+        The binding arities of constructors whose fields bind variables.
+
+    Returns
+    -------
+    MatchStructure
+        The first registered provider's answer, else the built-in one:
+        a declared family, ``Bool``, ``Unit``, a tuple, ``Int`` or
+        ``String`` as a literal domain, or an opaque type.
+    """
+    for provider in _PROVIDERS:
+        provided = provider(type_, registry, bindings)
+        if provided is not None:
+            return provided
+    if type_ == BOOL:
+        return FiniteStructure(type=type_, lowering="boolean", choices=(TRUE, FALSE))
+    if type_ == UNIT:
+        return FiniteStructure(type=type_, lowering="product", choices=(UNIT_VALUE,))
+    if type_ in (INT, STRING):
+        return LiteralStructure(type=type_, lowering="literal")
+    if isinstance(type_, TypeApplication):
+        if _is_product(type_):
+            return FiniteStructure(
+                type=type_,
+                lowering="product",
+                choices=(tuple_alternative(len(type_.arguments)),),
+            )
+        family = _family_of(type_, registry)
+        if family is not None:
+            return FamilyStructure(
+                type=type_,
+                family=family,
+                constructors=tuple(
+                    registry.constructor(constructor)
+                    for constructor in family.constructors
+                ),
+                bindings=bindings,
+            )
+    return LiteralStructure(type=type_, lowering="opaque")
+
+
+def _is_product(type_: TypeApplication) -> bool:
+    """Whether a type application is a built-in product.
+
+    Parameters
+    ----------
+    type_ : TypeApplication
+        The application.
+
+    Returns
+    -------
+    bool
+        True when its constructor is the product of its arity.
+    """
+    if len(type_.arguments) < 2:
+        return False
+    components = tuple(cast(TypeExpr, argument) for argument in type_.arguments)
+    return type_.constructor == product_type(*components).constructor
+
+
+def _family_of(type_: TypeApplication, registry: KernelRegistry) -> FamilyDecl | None:
+    """The family a type application instantiates, if any.
+
+    Parameters
+    ----------
+    type_ : TypeApplication
+        The application.
+    registry : KernelRegistry
+        The registry declaring the families.
+
+    Returns
+    -------
+    FamilyDecl or None
+        The family, or ``None`` for a built-in type constructor.
+    """
+    for family in registry.families.values():
+        if family.type_constructor.id == type_.constructor.id:
+            try:
+                registry.validate_static(type_)
+            except KernelError:
+                return None
+            return family
+    return None
+
+
+__all__ = [
+    "Alternative",
+    "BranchBody",
+    "FALSE",
+    "FamilyStructure",
+    "FiniteStructure",
+    "LiteralStructure",
+    "Lowering",
+    "MatchStructure",
+    "StructureProvider",
+    "TRUE",
+    "UNIT_VALUE",
+    "register_structure_provider",
+    "structure_of",
+    "tuple_alternative",
+]

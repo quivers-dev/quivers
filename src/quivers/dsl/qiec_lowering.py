@@ -107,6 +107,7 @@ from quivers.dsl._deduction_outcomes import (
     declare_outcome_key_computations,
 )
 from quivers.dsl.structural_elaboration import _StructuralElaboration
+from quivers.dsl.patterns.elaboration import _PatternElaboration
 from quivers.dsl.latent_weights import LatentWeightsError, expand_latent_weights
 from quivers.dsl.program_elaboration import (
     LATENT_WEIGHT_HEADS,
@@ -255,6 +256,7 @@ identifier, which names the QVR surface the elaboration reads.
 QIEC_STATEMENT_TYPES = (
     surface.QiecIndexDecl,
     surface.QiecFamilyDecl,
+    surface.QiecPatternSynonymDecl,
     surface.QiecEffectDecl,
     surface.QiecEffectInstanceDecl,
     surface.QiecEffectLawDecl,
@@ -1722,6 +1724,7 @@ class _Elaborator(
     _ProgramElaboration,
     _DeductionElaboration,
     _StructuralElaboration,
+    _PatternElaboration,
 ):
     """Lower one parsed source to a checked kernel module.
 
@@ -1743,6 +1746,12 @@ class _Elaborator(
         self.index_sorts: dict[str, UserIndexSort] = {}
         self.families: dict[str, FamilyDecl] = {}
         self.constructors: dict[str, ConstructorDecl] = {}
+        # For each constructor whose fields bind variables, the variable
+        # constructors each field binds, read by binder patterns.
+        self.constructor_bindings: dict[
+            ConstructorId, tuple[tuple[ConstructorId, ...], ...]
+        ] = {}
+        self._synonym_table: dict[str, surface.QiecPatternSynonymDecl] | None = None
         self.effects: dict[str, EffectDef] = {}
         self.instances: dict[str, NamedEffectInstance] = {}
         self.handlers: dict[str, HandlerDef] = {}
@@ -2019,13 +2028,16 @@ class _Elaborator(
             family_binder_names = {
                 binder.name for binder in (*family.parameters, *family.indices)
             }
+            seen: set[str] = set()
             for position, authored in enumerate(declaration.constructors):
-                if authored.name in self.constructors:
+                if authored.name in seen:
                     self._fail(
                         authored,
-                        f"duplicate constructor name {authored.name!r}",
+                        f"duplicate constructor name {authored.name!r} in family "
+                        f"{declaration.name!r}",
                         code="qiec-index",
                     )
+                seen.add(authored.name)
                 for binder in authored.binders:
                     if binder.name in family_binder_names:
                         self._fail(
@@ -2069,7 +2081,10 @@ class _Elaborator(
                     fields=fields,
                     result_indices=result.arguments[parameter_count:],
                 )
-                self.constructors[authored.name] = constructor
+                key = authored.name
+                if key in self.constructors:
+                    key = f"{declaration.name}.{authored.name}"
+                self.constructors[key] = constructor
 
     def _declare_effect_headers(self) -> None:
         """Collect each effect's name and static telescope.
@@ -3762,40 +3777,28 @@ class _Elaborator(
             form QIEC values do not admit.
         """
         if isinstance(authored, surface.QiecConstructorValue):
-            constructor = self.constructors.get(authored.constructor)
-            if constructor is None:
+            candidates = self._constructor_candidates(authored.constructor)
+            if not candidates:
                 self._fail(
                     authored,
                     f"unknown constructor {authored.constructor!r}",
                     code="qiec-index",
                 )
-            family = self.registry.families[constructor.family]
-            binders = (*family.parameters, *constructor.telescope)
-            if len(authored.static_arguments) != len(binders):
-                self._fail(
-                    authored,
-                    f"constructor {constructor.name!r} expects {len(binders)} "
-                    "static arguments",
-                    code="qiec-kind",
-                )
-            static_arguments = tuple(
-                self._lower_static_argument(argument, binder, scope, static_bindings)
-                for argument, binder in zip(
-                    authored.static_arguments, binders, strict=True
-                )
+            return self._lower_constructor_application(
+                authored,
+                authored.constructor,
+                candidates,
+                authored.static_arguments,
+                authored.fields,
+                scope,
+                context,
+                static_bindings,
+                path,
+                expected,
             )
-            return ConstructorValue(
-                constructor=constructor.id,
-                static_arguments=static_arguments,
-                fields=tuple(
-                    self._lower_value(
-                        value, scope, context, static_bindings, (*path, position)
-                    )
-                    for position, value in enumerate(authored.fields)
-                ),
-                result_type=self._lower_type(
-                    authored.result_type, scope, static_bindings
-                ),
+        if isinstance(authored, surface.QiecAnnotatedValue):
+            return self._lower_annotated_value(
+                authored, scope, context, static_bindings, path, expected
             )
         if isinstance(authored, surface.LetExprVar):
             local = next(
@@ -3807,6 +3810,38 @@ class _Elaborator(
                 None,
             )
             if local is None:
+                candidates, synonym = self._value_name_candidates(authored.name)
+                if candidates and synonym is not None:
+                    self._fail(
+                        authored,
+                        f"{authored.name!r} is both a constructor and a pattern "
+                        "synonym; rename the synonym",
+                        code="qiec-ambiguous",
+                    )
+                if candidates:
+                    return self._lower_constructor_application(
+                        authored,
+                        authored.name,
+                        candidates,
+                        None,
+                        (),
+                        scope,
+                        context,
+                        static_bindings,
+                        path,
+                        expected,
+                    )
+                if synonym is not None:
+                    return self._lower_synonym_value(
+                        authored,
+                        synonym,
+                        (),
+                        scope,
+                        context,
+                        static_bindings,
+                        path,
+                        expected,
+                    )
                 self._fail(authored, f"unbound local {authored.name!r}")
             return Var(local=local)
         if isinstance(authored, surface.LetExprLiteral):
@@ -3929,6 +3964,18 @@ class _Elaborator(
                 result_type=cast(TypeExpr, components[position]),
             )
         if isinstance(authored, surface.LetExprCall):
+            candidates, synonym = self._value_name_candidates(authored.func)
+            if candidates or synonym is not None:
+                return self._lower_named_application(
+                    authored,
+                    candidates,
+                    synonym,
+                    scope,
+                    context,
+                    static_bindings,
+                    path,
+                    expected,
+                )
             if (
                 authored.func in self.distribution_families
                 and authored.func not in _BUILTIN_PRIMITIVES
@@ -4105,8 +4152,12 @@ class _Elaborator(
         self,
         authored: surface.LetExprCall,
         position: int,
+        parameters: int = 1,
     ) -> surface.LetExprLambda:
         """Resolve one inline or locally named lambda argument.
+
+        A constructor, or a constructor applied to some of its fields,
+        stands for the lambda applying it to the rest.
 
         Parameters
         ----------
@@ -4114,11 +4165,14 @@ class _Elaborator(
             Source application, retained for diagnostics.
         position : int
             Zero-based argument position containing the lambda.
+        parameters : int
+            How many curried parameters the lambda takes.
 
         Returns
         -------
         surface.LetExprLambda
-            Inline lambda or the body of a resolved local lambda binding.
+            Inline lambda, the body of a resolved local lambda binding, or
+            the eta-expansion of a constructor.
         """
         if position >= len(authored.args):
             self._fail(
@@ -4133,6 +4187,9 @@ class _Elaborator(
             macro = self._lambda_macros.get(argument.name)
             if macro is not None:
                 return macro
+        expanded = self._constructor_lambda(argument, parameters)
+        if expanded is not None:
+            return expanded
         self._fail(
             argument,
             f"argument {position + 1} of {authored.func!r} must be a lambda",
@@ -4549,7 +4606,7 @@ class _Elaborator(
                 "fold requires a statically known leading extent",
                 code="qiec-primitive",
             )
-        accumulator = self._collection_lambda(authored, 2)
+        accumulator = self._collection_lambda(authored, 2, parameters=2)
         if not isinstance(accumulator.body, surface.LetExprLambda):
             self._fail(
                 accumulator.body,
@@ -6936,6 +6993,10 @@ class _Elaborator(
             )
         if isinstance(authored, surface.QiecCaseComputation):
             return self._lower_case(authored, scope, context, path, static_bindings)
+        if isinstance(authored, surface.QiecPatternBinding | surface.QiecPatternBind):
+            return self._lower_pattern_let(
+                authored, scope, context, path, static_bindings
+            )
         if isinstance(authored, surface.QiecIfComputation):
             condition = self._lower_value(
                 authored.condition,
@@ -7625,194 +7686,6 @@ class _Elaborator(
         if shared is not None:
             body = Bind(binder=shared, first=Return(value=source), then=body)
         return body
-
-    def _lower_case(
-        self,
-        authored: surface.QiecCaseComputation,
-        scope: Telescope,
-        context: CheckContext,
-        path: tuple[str | int, ...],
-        static_bindings: Mapping[str, StaticArgument] | None = None,
-    ) -> Case:
-        """Lower a case analysis, refining each branch.
-
-        Each branch gets its own static scope, whose identity derives
-        from the path, so two branches' skolems can never be confused and
-        a type mentioning one cannot escape its branch.
-
-        Parameters
-        ----------
-        authored : surface.QiecCaseComputation
-            The authored case.
-        scope : Telescope
-            Static binders in scope.
-        context : CheckContext
-            Value bindings in scope.
-        path : tuple[str | int, ...]
-            Structural path, entering each branch's scope identity.
-        static_bindings : Mapping[str, StaticArgument] or None
-            Bindings from an enclosing case refinement.
-
-        Returns
-        -------
-        Case
-            The lowered case.
-
-        Raises
-        ------
-        QiecDiagnosticError
-            If the scrutinee is not an indexed family, a branch names an unknown constructor, coverage is incomplete, or a branch body fails to check.
-        """
-        scrutinee = self._lower_value(
-            authored.scrutinee, scope, context, static_bindings, (*path, "scrutinee")
-        )
-        try:
-            scrutinee_type = infer_value(scrutinee, self.registry, context)
-        except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
-            self._fail_kernel(authored.scrutinee, error, fallback="qiec-index")
-        if not isinstance(scrutinee_type, TypeApplication):
-            self._fail(
-                authored.scrutinee,
-                "case scrutinee is not an indexed-family value",
-                code="qiec-index",
-            )
-        try:
-            family = self.registry.family_for_type(scrutinee_type)
-        except KernelError as error:
-            self._fail(authored.scrutinee, str(error), code="qiec-index")
-        motive_indices = self._lower_telescope(authored.motive.indices, refinable=True)
-        motive_bindings = dict(static_bindings or {})
-        for binder in motive_indices:
-            motive_bindings.pop(binder.name, None)
-        motive = CaseMotive(
-            indices=motive_indices,
-            result_type=self._lower_type(
-                authored.motive.result_type,
-                (*scope, *motive_indices),
-                motive_bindings,
-            ),
-        )
-        parameter_count = len(family.parameters)
-        actual_parameters = scrutinee_type.arguments[:parameter_count]
-        parameter_substitution = instantiate_telescope(
-            family.parameters, actual_parameters
-        )
-        branches: list[CaseBranch] = []
-        for position, authored_branch in enumerate(authored.branches):
-            constructor = self.constructors.get(authored_branch.constructor)
-            if constructor is None or constructor.family != family.id:
-                self._fail(
-                    authored_branch,
-                    f"constructor {authored_branch.constructor!r} does not belong "
-                    f"to {family.name!r}",
-                    code="qiec-coverage",
-                )
-            if len(authored_branch.static_arguments) != len(constructor.telescope):
-                self._fail(
-                    authored_branch,
-                    f"branch {constructor.name!r} expects "
-                    f"{len(constructor.telescope)} static binders",
-                    code="qiec-index",
-                )
-            branch_scope = StaticScopeId.derive(
-                self.source.module_name, path, "branch", position, constructor.id
-            )
-            skolems = constructor_skolems(constructor, branch_scope)
-            authored_binders: list[TelescopeBinder] = []
-            branch_bindings = dict(static_bindings or {})
-            branch_names: set[str] = set()
-            for authored_binder, declared_binder, skolem in zip(
-                authored_branch.static_arguments,
-                constructor.telescope,
-                skolems,
-                strict=True,
-            ):
-                if not isinstance(authored_binder, surface.QiecTypeName):
-                    self._fail(
-                        authored_binder,
-                        "case branch static binders must be plain identifiers",
-                        code="qiec-index",
-                    )
-                if authored_binder.name in branch_names:
-                    self._fail(
-                        authored_binder,
-                        f"duplicate case branch static binder {authored_binder.name!r}",
-                        code="qiec-index",
-                    )
-                branch_names.add(authored_binder.name)
-                authored_binders.append(
-                    self._rename_binder(declared_binder, authored_binder.name)
-                )
-                branch_bindings[authored_binder.name] = skolem
-            local_substitution = instantiate_telescope(constructor.telescope, skolems)
-            substitution = StaticSubstitution(
-                types=(*parameter_substitution.types, *local_substitution.types),
-                indices=(*parameter_substitution.indices, *local_substitution.indices),
-                effects=(*parameter_substitution.effects, *local_substitution.effects),
-            )
-            if len(authored_branch.fields) != len(constructor.fields):
-                self._fail(
-                    authored_branch,
-                    f"branch {constructor.name!r} binds "
-                    f"{len(authored_branch.fields)} fields; expected "
-                    f"{len(constructor.fields)}",
-                    code="qiec-coverage",
-                )
-            branch_context = context.with_static_scope(
-                branch_scope,
-                tuple(
-                    argument.identity
-                    for argument in skolems
-                    if isinstance(
-                        argument, TypeVariable | IndexVariable | EffectVariable
-                    )
-                    and argument.identity is not None
-                ),
-            )
-            fields: list[Local] = []
-            seen_fields: set[str] = set()
-            for authored_field, definition in zip(
-                authored_branch.fields, constructor.fields, strict=True
-            ):
-                if authored_field.name in seen_fields:
-                    self._fail(
-                        authored_field,
-                        f"duplicate case branch field {authored_field.name!r}",
-                        code="qiec-kind",
-                    )
-                seen_fields.add(authored_field.name)
-                expected = substitute_type(definition.type, substitution)
-                if authored_field.type_expr is not None:
-                    annotated = self._lower_type(
-                        authored_field.type_expr,
-                        (*scope, *authored_binders),
-                        branch_bindings,
-                    )
-                    if annotated != expected:
-                        self._fail(
-                            authored_field,
-                            f"branch field has type {annotated!r}, expected {expected!r}",
-                            code="qiec-index",
-                        )
-                local = Local(name=authored_field.name, type=expected)
-                fields.append(local)
-                branch_context = branch_context.extend(local)
-            branches.append(
-                CaseBranch(
-                    constructor=constructor.id,
-                    static_arguments=skolems,
-                    fields=tuple(fields),
-                    body=self._lower_computation(
-                        authored_branch.body,
-                        (*scope, *authored_binders),
-                        branch_context,
-                        (*path, "branch", position, "body"),
-                        branch_bindings,
-                    ),
-                    scope=branch_scope,
-                )
-            )
-        return Case(scrutinee=scrutinee, motive=motive, branches=tuple(branches))
 
     def _rename_binder(
         self,
