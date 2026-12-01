@@ -99,8 +99,9 @@ def _decl_docs(t: _Tree, vid: str) -> tuple[str, ...]:
 
     Doc comments ride the declaration's ``docs`` field as a
     ``doc_comment_group`` vertex whose children are the individual
-    ``doc_comment`` tokens; each line's ``#!`` opener and surrounding
-    whitespace are stripped.
+    ``doc_comment`` tokens; each line's ``#!`` opener, the one space
+    after it, and trailing whitespace are stripped, so a line indented
+    further (the body of a doc-comment example) keeps its indentation.
     """
     group_vid = t.field(vid, "docs")
     if group_vid is None:
@@ -112,7 +113,7 @@ def _decl_docs(t: _Tree, vid: str) -> tuple[str, ...]:
         text = t.text(line_vid)
         if text.startswith("#!"):
             text = text[2:]
-        out.append(text.strip())
+        out.append((text[1:] if text.startswith(" ") else text).rstrip())
     return tuple(out)
 
 

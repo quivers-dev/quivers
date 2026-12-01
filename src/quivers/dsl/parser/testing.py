@@ -42,7 +42,7 @@ _EXAMPLE_HEAD = re.compile(
 
 
 def _docs(t: _Tree, vid: str) -> tuple[str, ...]:
-    """A declaration's doc comment lines, each stripped.
+    """A declaration's doc comment lines, as every declaration keeps them.
 
     Parameters
     ----------
@@ -54,9 +54,13 @@ def _docs(t: _Tree, vid: str) -> tuple[str, ...]:
     Returns
     -------
     tuple[str, ...]
-        The lines without their ``#!`` openers.
+        The lines without their ``#!`` openers, the one space after it, or
+        trailing whitespace.
     """
-    return tuple(line.strip() for line in _raw_docs(t, vid))
+    return tuple(
+        (line[1:] if line.startswith(" ") else line).rstrip()
+        for line in _raw_docs(t, vid)
+    )
 
 
 def _raw_docs(t: _Tree, vid: str) -> tuple[str, ...]:
@@ -87,7 +91,7 @@ def _raw_docs(t: _Tree, vid: str) -> tuple[str, ...]:
 
 
 def _title(text: str) -> str:
-    """A string literal's content, with its escapes resolved.
+    """A string literal's content, its escapes kept as written.
 
     Parameters
     ----------
@@ -97,10 +101,10 @@ def _title(text: str) -> str:
     Returns
     -------
     str
-        The content.
+        The text between the quotes, as every string literal of the AST
+        keeps it.
     """
-    body = text[1:-1] if len(text) >= 2 and text[0] == text[-1] == '"' else text
-    return re.sub(r"\\(.)", r"\1", body)
+    return text[1:-1] if len(text) >= 2 and text[0] == text[-1] == '"' else text
 
 
 def walk_test_decl(t: _Tree, vid: str) -> TestDecl:

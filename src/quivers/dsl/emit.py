@@ -124,6 +124,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprVar,
 )
 from quivers.dsl.ast_nodes.module import Module
+from quivers.dsl.ast_nodes.testing import TestDecl, TestExpect, TestLet
 from quivers.dsl.ast_nodes.objects import (
     ContinuousConstructor,
     DiscreteConstructor,
@@ -280,8 +281,64 @@ def module_to_source(module: Module) -> str:
     EmitError
         If a node in ``module`` has no valid ``.qvr`` surface form.
     """
-    parts = [_emit_statement(stmt, 0) for stmt in module.statements]
-    return "\n\n".join(parts) + "\n"
+    declared = [test for test in module.tests if not test.subject]
+    entries = [
+        (getattr(stmt, "line", 0), 0, index, _emit_statement(stmt, 0))
+        for index, stmt in enumerate(module.statements)
+    ]
+    entries.extend(
+        (test.line, 1, index, _emit_test(test)) for index, test in enumerate(declared)
+    )
+    entries.sort(key=lambda entry: (entry[0] or _LAST, entry[1], entry[2]))
+    return "\n\n".join(entry[3] for entry in entries) + "\n"
+
+
+_LAST = 1 << 62
+"""The sort position of a node with no source line: after every located one."""
+
+
+def _emit_test(test: TestDecl) -> str:
+    """Emit a ``test``, ``property``, or ``example`` declaration.
+
+    A doc-comment example is not emitted here: it is part of the doc
+    comment of the declaration it documents, which keeps its lines.
+
+    Parameters
+    ----------
+    test : TestDecl
+        The declaration.
+
+    Returns
+    -------
+    str
+        Its source, doc comment first.
+    """
+    header = f"{test.kind} {_emit_string(test.name)}{_emit_options(test.options)}"
+    if test.binders:
+        binders = ", ".join(
+            f"{binder.name} : {_emit_qiec_type(binder.type)}"
+            + (
+                " in [" + ", ".join(_emit_let_expr(item) for item in binder.domain) + "]"
+                if binder.domain
+                else ""
+            )
+            for binder in test.binders
+        )
+        header += f" forall ({binders})"
+    lines = [*_doc_lines(test.docs, 0), header + " ="]
+    for step in test.steps:
+        if isinstance(step, TestLet):
+            lines.append(f"{_INDENT}let {step.name} = {_emit_let_expr(step.value)}")
+        elif isinstance(step, TestExpect):
+            suffix = ""
+            if step.exact:
+                suffix = " exactly"
+            elif step.tolerance is not None:
+                suffix = f" within {_emit_let_expr(step.tolerance)}"
+            lines.append(f"{_INDENT}expect {_emit_let_expr(step.subject)}{suffix}")
+        else:
+            raise EmitError(f"emit: unknown test step {type(step).__name__}")
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -294,7 +351,7 @@ def _pad(indent: int) -> str:
 
 
 def _doc_lines(docs: tuple[str, ...], indent: int) -> list[str]:
-    return [f"{_pad(indent)}#! {doc.strip()}" for doc in docs]
+    return [f"{_pad(indent)}#! {doc.rstrip()}" for doc in docs]
 
 
 def _emit_number(value: int | float) -> str:

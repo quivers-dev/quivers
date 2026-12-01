@@ -836,7 +836,8 @@ def _docs(t: _Tree, vid: str) -> tuple[str, ...]:
         if t.kind(child) != "doc_comment":
             continue
         text = t.text(child)
-        result.append((text[2:] if text.startswith("#!") else text).strip())
+        body = text[2:] if text.startswith("#!") else text
+        result.append((body[1:] if body.startswith(" ") else body).rstrip())
     return tuple(result)
 
 

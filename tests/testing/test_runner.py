@@ -16,6 +16,7 @@ import pytest
 
 import quivers.cli.test as cli_test
 from quivers.dsl import ParseError, parse
+from quivers.dsl.emit import module_to_source
 from quivers.testing import ResultCache, run_module, run_paths
 from quivers.testing.cache import code_digest, declaration_digest
 from quivers.testing.runner import ModuleReport, TestResult, check_module
@@ -313,3 +314,16 @@ def test_the_reference_page_examples_run_as_documented(tmp_path: Path) -> None:
     assert f"line {result.expectations[-1].line}: 3 < 3 does not hold" in shown
     assert f"xs = {result.counterexample['xs']}" in shown
     assert f"(shrunk in {result.shrinks} step" in shown
+
+
+@pytest.mark.parametrize("fixture", ["exact_models.qvr", "bits.qvr", "failures.qvr"])
+def test_emitting_a_module_keeps_its_tests_and_doc_examples(fixture: str) -> None:
+    """Formatting a module (the language server re-emits it) loses no test."""
+    original = parse((FIXTURES / fixture).read_text())
+    emitted = module_to_source(original)
+    again = parse(emitted)
+    assert [declaration_digest(test) for test in again.tests] == [
+        declaration_digest(test) for test in original.tests
+    ]
+    assert [test.subject for test in again.tests] == [test.subject for test in original.tests]
+    assert module_to_source(again) == emitted
