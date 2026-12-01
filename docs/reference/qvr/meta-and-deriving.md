@@ -64,7 +64,16 @@ check at its own location, naming the condition and the values it was computed f
 
 ```text
 test.qvr:5:0: [qiec-static-assert] static assertion failed: square(3) == 10 evaluated to false
-(left side 9, right side 10)
+(square returned 9, left side 9, right side 10)
+```
+
+A value is printed the way the module prints it: by its family's `show` instance when it has one.
+The `show` of a [signature](object-languages.md) sort prints through the module's open
+notations, so an assertion over quoted terms reports them as they are written:
+
+```text
+s.qvr:46:0: [qiec-static-assert] static assertion failed: same(twice(), once()) evaluated to
+false (twice returned λx0. x0 x0, once returned λx0. x0, same returned false)
 ```
 
 An assertion that is not a `Bool` is a type error at the assertion.
@@ -210,6 +219,12 @@ A deriving handler receives the family's description, a value of the prelude fam
 Binders, types, and index terms are quoted as `SynBinder`, `SynType`, and `SynIndex` values. A
 family a declaration generates is described from its checked declaration, so a deduction's item
 family is described like a hand-written one [@escot2022practical].
+
+A [signature](object-languages.md)'s sorts are families of the meta phase too, so meta code
+quotes terms of a sort, a family may take a field of a sort, and its derived instances call the
+sort's generated ones: a derived `Show` calls `Sig.S.show`, which prints through the module's open
+notations, and a derived `Hash` calls `Sig.S.hash`. A sort's own `Eq` and `Ord` instances are
+derived like any family's, as in `deriving (Eq, Ord) for Lambda.Term`.
 
 ## Writing a handler
 

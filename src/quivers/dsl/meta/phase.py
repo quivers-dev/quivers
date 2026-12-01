@@ -36,7 +36,7 @@ import torch
 import quivers.dsl.qiec_lowering as lowering
 from quivers._values import HeldValue
 from quivers.dsl.ast_nodes import Module, Statement
-from quivers.dsl.ast_nodes.declarations import DeductionDecl
+from quivers.dsl.ast_nodes.declarations import DeductionDecl, SyntaxDecl
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprCall,
@@ -97,6 +97,8 @@ from quivers.dsl.meta.reflect import (
     syn_type,
 )
 from quivers.dsl.meta.universe import MetaUniverse, MetaValueError
+from quivers.dsl.notation.elaborate import expand_notation
+from quivers.dsl.notation.rendering import SHOW_MEMBER, shown_value
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.canonical import BUILTIN_TYPE_CONSTRUCTORS
 from quivers.qiec.content_hash import tagged_digest
@@ -106,7 +108,14 @@ from quivers.qiec.execution import run_named
 from quivers.qiec.module import QiecModule
 from quivers.qiec.names import MODULE_SEPARATOR, member_name
 from quivers.qiec.serialization import dumps, loads
-from quivers.qiec.terms import Bind, PrimitiveApplication, Return
+from quivers.qiec.terms import (
+    Bind,
+    Call,
+    Computation,
+    Handle,
+    PrimitiveApplication,
+    Return,
+)
 from quivers.qiec.identifiers import FamilyId
 
 
@@ -254,12 +263,16 @@ class _Families(dx.Model):
         Each family by name, with its constructors.
     deduction_items
         Each deduction's name mapped to its item family's name.
+    computations
+        The computations the run-time declarations generate, such as a
+        signature sort's ``Sig.S.show``, by name.
     """
 
     families: Mapping[str, tuple[FamilyDecl, tuple[ConstructorDecl, ...]]] = dx.field(
         opaque=True
     )
     deduction_items: Mapping[str, str] = dx.field(opaque=True)
+    computations: frozenset[str] = dx.field(opaque=True)
 
 
 def has_meta_surface(module: Module) -> bool:
@@ -288,6 +301,11 @@ def has_meta_surface(module: Module) -> bool:
 def expand_meta(module: Module, *, module_name: str, file_path: str) -> MetaExpansion:
     """Run the meta phase of a parsed module.
 
+    The module's quotations are elaborated through its notations first
+    ([`expand_notation`][quivers.dsl.notation.elaborate.expand_notation]),
+    so meta code may quote terms, and the expanded module carries no
+    notation statements.
+
     Parameters
     ----------
     module : Module
@@ -315,6 +333,7 @@ def expand_meta(module: Module, *, module_name: str, file_path: str) -> MetaExpa
     """
     if not has_meta_surface(module):
         return MetaExpansion(module=module)
+    module = expand_notation(module, file_path=file_path)
     return _MetaPhase(module, module_name=module_name, file_path=file_path).run()
 
 
@@ -394,7 +413,7 @@ class _MetaPhase:
         families = (
             self._requested_families()
             if self.requests
-            else _Families(families={}, deduction_items={})
+            else _Families(families={}, deduction_items={}, computations=frozenset())
         )
         wrappers: list[QiecComputationDecl] = []
         assertion_wrappers = [self._assertion_wrapper(item) for item in self.assertions]
@@ -648,26 +667,37 @@ class _MetaPhase:
                 )
 
     def _phase_one_data(self) -> tuple[Statement, ...]:
-        """The module's index sorts and families that exist in the meta phase.
+        """The module's index sorts, signatures, and families of the meta phase.
 
-        A family belongs to the meta phase when every type its constructors
-        mention is a primitive, a builtin type constructor, one of its own
-        binders, an index sort, or another family of the meta phase. A
+        Every index sort and every signature (``syntax``) is in the meta
+        phase, so meta code builds and compares terms of a signature's sorts
+        as run-time code does, and each meta-phase family's ``show``
+        instance comes along (`_show_instances`). A family belongs to the meta phase when every
+        type its constructors mention is a primitive, a builtin type
+        constructor, one of its own binders, an index sort, a signature's
+        sort, or another family of the meta phase. A
         family that mentions a generated family, which exists only once
         its generating declaration is checked, stays at run time.
 
         Returns
         -------
         tuple[Statement, ...]
-            The index declarations and the families of the meta phase, in
-            source order.
+            The index declarations, the signatures and notations, and the
+            families of the meta phase, in source order.
         """
         indices = tuple(s for s in self.runtime if isinstance(s, QiecIndexDecl))
+        syntaxes = tuple(s for s in self.runtime if isinstance(s, SyntaxDecl))
         families = {s.name: s for s in self.runtime if isinstance(s, QiecFamilyDecl)}
         known = (
             PRIMITIVE_TYPE_NAMES
             | frozenset(BUILTIN_TYPE_CONSTRUCTORS)
             | frozenset(declaration.name for declaration in indices)
+            | frozenset(
+                member_name(declaration.name, sort.name)
+                for declaration in syntaxes
+                if isinstance(declaration, SyntaxDecl)
+                for sort in declaration.sorts
+            )
             | frozenset(
                 statement.name
                 for statement in (*self.meta_declarations, *self.library.statements)
@@ -688,13 +718,66 @@ class _MetaPhase:
                 if needed <= (known | admitted):
                     admitted.add(name)
                     changed = True
+        sorts = frozenset(
+            member_name(declaration.name, sort.name)
+            for declaration in syntaxes
+            if isinstance(declaration, SyntaxDecl)
+            for sort in declaration.sorts
+        )
         return (
             *indices,
+            *syntaxes,
             *(
                 family.with_(deriving=())
                 for family in families.values()
                 if family.name in admitted
             ),
+            *self._show_instances(frozenset(admitted) | sorts),
+        )
+
+    def _show_instances(
+        self, families: frozenset[str]
+    ) -> tuple[QiecComputationDecl, ...]:
+        """The run-time ``show`` instances of meta-phase families.
+
+        A family's ``show`` computation (hand-written, or a signature sort's
+        printer through the module's open notations) accompanies the family
+        into the meta phase together with the computations it calls, so a
+        meta value is printed the way the module prints it.
+
+        Parameters
+        ----------
+        families : frozenset[str]
+            The families of the meta phase.
+
+        Returns
+        -------
+        tuple[QiecComputationDecl, ...]
+            The instances and the computations they reach, in source order.
+        """
+        computations = {
+            statement.name: statement
+            for statement in self.runtime
+            if isinstance(statement, QiecComputationDecl)
+        }
+        reached: set[str] = set()
+        pending = [
+            name
+            for family in families
+            if (name := member_name(family, SHOW_MEMBER)) in computations
+        ]
+        while pending:
+            name = pending.pop()
+            if name in reached:
+                continue
+            reached.add(name)
+            pending.extend(
+                callee
+                for node in _nodes(computations[name])
+                if (callee := _called_name(node)) is not None and callee in computations
+            )
+        return tuple(
+            declaration for name, declaration in computations.items() if name in reached
         )
 
     # ------------------------------------------------------------------
@@ -730,6 +813,7 @@ class _MetaPhase:
                 for family in declared.families
             },
             deduction_items=dict(declared.deduction_items),
+            computations=frozenset(declared.computations),
         )
 
     # ------------------------------------------------------------------
@@ -1476,7 +1560,9 @@ class _MetaPhase:
         An instance of a class at a family is the family's member named by
         the class in snake case, as ``Term.eq`` for ``Eq`` at ``Term``. The
         available instances are those the module's deriving requests will
-        generate and those its run-time computations already define.
+        generate, those its run-time computations already define, and those
+        its declarations generate, such as the ``show`` of a signature sort,
+        which prints through the module's open notations.
 
         Parameters
         ----------
@@ -1499,7 +1585,7 @@ class _MetaPhase:
             for statement in self.runtime
             if isinstance(statement, QiecComputationDecl)
         }
-        return frozenset(derived | defined)
+        return frozenset(derived | defined | families.computations)
 
     def _closure(self, roots: Iterable[str]) -> tuple[str, ...]:
         """The source of every meta computation the roots reach.
@@ -2308,12 +2394,68 @@ def _render_value(universe: MetaUniverse, value: HeldValue) -> str:
     return repr(value)
 
 
+def _shown(checked: QiecModule, universe: MetaUniverse, value: HeldValue) -> str:
+    """Render a value the way the module prints it.
+
+    A value whose family has a ``show`` instance in the checked meta module
+    (a derived or hand-written one, or a signature sort's ``Sig.S.show``,
+    which prints through the module's open notations) is printed by
+    running it; the fields of any other constructor value are rendered the
+    same way inside its source-like spelling.
+
+    Parameters
+    ----------
+    checked : QiecModule
+        The checked meta module.
+    universe : MetaUniverse
+        Its universe, for constructor names.
+    value : HeldValue
+        The value.
+
+    Returns
+    -------
+    str
+        The value's text.
+    """
+    if isinstance(value, RuntimeConstructor):
+        shown = shown_value(checked, value)
+        if shown is not None:
+            return shown
+        name = universe.name_of(value)
+        if not value.fields:
+            return name
+        inner = ", ".join(_shown(checked, universe, field) for field in value.fields)
+        return f"{name}({inner})"
+    if isinstance(value, tuple):
+        return "(" + ", ".join(_shown(checked, universe, item) for item in value) + ")"
+    return _render_value(universe, value)
+
+
+def _called_computation(term: Computation) -> str | None:
+    """The computation a lifted binding calls, under any handler around it.
+
+    Parameters
+    ----------
+    term : Computation
+        The binding's computation: a call, or a handler around one.
+
+    Returns
+    -------
+    str | None
+        The called computation's name, or ``None`` for any other term.
+    """
+    while isinstance(term, Handle):
+        term = term.computation
+    return term.name if isinstance(term, Call) else None
+
+
 def _explain(checked: QiecModule, universe: MetaUniverse, wrapper: str) -> str:
     """The values a false assertion was computed from.
 
     The assertion's computation binds each lifted meta call in turn and
-    returns its condition. Each bound value is reported, and, when the
-    condition is a binary primitive, the values of its two operands.
+    returns its condition. The value each call returned is reported and,
+    when the condition is a binary primitive, the values of its two
+    operands, each printed by `_shown`.
 
     Parameters
     ----------
@@ -2338,6 +2480,9 @@ def _explain(checked: QiecModule, universe: MetaUniverse, wrapper: str) -> str:
     while isinstance(term, Bind):
         value = evaluator.evaluate(term.first, environment)
         environment[term.binder] = value
+        called = _called_computation(term.first)
+        if called is not None:
+            parts.append(f"{called} returned {_shown(checked, universe, value)}")
         term = term.then
     if isinstance(term, Return) and isinstance(term.value, PrimitiveApplication):
         operands = term.value.arguments
@@ -2346,8 +2491,8 @@ def _explain(checked: QiecModule, universe: MetaUniverse, wrapper: str) -> str:
                 evaluator.evaluate(Return(value=operand), environment)
                 for operand in operands
             )
-            parts.append(f"left side {_render_value(universe, left)}")
-            parts.append(f"right side {_render_value(universe, right)}")
+            parts.append(f"left side {_shown(checked, universe, left)}")
+            parts.append(f"right side {_shown(checked, universe, right)}")
     return ", ".join(parts)
 
 
