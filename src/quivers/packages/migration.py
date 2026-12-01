@@ -211,6 +211,8 @@ def _origins(interface: PackageInterface) -> dict[str, InterfaceSymbol]:
 
 
 class _Place(dx.Model):
+    """Where a module names a symbol: the name segment's bytes and position."""
+
     start: int
     end: int
     line: int
