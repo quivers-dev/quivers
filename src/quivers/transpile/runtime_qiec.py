@@ -111,6 +111,29 @@ def _qvr_qiec_instance(thunk):
     return _qvr_qiec_call(thunk, (("instance", _qvr_qiec_serials["instance"]),))
 
 
+def _qvr_qiec_mask(instance, thunk):
+    # A mask routes the requests its body makes to one instance past the
+    # innermost handler of that instance: each such request carries one more
+    # skip, and a handler of the instance passes a request with a skip on,
+    # less one, as it passes another instance's request.
+    return _qvr_qiec_call(lambda: _qvr_qiec_masked(instance, thunk()))
+
+
+def _qvr_qiec_masked(instance, computation):
+    current = _qvr_qiec_force(computation)
+    if current[0] == "pure":
+        return current
+    request = current[1]
+    if request["instance"] == instance:
+        request = {**request, "skip": request.get("skip", 0) + 1}
+    resume_effect = current[2]
+    return (
+        "effect",
+        request,
+        lambda value: _qvr_qiec_masked(instance, resume_effect(value)),
+    )
+
+
 def _qvr_qiec_resume(resume, value, parameters):
     return _qvr_qiec_as_computation(resume(value, parameters))
 
@@ -1246,10 +1269,13 @@ def _qvr_qiec_handle(
                 controller, lambda: walk(current[2](value), parameters)
             )
 
-        if request["instance"] != instance:
+        skipped = request["instance"] == instance and request.get("skip", 0) > 0
+        if request["instance"] != instance or skipped:
             forwarded_handler = handler_ref[0]
             forwarded_lifecycle = lifecycle_ref[0]
             forwarded = dict(request)
+            if skipped:
+                forwarded["skip"] = request["skip"] - 1
             forwarded["captures"] = (
                 *request.get("captures", ()),
                 *_qvr_qiec_parameter_captures(manifest, parameters),

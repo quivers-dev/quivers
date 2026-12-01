@@ -1718,6 +1718,24 @@ class IRQiecNewInstance(IRQiecComputation):
     kind: Literal["new_instance"] = "new_instance"
 
 
+class IRQiecMask(IRQiecComputation):
+    """Route one instance's requests past the innermost handler of it.
+
+    Parameters
+    ----------
+    instance
+        The masked instance.
+    body
+        The computation whose requests to the instance skip one handler.
+    kind
+        The discriminator; always ``"mask"``.
+    """
+
+    instance: IRQiecId
+    body: IRQiecComputation
+    kind: Literal["mask"] = "mask"
+
+
 class IRQiecFieldDef(dx.Model):
     """One named, typed field of a constructor.
 
@@ -2248,7 +2266,7 @@ def _callees(node: IRQiecComputation) -> list[str]:
         elif isinstance(item, IRQiecIf):
             visit(item.then)
             visit(item.otherwise)
-        elif isinstance(item, IRQiecNewInstance):
+        elif isinstance(item, IRQiecNewInstance | IRQiecMask):
             visit(item.body)
 
     visit(node)
@@ -2733,6 +2751,11 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             origin=cast(IRQiecSourceOrigin, _convert(value.origin)),
             arguments=cast(tuple[IRQiecValue, ...], _convert(value.arguments)),
         )
+    if isinstance(value, tm.Mask):
+        return IRQiecMask(
+            instance=_id(value.instance),
+            body=cast(IRQiecComputation, _convert(value.body)),
+        )
     if isinstance(value, tm.NewInstance):
         return IRQiecNewInstance(
             instance=_id(value.instance),
@@ -2880,8 +2903,8 @@ def project_for_target(
     UnsupportedConstruct
         If the selected graph needs a native pure application with no target
         representation, a mask that evidence passing did not compile away
-        (no target routes a request past a handler), or an unsupported
-        outcome operation.
+        on a target without handler frames, or an unsupported outcome
+        operation.
     """
     supported = capabilities or capabilities_for_target(target)
     module = first_order_module(module)
@@ -2890,7 +2913,7 @@ def project_for_target(
     projected = module if selected is None else selected.module
     unsupported = [
         *_pure_application_refusals(projected),
-        *_tunnel_refusals(projected),
+        *_tunnel_refusals(projected, supported),
     ]
     if unsupported:
         raise UnsupportedConstruct(f"qvr-{target.removeprefix('qvr-')}", unsupported)
@@ -2920,17 +2943,23 @@ def _pure_application_refusals(module: QiecModule) -> list[str]:
     ]
 
 
-def _tunnel_refusals(module: QiecModule) -> list[str]:
-    """Name the computations of a target projection that keep a mask.
+def _tunnel_refusals(
+    module: QiecModule, capabilities: QiecTargetCapabilities
+) -> list[str]:
+    """Name the computations of a target projection that keep a mask it cannot render.
 
     A mask routes a request past the innermost handler of its instance.
-    Evidence passing compiles a mask over a tail-resumptive handler away;
-    no target renders one that remains.
+    Evidence passing compiles a mask over a tail-resumptive handler away.
+    A target whose runtime renders handler frames renders a remaining mask
+    as a frame that skips one handler (the ``tunnel`` capability); a target
+    without handler frames cannot.
 
     Parameters
     ----------
     module : QiecModule
         The projection.
+    capabilities : QiecTargetCapabilities
+        The target's feature set.
 
     Returns
     -------
@@ -2938,6 +2967,8 @@ def _tunnel_refusals(module: QiecModule) -> list[str]:
         One ``qiec:capability:tunnel:<computation>`` kind per computation
         whose body keeps a mask.
     """
+    if capabilities.supports("tunnel"):
+        return []
     return [
         f"qiec:capability:tunnel:{item.name}"
         for item in module.computations
@@ -3055,6 +3086,7 @@ type QiecFeature = Literal[
     "recursion",
     "resume",
     "local-instance",
+    "tunnel",
     "authored-handler",
     "arithmetic",
     "comparison",
@@ -3224,6 +3256,7 @@ _GENERIC_RUNTIME = QiecTargetCapabilities(
             "recursion",
             "resume",
             "local-instance",
+            "tunnel",
             "authored-handler",
             "arithmetic",
             "comparison",
@@ -3538,6 +3571,9 @@ def _body_features(node: IRQiecComputation) -> set[QiecFeature]:
         elif isinstance(item, IRQiecNewInstance):
             required.add("local-instance")
             visit(item.body)
+        elif isinstance(item, IRQiecMask):
+            required.add("tunnel")
+            visit(item.body)
 
     visit(node)
     return required
@@ -3591,7 +3627,7 @@ def _callees(node: IRQiecComputation) -> set[str]:
     elif isinstance(node, IRQiecIf):
         out.update(_callees(node.then))
         out.update(_callees(node.otherwise))
-    elif isinstance(node, IRQiecNewInstance):
+    elif isinstance(node, IRQiecNewInstance | IRQiecMask):
         out.update(_callees(node.body))
     return out
 
@@ -4326,7 +4362,7 @@ def _handled_ids(node: IRQiecComputation) -> set[str]:
     elif isinstance(node, IRQiecIf):
         out.update(_handled_ids(node.then))
         out.update(_handled_ids(node.otherwise))
-    elif isinstance(node, IRQiecNewInstance):
+    elif isinstance(node, IRQiecNewInstance | IRQiecMask):
         out.update(_handled_ids(node.body))
     return out
 
@@ -4423,6 +4459,7 @@ __all__ = [
     "IRQiecIf",
     "IRQiecCall",
     "IRQiecResume",
+    "IRQiecMask",
     "IRQiecNewInstance",
     "IRQiecFieldDef",
     "IRQiecFamilyDecl",

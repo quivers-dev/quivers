@@ -73,6 +73,22 @@ function _qvr_qiec_instance(thunk)
     _qvr_qiec_serials["instance"] += 1
     return _qvr_qiec_call(thunk, Any[Any["instance", _qvr_qiec_serials["instance"]]], false)
 end
+# A mask routes the requests its body makes to one instance past the innermost
+# handler of that instance: each such request carries one more skip, and a handler
+# of the instance passes a request with a skip on, less one, as it passes another
+# instance's request.
+function _qvr_qiec_masked(instance, comp)
+    current = _qvr_qiec_force(comp)
+    current isa _QvrQiecPure && return current
+    request = current.request
+    if request["instance"] == instance
+        request = copy(request)
+        request["skip"] = get(request, "skip", 0) + 1
+    end
+    resume_effect = current.continuation
+    return _QvrQiecEffect(request, value -> _qvr_qiec_masked(instance, resume_effect(value)))
+end
+_qvr_qiec_mask(instance, thunk) = _qvr_qiec_call(() -> _qvr_qiec_masked(instance, thunk()), Any[], false)
 _qvr_qiec_resume(resume, value, parameters) = _qvr_qiec_as_computation(resume(value, parameters))
 function _qvr_qiec_if(condition, then, otherwise)
     condition = _qvr_qiec_value(condition)
@@ -684,6 +700,7 @@ function _qvr_qiec_handle(comp, instance, manifest, static_arguments, computatio
             return _qvr_qiec_finalize(_qvr_qiec_validate_computation(result, get(handler, "output_validator", nothing), "handler output type"), lifecycle_ref[1])
         end
         request = current.request
+        skipped = request["instance"] == instance && get(request, "skip", 0) > 0
         for (captured_controller, state) in zip(get(request, "handler_captures", Any[]), get(request, "handler_states", Any[]))
             if captured_controller === controller
                 controller["restore"](state)
@@ -694,6 +711,7 @@ function _qvr_qiec_handle(comp, instance, manifest, static_arguments, computatio
             forwarded_handler = handler_ref[1]
             forwarded_lifecycle = lifecycle_ref[1]
             forwarded = copy(request)
+            skipped && (forwarded["skip"] = request["skip"] - 1)
             forwarded["captures"] = Any[get(request, "captures", Any[])..., _qvr_qiec_parameter_captures(manifest, parameters)...]
             forwarded["handler_captures"] = _qvr_qiec_unique(Any[get(request, "handler_captures", Any[])..., controller])
             forwarded["handler_states"] = Any[captured["capture"]() for captured in forwarded["handler_captures"]]
@@ -704,7 +722,7 @@ function _qvr_qiec_handle(comp, instance, manifest, static_arguments, computatio
                 _qvr_qiec_with_ambient(controller, () -> walk(current.continuation(value), parameters))
             end)
         end
-        request["instance"] != instance && return forward()
+        (request["instance"] != instance || skipped) && return forward()
         clauses = get(handler, "operations", Dict())
         operation = request["operation"]
         request["effect"] == manifest["effect"] || error("QIEC request and installed handler effect disagree")
