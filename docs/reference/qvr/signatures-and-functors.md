@@ -34,6 +34,27 @@ all of them. A family without constructors, a computation without a body, or a d
 rules outside a signature is refused (`signature-item`): it specifies an item and declares nothing.
 In a module, `family T : Type = U` names the type `U`, and every use of `T` reads `U`.
 
+### Laws
+
+An `equations` block states laws over the signature's abstract families and the computations
+between them, in the equation syntax of [theories](theories.md). They form the signature's
+theory, and every module that matches the signature is checked as a model of it once the program
+is compiled: each law at every assignment when the module's families are finite, with a refused
+law named together with the assignment and both sides' values (`signature-mismatch`). A module
+whose families are not finite owes the laws as *assumed*, which
+[`check_signature_laws`][quivers.dsl.check_signature_laws] reports.
+
+<!-- compile: false -->
+```qvr
+signature Monoid
+    family T : Type
+    define unit() : T !{}
+    define plus(x : T, y : T) : T !{}
+    equations
+        left_unit : plus(unit, x) = x
+        right_unit : plus(x, unit) = x
+```
+
 ## Structures and ascription
 
 `module M` with an indented body declares a module inside a module: its declarations are private
