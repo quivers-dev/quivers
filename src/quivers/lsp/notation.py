@@ -38,7 +38,13 @@ from quivers.dsl.notation.enforest import (
     ParseNode,
     ParseUse,
 )
-from quivers.dsl.notation.hygiene import CoreAntiquote, core_term
+from quivers.dsl.notation.hygiene import (
+    CoreAntiquote,
+    CoreApply,
+    CoreBinding,
+    CoreNode,
+    core_term,
+)
 from quivers.dsl.notation.syntax_values import SyntaxValue
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.names import split_module
@@ -226,17 +232,16 @@ def notation_hover(
 
 
 def _splices(quoted: Quoted) -> bool:
-    pending = [quoted.core]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, CoreAntiquote):
-            return True
-        for name in type(node).__field_specs__:
-            value = getattr(node, name)
-            if isinstance(value, tuple):
-                pending.extend(item for item in value if isinstance(item, dx.Model))
-            elif isinstance(value, dx.Model) and name == "body":
-                pending.append(value)
+    return _core_splices(quoted.core)
+
+
+def _core_splices(core: CoreNode) -> bool:
+    if isinstance(core, CoreAntiquote):
+        return True
+    if isinstance(core, CoreBinding):
+        return _core_splices(core.body)
+    if isinstance(core, CoreApply):
+        return any(_core_splices(argument) for argument in core.args)
     return False
 
 
