@@ -31,12 +31,19 @@ from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.evaluator import Evaluator, RuntimeConstructor
-from quivers.qiec.identifiers import ConstructorId, FamilyId
+from quivers.qiec.identifiers import ConstructorId, FamilyId, TypeId
 from quivers.qiec.module import QiecModule, validate_module
 from quivers.qiec.names import member_name
 from quivers.qiec.numbers import host_index, host_real
 from quivers.qiec.terms import ConstructorValue, LiteralValue, Return, Value
-from quivers.qiec.types import INT, REAL, STRING, TypeApplication, TypeExpr
+from quivers.qiec.types import (
+    INT,
+    REAL,
+    STRING,
+    TypeApplication,
+    TypeConstructorRef,
+    TypeExpr,
+)
 from quivers.structural.binding import BOUND_VAR
 from quivers.structural.signature import Signature, Term, TermArg
 
@@ -101,13 +108,9 @@ def _data_type(signature: Signature, sort: str) -> TypeExpr:
     -------
     TypeExpr
         ``Int`` for an index sort; for a data sort the type of its
-        vocabulary's values, ``String`` when it declares none.
-
-    Raises
-    ------
-    SignatureFamilyError
-        If a data sort's vocabulary mixes value types, which no single
-        field type holds.
+        vocabulary's values, ``String`` when it declares none, and a
+        nominal type named after the sort when its vocabulary mixes value
+        types, which computations pass along but cannot inspect.
     """
     declared = signature.sorts[sort]
     if declared.kind == "index":
@@ -116,9 +119,11 @@ def _data_type(signature: Signature, sort: str) -> TypeExpr:
     if not kinds:
         return STRING
     if len(kinds) > 1:
-        raise SignatureFamilyError(
-            f"signature {signature.name!r}: data sort {sort!r} mixes "
-            f"{sorted(kinds)} values; a family field holds one value type"
+        return TypeApplication(
+            constructor=TypeConstructorRef(
+                id=TypeId.derive("signature", signature.name, "data", sort),
+                name=member_name(signature.name, sort),
+            )
         )
     return {"string": STRING, "integer": INT, "float": REAL}[kinds.pop()]
 
@@ -471,13 +476,15 @@ class SignatureFamilies(ValueModel):
         assert isinstance(result, RuntimeConstructor)
         return result
 
-    def term(self, value: RuntimeConstructor) -> Term:
-        """The structural term of a runtime value.
+    def term(self, value: RuntimeConstructor, sort: str | None = None) -> Term:
+        """The structural term of a runtime value, checked against the families.
 
         Parameters
         ----------
         value : RuntimeConstructor
             A value of one of the families.
+        sort : str or None
+            The sort the value must have; its own type's sort when omitted.
 
         Returns
         -------
@@ -487,9 +494,23 @@ class SignatureFamilies(ValueModel):
         Raises
         ------
         SignatureFamilyError
-            If a constructor does not belong to the families.
+            If a constructor does not belong to the families, a node has
+            another sort than its position requires, or a field has the
+            wrong kind of value.
         """
+        if sort is None:
+            found = self.sort_of_type(value.result_type)
+            if found is None:
+                raise SignatureFamilyError(
+                    f"a value is not of a family of signature {self.signature.name!r}"
+                )
+            sort = found
         if value.constructor in self._variable_ids:
+            if self._variable_ids[value.constructor] != sort:
+                raise SignatureFamilyError(
+                    f"a variable of sort {self._variable_ids[value.constructor]!r} "
+                    f"stands where sort {sort!r} is required"
+                )
             (index,) = value.fields
             return Term(op=BOUND_VAR, args=(host_index(index, "a variable's index"),))
         declared = self._by_id.get(value.constructor)
@@ -499,29 +520,47 @@ class SignatureFamilies(ValueModel):
                 f"{self.signature.name!r}'s"
             )
         constructor = self.signature.constructor(declared.name)
+        if constructor.codomain != sort:
+            raise SignatureFamilyError(
+                f"constructor {declared.name!r} of sort {constructor.codomain!r} "
+                f"stands where sort {sort!r} is required"
+            )
+        if len(value.fields) != constructor.arity:
+            raise SignatureFamilyError(
+                f"constructor {declared.name!r} has {len(value.fields)} fields, "
+                f"declared {constructor.arity}"
+            )
         arguments: list[TermArg] = []
-        for field, sort in zip(value.fields, constructor.domain, strict=True):
-            kind = self.signature.sorts[sort].kind
+        for field, field_sort in zip(value.fields, constructor.domain, strict=True):
+            kind = self.signature.sorts[field_sort].kind
             if kind == "object":
                 if not isinstance(field, RuntimeConstructor):
-                    raise SignatureFamilyError(f"field of sort {sort!r} is not a term")
-                arguments.append(self.term(field))
+                    raise SignatureFamilyError(
+                        f"a field of sort {field_sort!r} is not a term"
+                    )
+                arguments.append(self.term(field, field_sort))
                 continue
-            value_type = _data_type(self.signature, sort)
+            value_type = _data_type(self.signature, field_sort)
             if value_type == STRING:
                 if not isinstance(field, str):
                     raise SignatureFamilyError(
-                        f"field of sort {sort!r} is not a string"
+                        f"a field of sort {field_sort!r} is not a string"
                     )
                 arguments.append(field)
             elif value_type == INT:
-                arguments.append(host_index(field, f"a field of sort {sort!r}"))
+                if isinstance(field, RuntimeConstructor):
+                    raise SignatureFamilyError(
+                        f"a field of sort {field_sort!r} is not an integer"
+                    )
+                arguments.append(host_index(field, f"a field of sort {field_sort!r}"))
             elif isinstance(field, torch.Tensor):
-                arguments.append(host_real(field, f"a field of sort {sort!r}"))
-            elif isinstance(field, float):
+                arguments.append(host_real(field, f"a field of sort {field_sort!r}"))
+            elif isinstance(field, float | int | str) and not isinstance(field, bool):
                 arguments.append(field)
             else:
-                raise SignatureFamilyError(f"field of sort {sort!r} is not a real")
+                raise SignatureFamilyError(
+                    f"a field of sort {field_sort!r} holds {type(field).__name__}"
+                )
         return Term(op=declared.name, args=tuple(arguments))
 
     def sort_of_type(self, type_: TypeExpr) -> str | None:

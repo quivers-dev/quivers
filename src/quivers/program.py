@@ -30,7 +30,11 @@ from quivers.qiec.entries import (
 )
 from quivers.qiec.execution import ExecutionDiagnostic, ExecutionFailure
 from quivers.qiec.module import QiecModule
-from quivers.qiec.structural_runtime import structural_runtime_configuration
+from quivers.qiec.structural_runtime import (
+    host_arguments,
+    host_result,
+    structural_runtime_configuration,
+)
 
 
 class Program(nn.Module):
@@ -173,7 +177,11 @@ class Program(nn.Module):
 
         The invocation is the one ``qvr run`` and the REPL's ``:run``
         make, through [`invoke_entry`][quivers.qiec.entries.invoke_entry],
-        with the same validation, providers, trace, and error codes.
+        with the same validation, providers, trace, and error codes. A
+        value of a signature's sort family is a structural
+        [`Term`][quivers.structural.Term] on this side: a term given for a
+        family parameter is converted to the family's value, and a family
+        value returned is converted back to a term.
 
         Parameters
         ----------
@@ -205,17 +213,19 @@ class Program(nn.Module):
             module, and otherwise as
             [`invoke_entry`][quivers.qiec.entries.invoke_entry] raises.
         """
-        return invoke_entry(
-            self._checked_module(),
+        module = self._checked_module()
+        run = invoke_entry(
+            module,
             name,
-            arguments,
+            host_arguments(module, self, name, arguments),
             data=data,
             sites=sites,
             static_arguments=static_arguments,
-            runtime=structural_runtime_configuration(self._checked_module(), self),
+            runtime=structural_runtime_configuration(module, self),
             fuel=fuel,
             seed=seed,
         )
+        return run.with_(value=host_result(module, self, run.value))
 
     @property
     def morphism(self) -> Morphism | ContinuousMorphism | nn.Module | None:

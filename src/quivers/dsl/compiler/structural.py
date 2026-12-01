@@ -1157,16 +1157,8 @@ class _StructuralMixin:
             modules_owned=modules_owned,
         )
         if support_limit is not None:
-            from quivers.qiec.structural_runtime import FiniteDecoderSupport
-
             try:
-                support = FiniteDecoderSupport.complete(
-                    dec,
-                    sort=dec._resolve_sort(None),
-                    max_candidates=support_limit,
-                    qualified=True,
-                )
-                dec._qiec_finite_support = support._prepared
+                dec.bound_support(support_limit)
             except (TypeError, ValueError, RuntimeError, dx.ValidationError) as error:
                 raise CompileError(
                     f"decoder {decl.name!r} cannot prepare complete support: {error}",
