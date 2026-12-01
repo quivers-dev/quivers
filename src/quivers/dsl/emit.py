@@ -40,6 +40,17 @@ from quivers.dsl.ast_nodes.meta import (
     StaticAssertDecl,
 )
 from quivers.dsl.ast_nodes.judgments import JudgmentDecl
+from quivers.dsl.ast_nodes.theories import (
+    ModelDecl,
+    TheoryDecl,
+    TheoryExpr,
+    TheoryHiding,
+    TheoryInstantiation,
+    TheoryRef,
+    TheoryRenaming,
+    TheorySum,
+    ViewDecl,
+)
 from quivers.dsl.ast_nodes.modules import ImportDecl
 from quivers.dsl.ast_nodes.qiec import DerivingClass
 from quivers.dsl.ast_nodes.declarations import (
@@ -1296,6 +1307,12 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         return _emit_syntax(stmt, indent)
     if isinstance(stmt, JudgmentDecl):
         return _emit_judgment(stmt, indent)
+    if isinstance(stmt, TheoryDecl):
+        return _emit_theory(stmt, indent)
+    if isinstance(stmt, ViewDecl):
+        return _emit_view(stmt, indent)
+    if isinstance(stmt, ModelDecl):
+        return _emit_model(stmt, indent)
     if isinstance(stmt, EncoderDecl):
         return _emit_encoder(stmt, indent)
     if isinstance(stmt, DecoderDecl):
@@ -2365,6 +2382,169 @@ def _emit_judgment(decl: JudgmentDecl, indent: int) -> str:
             f"{pad1}{head} : {body}{_emit_object_term(rule.conclusion)}"
             f"{_emit_pragma(rule.options)}"
         )
+    return "\n".join(lines)
+
+
+def _emit_theory_expr(expression: TheoryExpr, nested: bool = False) -> str:
+    """Render a theory expression.
+
+    Parameters
+    ----------
+    expression : TheoryExpr
+        The expression.
+    nested : bool
+        Whether it is an operand of a larger expression, where a sum,
+        renaming, or hiding is parenthesized.
+
+    Returns
+    -------
+    str
+        Its source text.
+
+    Raises
+    ------
+    EmitError
+        If the expression is of an unknown form.
+    """
+    if isinstance(expression, TheoryRef):
+        return expression.name
+    if isinstance(expression, TheoryInstantiation):
+        arguments = ", ".join(
+            f"{a.parameter} := {a.theory}" + (f" via {a.view}" if a.view else "")
+            for a in expression.arguments
+        )
+        return f"{expression.theory}[{arguments}]"
+    if isinstance(expression, TheoryRenaming):
+        renames = ", ".join(f"{r.source} => {r.target}" for r in expression.renames)
+        text = f"{_emit_theory_expr(expression.theory, True)} renaming ({renames})"
+    elif isinstance(expression, TheoryHiding):
+        text = (
+            f"{_emit_theory_expr(expression.theory, True)} hiding "
+            f"({', '.join(expression.names)})"
+        )
+    elif isinstance(expression, TheorySum):
+        text = " + ".join(_emit_theory_expr(s, True) for s in expression.summands)
+        if expression.shared:
+            text += " over " + ", ".join(expression.shared)
+    else:
+        raise EmitError(f"emit: unknown theory expression {type(expression).__name__!r}")
+    return f"({text})" if nested else text
+
+
+def _emit_theory(decl: TheoryDecl, indent: int) -> str:
+    """Render a ``theory`` declaration.
+
+    Parameters
+    ----------
+    decl : TheoryDecl
+        The declaration.
+    indent : int
+        Its indentation level.
+
+    Returns
+    -------
+    str
+        Its source text.
+    """
+    lines = _doc_lines(decl.docs, indent)
+    head = f"theory {decl.name}"
+    if decl.parameters:
+        head += "[" + ", ".join(f"{p.name} : {p.theory}" for p in decl.parameters) + "]"
+    if decl.value is not None:
+        head += f" = {_emit_theory_expr(decl.value)}"
+    lines.append(f"{_pad(indent)}{head}")
+    pad1 = _pad(indent + 1)
+    for include in decl.includes:
+        lines.append(
+            f"{pad1}include {_emit_theory_expr(include.theory)}"
+            f"{_emit_options(include.options)}"
+        )
+    if decl.sorts:
+        lines.append(f"{pad1}sorts " + ", ".join(s.name for s in decl.sorts))
+    if decl.operations:
+        lines.append(f"{pad1}operations")
+        pad2 = _pad(indent + 2)
+        for operation in decl.operations:
+            inputs = ", ".join(operation.inputs)
+            arrow = f"{inputs} -> " if inputs else "-> "
+            lines.append(f"{pad2}{operation.name} : {arrow}{operation.output}")
+    if decl.equations or decl.assume_terminating:
+        lines.append(f"{pad1}equations{_emit_options(decl.equation_options)}")
+        pad2 = _pad(indent + 2)
+        for equation in decl.equations:
+            relation = "~>" if equation.oriented else "="
+            lines.append(
+                f"{pad2}{equation.name} : {_emit_object_term(equation.left)} "
+                f"{relation} {_emit_object_term(equation.right)}"
+            )
+        if decl.assume_terminating:
+            lines.append(f"{pad2}assume terminating")
+    return "\n".join(lines)
+
+
+def _emit_view(decl: ViewDecl, indent: int) -> str:
+    """Render a ``view`` declaration.
+
+    Parameters
+    ----------
+    decl : ViewDecl
+        The declaration.
+    indent : int
+        Its indentation level.
+
+    Returns
+    -------
+    str
+        Its source text.
+    """
+    lines = _doc_lines(decl.docs, indent)
+    lines.append(f"{_pad(indent)}view {decl.name} : {decl.domain} -> {decl.codomain}")
+    pad1 = _pad(indent + 1)
+    for mapping in decl.mappings:
+        lines.append(
+            f"{pad1}{_emit_object_term(mapping.source)} => "
+            f"{_emit_object_term(mapping.target)}"
+        )
+    if decl.assumptions:
+        lines.append(
+            f"{pad1}assume " + ", ".join(a.equation for a in decl.assumptions)
+        )
+    return "\n".join(lines)
+
+
+def _emit_model(decl: ModelDecl, indent: int) -> str:
+    """Render a ``model`` declaration.
+
+    Parameters
+    ----------
+    decl : ModelDecl
+        The declaration.
+    indent : int
+        Its indentation level.
+
+    Returns
+    -------
+    str
+        Its source text.
+
+    Raises
+    ------
+    EmitError
+        If the declaration is neither interpreted nor constructed.
+    """
+    lines = _doc_lines(decl.docs, indent)
+    if decl.construction is not None:
+        lines.append(
+            f"{_pad(indent)}model {decl.name} = {decl.construction} {decl.source} "
+            f"along {decl.view}"
+        )
+        return "\n".join(lines)
+    if decl.theory is None:
+        raise EmitError(f"emit: model {decl.name!r} has neither a theory nor a construction")
+    lines.append(f"{_pad(indent)}model {decl.name} of {decl.theory}")
+    pad1 = _pad(indent + 1)
+    for interpretation in decl.interpretations:
+        lines.append(f"{pad1}{interpretation.symbol} = {interpretation.value}")
     return "\n".join(lines)
 
 

@@ -306,6 +306,27 @@ from quivers.dsl.ast_nodes.objects import (
     ObjectSlash,
 )
 
+from quivers.dsl.ast_nodes.theories import (
+    ModelDecl,
+    ModelInterpretationDecl,
+    THEORY_STATEMENT_TYPES,
+    TheoryArgument,
+    TheoryDecl,
+    TheoryExpr,
+    TheoryHiding,
+    TheoryIncludeDecl,
+    TheoryInstantiation,
+    TheoryOperationDecl,
+    TheoryParameterDecl,
+    TheoryRef,
+    TheoryRename,
+    TheoryRenaming,
+    TheorySortDecl,
+    TheorySum,
+    ViewAssumptionDecl,
+    ViewDecl,
+    ViewMappingDecl,
+)
 from quivers.dsl.ast_nodes.rows import (
     LetExprCaseBranch,
     LetExprCaseValue,
@@ -322,6 +343,25 @@ from quivers.dsl.ast_nodes.rows import (
 )
 
 __all__ = [
+    "ModelDecl",
+    "ModelInterpretationDecl",
+    "THEORY_STATEMENT_TYPES",
+    "TheoryArgument",
+    "TheoryDecl",
+    "TheoryExpr",
+    "TheoryHiding",
+    "TheoryIncludeDecl",
+    "TheoryInstantiation",
+    "TheoryOperationDecl",
+    "TheoryParameterDecl",
+    "TheoryRef",
+    "TheoryRename",
+    "TheoryRenaming",
+    "TheorySortDecl",
+    "TheorySum",
+    "ViewAssumptionDecl",
+    "ViewDecl",
+    "ViewMappingDecl",
     "TestBinder",
     "TestDecl",
     "TestExpect",

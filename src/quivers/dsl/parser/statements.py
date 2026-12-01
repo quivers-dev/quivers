@@ -80,6 +80,7 @@ from quivers.dsl.parser.object_terms import (
     walk_syntax_equations,
 )
 from quivers.dsl.parser.options import _walk_option_block, _walk_option_value
+from quivers.dsl.parser.theories import THEORY_WALKERS
 from quivers.dsl.parser.program_steps import (
     _walk_program_param,
     _walk_program_step,
@@ -177,6 +178,8 @@ def _walk_statement(t: _Tree, vid: str) -> Statement | list[Statement]:
             docs=_decl_docs(t, vid),
             pragma=_walk_lexicon_pragma,
         )
+    if k in THEORY_WALKERS:
+        return THEORY_WALKERS[k](t, vid, docs=_decl_docs(t, vid))
     if k == "encoder_decl":
         return _walk_encoder_decl(t, vid, line, col)
     if k == "decoder_decl":

@@ -32,6 +32,7 @@ from quivers.dsl.ast_nodes import (
     ExprIdent,
     LossDecl,
     Module,
+    ModelDecl,
     MorphismDecl,
     MorphismInitFamily,
     ProgramDecl,
@@ -41,10 +42,13 @@ from quivers.dsl.ast_nodes import (
     SyntaxDecl,
     JudgmentDecl,
     Statement,
+    TheoryDecl,
+    ViewDecl,
     ObjectDecl,
     ObjectExpr,
 )
 from quivers.dsl.latent_weights import LatentWeightsError, expand_latent_weights
+from quivers.dsl.theories import TheoryError, TheoryLayer
 from quivers.dsl.structure_terms import (
     StructureEncodingError,
     StructureLayer,
@@ -219,6 +223,7 @@ class Compiler(
         self._qiec_module_name = module_name
         self._qiec_file_path = file_path
         self._structures = StructureLayer()
+        self._theory_layer = TheoryLayer()
         for statement in module.statements:
             if isinstance(statement, ImportDecl | OpenDecl):
                 raise CompileError(
@@ -956,6 +961,7 @@ class Compiler(
         for stmt in self._module.statements:
             self._compile_statement(stmt)
         self._finish_object_languages(tuple(self._module.statements))
+        self._finish_theories()
         qiec_module = self.qiec_module
         if (
             qiec_module is not None
@@ -976,6 +982,7 @@ class Compiler(
         program.syntaxes = getattr(self, "_signatures", {})
         program.theories = getattr(self, "_theories", {})
         program.judgments = getattr(self, "_judgments", {})
+        program.theory_layer = self._theory_layer
         program.encoders = getattr(self, "_encoders", {})
         program.decoders = getattr(self, "_decoders", {})
         program.losses = getattr(self, "_loss_registry", None)
@@ -1360,6 +1367,7 @@ class Compiler(
                     self._program_decls[stmt.name] = stmt
                 continue
             self._compile_statement(stmt)
+        self._finish_theories()
         env: dict = {}
         env["__algebra__"] = self._algebra
         qiec_module = self.qiec_module
@@ -1399,6 +1407,25 @@ class Compiler(
             for name in names:
                 env.setdefault(name, statement)
         return env
+
+    def _finish_theories(self) -> None:
+        """Check the module's theories, views, and models.
+
+        Runs once every statement is compiled, against the checked QIEC
+        core, whose types and computations interpret the models.
+
+        Raises
+        ------
+        CompileError
+            At the first theory, view, model, or inclusion the theory layer
+            refuses.
+        """
+        if not self._theory_layer.declarations:
+            return
+        try:
+            self._theory_layer.check(self.qiec_module)
+        except TheoryError as error:
+            raise CompileError(error.message, error.line, error.col) from error
 
     def _compile_statement(self, stmt: Statement) -> None:
         """Dispatch to the appropriate statement compiler."""
@@ -1441,6 +1468,8 @@ class Compiler(
             self._compile_decoder(stmt)
         elif isinstance(stmt, LossDecl):
             self._compile_loss(stmt)
+        elif isinstance(stmt, TheoryDecl | ViewDecl | ModelDecl):
+            self._theory_layer.add(stmt)
         else:
             raise CompileError(f"unknown statement type: {type(stmt).__name__}")
 
