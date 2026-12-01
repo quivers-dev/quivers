@@ -53,8 +53,13 @@ from quivers.qiec.checking import (
     infer_computation,
     infer_value,
 )
-from quivers.qiec.effects import EMPTY_ROW
-from quivers.qiec.identifiers import ComputationId, ConstructorId, StaticScopeId
+from quivers.qiec.effects import EMPTY_ROW, render_row
+from quivers.qiec.identifiers import (
+    ComputationId,
+    ConstructorId,
+    EffectInstanceId,
+    StaticScopeId,
+)
 from quivers.qiec.kinds import DATA_ROW, Telescope, TypeBinder
 from quivers.qiec.rows import (
     RowCombination,
@@ -620,6 +625,32 @@ def _row_structure(
 
 
 register_structure_provider(_row_structure)
+
+
+def _arrow_rows(type_: TypeExpr, names: Mapping[EffectInstanceId, str]) -> str:
+    """The effect rows of a type's arrows, in the surface spelling.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A parameter or argument type.
+    names : Mapping[EffectInstanceId, str]
+        The source name of each instance.
+
+    Returns
+    -------
+    str
+        The row of each arrow in the type, outermost first, separated by
+        commas; ``!{}`` for a type with no arrow.
+    """
+    rows: list[str] = []
+    pending: list[TypeExpr] = [type_]
+    while pending:
+        current = pending.pop(0)
+        if isinstance(current, FunctionType):
+            rows.append(render_row(current.effects, names))
+            pending.extend((current.parameter, current.result))
+    return ", ".join(rows) if rows else "!{}"
 
 
 class _RowElaboration:
@@ -1889,16 +1920,45 @@ class _RowElaboration:
             self._value_type(value, context, argument)
             for value, argument in zip(arguments, authored.arguments, strict=True)
         )
-        substitution = substitution.with_(
-            effect_rows=match_function_rows(expectations, actual)
-        )
+        for position, (expected, found) in enumerate(
+            zip(expectations, actual, strict=True)
+        ):
+            try:
+                substitute_row(
+                    signature.effects,
+                    substitution.with_(
+                        effect_rows=match_function_rows((expected,), (found,))
+                    ),
+                )
+            except ValueError:
+                names = self.registry.instance_names
+                self._fail(
+                    authored.arguments[position],
+                    f"argument {position + 1} of {signature.name!r} is a "
+                    f"function with effects {_arrow_rows(found, names)}, which "
+                    f"the parameter's {_arrow_rows(expected, names)} does not "
+                    "allow: an open row cannot take an instance it lacks",
+                    code="qiec-row",
+                )
+        try:
+            substitution = substitution.with_(
+                effect_rows=match_function_rows(expectations, actual)
+            )
+            effects = substitute_row(signature.effects, substitution)
+        except ValueError as error:
+            self._fail(
+                authored,
+                f"the function arguments of {signature.name!r} give its row "
+                f"variables no common binding: {error}",
+                code="qiec-row",
+            )
         return Call(
             callee=signature.id,
             name=signature.name,
             static_arguments=statics,
             arguments=arguments,
             result_type=substitute_type(signature.result, substitution),
-            effects=substitute_row(signature.effects, substitution),
+            effects=effects,
             origin=self._origin(authored, path, "call"),
         )
 

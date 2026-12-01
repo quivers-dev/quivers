@@ -310,3 +310,30 @@ def test_a_function_without_a_known_type_names_its_polymorphic_type() -> None:
         "    return 0.0\n"
     )
     assert "forall a. a -> a" in error.message
+
+
+def test_a_function_performing_a_lacked_instance_is_refused_at_the_argument() -> None:
+    error = _refused(
+        """
+effect Robust
+    shrink : Real -> Real
+
+instance robust : Robust
+
+define caller_fn(x : Real) : Real !{robust} =
+    let y <- perform robust.shrink(x)
+    return y
+
+define sealed(f : Real -> Real !{| rho lacks robust}) : Real !{| rho lacks robust} =
+    let y <- f(1.0)
+    return y
+
+define leaky() : Real !{robust} =
+    let r <- sealed(caller_fn)
+    return r
+"""
+    )
+    assert error.code == "qiec-row"
+    assert (error.line, error.column) == (16, 20)
+    assert "!{robust : Robust}" in str(error)
+    assert "!{rho \\ robust}" in str(error)
