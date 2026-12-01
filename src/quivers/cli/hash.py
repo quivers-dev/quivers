@@ -32,6 +32,7 @@ from quivers.qiec.content_hash import (
     ModuleContent,
 )
 from quivers.qiec.serialization import JsonValue
+from quivers.qiec.structures import STRUCTURE_KINDS
 
 _KINDS: tuple[DeclarationKind, ...] = (
     "family",
@@ -42,6 +43,7 @@ _KINDS: tuple[DeclarationKind, ...] = (
     "distribution",
     "instance",
     "index-sort",
+    *STRUCTURE_KINDS,
 )
 
 
