@@ -1,0 +1,571 @@
+"""Compile signature equations and judgment declarations, and discharge lexicons.
+
+A signature's ``equations`` block becomes a `SignatureTheory`, checked when
+the signature compiles: every equation is resolved against the signature,
+oriented rules must terminate (by a path order or a recorded assumption)
+and be confluent, and each law is assigned its decision procedure. The
+``judgment`` declarations over one signature become one `JudgmentSystem`,
+mode-checked as it is built.
+
+A judgment declared with ``[lexicon=G]`` checks the logical form of every
+lexical entry of the deduction ``G`` at compile time: the judgment must
+type it in the empty context. A logical form is read as a term of the
+judgment's signature: a call ``C(...)`` of a constructor, a string or
+integer as a data leaf, and, for a constructor whose argument binds
+variables, the names of those variables written just before that argument,
+as in ``Lam(x, App(f, x))``. An ill-typed entry is a compile error at the
+entry, with the constraint that could not be solved.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+
+from quivers.dsl import ast_nodes as surface
+from quivers.dsl.compiler._prelude import CompileError
+from quivers.structural.binding import BOUND_VAR
+from quivers.structural.egraph import CostModel, SaturationError
+from quivers.structural.judgments import (
+    ContextValue,
+    JudgmentArgument,
+    JudgmentError,
+    JudgmentFailure,
+    JudgmentForm,
+    JudgmentRule,
+    JudgmentSystem,
+    build_atom,
+)
+from quivers.structural.patterns import (
+    Metavariable,
+    PatternApplication,
+    PatternError,
+    PatternVariable,
+    resolve,
+)
+from quivers.structural.rewriting import (
+    Equation,
+    RewriteError,
+    Strategy,
+    make_equation,
+)
+from quivers.structural.signature import Signature, Term, TermArg, bound_var
+from quivers.structural.theory import SignatureTheory
+
+_EQUATION_OPTIONS = frozenset({"strategy", "cost", "typing"})
+_JUDGMENT_OPTIONS = frozenset({"lexicon"})
+_RULE_OPTIONS = frozenset({"weight"})
+
+
+def _option_name(entry: surface.OptionEntry, owner: str) -> str:
+    """The bare name an option is set to.
+
+    Parameters
+    ----------
+    entry : OptionEntry
+        The option.
+    owner : str
+        What declares it, for diagnostics.
+
+    Returns
+    -------
+    str
+        The name.
+
+    Raises
+    ------
+    CompileError
+        If the value is not a name.
+    """
+    if not isinstance(entry.value, surface.OptionName):
+        raise CompileError(
+            f"{owner}: option {entry.key!r} takes a name", entry.line, entry.col
+        )
+    return entry.value.value
+
+
+def compile_theory(
+    declaration: surface.SignatureDecl, signature: Signature
+) -> SignatureTheory | None:
+    """Check a signature's equations and build its theory.
+
+    Parameters
+    ----------
+    declaration : SignatureDecl
+        The source signature.
+    signature : Signature
+        Its runtime form.
+
+    Returns
+    -------
+    SignatureTheory or None
+        The theory, or ``None`` when the signature declares no equations.
+
+    Raises
+    ------
+    CompileError
+        If an option is unknown or malformed, an equation does not resolve,
+        is ill-sorted, or is outside the pattern fragment, or the theory
+        fails a check; the error is located at the equation or the block.
+    """
+    if not declaration.equations:
+        if declaration.assume_terminating or declaration.equation_options:
+            raise CompileError(
+                f"signature {declaration.name!r}: an equations block declares at "
+                "least one equation",
+                declaration.line,
+                declaration.col,
+            )
+        return None
+    owner = f"signature {declaration.name!r}"
+    strategy = Strategy.INNERMOST
+    cost: CostModel | None = None
+    typing: str | None = None
+    for entry in declaration.equation_options:
+        if entry.key not in _EQUATION_OPTIONS:
+            raise CompileError(
+                f"{owner}: unknown equations option {entry.key!r}; the options are "
+                f"{sorted(_EQUATION_OPTIONS)}",
+                entry.line,
+                entry.col,
+            )
+        value = _option_name(entry, owner)
+        if entry.key == "strategy":
+            try:
+                strategy = Strategy(value)
+            except ValueError as error:
+                raise CompileError(
+                    f"{owner}: strategy {value!r} is not one of "
+                    f"{[s.value for s in Strategy]}",
+                    entry.line,
+                    entry.col,
+                ) from error
+        elif entry.key == "cost":
+            if value not in ("size", "depth"):
+                raise CompileError(
+                    f"{owner}: extraction cost {value!r} is not size or depth",
+                    entry.line,
+                    entry.col,
+                )
+            cost = CostModel(kind=value)
+        else:
+            typing = value
+    equations: list[Equation] = []
+    seen: set[str] = set()
+    for item in declaration.equations:
+        if item.name in seen:
+            raise CompileError(
+                f"{owner}: equation {item.name!r} is declared twice",
+                item.line,
+                item.col,
+            )
+        seen.add(item.name)
+        try:
+            left = resolve(item.left, signature)
+            right = resolve(item.right, signature)
+            if not isinstance(
+                left, PatternApplication | Metavariable | PatternVariable
+            ) or not isinstance(
+                right, PatternApplication | Metavariable | PatternVariable
+            ):
+                raise PatternError("an equation relates terms, not data values")
+            equations.append(
+                make_equation(
+                    item.name,
+                    left,
+                    right,
+                    signature,
+                    oriented=item.oriented,
+                    line=item.line,
+                    col=item.col,
+                )
+            )
+        except (PatternError, RewriteError) as error:
+            raise CompileError(
+                f"{owner}: equation {item.name!r}: {error}", item.line, item.col
+            ) from error
+    try:
+        return SignatureTheory(
+            signature,
+            equations,
+            assume_terminating=declaration.assume_terminating,
+            strategy=strategy,
+            cost=cost,
+            typing=typing,
+        )
+    except (RewriteError, SaturationError) as error:
+        raise CompileError(str(error), declaration.line, declaration.col) from error
+
+
+def judgment_signature(
+    declaration: surface.JudgmentDecl, signatures: Mapping[str, Signature]
+) -> Signature:
+    """The one signature whose sorts a judgment's arguments use.
+
+    Parameters
+    ----------
+    declaration : JudgmentDecl
+        The judgment.
+    signatures : Mapping of str to Signature
+        The module's signatures.
+
+    Returns
+    -------
+    Signature
+        The signature.
+
+    Raises
+    ------
+    CompileError
+        If no signature, or more than one, declares every argument sort.
+    """
+    wanted = {
+        argument.argument if argument.sort == "Context" else argument.sort
+        for argument in declaration.arguments
+    }
+    owners = [
+        signature for signature in signatures.values() if wanted <= set(signature.sorts)
+    ]
+    if len(owners) != 1:
+        found = sorted(s.name for s in owners)
+        raise CompileError(
+            f"judgment {declaration.name!r}: its sorts {sorted(s for s in wanted if s)} "
+            f"must all belong to one signature, found {found or 'none'}",
+            declaration.line,
+            declaration.col,
+        )
+    return owners[0]
+
+
+def _form(declaration: surface.JudgmentDecl) -> JudgmentForm:
+    """The judgment form of a declaration.
+
+    Parameters
+    ----------
+    declaration : JudgmentDecl
+        The judgment.
+
+    Returns
+    -------
+    JudgmentForm
+        Its moded arguments.
+
+    Raises
+    ------
+    CompileError
+        If a context has no entry sort or another sort takes one.
+    """
+    arguments = []
+    for argument in declaration.arguments:
+        if argument.sort == "Context":
+            if argument.argument is None:
+                raise CompileError(
+                    f"judgment {declaration.name!r}: context {argument.name!r} "
+                    "names its entry sort, as in `Context[Type]`",
+                    declaration.line,
+                    declaration.col,
+                )
+            arguments.append(
+                JudgmentArgument(
+                    name=argument.name,
+                    sort=argument.argument,
+                    mode=argument.mode,
+                    context=True,
+                )
+            )
+            continue
+        if argument.argument is not None:
+            raise CompileError(
+                f"judgment {declaration.name!r}: sort {argument.sort!r} takes no "
+                "argument; only `Context[T]` does",
+                declaration.line,
+                declaration.col,
+            )
+        arguments.append(
+            JudgmentArgument(name=argument.name, sort=argument.sort, mode=argument.mode)
+        )
+    return JudgmentForm(name=declaration.name, arguments=tuple(arguments))
+
+
+def compile_judgments(
+    declarations: Sequence[surface.JudgmentDecl],
+    signatures: Mapping[str, Signature],
+) -> dict[str, JudgmentSystem]:
+    """Build and mode-check the judgment systems of a module.
+
+    Judgments over one signature form one system, so a rule of one may use
+    another as a premise.
+
+    Parameters
+    ----------
+    declarations : Sequence of JudgmentDecl
+        The module's judgments.
+    signatures : Mapping of str to Signature
+        Its signatures.
+
+    Returns
+    -------
+    dict of str to JudgmentSystem
+        Each judgment's system, by judgment name.
+
+    Raises
+    ------
+    CompileError
+        If a judgment is ill-formed or ill-moded, located at its rule or
+        declaration.
+    """
+    groups: dict[str, list[surface.JudgmentDecl]] = {}
+    owners: dict[str, Signature] = {}
+    for declaration in declarations:
+        signature = judgment_signature(declaration, signatures)
+        owners[signature.name] = signature
+        groups.setdefault(signature.name, []).append(declaration)
+    systems: dict[str, JudgmentSystem] = {}
+    for name, group in groups.items():
+        signature = owners[name]
+        forms = {declaration.name: _form(declaration) for declaration in group}
+        rules: list[JudgmentRule] = []
+        for declaration in group:
+            for option in declaration.options:
+                if option.key not in _JUDGMENT_OPTIONS:
+                    raise CompileError(
+                        f"judgment {declaration.name!r}: unknown option {option.key!r}",
+                        option.line,
+                        option.col,
+                    )
+            for rule in declaration.rules:
+                rules.append(_rule(declaration, rule, forms, signature))
+        try:
+            system = JudgmentSystem(signature, tuple(forms.values()), tuple(rules))
+        except JudgmentError as error:
+            located = _locate(error, group)
+            raise CompileError(str(error), located[0], located[1]) from error
+        for declaration in group:
+            systems[declaration.name] = system
+    return systems
+
+
+def _locate(
+    error: JudgmentError, group: Sequence[surface.JudgmentDecl]
+) -> tuple[int, int]:
+    """The source position of the rule a judgment error names.
+
+    Parameters
+    ----------
+    error : JudgmentError
+        The error.
+    group : Sequence of JudgmentDecl
+        The judgments checked together.
+
+    Returns
+    -------
+    tuple of int
+        The rule's line and column, or the first declaration's.
+    """
+    text = str(error)
+    for declaration in group:
+        for rule in declaration.rules:
+            if f"rule {rule.name!r}" in text:
+                return rule.line, rule.col
+    return group[0].line, group[0].col
+
+
+def _rule(
+    declaration: surface.JudgmentDecl,
+    rule: surface.JudgmentRuleDecl,
+    forms: Mapping[str, JudgmentForm],
+    signature: Signature,
+) -> JudgmentRule:
+    """Build one rule from its written atoms.
+
+    Parameters
+    ----------
+    declaration : JudgmentDecl
+        Its judgment.
+    rule : JudgmentRuleDecl
+        The rule.
+    forms : Mapping of str to JudgmentForm
+        The judgments of its system.
+    signature : Signature
+        The signature.
+
+    Returns
+    -------
+    JudgmentRule
+        The rule.
+
+    Raises
+    ------
+    CompileError
+        If an atom does not resolve or the rule concludes another judgment.
+    """
+    owner = f"judgment {declaration.name!r}, rule {rule.name!r}"
+    weight = 0.0
+    for option in rule.options:
+        if option.key not in _RULE_OPTIONS:
+            raise CompileError(
+                f"{owner}: unknown rule option {option.key!r}", option.line, option.col
+            )
+        if not isinstance(option.value, surface.OptionNumber):
+            raise CompileError(
+                f"{owner}: weight is a log weight number", option.line, option.col
+            )
+        weight = float(option.value.value)
+    try:
+        premises = tuple(build_atom(p, forms, signature) for p in rule.premises)
+        conclusion = build_atom(rule.conclusion, forms, signature)
+    except JudgmentError as error:
+        raise CompileError(f"{owner}: {error}", rule.line, rule.col) from error
+    if conclusion.judgment != declaration.name:
+        raise CompileError(
+            f"{owner}: a rule of {declaration.name!r} concludes "
+            f"{declaration.name!r}, not {conclusion.judgment!r}",
+            rule.line,
+            rule.col,
+        )
+    return JudgmentRule(
+        name=rule.name,
+        premises=premises,
+        conclusion=conclusion,
+        schematic=rule.schematic,
+        weight=weight,
+        line=rule.line,
+        col=rule.col,
+    )
+
+
+def logical_form(
+    node: surface.LetExprNode,
+    signature: Signature,
+    scope: tuple[str, ...] = (),
+) -> TermArg:
+    """Read a lexical entry's logical form as a term of a signature.
+
+    Parameters
+    ----------
+    node : LetExprNode
+        The logical form.
+    signature : Signature
+        The signature.
+    scope : tuple of str
+        The bound variable names in scope, outermost first.
+
+    Returns
+    -------
+    TermArg
+        The term, or a data leaf.
+
+    Raises
+    ------
+    JudgmentFailure
+        If the form is not a term of the signature.
+    """
+    if isinstance(node, surface.LetExprString):
+        return node.value
+    if isinstance(node, surface.LetExprLiteral):
+        if not node.integral:
+            raise JudgmentFailure("a logical form's number must be an integer")
+        return int(node.value)
+    if isinstance(node, surface.LetExprVar):
+        if node.name in scope:
+            return bound_var(scope[::-1].index(node.name))
+        constructor = signature.constructors.get(node.name)
+        if constructor is not None and not constructor.arity:
+            return Term(op=node.name)
+        raise JudgmentFailure(
+            f"{node.name!r} is neither a bound variable nor a nullary constructor of "
+            f"signature {signature.name!r}"
+        )
+    if isinstance(node, surface.LetExprCall):
+        constructor = signature.constructors.get(node.func)
+        if constructor is None:
+            raise JudgmentFailure(
+                f"{node.func!r} is not a constructor of signature {signature.name!r}"
+            )
+        written = list(node.args)
+        arguments: list[TermArg] = []
+        for position in range(constructor.arity):
+            names: list[str] = []
+            for _ in constructor.bound_at(position):
+                if not written or not isinstance(written[0], surface.LetExprVar):
+                    raise JudgmentFailure(
+                        f"{node.func!r} binds variables at argument {position + 1}; "
+                        "write their names before it"
+                    )
+                head = written.pop(0)
+                assert isinstance(head, surface.LetExprVar)
+                names.append(head.name)
+            if not written:
+                raise JudgmentFailure(
+                    f"{node.func!r} takes {constructor.arity} arguments"
+                )
+            value = logical_form(written.pop(0), signature, scope + tuple(names))
+            arguments.append(value)
+        if written:
+            raise JudgmentFailure(f"{node.func!r} takes {constructor.arity} arguments")
+        return Term(op=node.func, args=tuple(arguments))
+    raise JudgmentFailure(
+        f"a {type(node).__name__} is not part of a logical form over a signature"
+    )
+
+
+def discharge_lexicon(
+    judgment: str,
+    system: JudgmentSystem,
+    deduction: surface.DeductionDecl,
+) -> None:
+    """Type every lexical entry of a deduction in the empty context.
+
+    Parameters
+    ----------
+    judgment : str
+        The typing judgment.
+    system : JudgmentSystem
+        Its system.
+    deduction : DeductionDecl
+        The deduction whose lexicon it checks.
+
+    Raises
+    ------
+    CompileError
+        If an entry's logical form is not a term or has no typing, located
+        at the entry, with the constraint that could not be solved.
+    """
+    form = system.forms[judgment]
+    contexts = [a for a in form.arguments if a.context]
+    if len(form.arguments) != 3 or len(contexts) != 1:
+        raise CompileError(
+            f"judgment {judgment!r} checks a lexicon as Ty(ctx, term, type)",
+            deduction.line,
+            deduction.col,
+        )
+    for entry in deduction.lexicon:
+        words = ", ".join(repr(w) for w in entry.words)
+        try:
+            term = logical_form(entry.lf, system.signature)
+            if not isinstance(term, Term) or term.op == BOUND_VAR:
+                raise JudgmentFailure("a logical form is a closed term")
+            arguments: list[ContextValue | Term | None] = []
+            for argument in form.arguments:
+                if argument.context:
+                    arguments.append(ContextValue(entries=()))
+                elif argument.mode == "in":
+                    arguments.append(term)
+                else:
+                    arguments.append(None)
+            system.infer(judgment, *arguments)
+        except JudgmentFailure as error:
+            raise CompileError(
+                f"deduction {deduction.name!r}: lexicon entry for {words} has no "
+                f"derivation in judgment {judgment!r}: {error}",
+                entry.line,
+                entry.col,
+            ) from error
+
+
+__all__ = [
+    "compile_judgments",
+    "compile_theory",
+    "discharge_lexicon",
+    "judgment_signature",
+    "logical_form",
+]

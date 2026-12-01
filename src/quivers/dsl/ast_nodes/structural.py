@@ -13,6 +13,7 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes._shared import OptionEntry
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
+from quivers.structural.patterns import PatternSyntax
 
 
 class SortVocabLiteral(dx.Model):
@@ -92,6 +93,21 @@ class ConstructorDecl(dx.Model):
             The sorts, in order.
         """
         return tuple(argument.sort for argument in self.arguments)
+
+
+class EquationDecl(dx.Model):
+    """One equation of a signature: ``name : lhs = rhs`` or ``lhs ~> rhs``.
+
+    The sides are written second-order terms whose names are resolved
+    against the signature when the theory is checked.
+    """
+
+    name: str
+    left: PatternSyntax
+    right: PatternSyntax
+    oriented: bool = False
+    line: int = 0
+    col: int = 0
 
 
 class VertexKindDecl(dx.Model):
@@ -213,6 +229,7 @@ __all__ = [
     "BoundVariableDecl",
     "ArgumentDecl",
     "ConstructorDecl",
+    "EquationDecl",
     "VertexKindDecl",
     "EdgeKindDecl",
     "SortDim",

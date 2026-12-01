@@ -8,6 +8,7 @@ via the `_Tree` view, and emits a fully constructed AST node.
 from __future__ import annotations
 
 from quivers.dsl.ast_nodes import (
+    EquationDecl,
     ArgumentDecl,
     BoundVariableDecl,
     BundleDecl,
@@ -74,6 +75,10 @@ from quivers.dsl.parser._helpers import (
 )
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_expr, _walk_let_arith, _walk_type
+from quivers.dsl.parser.object_terms import (
+    walk_judgment_decl,
+    walk_signature_equations,
+)
 from quivers.dsl.parser.options import _walk_option_block, _walk_option_value
 from quivers.dsl.parser.program_steps import (
     _walk_program_param,
@@ -157,6 +162,15 @@ def _walk_statement(t: _Tree, vid: str) -> Statement | list[Statement]:
         return _walk_deduction_decl(t, vid, line, col)
     if k == "signature_decl":
         return _walk_signature_decl(t, vid, line, col)
+    if k == "judgment_decl":
+        return walk_judgment_decl(
+            t,
+            vid,
+            line,
+            col,
+            docs=_decl_docs(t, vid),
+            pragma=_walk_lexicon_pragma,
+        )
     if k == "encoder_decl":
         return _walk_encoder_decl(t, vid, line, col)
     if k == "decoder_decl":
@@ -672,6 +686,9 @@ def _walk_signature_decl(t: _Tree, vid: str, line: int, col: int) -> SignatureDe
     params = tuple(t.text(c) for c in t.fields(vid, "params"))
     sorts: list[SortDecl] = []
     constructors: list[ConstructorDecl] = []
+    equations: list[EquationDecl] = []
+    options_found: list[OptionEntry] = []
+    assume_terminating = False
     vertex_kinds: list[VertexKindDecl] = []
     edge_kinds: list[EdgeKindDecl] = []
     for child in t.positional(vid):
@@ -684,6 +701,11 @@ def _walk_signature_decl(t: _Tree, vid: str, line: int, col: int) -> SignatureDe
             for c in t.positional(child):
                 if t.kind(c) == "constructor_decl":
                     constructors.append(_walk_constructor_decl(t, c))
+        elif ck == "signature_equations":
+            found, equation_options, assumed = walk_signature_equations(t, child)
+            equations.extend(found)
+            options_found.extend(equation_options)
+            assume_terminating = assume_terminating or assumed
         elif ck == "signature_vertex_kinds":
             for v in t.positional(child):
                 if t.kind(v) == "vertex_kind_decl":
@@ -697,6 +719,9 @@ def _walk_signature_decl(t: _Tree, vid: str, line: int, col: int) -> SignatureDe
         params=params,
         sorts=tuple(sorts),
         constructors=tuple(constructors),
+        equations=tuple(equations),
+        equation_options=tuple(options_found),
+        assume_terminating=assume_terminating,
         vertex_kinds=tuple(vertex_kinds),
         edge_kinds=tuple(edge_kinds),
         docs=_decl_docs(t, vid),

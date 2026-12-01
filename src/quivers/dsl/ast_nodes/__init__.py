@@ -252,9 +252,15 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecWeightedTotal,
     QiecValueParameter,
 )
+from quivers.dsl.ast_nodes.judgments import (
+    JudgmentArgumentDecl,
+    JudgmentDecl,
+    JudgmentRuleDecl,
+)
 from quivers.dsl.ast_nodes.structural import (
     ArgumentDecl,
     BoundVariableDecl,
+    EquationDecl,
     ConstructorDecl,
     EdgeKindDecl,
     EncoderInitRule,
@@ -302,6 +308,7 @@ __all__ = [
     "AxisSpec",
     "ArgumentDecl",
     "BoundVariableDecl",
+    "EquationDecl",
     "BindStep",
     "CallStep",
     "BundleDecl",
@@ -515,6 +522,9 @@ __all__ = [
     "SchemaParameter",
     "SequentRule",
     "SignatureDecl",
+    "JudgmentArgumentDecl",
+    "JudgmentDecl",
+    "JudgmentRuleDecl",
     "SortDecl",
     "SortDim",
     "SortVocabLiteral",

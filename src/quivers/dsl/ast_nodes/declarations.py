@@ -51,6 +51,7 @@ from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.program_steps import DrawArg, ProgramStep
 from quivers.dsl.ast_nodes.structural import (
     ConstructorDecl,
+    EquationDecl,
     EdgeKindDecl,
     EncoderInitRule,
     EncoderMessageRule,
@@ -531,6 +532,9 @@ class SignatureDecl(Statement):
     constructors: tuple[ConstructorDecl, ...] = ()
     vertex_kinds: tuple[VertexKindDecl, ...] = ()
     edge_kinds: tuple[EdgeKindDecl, ...] = ()
+    equations: tuple[EquationDecl, ...] = ()
+    equation_options: tuple[OptionEntry, ...] = ()
+    assume_terminating: bool = False
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0

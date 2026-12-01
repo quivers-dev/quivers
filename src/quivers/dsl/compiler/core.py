@@ -39,6 +39,7 @@ from quivers.dsl.ast_nodes import (
     RuleDecl,
     SchemaDecl,
     SignatureDecl,
+    JudgmentDecl,
     Statement,
     ObjectDecl,
     ObjectExpr,
@@ -918,6 +919,7 @@ class Compiler(
         self._specialize_data_objects()
         for stmt in self._module.statements:
             self._compile_statement(stmt)
+        self._finish_object_languages(tuple(self._module.statements))
         qiec_module = self.qiec_module
         program = self._compile_exports()
         # Attach the compiler's deduction and posterior registries to
@@ -926,6 +928,8 @@ class Compiler(
         program.deductions = getattr(self, "_deductions", {})
         program.posteriors = getattr(self, "_posteriors", {})
         program.signatures = getattr(self, "_signatures", {})
+        program.theories = getattr(self, "_theories", {})
+        program.judgments = getattr(self, "_judgments", {})
         program.encoders = getattr(self, "_encoders", {})
         program.decoders = getattr(self, "_decoders", {})
         program.losses = getattr(self, "_loss_registry", None)
@@ -1348,6 +1352,8 @@ class Compiler(
             self._compile_deduction(stmt)
         elif isinstance(stmt, SignatureDecl):
             self._compile_signature(stmt)
+        elif isinstance(stmt, JudgmentDecl):
+            self._compile_judgment(stmt)
         elif isinstance(stmt, EncoderDecl):
             self._compile_encoder(stmt)
         elif isinstance(stmt, DecoderDecl):

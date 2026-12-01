@@ -15,7 +15,9 @@ import torch.nn as nn
 
 from quivers.dsl.ast_nodes import (
     DecoderDecl,
+    DeductionDecl,
     EncoderDecl,
+    JudgmentDecl,
     LossDecl,
     OptionEntry,
     OptionList,
@@ -51,6 +53,14 @@ from quivers.structural.signature import (
     SortVocabEntry,
     VertexKind,
 )
+from quivers.dsl._object_languages import (
+    compile_judgments,
+    compile_theory,
+    discharge_lexicon,
+)
+from quivers.structural.judgments import JudgmentSystem
+from quivers.structural.rewriting import RewriteError
+from quivers.structural.theory import SignatureTheory
 from quivers.dsl.compiler._prelude import (
     CompileError,
     _decode_vocab_literal,
@@ -591,7 +601,76 @@ class _StructuralMixin:
                 decl.col,
             )
 
-        self._signatures[decl.name] = _signature_from_declaration(decl)
+        signature = _signature_from_declaration(decl)
+        self._signatures[decl.name] = signature
+        if not hasattr(self, "_theories"):
+            self._theories: dict[str, SignatureTheory] = {}
+        theory = compile_theory(decl, signature)
+        if theory is not None:
+            self._theories[decl.name] = theory
+
+    def _compile_judgment(self, decl: JudgmentDecl) -> None:
+        """Collect a judgment declaration; judgments compile together.
+
+        Parameters
+        ----------
+        decl : JudgmentDecl
+            The judgment.
+        """
+        if not hasattr(self, "_judgment_decls"):
+            self._judgment_decls: list[JudgmentDecl] = []
+        self._judgment_decls.append(decl)
+
+    def _finish_object_languages(self, statements: tuple[object, ...]) -> None:
+        """Build the judgments, bind them to theories, and check lexicons.
+
+        Parameters
+        ----------
+        statements : tuple
+            The module's statements, for the deductions a judgment checks.
+
+        Raises
+        ------
+        CompileError
+            If a judgment is ill-formed or ill-moded, a theory's typing
+            judgment is missing, or a checked lexical entry has no typing.
+        """
+        declarations = getattr(self, "_judgment_decls", [])
+        signatures = getattr(self, "_signatures", {})
+        self._judgments: dict[str, JudgmentSystem] = compile_judgments(
+            declarations, signatures
+        )
+        for name, theory in getattr(self, "_theories", {}).items():
+            try:
+                theory.attach_judgments(self._judgments)
+            except RewriteError as error:
+                raise CompileError(str(error)) from error
+        deductions = {
+            statement.name: statement
+            for statement in statements
+            if isinstance(statement, DeductionDecl)
+        }
+        for declaration in declarations:
+            for option in declaration.options:
+                if option.key != "lexicon":
+                    continue
+                if not isinstance(option.value, OptionName):
+                    raise CompileError(
+                        f"judgment {declaration.name!r}: lexicon names a deduction",
+                        option.line,
+                        option.col,
+                    )
+                deduction = deductions.get(option.value.value)
+                if deduction is None:
+                    raise CompileError(
+                        f"judgment {declaration.name!r}: no deduction "
+                        f"{option.value.value!r} to check",
+                        option.line,
+                        option.col,
+                    )
+                discharge_lexicon(
+                    declaration.name, self._judgments[declaration.name], deduction
+                )
 
     def _resolve_dim(
         self,
