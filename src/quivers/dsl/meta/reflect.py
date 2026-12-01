@@ -21,6 +21,7 @@ from collections.abc import Sequence
 from quivers.dsl.ast_nodes import Statement
 from quivers.dsl.ast_nodes.testing import TestBinder, TestDecl, TestExpect
 from quivers.dsl.ast_nodes.let_expressions import (
+    LetBinaryOperator,
     LetExprBinOp,
     LetExprBool,
     LetExprCall,
@@ -1135,25 +1136,31 @@ class _Reader:
             If the value is not a quoted value.
         """
         name, fields = self._case(value)
-        at = {"line": self.line, "col": self.col}
         if name == "ValueVar":
-            return LetExprVar(name=read_string(fields[0]), **at)
+            return LetExprVar(name=read_string(fields[0]), line=self.line, col=self.col)
         if name == "ValueInt":
-            return LetExprLiteral(value=read_int(fields[0]), integral=True, **at)
+            return LetExprLiteral(
+                value=read_int(fields[0]), integral=True, line=self.line, col=self.col
+            )
         if name == "ValueReal":
-            return LetExprLiteral(value=read_real(fields[0]), **at)
+            return LetExprLiteral(
+                value=read_real(fields[0]), line=self.line, col=self.col
+            )
         if name == "ValueBool":
-            return LetExprBool(value=read_bool(fields[0]), **at)
+            return LetExprBool(value=read_bool(fields[0]), line=self.line, col=self.col)
         if name == "ValueString":
-            return LetExprString(value=read_string(fields[0]), **at)
+            return LetExprString(
+                value=read_string(fields[0]), line=self.line, col=self.col
+            )
         if name == "ValueUnit":
-            return LetExprUnit(**at)
+            return LetExprUnit(line=self.line, col=self.col)
         if name == "ValueBinary":
             return LetExprBinOp(
                 op=_binary_operator(read_string(fields[0])),
                 left=self.value(fields[1]),
                 right=self.value(fields[2]),
-                **at,
+                line=self.line,
+                col=self.col,
             )
         if name == "ValueUnary":
             operator = read_string(fields[0])
@@ -1162,25 +1169,35 @@ class _Reader:
             return LetExprUnaryOp(
                 op="-" if operator == "-" else "not",
                 operand=self.value(fields[1]),
-                **at,
+                line=self.line,
+                col=self.col,
             )
         if name == "ValueCall":
             return LetExprCall(
                 func=read_string(fields[0]),
                 args=tuple(self.value(a) for a in self.seq(fields[1])),
-                **at,
+                line=self.line,
+                col=self.col,
             )
         if name == "ValueTuple":
             return LetExprTuple(
-                items=tuple(self.value(item) for item in self.seq(fields[0])), **at
+                items=tuple(self.value(item) for item in self.seq(fields[0])),
+                line=self.line,
+                col=self.col,
             )
         if name == "ValueProject":
             return LetExprIndex(
                 array=self.value(fields[0]),
                 indices=(
-                    LetExprLiteral(value=read_int(fields[1]), integral=True, **at),
+                    LetExprLiteral(
+                        value=read_int(fields[1]),
+                        integral=True,
+                        line=self.line,
+                        col=self.col,
+                    ),
                 ),
-                **at,
+                line=self.line,
+                col=self.col,
             )
         if name == "ValueConstruct":
             constructor, statics, arguments, result = fields
@@ -1189,14 +1206,19 @@ class _Reader:
                     constructor=read_string(constructor),
                     static_arguments=tuple(self.static(s) for s in self.seq(statics)),
                     fields=tuple(self.value(a) for a in self.seq(arguments)),
-                    **at,
+                    line=self.line,
+                    col=self.col,
                 ),
                 type_expr=self.type_(result),
-                **at,
+                line=self.line,
+                col=self.col,
             )
         if name == "ValueLambda":
             return LetExprLambda(
-                param=read_string(fields[0]), body=self.value(fields[1]), **at
+                param=read_string(fields[0]),
+                body=self.value(fields[1]),
+                line=self.line,
+                col=self.col,
             )
         raise ReflectionError(f"{name} is not a value")
 
@@ -1262,15 +1284,19 @@ class _Reader:
             not a call or a request.
         """
         name, fields = self._case(value)
-        at = {"line": self.line, "col": self.col}
         if name == "CompReturn":
-            return QiecReturnComputation(value=self.value(fields[0]), **at)
+            return QiecReturnComputation(
+                value=self.value(fields[0]), line=self.line, col=self.col
+            )
         if name == "CompLet":
             return QiecPureBinding(
-                binder=QiecLocalBinding(name=read_string(fields[0]), **at),
+                binder=QiecLocalBinding(
+                    name=read_string(fields[0]), line=self.line, col=self.col
+                ),
                 value=self.value(fields[1]),
                 then=self.computation(fields[2]),
-                **at,
+                line=self.line,
+                col=self.col,
             )
         if name == "CompBind":
             first = self.computation(fields[1])
@@ -1279,17 +1305,21 @@ class _Reader:
                     "the first step of a quoted bind must be a call or a request"
                 )
             return QiecBindComputation(
-                binder=QiecLocalBinding(name=read_string(fields[0]), **at),
+                binder=QiecLocalBinding(
+                    name=read_string(fields[0]), line=self.line, col=self.col
+                ),
                 first=first,
                 then=self.computation(fields[2]),
-                **at,
+                line=self.line,
+                col=self.col,
             )
         if name == "CompCall":
             return QiecCallComputation(
                 callee=read_string(fields[0]),
                 static_arguments=tuple(self.static(s) for s in self.seq(fields[1])),
                 arguments=tuple(self.value(a) for a in self.seq(fields[2])),
-                **at,
+                line=self.line,
+                col=self.col,
             )
         if name == "CompPerform":
             return QiecPerformComputation(
@@ -1298,16 +1328,19 @@ class _Reader:
                     operation=read_string(fields[1]),
                     static_arguments=tuple(self.static(s) for s in self.seq(fields[2])),
                     arguments=tuple(self.value(a) for a in self.seq(fields[3])),
-                    **at,
+                    line=self.line,
+                    col=self.col,
                 ),
-                **at,
+                line=self.line,
+                col=self.col,
             )
         if name == "CompIf":
             return QiecIfComputation(
                 condition=self.value(fields[0]),
                 then=self.computation(fields[1]),
                 otherwise=self.computation(fields[2]),
-                **at,
+                line=self.line,
+                col=self.col,
             )
         if name == "CompCase":
             scrutinee, motive, branches = fields
@@ -1315,14 +1348,16 @@ class _Reader:
                 scrutinee=self.value(scrutinee),
                 motive=self.motive(motive),
                 branches=tuple(self.branch(b) for b in self.seq(branches)),
-                **at,
+                line=self.line,
+                col=self.col,
             )
         if name == "CompMatch":
             scrutinee, branches = fields
             return QiecCaseComputation(
                 scrutinee=self.value(scrutinee),
                 branches=tuple(self.branch(b) for b in self.seq(branches)),
-                **at,
+                line=self.line,
+                col=self.col,
             )
         raise ReflectionError(f"{name} is not a computation")
 
@@ -1380,24 +1415,25 @@ class _Reader:
         )
 
 
-_BINARY_OPERATORS = (
-    "+",
-    "-",
-    "*",
-    "/",
-    "%",
-    "==",
-    "!=",
-    "<",
-    "<=",
-    ">",
-    ">=",
-    "&&",
-    "||",
-)
+_BINARY_OPERATORS: dict[str, LetBinaryOperator] = {
+    "+": "+",
+    "-": "-",
+    "*": "*",
+    "/": "/",
+    "%": "%",
+    "==": "==",
+    "!=": "!=",
+    "<": "<",
+    "<=": "<=",
+    ">": ">",
+    ">=": ">=",
+    "&&": "&&",
+    "||": "||",
+}
+"""Each binary operator's spelling, as the operator it names."""
 
 
-def _binary_operator(operator: str) -> str:
+def _binary_operator(operator: str) -> LetBinaryOperator:
     """Check a quoted binary operator.
 
     Parameters
@@ -1415,9 +1451,10 @@ def _binary_operator(operator: str) -> str:
     ReflectionError
         If the language has no binary operator of that spelling.
     """
-    if operator not in _BINARY_OPERATORS:
+    named = _BINARY_OPERATORS.get(operator)
+    if named is None:
         raise ReflectionError(f"{operator!r} is not a binary operator")
-    return operator
+    return named
 
 
 def read_declarations(

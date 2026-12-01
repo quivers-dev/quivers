@@ -51,22 +51,26 @@ from quivers.dsl.ast_nodes.meta import (
 )
 from quivers.dsl.ast_nodes.qiec import (
     DerivingClass,
+    QiecBinder,
     QiecBindComputation,
     QiecCallComputation,
     QiecComputation,
     QiecComputationDecl,
     QiecConstructorPattern,
     QiecConstructorValue,
+    QiecEffectBinder,
     QiecEffectRow,
     QiecFamilyDecl,
     QiecHandleComputation,
     QiecHandlerApplication,
+    QiecIndexBinder,
     QiecIndexDecl,
     QiecIndexLiteral,
     QiecLocalBinding,
     QiecReturnComputation,
     QiecStaticArgument,
     QiecTypeApplication,
+    QiecTypeBinder,
     QiecTypeExpr,
     QiecTypeName,
     QiecValueParameter,
@@ -629,8 +633,8 @@ class _MetaPhase:
                     "exists only while the module is checked; run-time code cannot "
                     "depend on meta code",
                     code="qiec-phase",
-                    line=getattr(node, "line", statement.line),
-                    col=getattr(node, "col", statement.col),
+                    line=_node_line(node, _node_line(statement, 0)),
+                    col=_node_col(node, _node_col(statement, 0)),
                 )
 
     def _phase_one_data(self) -> tuple[Statement, ...]:
@@ -667,10 +671,10 @@ class _MetaPhase:
             for name, family in families.items():
                 if name in admitted:
                     continue
-                binders = {b.name for b in (*family.parameters, *family.indices)}
+                binders = _binder_names((*family.parameters, *family.indices))
                 needed = _type_names(family) - binders - {name}
                 for constructor in family.constructors:
-                    needed -= {binder.name for binder in constructor.binders}
+                    needed -= _binder_names(constructor.binders)
                 if needed <= (known | admitted):
                     admitted.add(name)
                     changed = True
@@ -1850,6 +1854,64 @@ def _check_meta_module(module: Module, *, file_path: str) -> QiecModule:
     while len(_CHECKED_META) > _CHECKED_META_LIMIT:
         _CHECKED_META.popitem(last=False)
     return checked
+
+
+def _binder_names(binders: Iterable[QiecBinder]) -> frozenset[str]:
+    """The names a telescope binds.
+
+    Parameters
+    ----------
+    binders : Iterable[QiecBinder]
+        The binders.
+
+    Returns
+    -------
+    frozenset[str]
+        Their names.
+    """
+    return frozenset(
+        binder.name
+        for binder in binders
+        if isinstance(binder, QiecTypeBinder | QiecIndexBinder | QiecEffectBinder)
+    )
+
+
+def _node_line(node: HeldValue, fallback: int) -> int:
+    """A syntax node's line, or the enclosing statement's.
+
+    Parameters
+    ----------
+    node : HeldValue
+        The node.
+    fallback : int
+        The enclosing statement's line.
+
+    Returns
+    -------
+    int
+        The node's line when it records one.
+    """
+    line = getattr(node, "line", None)
+    return line if isinstance(line, int) and line else fallback
+
+
+def _node_col(node: HeldValue, fallback: int) -> int:
+    """A syntax node's column, or the enclosing statement's.
+
+    Parameters
+    ----------
+    node : HeldValue
+        The node.
+    fallback : int
+        The enclosing statement's column.
+
+    Returns
+    -------
+    int
+        The node's column when it records a line.
+    """
+    col = getattr(node, "col", None)
+    return col if isinstance(col, int) and getattr(node, "line", 0) else fallback
 
 
 def _type_names(family: QiecFamilyDecl) -> frozenset[str]:
