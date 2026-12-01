@@ -1,0 +1,306 @@
+"""The generated QIEC term operations agree with the host operations.
+
+A signature's sort families come with generated computations: shift,
+substitution and instantiation, occurs, equality, order, hash, and
+printing. Each is run on the reference machine over seeded random
+well-scoped terms of a multi-sorted binding signature and compared with
+`quivers.structural.binding` on the same terms.
+"""
+
+from __future__ import annotations
+
+import random
+
+import pytest
+
+from quivers.dsl import loads
+from quivers.dsl.parser import parse
+from quivers.qiec.execution import run_named
+from quivers.qiec.numbers import host_index
+from quivers.transpile import UnsupportedConstruct, transpile
+from quivers.structural.binding import (
+    compare,
+    free_variables,
+    instantiate,
+    show,
+    weaken,
+)
+from quivers.structural.families import signature_families
+from quivers.structural.signature import (
+    Signature,
+    Substitution,
+    Term,
+    TermArg,
+    bound_var,
+    substitute,
+)
+
+SEED = 4791
+SAMPLES = 60
+
+SOURCE = """\
+signature Lambda
+    sorts
+        Term : object
+        Type : object
+        Name : data [vocab=["a", "b"]]
+    constructors
+        Base : Name -> Type
+        Arr : Type, Type -> Type
+        Forall : (a : Type).Type -> Type
+        Const : Name -> Term
+        Lam : (ty : Type), (x : Term : ty).Term -> Term
+        App : Term, Term -> Term
+        Let : Term, (x : Term).Term -> Term
+        Split : Term, (x : Term, y : Term).Term -> Term
+        TApp : Term, Type -> Term
+"""
+
+
+@pytest.fixture(scope="module")
+def compiled():  # type: ignore[no-untyped-def]
+    """The compiled signature, its module, and its families.
+
+    Returns
+    -------
+    tuple
+        The program, the checked module, the signature, and the families.
+    """
+    program = loads(SOURCE)
+    module = program.qiec
+    signature = program.signatures["Lambda"]
+    return program, module, signature, signature_families(signature, module.module)
+
+
+def _random_term(
+    rng: random.Random,
+    signature: Signature,
+    context: tuple[str, ...],
+    sort: str,
+    size: int,
+) -> Term:
+    """A random well-scoped term of a sort, read off the signature.
+
+    Parameters
+    ----------
+    rng : random.Random
+        The generator.
+    signature : Signature
+        The signature.
+    context : tuple of str
+        The sorts of the free variables, outermost first.
+    sort : str
+        The sort.
+    size : int
+        A depth bound.
+
+    Returns
+    -------
+    Term
+        The term.
+    """
+    variables = [i for i, s in enumerate(reversed(context)) if s == sort]
+    if variables and (size <= 0 or rng.random() < 0.3):
+        return bound_var(rng.choice(variables))
+    options = [c for c in signature.constructors_t if c.codomain == sort]
+    if size <= 0:
+        options = [
+            c
+            for c in options
+            if all(signature.sorts[d].kind != "object" for d in c.domain)
+        ]
+    chosen = rng.choice(options)
+    arguments: list[TermArg] = []
+    for position, argument_sort in enumerate(chosen.domain):
+        if signature.sorts[argument_sort].kind == "data":
+            arguments.append(rng.choice(("a", "b")))
+            continue
+        inner = context + tuple(v.sort for v in chosen.bound_at(position))
+        arguments.append(_random_term(rng, signature, inner, argument_sort, size - 1))
+    return Term(op=chosen.name, args=tuple(arguments))
+
+
+def _cases(signature: Signature) -> list[tuple[tuple[str, ...], str, Term]]:
+    """Seeded random terms with contexts and sorts.
+
+    Parameters
+    ----------
+    signature : Signature
+        The signature.
+
+    Returns
+    -------
+    list of tuple
+        ``(context, sort, term)``.
+    """
+    rng = random.Random(SEED)
+    found = []
+    for _ in range(SAMPLES):
+        context = tuple(
+            rng.choice(("Term", "Type")) for _ in range(rng.randrange(0, 3))
+        )
+        sort = rng.choice(("Term", "Type"))
+        found.append((context, sort, _random_term(rng, signature, context, sort, 4)))
+    return found
+
+
+def test_operations_are_generated_per_sort(compiled) -> None:  # type: ignore[no-untyped-def]
+    """Pin the generated names."""
+    _, module, _, _ = compiled
+    names = {computation.name for computation in module.computations}
+    for sort in ("Term", "Type"):
+        for operation in (
+            "shift",
+            "subst.Term",
+            "subst.Type",
+            "instantiate.Term",
+            "instantiate.Type",
+            "occurs",
+            "equal",
+            "compare",
+            "hash",
+            "show",
+        ):
+            assert f"Lambda.{sort}.{operation}" in names
+
+
+def test_shift_and_substitution_agree_with_the_host(compiled) -> None:  # type: ignore[no-untyped-def]
+    """Differential: generated shift and instantiate equal the host's."""
+    _, module, signature, families = compiled
+    rng = random.Random(SEED + 1)
+    for context, sort, term in _cases(signature):
+        value = families.value(term, sort)
+        amount = rng.randrange(1, 4)
+        shifted = run_named(module, f"Lambda.{sort}.shift", (value, 0, amount)).value
+        assert families.term(shifted) == weaken(term, amount, signature)
+        bound_sort = rng.choice(("Term", "Type"))
+        body = _random_term(rng, signature, (*context, bound_sort), sort, 3)
+        replacement = _random_term(rng, signature, context, bound_sort, 2)
+        result = run_named(
+            module,
+            f"Lambda.{sort}.instantiate.{bound_sort}",
+            (families.value(body, sort), families.value(replacement, bound_sort)),
+        ).value
+        assert families.term(result) == instantiate(body, (replacement,), signature)
+        if len(context) >= 2 and context[-2] == bound_sort:
+            general = run_named(
+                module,
+                f"Lambda.{sort}.subst.{bound_sort}",
+                (
+                    families.value(term, sort),
+                    1,
+                    families.value(replacement, bound_sort),
+                ),
+            ).value
+            lifted = weaken(replacement, 1, signature)
+            sigma = Substitution(replacements=(bound_var(0), lifted), shift=1)
+            assert families.term(general) == substitute(term, sigma, signature)
+
+
+def test_occurs_equal_compare_hash_and_show_agree(compiled) -> None:  # type: ignore[no-untyped-def]
+    """Differential: the observers agree with the host operations."""
+    _, module, signature, families = compiled
+    cases = _cases(signature)
+    for context, sort, term in cases:
+        value = families.value(term, sort)
+        free = free_variables(term, signature)
+        for index in range(len(context) + 1):
+            occurs = run_named(module, f"Lambda.{sort}.occurs", (value, index)).value
+            assert bool(occurs) is (index in free)
+        printed = run_named(module, f"Lambda.{sort}.show", (value,)).value
+        assert printed == show(term, signature, naming="level")
+    hashes: dict[Term, int] = {}
+    for (_, sort, left), (_, other, right) in zip(cases, cases[1:] + cases[:1]):
+        if sort != other:
+            continue
+        one, two = families.value(left, sort), families.value(right, sort)
+        equal = run_named(module, f"Lambda.{sort}.equal", (one, two)).value
+        assert bool(equal) is (left == right)
+        order = run_named(module, f"Lambda.{sort}.compare", (one, two)).value
+        assert host_index(order, "order") == compare(left, right)
+        digest = host_index(
+            run_named(module, f"Lambda.{sort}.hash", (one,)).value, "hash"
+        )
+        assert hashes.setdefault(left, digest) == digest
+    for _, sort, term in cases[:10]:
+        value = families.value(term, sort)
+        assert bool(run_named(module, f"Lambda.{sort}.equal", (value, value)).value)
+        assert (
+            host_index(
+                run_named(module, f"Lambda.{sort}.compare", (value, value)).value,
+                "order",
+            )
+            == 0
+        )
+
+
+def test_program_run_converts_structural_terms(compiled) -> None:  # type: ignore[no-untyped-def]
+    """Require Program.run to take and return structural terms."""
+    program, _, signature, _ = compiled
+    term = Term(op="Let", args=(Term(op="Const", args=("a",)), bound_var(0)))
+    result = program.run("Lambda.Term.shift", term, 0, 2)
+    assert result.value == term
+    body = Term(op="App", args=(bound_var(0), bound_var(0)))
+    replaced = program.run(
+        "Lambda.Term.instantiate.Term", body, Term(op="Const", args=("b",))
+    )
+    assert replaced.value == instantiate(
+        body, (Term(op="Const", args=("b",)),), signature
+    )
+
+
+TRANSPILED = """\
+signature Lambda
+    sorts
+        Term : object
+        Name : data [vocab=["a", "b"]]
+    constructors
+        Const : Name -> Term
+        App : Term, Term -> Term
+        Let : Term, (x : Term).Term -> Term
+
+define stable(t : Lambda.Term) : Int !{} =
+    let shifted <- Lambda.Term.shift(t, 0, 1)
+    let same <- Lambda.Term.equal(t, shifted)
+    if same then
+        return 1
+    else
+        return 0
+
+export stable
+"""
+
+RENDERED = ("church", "edward2", "gen", "numpyro", "pymc", "pyro", "turing", "webppl")
+"""Targets whose capability sets cover case analysis, recursion, and arithmetic."""
+
+REFUSED = {
+    "bugs": "requires the `arithmetic` QIEC capability",
+    "jags": "requires the `arithmetic` QIEC capability",
+    "stan": "requires the `case` QIEC capability",
+}
+"""Targets that refuse, with the capability they lack."""
+
+
+@pytest.mark.parametrize("target", RENDERED)
+def test_generated_operations_transpile_where_computations_do(target: str) -> None:
+    """Require each capable target to render the generated operations."""
+    rendered = str(transpile(parse(TRANSPILED), target=target))
+    assert "shift" in rendered and "equal" in rendered
+
+
+@pytest.mark.parametrize("target", sorted(REFUSED))
+def test_other_targets_refuse_by_capability(target: str) -> None:
+    """Require a target without the capability to refuse, naming it."""
+    with pytest.raises(UnsupportedConstruct, match=REFUSED[target]):
+        transpile(parse(TRANSPILED), target=target)
+
+
+def test_generated_operations_run_from_source(compiled) -> None:  # type: ignore[no-untyped-def]
+    """Require a computation calling the generated operations to run."""
+    program = loads(TRANSPILED)
+    closed = Term(
+        op="App", args=(Term(op="Const", args=("a",)), Term(op="Const", args=("b",)))
+    )
+    opened = Term(op="Let", args=(closed, bound_var(1)))
+    assert int(program.run("stable", closed).value) == 1
+    assert int(program.run("stable", opened).value) == 0

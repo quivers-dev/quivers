@@ -136,11 +136,13 @@ QIEC_SURFACE: frozenset[str] = frozenset(
         "computation_decl",
         "interpretation_decl",
         "site_estimators_decl",
+        "signature_decl",
     }
 )
 """QIEC declaration kinds admitted once the shared boundary has checked the module.
 
-These forms need no accompanying ``program_decl``. Lowering checks the
+These forms need no accompanying ``program_decl``. A term signature is one:
+it elaborates to closed sort families and generated term computations. Lowering checks the
 nominal laws, interchanges, derivative declarations and static scopes alongside the
 executable QIEC module. Each renderer applies its capability policy to the lowered
 computations.

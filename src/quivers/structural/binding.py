@@ -33,7 +33,7 @@ from __future__ import annotations
 import hashlib
 import struct
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from typing import Protocol
+from typing import Literal, Protocol
 
 import didactic.api as dx
 
@@ -754,12 +754,16 @@ def to_named(
     term: Term,
     signature: Signature,
     context: Sequence[str] = (),
+    naming: Literal["fresh", "level"] = "fresh",
 ) -> NamedTerm | Name:
     """A named term for a de Bruijn term, with fresh bound names.
 
-    Each binder uses its declared variable names, renamed apart from
-    every name in scope so that no variable is captured: the result read
-    back by `from_named` is the original term.
+    With ``naming="fresh"`` each binder uses its declared variable names,
+    renamed apart from every name in scope. With ``naming="level"`` a bound
+    variable is named by its declared name followed by its de Bruijn level
+    inside the term, so names are distinct by construction; this is how
+    the generated QIEC ``show`` names them. Either way no variable is
+    captured: the result read back by `from_named` is the original term.
 
     Parameters
     ----------
@@ -770,6 +774,8 @@ def to_named(
     context : Sequence of str
         The names of the free variables, outermost first; a free variable
         beyond them is named ``#k`` for its index ``k`` past the context.
+    naming : str
+        ``"fresh"`` or ``"level"``.
 
     Returns
     -------
@@ -777,6 +783,7 @@ def to_named(
         The named term.
     """
     names = tuple(context)
+    outer = len(names)
 
     def name_of(index: int, scope: tuple[str, ...]) -> str:
         """The name of a variable in scope.
@@ -824,8 +831,11 @@ def to_named(
             if bound:
                 taken = set(scope)
                 fresh: list[str] = []
-                for variable in bound:
-                    chosen = _fresh(variable.name, taken)
+                for offset, variable in enumerate(bound):
+                    if naming == "level":
+                        chosen = f"{variable.name}{len(scope) - outer + offset}"
+                    else:
+                        chosen = _fresh(variable.name, taken)
                     taken.add(chosen)
                     fresh.append(chosen)
                 assert isinstance(argument, Term)
@@ -847,19 +857,22 @@ def to_named(
     return visit(term, names)
 
 
-def render(term: NamedTerm | Name) -> str:
+def render(term: NamedTerm | Name, quote: str = "") -> str:
     """The text of a named term.
 
     Parameters
     ----------
     term : NamedTerm or Name
         The named term.
+    quote : str
+        Empty to write data leaves as Python literals, or a quotation mark
+        written around string leaves instead, with other leaves bare.
 
     Returns
     -------
     str
-        ``Op(arg, ...)`` with ``x, y. body`` for an abstraction, names
-        bare, and data leaves as Python literals.
+        ``Op(arg, ...)`` with ``x, y. body`` for an abstraction and names
+        bare.
     """
     if isinstance(term, Name):
         return term.name
@@ -868,15 +881,24 @@ def render(term: NamedTerm | Name) -> str:
     parts: list[str] = []
     for argument in term.args:
         if isinstance(argument, Abstraction):
-            parts.append(f"{', '.join(argument.names)}. {render(argument.body)}")
+            parts.append(f"{', '.join(argument.names)}. {render(argument.body, quote)}")
         elif isinstance(argument, NamedTerm | Name):
-            parts.append(render(argument))
+            parts.append(render(argument, quote))
+        elif quote and isinstance(argument, str):
+            parts.append(f"{quote}{argument}{quote}")
+        elif quote:
+            parts.append(str(argument))
         else:
             parts.append(repr(argument))
     return f"{term.op}({', '.join(parts)})"
 
 
-def show(term: Term, signature: Signature, context: Sequence[str] = ()) -> str:
+def show(
+    term: Term,
+    signature: Signature,
+    context: Sequence[str] = (),
+    naming: Literal["fresh", "level"] = "fresh",
+) -> str:
     """Print a term with fresh names for its bound variables.
 
     Parameters
@@ -887,13 +909,17 @@ def show(term: Term, signature: Signature, context: Sequence[str] = ()) -> str:
         Its signature.
     context : Sequence of str
         Names of the free variables, outermost first.
+    naming : str
+        ``"fresh"`` for minimal renaming apart, or ``"level"`` for the
+        names and string quoting of the generated QIEC ``show``.
 
     Returns
     -------
     str
         The text, as `render` writes `to_named` of the term.
     """
-    return render(to_named(term, signature, context))
+    named = to_named(term, signature, context, naming)
+    return render(named, '"' if naming == "level" else "")
 
 
 # ---------------------------------------------------------------------------

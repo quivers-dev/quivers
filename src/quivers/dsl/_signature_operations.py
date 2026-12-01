@@ -9,7 +9,8 @@ the computations that call them do:
 - ``Sig.S.shift(t, cutoff, amount)``: add ``amount`` to every variable of
   ``t`` at or above ``cutoff``, the renaming that weakens a term;
 - ``Sig.S.subst.V(t, index, value)``: replace the variable ``index`` of
-  sort ``V`` by ``value`` and close the gap, and
+  sort ``V`` by ``value``, given in the context outside that variable and
+  weakened past the ``index`` variables inside it, and close the gap; and
   ``Sig.S.instantiate.V(body, value)``, the same at index zero, which is
   the ``M[N]`` of beta reduction;
 - ``Sig.S.occurs(t, index)``: whether the variable ``index`` occurs free;
