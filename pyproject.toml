@@ -41,6 +41,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=7.0",
+    "jsonschema>=4.26",
+    "roc-validator>=0.14",
     "pytest-cov",
     "pytest-xdist>=3.6",
     "pytest-timeout",
