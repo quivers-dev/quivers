@@ -1,0 +1,175 @@
+# Content identity
+
+Every checked declaration has a *content hash*: a digest of what the declaration means, with
+everything that only names, locates, or lays it out factored away. Two declarations that differ
+only by a consistent renaming, by the order of the module's declarations, by comments, or by
+formatting have the same hash; any change to a constant, a constructor, a rule, a lexical entry,
+or any other part of their meaning changes it. Fits, query results, and stored runs are addressed
+by these hashes, so a refactor that leaves the meaning unchanged reuses every artifact computed
+before it.
+
+This page defines the hash: what enters it, what does not, and why the result is sound. The
+implementation is [`quivers.qiec.content_hash`](../api/qiec/content_hash.md); `qvr hash`
+([CLI](../api/cli.md#qvr-hash-files)) prints it.
+
+## The core form
+
+A declaration is hashed from its *core form*, a canonical JSON document derived from its checked
+[QIEC](../developer/qiec.md) record, the same record the stable wire format
+[`qiec-json`](../api/qiec/serialization.md) serializes. The core form keeps every field of the
+record except the ones listed below, and rewrites names as follows.
+
+**Local binders become de Bruijn levels.** A value binder (a computation or handler parameter, a
+`bind` or `let` binder, a comprehension index, a case-branch field, a handler clause parameter)
+keeps only its type. An occurrence of a local records the level of the innermost binder of its
+name. The checker scopes binders exactly this way, so the level identifies the binder, and
+[alpha-equivalent](https://en.wikipedia.org/wiki/Lambda_calculus#%CE%B1-conversion) declarations
+have equal core forms.
+
+**Static names become ordinals.** The names of type, index, and effect binders take the ordinal
+of their first occurrence. The kernel refuses a shadowed static binder within a declaration, so a
+static name denotes one binder throughout the declaration and the ordinal is unambiguous.
+
+**Names the core resolves by spelling become free-name ordinals.** Site labels, program
+parameter names, plate axes, returned names, and the constructors of a user index sort are names
+the core matches by spelling. A name of this kind that the declaration does not bind takes the
+ordinal of its first occurrence among the declaration's *free names*. The list of free names, in
+ordinal order, is the declaration's free-name interface.
+
+**References become hashes.** A reference to another declaration of the module (a computation, a
+family or one of its constructors, an effect or one of its operations, a handler, a custom
+distribution family) becomes that declaration's hash, the position of the constructor or
+operation within it, and the substitution of the referring declaration's ordinals for the
+target's free names. The correspondence between names in two declarations is therefore part of
+the referring declaration's identity, while their spelling is not. A reference to a builtin (a
+primitive, a builtin type, effect, or distribution family) keeps the builtin's identifier, which is
+the same in every module.
+
+**Generative identities become free-name ordinals.** An effect instance is generative: two
+instances of one interface are two distinct resources even though their declarations agree. An
+instance's identity therefore enters a referring declaration as a free name, never as the hash of
+its declaration. Identifiers the kernel derives from source paths (sites, static scopes, rigid
+static variables, row variables) become ordinals local to the declaration, which records which of
+its positions share an identity without recording the paths.
+
+**Sets are sorted by content.** The kernel stores an effect row's entries, and a row variable's
+`lacks` list, in the order of their identifiers. That order derives from names, so the core form
+sorts these elements by their own core forms instead, after every name outside them has taken its
+ordinal from the declaration's ordered structure.
+
+**Metadata is dropped.** Declaration names, the display names a reference carries beside its
+identifier, a type constructor's copy of its telescope, constructor field and operation argument
+names (which the core addresses by position), the module name, the source protocol, the program
+gap diagnostic, and file positions do not enter the core form. Comments, blank lines, and layout
+never reach QIEC.
+
+What stays is content: literals, operators, primitive names, distribution parameter keywords,
+types, effect rows, handler coverage and resumption grades, foreign semantics, and every string
+literal, including the parameter keys a deduction reads its learned weights by and the strings a
+generated `show` computation prints.
+
+## Components
+
+A declaration that refers to itself, directly or through others, is hashed together with every
+declaration in its strongly connected component. The members of a component are put in a
+canonical order before hashing: each member is first colored by the hash of its core form with
+references into the component erased, the coloring is refined by the colors of the members each
+member refers to until no class splits, and any members the refinement cannot tell apart are
+individualized one at a time, keeping the order whose serialization is least. This is a canonical
+labeling: the order depends on the component's structure alone, never on the order of the
+declarations in the source. Member `n` of a component with hash `h` has the hash `h.n`, as in
+[Unison](https://www.unison-lang.org/docs/language-reference/hashes/).
+
+## Digests and domain separation
+
+Every digest is [BLAKE3](https://github.com/BLAKE3-team/BLAKE3), the hash function panproto
+addresses its objects with, of the bytes
+
+```text
+qiec-core-hash/v1 NUL <kernel ABI> NUL <kind> NUL <canonical JSON>
+```
+
+where the kernel ABI is [`QIEC_ABI`](../api/qiec/identifiers.md) and the kind separates
+components, modules, subterms, and every other use. The domain is the core format, never the
+source format: a change of surface syntax that elaborates to the same core leaves every hash
+unchanged. The canonical JSON is compact and key-sorted, and a float is written in the shortest
+form that reads back to the same double, so the digest is the same on every run and platform.
+
+The *module digest* is the digest of the multiset of the module's declaration kinds and hashes.
+It is invariant under everything the declaration hashes are invariant under.
+
+## Subterm hashes
+
+[`alpha_hash`](../api/qiec/content_hash.md#quivers.qiec.content_hash.alpha_hash) hashes a single
+term modulo alpha-equivalence, and
+[`alpha_hashes`](../api/qiec/content_hash.md#quivers.qiec.content_hash.alpha_hashes) hashes every
+subterm of a term in one bottom-up pass, with the *e-summaries* of Maziarz, Ellis, Lawrence,
+Fitzgibbon, and Peyton Jones ([2021](https://doi.org/10.1145/3453483.3454088)). The summary of a
+subterm is its structure, in which locals are anonymous and each binder carries the position tree
+of the local it binds, together with a map from each free local to the position tree of its
+occurrences. Two subterms have equal hashes exactly when they are alpha-equivalent as open terms
+with the same free locals, wherever they occur, so a normalizer can memoize by subterm hash and
+[`HashConsTable`](../api/qiec/content_hash.md#quivers.qiec.content_hash.HashConsTable) can share
+alpha-equivalent subterms.
+
+## Source identity
+
+A program also has a *source identity*, recorded separately from its core hashes and keyed by the
+panproto commit of the grammar its source is written in
+([`identify`](../api/incremental/identity.md#quivers.incremental.identity.identify)): the hash of
+its exact bytes, for exact-text audits, and an alpha-normalized hash of each top-level statement.
+A statement's source hash drops comments, blank lines, indentation width, spacing, and number
+spelling; turns the names it declares into their positions, local binders and the references they
+bind into ordinals, and references to other statements into those statements' source hashes; and
+keeps every other token as written.
+
+The source identity covers what the checked core does not yet record: a relation's arcs, a loss,
+the declared type of a program or deduction, whether a deduction rule's weight is learned. It is a
+function of the surface syntax, so a migration may change it; that is why it is keyed by the
+grammar commit and never mixed into the core hashes.
+
+## The migration invariant
+
+A syntactic migration hop must preserve the core hash of every declaration it rewrites. A hop
+that may change meaning declares so (in `SEMANTIC_HOPS`, or in the `semantic` field of a feature
+of the release hop; see [Migrating source](../guides/migration.md)). The gate
+([`check_migration_invariance`](../api/incremental/migration_gate.md)) runs every hop of the
+chain, and every feature of the release hop on its own, over the whole corpus: each corpus file
+that is valid source at a hop's revision is migrated from there to the current grammar, and its
+core hashes must equal the file's own. A hop that rewrites a construct it should have left alone,
+renames inconsistently, or changes a constant fails the gate even when every parse gate passes.
+
+## What a fit is keyed by
+
+A fit ([`FitCache`](../api/incremental/fits.md)) is keyed by the core hash of its entry point and
+of the interpretation bindings it runs with, the digest of the source's statement hashes, the
+entry's free names (its site labels, parameter names, and returned names, which key the values of
+the stored result), the data by parameter position, the fixed sites by ordinal, the inference
+method and every option of the fit, the seeds, and the engine identity (the quivers version, the
+kernel ABI, the hash format, the torch and Python versions, and the platform). Renaming a
+computation, a family, a handler, a local, or the program itself, reordering declarations, and
+editing comments or formatting leave the key unchanged, and the stored fit is returned exactly as
+it was saved. A fit that has no content identity (one using native family implementations, a
+programmatic runtime provider, or a method configured without a seed) is refused rather than
+cached.
+
+## Incremental compilation
+
+[`ModuleBuild`](../api/incremental/pipeline.md) runs compilation as memoized queries with
+red-green invalidation and early cutoff, in the sense of
+[Salsa](https://salsa-rs.github.io/salsa/) and of rustc's incremental compilation, a
+constructive-trace build system in the terminology of Mokhov, Mitchell, and Peyton Jones
+([2018](https://doi.org/10.1145/3236774)). Each module is checked against the *interfaces* of the
+modules it imports, never their bodies, and an interface's fingerprint is its digest, so editing a
+private body re-runs that module's check and stops at its interface: no dependent is checked
+again. The flat program's elaboration into checked QIEC, including the deductions compiled into
+it, persists in the project's [cache](../api/incremental/store.md), so a later process reuses it
+for an unchanged program.
+
+## Limits
+
+- A string literal is content even when it spells a name, so renaming a deduction changes the
+  hashes of the computations that read its learned weights by key.
+- A deduction's body (its atoms, rules, and lexical entries) is a language of labels to the
+  source-level name analysis, so renaming a rule or an atom changes the deduction's statement
+  source hash while leaving its core hashes unchanged.

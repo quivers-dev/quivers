@@ -302,6 +302,27 @@ every adjacent pair on the chain and reports:
 The command exits with a nonzero code when any pair has an uncovered removal or an
 identity hop whose grammars unexpectedly differ.
 
+## Meaning preservation: the hash gate
+
+Parse gates prove that a hop's output is valid source, not that it means what its input
+meant. A *syntactic* hop must also preserve the [content hash](../semantics/content-identity.md)
+of every checked declaration it rewrites, and `qvr hash --check-migrations` checks that it does:
+every hop of the chain, and every feature of the release hop on its own, is applied to each
+corpus file that is valid source at the hop's revision, the result is migrated on to `HEAD` and
+checked, and its core hashes must equal the file's own. Renaming consistently, reformatting, and
+moving comments pass; a hop that changes a constant, renames inconsistently, or rewrites a
+construct it should have left alone fails, naming the hashes that appeared and disappeared.
+
+```bash
+qvr hash --check-migrations                       # the whole corpus
+qvr hash --check-migrations docs/examples/source  # one directory
+```
+
+A hop that may change meaning says so: an entry in `SEMANTIC_HOPS` in
+`quivers.cli.migrations`, or a `semantic` reason on a feature of the release hop. The gate does
+not hold such a hop to the invariant, and still checks every other feature of the release hop.
+CI runs the gate over the whole corpus.
+
 ## VCS blame on migration failure
 
 When a hop has no converter for a declaration's kind, the migrator looks up the rule in

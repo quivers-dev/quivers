@@ -251,8 +251,9 @@ def test_comments_and_formatting_preserve_hashes() -> None:
     assert multiset(hashes(formatted)) == multiset(hashes(PROGRAM))
 
 
-def test_the_module_name_is_metadata() -> None:
-    assert hashes(SHAPES, "one").module == hashes(SHAPES, "another").module
+@pytest.mark.parametrize("source", [SHAPES, PROGRAM, HANDLER, GRAMMAR])
+def test_the_module_name_is_metadata(source: str) -> None:
+    assert hashes(source, "one").module == hashes(source, "another").module
 
 
 @pytest.mark.parametrize(
@@ -345,8 +346,7 @@ define pong(n : Int) : Int !{} =
     )
 
 
-def test_effect_instances_are_generative() -> None:
-    source = """\
+TALLY = """\
 effect Tally
     tick : Real -> Real
 
@@ -358,11 +358,29 @@ define both(x : Real) : Real !{left, right} =
     let b <- perform right.tick(a)
     return b
 """
-    swapped = source.replace("perform left.tick(x)", "perform RIGHT.tick(x)")
+
+
+def test_swapping_two_instances_of_one_interface_is_a_renaming() -> None:
+    swapped = TALLY.replace("perform left.tick(x)", "perform RIGHT.tick(x)")
     swapped = swapped.replace("perform right.tick(a)", "perform left.tick(a)")
     swapped = swapped.replace("RIGHT", "right")
-    assert swapped != source
-    assert multiset(hashes(swapped)) != multiset(hashes(source))
+    assert swapped != TALLY
+    assert multiset(hashes(swapped)) == multiset(hashes(TALLY))
+
+
+def test_effect_instances_are_generative() -> None:
+    result = hashes(TALLY)
+    assert (
+        result.declaration("instance", "left").hash
+        == result.declaration("instance", "right").hash
+    )
+    twice = TALLY.replace("!{left, right}", "!{left}").replace(
+        "perform right.tick(a)", "perform left.tick(a)"
+    )
+    assert (
+        hashes(twice).declaration("computation", "both").hash
+        != result.declaration("computation", "both").hash
+    )
 
 
 def test_an_entry_reports_its_free_names() -> None:

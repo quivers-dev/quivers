@@ -87,7 +87,12 @@ def test_model_fit_takes_a_cache(cache: FitCache) -> None:
 def test_renaming_a_used_declaration_reuses_the_fit(cache: FitCache) -> None:
     renamed = rename(
         SOURCE,
-        {"scale_by": "multiply", "regression": "linear", "mu": "eta", "k": "multiplier"},
+        {
+            "scale_by": "multiply",
+            "regression": "linear",
+            "mu": "eta",
+            "k": "multiplier",
+        },
     )
     first = cache.fit(Model(SOURCE), DATA, method=method())
     reused = cache.fit(Model(renamed), DATA, method=method())

@@ -241,6 +241,7 @@ nav:
     - The program-shape protocol: semantics/program-theory.md
     - Typing and checking: semantics/typing.md
     - Tests and exact evaluation: semantics/testing.md
+    - Content identity: semantics/content-identity.md
     - Implementation correspondence and limits: semantics/adequacy.md
     - Transpilation architecture: semantics/transpile-architecture.md
     - Transpilation correctness:
@@ -488,6 +489,14 @@ nav:
       - Refit Cross-Validation: api/diagnostics/cross_validation.md
       - Predictive Checks: api/diagnostics/predictive_checks.md
     - Model Binding and Fitting: api/modeling.md
+    - Incremental Compilation and Caching:
+      - Overview: api/incremental/index.md
+      - Project store: api/incremental/store.md
+      - Query engine: api/incremental/queries.md
+      - Module build: api/incremental/pipeline.md
+      - Fit cache: api/incremental/fits.md
+      - Source identity: api/incremental/identity.md
+      - Migration hash gate: api/incremental/migration_gate.md
     - Custom Distribution Catalogs: api/family-catalog.md
     - Formulas:
       - Overview: api/formulas/index.md
@@ -573,6 +582,7 @@ nav:
       - Program runtime: api/qiec/program_runtime.md
       - Structural runtime: api/qiec/structural_runtime.md
       - Entry points: api/qiec/entries.md
+      - Content hashes: api/qiec/content_hash.md
   - Develop:
     - Overview: developer/contributing.md
     - Public API and Exports: developer/public-api.md

@@ -221,6 +221,63 @@ Flags:
 No flag changes a test's tolerance, seed, case count, or number domain: those are pinned in the
 declaration.
 
+## `qvr hash FILES...`
+
+Print the content identities of every `.qvr` file named
+([Content identity](../semantics/content-identity.md)): the core hash of each checked declaration
+(families, effects, handlers, computations, entries, custom distribution families, instances, and
+index sorts), the module digest, the program digest a fit is keyed by, the hash of the exact bytes
+with the panproto commit of the grammar, and the alpha-normalized source hash of each top-level
+statement. Core hashes are invariant under renaming, reordering, comments, formatting, and every
+syntactic migration hop, and change with any change of meaning. The command exits with 0 when
+every file checks and 1 otherwise.
+
+```console
+$ qvr hash regression.qvr
+regression.qvr
+  module   79817211fa3ef17cac97f50aa0a2ef473c16b43aeffd0910e70e838b26880d80
+  program  9f2bd056504fbf74f50ad8401116b87bfdb8072ea9096a1aa488b6027f5bf1fd
+  source   3ee5e80d4d71...  (grammar cc279318096d...)
+  computation  42a0e13b1ef8...  model
+  entry        3168dc6f65dc...  model
+  ...
+```
+
+Flags:
+
+- `--json`: print one JSON record per file.
+- `--normal-form KIND:NAME`: print the canonical core form the declaration's hash digests, for one
+  file (for example `--normal-form computation:model`), to see why two declarations hash apart.
+- `--check-migrations [PATHS...]`: instead of hashing, run the migration-invariance gate
+  ([`check_migration_invariance`][quivers.incremental.migration_gate.check_migration_invariance])
+  over the given files and directories, or over the corpus when none are given. Every hop of the
+  migration chain, and every feature of the release hop on its own, is applied to each file that
+  is valid source at the hop's revision, and the migrated file must have the file's own core
+  hashes unless the hop declares itself semantic. The exit status is 1 on any failure.
+
+## `qvr cache`
+
+Inspect and manage the project's persistent cache
+([`ArtifactStore`][quivers.incremental.store.ArtifactStore]): checked modules and query results,
+fits ([`FitCache`][quivers.incremental.fits.FitCache]), and runs, each stored under the digest of
+everything that determines it. The cache lives in `.qvr/cache` at the project root (the nearest
+directory holding `qvr.toml`, `.qvr`, or `.git`), in `$QVR_CACHE_DIR` when that is set, or in the
+directory `--dir PATH` names; it is never placed in a temporary directory. Writing past its size
+limit (2 GiB unless set) evicts the least recently used entries, and every entry's payload is
+checked against its recorded digest when read.
+
+Actions:
+
+- `info`: the directory, the limit, and the entries and bytes of each namespace.
+- `list [--namespace NS]`: every entry, most recently used first.
+- `clear [--namespace NS]`: delete entries.
+- `prune [--max-size SIZE] [--older-than AGE]`: evict entries unused for `AGE`, then the least
+  recently used until the cache fits `SIZE` (its limit by default).
+- `limit [SIZE]`: show the limit, or set it and evict down to it.
+
+Sizes take a `K`, `M`, or `G` suffix (powers of 1024) and ages an `s`, `m`, `h`, or `d` suffix.
+`--json` prints `info` and `list` as JSON.
+
 ## `qvr lsp`
 
 Run the Language Server over stdio, or pass `--tcp PORT` to bind a

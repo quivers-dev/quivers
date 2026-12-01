@@ -66,6 +66,7 @@ from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effects import (
     ArgumentDef,
     EffectDef,
+    EffectRow,
     HandlerClauseDef,
     HandlerDef,
     HandlerReturnClauseDef,
@@ -338,13 +339,15 @@ class ModuleHashes(dx.Model):
 # Field roles
 # ---------------------------------------------------------------------------
 
-type _FieldRole = Literal["metadata", "name", "family-name"]
+type _FieldRole = Literal["metadata", "name", "family-name", "set"]
 """How a field enters the core form when it is not plain content.
 
 ``metadata`` fields are dropped; ``name`` fields hold one name, a tuple of
 names, or ``(name, value)`` pairs, each name becoming an ordinal;
 ``family-name`` fields hold the name of a distribution family, which resolves
-to a reference when the module declares that family."""
+to a reference when the module declares that family; ``set`` fields hold a
+tuple the kernel sorts by identifier, which is a set whose order derives from
+names, so its elements are sorted by their own core forms instead."""
 
 _FIELD_ROLES: dict[type[dx.Model], dict[str, _FieldRole]] = {
     # Declarations: the name is display metadata, the identity is the id.
@@ -383,7 +386,8 @@ _FIELD_ROLES: dict[type[dx.Model], dict[str, _FieldRole]] = {
     TypeVariable: {"name": "name"},
     IndexVariable: {"name": "name"},
     EffectVariable: {"name": "name"},
-    RowVariable: {"name": "name"},
+    RowVariable: {"name": "name", "lacks": "set"},
+    EffectRow: {"entries": "set"},
     DynamicAddressFrame: {"key": "name"},
     StaticSubstitution: {"types": "name", "indices": "name", "effects": "name"},
 }
@@ -898,6 +902,7 @@ class _Encoder:
         self._bound: dict[str, int] = {}
         self._binder_names: frozenset[str] = frozenset()
         self._locals: list[str] = []
+        self._skip_sets = False
 
     def declaration(self, index: int) -> CoreJson:
         """The core form of one declaration of the component.
@@ -920,11 +925,35 @@ class _Encoder:
         declaration = self._declarations[index]
         self._binder_names = _static_binder_names(declaration.parts)
         self._bound = {}
-        self._locals = []
+        self._allocate(declaration.parts)
         return {
             "kind": declaration.kind,
             "parts": [self.encode(part) for part in declaration.parts],
         }
+
+    def _allocate(self, value: QiecDatum) -> None:
+        """Allocate ordinals in traversal order before encoding.
+
+        Parameters
+        ----------
+        value : QiecDatum
+            The declaration or value about to be encoded.
+
+        Notes
+        -----
+        The pass encodes the value with every ``set`` field skipped and
+        discards the result, so every name that occurs outside a set takes its
+        ordinal from the ordered structure. The elements of a set, whose order
+        the kernel derives from names, are then sorted by core forms that use
+        those ordinals.
+        """
+        internal = len(self.internal)
+        self._skip_sets = True
+        self._locals = []
+        self.encode(value)
+        self._skip_sets = False
+        self._locals = []
+        del self.internal[internal:]
 
     def standalone(self, value: QiecDatum) -> CoreJson:
         """The core form of a value outside the module's declarations.
@@ -948,7 +977,7 @@ class _Encoder:
         """
         self._binder_names = _static_binder_names(value)
         self._bound = {}
-        self._locals = []
+        self._allocate(value)
         return self.encode(value)
 
     def _free(self, key: tuple[str, ...]) -> int:
@@ -1209,6 +1238,15 @@ class _Encoder:
         """
         if role == "name":
             return self._names(value)
+        if role == "set":
+            if self._skip_sets:
+                return None
+            if not isinstance(value, tuple):
+                raise ContentHashError(f"a set field holds {type(value).__qualname__}")
+            return sorted(
+                (self.encode(item) for item in value),
+                key=canonical_json,
+            )
         if role == "family-name" and isinstance(value, str):
             declaration = self._distributions.get(value)
             if declaration is not None:

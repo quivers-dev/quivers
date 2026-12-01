@@ -111,6 +111,24 @@ tests = ["tests/evidence"]
 reads = ["tests/evidence/*", "docs/examples/qiec/vowel-inventory.qvr"]
 jobs = 1
 
+# Every syntactic migration hop preserves every core hash of the corpus: each
+# hop of the chain, and each feature of the release hop on its own, over every
+# corpus file that is valid source at its revision.
+[[gate]]
+name = "migration hash invariance"
+marker = "slow"
+tests = ["tests/cli/test_migration_hash_invariance.py"]
+reads = [
+    "docs/examples/qiec/*",
+    "docs/examples/source/*",
+    "docs/tutorials/qvr/source/*",
+    "grammars/qvr/vcs/*",
+    "regression.qvr",
+    "tests/benchmarks/models/*",
+    "tests/transpile/fixtures/*",
+]
+jobs = 2
+
 [[gate]]
 name = "documentation blocks"
 tests = ["tests/test_doc_blocks.py"]
