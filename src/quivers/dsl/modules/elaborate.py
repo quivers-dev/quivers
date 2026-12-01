@@ -43,6 +43,8 @@ from quivers.dsl.ast_nodes import (
     QiecIndexBinder,
     QiecTypeBinder,
     QiecTypeKind,
+    QiecFamilyConstructor,
+    QiecIndexName,
     DeductionDecl,
     DeductionSpec,
     ExportDecl,
@@ -66,17 +68,17 @@ from quivers.dsl.modules.generativity import PROGRAM_INSTANCES, allocation
 from quivers.dsl.modules.graph import ModuleGraph
 from quivers.dsl.modules.identity import (
     AppliedModule,
+    HoleModule,
     ModuleArgument,
     ModuleIdentity,
     NestedModule,
     ParameterModule,
     SealedModule,
-    SourceModule,
     flat_name,
     module_display,
-    parse_module_path,
 )
 from quivers.dsl.modules.interface import InterfaceEntry, ModuleInterface
+from quivers.dsl.modules.linking import linked_identity, unfilled
 from quivers.dsl.modules.resolve import (
     CheckedModule,
     ModuleScope,
@@ -132,6 +134,14 @@ _MANIFEST_KINDS = frozenset(
 """Declarations a signature may state in full, as manifest items."""
 
 _IGNORED_FIELDS = frozenset({"line", "col", "docs"})
+
+ABSTRACT_CONSTRUCTOR = "#abstract"
+"""Suffix of the one constructor of an abstract family's skolem.
+
+An abstract family is inhabited but cannot be inspected: its skolem has a
+single constructor that no source can name, so a value of it can be passed
+on but a ``case`` on it never covers it.
+"""
 
 _RESOLUTION_DEPTH = 32
 """How deep implicit resolution may nest before it is refused as unbounded."""
@@ -724,6 +734,7 @@ class ModuleSystem:
         self._solutions: dict[ModuleIdentity, dict[str, QiecTypeExpr]] = {}
         self._binder_skolems: dict[ModuleIdentity, dict[str, QiecTypeExpr]] = {}
         self._template_stack: list[AppliedModule] = []
+        self._link_substitution: dict[ModuleIdentity, ModuleIdentity] | None = None
 
     # -- regions ----------------------------------------------------------
 
@@ -900,15 +911,19 @@ class ModuleSystem:
         if info is None:
             checked = self.graph.checked[region.file]
             interfaces = {
-                item.module: self.graph.checked[item.module].interface
+                item.module: self.graph.interface(item.module)
                 for item in checked.imports
             }
             private = {
-                item.module: frozenset(
-                    declared.name
-                    for declared in self.graph.loaded[item.module].names.declarations
+                item.module: (
+                    frozenset()
+                    if isinstance(item.module, HoleModule)
+                    else frozenset(
+                        declared.name
+                        for declared in self.graph.loaded[item.module].names.declarations
+                    )
+                    - frozenset(self.graph.checked[item.module].interface.names())
                 )
-                - frozenset(self.graph.checked[item.module].interface.names())
                 for item in checked.imports
             }
             scope = file_scope(
@@ -1056,6 +1071,13 @@ class ModuleSystem:
             if generic != identity:
                 substitution[generic] = identity
             context = Context(region, identity, substitution)
+        elif isinstance(identity, AppliedModule) and identity.functor in self.graph.loaded:
+            # A file applied to the fillings of the holes it needs: a
+            # linked module. Its holes are its fillers, and every module
+            # it reaches that needs holes is that module linked.
+            substitution = self.link_substitution()
+            substitution[identity.functor] = identity
+            context = Context(RegionRef(file=identity.functor), identity, substitution)
         elif isinstance(identity, AppliedModule):
             functor = self.context(identity.functor)
             generic = self.generic(functor.region)
@@ -1133,6 +1155,12 @@ class ModuleSystem:
             return ModuleValue(
                 identity=identity,
                 interface=signature_interface(signature, identity),
+                form="parameter",
+            )
+        if isinstance(identity, HoleModule):
+            return ModuleValue(
+                identity=identity,
+                interface=signature_interface(self.hole_signature(identity), identity),
                 form="parameter",
             )
         if isinstance(identity, SealedModule):
@@ -1708,6 +1736,51 @@ class ModuleSystem:
             )
         return signature.with_(constraints=tuple(constraints))
 
+    def hole_signature(self, hole: HoleModule) -> SignatureValue:
+        """The signature a hole of the package is checked against.
+
+        Parameters
+        ----------
+        hole : HoleModule
+            The hole.
+
+        Returns
+        -------
+        SignatureValue
+            The signature its ``hole`` statement names.
+        """
+        declared = self.graph.holes[hole]
+        return self.signature(
+            NestedModule(parent=declared.signature_module, name=declared.signature_name)
+        )
+
+    def link_substitution(self) -> dict[ModuleIdentity, ModuleIdentity]:
+        """The instantiation a linked program reads every module through.
+
+        Returns
+        -------
+        dict[ModuleIdentity, ModuleIdentity]
+            Each filled hole mapped to its filler, and each module that
+            needs holes mapped to the module linked with their fillers
+            (`quivers.dsl.modules.linking.linked_identity`).
+        """
+        if self._link_substitution is None:
+            closure = self.graph.hole_closure()
+            fillings = self.graph.fillings()
+            substitution: dict[ModuleIdentity, ModuleIdentity] = {
+                hole: linked_identity(filler, closure, fillings)
+                for hole, filler in fillings.items()
+                if not unfilled(closure, fillings, filler)
+            }
+            for module in self.graph.order:
+                if unfilled(closure, fillings, module):
+                    continue
+                linked = linked_identity(module, closure, fillings)
+                if linked != module:
+                    substitution[module] = linked
+            self._link_substitution = substitution
+        return dict(self._link_substitution)
+
     def parameter_signature(self, parameter: ParameterModule) -> SignatureValue:
         """The signature of a functor's or a template's module parameter.
 
@@ -2058,10 +2131,16 @@ class ModuleSystem:
         Returns
         -------
         str
-            The bare name for the root's own declaration, ``display:name``
-            otherwise.
+            The bare name for the root's own declaration (the root linked
+            with fillings is still the root, of which a program has one
+            instance), ``display:name`` otherwise.
         """
-        return name if module == self.root else flat_name(module, name)
+        is_root = module == self.root or (
+            isinstance(module, AppliedModule)
+            and module.functor == self.root
+            and not module.instance
+        )
+        return name if is_root else flat_name(module, name)
 
     def realize(self, symbol: Symbol, mode: Mode) -> Realization:
         """What a module-level name is in a flat program.
@@ -2122,6 +2201,8 @@ class ModuleSystem:
             return self._abstract(
                 module, self.parameter_signature(module), symbol.name, mode
             )
+        if isinstance(module, HoleModule):
+            return self._abstract(module, self.hole_signature(module), symbol.name, mode)
         context = self.context(module)
         vid = self.declaring_statement(context.region, symbol.name)
         tree = self.tree(context.region)
@@ -3319,12 +3400,28 @@ class ModuleSystem:
         """
         emitted: set[ModuleIdentity] = set()
         files: list[tuple[ModuleIdentity, list[Statement]]] = []
+        linked = self.link_substitution() if mode == "runtime" else {}
+        closure = self.graph.hole_closure()
+        fillings = self.graph.fillings()
         for identity in self.graph.order:
+            if mode == "runtime" and unfilled(closure, fillings, identity):
+                # Generic code whose holes are unfilled has no run-time
+                # instance; the checking program checks it.
+                continue
             out: list[Statement] = []
-            self.emit(self.context(identity), mode, out, emitted)
+            self.emit(self.context(linked.get(identity, identity)), mode, out, emitted)
             files.append((identity, out))
         if mode == "runtime":
             return files, []
+        for hole, link in sorted(
+            self.graph.links.items(), key=lambda item: item[0].path
+        ):
+            self.match(
+                self.value(link.filler),
+                self.hole_signature(hole),
+                link.location,
+                parameter=".".join(hole.path),
+            )
         return files, self.skolem_statements()
 
     def skolem_statements(self) -> list[Statement]:
@@ -3341,7 +3438,7 @@ class ModuleSystem:
             are not declared: their names stand for the type.
         """
         out: list[Statement] = [
-            QiecFamilyDecl(name=rigid.name, result_kind=QiecTypeKind(), constructors=())
+            _skolem(QiecFamilySpec(name=rigid.name, result_kind=QiecTypeKind()))
             for rigids in self._binder_skolems.values()
             for rigid in rigids.values()
             if isinstance(rigid, QiecTypeName)
@@ -3357,6 +3454,8 @@ class ModuleSystem:
                     signature = self._seals[module].signature
                 elif isinstance(module, ParameterModule):
                     signature = self.parameter_signature(module)
+                elif isinstance(module, HoleModule):
+                    signature = self.hole_signature(module)
                 else:
                     continue
                 context = self.signature_context(signature, module)
@@ -3807,12 +3906,33 @@ def _difference(spec: Statement, declared: Statement) -> str:
 def _skolem(statement: Statement) -> Statement:
     """The checking program's declaration of one abstract item."""
     if isinstance(statement, QiecFamilySpec):
+        parameters = tuple(
+            QiecTypeName(name=name) for name in _binder_names(statement.parameters)
+        )
+        indices = tuple(QiecIndexName(name=binder.name) for binder in statement.indices)
+        result: QiecTypeExpr = (
+            QiecTypeApplication(
+                constructor=statement.name,
+                static_arguments=parameters,
+                indices=indices,
+            )
+            if parameters or indices
+            else QiecTypeName(name=statement.name)
+        )
         return QiecFamilyDecl(
             name=statement.name,
             parameters=statement.parameters,
             indices=statement.indices,
             result_kind=statement.result_kind,
-            constructors=(),
+            constructors=(
+                QiecFamilyConstructor(
+                    name=statement.name + ABSTRACT_CONSTRUCTOR,
+                    binders=statement.indices,
+                    result=result,
+                    line=statement.line,
+                    col=statement.col,
+                ),
+            ),
             line=statement.line,
             col=statement.col,
         )
