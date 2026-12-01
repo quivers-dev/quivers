@@ -235,6 +235,11 @@ def migrate_markdown(
     accumulated = ""
     migrated_prefix = ""
     for index, block in enumerate(blocks):
+        if block.include and block.mode not in _CUMULATIVE:
+            outcomes.append(
+                BlockOutcome(line=block.line, mode=block.mode, status="included")
+            )
+            continue
         source = _included_source(path, block.include) if block.include else block.body
         if block.mode in _CUMULATIVE:
             combined = accumulated + source

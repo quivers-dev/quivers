@@ -125,8 +125,12 @@ def test_include_blocks_are_left_to_the_included_file() -> None:
     text = f"```qvr\n{body}```\n"
     blocks = scan_blocks(text, literate=False)
     assert blocks[0].include == include
+
+    def refuse(source: bytes) -> bytes:
+        raise MigrationError(f"the included file is not migrated here: {source[:9]!r}")
+
     result = migrate_markdown(
-        text, lambda source: source, path=REPO_ROOT / "docs" / "x.md", literate=False
+        text, refuse, path=REPO_ROOT / "docs" / "x.md", literate=False
     )
     assert result.text == text
     assert [o.status for o in result.outcomes] == ["included"]
