@@ -88,7 +88,7 @@ export signature
 
 _DEDUCTION = b"""object Term : FinSet 4
 
-deduction Modules : Term -> Term [semiring=Boolean, start=S, depth=3]
+deduction Modules : Term -> Term [start=S, depth=3]
     atoms S, NP, module, signature, with
     rule app : span(I, K, NP), span(K, J, S) |- span(I, J, S)
     lexicon

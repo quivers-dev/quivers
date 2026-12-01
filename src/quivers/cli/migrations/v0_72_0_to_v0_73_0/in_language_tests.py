@@ -44,7 +44,7 @@ _COMPUTATION = b"""define test(expect : Real, exactly : Real) : Real !{} =
 
 _DEDUCTION = b"""object Term : FinSet 4
 
-deduction Quantifiers : Term -> Term [semiring=Boolean, start=S, depth=3]
+deduction Quantifiers : Term -> Term [start=S, depth=3]
     atoms S, NP, forall, example, test, property
     rule app : span(I, K, NP), span(K, J, S) |- span(I, J, S)
     lexicon

@@ -21,6 +21,7 @@ over its operations and ``star``: an algebra interprets ``zero``, ``one``,
 from __future__ import annotations
 
 import itertools
+import json
 import math
 from collections.abc import Callable, Mapping
 
@@ -232,6 +233,23 @@ def _finite(kernel: KernelSemiring) -> bool:
     return kernel.carrier == BOOL
 
 
+class _Divergent(Exception):
+    """The closure has no value at one entry of a vectorized evaluation.
+
+    Parameters
+    ----------
+    position : int
+        The entry.
+    reason : str
+        Why.
+    """
+
+    def __init__(self, position: int, reason: str) -> None:
+        super().__init__(reason)
+        self.position = position
+        self.reason = reason
+
+
 def _operations(member: Semiring) -> dict[str, Callable[..., torch.Tensor]]:
     """The algebra's interpretation of each operation a semiring theory has.
 
@@ -254,10 +272,10 @@ def _operations(member: Semiring) -> dict[str, Callable[..., torch.Tensor]]:
         return torch.tensor(member.unit, dtype=torch.float64)
 
     def plus(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
-        return member.join_pair(left, right)
+        return member.join(torch.stack(torch.broadcast_tensors(left, right)), 0)
 
     def times(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
-        return member.tensor_op(left, right)
+        return member.tensor_op(*torch.broadcast_tensors(left, right))
 
     found: dict[str, Callable[..., torch.Tensor]] = {
         "zero": zero,
@@ -269,7 +287,14 @@ def _operations(member: Semiring) -> dict[str, Callable[..., torch.Tensor]]:
         closure = member
 
         def star(value: torch.Tensor) -> torch.Tensor:
-            return closure.star(value.reshape(1, 1))[0, 0]
+            flat = value.reshape(-1)
+            entries: list[torch.Tensor] = []
+            for position, entry in enumerate(flat):
+                try:
+                    entries.append(closure.star(entry.reshape(1, 1))[0, 0])
+                except (DivergentClosureError, UndecidedClosureError) as error:
+                    raise _Divergent(position, str(error)) from error
+            return torch.stack(entries).reshape(value.shape)
 
         found["star"] = star
     return found
@@ -399,6 +424,52 @@ def check_instance(decl: SemiringDecl, theory: TheoryValue) -> CheckedSemiring:
         a sample, neither established nor assumed, or assumed although
         established; or the closure has no value at a sample.
     """
+    key = (
+        decl.model_dump_json(),
+        theory.name,
+        tuple(theory.closure),
+        tuple(
+            (member.kind, member.name, json.dumps(law_terms(theory, member.name)))
+            if member.kind in ("eq", "rule")
+            else (member.kind, member.name, "")
+            for member in theory.members
+        ),
+    )
+    found = _CHECKED.get(key)
+    if found is None:
+        found = _check_instance(decl, theory)
+        _CHECKED[key] = found
+    return found
+
+
+_CHECKED: dict[
+    tuple[str, str, tuple[str, ...], tuple[tuple[str, str, str], ...]], CheckedSemiring
+] = {}
+"""Instances already checked, by the declaration and its theory's content.
+An instance's laws depend on nothing else, so the shipped instances are
+checked once per process."""
+
+
+def _check_instance(decl: SemiringDecl, theory: TheoryValue) -> CheckedSemiring:
+    """Check an instance against its theory, without the cache.
+
+    Parameters
+    ----------
+    decl : SemiringDecl
+        The instance.
+    theory : TheoryValue
+        Its theory.
+
+    Returns
+    -------
+    CheckedSemiring
+        The instance with a record per law.
+
+    Raises
+    ------
+    SemiringError
+        As `check_instance` raises.
+    """
     kernel = kernel_of(decl)
     closure = (*theory.closure, theory.name)
     if SEMIRING_THEORY not in closure:
@@ -440,28 +511,40 @@ def check_instance(decl: SemiringDecl, theory: TheoryValue) -> CheckedSemiring:
                 itertools.product(elements, repeat=len(variables)), MAX_ASSIGNMENTS
             )
         )
-        for values in assignments:
-            assignment = dict(zip(variables, values, strict=True))
-            shown = ", ".join(
-                f"{variable} = {_render(value)}"
-                for variable, value in assignment.items()
+        columns = [
+            torch.stack([values[index] for values in assignments])
+            for index in range(len(variables))
+        ]
+        assignment = dict(zip(variables, columns, strict=True))
+
+        def shown(position: int) -> str:
+            return ", ".join(
+                f"{variable} = {_render(assignments[position][index])}"
+                for index, variable in enumerate(variables)
             )
-            try:
-                left = _evaluate(lhs, operations, assignment)
-                right = _evaluate(rhs, operations, assignment)
-            except (DivergentClosureError, UndecidedClosureError) as error:
+
+        try:
+            left = _evaluate(lhs, operations, assignment)
+            right = _evaluate(rhs, operations, assignment)
+        except _Divergent as divergent:
+            raise SemiringError(
+                f"semiring {decl.name!r} violates the law {member.name!r} of "
+                f"{theory.name!r} at {shown(divergent.position)}: the closure of "
+                f"{decl.algebra} has no value there ({divergent.reason})",
+                decl.line,
+                decl.col,
+            ) from divergent
+        left, right = torch.broadcast_tensors(
+            left.expand(len(assignments)) if left.dim() == 0 else left,
+            right.expand(len(assignments)) if right.dim() == 0 else right,
+        )
+        for position in range(len(assignments)):
+            if not _agree(left[position], right[position], kernel.exact):
                 raise SemiringError(
                     f"semiring {decl.name!r} violates the law {member.name!r} of "
-                    f"{theory.name!r} at {shown}: the closure of {decl.algebra} has "
-                    f"no value there ({error})",
-                    decl.line,
-                    decl.col,
-                ) from error
-            if not _agree(left, right, kernel.exact):
-                raise SemiringError(
-                    f"semiring {decl.name!r} violates the law {member.name!r} of "
-                    f"{theory.name!r} at {shown}: the left side is {_render(left)} "
-                    f"and the right side is {_render(right)}",
+                    f"{theory.name!r} at {shown(position)}: the left side is "
+                    f"{_render(left[position])} and the right side is "
+                    f"{_render(right[position])}",
                     decl.line,
                     decl.col,
                 )

@@ -61,7 +61,7 @@ define open = notation
 
 _DEDUCTION = b"""object Term : FinSet 4
 
-deduction G : Term -> Term [semiring=Boolean, start=S, depth=3]
+deduction G : Term -> Term [start=S, depth=3]
     atoms S, NP, notation
     rule app : span(I, K, NP), span(K, J, S) |- span(I, J, S)
     lexicon

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Mapping
 from typing import Never, cast
 
 import didactic.api as dx
@@ -41,6 +41,11 @@ from quivers.dsl.ast_nodes import (
     LexiconEntry as _LexiconEntryAst,
 )
 from quivers.dsl.ast_nodes._shared import OptionName as _OptionName
+from quivers.dsl.deduction_schemata import (
+    SHARED_OPTION,
+    family_parameter_key,
+    shared_weight_key,
+)
 from quivers.dsl.compiler._deduction_positions import (
     position_slots,
 )
@@ -86,17 +91,12 @@ from quivers.stochastic.productions import (
     ProductionKey,
     ProductionWeights,
 )
-from quivers.stochastic.semiring import (
-    BOOLEAN as SEMIRING_BOOLEAN,
-)
-from quivers.stochastic.semiring import (
-    COUNTING as SEMIRING_COUNTING,
-)
-from quivers.stochastic.semiring import (
-    LOG_PROB as SEMIRING_LOG_PROB,
-)
-from quivers.stochastic.semiring import (
-    VITERBI as SEMIRING_VITERBI,
+from quivers.stochastic.semiring import chart_semiring
+from quivers.dsl.semirings.instances import (
+    LOG_SEMIRING,
+    SemiringError,
+    declared_instances,
+    deduction_semiring,
 )
 from quivers.dsl.compiler._lexicon_files import load_lexicon_tsv
 from quivers.qiec.identifiers import FamilyId
@@ -165,7 +165,7 @@ _DEDUCTION_OPTION_KEYS: frozenset[str] = frozenset(
     }
 )
 _SEQUENT_RULE_OPTION_KEYS: frozenset[str] = frozenset(
-    {"learnable", "parent", "bounded", "weight", "guard"}
+    {"learnable", "parent", "bounded", "weight", "guard", SHARED_OPTION}
 )
 _LEXICON_ENTRY_OPTION_KEYS: frozenset[str] = frozenset({"learnable"})
 
@@ -534,6 +534,7 @@ def _make_rule_weight_fn(
     rule_learnable: dict[str, bool],
     rule_bounded: dict[str, bool],
     n_bounded: int = 1,
+    fixed: Mapping[str, Hashable] | None = None,
 ) -> Callable:
     """Build the `weight_fn` for a learnable / parented rule.
 
@@ -571,6 +572,10 @@ def _make_rule_weight_fn(
     n_bounded : int
         The number of bounded rules, whose log divides each bounded
         rule's per-firing factor.
+    fixed : Mapping[str, Hashable] | None
+        Bindings the key also covers, for a rule specialized from
+        ``rule_name`` whose specialization fixed some of the source's
+        variables.
 
     Returns
     -------
@@ -583,6 +588,7 @@ def _make_rule_weight_fn(
     CompileError
         At firing time, if the parent chain cycles.
     """
+    fixed_bindings = dict(fixed or {})
 
     # ``bounded=True`` parameterizes the rule weight as
     # ``-softplus(raw_param) - log(n_bounded)`` where ``n_bounded``
@@ -629,7 +635,14 @@ def _make_rule_weight_fn(
         # the log semirings read one; the others multiply by their one.
         # The key covers the non-position bindings only.
         key = _bindings_key(
-            {name: value for name, value in bindings.items() if name not in positions}
+            {
+                **{
+                    name: value
+                    for name, value in bindings.items()
+                    if name not in positions
+                },
+                **fixed_bindings,
+            }
         )
         if semiring.log_weights:
             own_w = _rule_log_weight(key, rule_name)
@@ -653,6 +666,51 @@ def _make_rule_weight_fn(
             total = semiring.times(total, _rule_log_weight(key, parent))
             cur = parent
         return total
+
+    return weight_fn
+
+
+def _make_shared_weight_fn(
+    *, parameter: nn.Parameter, bounded: bool, n_bounded: int = 1
+) -> Callable:
+    """Build the `weight_fn` of a rule reading a shared weight family.
+
+    The rule's conclusion weight is the semiring product of its premise
+    weights and the one log-weight of the family index it names, whatever
+    its bindings, so every rule naming that index reads, and trains, the
+    same parameter. A bounded rule maps the parameter below zero as a
+    learnable rule does.
+
+    Parameters
+    ----------
+    parameter : nn.Parameter
+        The family index's log-weight.
+    bounded : bool
+        Whether the rule declares ``bounded``.
+    n_bounded : int
+        The number of bounded rules, whose log divides the factor.
+
+    Returns
+    -------
+    Callable
+        The weight function the agenda calls with a firing's bindings,
+        its premise weights, and the semiring.
+    """
+    cap = math.log(n_bounded) if n_bounded > 1 else 0.0
+
+    def weight_fn(bindings, premise_weights, semiring):
+        if not premise_weights:
+            base = semiring.unit_like((), torch.empty(0))
+        else:
+            base = premise_weights[0]
+            for w in premise_weights[1:]:
+                base = semiring.times(base, w)
+        if not semiring.log_weights:
+            return semiring.times(base, semiring.unit_like((), base))
+        own = (
+            -torch.nn.functional.softplus(parameter) - cap if bounded else parameter
+        )
+        return semiring.times(base, own)
 
     return weight_fn
 
@@ -840,29 +898,18 @@ class _DeductionsMixin:
         # span patterns match; any other item is its own category.
         item_type = SpanItems()
 
-        semiring_registry = {
-            "LogProb": SEMIRING_LOG_PROB,
-            "Boolean": SEMIRING_BOOLEAN,
-            "Viterbi": SEMIRING_VITERBI,
-            "Counting": SEMIRING_COUNTING,
-        }
-        semiring_name = get_option_name(
-            decl.options,
-            "semiring",
-            line=decl.line,
-            col=decl.col,
-        )
-        if semiring_name is None:
-            semiring = SEMIRING_LOG_PROB
-        elif semiring_name in semiring_registry:
-            semiring = semiring_registry[semiring_name]
-        else:
-            raise CompileError(
-                f"deduction {decl.name!r} names the semiring {semiring_name!r}; "
-                f"the semirings are {', '.join(semiring_registry)}",
-                decl.line,
-                decl.col,
+        # The instance the header names, the log semiring without one; a
+        # deduction generic over a theory compiles over the log semiring,
+        # whose log weights are what its free chart's generators read.
+        try:
+            choice = deduction_semiring(
+                decl, declared_instances(self._module.statements)
             )
+        except SemiringError as error:
+            raise CompileError(error.message, error.line, error.col) from error
+        semiring = chart_semiring(
+            (choice.kernel if choice.kernel is not None else LOG_SEMIRING).member
+        )
 
         inference_rules: list = []
         # Each rule may carry a ``#[learnable]`` pragma. A learnable
@@ -903,6 +950,9 @@ class _DeductionsMixin:
             if not production.learnable:
                 return torch.zeros(())
             if production.kind == "rule":
+                shared = shared_weight_key(decl.rules[production.index])
+                if shared is not None:
+                    return _family(shared)
                 name = decl.rules[production.index].name
                 return rule_param_dicts[name][BASE_WEIGHT_KEY]
             return lexicon_weights[production.index]
@@ -922,6 +972,16 @@ class _DeductionsMixin:
         }
         rule_module = nn.Module()
         rule_param_dicts: dict[str, nn.ParameterDict] = {}
+        # Rules naming one shared weight family index read one parameter.
+        families = nn.ParameterDict()
+        rule_module.add_module("families", families)
+
+        def _family(key: str) -> nn.Parameter:
+            spelled = family_parameter_key(key)
+            if spelled not in families:
+                families[spelled] = nn.Parameter(torch.zeros(()))
+            return families[spelled]
+
         # ``parent`` pragmas form a directed graph from a
         # specialisation to its parent rule; we resolve weight
         # composition by chaining lookups at run time.
@@ -938,6 +998,7 @@ class _DeductionsMixin:
             and (
                 get_option_flag(sr.options, "learnable")
                 or find_option(sr.options, "parent") is not None
+                or find_option(sr.options, SHARED_OPTION) is not None
             )
         )
         # A rule whose item is a bare variable is one rule per judgment
@@ -990,6 +1051,31 @@ class _DeductionsMixin:
             )
             if isinstance(presented_rule.rule.weight, ComputedRuleWeight):
                 weight_fn = _require_checked_rule_weight
+            elif sr.weight_source is not None:
+                # A rule specialized to a lazily instantiated entry reads
+                # its source rule's weight on the source's own bindings:
+                # the ones it matches and the ones the specialization fixed.
+                source = sr.weight_source.rule
+                if rule_learnable.get(source) or source in rule_parent:
+                    weight_fn = _make_rule_weight_fn(
+                        rule_name=source,
+                        positions=positions,
+                        rule_parent=rule_parent,
+                        rule_param_dicts=rule_param_dicts,
+                        rule_learnable=rule_learnable,
+                        rule_bounded=rule_bounded,
+                        n_bounded=max(n_bounded_rules, 1),
+                        fixed={
+                            binding.name: chart_category(presented, binding.value)
+                            for binding in sr.weight_source.bindings
+                        },
+                    )
+            elif presented_rule.shared is not None:
+                weight_fn = _make_shared_weight_fn(
+                    parameter=_family(presented_rule.shared),
+                    bounded=get_option_flag(sr.options, "bounded"),
+                    n_bounded=max(n_bounded_rules, 1),
+                )
             elif is_learnable or parent_name is not None:
                 if sr.name not in rule_param_dicts:
                     param_dict = nn.ParameterDict()
@@ -1103,6 +1189,11 @@ class _DeductionsMixin:
             # the entry's possible categories is the softmax over
             # these per-atom weights at fit time.
             entries: list[LexiconEntry] = []
+            # The shared weight families each entry also reads, in
+            # entry order (`LexiconEntry.weights`): the instances of one
+            # polymorphic entry, or entries a compiled lexical rule
+            # derives, read one parameter per family.
+            entry_families: list[tuple[str, ...]] = []
             binders_set = frozenset(decl.binders)
             if decl.lexicon_from_file is not None:
                 check_option_keys(
@@ -1269,6 +1360,7 @@ class _DeductionsMixin:
                                 learnable_flag,
                             )
                         )
+                        entry_families.append(entry.weights)
                     else:
                         # Wildcard / restricted: expand to one axiom
                         # per candidate atom. Force learnable=True
@@ -1285,6 +1377,7 @@ class _DeductionsMixin:
                                     True,
                                 )
                             )
+                            entry_families.append(entry.weights)
             # File-loaded lexicon: TSV with `word\tcategory\tlf` rows.
             if file_rows:
                 file_globals = self._lex_globals_for_structural()
@@ -1310,6 +1403,7 @@ class _DeductionsMixin:
                     entries.append(
                         (word, atom_term(category.name), lf_value, file_learnable)
                     )
+                    entry_families.append(())
             # Allocate one learnable Parameter per learnable entry.
             # We keep the Parameter list on a small nn.Module so it
             # participates in `.parameters()` of any Program that
@@ -1317,13 +1411,14 @@ class _DeductionsMixin:
             axiom_module = nn.Module()
             param_list: list = []
             for idx, (_w, _cat, _lf, is_learnable) in enumerate(entries):
+                read: list[torch.Tensor] = []
                 if is_learnable:
                     p = nn.Parameter(torch.zeros(()))
                     axiom_module.register_parameter(f"lex_weight_{idx}", p)
-                    param_list.append(p)
+                    read.append(p)
                     lexicon_weights[idx] = p
-                else:
-                    param_list.append(None)
+                read.extend(_family(family) for family in entry_families[idx])
+                param_list.append(tuple(read))
             # Capture the axiom-injector as a closure over the
             # entries + parameter list. The LF side-table is
             # keyed by emitted item; consumers can recover the
@@ -1351,17 +1446,26 @@ class _DeductionsMixin:
                     for idx, (word, cat_pat, lf_val, _learn) in enumerate(_entries):
                         if word != tok:
                             continue
-                        weight_param = _params[idx]
+                        weight_params = _params[idx]
                         if _productions is not None and _productions.normalize:
                             # A normalized grammar reads the entry's
                             # log-probability among its category's
                             # productions.
                             weight_tensor = _productions.weight(("lexicon", idx))
-                        elif weight_param is not None:
-                            weight_tensor = weight_param
+                        elif weight_params and semiring.log_weights:
+                            # The entry's own weight and each shared
+                            # family it reads, multiplied; only a
+                            # semiring of log weights reads learned
+                            # weights, as on the reference machine.
+                            weight_tensor = weight_params[0]
+                            for weight_param in weight_params[1:]:
+                                weight_tensor = semiring.times(
+                                    weight_tensor, weight_param
+                                )
                         else:
-                            # An entry with no learned weight contributes
-                            # the semiring's multiplicative identity.
+                            # An entry with no learned weight, or in a
+                            # semiring whose elements are not log weights,
+                            # contributes the multiplicative identity.
                             weight_tensor = torch.tensor(float(_one))
                         # Span items: 4-tuple ``("span", i, j,
                         # cat)`` when no rule references an LF
@@ -1499,7 +1603,7 @@ class _DeductionsMixin:
         # Stash the rule-weight module so its parameters appear in
         # ``model.parameters()`` of any Program that references
         # this deduction. Empty if no rule declared `#[learnable]`.
-        if rule_param_dicts:
+        if rule_param_dicts or len(families):
             system.modules["_rule_module"] = rule_module
         # Attach a signature / encoder pairing, if declared. The
         # chart-query operations (`chart.embedding(pattern)`) consult

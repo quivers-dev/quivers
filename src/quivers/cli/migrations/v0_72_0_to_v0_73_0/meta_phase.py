@@ -50,7 +50,7 @@ _COMPUTATION = b"""define meta(static : Real, assert : Real) : Real !{} =
 
 _DEDUCTION = b"""object Term : FinSet 4
 
-deduction Phases : Term -> Term [semiring=Boolean, start=S, depth=3]
+deduction Phases : Term -> Term [start=S, depth=3]
     atoms S, NP, meta, static, assert, deriving, via
     rule app : span(I, K, NP), span(K, J, S) |- span(I, J, S)
     lexicon
@@ -97,7 +97,7 @@ family Vec[A : Type](n : Nat) : Type
 
 object Word : FinSet 3
 
-deduction G : Word -> Word [semiring=LogProb, start=S]
+deduction G : Word -> Word [start=S]
     atoms S, a
     lexicon
         "a" : S = a

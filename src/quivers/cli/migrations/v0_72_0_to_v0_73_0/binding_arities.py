@@ -334,7 +334,7 @@ _PLAIN = b"""signature Tree
 
 _DEDUCTION_BINDERS = b"""object Term : FinSet 4
 
-deduction Logic : Term -> Term [semiring=Boolean, start=S, depth=3]
+deduction Logic : Term -> Term [start=S, depth=3]
     atoms S, NP, every, dog
     binders Lam
     rule app : span(I, K, NP), span(K, J, S) |- span(I, J, S)
@@ -353,7 +353,7 @@ program syntax(rate : Real) : Q -> Q
 define syntax_weight(syntax : Real) : Real !{} =
     return syntax
 
-deduction Parse : Q -> Q [semiring=Boolean, start=S, depth=2]
+deduction Parse : Q -> Q [start=S, depth=2]
     atoms S, NP, syntax
     rule app : span(I, K, NP), span(K, J, S) |- span(I, J, S)
     lexicon

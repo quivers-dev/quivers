@@ -46,7 +46,7 @@ _COMPUTATION = b"""define scaled(judgment : Real, out : Real) : Real !{} =
 
 _DEDUCTION = b"""object Term : FinSet 4
 
-deduction Modes : Term -> Term [semiring=Boolean, start=S, depth=2]
+deduction Modes : Term -> Term [start=S, depth=2]
     atoms S, NP, judgment, out
     rule app : span(I, K, NP), span(K, J, S) |- span(I, J, S)
     lexicon

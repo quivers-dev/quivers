@@ -275,7 +275,7 @@ def _collect_export(view: SchemaView, vid: str) -> Iterable[Edit]:
 
 _MANGLED_SOURCE = b"""object Term : FinSet 4
 
-deduction Mix : Term -> Term [semiring=LogProb, start=S, depth=3]
+deduction Mix : Term -> Term [start=S, depth=3]
     atoms S, A, B
     rule join : span(I, K, A), span(K, J, B) |- span(I, J, S)
     lexicon
@@ -300,7 +300,7 @@ define mass(rows : Mix__classify__Outcomes) : Real !{} =
 
 _MANGLED_EXPECTED = b"""object Term : FinSet 4
 
-deduction Mix : Term -> Term [semiring=LogProb, start=S, depth=3]
+deduction Mix : Term -> Term [start=S, depth=3]
     atoms S, A, B
     rule join : span(I, K, A), span(K, J, B) |- span(I, J, S)
     lexicon
@@ -325,7 +325,7 @@ define mass(rows : Mix.classify.Outcomes) : Real !{} =
 
 _REQUEST_SOURCE = b"""object Term : FinSet 2
 
-deduction G : Term -> Term [semiring=Boolean, start=S, depth=2]
+deduction G : Term -> Term [start=S, depth=2]
     atoms S
     lexicon
         "s" : S = S
@@ -337,7 +337,7 @@ define pick(x : Bool) : Bool !{G__Search} =
 
 _REQUEST_EXPECTED = b"""object Term : FinSet 2
 
-deduction G : Term -> Term [semiring=Boolean, start=S, depth=2]
+deduction G : Term -> Term [start=S, depth=2]
     atoms S
     lexicon
         "s" : S = S
@@ -398,7 +398,7 @@ define step(n : Int) : Int !{count} =
 _METHODS = b"""object Term : FinSet 4
 object Weight : Real 1
 
-deduction AB : Term -> Term [semiring=LogProb, start=S, depth=4]
+deduction AB : Term -> Term [start=S, depth=4]
     atoms S, NP, Fwd, the, dog
     rule fwd : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
     lexicon

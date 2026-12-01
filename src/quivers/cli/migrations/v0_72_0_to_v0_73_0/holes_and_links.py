@@ -40,7 +40,7 @@ _COMPUTATION = b"""define link(hole : Real, share : Real) : Real !{} =
 
 _DEDUCTION = b"""object Term : FinSet 4
 
-deduction Linked : Term -> Term [semiring=Boolean, start=S, depth=3]
+deduction Linked : Term -> Term [start=S, depth=3]
     atoms S, NP, hole, link, share
     rule app : span(I, K, NP), span(K, J, S) |- span(I, J, S)
     lexicon
