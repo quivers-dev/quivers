@@ -587,6 +587,19 @@ conversion. Recursion runs on the reference machine's explicit stack and on a
 [trampoline](https://en.wikipedia.org/wiki/Trampoline_(computing)) in every generated host
 runtime, so its depth is bounded by memory rather than by the host call stack.
 
+### Tensors indexed by finite types
+
+A tensor's core type is `Tensor` applied to its element type and a shape of extents. A dimension
+written `Fin n` is the extent `n`; a dimension named by a finite type is an
+[`AxisExtent`][quivers.qiec.types.AxisExtent], the type's cardinality carried with the type, so
+every shape computation of the checker (slicing a leading axis, a comprehension's extent, the
+broadcast of a primitive, a plate's size) keeps axis names without a rule of its own.
+`KernelRegistry.validate_type` checks that a named extent is its type's cardinality
+([`check_axes`][quivers.qiec.axes.check_axes]). Tabulations, reductions, and selection by value
+elaborate to `Comprehension`, `Reduction`, and `Gather` ([Finite axes](../semantics/finite-axes.md)),
+and [`first_order_module`][quivers.qiec.elimination.first_order_module] erases every name before
+elimination, so the compiled runtime and the targets read positional shapes.
+
 ### Effects, instances, and handlers
 
 Two [instances](../reference/qvr/effects-and-handlers.md#scoped-instances) of one applied
