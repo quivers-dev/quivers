@@ -43,6 +43,8 @@ from quivers.dsl.modules.identity import (
 from quivers.dsl.modules.interface import ModuleInterface
 from quivers.dsl.modules.resolve import CheckedModule, Symbol
 from quivers.dsl.parser._registry import NameUse, NameView
+from quivers.dsl.notation.elaborate import has_notation_surface
+from quivers.dsl.notation.scoping import ModuleNotations, scope_module_notation
 from quivers.dsl.parser.core import walk_tree
 from quivers.qiec.names import member_name
 
@@ -326,11 +328,19 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
     statements: list[Statement] = []
     tests = ()
     phase_one = meta_only_modules(graph)
+    interfaces = {identity: graph.checked[identity].interface for identity in graph.order}
     for identity in graph.order:
         loaded = graph.loaded[identity]
         checked = graph.checked[identity]
         loaded.tree.set_view(name_view(checked, graph.root, offsets[identity]))
         walked = walk_tree(loaded.tree, checked.names, loaded.source.label)
+        if has_notation_surface(walked):
+            scoped, scoped_tests = scope_module_notation(
+                walked.statements,
+                walked.tests,
+                ModuleNotations(checked, interfaces, graph.root),
+            )
+            walked = walked.with_(statements=scoped, tests=scoped_tests)
         is_root = identity == graph.root
         for statement in walked.statements:
             if isinstance(statement, MODULE_STATEMENT_TYPES):

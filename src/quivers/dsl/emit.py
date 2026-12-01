@@ -138,6 +138,16 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprVar,
 )
 from quivers.dsl.ast_nodes.module import Module
+from quivers.dsl.ast_nodes.notation import (
+    NotationAntiquote,
+    NotationAtom,
+    NotationDecl,
+    NotationGroup,
+    NotationItem,
+    OpenNotationDecl,
+    QiecQuotation,
+    QiecQuotationPattern,
+)
 from quivers.structural.patterns import PatternSyntax
 from quivers.dsl.ast_nodes.testing import TestDecl, TestExpect, TestLet
 from quivers.dsl.ast_nodes.objects import (
@@ -704,6 +714,8 @@ def _emit_let_expr(e: LetExprNode) -> str:
     """
     if isinstance(e, QiecConstructorValue | QiecAnnotatedValue):
         return _emit_qiec_value(e)
+    if isinstance(e, QiecQuotation):
+        return _emit_quotation(e.items)
     if isinstance(e, LetExprVar):
         return e.name
     if isinstance(e, LetExprLiteral):
@@ -1305,6 +1317,10 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         return _emit_deduction(stmt, indent)
     if isinstance(stmt, SyntaxDecl):
         return _emit_syntax(stmt, indent)
+    if isinstance(stmt, NotationDecl):
+        return _emit_notation_decl(stmt, indent)
+    if isinstance(stmt, OpenNotationDecl):
+        return f"{_pad(indent)}open notation {stmt.target}"
     if isinstance(stmt, JudgmentDecl):
         return _emit_judgment(stmt, indent)
     if isinstance(stmt, TheoryDecl):
@@ -1726,6 +1742,8 @@ def _emit_qiec_pattern(pattern: QiecPattern) -> str:
     EmitError
         If the node is not a pattern form.
     """
+    if isinstance(pattern, QiecQuotationPattern):
+        return _emit_quotation(pattern.items)
     if isinstance(pattern, QiecWildcardPattern):
         return "_"
     if isinstance(pattern, QiecNamePattern):
@@ -2293,6 +2311,80 @@ def _emit_syntax(decl: SyntaxDecl, indent: int) -> str:
             lines.append(_emit_edge_kind_decl(ek, indent + 2))
     if len(lines) == body_start:
         raise EmitError(f"emit: syntax {decl.name!r} has an empty body")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# notation
+# ---------------------------------------------------------------------------
+
+
+def _emit_notation_items(items: tuple[NotationItem, ...]) -> str:
+    """Emit a quotation's token tree, keeping where its tokens touched.
+
+    Parameters
+    ----------
+    items : tuple[NotationItem, ...]
+        The token tree.
+
+    Returns
+    -------
+    str
+        The tokens, separated by a space where the source separated them.
+    """
+    text = ""
+    previous_end: int | None = None
+    for item in items:
+        if isinstance(item, NotationAtom):
+            piece = item.text
+        elif isinstance(item, NotationGroup):
+            closer = {"(": ")", "[": "]", "{": "}"}[item.opener]
+            piece = item.opener + _emit_notation_items(item.items) + closer
+        elif isinstance(item, NotationAntiquote):
+            if item.value is not None:
+                piece = f"$({_emit_let_expr(item.value)})"
+            else:
+                piece = f"${item.name}"
+        else:
+            raise EmitError(f"emit: {type(item).__name__} is not a quotation token")
+        if text and (previous_end is None or item.start != previous_end):
+            text += " "
+        text += piece
+        previous_end = item.end if item.end else None
+    return text
+
+
+def _emit_quotation(items: tuple[NotationItem, ...]) -> str:
+    """Emit ``[| ... |]``.
+
+    Parameters
+    ----------
+    items : tuple[NotationItem, ...]
+        The quotation's token tree.
+
+    Returns
+    -------
+    str
+        The quotation.
+    """
+    return f"[| {_emit_notation_items(items)} |]"
+
+
+def _emit_notation_decl(decl: NotationDecl, indent: int) -> str:
+    lines = _doc_lines(decl.docs, indent)
+    lines.append(f"{_pad(indent)}notation {decl.name} for {decl.syntax}")
+    pad1 = _pad(indent + 1)
+    for production in decl.productions:
+        shape = " ".join(
+            _emit_string(item.token) if item.token is not None else str(item.hole)
+            for item in production.items
+        )
+        lines.append(
+            f"{pad1}{production.name} : {shape}{_emit_options(production.options)} "
+            f"=> {_emit_object_term(production.template)}"
+        )
+    for relation in decl.relations:
+        lines.append(f"{pad1}{relation.left} {relation.relation} {relation.right}")
     return "\n".join(lines)
 
 
