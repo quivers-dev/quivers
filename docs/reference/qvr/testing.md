@@ -118,8 +118,8 @@ When every variable ranges over a finite set, the property is checked *exhaustiv
 every assignment. A variable's set is finite when it is listed with `in [...]`, or when its type is
 finite: `Bool`, `Unit`, a product of finite types, a tensor of a finite element type at a literal
 shape, or a closed family without parameters or indices whose constructors never contain the family
-again. The first property above runs four cases and the third eight. An exhaustive check enumerates at most `limit`
-assignments and refuses to run a larger one, rather than sampling it.
+again. The first property above runs four cases and the third eight. An exhaustive check
+enumerates at most `limit` assignments and refuses to run a larger one, rather than sampling it.
 
 Otherwise the property draws `cases` assignments from the seeded source, with sizes growing to
 `size`, in the manner of QuickCheck [@claessen2000quickcheck]. A variable of a finite type is drawn

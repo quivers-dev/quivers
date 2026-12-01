@@ -30,6 +30,7 @@ and diagnostic codes.
 | write a model with draws, observations, calls, [marginalization](probabilistic-programs.md#exact-marginalization), groups, or scans | [Probabilistic programs](probabilistic-programs.md) |
 | see what parsers, deductions, and structural models elaborate to | [Generated computation graphs](generated-computations.md) |
 | list and run entry points, attach providers, inspect [execution traces](../../guides/inference-foundations.md#trace-and-sample-sites), use the language server, or check a target | [Execution and tooling](execution-and-tooling.md) |
+| state tests, properties, and examples beside the code, check values exactly, or find the mutants a suite misses | [Tests, properties, and examples](testing.md) |
 
 The production rules of the grammar are summarized in the
 [QIEC fragment of the grammar](../../semantics/grammar.md#11-qiec-fragment).

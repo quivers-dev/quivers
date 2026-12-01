@@ -59,6 +59,9 @@ quivers, which has indexed families, effect rows, and effect handlers.
     [Gen.jl](transpile-correctness/gen.md), [Church](transpile-correctness/church.md),
     [WebPPL](transpile-correctness/webppl.md), [BUGS](transpile-correctness/bugs.md), and
     [JAGS](transpile-correctness/jags.md).
+17. **[Tests and exact evaluation](testing.md):** what a `test`, `property`, or `example` means,
+    the exact rational number domain of the reference machine, generation and shrinking, and what
+    a mutation run establishes.
 
 ## Declaration syntax
 
