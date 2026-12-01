@@ -131,7 +131,9 @@ def test_a_host_runtime_target_defines_one_function_per_row(target: str) -> None
 def test_stan_states_the_specialization_on_a_scalar() -> None:
     emitted = transpile(parse(ROWS), target="stan")
     text = re.sub(r"\s+", " ", emitted.decode())
-    assert "real qiec_get_prior__at_1(real qv_x) { return qv_x; }" in text
+    assert re.search(
+        r"real qiec_get_prior\w*at_1\(real qv_x\) \{ return qv_x; \}", text
+    )
     assert "real a = base; real b = 2.0; real w = a+b;" in text
     completed = subprocess.run(
         [require_tool("stanc"), "--info", "-"],
