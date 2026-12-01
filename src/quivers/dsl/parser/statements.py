@@ -75,6 +75,11 @@ from quivers.dsl.parser._helpers import (
 )
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_expr, _walk_let_arith, _walk_type
+from quivers.dsl.parser.deduction_modules import (
+    walk_deduction_body,
+    walk_deduction_signature_decl,
+    walk_lexicon_decl,
+)
 from quivers.dsl.parser.module_language import (
     MODULE_LANGUAGE_KINDS,
     walk_module_language_statement,
@@ -85,6 +90,10 @@ from quivers.dsl.parser.object_terms import (
 )
 from quivers.dsl.parser.options import _walk_option_block, _walk_option_value
 from quivers.dsl.parser.theories import THEORY_WALKERS
+from quivers.dsl.parser.semirings import (
+    walk_deduction_semiring,
+    walk_semiring_decl,
+)
 from quivers.dsl.parser.program_steps import (
     _walk_program_param,
     _walk_program_step,
@@ -138,10 +147,10 @@ def _walk_statement(t: _Tree, vid: str) -> Statement | list[Statement]:
         return _walk_qiec_statement(t, vid)
     if k in META_STATEMENT_KINDS:
         return walk_meta_statement(t, vid)
-    if k in NOTATION_STATEMENT_KINDS:
-        return walk_notation_statement(t, vid)
     if k in MODULE_LANGUAGE_KINDS:
         return walk_module_language_statement(t, vid, _walk_statement)
+    if k in NOTATION_STATEMENT_KINDS:
+        return walk_notation_statement(t, vid)
     if k == "composition_decl":
         return _walk_composition_decl(t, vid, line, col)
     if k == "category_decl":
@@ -173,6 +182,18 @@ def _walk_statement(t: _Tree, vid: str) -> Statement | list[Statement]:
         return _walk_export_decl(t, vid, line, col)
     if k == "deduction_decl":
         return _walk_deduction_decl(t, vid, line, col)
+    if k == "deduction_signature_decl":
+        return walk_deduction_signature_decl(
+            t,
+            vid,
+            docs=_decl_docs(t, vid),
+            entry=_walk_lexicon_entry,
+            pragma=_walk_lexicon_pragma,
+        )
+    if k == "lexicon_decl":
+        return walk_lexicon_decl(
+            t, vid, docs=_decl_docs(t, vid), entry=_walk_lexicon_entry
+        )
     if k == "syntax_decl":
         return _walk_syntax_decl(t, vid, line, col)
     if k == "judgment_decl":
@@ -186,6 +207,8 @@ def _walk_statement(t: _Tree, vid: str) -> Statement | list[Statement]:
         )
     if k in THEORY_WALKERS:
         return THEORY_WALKERS[k](t, vid, docs=_decl_docs(t, vid))
+    if k == "semiring_decl":
+        return walk_semiring_decl(t, vid, docs=_decl_docs(t, vid))
     if k == "encoder_decl":
         return _walk_encoder_decl(t, vid, line, col)
     if k == "decoder_decl":
@@ -549,66 +572,28 @@ def _walk_deduction_decl(t: _Tree, vid: str, line: int, col: int) -> DeductionDe
         raise ParseError(f"deduction_decl missing required field at {vid}")
     opt_vid = t.field(vid, "options")
     options = _walk_option_block(t, opt_vid) if opt_vid else ()
-    atoms: list[str] = []
-    rules: list[SequentRule] = []
-    lex_entries: list[LexiconEntry] = []
-    lex_from_file: str | None = None
-    lex_from_file_options: tuple = ()
-    binders: list[str] = []
-    for child in t.positional(vid):
-        kk = t.kind(child)
-        if kk == "deduction_atoms":
-            for av in t.fields(child, "atoms"):
-                atoms.append(t.text(av))
-        elif kk == "deduction_binders":
-            for bv in t.fields(child, "binders"):
-                binders.append(t.text(bv))
-        elif kk == "deduction_rule":
-            rname = _required_text(t, t.field(child, "name"), child, "name")
-            premises = tuple(_walk_type(t, p) for p in t.fields(child, "premises"))
-            conc_vid = t.field(child, "conclusion")
-            if conc_vid is None:
-                raise ParseError(f"deduction_rule missing conclusion at {child}")
-            rl, rc = t.line_col(child)
-            rule_options = _walk_lexicon_pragma(t, t.field(child, "pragma"))
-            rules.append(
-                SequentRule(
-                    name=rname,
-                    premises=premises,
-                    conclusion=_walk_type(t, conc_vid),
-                    options=rule_options,
-                    line=rl,
-                    col=rc,
-                )
-            )
-        elif kk == "deduction_lexicon":
-            for entry_vid in t.positional(child):
-                if t.kind(entry_vid) == "lexicon_entry":
-                    lex_entries.append(_walk_lexicon_entry(t, entry_vid))
-        elif kk == "deduction_lexicon_from_file":
-            path_raw = _required_text(t, t.field(child, "path"), child, "path")
-            if path_raw.startswith('"') and path_raw.endswith('"'):
-                path_raw = path_raw[1:-1]
-            lex_from_file = path_raw
-            sub_opt_vid = t.field(child, "options")
-            lex_from_file_options = (
-                _walk_option_block(t, sub_opt_vid) if sub_opt_vid else ()
-            )
+    body = walk_deduction_body(
+        t, vid, entry=_walk_lexicon_entry, pragma=_walk_lexicon_pragma
+    )
     return DeductionDecl(
         name=t.text(name_vid),
         domain=_walk_type(t, dom_vid),
         codomain=_walk_type(t, cod_vid),
         options=options,
-        atoms=tuple(atoms),
-        binders=tuple(binders),
-        rules=tuple(rules),
-        lexicon=tuple(lex_entries),
-        lexicon_from_file=lex_from_file,
-        lexicon_from_file_options=lex_from_file_options,
+        atoms=body.atoms,
+        binders=body.binders,
+        rules=body.rules,
+        lexicon=body.lexicon,
+        lexicon_from_file=body.lexicon_from_file,
+        lexicon_from_file_options=body.lexicon_from_file_options,
         docs=_decl_docs(t, vid),
         line=line,
         col=col,
         deriving=walk_deriving_field(t, vid),
+        extends=body.extends,
+        lexicons=body.lexicons,
+        instantiations=body.instantiations,
+        semiring=walk_deduction_semiring(t, t.field(vid, "semiring")),
     )
 
 

@@ -65,6 +65,8 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("score_binding_decl", "name"): "computation",
     ("program_decl", "name"): "program",
     ("deduction_decl", "name"): "deduction",
+    ("deduction_signature_decl", "name"): "deduction_signature",
+    ("lexicon_decl", "name"): "lexicon",
     ("syntax_decl", "name"): "syntax",
     ("constructor_decl", "name"): "constructor",
     ("encoder_decl", "name"): "encoder",
@@ -181,6 +183,14 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("notation_relation", "same"),
         ("open_notation_decl", "notation"),
         ("option_entry", "key"),
+        # An experiment's name, the parameters and sites its clauses give
+        # values to, and its inference method name no declaration in scope:
+        # they are read against the entry it runs.
+        ("experiment_decl", "name"),
+        ("experiment_data", "name"),
+        ("experiment_fix", "name"),
+        ("experiment_sweep", "name"),
+        ("experiment_infer", "method"),
         # A typed hole's name names the hole, not anything in scope.
         ("let_hole", "name"),
         ("qiec_type_hole", "name"),
@@ -208,6 +218,14 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("judgment_rule", "name"),
         ("deriving_class", "name"),
         ("deduction_rule", "name"),
+        # A schema's instantiation, its constraints, and its slash spines
+        # speak the deduction's private language of rules and parameters.
+        ("rule_instantiation", "schema"),
+        ("schema_constraint", "parameter"),
+        ("schema_constraint", "domain"),
+        ("object_spine", "slash"),
+        ("object_spine", "argument"),
+        ("object_spine", "length"),
         ("let_case_branch", "label"),
         ("let_injection", "label"),
         ("let_record_field", "label"),
@@ -298,10 +316,16 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         # binds one (`is_pattern_binder`).
         ("antiquotation", "name"),
         ("hole_decl", "signature"),
+        ("experiment_program", "entry"),
+        ("experiment_handle", "instance"),
         ("share_decl", "site"),
         ("share_decl", "target"),
         ("bracket_index_arg", "name"),
         ("signature_expr", "base"),
+        ("signature_expr", "core"),
+        ("deduction_extension", "name"),
+        ("deduction_lexicon_modules", "lexicons"),
+        ("lexicon_decl", "signature"),
         ("bundle_decl", "rules"),
         ("cap_expr", "object"),
         ("composition_rule_entry", "key"),
@@ -435,6 +459,8 @@ CLOSED_KINDS: frozenset[str] = frozenset(
         "deduction_rule",
         "deduction_lexicon",
         "deduction_lexicon_from_file",
+        "rule_instantiations",
+        "schema_constraint",
     }
 )
 
@@ -442,6 +468,7 @@ CLOSED_KINDS: frozenset[str] = frozenset(
 #: header's options, and the members of a theory or a view.
 _CLOSED_FIELDS: dict[str, frozenset[str]] = {
     "deduction_decl": frozenset({"options"}),
+    "lexicon_decl": frozenset({"atoms", "entries"}),
     "theory_decl": frozenset({"sorts", "operations", "equations"}),
     "view_decl": frozenset({"mappings", "assumptions"}),
 }

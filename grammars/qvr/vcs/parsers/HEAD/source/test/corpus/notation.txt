@@ -166,3 +166,72 @@ export notation
   (export_decl
     (expr_ident
       (identifier))))
+
+==================
+Multi-line quotations keep their layout as blocks
+==================
+
+meta define gen(y : SynValue) : SynDecl !{} =
+    return ([|
+        define f(x : Int) : Int !{} =
+            return x + $y
+    |] : SynDecl)
+
+define k() : Lambda.Term !{} =
+    return [|
+        λx.
+            x x
+    |]
+
+---
+
+(source_file
+  (meta_decl
+    (computation_decl
+      (identifier)
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_type_name
+        (identifier))
+      (qiec_effect_row
+        (qiec_effect_row_literal))
+      (qiec_return_computation
+        (qiec_annotated_value
+          (quotation
+            (notation_block
+              (identifier)
+              (identifier)
+              (notation_group
+                (identifier)
+                (notation_symbol)
+                (identifier))
+              (notation_symbol)
+              (identifier)
+              (notation_symbol)
+              (notation_group)
+              (notation_symbol)
+              (notation_block
+                (identifier)
+                (identifier)
+                (notation_symbol)
+                (antiquotation
+                  (identifier)))))
+          (qiec_type_name
+            (identifier))))))
+  (computation_decl
+    (identifier)
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (quotation
+        (notation_block
+          (notation_symbol)
+          (identifier)
+          (notation_symbol)
+          (notation_block
+            (identifier)
+            (identifier)))))))

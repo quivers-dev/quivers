@@ -83,6 +83,7 @@ module.exports = grammar({
     [$._program_static_arguments, $.object_atom],
     [$.qiec_constructor_value, $.let_var],
     [$._theory_term, $.theory_instantiation],
+    [$.object_atom, $.object_features],
   ],
 
 
@@ -154,6 +155,7 @@ module.exports = grammar({
       $.test_decl,
       $.property_decl,
       $.example_decl,
+      $.experiment_decl,
       $.static_assert_decl,
       $.splice_decl,
       $.deriving_decl,
@@ -192,6 +194,8 @@ module.exports = grammar({
       $.contraction_decl,
       $.define_decl,
       $.deduction_decl,
+      $.deduction_signature_decl,
+      $.lexicon_decl,
       $.judgment_decl,
       $.syntax_decl,
       $.encoder_decl,
@@ -208,6 +212,7 @@ module.exports = grammar({
       $.theory_decl,
       $.view_decl,
       $.model_decl,
+      $.semiring_decl,
       $.typed_hole_decl,
     ),
 
@@ -1576,6 +1581,105 @@ module.exports = grammar({
     test_exact: _ => 'exactly',
 
     // -----------------------------------------------------------------
+    // experiments
+    // -----------------------------------------------------------------
+
+    /* An experiment binds a program to its data, the values it holds
+     * fixed, its inference configuration, its seed, and its sweeps, so a
+     * run is a checked, hashable term rather than a shell command. It is
+     * not part of the module's code. Each clause word (``program``,
+     * ``data``, ``fix``, ``infer``, ``seed``, ``sweep``, ``reference``,
+     * ``tolerance``) is a keyword only at the start of a clause, so
+     * ``data`` and ``seed`` stay ordinary names everywhere else. */
+    experiment_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'experiment',
+      field('name', $.identifier),
+      $._newline,
+      $._indent,
+      repeat1(choice(field('clauses', $._experiment_clause), $._newline)),
+      $._dedent,
+    ),
+
+    _experiment_clause: $ => choice(
+      $.experiment_program,
+      $.experiment_data,
+      $.experiment_fix,
+      $.experiment_infer,
+      $.experiment_seed,
+      $.experiment_sweep,
+      $.experiment_reference,
+      $.experiment_tolerance,
+      $.experiment_handle,
+      $.link_decl,
+    ),
+
+    experiment_program: $ => seq('program', field('entry', $.identifier), $._newline),
+
+    /* ``data responses <- "responses.json" @blake3:9f2c...`` reads a
+     * parameter's value from a file whose content hash is pinned. */
+    experiment_data: $ => seq(
+      'data',
+      field('name', $.identifier),
+      '<-',
+      field('path', $.string),
+      optional(field('pin', $.content_pin)),
+      $._newline,
+    ),
+
+    experiment_fix: $ => seq(
+      'fix',
+      field('name', $.identifier),
+      '=',
+      field('value', $._option_value),
+      $._newline,
+    ),
+
+    experiment_infer: $ => seq(
+      'infer',
+      field('method', $.identifier),
+      optional($._experiment_options),
+      $._newline,
+    ),
+
+    _experiment_options: $ => parenthesizedList($, field('options', $.option_entry)),
+
+    experiment_seed: $ => seq('seed', field('value', $.integer), $._newline),
+
+    experiment_sweep: $ => seq(
+      'sweep',
+      field('name', $.identifier),
+      'in',
+      field('values', $.option_list),
+      $._newline,
+    ),
+
+    experiment_reference: $ => seq(
+      'reference',
+      field('path', $.string),
+      optional(field('pin', $.content_pin)),
+      $._newline,
+    ),
+
+    experiment_tolerance: $ => seq(
+      'tolerance',
+      field('entries', $.option_entry),
+      repeat(seq(',', field('entries', $.option_entry))),
+      $._newline,
+    ),
+
+    experiment_handle: $ => seq(
+      'handle',
+      field('instance', $.identifier),
+      'with',
+      field('handler', $.qiec_handler_application),
+      $._newline,
+    ),
+
+    /* A content hash pinned to a file: ``@blake3:`` and the hex digest. */
+    content_pin: _ => token(seq('@', /[a-z][a-z0-9]*/, ':', /[0-9a-f]+/)),
+
+    // -----------------------------------------------------------------
     // pragmas: ``#[ k = v, ... ]`` outer, ``#![ k = v, ... ]`` inner.
     // Top-level statements; the compiler decides attachment (next
     // decl vs. module-level).
@@ -1834,7 +1938,7 @@ module.exports = grammar({
       $._newline,
     ),
 
-    _declaration_word: $ => alias(choice('judgment', 'notation', 'syntax', 'theory', 'view', 'model', 'signature', 'module', 'implicit'), $.identifier),
+    _declaration_word: $ => alias(choice('judgment', 'notation', 'syntax', 'theory', 'view', 'model', 'signature', 'module', 'implicit', 'semiring'), $.identifier),
 
     /* ``export`` before a declaration makes it part of the module's public
      * interface; ``export import M`` re-exports what the import brings in.
@@ -1902,9 +2006,19 @@ module.exports = grammar({
      * a token tree the front end enforests against the active precedence
      * DAG; ``$x`` and ``$(e)`` antiquote a value (or bind a pattern
      * variable). */
-    quotation: $ => seq('[|', repeat($._notation_token), '|]'),
+    quotation: $ => seq('[|', repeat($._quotation_item), '|]'),
 
-    quotation_pattern: $ => seq('[|', repeat($._notation_token), '|]'),
+    quotation_pattern: $ => seq('[|', repeat($._quotation_item), '|]'),
+
+    /* A quotation may span lines. Its line breaks and indentation are
+     * kept as structure: an indented run of lines is a notation_block,
+     * so a quoted declaration keeps its layout and the indentation
+     * around the quotation stays balanced. The closing ``|]`` of a
+     * multi-line quotation stands on its own line at the indentation of
+     * the line that opens it. */
+    _quotation_item: $ => choice($._notation_token, $._newline, $.notation_block),
+
+    notation_block: $ => seq($._indent, repeat($._quotation_item), $._dedent),
 
     _notation_token: $ => choice(
       $.identifier,
@@ -2074,9 +2188,16 @@ module.exports = grammar({
     ),
 
     /* ``S with family T = U``: a signature, refined by type equations. */
-    signature_expr: $ => seq(
-      field('base', $.identifier),
-      repeat(field('constraints', $.sharing_constraint)),
+    signature_expr: $ => choice(
+      seq(
+        field('base', choice($.identifier, alias('Deduction', $.identifier))),
+        repeat(field('constraints', $.sharing_constraint)),
+      ),
+      seq(
+        'Deduction',
+        'extends',
+        field('core', $.identifier),
+      ),
     ),
 
     sharing_constraint: $ => seq(
@@ -2184,7 +2305,8 @@ module.exports = grammar({
     deduction_decl: $ => seq(
       optional(field('docs', $.doc_comment_group)),
       'deduction',
-      field('name', $.identifier),
+      field('name', choice($.identifier, alias($._signature_word, $.identifier))),
+      optional(field('semiring', $.deduction_semiring)),
       ':',
       field('domain', $._object_expr),
       '->',
@@ -2197,19 +2319,204 @@ module.exports = grammar({
       $._dedent,
     ),
 
+    /* ``[S = std.semiring.Viterbi]`` runs a deduction in one semiring
+     * instance; ``[S : std.semiring.Semiring]`` makes it generic over the
+     * instances of a theory, computed once in the free instance. */
+    deduction_semiring: $ => seq(
+      '[',
+      field('name', $.identifier),
+      choice(
+        seq('=', field('instance', $.identifier)),
+        seq(':', field('theory', $.identifier)),
+      ),
+      ']',
+    ),
+
     _deduction_body_entry: $ => choice(
       $.deduction_atoms,
       $.deduction_binders,
       $.deduction_rule,
       $.deduction_lexicon,
       $.deduction_lexicon_from_file,
+      $.deduction_extends,
+      $.deduction_lexicon_modules,
+      $.rule_instantiations,
+      $.deduction_category_set,
+      $.deduction_semantics,
+      $.deduction_template,
+      $.deduction_lexical_rule,
+      $.deduction_refines,
+    ),
+
+    _signature_word: _ => 'signature',
+
+    /* ``deduction signature S`` declares atoms and rules (and schemata)
+     * with no lexicon and no header: the core that deductions extend and
+     * lexicon modules are typed against. */
+    deduction_signature_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'deduction',
+      'signature',
+      field('name', $.identifier),
+      optional(field('deriving', $.deriving_clause)),
+      $._newline,
+      $._indent,
+      repeat1(choice($._deduction_body_entry, $._newline)),
+      $._dedent,
+    ),
+
+    /* ``extends S, T[n <= 1]``: the signatures a deduction or a signature
+     * includes, each optionally restricted to the instances of its schemata
+     * whose parameters satisfy the bracketed constraints. */
+    deduction_extends: $ => seq(
+      'extends',
+      field('signatures', $.deduction_extension),
+      repeat(seq(',', field('signatures', $.deduction_extension))),
+      $._newline,
+    ),
+
+    deduction_extension: $ => seq(
+      field('name', $.identifier),
+      optional($._schema_constraints),
+    ),
+
+    /* ``lexicon L, M``: lexicon modules whose entries the deduction takes. */
+    deduction_lexicon_modules: $ => seq(
+      'lexicon',
+      field('lexicons', $.identifier),
+      repeat(seq(',', field('lexicons', $.identifier))),
+      $._newline,
+    ),
+
+    /* ``rules r[n <= 2, d in Dir] where not (d == Fwd)``: instantiate rule
+     * schemata at every parameter assignment the constraints admit. */
+    rule_instantiations: $ => seq(
+      'rules',
+      field('instantiations', $.rule_instantiation),
+      repeat(seq(',', field('instantiations', $.rule_instantiation))),
+      $._newline,
+    ),
+
+    rule_instantiation: $ => seq(
+      field('schema', $.identifier),
+      optional($._schema_constraints),
+      optional(seq('where', field('condition', $._let_arith))),
+    ),
+
+    _schema_constraints: $ => seq(
+      '[',
+      field('constraints', $.schema_constraint),
+      repeat(seq(',', field('constraints', $.schema_constraint))),
+      ']',
+    ),
+
+    /* ``d in Dir`` / ``d in {Fwd, Bwd}`` ranges a parameter over a domain;
+     * any other expression (``n <= 2``) is a condition on the parameters. */
+    schema_constraint: $ => choice(
+      seq(
+        field('parameter', $.identifier),
+        'in',
+        field('domain', choice($.identifier, $.enum_set_literal)),
+      ),
+      field('condition', $._let_arith),
+    ),
+
+    /* ``lexicon L for S`` declares lexical entries typed against the
+     * deduction signature ``S``; its own ``atoms`` line declares the
+     * logical-form constants it introduces. */
+    lexicon_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'lexicon',
+      field('name', $.identifier),
+      'for',
+      field('signature', $.identifier),
+      $._newline,
+      $._indent,
+      repeat1(choice(
+        field('atoms', $.deduction_atoms),
+        field('entries', $.lexicon_entry),
+        $._newline,
+      )),
+      $._dedent,
     ),
 
     deduction_atoms: $ => seq(
       'atoms',
-      field('atoms', commaSep1($.identifier)),
+      field('atoms', commaSep1(choice($.identifier, $.atom_features))),
       $._newline,
     ),
+
+    /* ``NP[num : Num]``: an atom that carries features, each ranging over a
+     * declared category set; a refinement adds them to its base's atoms. */
+    atom_features: $ => seq(
+      field('name', $.identifier),
+      '[',
+      field('features', $.atom_feature),
+      repeat(seq(',', field('features', $.atom_feature))),
+      ']',
+    ),
+
+    atom_feature: $ => seq(
+      optional(seq(field('name', $.identifier), ':')),
+      field('set', $.identifier),
+    ),
+
+    /* ``categories Conj = S, N, Bwd(Conj, Arg)``: the least set of
+     * categories holding each member, where the name of a declared set
+     * stands for any of its members, so a set is a regular set of terms. */
+    deduction_category_set: $ => seq(
+      'categories',
+      field('name', $.identifier),
+      '=',
+      field('members', $._object_expr),
+      repeat(seq(',', field('members', $._object_expr))),
+      $._newline,
+    ),
+
+    /* ``semantics Ty`` and one ``category => type`` line per clause: the
+     * semantic type of each category, a homomorphism the judgment ``Ty``
+     * checks every lexical meaning against. */
+    deduction_semantics: $ => seq(
+      'semantics',
+      field('judgment', $.identifier),
+      $._newline,
+      $._indent,
+      repeat1(choice(field('clauses', $.semantic_clause), $._newline)),
+      $._dedent,
+    ),
+
+    semantic_clause: $ => seq(
+      field('category', $._object_expr),
+      '=>',
+      field('type', $._object_expr),
+      $._newline,
+    ),
+
+    /* ``template proper(m) : NP = m``: a named family of lexicon entries;
+     * an entry ``"Kim" : proper = kim`` takes its category from the
+     * template and its meaning from the template's meaning at ``m``. */
+    deduction_template: $ => seq(
+      'template',
+      field('name', $.identifier),
+      '(',
+      field('parameter', $.identifier),
+      ')',
+      ':',
+      field('category', $._lexicon_category),
+      '=',
+      field('lf', $._let_arith),
+      optional(field('pragma', $.lexicon_pragma)),
+      $._newline,
+    ),
+
+    /* ``lexical rule r : premise |- conclusion``: a unary rule whose
+     * premise is a lexical item, applied when the lexicon is compiled or
+     * in the chart. */
+    deduction_lexical_rule: $ => seq('lexical', field('rule', $.deduction_rule)),
+
+    /* ``refines Base``: the deduction adds features to the atoms of
+     * ``Base`` and restricts its rules and lexicon. */
+    deduction_refines: $ => seq('refines', field('base', $.identifier), $._newline),
 
     // ``binders`` declares constructors whose first argument is
     // a bound variable. The compiler treats binder applications
@@ -2227,6 +2534,7 @@ module.exports = grammar({
     deduction_rule: $ => seq(
       'rule',
       field('name', $.identifier),
+      optional(field('parameters', $.qiec_static_telescope)),
       ':',
       optional(field('premises', commaSep1($._object_expr))),
       choice('|-', '⊢'),
@@ -2270,6 +2578,23 @@ module.exports = grammar({
       '*',
       $.enum_set_literal,
       $._object_expr,
+      $.lexicon_polymorphic_category,
+    ),
+
+    /* ``∀ X in Conj. Fwd(Bwd(X, X), X)``: a category schema whose
+     * variables range over declared category sets. */
+    lexicon_polymorphic_category: $ => seq(
+      '∀',
+      field('binders', $.category_binder),
+      repeat(seq(',', field('binders', $.category_binder))),
+      '.',
+      field('category', $._object_expr),
+    ),
+
+    category_binder: $ => seq(
+      field('name', $.identifier),
+      'in',
+      field('set', $.identifier),
     ),
 
     deduction_lexicon_from_file: $ => seq(
@@ -2541,6 +2866,29 @@ module.exports = grammar({
       $._indent,
       repeat1(choice(field('interpretations', $.model_interpretation), $._newline)),
       $._dedent,
+    ),
+
+    /* ``semiring I : T = algebra A on C`` declares an instance of the theory
+     * ``T`` realized by the shipped algebra ``A`` on the kernel carrier
+     * ``C``; ``assume`` lines record laws of ``T`` its evidence does not
+     * establish. */
+    semiring_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'semiring',
+      field('name', $.identifier),
+      ':',
+      field('theory', $.identifier),
+      '=',
+      'algebra',
+      field('algebra', $.identifier),
+      'on',
+      field('carrier', $.identifier),
+      $._newline,
+      optional(seq(
+        $._indent,
+        repeat1(choice(field('assumptions', $.view_assumption), $._newline)),
+        $._dedent,
+      )),
     ),
 
     model_interpretation: $ => seq(
@@ -3216,15 +3564,28 @@ module.exports = grammar({
     _object_expr: $ => choice(
       $.object_coproduct,
       $.object_slash,
+      $.object_spine,
       $.object_product,
       $.discrete_constructor,
       $.continuous_constructor,
       $.object_effect_apply,
+      $.object_features,
       $.object_atom,
       $.object_paren,
     ),
 
     object_atom: $ => $.identifier,
+
+    /* ``NP[sg]``, ``NP[n]``: an atom at feature values, in the categories
+     * of a refined deduction. Where an option block may follow an object
+     * (``B [learnable]``), the option block is the reading. */
+    object_features: $ => prec.dynamic(-1, seq(
+      field('atom', $.identifier),
+      '[',
+      field('features', $._object_expr),
+      repeat(seq(',', field('features', $._object_expr))),
+      ']',
+    )),
     object_paren: $ => seq('(', $._object_expr, ')'),
 
     object_product: $ => prec.left(PREC.object_product, seq(
@@ -3243,6 +3604,18 @@ module.exports = grammar({
       field('result', $._object_expr),
       field('direction', choice('/', '\\')),
       field('argument', $._object_expr),
+    )),
+
+    /* ``Y |e Z ... n``: the category ``Y`` taking ``n`` arguments
+     * ``Z_1 ... Z_n`` through the slash ``e``, a sequence pattern of a rule
+     * schema whose length ``n`` is a schema parameter. */
+    object_spine: $ => prec.left(PREC.object_slash, seq(
+      field('head', $._object_expr),
+      '|',
+      field('slash', $.identifier),
+      field('argument', $.identifier),
+      '...',
+      field('length', choice($.identifier, $.integer)),
     )),
 
     object_effect_apply: $ => prec(PREC.object_apply, seq(

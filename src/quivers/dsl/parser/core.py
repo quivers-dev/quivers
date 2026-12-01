@@ -17,6 +17,8 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.parser._registry import ParseError, _Tree, _registry
+from quivers.dsl.ast_nodes.experiments import ExperimentDecl
+from quivers.dsl.parser.experiments import EXPERIMENT_KIND, walk_experiment_decl
 from quivers.dsl.parser.linking import LINKING_WALKERS
 from quivers.dsl.parser.names import local_name_view
 from quivers.dsl.parser.scopes import (
@@ -251,7 +253,7 @@ def walk_statements(
     Returns
     -------
     Module
-        The statements in order, and the tests among them.
+        The statements in order, and the tests and experiments among them.
 
     Raises
     ------
@@ -261,10 +263,14 @@ def walk_statements(
     """
     statements_out: list[Statement] = []
     tests: list[TestDecl] = []
+    experiments: list[ExperimentDecl] = []
     for index, child in statements:
         ckind = tree.kind(child)
         if ckind in TEST_KINDS:
             tests.append(walk_test_decl(tree, child))
+            continue
+        if ckind == EXPERIMENT_KIND:
+            experiments.append(walk_experiment_decl(tree, child))
             continue
         name = tree.field(child, "name")
         if name is not None:
@@ -277,7 +283,11 @@ def walk_statements(
                 )
             )
         statements_out.extend(_walk_top_level(tree, child, names, index, file_path))
-    return Module(statements=tuple(statements_out), tests=tuple(tests))
+    return Module(
+        statements=tuple(statements_out),
+        tests=tuple(tests),
+        experiments=tuple(experiments),
+    )
 
 
 def _walk_top_level(

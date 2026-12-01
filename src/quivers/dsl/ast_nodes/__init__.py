@@ -175,6 +175,8 @@ from quivers.dsl.ast_nodes.meta import (
 )
 from quivers.dsl.ast_nodes.notation import (
     NOTATION_STATEMENT_TYPES,
+    NameSpelling,
+    NameSpellingsDecl,
     NotationAntiquote,
     NotationAtom,
     NotationDecl,
@@ -311,6 +313,17 @@ from quivers.dsl.ast_nodes.structural import (
     SortVocabLiteral,
     VertexKindDecl,
 )
+from quivers.dsl.ast_nodes.experiments import (
+    ContentPin,
+    ExperimentData,
+    ExperimentDecl,
+    ExperimentHandler,
+    ExperimentInfer,
+    ExperimentLink,
+    ExperimentReference,
+    ExperimentSweep,
+    ExperimentValue,
+)
 from quivers.dsl.ast_nodes.testing import (
     TestBinder,
     TestDecl,
@@ -328,6 +341,21 @@ from quivers.dsl.ast_nodes.objects import (
     TypeName,
     ObjectProduct,
     ObjectSlash,
+    ObjectSpine,
+)
+from quivers.dsl.ast_nodes.deduction_parts import (
+    DeductionCore,
+    DeductionExtension,
+    LexiconReference,
+    RuleInstantiation,
+    SchemaCondition,
+    SchemaConstraint,
+    SchemaMembership,
+    SymbolOrigin,
+)
+from quivers.dsl.ast_nodes.deduction_modules import (
+    DeductionSignatureDecl,
+    LexiconDecl,
 )
 
 from quivers.dsl.ast_nodes.theories import (
@@ -352,6 +380,11 @@ from quivers.dsl.ast_nodes.theories import (
     ViewAssumptionDecl,
     ViewDecl,
     ViewMappingDecl,
+)
+from quivers.dsl.ast_nodes.semirings import (
+    DeductionSemiring,
+    SEMIRING_STATEMENT_TYPES,
+    SemiringDecl,
 )
 from quivers.dsl.ast_nodes.holes import LetExprHole, QiecTypeHole
 from quivers.dsl.ast_nodes.axes import (
@@ -378,6 +411,9 @@ from quivers.dsl.ast_nodes.rows import (
 )
 
 __all__ = [
+    "DeductionSemiring",
+    "SEMIRING_STATEMENT_TYPES",
+    "SemiringDecl",
     "ModelDecl",
     "ModelInterpretationDecl",
     "THEORY_STATEMENT_TYPES",
@@ -407,6 +443,8 @@ __all__ = [
     "TestStep",
     "META_STATEMENT_TYPES",
     "NOTATION_STATEMENT_TYPES",
+    "NameSpelling",
+    "NameSpellingsDecl",
     "NotationAntiquote",
     "NotationAtom",
     "NotationDecl",
@@ -703,3 +741,27 @@ __all__ += [
     "QiecVariantType",
 ]
 __all__ += ["LetExprHole", "QiecTypeHole"]
+__all__ += [
+    "ContentPin",
+    "ExperimentData",
+    "ExperimentDecl",
+    "ExperimentHandler",
+    "ExperimentInfer",
+    "ExperimentLink",
+    "ExperimentReference",
+    "ExperimentSweep",
+    "ExperimentValue",
+]
+__all__ += [
+    "DeductionCore",
+    "DeductionExtension",
+    "DeductionSignatureDecl",
+    "LexiconDecl",
+    "LexiconReference",
+    "ObjectSpine",
+    "RuleInstantiation",
+    "SchemaCondition",
+    "SchemaConstraint",
+    "SchemaMembership",
+    "SymbolOrigin",
+]

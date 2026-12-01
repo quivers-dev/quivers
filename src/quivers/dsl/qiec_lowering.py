@@ -76,7 +76,8 @@ from quivers.qiec.scoped_elaboration import (
 from quivers.qiec.types import render_static
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.meta.phase import expand_meta
-from quivers.dsl.notation.elaborate import expand_notation
+from quivers.dsl.ast_nodes.notation import NameSpelling
+from quivers.dsl.notation.elaborate import expand_notation, name_spellings
 from quivers.transpile._pure_calls import (
     replace_locals as _replace_locals,
 )
@@ -359,6 +360,9 @@ class QvrQiecSource(ValueModel):
     structures
         The module's structure declarations, which the checked module
         records beside its computations.
+    spellings
+        How the program's root module writes the names other modules
+        declare, which generated printers write them as.
     """
 
     syntax: surface.Module
@@ -374,6 +378,7 @@ class QvrQiecSource(ValueModel):
     structures: tuple[StructureDecl, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    spellings: tuple[NameSpelling, ...] = ()
 
 
 class CheckedQvrQiec(QiecModel):
@@ -1185,6 +1190,9 @@ class DeclaredFamilies(QiecModel):
     deduction_items : Mapping[str, str]
         Each deduction's name mapped to the name of the item family it
         generates.
+    computations : tuple[str, ...]
+        The computations the declarations generate, such as a signature
+        sort's ``Sig.S.show``, by name.
     """
 
     families: tuple[FamilyDecl, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -1194,6 +1202,7 @@ class DeclaredFamilies(QiecModel):
     deduction_items: Mapping[str, str] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
     )
+    computations: tuple[str, ...] = ()
 
 
 def declared_families(
@@ -1235,6 +1244,7 @@ def declared_families(
         families=tuple(elaborator.families.values()),
         constructors=tuple(elaborator.constructors.values()),
         deduction_items=dict(elaborator.deduction_item_families()),
+        computations=tuple(sorted(elaborator.computation_signatures)),
     )
 
 
@@ -1259,6 +1269,7 @@ def _lower_qvr_with_companions(
     """Run the checked lowering route once, retaining its source companions."""
     if module_name is None:
         module_name = _module_name(file_path)
+    spellings = name_spellings(module)
     module = expand_notation(module, file_path=file_path)
     structures = _checked_structure_layer(module, module_name, file_path)
     expansion = expand_meta(module, module_name=module_name, file_path=file_path)
@@ -1280,6 +1291,7 @@ def _lower_qvr_with_companions(
         elaborate_programs=elaborate_programs,
         distribution_families=families.definitions if families is not None else (),
         structures=structures.structures,
+        spellings=spellings,
     )
     lowerer = _QvrQiecCompanionLowerer()
     try:
@@ -2019,8 +2031,10 @@ class _Elaborator(
         # one, so instances come before operations.
         self._declare_instances()
         self._declare_effect_operations()
-        self._declare_constructors()
+        # A signature's sort families are ordinary families: a user family's
+        # constructor may take a field of a sort, so they are declared first.
         self._declare_structural_declarations()
+        self._declare_constructors()
         self._validate_indexed_language()
         self._declare_program_instances()
         self._build_registry()
@@ -2098,7 +2112,9 @@ class _Elaborator(
             )
         )
 
-    def _elaborated_later(self, actual: ComputationType, declared: ComputationType) -> bool:
+    def _elaborated_later(
+        self, actual: ComputationType, declared: ComputationType
+    ) -> bool:
         """Whether a body's row is checked only once higher-order requests are elaborated.
 
         An elaboration introduces effects at each request it replaces, and a

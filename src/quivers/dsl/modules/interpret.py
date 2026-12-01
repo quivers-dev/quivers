@@ -49,7 +49,11 @@ from quivers.dsl.modules.resolve import CheckedModule, Symbol
 from quivers.dsl.parser._registry import NameUse, NameView
 from quivers.dsl.ast_nodes.notation import OpenNotationDecl
 from quivers.dsl.notation.elaborate import has_notation_surface
-from quivers.dsl.notation.scoping import ModuleNotations, scope_module_notation
+from quivers.dsl.notation.scoping import (
+    ModuleNotations,
+    root_spellings,
+    scope_module_notation,
+)
 from quivers.dsl.parser.core import walk_tree
 from quivers.qiec.names import member_name
 
@@ -379,6 +383,7 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
         next_line += _line_count(source.text)
     statements: list[Statement] = []
     tests = ()
+    experiments = ()
     phase_one = meta_only_modules(graph)
     interfaces = {identity: graph.checked[identity].interface for identity in graph.order}
     if uses_module_language(graph):
@@ -424,8 +429,14 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
             statements.append(statement)
         if is_root:
             tests = walked.tests
+            experiments = walked.experiments
+    spellings = root_spellings(statements, graph.checked[graph.root])
+    if spellings is not None:
+        statements.append(spellings)
     return FlatProgram(
-        module=Module(statements=tuple(statements), tests=tests),
+        module=Module(
+            statements=tuple(statements), tests=tests, experiments=experiments
+        ),
         root=graph.root,
         source_map=SourceMap(spans=tuple(spans)),
         interfaces=tuple(graph.checked[identity].interface for identity in graph.order),
@@ -492,7 +503,11 @@ def _interpret_module_language(
             CheckSite(line=line, message=witness.message, location=witness.location)
         )
     return FlatProgram(
-        module=Module(statements=tuple(runtime), tests=system.tests),
+        module=Module(
+            statements=tuple(runtime),
+            tests=system.tests,
+            experiments=system.experiments,
+        ),
         root=graph.root,
         source_map=SourceMap(spans=tuple(spans)),
         interfaces=tuple(graph.checked[identity].interface for identity in graph.order),

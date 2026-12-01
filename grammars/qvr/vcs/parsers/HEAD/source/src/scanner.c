@@ -199,6 +199,13 @@ bool tree_sitter_qvr_external_scanner_scan(
         return false;
     }
 
+    /* Indentation is measured only at the start of a line. A token tree
+     * (a multi-line quotation) admits INDENT and DEDENT between any two
+     * of its tokens; in the middle of a line they never apply. */
+    if (lexer->get_column(lexer) != 0) {
+        return false;
+    }
+
     uint16_t indent_length = 0;
     for (;;) {
         int32_t c = lexer->lookahead;

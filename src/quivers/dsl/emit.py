@@ -48,6 +48,7 @@ from quivers.dsl.ast_nodes.meta import (
     StaticAssertDecl,
 )
 from quivers.dsl.ast_nodes.judgments import JudgmentDecl
+from quivers.dsl.ast_nodes.semirings import DeductionSemiring, SemiringDecl
 from quivers.dsl.ast_nodes.theories import (
     ModelDecl,
     TheoryBinderDecl,
@@ -78,6 +79,17 @@ from quivers.dsl.ast_nodes.module_language import (
     SignatureExpr,
 )
 from quivers.dsl.ast_nodes.qiec import DerivingClass
+from quivers.dsl.ast_nodes.deduction_modules import (
+    DeductionSignatureDecl,
+    LexiconDecl,
+)
+from quivers.dsl.ast_nodes.deduction_parts import (
+    DeductionExtension,
+    RuleInstantiation,
+    SchemaCondition,
+    SchemaConstraint,
+    SchemaMembership,
+)
 from quivers.dsl.ast_nodes.declarations import (
     BundleDecl,
     CategoryDecl,
@@ -183,6 +195,7 @@ from quivers.dsl.ast_nodes.objects import (
     ObjectExpr,
     ObjectProduct,
     ObjectSlash,
+    ObjectSpine,
     TypeName,
 )
 from quivers.dsl.ast_nodes.program_steps import (
@@ -484,7 +497,7 @@ _OBJECT_PREC_ATOM = 4
 def _object_prec(t: ObjectExpr) -> int:
     if isinstance(t, ObjectCoproduct):
         return _OBJECT_PREC_COPRODUCT
-    if isinstance(t, ObjectSlash):
+    if isinstance(t, ObjectSlash | ObjectSpine):
         return _OBJECT_PREC_SLASH
     if isinstance(t, ObjectProduct):
         return _OBJECT_PREC_PRODUCT
@@ -513,6 +526,9 @@ def _emit_object_expr(t: ObjectExpr) -> str:
         left = _emit_object_child(t.result, _OBJECT_PREC_SLASH)
         right = _emit_object_child(t.argument, _OBJECT_PREC_SLASH + 1)
         return f"{left} {t.direction} {right}"
+    if isinstance(t, ObjectSpine):
+        head = _emit_object_child(t.head, _OBJECT_PREC_SLASH)
+        return f"{head} |{t.slash} {t.argument} ... {t.length}"
     if isinstance(t, ObjectEffectApply):
         if not t.args:
             raise EmitError(f"emit: effect apply {t.effect!r} with no arguments")
@@ -1385,6 +1401,10 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         return _with_docs(stmt.docs, indent, f"export {_emit_expr(stmt.expr)}")
     if isinstance(stmt, DeductionDecl):
         return _emit_deduction(stmt, indent)
+    if isinstance(stmt, DeductionSignatureDecl):
+        return _emit_deduction_signature(stmt, indent)
+    if isinstance(stmt, LexiconDecl):
+        return _emit_lexicon_module(stmt, indent)
     if isinstance(stmt, SyntaxDecl):
         return _emit_syntax(stmt, indent)
     if isinstance(stmt, NotationDecl):
@@ -1399,6 +1419,8 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         return _emit_view(stmt, indent)
     if isinstance(stmt, ModelDecl):
         return _emit_model(stmt, indent)
+    if isinstance(stmt, SemiringDecl):
+        return _emit_semiring(stmt, indent)
     if isinstance(stmt, EncoderDecl):
         return _emit_encoder(stmt, indent)
     if isinstance(stmt, DecoderDecl):
@@ -2128,7 +2150,10 @@ def _emit_qiec_computation_decl(decl: QiecComputationDecl, indent: int) -> str:
         for parameter in decl.parameters
     ]
     for binder in sorted(decl.module_parameters, key=lambda item: item.position):
-        text = f"module {binder.name} : {binder.signature}" + "".join(
+        signature = (
+            f"Deduction extends {binder.core}" if binder.core else binder.signature
+        )
+        text = f"module {binder.name} : {signature}" + "".join(
             f" with family {item.name} = {_emit_qiec_type(item.type_expr)}"
             for item in binder.constraints
         )
@@ -2405,9 +2430,14 @@ def _emit_define(decl: DefineDecl, indent: int) -> str:
 
 
 def _emit_deduction(decl: DeductionDecl, indent: int) -> str:
+    if decl.origins or decl.cores:
+        raise EmitError(
+            f"emit: deduction {decl.name!r} is a composed deduction; emit the "
+            "declarations it was composed from"
+        )
     lines = _doc_lines(decl.docs, indent)
     lines.append(
-        f"{_pad(indent)}deduction {decl.name} : "
+        f"{_pad(indent)}deduction {decl.name}{_emit_deduction_semiring(decl.semiring)} : "
         f"{_emit_object_expr(decl.domain)} -> {_emit_object_expr(decl.codomain)}"
         f"{_emit_options(decl.options)}{_emit_deriving_clause(decl.deriving)}"
     )
@@ -2417,8 +2447,16 @@ def _emit_deduction(decl: DeductionDecl, indent: int) -> str:
         lines.append(f"{pad1}atoms " + ", ".join(decl.atoms))
     if decl.binders:
         lines.append(f"{pad1}binders " + ", ".join(decl.binders))
+    if decl.extends:
+        lines.append(_emit_extends(decl.extends, indent + 1))
+    if decl.lexicons:
+        lines.append(
+            f"{pad1}lexicon " + ", ".join(item.name for item in decl.lexicons)
+        )
     for rule in decl.rules:
         lines.append(_emit_sequent_rule(rule, indent + 1))
+    if decl.instantiations:
+        lines.append(_emit_instantiations(decl.instantiations, indent + 1))
     if decl.lexicon:
         lines.append(f"{pad1}lexicon")
         for entry in decl.lexicon:
@@ -2436,9 +2474,87 @@ def _emit_deduction(decl: DeductionDecl, indent: int) -> str:
 def _emit_sequent_rule(rule: SequentRule, indent: int) -> str:
     premises = ", ".join(_emit_object_expr(p) for p in rule.premises)
     return (
-        f"{_pad(indent)}rule {rule.name} : {premises + ' ' if premises else ''}|- "
+        f"{_pad(indent)}rule {rule.name}{_emit_qiec_telescope(rule.parameters)} : "
+        f"{premises + ' ' if premises else ''}|- "
         f"{_emit_object_expr(rule.conclusion)}{_emit_pragma(rule.options)}"
     )
+
+
+def _emit_schema_constraints(constraints: tuple[SchemaConstraint, ...]) -> str:
+    if not constraints:
+        return ""
+    rendered: list[str] = []
+    for constraint in constraints:
+        if isinstance(constraint, SchemaCondition):
+            rendered.append(_emit_let_expr(constraint.condition))
+        elif isinstance(constraint, SchemaMembership):
+            domain = (
+                constraint.domain
+                if constraint.domain
+                else "{" + ", ".join(constraint.elements) + "}"
+            )
+            rendered.append(f"{constraint.parameter} in {domain}")
+        else:
+            raise EmitError(
+                f"emit: unknown schema constraint {type(constraint).__name__!r}"
+            )
+    return "[" + ", ".join(rendered) + "]"
+
+
+def _emit_extends(extends: tuple[DeductionExtension, ...], indent: int) -> str:
+    return f"{_pad(indent)}extends " + ", ".join(
+        item.name + _emit_schema_constraints(item.constraints) for item in extends
+    )
+
+
+def _emit_instantiations(
+    instantiations: tuple[RuleInstantiation, ...], indent: int
+) -> str:
+    rendered = [
+        item.schema
+        + _emit_schema_constraints(item.constraints)
+        + (
+            f" where {_emit_let_expr(item.condition)}"
+            if item.condition is not None
+            else ""
+        )
+        for item in instantiations
+    ]
+    return f"{_pad(indent)}rules " + ", ".join(rendered)
+
+
+def _emit_deduction_signature(decl: DeductionSignatureDecl, indent: int) -> str:
+    lines = _doc_lines(decl.docs, indent)
+    lines.append(
+        f"{_pad(indent)}deduction signature {decl.name}"
+        f"{_emit_deriving_clause(decl.deriving)}"
+    )
+    body_start = len(lines)
+    pad1 = _pad(indent + 1)
+    if decl.atoms:
+        lines.append(f"{pad1}atoms " + ", ".join(decl.atoms))
+    if decl.binders:
+        lines.append(f"{pad1}binders " + ", ".join(decl.binders))
+    if decl.extends:
+        lines.append(_emit_extends(decl.extends, indent + 1))
+    for rule in decl.rules:
+        lines.append(_emit_sequent_rule(rule, indent + 1))
+    if decl.instantiations:
+        lines.append(_emit_instantiations(decl.instantiations, indent + 1))
+    if len(lines) == body_start:
+        raise EmitError(f"emit: deduction signature {decl.name!r} has an empty body")
+    return "\n".join(lines)
+
+
+def _emit_lexicon_module(decl: LexiconDecl, indent: int) -> str:
+    lines = _doc_lines(decl.docs, indent)
+    lines.append(f"{_pad(indent)}lexicon {decl.name} for {decl.signature}")
+    if decl.atoms:
+        lines.append(f"{_pad(indent + 1)}atoms " + ", ".join(decl.atoms))
+    if not decl.entries and not decl.atoms:
+        raise EmitError(f"emit: lexicon {decl.name!r} has an empty body")
+    lines.extend(_emit_lexicon_entry(entry, indent + 1) for entry in decl.entries)
+    return "\n".join(lines)
 
 
 def _emit_lexicon_entry(entry: LexiconEntry, indent: int) -> str:
@@ -2856,6 +2972,54 @@ def _emit_view(decl: ViewDecl, indent: int) -> str:
         )
     if decl.assumptions:
         lines.append(f"{pad1}assume " + ", ".join(a.equation for a in decl.assumptions))
+    return "\n".join(lines)
+
+
+def _emit_deduction_semiring(parameter: DeductionSemiring | None) -> str:
+    """Render the semiring parameter of a deduction header.
+
+    Parameters
+    ----------
+    parameter : DeductionSemiring or None
+        The parameter, ``None`` for a header without one.
+
+    Returns
+    -------
+    str
+        ``[S = I]``, ``[S : T]``, or nothing.
+    """
+    if parameter is None:
+        return ""
+    if parameter.instance is not None:
+        return f"[{parameter.name} = {parameter.instance}]"
+    return f"[{parameter.name} : {parameter.theory}]"
+
+
+def _emit_semiring(decl: SemiringDecl, indent: int) -> str:
+    """Render a ``semiring`` declaration.
+
+    Parameters
+    ----------
+    decl : SemiringDecl
+        The declaration.
+    indent : int
+        Its indentation level.
+
+    Returns
+    -------
+    str
+        Its source text.
+    """
+    lines = _doc_lines(decl.docs, indent)
+    lines.append(
+        f"{_pad(indent)}semiring {decl.name} : {decl.theory} = algebra "
+        f"{decl.algebra} on {decl.carrier}"
+    )
+    if decl.assumptions:
+        lines.append(
+            f"{_pad(indent + 1)}assume "
+            + ", ".join(a.equation for a in decl.assumptions)
+        )
     return "\n".join(lines)
 
 

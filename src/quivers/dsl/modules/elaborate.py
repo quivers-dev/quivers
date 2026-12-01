@@ -70,6 +70,7 @@ from quivers.dsl.ast_nodes import (
     Statement,
 )
 from quivers.dsl.ast_nodes.structural import EquationDecl
+from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.modules.errors import ModuleError, SourceLocation, module_error
 from quivers.dsl.modules.generativity import PROGRAM_INSTANCES, allocation
@@ -816,6 +817,7 @@ class ModuleSystem:
         self.witnesses: list[Witness] = []
         self.laws: list[LawObligation] = []
         self.tests: tuple[TestDecl, ...] = ()
+        self.experiments: tuple[ExperimentDecl, ...] = ()
         self._solved: dict[str, ModuleIdentity] = {}
         self._region_active: dict[RegionRef, tuple[str, ...]] = {}
         self._solutions: dict[ModuleIdentity, dict[str, QiecTypeExpr]] = {}
@@ -2825,6 +2827,8 @@ class ModuleSystem:
         )
         if context.identity == self.root and walked.tests:
             self.tests = (*self.tests, *walked.tests)
+        if context.identity == self.root and walked.experiments:
+            self.experiments = (*self.experiments, *walked.experiments)
         return tuple(self.expand(statement) for statement in walked.statements)
 
     def walk_items(self, context: Context, mode: Mode) -> dict[str, Statement]:
