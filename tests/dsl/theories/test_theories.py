@@ -15,6 +15,7 @@ from quivers.dsl import CompileError, loads, parse
 from quivers.dsl.emit import module_to_source
 from quivers.dsl.theories import TheoryLayer
 from quivers.gat import BoolValue
+from quivers.qiec.content_hash import module_hashes
 
 from tests.dsl.theories._sources import (
     BOOLEAN_COMPUTATIONS,
@@ -549,3 +550,35 @@ def test_model_view_and_theory_remain_names_outside_declarations() -> None:
         + "\ndefine view(a : Bool) : Bool !{} =\n    let b <- model(a)\n    return b\n"
     )
     assert program.theory_layer.declarations == ()
+
+
+def test_theories_views_and_models_are_declarations_of_the_checked_core() -> None:
+    source = BOOLEANS + "\nview additive : Monoid -> Semiring\n  unit => zero\n  mul => plus\n"
+    program = loads(source)
+    kinds = {(s.kind, s.name) for s in program.qiec.structures}
+    assert {("theory", "Monoid"), ("view", "additive"), ("model", "Booleans")} <= kinds
+    hashes = module_hashes(program.qiec)
+    reformatted = loads(
+        source.replace("left_unit : mul(unit, x) = x", "left_unit :   mul(unit,x)   = x")
+    )
+    assert module_hashes(reformatted.qiec).declaration(
+        "theory", "Monoid"
+    ) == hashes.declaration("theory", "Monoid")
+    changed_law = loads(
+        source.replace("left_unit : mul(unit, x) = x", "left_unit : mul(x, unit) = x")
+    )
+    assert module_hashes(changed_law.qiec).declaration(
+        "theory", "Monoid"
+    ) != hashes.declaration("theory", "Monoid")
+
+
+def test_two_laws_stating_one_equation_are_one_law_of_the_colimit() -> None:
+    layer = _layer(
+        MONOID
+        + "\ntheory Restated\n  include Monoid\n  equations\n"
+        + "    again : mul(mul(u, v), w) = mul(u, mul(v, w))\n"
+    )
+    restated = layer.theories["Restated"]
+    laws = {m.local: m.name for m in restated.members if m.kind == "eq"}
+    assert laws["again"] == laws["assoc"]
+    assert len(restated.theory.eqs) == 3

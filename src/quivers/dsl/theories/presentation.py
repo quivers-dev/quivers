@@ -38,6 +38,7 @@ from quivers.gat import (
     rewrite_system_report,
 )
 from quivers.gat.engine import Json
+from quivers.gat.records import SymbolKind
 from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.theories.values import (
     Member,
@@ -834,6 +835,7 @@ def assemble(
             raise _refusal(error, diagram, name, members, line, col) from error
         base = composed_theory(composition)
     own_members: list[Member] = []
+    own_label = ""
     if not local.is_empty():
         mentioned = _mentioned(local, base)
         own_theory = build_local(f"{name}#own", base, local, name, mentioned)
@@ -885,13 +887,16 @@ def assemble(
     else:
         flat = composed_theory(composition)
     all_members: list[Member] = []
-    seen: set[tuple[str, str]] = set()
     for origin in closure:
         for member in registry[origin].own_members():
-            key = (member.kind, member.name)
-            if key not in seen:
-                seen.add(key)
-                all_members.append(member)
+            all_members.append(
+                _law_image(member, composition, law_nodes[origin], name, line, col)
+            )
+    if not local.is_empty():
+        own_members = [
+            _law_image(member, composition, own_label, name, line, col)
+            for member in own_members
+        ]
     all_members.extend(own_members)
     own_law_names = {m.name for m in own_members if m.kind in ("eq", "rule")}
     eqs, directed = law_entries(flat, own_law_names)
@@ -909,6 +914,58 @@ def assemble(
         col=col,
     )
     return value.with_(rules=check_rules(value, local.assume_terminating))
+
+
+def _law_image(
+    member: Member,
+    composition: ComposedTheory | None,
+    label: str,
+    owner: str,
+    line: int,
+    col: int,
+) -> Member:
+    """A member with a law renamed to the law of the colimit it became.
+
+    panproto's colimit identifies two laws of one presentation that state
+    the same equation, so a law's name in the flat theory is the name of
+    its class, which the composition's provenance records.
+
+    Parameters
+    ----------
+    member : Member
+        A member of a node of the diagram.
+    composition : ComposedTheory or None
+        The colimit.
+    label : str
+        The node's label.
+    owner : str
+        The theory being composed, for the refusal.
+    line, col : int
+        Where it is declared.
+
+    Returns
+    -------
+    Member
+        The member, a law named by its image.
+
+    Raises
+    ------
+    TheoryError
+        If the provenance has no image for a law, which would mean the
+        colimit dropped it.
+    """
+    if member.kind not in ("eq", "rule") or composition is None:
+        return member
+    kind: SymbolKind = "eq" if member.kind == "eq" else "directed_eq"
+    image = composition.provenance.image(kind, label, member.name)
+    if image is None:
+        raise TheoryError(
+            f"theory {owner!r}: the colimit has no image of the law {member.local!r} "
+            f"of {member.origin!r}",
+            line,
+            col,
+        )
+    return member.with_(name=image)
 
 
 def check_rules(value: TheoryValue, assume_terminating: bool) -> RuleCheck:

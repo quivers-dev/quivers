@@ -28,8 +28,11 @@ from quivers.gat import (
 type MemberKind = Literal["sort", "op", "eq", "rule"]
 """The kinds of symbol and law a presentation has."""
 
-type LawStatus = Literal["established", "checked", "assumed"]
-"""How a law is known to hold: proved, checked in finite models, or assumed."""
+type LawStatus = Literal["established", "assumed"]
+"""How a law is known to hold: proved by the checker, or assumed.
+
+A law that is assumed may still be checked in finite models; the models it
+was checked in are recorded beside its status."""
 
 type Classification = Literal["definitional", "conservative", "neither", "undetermined"]
 """What an extension of a theory is known to be."""

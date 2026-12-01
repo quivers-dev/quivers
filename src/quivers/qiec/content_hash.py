@@ -181,6 +181,9 @@ type DeclarationKind = Literal[
     "relation-composition",
     "relation-transform",
     "string-graph",
+    "theory",
+    "view",
+    "model",
 ]
 """What a hashed declaration is: a kernel declaration, or a structure
 declaration of one of the kinds in

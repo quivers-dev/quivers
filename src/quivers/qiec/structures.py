@@ -82,6 +82,9 @@ type StructureKind = Literal[
     "relation-composition",
     "relation-transform",
     "string-graph",
+    "theory",
+    "view",
+    "model",
 ]
 """What a structure declaration declares."""
 
@@ -107,6 +110,9 @@ STRUCTURE_KINDS: tuple[StructureKind, ...] = (
     "relation-composition",
     "relation-transform",
     "string-graph",
+    "theory",
+    "view",
+    "model",
 )
 """Every structure kind, in the order a module lists them."""
 

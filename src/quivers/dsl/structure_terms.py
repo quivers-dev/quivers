@@ -75,6 +75,7 @@ from quivers.dsl.ast_nodes import (
     TypeName,
 )
 from quivers.dsl.ast_nodes.judgments import JudgmentDecl
+from quivers.dsl.ast_nodes.theories import ModelDecl, TheoryDecl, ViewDecl
 from quivers.dsl.ast_nodes.qiec import (
     QiecRelationComposeDecl,
     QiecRelationDecl,
@@ -132,6 +133,9 @@ type StructureStatement = (
     | QiecRelationComposeDecl
     | QiecRelationTransformDecl
     | QiecStringGraphDecl
+    | TheoryDecl
+    | ViewDecl
+    | ModelDecl
 )
 """A statement recorded as a structure declaration."""
 
@@ -157,6 +161,9 @@ _KINDS: dict[type[Statement], StructureKind] = {
     QiecRelationComposeDecl: "relation-composition",
     QiecRelationTransformDecl: "relation-transform",
     QiecStringGraphDecl: "string-graph",
+    TheoryDecl: "theory",
+    ViewDecl: "view",
+    ModelDecl: "model",
 }
 """The structure kind of each statement class a structure declaration records."""
 
@@ -169,7 +176,7 @@ _MULTI_NAME: frozenset[type[Statement]] = frozenset(
 """Statement classes whose ``names`` field declares several independent names."""
 
 NOMINAL_KINDS: frozenset[StructureKind] = frozenset(
-    {"category", "morphism", "deduction", "encoder", "decoder", "relation"}
+    {"category", "morphism", "deduction", "encoder", "decoder", "relation", "theory"}
 )
 """Structure kinds whose name is part of their meaning.
 
@@ -177,8 +184,10 @@ A category is an atom of a categorial calculus, distinct from every other
 atom by its name alone; a morphism, deduction, encoder, decoder, or relation
 owns learned parameters, which fit state keys by the declaration's name. Two
 such declarations with the same content are still different declarations,
-so their name is content. Every other declaration is identified by its
-content, and its name is metadata."""
+so their name is content. A theory's name is content too: it is the
+theory's identity of origin, so two theories with one presentation are
+different theories, which a colimit keeps apart. Every other declaration is
+identified by its content, and its name is metadata."""
 
 _METADATA_FIELDS = frozenset({"line", "col", "docs"})
 """Fields of every record that only locate or document it."""
@@ -257,6 +266,17 @@ _ROLES: dict[str, dict[str, _Role]] = {
     "JudgmentArgumentDecl": {"name": "binder"},
     "JudgmentRuleDecl": {"name": "binder", "schematic": "binder"},
     "QiecStringGraphVariable": {"name": "binder"},
+    # Theories, views, and models: a theory's own members, and the members of
+    # other theories that renamings, hidings, instantiations, views, and
+    # models name.
+    "TheoryParameterDecl": {"name": "binder"},
+    "TheorySortDecl": {"name": "binder"},
+    "TheoryOperationDecl": {"name": "binder"},
+    "TheoryArgument": {"parameter": "literal"},
+    "TheoryRename": {"source": "literal", "target": "literal"},
+    "TheoryHiding": {"names": "literal"},
+    "ViewAssumptionDecl": {"equation": "literal"},
+    "ModelInterpretationDecl": {"symbol": "literal"},
 }
 """The role of each field that is not an identifier, by record form and field.
 
