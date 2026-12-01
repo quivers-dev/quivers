@@ -129,11 +129,7 @@ def test_an_annotation_that_contradicts_the_position_is_refused() -> None:
 
 
 def test_a_hole_is_well_typed_at_its_goal_and_at_no_other() -> None:
-    source = (
-        "define f(x : Int) : Bool !{} =\n"
-        "    let y = ?h : Int\n"
-        "    return y\n"
-    )
+    source = "define f(x : Int) : Bool !{} =\n    let y = ?h : Int\n    return y\n"
     with pytest.raises(QiecDiagnosticError) as raised:
         _module(source)
     assert "Int" in str(raised.value) and "Bool" in str(raised.value)
@@ -167,11 +163,7 @@ def test_qvr_check_reports_each_hole_as_a_note_and_passes(tmp_path: Path) -> Non
 
 def test_holes_of_an_imported_module_are_named_by_their_module() -> None:
     library = "export define fill(x : Int) : Int !{} =\n    return ?gap\n"
-    root = (
-        "import lib\n\n"
-        "define top(x : Int) : Int !{} =\n"
-        "    return ?gap\n"
-    )
+    root = "import lib\n\ndefine top(x : Int) : Int !{} =\n    return ?gap\n"
     flat = interpret_source(root, loader=MappingLoader({"lib": library}))
     module = _lower_qvr_with_companions(flat.module, module_name="root").module
     assert sorted(goal.name for goal in hole_goals(module)) == ["gap", "lib:gap"]
@@ -265,7 +257,9 @@ def test_a_fill_of_the_wrong_type_is_refused() -> None:
     with pytest.raises(ExecutionFailure) as raised:
         resume_run(result, {"fallback": LiteralValue(value=True, type=BOOL)})
     assert raised.value.diagnostic.code == "qiec-hole-fill"
-    assert "has type Bool, but the hole's goal is Int" in raised.value.diagnostic.message
+    assert (
+        "has type Bool, but the hole's goal is Int" in raised.value.diagnostic.message
+    )
 
 
 def test_a_fill_of_a_binding_the_hole_cannot_see_is_refused() -> None:
@@ -362,7 +356,7 @@ object Row : FinSet _
 object Out : Real 1
 define shift(b : Real) : Real !{} =
     return ?offset : Real
-program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
@@ -443,8 +437,7 @@ def test_qvr_run_with_holes_runs_around_them(
     )
     assert json.loads(capsys.readouterr().out)["value"] == 3
     assert (
-        run_main(_run_args(path, computation="use", arguments=["4"], holes=True))
-        == 0
+        run_main(_run_args(path, computation="use", arguments=["4"], holes=True)) == 0
     )
     value = json.loads(capsys.readouterr().out)["value"]
     assert value == {

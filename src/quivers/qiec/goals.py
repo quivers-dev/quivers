@@ -75,8 +75,7 @@ class HoleGoal(dx.Model):
         text = f"{HOLE_SIGIL}{self.name} : {render_static(self.type)}"
         if self.bindings:
             scope = ", ".join(
-                f"{local.name} : {render_static(local.type)}"
-                for local in self.bindings
+                f"{local.name} : {render_static(local.type)}" for local in self.bindings
             )
             text += f"  [{scope}]"
         return text

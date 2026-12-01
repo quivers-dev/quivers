@@ -61,9 +61,7 @@ def surface_holes(node: object) -> Iterator[_HoleNode]:
             pending.extend(reversed(item))
         elif isinstance(item, dx.Model):
             pending.extend(
-                reversed(
-                    [getattr(item, name) for name in type(item).__field_specs__]
-                )
+                reversed([getattr(item, name) for name in type(item).__field_specs__])
             )
 
 

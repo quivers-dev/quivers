@@ -80,7 +80,11 @@ def test_a_hole_at_an_ill_formed_type_is_refused() -> None:
 
 
 def test_a_hole_used_at_another_type_is_refused() -> None:
-    body = If(condition=_hole(type_=INT), then=Return(value=_int(1)), otherwise=Return(value=_int(2)))
+    body = If(
+        condition=_hole(type_=INT),
+        then=Return(value=_int(1)),
+        otherwise=Return(value=_int(2)),
+    )
     with pytest.raises(KernelError):
         infer_computation(body, KernelRegistry(), CheckContext())
 
@@ -104,7 +108,11 @@ def test_the_observer_sees_each_hole_with_its_context() -> None:
 
 
 def test_a_branch_not_taken_never_needs_its_hole() -> None:
-    term = If(condition=_bool(True), then=Return(value=_int(1)), otherwise=Return(value=_hole()))
+    term = If(
+        condition=_bool(True),
+        then=Return(value=_int(1)),
+        otherwise=Return(value=_hole()),
+    )
     assert int(Evaluator().evaluate(term)) == 1
 
 
