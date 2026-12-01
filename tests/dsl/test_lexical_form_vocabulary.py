@@ -29,11 +29,11 @@ INLINE = """\
         "y" : B = plain #[learnable]
 """
 PROGRAMS = """
-define read_mass(rows : Forms__Outcomes) : Real !{} =
+define read_mass(rows : Forms.Outcomes) : Real !{} =
     case rows motive => Real
-        Forms__outcome_end =>
+        Forms.outcome_end =>
             return log(0.0)
-        Forms__outcome_entry(key, weight, tail) =>
+        Forms.outcome_entry(key, weight, tail) =>
             return weight
 
 program scalar : Token -> Result
@@ -71,7 +71,7 @@ def test_closed_lexical_application_has_the_same_rank_and_mass_in_both_routes(
         if isinstance(item.foreign, DeductionOutcomes)
     ]
     (term_sort,) = chart.presentation.index_sorts
-    box = next(item for item in module.constructors if item.name == "Forms__Box")
+    box = next(item for item in module.constructors if item.name == "Forms.Box")
     assert box.id == dict(chart.item_constructors)["Box"]
     assert term_sort.constructor_arity("Box") == len(box.fields) == 1
     assert box.fields[0].type == chart.item_type

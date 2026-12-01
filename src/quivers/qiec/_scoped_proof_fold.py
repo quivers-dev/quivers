@@ -58,6 +58,7 @@ from quivers.qiec.terms import (
     Var,
 )
 from quivers.qiec.types import STRING, TypeExpr, TypeVariable, product_type
+from quivers.qiec.names import local_segment, member_name
 
 
 @dataclass(frozen=True)
@@ -407,7 +408,7 @@ def _fold_call(
     judgment = fold.syntax.presentation.judgments_by_id[family]
     return Call(
         callee=_fold_id(fold.syntax.module.module, fold.name, family),
-        name=f"{fold.name}__fold_{judgment.name}",
+        name=member_name(fold.name, f"fold_{local_segment(judgment.name)}"),
         static_arguments=(ambient,),
         arguments=(proof, environment),
         result_type=fold.carriers[family],
@@ -464,7 +465,9 @@ def _application(
         id=ComputationId.derive(
             syntax.module.module, fold.name, rule.id, position, "scoped-apply"
         ),
-        name=f"{fold.name}__apply_{rule.name}_{position}",
+        name=member_name(
+            fold.name, f"apply_{local_segment(rule.name)}_{position}"
+        ),
         telescope=(TypeBinder(name=ambient.name),),
         parameters=(argument, *values),
         type=ComputationType(effects=call.effects, result=call.result_type),

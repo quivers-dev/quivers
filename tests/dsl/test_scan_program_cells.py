@@ -426,7 +426,7 @@ def test_gradients_reach_the_bindings_a_cell_reads() -> None:
 
 def test_the_checked_elaboration_passes_the_bindings_a_cell_reads() -> None:
     module = _module(OUTER_BINDINGS)
-    step = program_entry(module, "rnn_cell__scan_step")
+    step = program_entry(module, "rnn_cell.scan_step")
     assert [(item.name, item.role) for item in step.parameters][-2:] == [
         ("a", "data"),
         ("b", "data"),

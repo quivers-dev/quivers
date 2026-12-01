@@ -164,37 +164,37 @@ def test_a_deduction_becomes_a_checked_family_and_computations() -> None:
     module = _module(AB)
     validate_module(module)
     assert loads(dumps(module)) == module
-    assert [family.name for family in module.families] == ["AB__Item"]
+    assert [family.name for family in module.families] == ["AB.Item"]
     constructors = {
         constructor.name: [render_static(field.type) for field in constructor.fields]
         for constructor in module.constructors
     }
-    assert constructors["AB__span"] == ["Int", "Int", "AB__Item"]
-    assert constructors["AB__Fwd"] == ["AB__Item", "AB__Item"]
-    assert constructors["AB__S"] == []
+    assert constructors["AB.span"] == ["Int", "Int", "AB.Item"]
+    assert constructors["AB.Fwd"] == ["AB.Item", "AB.Item"]
+    assert constructors["AB.S"] == []
     names = [computation.name for computation in module.computations]
     assert names == [
-        "AB__eq",
-        "AB__show",
-        "AB__goal",
-        "AB__fail",
-        "AB__depth",
-        "AB__axiom",
-        "AB__derive",
-        "AB__run",
+        "AB.eq",
+        "AB.show",
+        "AB.goal",
+        "AB.fail",
+        "AB.depth",
+        "AB.axiom",
+        "AB.derive",
+        "AB.run",
     ]
-    entry = next(item for item in module.computations if item.name == "AB__run")
+    entry = next(item for item in module.computations if item.name == "AB.run")
     assert render_static(entry.type.result) == "LogWeight"
     assert [instance.name for instance in module.instances] == [
         "params",
-        "AB__choice",
-        "AB__weight",
-        "AB__settlement",
+        "AB.choice",
+        "AB.weight",
+        "AB.settlement",
     ]
     assert [handler.name for handler in module.handlers] == [
-        "AB__search",
-        "AB__collect",
-        "AB__settle",
+        "AB.search",
+        "AB.collect",
+        "AB.settle",
     ]
 
 
@@ -246,7 +246,7 @@ deduction Choices : Token -> Token [semiring=LogProb, start=S]
 """
     module = _module(source)
     derive = next(
-        item.body for item in module.computations if item.name == "Choices__derive"
+        item.body for item in module.computations if item.name == "Choices.derive"
     )
     pending = [(derive, 0)]
     max_depth = 0
@@ -573,7 +573,7 @@ export builtin_parser
     validate_module(module)
     assert loads(dumps(module)) == module
     assert any(
-        computation.name == "builtin_parser__run" for computation in module.computations
+        computation.name == "builtin_parser.run" for computation in module.computations
     )
 
 
@@ -633,7 +633,7 @@ def test_a_premise_over_the_whole_span_is_computed_by_the_chart(semiring: str) -
         "rule bwd_app : span(I, J, Y), span(K, J, Bwd(X, Y))",
     )
     module = _module(source, semiring)
-    assert any(item.name == "AB__chart_lexicon" for item in module.computations)
+    assert any(item.name == "AB.chart_lexicon" for item in module.computations)
     for sentence in ("the dog runs", "the dog", "runs"):
         tokens = sentence.split()
         classic = float(_classic(source, "AB", semiring)(tokens).goal_weight())
@@ -646,9 +646,9 @@ def test_an_axiom_source_morphism_leaves_the_axioms_to_the_caller() -> None:
         "\ndeduction", "\nmorphism lexer : Term -> Term [role=parameter]\ndeduction"
     )
     module = _module(source)
-    entry = next(item for item in module.computations if item.name == "Prover__run")
+    entry = next(item for item in module.computations if item.name == "Prover.run")
     assert [render_static(parameter.type) for parameter in entry.parameters] == [
-        "Tensor[Prover__Item]([n])",
+        "Tensor[Prover.Item]([n])",
         "Tensor[LogWeight]([n])",
     ]
 

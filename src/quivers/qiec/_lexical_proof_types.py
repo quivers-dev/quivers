@@ -5,6 +5,7 @@ from __future__ import annotations
 from quivers.qiec.kinds import IndexBinder, Telescope, UserIndexSort
 from quivers.qiec.rules import Judgment, RulePresentation
 from quivers.qiec.types import IndexConstructor, IndexLiteral, IndexTerm, IndexVariable
+from quivers.qiec.names import member_name
 
 
 def export_lexical_proofs(
@@ -43,7 +44,7 @@ def export_lexical_proofs(
         raise ValueError("lexical proof queries require one span judgment")
     (span,) = presentation.judgments
     sorts = {
-        sort: sort.with_(name=f"{deduction}__{sort.name}")
+        sort: sort.with_(name=member_name(deduction, sort.name))
         for sort in presentation.index_sorts
     }
 
@@ -118,11 +119,14 @@ def export_lexical_proofs(
     return presentation.with_(
         index_sorts=tuple(sorts.values()),
         judgments=(
-            span.with_(name=f"{deduction}__SpanProof", indices=telescope(span.indices)),
+            span.with_(
+                name=member_name(deduction, "SpanProof"),
+                indices=telescope(span.indices),
+            ),
         ),
         axioms=tuple(
             axiom.with_(
-                name=f"{deduction}__{axiom.name}",
+                name=member_name(deduction, axiom.name),
                 judgment=judgment(axiom.judgment),
                 telescope=telescope(axiom.telescope),
             )
@@ -130,7 +134,7 @@ def export_lexical_proofs(
         ),
         rules=tuple(
             rule.with_(
-                name=f"{deduction}__rule_{rule.name}",
+                name=member_name(deduction, f"rule_{rule.name}"),
                 conclusion=judgment(rule.conclusion),
                 telescope=telescope(rule.telescope),
                 premises=tuple(

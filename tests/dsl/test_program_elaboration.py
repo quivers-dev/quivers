@@ -229,7 +229,7 @@ def test_plates_type_the_sampled_tensors() -> None:
 def test_a_marginalization_block_becomes_an_enumerated_helper() -> None:
     module = _module(GROUPED)
     names = [item.name for item in module.computations]
-    assert names == ["prog", "prog__cls_marginal"]
+    assert names == ["prog", "prog.cls_marginal"]
     helper = module.computations[1]
     assert [parameter.name for parameter in helper.parameters] == [
         "probs",
@@ -252,7 +252,7 @@ def test_a_marginalization_block_becomes_an_enumerated_helper() -> None:
         if isinstance(node.first, Call):
             calls.append(node.first.name)
         node = node.then
-    assert calls == ["prog__cls_marginal"]
+    assert calls == ["prog.cls_marginal"]
     inner = helper.body.body.computation
     assert isinstance(inner, Bind)
     latent = inner.first
@@ -1747,7 +1747,7 @@ def test_a_scan_recurs_over_a_sequence() -> None:
     assert [item.name for item in module.computations] == [
         "cell__scan_step",
         "prog",
-        "prog__h_scan",
+        "prog.h_scan",
     ]
     entry = program_entry(module, "prog")
     assert [
@@ -1812,11 +1812,11 @@ def test_a_scan_step_program_carries_the_cells_inputs() -> None:
     assert loads(dumps(module)) == module
     assert [item.name for item in module.computations] == [
         "rnn_cell",
-        "rnn_cell__scan_step",
+        "rnn_cell.scan_step",
         "lm",
-        "lm__h_scan",
+        "lm.h_scan",
     ]
-    step = program_entry(module, "rnn_cell__scan_step")
+    step = program_entry(module, "rnn_cell.scan_step")
     assert [(item.name, item.role) for item in step.parameters] == [
         ("h$x_t", "domain"),
         ("h$h_prev", "domain"),

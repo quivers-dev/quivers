@@ -48,6 +48,7 @@ from quivers.qiec.rules import (
 )
 from quivers.qiec.terms import ConstructorValue, LiteralValue
 from quivers.qiec.types import STRING, UNIT, TypeApplication, TypeExpr, TypeVariable
+from quivers.qiec.names import member_prefix
 
 
 @dataclass(frozen=True)
@@ -464,7 +465,7 @@ def scoped_proof_types(presentation: RulePresentation) -> ScopedProofTypes:
         raise RuleError("scoped proof types admit only hypotheses added on the right")
 
     judgments = presentation.judgments_by_id
-    prefix = f"{presentation.name}__Scoped"
+    prefix = f"{member_prefix(presentation.name)}Scoped"
     empty, frames, environments = _environments(presentation, prefix)
     parameters = tuple(
         TypeBinder(name=f"semantic{index}") for index in range(len(judgments))

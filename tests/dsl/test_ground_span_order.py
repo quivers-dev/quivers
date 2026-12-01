@@ -19,11 +19,11 @@ deduction Chain : Token -> Token [semiring=LogProb, start=S]
         "x" : Wrap(Wrap(S)) = lex
 """
 _PROGRAM = """\
-define mass(rows : Chain__Outcomes) : Real !{} =
+define mass(rows : Chain.Outcomes) : Real !{} =
     case rows motive => Real
-        Chain__outcome_end =>
+        Chain.outcome_end =>
             return 0.0
-        Chain__outcome_entry(key, weight, tail) =>
+        Chain.outcome_entry(key, weight, tail) =>
             return exp(weight)
 
 program check : Token -> Result

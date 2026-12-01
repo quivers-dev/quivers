@@ -80,6 +80,7 @@ from quivers.qiec.types import (
     product_type,
     render_static,
 )
+from quivers.qiec.names import member_name
 
 #: The names of the wrapper's handlers, which no source may declare.
 REPLAY_HANDLER = "__program_replay"
@@ -1282,11 +1283,13 @@ def run_deduction(
     ExecutionFailure
         If the run fails.
     """
-    entry_name = f"{name}__derive"
+    entry_name = member_name(name, "derive")
     if not any(item.name == entry_name for item in module.computations):
         raise KeyError(f"module {module.module!r} has no deduction {name!r}")
     computation = next(
-        item for item in module.computations if item.name == f"{name}__run"
+        item
+        for item in module.computations
+        if item.name == member_name(name, "run")
     )
     takes_tokens = len(computation.parameters) == 1
     if takes_tokens and (tokens is None or axioms is not None):
@@ -1370,7 +1373,7 @@ def deduction_item(
     ValueError
         If the field count differs from the constructor's arity.
     """
-    constructor_name = f"{name}__{symbol}"
+    constructor_name = member_name(name, symbol)
     constructor = next(
         (item for item in module.constructors if item.name == constructor_name), None
     )

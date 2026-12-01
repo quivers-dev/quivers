@@ -26,6 +26,7 @@ from quivers.qiec.terms import (
     Var,
 )
 from quivers.qiec.types import TypeExpr, TypeVariable
+from quivers.qiec.names import local_segment, member_name
 
 
 def scoped_lookup_computations(
@@ -65,7 +66,7 @@ def scoped_lookup_computations(
     domains = (TypeBinder(name=ambient.name),)
     row = EffectRow()
     names = {
-        source: f"{name}__lookup_{family.name}"
+        source: member_name(name, f"lookup_{local_segment(family.name)}")
         for source, family in syntax.members.items()
     }
     lookups: dict[FamilyId, NamedComputation] = {}

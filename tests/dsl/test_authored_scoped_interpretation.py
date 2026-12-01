@@ -62,13 +62,13 @@ define pair[G : Type](first : Real, second : Real) : Real !{{}} =
     return 10.0 * first + second
 
 define outer[G : Type](body : {_PROOF}[Real, {_FRAME}[G, Real]] * G) : Real !{{}} =
-    let left <- meaning__apply_Outer_0[G](body, 2.0)
-    let right <- meaning__apply_Outer_0[G](body, 5.0)
+    let left <- meaning.apply_Outer_0[G](body, 2.0)
+    let right <- meaning.apply_Outer_0[G](body, 5.0)
     return left + 2.0 * right
 
 define inner[G : Type](body : {_PROOF}[Real, {_FRAME}[G, Real]] * G) : Real !{{}} =
-    let left <- meaning__apply_Inner_0[G](body, 3.0)
-    let right <- meaning__apply_Inner_0[G](body, 7.0)
+    let left <- meaning.apply_Inner_0[G](body, 3.0)
+    let right <- meaning.apply_Inner_0[G](body, 7.0)
     return left + 2.0 * right
 
 define evaluate() : Real !{{}} =
@@ -106,10 +106,10 @@ def test_authored_scope_runs_through_the_checked_entry_and_serialization() -> No
         for site in calls
         if "__apply_" in site.callee
     ] == [
-        ("outer", "meaning__apply_Outer_0", ("G",), 2),
-        ("outer", "meaning__apply_Outer_0", ("G",), 2),
-        ("inner", "meaning__apply_Inner_0", ("G",), 2),
-        ("inner", "meaning__apply_Inner_0", ("G",), 2),
+        ("outer", "meaning.apply_Outer_0", ("G",), 2),
+        ("outer", "meaning.apply_Outer_0", ("G",), 2),
+        ("inner", "meaning.apply_Inner_0", ("G",), 2),
+        ("inner", "meaning.apply_Inner_0", ("G",), 2),
     ]
 
     shadowed = loads(SOURCE.replace("(older) as", "(recent) as"))
@@ -155,7 +155,7 @@ def test_source_scope_rejects_a_witness_at_another_context() -> None:
 def test_scoped_source_uses_existing_backend_capability_diagnostics() -> None:
     with pytest.raises(
         UnsupportedConstruct,
-        match=r"`meaning__fold_Expr` requires the `case` QIEC capability",
+        match=r"`meaning.fold_Expr` requires the `case` QIEC capability",
     ):
         transpile(parse(SOURCE), target="stan")
 
@@ -225,8 +225,8 @@ def test_scoped_source_emits_score_once_per_executed_application() -> None:
     )
 
     original = """\
-    let left <- meaning__apply_Outer_0[G](body, 2.0)
-    let right <- meaning__apply_Outer_0[G](body, 5.0)
+    let left <- meaning.apply_Outer_0[G](body, 2.0)
+    let right <- meaning.apply_Outer_0[G](body, 5.0)
     return left + 2.0 * right
 """
     start = _SCORE_SOURCE.index("define outer[")

@@ -147,16 +147,16 @@ class _Fixture:
     def lexical_choice(self, proof: object) -> int:
         for j in reversed(range(self.depth)):
             assert isinstance(proof, RuntimeConstructor)
-            assert self.proof_ids[proof.constructor.digest] == f"Paths__rule_wrap{j}"
+            assert self.proof_ids[proof.constructor.digest] == f"Paths.rule_wrap{j}"
             (proof,) = proof.fields
         assert isinstance(proof, RuntimeConstructor)
         choice = self.proof_ids[proof.constructor.digest]
-        assert choice.startswith("Paths__rule_choose")
+        assert choice.startswith("Paths.rule_choose")
         (axiom,) = proof.fields
         assert isinstance(axiom, RuntimeConstructor)
-        assert self.proof_ids[axiom.constructor.digest] == "Paths__axiom_span"
+        assert self.proof_ids[axiom.constructor.digest] == "Paths.axiom_span"
         assert axiom.fields == ("x",)
-        return int(choice.removeprefix("Paths__rule_choose"))
+        return int(choice.removeprefix("Paths.rule_choose"))
 
 
 def _fixture(case: Case) -> _Fixture:

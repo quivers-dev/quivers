@@ -109,6 +109,7 @@ from quivers.transpile.qiec_ir import (
     IRQiecVar,
     analyze_qiec_capabilities,
 )
+from quivers.qiec.names import target_identifier
 
 
 _HERE = pathlib.Path(__file__).resolve().parent.parent
@@ -1186,7 +1187,7 @@ def _reachable(schema: panproto.Schema, roots: tuple[str, ...]) -> tuple[str, ..
 
 
 def _safe_name(name: str) -> str:
-    candidate = re.sub(r"[^A-Za-z0-9_]", "_", name)
+    candidate = re.sub(r"[^A-Za-z0-9_]", "_", target_identifier(name))
     if not candidate or candidate[0].isdigit():
         candidate = "_" + candidate
     return candidate

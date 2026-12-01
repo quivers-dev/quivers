@@ -28,6 +28,7 @@ from quivers.qiec.terms import (
     Var,
 )
 from quivers.qiec.types import BOOL, INT, TypeApplication
+from quivers.qiec.names import MEMBER_SEPARATOR
 
 _OPERATIONS = frozenset(
     {
@@ -108,7 +109,7 @@ class _TermGuard(NamedComputation):
         """
         family = self.item_family
         if (
-            not family.name.endswith("__Item")
+            not family.name.endswith(f"{MEMBER_SEPARATOR}Item")
             or not family.closed
             or family.parameters
             or family.indices

@@ -401,6 +401,9 @@
     "sort"
     "sqrt"
     "square"
+    "string"
+    "string_compare"
+    "string_hash"
     "sum"
     "tan"
     "tanh"
@@ -600,14 +603,21 @@
 (signature_decl   params: (identifier) @type.parameter)
 (sort_decl        name: (identifier) @type)
 (constructor_decl name: (identifier) @constructor)
-(constructor_decl domain: (identifier) @type)
 (constructor_decl codomain: (identifier) @type)
-(binder_decl      name: (identifier) @constructor)
-(binder_decl      codomain: (identifier) @type)
-(binder_var_decl  var: (identifier) @variable.parameter)
-(binder_var_decl  sort: (identifier) @type)
-(binder_arg_decl  arg: (identifier) @variable.parameter)
-(binder_arg_decl  sort: (identifier) @type)
+(constructor_argument sort: (identifier) @type)
+(argument_variable name: (identifier) @variable.parameter)
+(argument_variable sort: (identifier) @type)
+(argument_variable annotation: (identifier) @variable.parameter)
+(equation_decl    name: (identifier) @function)
+(object_term_application head: (identifier) @constructor)
+(object_term_instantiation head: (identifier) @variable)
+(object_term_abstraction names: (identifier) @variable.parameter)
+(context_entry    name: (identifier) @variable.parameter)
+(judgment_decl    name: (identifier) @function)
+(judgment_argument name: (identifier) @variable.parameter)
+(judgment_sort    name: (identifier) @type)
+(judgment_sort    argument: (identifier) @type)
+(judgment_rule    name: (identifier) @function)
 (vertex_kind_decl name: (identifier) @type)
 (edge_kind_decl   name: (identifier) @type)
 (edge_kind_decl   src: (identifier) @type)

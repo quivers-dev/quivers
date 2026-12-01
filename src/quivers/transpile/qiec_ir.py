@@ -40,6 +40,7 @@ from quivers.qiec.identifiers import SourceOrigin, StableId
 from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.transpile._api import UnsupportedConstruct
+from quivers.qiec.names import MEMBER_SEPARATOR
 
 
 type IRScalar = None | bool | int | float | str
@@ -2796,7 +2797,7 @@ def lower_qiec_ir(module: QiecModule) -> IRQiecModule:
             computation.id
             for computation in module.computations
             if _is_deduction_origin(computation.origin)
-            and computation.name.endswith("__run")
+            and computation.name.endswith(f"{MEMBER_SEPARATOR}run")
         }
         if not module.entries
         else set()
@@ -3799,7 +3800,7 @@ def _host_runtime_root_ids(module: IRQiecModule) -> frozenset[str]:
         computation.id.text
         for computation in module.computations
         if _is_deduction_origin(computation.origin)
-        and computation.name.endswith("__run")
+        and computation.name.endswith(f"{MEMBER_SEPARATOR}run")
     }
     structural_losses = {
         computation.id.text
@@ -3825,7 +3826,7 @@ def _core_host_runtime_root_ids(module: QiecModule) -> frozenset[StableId]:
         computation.id
         for computation in module.computations
         if _is_deduction_origin(computation.origin)
-        and computation.name.endswith("__run")
+        and computation.name.endswith(f"{MEMBER_SEPARATOR}run")
     }
     structural_losses = {
         computation.id

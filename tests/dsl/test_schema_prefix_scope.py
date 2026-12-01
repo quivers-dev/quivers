@@ -100,7 +100,7 @@ define combine(left : Bool, right : Bool) : Bool !{} =
 define pass(x : Bool) : Bool !{} =
     return x
 
-define scoped[i : Nat, j : Nat, cat : chart__Term](proof : chart__SpanProof(i, j, cat), p : Real) : Bool !{random} =
+define scoped[i : Nat, j : Nat, cat : chart.Term](proof : chart.SpanProof(i, j, cat), p : Real) : Bool !{random} =
     handle bias with measure_bias(p) in
         handle cell with thread(true) in
             let result <- meaning[i, j, cat](proof)
@@ -110,11 +110,11 @@ define scoped[i : Nat, j : Nat, cat : chart__Term](proof : chart__SpanProof(i, j
             else
                 return false
 
-define answer(rows : chart__Proofs, p : Real) : Real !{random} =
+define answer(rows : chart.Proofs, p : Real) : Real !{random} =
     case rows motive => Real
-        chart__proof_end =>
+        chart.proof_end =>
             return 0.0
-        chart__proof_entry[i, j, cat](proof, weight, tail) =>
+        chart.proof_entry[i, j, cat](proof, weight, tail) =>
             let value <- scoped[i, j, cat](proof, p)
             if value then
                 return exp(weight)
@@ -152,8 +152,8 @@ def test_lexical_modal_scope_retains_the_actual_ground_producer():
     policy = binding.interpretation
     sources = binding.presentation.constructors_by_id
     assert (sources[policy.application].name, sources[policy.elimination].name) == (
-        "chart__rule_binary_1",
-        "chart__rule_unary_0",
+        "chart.rule_binary_1",
+        "chart.rule_unary_0",
     )
     owner = next(c for c in module.computations if c.id == binding.computation)
     assert isinstance(owner.body, Case)
@@ -181,7 +181,7 @@ def test_lexical_modal_scope_retains_the_actual_ground_producer():
     backward = next(
         identity
         for identity, rule in sources.items()
-        if rule.name == "chart__rule_binary_0"
+        if rule.name == "chart.rule_binary_0"
     )
     reversed_policy = binding.with_(interpretation=policy.with_(application=backward))
     with pytest.raises(RuleError, match="exact forward application"):
@@ -440,7 +440,7 @@ program enumerate : Token -> Out
     let rows = parse_proofs(chart, sentence, 16)
     return rows
 
-program evaluate(proof : chart__SpanProof(0, 1, S), p : Real) : Token -> Out
+program evaluate(proof : chart.SpanProof(0, 1, S), p : Real) : Token -> Out
     let value <- scoped[0, 1, S](proof, p)
     return value
 """
@@ -456,7 +456,7 @@ def test_modal_map_is_one_ground_rule_and_one_pure_action():
     binding.validate(module)
     (map_id,) = _modal_map_rules(binding.presentation, binding.interpretation.prefix)
     ids = binding.presentation.constructors_by_id
-    assert ids[map_id].name == "chart__rule_unary_4"
+    assert ids[map_id].name == "chart.rule_unary_4"
 
     result = run_program(module, "enumerate", data={"sentence": ("verb",)}, sites={})
     rows = result.value

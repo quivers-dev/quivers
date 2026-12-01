@@ -246,6 +246,7 @@ from quivers.qiec.types import (
     TypeVariable,
     product_type,
 )
+from quivers.qiec.names import member_name
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -806,9 +807,9 @@ class _System(QiecModel):
         Returns
         -------
         str
-            ``<deduction>__<suffix>``.
+            ``<deduction>.<suffix>``.
         """
-        return f"{self.decl.name}__{suffix}"
+        return member_name(self.decl.name, suffix)
 
     def local(self, hint: str, type_: TypeExpr) -> Local:
         """A fresh local.

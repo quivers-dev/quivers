@@ -99,6 +99,21 @@ module.exports = grammar({
     _top: $ => choice($._statement, $._newline),
 
     _statement: $ => choice(
+      $._declaration,
+      $.export_decl,
+      $.exported_decl,
+      $.import_decl,
+      $.open_decl,
+      $.static_assert_decl,
+      $.splice_decl,
+      $.deriving_decl,
+      $.pragma_outer,
+      $.pragma_inner,
+    ),
+
+    /* A declaration introduces module-level names, and ``export`` may
+     * precede it. Add every new declaration rule here. */
+    _declaration: $ => choice(
       $.index_decl,
       $.indexed_family_decl,
       $.effect_decl,
@@ -126,21 +141,12 @@ module.exports = grammar({
       $.program_decl,
       $.contraction_decl,
       $.define_decl,
-      $.export_decl,
-      $.exported_decl,
-      $.import_decl,
-      $.open_decl,
       $.deduction_decl,
       $.signature_decl,
       $.encoder_decl,
       $.decoder_decl,
       $.loss_decl,
       $.meta_decl,
-      $.static_assert_decl,
-      $.splice_decl,
-      $.deriving_decl,
-      $.pragma_outer,
-      $.pragma_inner,
     ),
 
     // -----------------------------------------------------------------
@@ -1628,7 +1634,7 @@ module.exports = grammar({
     exported_decl: $ => seq(
       optional(field('docs', $.doc_comment_group)),
       'export',
-      field('declaration', $._statement),
+      field('declaration', choice($._declaration, $.import_decl)),
     ),
 
     // -----------------------------------------------------------------

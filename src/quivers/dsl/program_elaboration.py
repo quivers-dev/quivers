@@ -270,6 +270,7 @@ from quivers.dsl.step_resolution import (
     morphism_table,
     resolve_step_dist,
 )
+from quivers.qiec.names import member_name
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -1578,7 +1579,7 @@ def _elaborate_marginal_chain(
         for name in sorted(reads - own)
         if (local := scope.lookup(name)) is not None
     }
-    row_name = f"{cell.name}__row__in_{state.declaration.name}_{node.name}"
+    row_name = member_name(state.declaration.name, f"{node.name}_chain_row")
     elaborator._markov_rows[row_name] = (cell.latent, cell.entry)
     try:
         state.helpers.extend(
@@ -1632,7 +1633,7 @@ def _elaborate_marginal_chain(
     passed, positional, row_statics, substitution = _scan_step_inputs(
         elaborator, row_name, row_entry, signature, extent, scope, state, node
     )
-    name = f"{state.declaration.name}__{node.name}_chain"
+    name = member_name(state.declaration.name, f"{node.name}_chain")
     if name in elaborator.computation_signatures:
         elaborator._fail(
             node,
@@ -4401,7 +4402,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             call = self._deduction_call(deduction, scope, state, step)
             if deduction.typed_outcome_key:
                 rows = self._bind_step(scope, None, call.result_type, call, step)
-                name = f"{deduction.deduction}__{deduction.outcome_key}__key_outcomes"
+                name = member_name(
+                    deduction.deduction, deduction.outcome_key, "key_outcomes"
+                )
                 signature = self.computation_signatures[name]
                 call = Call(
                     callee=signature.id,
@@ -4703,7 +4706,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 f"direct program let binding (found {name!r})",
                 code=OUTCOME_CODE,
             )
-        signature = self.computation_signatures[f"{name}__run"]
+        signature = self.computation_signatures[member_name(name, "run")]
         if len(signature.parameters) != 1:
             self._fail(
                 node,
@@ -4733,7 +4736,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 )
             extra = (limit,)
         elif parse.packed_boolean is not None:
-            suffix = f"{parse.packed_boolean}__packed_boolean_outcomes"
+            suffix = parse.packed_boolean
+            members = (parse.packed_boolean, "packed_boolean_outcomes")
             extra = (LiteralValue(value=parse.normalize_outcomes, type=BOOL),)
         elif parse.proof_budget is not None:
             suffix = "proofs"
@@ -4764,10 +4768,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     type=BOOL,
                 ),
             )
+        if parse.packed_boolean is None:
+            members = (suffix,)
         if parse.bindings:
             extra = (*extra, self._production_table(parse, scope, state, node))
-            suffix = f"weighted_{suffix}"
-        signature = self.computation_signatures[f"{name}__{suffix}"]
+            members = (f"weighted_{members[0]}", *members[1:])
+        signature = self.computation_signatures[member_name(name, *members)]
         params = self.instances.get(PARAMS_INSTANCE)
         if params is not None and any(
             entry.instance == params.entry.instance
@@ -5042,7 +5048,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             If the helper is declared twice.
         """
         carrier = signature.result
-        name = f"{state.declaration.name}__{node.name}_corpus"
+        name = member_name(state.declaration.name, f"{node.name}_corpus")
         if name in self.computation_signatures:
             self._fail(
                 node,
@@ -5398,7 +5404,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         passed, positional, step_statics, substitution = _scan_step_inputs(
             self, step_name, step_entry, signature, extent, scope, state, node
         )
-        name = f"{state.declaration.name}__{node.name}_scan"
+        name = member_name(state.declaration.name, f"{node.name}_scan")
         if name in self.computation_signatures:
             self._fail(
                 node,
@@ -7759,7 +7765,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         )
         parameters = tuple(local for local in captured if local is not None)
-        name = f"{state.declaration.name}__{step.var}_marginal"
+        name = member_name(state.declaration.name, f"{step.var}_marginal")
         if name in self.computation_signatures:
             self._fail(
                 step,

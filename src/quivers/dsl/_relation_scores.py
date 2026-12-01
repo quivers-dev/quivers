@@ -43,6 +43,7 @@ from quivers.qiec.relation_transforms import (
 )
 from quivers.qiec.terms import Handle, LiteralValue, Local, Perform
 from quivers.qiec.types import REAL, UNIT, TypeExpr
+from quivers.qiec.names import member_name
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -185,7 +186,7 @@ def declare_relation_scores(elaborator: _Elaborator) -> tuple[_RelationScore, ..
             if is_graph
             else _relation_score_handler_name(name)
         )
-        instance_name = f"{handler_name}__compute"
+        instance_name = member_name(handler_name, "compute")
         if (
             handler_name in declared_handlers
             or handler_name in elaborator.handlers

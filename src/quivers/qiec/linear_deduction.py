@@ -62,6 +62,7 @@ from quivers.stochastic.planning import (
     PlanRefused,
     plan,
 )
+from quivers.qiec.names import member_name
 
 __all__: list[str] = []
 
@@ -219,7 +220,8 @@ def validate_linear_goal(
     interface = registry.effects[definition.effect.id]
     assert isinstance(semantics.presentation, RulePresentation)
     name = semantics.presentation.name
-    effect_name, handler_name = f"{name}__LinearGoal", f"{name}__query_linear_goal"
+    effect_name = member_name(name, "LinearGoal")
+    handler_name = member_name(name, "query_linear_goal")
     if (
         definition.name != handler_name
         or definition.id != HandlerId.derive(module, "handler", handler_name)

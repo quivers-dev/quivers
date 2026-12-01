@@ -59,7 +59,7 @@ def test_nested_proof_indices_preserve_order_and_live_weight() -> None:
     ]
     presentation = descriptor.proof_presentation
     (sort,) = presentation.index_sorts
-    assert sort.name == "Nested__Term"
+    assert sort.name == "Nested.Term"
     shapes = tuple(
         _form(sort, values)
         for values in (("On", "On", "Off"), ("Off", "On", "On"), ("On", "Off", "On"))
@@ -98,7 +98,7 @@ def test_nested_proof_indices_preserve_order_and_live_weight() -> None:
             )
             assert left.constructor == right.constructor == axiom
             assert isinstance(left.result_type, TypeApplication)
-            assert left.result_type.constructor.name == "Nested__SpanProof"
+            assert left.result_type.constructor.name == "Nested.SpanProof"
             assert left.result_type.arguments == left.static_arguments
             assert left.fields == ("x",) and right.fields == ("y",)
             left_form = left.result_type.arguments[3]

@@ -93,6 +93,7 @@ from quivers.qiec.types import (
     VariantType,
     render_static,
 )
+from quivers.qiec.names import member_name
 
 
 type _BinderMaps = tuple[
@@ -875,7 +876,7 @@ def validate_module(module: QiecModule) -> KernelRegistry:
                                     owner = FamilyId.derive(
                                         module.module,
                                         "family",
-                                        f"{presentation.name}__Item",
+                                        member_name(presentation.name, "Item"),
                                     )
                                     family = registry.families.get(guard.item_family.id)
                                     if (

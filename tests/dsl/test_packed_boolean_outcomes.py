@@ -29,11 +29,11 @@ SOURCE = (
 
 
 EXPLICIT = """
-define explicit_mass(rows : Parity__parity__Outcomes) : Real !{} =
+define explicit_mass(rows : Parity.parity.Outcomes) : Real !{} =
     case rows motive => Real
-        Parity__parity__outcome_end =>
+        Parity.parity.outcome_end =>
             return 0.0
-        Parity__parity__outcome_entry(key, weight, tail) =>
+        Parity.parity.outcome_entry(key, weight, tail) =>
             if key then
                 return exp(weight)
             else

@@ -122,6 +122,22 @@ def member_path(name: str, parent: str) -> tuple[str, ...]:
     return tuple(name[len(parent) + 1 :].split(MEMBER_SEPARATOR))
 
 
+def local_segment(name: str) -> str:
+    """The last segment of a name, without its module or parent.
+
+    Parameters
+    ----------
+    name : str
+        A plain, member, or flat-program name.
+
+    Returns
+    -------
+    str
+        ``Item`` for ``G.Item`` and for ``syntax.ccg:G.Item``.
+    """
+    return split_module(name)[1].rsplit(MEMBER_SEPARATOR, 1)[-1]
+
+
 def module_qualified(module_path: str, name: str) -> str:
     """The flat-program name of a declaration of an imported module.
 
@@ -254,6 +270,7 @@ __all__ = [
     "TARGET_MODULE_SEPARATOR",
     "check_target_identifiers",
     "is_member_of",
+    "local_segment",
     "member_name",
     "member_path",
     "member_prefix",

@@ -78,6 +78,7 @@ from quivers.stochastic.forest import (
     fold_derivations_many,
     forest_folds,
 )
+from quivers.qiec.names import MEMBER_SEPARATOR, member_name
 
 if TYPE_CHECKING:
     from quivers.qiec.module import QiecModule
@@ -182,12 +183,14 @@ def validate_outcome_adapter(
     ):
         raise KernelError("deduction outcome adapter has an invalid result family")
     constructor_ids = dict(lexical.item_constructors)
-    item_prefix = lexical.item_type.constructor.name.removesuffix("__Item")
+    item_prefix = lexical.item_type.constructor.name.removesuffix(
+        f"{MEMBER_SEPARATOR}Item"
+    )
     for name, identity in constructor_ids.items():
         constructor = registry.constructors.get(identity)
         if (
             constructor is None
-            or constructor.name != f"{item_prefix}__{name}"
+            or constructor.name != member_name(item_prefix, name)
             or constructor.telescope
             or lexical.item_type
             != TypeApplication(

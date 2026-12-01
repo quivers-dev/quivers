@@ -99,6 +99,7 @@ from quivers.qiec.types import (
     IndexVariable,
 )
 from quivers.stochastic.agenda import Pattern, Wildcard
+from quivers.qiec.names import MEMBER_SEPARATOR
 
 TERM_SORT = "Term"
 """The name of the closed sort of a deduction's non-position arguments."""
@@ -1167,7 +1168,7 @@ def bind_deduction_guards(
                 else:
                     if item_type is not None and any(
                         isinstance(parameter.type, TypeApplication)
-                        and parameter.type.constructor.name.endswith("__Item")
+                        and parameter.type.constructor.name.endswith(f"{MEMBER_SEPARATOR}Item")
                         for parameter in body.parameters
                     ):
                         raise RuleError(

@@ -616,11 +616,13 @@ class _Walk:
         """Whether a name pattern binds a variable rather than naming a constructor.
 
         A bare name in a pattern names a constructor when one of that name
-        is in scope and binds a fresh variable otherwise.
+        is in scope and binds a fresh variable otherwise; a qualified name
+        always names a constructor.
         """
         if (kind, field) != ("qiec_name_pattern", "name"):
             return False
-        return self.tree.text(vid) not in self.constructors
+        text = self.tree.text(vid)
+        return "." not in text and text not in self.constructors
 
     def field_binders(self, vid: str, fields: frozenset[str]) -> set[str]:
         names: set[str] = set()
@@ -797,6 +799,11 @@ class _Walk:
             self.opens.append(self.open_record(vid))
         elif kind == "export_decl":
             value = self.tree.field(vid, "value")
+            # ``export (name)`` exports a name spelled like a declaration
+            # keyword, which ``export name`` would read as a declaration.
+            while value is not None and self.tree.kind(value) == "expr_paren":
+                inner = self.tree.positional(value)
+                value = inner[0] if len(inner) == 1 else None
             if value is not None:
                 is_name = self.tree.kind(value) == "expr_ident"
                 name_vid = self.tree.positional(value)[0] if is_name else value

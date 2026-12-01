@@ -51,6 +51,7 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.let_expr_traversal import free_let_callees, free_let_names
 from quivers.dsl.parser import parse
 from quivers.dsl.step_resolution import _draw_arg_value_names, _expr_ident_names
+from quivers.qiec.names import target_identifier
 
 #: The default standard deviation of a latent weight's Normal prior.
 DEFAULT_PRIOR_SCALE = 1.0
@@ -573,7 +574,7 @@ def expand_latent_weights(module: Module, heads: Mapping[str, int]) -> Module:
         if isinstance(statement, ObjectDecl)
         for name in statement.names
     }
-    if any(f"{name}__w0_rows" in declared for name in layout):
+    if any(f"{target_identifier(name)}__w0_rows" in declared for name in layout):
         return module
     morphisms = latent_morphisms(module)
     lines: list[str] = []
@@ -582,7 +583,8 @@ def expand_latent_weights(module: Module, heads: Mapping[str, int]) -> Module:
         scale = prior_scale(morphisms[name])
         text: list[str] = []
         for index, (weight, bias, rows, cols) in enumerate(layers):
-            row_axis, col_axis = f"{name}__w{index}_rows", f"{name}__w{index}_cols"
+            stem = target_identifier(name)
+            row_axis, col_axis = f"{stem}__w{index}_rows", f"{stem}__w{index}_cols"
             lines.append(f"object {row_axis} : FinSet {rows}")
             lines.append(f"object {col_axis} : FinSet {cols}")
             text.append(
@@ -593,7 +595,7 @@ def expand_latent_weights(module: Module, heads: Mapping[str, int]) -> Module:
                 f"    let {bias} <- sample Normal(loc=0.0, scale={scale!r}) [over={row_axis}]"
             )
         steps_text[name] = text
-    first_axis = f"{next(iter(layout))}__w0_rows"
+    first_axis = f"{target_identifier(next(iter(layout)))}__w0_rows"
     body = [line for name in layout for line in steps_text[name]]
     first_site = layout[next(iter(layout))][0][0]
     # A carrier program for the generated steps: it is read for its

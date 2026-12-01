@@ -37,12 +37,12 @@ deduction Mix : Token -> Token [semiring=LogProb, start=S]
 """
 
 PROGRAM = """\
-define mass(rows : Mix__Outcomes, yes_rate : Real, no_rate : Real) : Real !{} =
+define mass(rows : Mix.Outcomes, yes_rate : Real, no_rate : Real) : Real !{} =
     case rows motive => Real
-        Mix__outcome_end =>
+        Mix.outcome_end =>
             return 0.0
-        Mix__outcome_entry(key, weight, tail) =>
-            let label <- Mix__show(key)
+        Mix.outcome_entry(key, weight, tail) =>
+            let label <- Mix.show(key)
             let rest <- mass(tail, yes_rate, no_rate)
             if label == "yes" then
                 return exp(weight) * yes_rate + rest

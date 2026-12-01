@@ -106,6 +106,7 @@ from quivers.dsl.compiler._deduction_presentation import (
     deduction_guard_names,
     deduction_presentation,
 )
+from quivers.qiec.names import member_name
 
 
 # Category-side pattern carried by a lexicon entry: either a
@@ -812,7 +813,9 @@ class _DeductionsMixin:
         )
         item_declarations = None
         if module is not None:
-            family_id = FamilyId.derive(module.module, "family", f"{decl.name}__Item")
+            family_id = FamilyId.derive(
+                module.module, "family", member_name(decl.name, "Item")
+            )
             family = next(
                 (item for item in module.families if item.id == family_id), None
             )

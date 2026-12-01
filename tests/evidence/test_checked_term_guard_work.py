@@ -35,30 +35,30 @@ deduction Cost : Token -> Token [semiring=LogProb, start=S]
 {lexical}
         "y" : B = plain
 
-define admit(i : Int, k : Int, form : Cost__Item, j : Int) : Bool !{{}} =
+define admit(i : Int, k : Int, form : Cost.Item, j : Int) : Bool !{{}} =
     case form motive => Bool
-        Cost__Keep(child) =>
+        Cost.Keep(child) =>
             return k == 1
-        Cost__Drop(child) =>
+        Cost.Drop(child) =>
             return false
-        Cost__Leaf =>
+        Cost.Leaf =>
             return false
-        Cost__A =>
+        Cost.A =>
             return false
-        Cost__B =>
+        Cost.B =>
             return false
-        Cost__S =>
+        Cost.S =>
             return false
-        Cost__span(left, right, category, meaning) =>
+        Cost.span(left, right, category, meaning) =>
             return false
-        Cost__plain =>
+        Cost.plain =>
             return false
 
-define mass(rows : Cost__Outcomes) : Real !{{}} =
+define mass(rows : Cost.Outcomes) : Real !{{}} =
     case rows motive => Real
-        Cost__outcome_end =>
+        Cost.outcome_end =>
             return log(0.0)
-        Cost__outcome_entry(key, weight, tail) =>
+        Cost.outcome_entry(key, weight, tail) =>
             return weight
 
 program fit : Token -> Result

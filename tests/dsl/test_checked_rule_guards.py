@@ -57,11 +57,11 @@ define forward(i : Int, k : Int, j : Int) : Bool !{} =
 define never(i : Int, k : Int, j : Int) : Bool !{} =
     return i > j
 
-define mass(rows : Guarded__Outcomes) : Real !{} =
+define mass(rows : Guarded.Outcomes) : Real !{} =
     case rows motive => Real
-        Guarded__outcome_end =>
+        Guarded.outcome_end =>
             return 0.0
-        Guarded__outcome_entry(key, weight, tail) =>
+        Guarded.outcome_entry(key, weight, tail) =>
             return exp(weight)
 
 program scalar : Token -> Result

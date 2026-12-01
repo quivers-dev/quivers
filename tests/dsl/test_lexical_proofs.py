@@ -63,22 +63,22 @@ QUERY = """\
 define pack(first : String, last : String) : Tensor[String]([2]) !{} =
     return [first, last]
 
-define rate[i : Nat, j : Nat, c : Mix__Term, f : Mix__Term](proof : Mix__SpanProof(i, j, c, f), a : Real, b : Real, d : Real) : Real !{} =
-    case proof motive (x : Nat, y : Nat, z : Mix__Term, m : Mix__Term) => Real
-        Mix__rule_first[l, k, r](left, right) =>
+define rate[i : Nat, j : Nat, c : Mix.Term, f : Mix.Term](proof : Mix.SpanProof(i, j, c, f), a : Real, b : Real, d : Real) : Real !{} =
+    case proof motive (x : Nat, y : Nat, z : Mix.Term, m : Mix.Term) => Real
+        Mix.rule_first[l, k, r](left, right) =>
             return a * a
-        Mix__rule_second[l, k, r](left, right) =>
+        Mix.rule_second[l, k, r](left, right) =>
             return b
-        Mix__rule_third[l, k, r](left, right) =>
+        Mix.rule_third[l, k, r](left, right) =>
             return d
-        Mix__axiom_span[l, r, category, form](word) =>
+        Mix.axiom_span[l, r, category, form](word) =>
             return d
 
-define response(rows : Mix__Proofs, a : Real, b : Real, d : Real) : Real !{} =
+define response(rows : Mix.Proofs, a : Real, b : Real, d : Real) : Real !{} =
     case rows motive => Real
-        Mix__proof_end =>
+        Mix.proof_end =>
             return 0.0
-        Mix__proof_entry[i, j, c, f](proof, weight, tail) =>
+        Mix.proof_entry[i, j, c, f](proof, weight, tail) =>
             let value <- rate[i, j, c, f](proof, a, b, d)
             let rest <- response(tail, a, b, d)
             return exp(weight) * value + rest
@@ -105,13 +105,13 @@ def test_qvr_scores_distinct_proofs_of_the_same_goal_and_preserves_gradients() -
     data = {"first": "x", "last": "y", "limit": 3, "a": 0.8, "b": 0.3, "d": 0.1}
     result = compiled.run("assess", data=data)
     assert result.log_joint == pytest.approx(math.log((0.8**2 + 0.3 + 0.1) / 3))
-    names = {"pack", "Mix__proofs", "rate"}
+    names = {"pack", "Mix.proofs", "rate"}
     call_order = [
         event.detail["computation"]
         for event in result.result.trace
         if event.event == "call.entered" and event.detail["computation"] in names
     ]
-    assert call_order == ["pack", "Mix__proofs", "rate", "rate", "rate"]
+    assert call_order == ["pack", "Mix.proofs", "rate", "rate", "rate"]
 
     module = compiled.qiec
     assert isinstance(module, QiecModule)
@@ -305,15 +305,15 @@ export listed
         assert proof.result_type.constructor == proof_family.type_constructor
         assert proof.result_type.arguments == (boundaries[0], boundaries[right], start)
         if right == 1:
-            assert proof.constructor == by_name["Spine__rule_seed"]
+            assert proof.constructor == by_name["Spine.rule_seed"]
             assert proof.static_arguments == (boundaries[1],)
             (word,) = proof.fields
         else:
-            assert proof.constructor == by_name["Spine__rule_join"]
+            assert proof.constructor == by_name["Spine.rule_join"]
             assert proof.static_arguments == (boundaries[right - 1], boundaries[right])
             proof, word = proof.fields
         assert isinstance(word, RuntimeConstructor)
-        assert word.constructor == by_name["Spine__axiom_span"]
+        assert word.constructor == by_name["Spine.axiom_span"]
         assert isinstance(word.result_type, TypeApplication)
         assert word.result_type.constructor == proof_family.type_constructor
         assert (
@@ -597,9 +597,9 @@ deduction Mix : Token -> Token [semiring=LogProb, normalize=lhs]
         "y" : D = lex
 """
     query = (
-        QUERY.replace("c : Mix__Term, f : Mix__Term", "c : Mix__Term")
+        QUERY.replace("c : Mix.Term, f : Mix.Term", "c : Mix.Term")
         .replace("i, j, c, f", "i, j, c")
-        .replace("z : Mix__Term, m : Mix__Term", "z : Mix__Term")
+        .replace("z : Mix.Term, m : Mix.Term", "z : Mix.Term")
         .replace("l, r, category, form", "l, r, category")
         .replace("limit : Int) : Token", "limit : Int, p : Tensor[Real]([2])) : Token")
         .replace(
@@ -677,7 +677,7 @@ export two
     assert isinstance(compiled.qiec, QiecModule)
     sorts = {sort.name: sort for sort in compiled.qiec.index_sorts}
     assert sorts["Term"].constructors == ("Plain",)
-    assert "same" in sorts["Mix__Term"].constructors
+    assert "same" in sorts["Mix.Term"].constructors
     assert "another" in sorts["Other__Term"].constructors
 
 

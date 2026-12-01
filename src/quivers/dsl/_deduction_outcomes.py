@@ -89,6 +89,7 @@ from quivers.qiec.types import (
     TypeApplication,
     TypeExpr,
 )
+from quivers.qiec.names import member_name
 
 if TYPE_CHECKING:
     from quivers.dsl.deduction_elaboration import _Context, _System
@@ -238,7 +239,7 @@ def _declare_key(
     """Declare one weighted row type and reducer for a named projection."""
     module = elaborator.source.module_name
     stem = system.name(node.name)
-    name = f"{stem}__Outcomes"
+    name = member_name(stem, "Outcomes")
     family_id = FamilyId.derive(module, "family", name)
     empty_id = ConstructorId.derive(family_id, "empty")
     entry_id = ConstructorId.derive(family_id, "entry")
@@ -251,11 +252,11 @@ def _declare_key(
     )
     result = TypeApplication(constructor=family.type_constructor, arguments=())
     empty, entry = _register_rows(
-        elaborator, family, result, key_type, f"{stem}__outcome"
+        elaborator, family, result, key_type, member_name(stem, "outcome")
     )
     ref = EffectRef(
-        id=EffectId.derive(module, "effect", f"{stem}__OutcomeGrouping"),
-        name=f"{stem}__OutcomeGrouping",
+        id=EffectId.derive(module, "effect", member_name(stem, "OutcomeGrouping")),
+        name=member_name(stem, "OutcomeGrouping"),
     )
     operation = OperationDef(
         id=OperationId.derive(ref.id, "operation", _GROUP),
@@ -272,8 +273,8 @@ def _declare_key(
         node,
         ref,
         operation,
-        f"{stem}__outcome_grouping",
-        f"{stem}__group_outcomes",
+        member_name(stem, "outcome_grouping"),
+        member_name(stem, "group_outcomes"),
         DeductionOutcomeGrouping(key_type=key_type, empty=empty_id, entry=entry_id),
     )
     return OutcomeKey(node, result, empty, entry, instance, handler, operation, proofs)
@@ -367,7 +368,7 @@ class _KeyProjection:
         self, suffix: str, parameters: tuple[TypeExpr, ...]
     ) -> ComputationSignature:
         """Register one generated pure computation's visible signature."""
-        name = f"{self.stem}__{suffix}"
+        name = member_name(self.stem, suffix)
         signature = ComputationSignature(
             id=ComputationId.derive(self.module, "computation", name),
             name=name,
@@ -812,8 +813,8 @@ def elaborate_outcome_law(
         )
     family_id = elaborator.registry.constructors[layout.entry].family
     family = elaborator.registry.families[family_id]
-    stem = f"{family.name}__law"
-    instance_name = f"{stem}__instance"
+    stem = member_name(family.name, "law")
+    instance_name = member_name(stem, "instance")
     result = sampleable_type(layout.key_type)
     semantics = DeductionOutcomeLaw(layout=layout)
     existing = elaborator.handlers.get(stem)
@@ -822,7 +823,7 @@ def elaborate_outcome_law(
         instance = elaborator.instances[instance_name]
         (operation,) = elaborator.registry.effects[handler.effect.id].operations
     else:
-        effect_name = f"{stem}__Effect"
+        effect_name = member_name(stem, "Effect")
         if (
             existing is not None
             or instance_name in elaborator.instances

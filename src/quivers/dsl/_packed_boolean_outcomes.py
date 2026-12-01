@@ -21,6 +21,7 @@ from quivers.qiec.identifiers import ComputationId
 from quivers.qiec.module import NamedComputation, _first_handled_call
 from quivers.qiec.rules import RuleError
 from quivers.qiec.types import BOOL
+from quivers.qiec.names import member_name
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -70,13 +71,15 @@ def declare_packed_boolean_computations(
             )
         prefix = "weighted_" if weighted else ""
         low_level = elaborator.computation_signatures.get(
-            f"{deduction.name}__{prefix}boolean_outcomes"
+            member_name(deduction.name, f"{prefix}boolean_outcomes")
         )
         if low_level is None:
             # The program's production binding check diagnoses invalid pairs
             # and grammars whose weights are free.
             continue
-        name = f"{deduction.name}__{prefix}{selector.name}__packed_boolean_outcomes"
+        name = member_name(
+            deduction.name, f"{prefix}{selector.name}", "packed_boolean_outcomes"
+        )
         if name in elaborator.computation_signatures:
             elaborator._fail(
                 selector,

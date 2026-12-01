@@ -96,6 +96,7 @@ from quivers.qiec.types import (
     ShapeIndex,
     TypeApplication,
 )
+from quivers.qiec.names import member_name
 
 type Ground = int | str | tuple[Ground, ...]
 """A ground index value: a natural number, a nullary constructor of a
@@ -1149,7 +1150,7 @@ class RulePresentation(QiecModel):
             )
             if captures:
                 first = captures[0]
-                if first.item_family.name != f"{self.name}__Item" or any(
+                if first.item_family.name != member_name(self.name, "Item") or any(
                     guard.item_family != first.item_family
                     or guard.item_constructors != first.item_constructors
                     for guard in captures[1:]

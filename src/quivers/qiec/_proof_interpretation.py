@@ -58,6 +58,7 @@ from quivers.qiec.types import (
     TypeApplication,
     TypeExpr,
 )
+from quivers.qiec.names import MEMBER_SEPARATOR, member_name, split_module
 
 
 class PrefoldInterpretationDecl(InterpretationDecl):
@@ -196,7 +197,9 @@ def lower_closed_interpretation(
         presentation,
         interpretation,
         names={
-            judgment.id: f"{name}__{judgment.name}"
+            judgment.id: member_name(
+                name, *split_module(judgment.name)[1].split(MEMBER_SEPARATOR)
+            )
             for judgment in presentation.judgments
         },
         carriers=carriers,
@@ -302,7 +305,7 @@ def prepare_closed_interpretation(
             scoped_arity = _prefold_arity(source, interpretation.prefix)
         if (
             len(families) != 1
-            or families[0].name != f"{presentation.name}__SpanProof"
+            or families[0].name != member_name(presentation.name, "SpanProof")
             or scoped_arity is None
         ):
             raise KernelError(

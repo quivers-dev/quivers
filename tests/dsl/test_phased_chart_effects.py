@@ -108,15 +108,15 @@ define evaluate_rows(rows : __VALUE__) : __VALUE__ !{cell} =
     let updated <- perform cell.read()
     return (rows[0], read, updated, e, false, false, false)
 
-define eject_context[i : Nat, k : Nat, j : Nat](ctx : __VALUE__, child : Phased__SpanProof(k, j, Dia(S), lex)) : __VALUE__ !{bias, random} =
+define eject_context[i : Nat, k : Nat, j : Nat](ctx : __VALUE__, child : Phased.SpanProof(k, j, Dia(S), lex)) : __VALUE__ !{bias, random} =
     handle cell with thread(ctx) in
         meaning[k, j, Dia(S), lex](child)
 
-define response(rows : Phased__Proofs) : __VALUE__ !{bias, cell, random} =
+define response(rows : Phased.Proofs) : __VALUE__ !{bias, cell, random} =
     case rows motive => __VALUE__
-        Phased__proof_end =>
+        Phased.proof_end =>
             return (false, false, false, false, false, false, false)
-        Phased__proof_entry[i, j, cat, form](proof, weight, tail) =>
+        Phased.proof_entry[i, j, cat, form](proof, weight, tail) =>
             let first <- meaning[i, j, cat, form](proof)
             let selected = first[1]
             if first[0] == selected then
@@ -124,7 +124,7 @@ define response(rows : Phased__Proofs) : __VALUE__ !{bias, cell, random} =
             else
                 return (false, false, false, false, false, false, false)
 
-define fit(rows : Phased__Proofs, p : Real) : __VALUE__ !{random} =
+define fit(rows : Phased.Proofs, p : Real) : __VALUE__ !{random} =
     handle bias with measure(p) in
         handle cell with thread((false, false, false, false, false, false, false)) in
             response(rows)
@@ -181,17 +181,17 @@ def test_ordered_chart_actions_keep_the_actual_rule_owners(checked):
     names = {item.id: item.name for item in module.computations}
     rules = binding.presentation.constructors_by_id
     assert isinstance(binding.interpretation, PrefoldInterpretationDecl)
-    assert rules[binding.interpretation.rule].name == "Phased__rule_eject"
+    assert rules[binding.interpretation.rule].name == "Phased.rule_eject"
     assert {
         rules[rule].name: names[action]
         for rule, action in binding.interpretation.operations
     } == {
-        "Phased__axiom_span": "lexical",
-        "Phased__rule_unit": "eta",
-        "Phased__rule_close": "close_rows",
-        "Phased__rule_join": "join_rows",
-        "Phased__rule_counit": "evaluate_rows",
-        "Phased__rule_eject": "eject_context",
+        "Phased.axiom_span": "lexical",
+        "Phased.rule_unit": "eta",
+        "Phased.rule_close": "close_rows",
+        "Phased.rule_join": "join_rows",
+        "Phased.rule_counit": "evaluate_rows",
+        "Phased.rule_eject": "eject_context",
     }
     chart = run_program(
         module, "attest", data={"sentence": ("context_true", "seed")}, sites={}
@@ -201,17 +201,17 @@ def test_ordered_chart_actions_keep_the_actual_rule_owners(checked):
     assert raw_weight == 0
     assert isinstance(tail, RuntimeConstructor) and not tail.fields
     assert isinstance(root, RuntimeConstructor)
-    assert rules[root.constructor].name == "Phased__rule_eject"
+    assert rules[root.constructor].name == "Phased.rule_eject"
     left, right = root.fields
     assert isinstance(left, RuntimeConstructor)
-    assert rules[left.constructor].name == "Phased__axiom_span"
+    assert rules[left.constructor].name == "Phased.axiom_span"
     assert left.fields == ("context_true",)
     for phase in ("counit", "join", "close", "unit"):
         assert isinstance(right, RuntimeConstructor)
-        assert rules[right.constructor].name == "Phased__rule_" + phase
+        assert rules[right.constructor].name == "Phased.rule_" + phase
         (right,) = right.fields
     assert isinstance(right, RuntimeConstructor)
-    assert rules[right.constructor].name == "Phased__axiom_span"
+    assert rules[right.constructor].name == "Phased.axiom_span"
     assert right.fields == ("seed",)
 
 

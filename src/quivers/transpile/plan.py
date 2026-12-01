@@ -195,6 +195,7 @@ from quivers.transpile._pure_calls import (
     Callees,
     pure_call_bindings,
 )
+from quivers.qiec.names import MODULE_SEPARATOR, target_identifier
 
 #: The registry's name for a structured family's constructor argument
 #: where the two differ.
@@ -3276,9 +3277,11 @@ def target_name(name: str) -> str:
     -------
     str
         The name with each ``$`` a program draw introduced spelled as
-        ``TARGET_NAME_SEPARATOR``, two underscores.
+        ``TARGET_NAME_SEPARATOR``, two underscores, and each qualifier of
+        a generated or imported declaration spelled as
+        `quivers.qiec.names.target_identifier` spells it.
     """
-    return name.replace("$", TARGET_NAME_SEPARATOR)
+    return target_identifier(name).replace("$", TARGET_NAME_SEPARATOR)
 
 
 def _spelled[NodeT: dx.Model](node: NodeT) -> NodeT:
@@ -3292,8 +3295,9 @@ def _spelled[NodeT: dx.Model](node: NodeT) -> NodeT:
     Returns
     -------
     NodeT
-        The node with ``$`` rewritten in every string field and every
-        nested node, a string literal's text excepted.
+        The node with ``$`` and the module qualifier ``:`` rewritten in
+        every string field and every nested node, a string literal's text
+        excepted.
     """
     if isinstance(node, LetExprString):
         return node
@@ -3301,7 +3305,7 @@ def _spelled[NodeT: dx.Model](node: NodeT) -> NodeT:
     for field in type(node).__field_specs__:
         current = getattr(node, field)
         if isinstance(current, str):
-            if "$" in current:
+            if "$" in current or MODULE_SEPARATOR in current:
                 changes[field] = target_name(current)
         elif isinstance(current, dx.Model):
             spelled = _spelled(current)
@@ -3310,6 +3314,8 @@ def _spelled[NodeT: dx.Model](node: NodeT) -> NodeT:
         elif isinstance(current, tuple) and current:
             items = tuple(
                 target_name(item)
+                if isinstance(item, str) and ("$" in item or MODULE_SEPARATOR in item)
+                else item
                 if isinstance(item, str)
                 else _spelled(item)
                 if isinstance(item, dx.Model)

@@ -61,12 +61,12 @@ deduction Mix : Token -> Token [semiring=LogProb]
 """
 
 QUERY = """\
-define mixture(rows : Mix__Outcomes, a : Real, b : Real) : Real !{} =
+define mixture(rows : Mix.Outcomes, a : Real, b : Real) : Real !{} =
     case rows motive => Real
-        Mix__outcome_end =>
+        Mix.outcome_end =>
             return 0.0
-        Mix__outcome_entry(key, weight, tail) =>
-            let label : String <- Mix__show(key)
+        Mix.outcome_entry(key, weight, tail) =>
+            let label : String <- Mix.show(key)
             let rest : Real <- mixture(tail, a, b)
             if label == "same" then
                 return rest + exp(weight) * a
@@ -89,11 +89,11 @@ export raw
 """
 
 CARDINALITY = """\
-define cardinality(rows : Mix__Outcomes) : Real !{} =
+define cardinality(rows : Mix.Outcomes) : Real !{} =
     case rows motive => Real
-        Mix__outcome_end =>
+        Mix.outcome_end =>
             return 0.0
-        Mix__outcome_entry(key, weight, tail) =>
+        Mix.outcome_entry(key, weight, tail) =>
             let rest : Real <- cardinality(tail)
             return rest + 1.0
 
@@ -175,9 +175,9 @@ define choose_tokens(use_x : Bool) : Tensor[String]([2]) !{} =
                     for event in result.result.trace
                     if event.event == "call.entered"
                     and event.detail["computation"]
-                    in ("choose_tokens", "Mix__weighted_outcomes")
+                    in ("choose_tokens", "Mix.weighted_outcomes")
                 ]
-                assert calls == ["choose_tokens", "Mix__weighted_outcomes"]
+                assert calls == ["choose_tokens", "Mix.weighted_outcomes"]
 
             # x y has two proofs, with relative weights p[0]/sum(p) and 1.
             # z y has one proof with weight p[1]/sum(p), which cancels.
@@ -222,7 +222,7 @@ export generic
     assert isinstance(body.then, Bind)
     call = body.then.first
     assert isinstance(call, Call)
-    assert call.name == "Mix__outcomes"
+    assert call.name == "Mix.outcomes"
     assert call.static_arguments == (IndexVariable(name="n", sort=NAT),)
     assert call.arguments[0] == Var(local=body.binder)
 

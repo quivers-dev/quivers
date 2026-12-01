@@ -184,7 +184,7 @@ def test_a_rule_that_is_not_linear_is_computed_by_the_chart(rule: str) -> None:
         f"    {rule}",
     )
     module = lower_qvr_to_qiec(parse(source), file_path="nonlinear.qvr")
-    assert any(item.name == "G__chart_lexicon" for item in module.computations)
+    assert any(item.name == "G.chart_lexicon" for item in module.computations)
     program = loads(source)
     for sentence in ("a b", "a a b b", "a b b"):
         tokens = sentence.split()

@@ -250,6 +250,7 @@ from quivers.qiec import (
     substitute_type,
     validate_module,
 )
+from quivers.qiec.names import member_name
 
 
 QVR_SOURCE_VERSION = "qvr-source/v0.22"
@@ -2914,7 +2915,7 @@ class _Elaborator(
             for deduction in deductions
             for name in deduction_guard_names(deduction)
         )
-        item_types = {f"{deduction.name}__Item" for deduction in deductions}
+        item_types = {member_name(deduction.name, "Item") for deduction in deductions}
         return any(
             (
                 isinstance(parameter.type_expr, surface.QiecTypeName)

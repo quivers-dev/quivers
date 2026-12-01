@@ -53,6 +53,7 @@ from quivers.dsl.markov_chains import markov_cell, returns_marginalized_latent
 from quivers.dsl.sequence_functions import sequence_source_kind
 from quivers.dsl.step_resolution import StepResolutionError, _step_value_names
 from quivers.dsl.ast_nodes import atom_to_draw_arg
+from quivers.qiec.names import member_name
 
 
 class _ChainElem(dx.TaggedUnion, discriminator="kind"):
@@ -1745,7 +1746,7 @@ def _scan_step_program(
         If the cell is neither a program nor a morphism, or the input
         object cannot be read off the chain.
     """
-    name = f"{cell}__scan_step"
+    name = member_name(cell, "scan_step")
     cell_program = program.programs.get(cell)
     cell_morphism = program.morphisms.get(cell)
     if cell_program is not None:
@@ -1854,7 +1855,7 @@ def _scan_step_program(
     while name in program.programs and not _same_program(
         program.programs[name], declaration
     ):
-        name = program.fresh(f"{cell}__scan_step")
+        name = program.fresh(member_name(cell, "scan_step"))
         declaration = declaration.with_(name=name)
     program.programs[name] = declaration
     return name
