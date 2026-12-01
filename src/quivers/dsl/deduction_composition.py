@@ -1,0 +1,658 @@
+"""Compose deductions from signatures, lexicon modules, and rule schemata.
+
+A deduction may extend deduction signatures and take lexicon modules:
+
+    deduction signature CCGCore
+        atoms S, NP, N, Fwd, Bwd, span
+        rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
+
+    lexicon Nouns for CCGCore
+        atoms dog
+        "dog" : N = dog
+
+    deduction Grammar : Word -> Word [start=S]
+        extends CCGCore, Composition[n <= 1]
+        lexicon Nouns
+
+`compose_deductions` interprets every such deduction statically as one
+monolithic deduction whose atoms, rules, and lexicon are the union of
+its parts, so every engine (the checked elaboration, the compiled agenda,
+each transpile target) sees exactly the deduction a user could have
+written by hand. The union is a colimit over the shared parts, by origin:
+
+* an atom (and every rule) belongs to the declaration that introduces it.
+  A signature reached along two paths (``Grammar`` extends ``A`` and ``B``,
+  both extending ``Base``) contributes its atoms once; two different
+  declarations introducing one name are two atoms and are refused, never
+  merged because their spellings coincide;
+* a lexicon module is typed against a signature: every atom its entries'
+  categories use is an atom of that signature or of a signature it
+  extends, and the deduction taking it must extend that signature;
+* a signature's rules apply only atoms it declares or includes.
+
+Rule schemata (`quivers.dsl.deduction_schemata`) are instantiated over the
+composed rule set: a ``rules`` line in a signature or in the deduction
+names any schema in scope, and ``extends S[c]`` keeps, of the instances of
+the schemata declared in ``S`` (and the signatures ``S`` extends), those
+whose parameters satisfy ``c``.
+
+The composed deduction records where each symbol was declared
+(``origins``) and the signatures it extends (``cores``), whose atoms are
+the constructors of the signature's own item family ``S.Item``: the core a
+generic reader of any extension observes, and the domain of the inclusion
+``S.Item -> Grammar.Item`` along which reification is natural.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+
+from quivers.dsl.ast_nodes import (
+    DeductionCore,
+    DeductionDecl,
+    DeductionExtension,
+    DeductionSignatureDecl,
+    ExportDecl,
+    ExprIdent,
+    LexiconCategoryFixed,
+    LexiconCategoryRestricted,
+    LexiconDecl,
+    LexiconEntry,
+    Module,
+    ObjectEffectApply,
+    ObjectExpr,
+    ObjectSpine,
+    QiecIndexDecl,
+    RuleInstantiation,
+    SchemaConstraint,
+    SequentRule,
+    Statement,
+    SymbolOrigin,
+    TypeName,
+)
+from quivers.dsl.deduction_reification import ReificationError, reify_cores
+from quivers.dsl.deduction_schemata import (
+    SchemaError,
+    assignments,
+    canonical_rule,
+    constraint_names,
+    index_values,
+    instantiate,
+    located,
+    schema_parameters,
+    shared_weight_key,
+)
+
+
+class CompositionError(ValueError):
+    """A deduction whose parts do not compose.
+
+    Parameters
+    ----------
+    message : str
+        What is wrong.
+    line : int
+        Where.
+    col : int
+        Where.
+    """
+
+    def __init__(self, message: str, line: int, col: int) -> None:
+        super().__init__(message)
+        self.line = line
+        self.col = col
+
+
+class _Declared:
+    """Where one atom or rule of a composition was declared."""
+
+    def __init__(self, origin: str, description: str, line: int, col: int) -> None:
+        self.origin = origin
+        self.description = description
+        self.line = line
+        self.col = col
+
+
+class _Composition:
+    """The parts of one deduction (or signature) gathered by origin."""
+
+    def __init__(
+        self,
+        owner: str,
+        description: str,
+        signatures: Mapping[str, DeductionSignatureDecl],
+        lexicons: Mapping[str, LexiconDecl],
+        deductions: frozenset[str],
+        sorts: Mapping[str, QiecIndexDecl],
+    ) -> None:
+        self.owner = owner
+        self.description = description
+        self.signatures = signatures
+        self.lexicons = lexicons
+        self.deductions = deductions
+        self.sorts = sorts
+        self.atoms: dict[str, _Declared] = {}
+        self.binders: dict[str, _Declared] = {}
+        self.rules: dict[str, tuple[SequentRule, _Declared]] = {}
+        self.instantiations: list[tuple[RuleInstantiation, str]] = []
+        self.entries: list[LexiconEntry] = []
+        self.included: list[str] = []
+        self.closures: dict[str, frozenset[str]] = {}
+        self.restrictions: dict[str, list[SchemaConstraint]] = {}
+
+    # -- atoms and rules --------------------------------------------------
+
+    def add_atom(self, atom: str, declared: _Declared) -> None:
+        """Add an atom, refusing a second declaration of its name."""
+        existing = self.atoms.get(atom)
+        if existing is None:
+            self.atoms[atom] = declared
+            return
+        if existing.origin == declared.origin:
+            return
+        raise CompositionError(
+            f"{self.description}: atom {atom!r} is declared by "
+            f"{existing.description} (line {existing.line}) and by "
+            f"{declared.description} (line {declared.line}); an atom is identified "
+            "by the declaration that introduces it, so these are two atoms with "
+            f"one name. Declare {atom!r} once, in a deduction signature both "
+            "extend",
+            declared.line,
+            declared.col,
+        )
+
+    def add_binder(self, binder: str, declared: _Declared) -> None:
+        """Add a binder constructor, refusing a second declaration."""
+        existing = self.binders.get(binder)
+        if existing is not None and existing.origin != declared.origin:
+            raise CompositionError(
+                f"{self.description}: binder {binder!r} is declared by "
+                f"{existing.description} and by {declared.description}",
+                declared.line,
+                declared.col,
+            )
+        self.binders.setdefault(binder, declared)
+
+    def add_rule(self, rule: SequentRule, declared: _Declared) -> None:
+        """Add a rule or schema, refusing a second rule of its name."""
+        existing = self.rules.get(rule.name)
+        if existing is not None:
+            if existing[1].origin == declared.origin:
+                return
+            raise CompositionError(
+                f"{self.description}: rule {rule.name!r} is declared by "
+                f"{existing[1].description} (line {existing[0].line}) and by "
+                f"{declared.description} (line {rule.line}); rename one of them",
+                rule.line,
+                rule.col,
+            )
+        self.rules[rule.name] = (rule, declared)
+
+    # -- signatures -------------------------------------------------------
+
+    def extend(self, extension: DeductionExtension, path: tuple[str, ...]) -> None:
+        """Include a signature and every signature it extends.
+
+        Parameters
+        ----------
+        extension : DeductionExtension
+            The ``extends`` entry.
+        path : tuple[str, ...]
+            The signatures being included, to refuse a cycle.
+
+        Raises
+        ------
+        CompositionError
+            If the name is no deduction signature or the signatures extend
+            one another in a cycle.
+        """
+        name = extension.name
+        if name in path:
+            cycle = " -> ".join((*path[path.index(name) :], name))
+            raise CompositionError(
+                f"deduction signatures extend one another in a cycle: {cycle}",
+                extension.line,
+                extension.col,
+            )
+        signature = self.signatures.get(name)
+        if signature is None:
+            what = (
+                "is a deduction; only a deduction signature can be extended, so "
+                "declare the shared atoms and rules in a `deduction signature`"
+                if name in self.deductions
+                else "names no deduction signature in scope"
+            )
+            raise CompositionError(
+                f"{self.description}: `extends {name}` {what}",
+                extension.line,
+                extension.col,
+            )
+        if extension.constraints:
+            self.restrictions.setdefault(name, []).extend(extension.constraints)
+        if name in self.included:
+            return
+        for inner in signature.extends:
+            self.extend(inner, (*path, name))
+        description = f"deduction signature {name}"
+        for atom in signature.atoms:
+            self.add_atom(
+                atom, _Declared(name, description, signature.line, signature.col)
+            )
+        for binder in signature.binders:
+            self.add_binder(
+                binder, _Declared(name, description, signature.line, signature.col)
+            )
+        for rule in signature.rules:
+            self.add_rule(rule, _Declared(name, description, rule.line, rule.col))
+        self.instantiations.extend((item, name) for item in signature.instantiations)
+        self.closures[name] = frozenset({name}).union(
+            *(self.closures[inner.name] for inner in signature.extends)
+        )
+        self.included.append(name)
+        self._check_heads(signature, name)
+
+    def atoms_of(self, signature: str) -> frozenset[str]:
+        """The atoms a signature declares or includes."""
+        closure = self.closures.get(signature, frozenset({signature}))
+        return frozenset(
+            atom for atom, declared in self.atoms.items() if declared.origin in closure
+        )
+
+    def _check_heads(self, signature: DeductionSignatureDecl, name: str) -> None:
+        """Refuse a signature rule applying a symbol the signature lacks."""
+        atoms = self.atoms_of(name)
+        for rule in signature.rules:
+            parameters = {binder.name for binder in schema_parameters(rule)}
+            for pattern in (*rule.premises, rule.conclusion):
+                for head, line, col in _heads(pattern):
+                    if head in atoms or head in parameters:
+                        continue
+                    raise CompositionError(
+                        f"deduction signature {name}: rule {rule.name!r} applies "
+                        f"{head!r}, which is no atom of {name} or of a signature "
+                        "it extends",
+                        line or rule.line,
+                        col or rule.col,
+                    )
+
+    # -- lexicon modules --------------------------------------------------
+
+    def take_lexicon(self, name: str, line: int, col: int) -> None:
+        """Take a lexicon module's atoms and entries.
+
+        Raises
+        ------
+        CompositionError
+            If the module is unknown, typed against a signature the
+            deduction does not extend, or an entry's category uses an atom
+            its signature lacks.
+        """
+        lexicon = self.lexicons.get(name)
+        if lexicon is None:
+            raise CompositionError(
+                f"{self.description}: `lexicon {name}` names no lexicon module in "
+                "scope",
+                line,
+                col,
+            )
+        if lexicon.signature not in self.signatures:
+            raise CompositionError(
+                f"lexicon {name} is typed against {lexicon.signature!r}, which is "
+                "no deduction signature in scope",
+                lexicon.line,
+                lexicon.col,
+            )
+        if lexicon.signature not in self.included:
+            raise CompositionError(
+                f"{self.description}: lexicon {name} is typed against deduction "
+                f"signature {lexicon.signature}, which it does not extend; add "
+                f"`extends {lexicon.signature}`",
+                line,
+                col,
+            )
+        allowed = self.atoms_of(lexicon.signature)
+        description = f"lexicon module {name}"
+        for atom in lexicon.atoms:
+            self.add_atom(atom, _Declared(name, description, lexicon.line, lexicon.col))
+        for entry in lexicon.entries:
+            for atom in _category_atoms(entry):
+                if atom in allowed:
+                    continue
+                words = ", ".join(repr(word) for word in entry.words)
+                raise CompositionError(
+                    f"lexicon {name}: the entry for {words} uses {atom!r} in its "
+                    f"category, which is no atom of deduction signature "
+                    f"{lexicon.signature} (the signature the lexicon is typed "
+                    "against)",
+                    entry.line,
+                    entry.col,
+                )
+            self.entries.append(entry)
+
+    # -- schemata ---------------------------------------------------------
+
+    def instantiated(
+        self, own: Iterable[tuple[RuleInstantiation, str]]
+    ) -> list[tuple[SequentRule, str]]:
+        """Every rule of the composition with its schemata instantiated.
+
+        Parameters
+        ----------
+        own : Iterable[tuple[RuleInstantiation, str]]
+            The owner's own ``rules`` entries and their origin.
+
+        Returns
+        -------
+        list[tuple[SequentRule, str]]
+            Each rule with no parameters and its origin, in declaration
+            order; a schema's instances follow the plain rules declared
+            before it.
+
+        Raises
+        ------
+        CompositionError
+            If an instantiation names no schema, an instance repeats
+            another instance or the name of a rule, or a schema is
+            ill-formed.
+        """
+        atoms = frozenset(self.atoms)
+        schemata = {
+            name: (rule, declared)
+            for name, (rule, declared) in self.rules.items()
+            if rule.parameters
+        }
+        produced: dict[str, list[SequentRule]] = {}
+        for instantiation, _ in (*self.instantiations, *own):
+            entry = schemata.get(instantiation.schema)
+            if entry is None:
+                what = (
+                    "is a rule with no parameters"
+                    if instantiation.schema in self.rules
+                    else "names no rule schema in scope"
+                )
+                raise CompositionError(
+                    f"{self.description}: `rules {instantiation.schema}` {what}",
+                    instantiation.line,
+                    instantiation.col,
+                )
+            schema, declared = entry
+            restrictions = tuple(
+                constraint
+                for signature, constraints in self.restrictions.items()
+                if declared.origin in self.closures.get(signature, frozenset())
+                for constraint in constraints
+            )
+            try:
+                for assignment in assignments(
+                    schema, instantiation, self.sorts, restrictions
+                ):
+                    instance = instantiate(schema, assignment)
+                    produced.setdefault(schema.name, []).append(instance)
+            except SchemaError as error:
+                raise CompositionError(str(error), error.line, error.col) from error
+        rules: list[tuple[SequentRule, str]] = []
+        names: dict[str, str] = {}
+        for name, (rule, declared) in self.rules.items():
+            instances = produced.get(name, []) if rule.parameters else [rule]
+            seen: dict[str, SequentRule] = {}
+            for instance in instances:
+                if instance.name in names:
+                    raise CompositionError(
+                        f"{self.description}: the instance {instance.name!r} of "
+                        f"schema {name!r} has the name of another rule; rename the "
+                        "schema or that rule",
+                        instance.line,
+                        instance.col,
+                    )
+                if rule.parameters:
+                    shape = canonical_rule(instance, atoms)
+                    twin = seen.get(shape)
+                    if twin is not None:
+                        raise CompositionError(
+                            f"{self.description}: instances {twin.name!r} and "
+                            f"{instance.name!r} of schema {name!r} are the same rule "
+                            f"({shape}), which would count every derivation by it "
+                            "twice; exclude one with a constraint",
+                            instance.line,
+                            instance.col,
+                        )
+                    seen[shape] = instance
+                names[instance.name] = declared.origin
+                self._check_shared(instance)
+                rules.append((instance, declared.origin))
+        return rules
+
+    def _check_shared(self, rule: SequentRule) -> None:
+        """Refuse a malformed ``shared`` pragma, or one with a parent."""
+        try:
+            key = shared_weight_key(rule)
+        except SchemaError as error:
+            raise CompositionError(str(error), error.line, error.col) from error
+        if key is not None and any(entry.key == "parent" for entry in rule.options):
+            raise CompositionError(
+                f"{self.description}: rule {rule.name!r} reads the shared weight "
+                f"{key} and names a parent rule; a shared weight is the rule's "
+                "whole learned weight, so drop one of the two",
+                rule.line,
+                rule.col,
+            )
+
+
+def _heads(pattern: ObjectExpr) -> Iterable[tuple[str, int, int]]:
+    """Every applied head of a pattern, and the slash of each spine."""
+    if isinstance(pattern, ObjectEffectApply):
+        yield pattern.effect, pattern.line, pattern.col
+        for argument in pattern.args:
+            yield from _heads(argument)
+    elif isinstance(pattern, ObjectSpine):
+        yield pattern.slash, pattern.line, pattern.col
+        yield from _heads(pattern.head)
+
+
+def _category_atoms(entry: LexiconEntry) -> tuple[str, ...]:
+    """The atoms a lexicon entry's category uses."""
+    category = entry.category
+    if isinstance(category, LexiconCategoryRestricted):
+        return category.atoms
+    if isinstance(category, LexiconCategoryFixed):
+        found: list[str] = []
+
+        def visit(expr: ObjectExpr) -> None:
+            if isinstance(expr, TypeName):
+                if not expr.name.isdigit():
+                    found.append(expr.name)
+            elif isinstance(expr, ObjectEffectApply):
+                found.append(expr.effect)
+                for argument in expr.args:
+                    visit(argument)
+
+        visit(category.category)
+        return tuple(found)
+    return ()
+
+
+def _needs_composition(statement: Statement) -> bool:
+    """Whether a statement is composed rather than passed through."""
+    if isinstance(statement, DeductionSignatureDecl | LexiconDecl):
+        return True
+    if isinstance(statement, DeductionDecl):
+        return bool(
+            statement.extends
+            or statement.lexicons
+            or statement.instantiations
+            or any(rule.parameters for rule in statement.rules)
+        )
+    return False
+
+
+def compose_deductions(module: Module) -> Module:
+    """Interpret every composed deduction as one monolithic deduction.
+
+    Parameters
+    ----------
+    module : Module
+        A flat module.
+
+    Returns
+    -------
+    Module
+        The module itself when no statement is composed; otherwise the
+        module with every deduction composed, and its deduction signatures,
+        lexicon modules, and exports of them removed (they denote no code
+        of their own).
+
+    Raises
+    ------
+    CompositionError
+        If a part is unknown, atoms or rules of different origins share a
+        name, a lexicon entry's category uses an atom its signature lacks,
+        a signature rule applies an atom the signature lacks, or a schema
+        or its instantiation is ill-formed.
+    """
+    if not any(_needs_composition(statement) for statement in module.statements):
+        return module
+    signatures = {
+        statement.name: statement
+        for statement in module.statements
+        if isinstance(statement, DeductionSignatureDecl)
+    }
+    lexicons = {
+        statement.name: statement
+        for statement in module.statements
+        if isinstance(statement, LexiconDecl)
+    }
+    deductions = frozenset(
+        statement.name
+        for statement in module.statements
+        if isinstance(statement, DeductionDecl)
+    )
+    sorts = {
+        statement.name: statement
+        for statement in module.statements
+        if isinstance(statement, QiecIndexDecl)
+    }
+    for signature in signatures.values():
+        _check_signature(signature, signatures, lexicons, deductions, sorts)
+    removed = frozenset((*signatures, *lexicons))
+    statements: list[Statement] = []
+    for statement in module.statements:
+        if isinstance(statement, DeductionSignatureDecl | LexiconDecl):
+            continue
+        if (
+            isinstance(statement, ExportDecl)
+            and isinstance(statement.expr, ExprIdent)
+            and statement.expr.name in removed
+        ):
+            continue
+        if isinstance(statement, DeductionDecl) and _needs_composition(statement):
+            statement = _compose(statement, signatures, lexicons, deductions, sorts)
+        statements.append(statement)
+    try:
+        return reify_cores(module.with_(statements=tuple(statements)))
+    except ReificationError as error:
+        raise CompositionError(str(error), error.line, error.col) from error
+
+
+def _check_signature(
+    signature: DeductionSignatureDecl,
+    signatures: Mapping[str, DeductionSignatureDecl],
+    lexicons: Mapping[str, LexiconDecl],
+    deductions: frozenset[str],
+    sorts: Mapping[str, QiecIndexDecl],
+) -> None:
+    """Compose a signature on its own, so its errors surface even unused."""
+    composition = _Composition(
+        signature.name,
+        f"deduction signature {signature.name}",
+        signatures,
+        lexicons,
+        deductions,
+        sorts,
+    )
+    composition.extend(
+        DeductionExtension(name=signature.name, line=signature.line, col=signature.col),
+        (),
+    )
+    composition.instantiated(())
+
+
+def _compose(
+    deduction: DeductionDecl,
+    signatures: Mapping[str, DeductionSignatureDecl],
+    lexicons: Mapping[str, LexiconDecl],
+    deductions: frozenset[str],
+    sorts: Mapping[str, QiecIndexDecl],
+) -> DeductionDecl:
+    """Compose one deduction (see `compose_deductions`)."""
+    composition = _Composition(
+        deduction.name,
+        f"deduction {deduction.name}",
+        signatures,
+        lexicons,
+        deductions,
+        sorts,
+    )
+    for extension in deduction.extends:
+        composition.extend(extension, ())
+    for constrained, constraints in composition.restrictions.items():
+        declared = {
+            binder.name
+            for rule, origin in composition.rules.values()
+            if origin.origin in composition.closures.get(constrained, frozenset())
+            for binder in schema_parameters(rule)
+        }
+        for constraint in constraints:
+            mentioned = constraint_names(constraint) - index_values(sorts)
+            if not mentioned & declared:
+                raise CompositionError(
+                    f"deduction {deduction.name}: `extends {constrained}[...]` "
+                    f"constrains {', '.join(sorted(mentioned))}, which no rule schema "
+                    f"of {constrained} has as a parameter",
+                    *located(constraint, deduction.line, deduction.col),
+                )
+    for reference in deduction.lexicons:
+        composition.take_lexicon(reference.name, reference.line, reference.col)
+    own = _Declared(
+        deduction.name, f"deduction {deduction.name}", deduction.line, deduction.col
+    )
+    for atom in deduction.atoms:
+        composition.add_atom(atom, own)
+    for binder in deduction.binders:
+        composition.add_binder(binder, own)
+    for rule in deduction.rules:
+        composition.add_rule(
+            rule, _Declared(deduction.name, own.description, rule.line, rule.col)
+        )
+    rules = composition.instantiated(
+        (item, deduction.name) for item in deduction.instantiations
+    )
+    origins = tuple(
+        SymbolOrigin(symbol=atom, origin=declared.origin)
+        for atom, declared in composition.atoms.items()
+    )
+    cores = tuple(
+        DeductionCore(
+            name=name,
+            symbols=tuple(
+                atom
+                for atom, declared in composition.atoms.items()
+                if declared.origin in composition.closures[name]
+            ),
+            deriving=signatures[name].deriving,
+        )
+        for name in composition.included
+    )
+    return deduction.with_(
+        atoms=tuple(composition.atoms),
+        binders=tuple(composition.binders),
+        rules=tuple(rule for rule, _ in rules),
+        lexicon=(*composition.entries, *deduction.lexicon),
+        extends=(),
+        lexicons=(),
+        instantiations=(),
+        origins=origins,
+        cores=cores,
+    )
+
+
+__all__ = ["CompositionError", "compose_deductions"]

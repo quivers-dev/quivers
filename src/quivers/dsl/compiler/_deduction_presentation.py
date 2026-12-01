@@ -65,6 +65,11 @@ from quivers.dsl.compiler._deduction_positions import (
 from quivers.dsl.compiler._deduction_terms import atom_term
 from quivers.dsl.compiler._lexicon_files import load_lexicon_tsv
 from quivers.dsl.compiler._options import find_option, get_option_flag
+from quivers.dsl.deduction_schemata import (
+    SHARED_OPTION,
+    SchemaError,
+    shared_weight_key,
+)
 from quivers.qiec._deduction_guards import (
     _TermGuard,
     _check_guard_body,
@@ -172,11 +177,16 @@ class DeductionRule(QiecModel):
         The declaration's position among the deduction's rules; the
         instances of a rule whose item is a bare variable share it.
     learnable : bool
-        Whether the rule reads a learned weight keyed by its bindings.
+        Whether the rule reads a learned weight: keyed by its bindings, or
+        the weight family ``shared`` names.
     bounded : bool
         Whether that weight is bounded below one per firing.
     parent : str or None
         The rule whose weight on the same bindings is added, if any.
+    shared : str or None
+        The weight family and index the rule's ``shared`` pragma reads
+        (`quivers.dsl.deduction_schemata.shared_weight_key`), whose one
+        weight every rule naming it reads, whatever its bindings.
     """
 
     rule: Rule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -185,6 +195,7 @@ class DeductionRule(QiecModel):
     learnable: bool
     bounded: bool
     parent: str | None
+    shared: str | None = None
 
     @property
     def weighted(self) -> bool:
@@ -984,7 +995,11 @@ def deduction_presentation(
         and normalize.value.value == "lhs"
     )
     for index, (rule, premises, conclusion, variables) in enumerate(read):
-        learnable = get_option_flag(rule.options, "learnable")
+        try:
+            shared = shared_weight_key(rule)
+        except SchemaError as error:
+            raise DeductionPresentationError(str(error), error.line, error.col) from error
+        learnable = get_option_flag(rule.options, "learnable") or shared is not None
         parent = find_option(rule.options, "parent")
         parent_name = (
             parent.value.value
@@ -1002,14 +1017,14 @@ def deduction_presentation(
                 )
             if (
                 any(
-                    option.key in {"learnable", "bounded", "parent"}
+                    option.key in {"learnable", "bounded", "parent", SHARED_OPTION}
                     for option in rule.options
                 )
                 or normalizes
             ):
                 raise DeductionPresentationError(
                     f"rule {rule.name!r} computed weight cannot be combined with "
-                    "learnable, bounded, parent, or normalize=lhs",
+                    "learnable, bounded, parent, shared, or normalize=lhs",
                     rule.line,
                     rule.col,
                 )
@@ -1020,6 +1035,8 @@ def deduction_presentation(
                 rule.line,
                 rule.col,
             )
+        elif shared is not None:
+            weight = ParameterId.derive(decl.name, "family", shared)
         elif learnable or parent_name is not None:
             weight = ParameterId.derive(decl.name, "rule", rule.name)
         choices = _instances(reader, [*premises, conclusion], forms, variables)
@@ -1054,6 +1071,7 @@ def deduction_presentation(
                     learnable=learnable,
                     bounded=get_option_flag(rule.options, "bounded"),
                     parent=parent_name,
+                    shared=shared,
                 )
             )
     axioms: list[AxiomSlot] = []

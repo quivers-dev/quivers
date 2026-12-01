@@ -1,0 +1,853 @@
+"""Rule schemata: families of deduction rules indexed by static parameters.
+
+A rule with a static telescope, ``rule r[n : Nat, e : Dir] : ...``, is a
+schema: one rule for every assignment of its parameters. A ``rules``
+line instantiates it at the assignments its constraints admit,
+
+    rules r[n <= 2, e in Dir] where not (n == 0 && e == Bwd)
+
+and each instance is an ordinary rule, so it takes part in the chart
+exactly as a hand-written rule would. A parameter ranges over its sort:
+``Bool`` over ``false`` and ``true``, a declared index sort over its
+constructors (each must be nullary), and ``Nat`` over the numerals a
+bracketed bound (``n <= 2``, ``n < 3``, ``n == 1``) admits. Membership
+constraints (``e in {Fwd}``) narrow a domain; every other constraint, and
+the ``where`` condition, is a Boolean condition on the assignment.
+
+Instantiation substitutes an assignment into the schema's patterns. A
+parameter standing for an index value is the deduction atom of the same
+spelling, in argument position or as the head of an application
+(``e(X, Y)`` is ``Fwd(X, Y)`` at ``e = Fwd``); a numeral parameter is a
+numeral. A slash spine ``Y |e Z ... n`` is the category ``Y`` taking the
+``n`` arguments ``Z_1 ... Z_n`` through the slash ``e``, that is
+``e(...e(e(Y, Z_1), Z_2)..., Z_n)``; every spine over the same sequence
+variable in one rule has the same length, so a premise and the
+conclusion share the arguments.
+
+Each instance is named ``r_v1_..._vk`` (the parameters' values in
+telescope order). The ``#[shared = F(p, ...)]`` pragma makes the rule's
+weight the learnable weight family ``F`` at the index the parameters
+take, so instances that agree on that index read one weight; its key is
+`shared_weight_key`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator, Mapping
+from itertools import product
+
+from quivers.dsl.ast_nodes import (
+    LetExprBinOp,
+    LetExprBool,
+    LetExprLiteral,
+    LetExprNode,
+    LetExprUnaryOp,
+    LetExprVar,
+    ObjectEffectApply,
+    ObjectExpr,
+    ObjectSpine,
+    OptionCall,
+    OptionEntry,
+    OptionName,
+    OptionNumber,
+    OptionValue,
+    QiecIndexBinder,
+    QiecIndexDecl,
+    QiecNatSort,
+    QiecUserIndexSort,
+    RuleInstantiation,
+    SchemaCondition,
+    SchemaConstraint,
+    SchemaMembership,
+    SequentRule,
+    TypeName,
+)
+
+type SchemaValue = int | bool | str
+"""A value of a schema parameter: a numeral, a Boolean, or an index value."""
+
+#: The option key naming a rule's shared weight family.
+SHARED_OPTION = "shared"
+
+
+class SchemaError(ValueError):
+    """A rule schema or instantiation that does not denote a finite rule set.
+
+    Parameters
+    ----------
+    message : str
+        What is wrong.
+    line : int
+        Where.
+    col : int
+        Where.
+    """
+
+    def __init__(self, message: str, line: int, col: int) -> None:
+        super().__init__(message)
+        self.line = line
+        self.col = col
+
+
+def render_value(value: SchemaValue) -> str:
+    """The spelling of a parameter value in names and patterns.
+
+    Parameters
+    ----------
+    value : SchemaValue
+        The value.
+
+    Returns
+    -------
+    str
+        ``true``/``false``, the numeral, or the index value's name.
+    """
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def schema_parameters(rule: SequentRule) -> tuple[QiecIndexBinder, ...]:
+    """A schema's parameters, refusing a binder that is not over an index sort.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        A rule; a rule with no telescope has no parameters.
+
+    Returns
+    -------
+    tuple[QiecIndexBinder, ...]
+        Its parameters, in telescope order.
+
+    Raises
+    ------
+    SchemaError
+        If the telescope binds a type, an effect, or a row: a schema's
+        parameters range over finite static domains.
+    """
+    parameters: list[QiecIndexBinder] = []
+    for binder in rule.parameters:
+        if not isinstance(binder, QiecIndexBinder):
+            raise SchemaError(
+                f"rule schema {rule.name!r}: its telescope binds a type, an effect, "
+                "or a row; a schema's parameters range over Nat, Bool, or an index "
+                "sort",
+                rule.line,
+                rule.col,
+            )
+        parameters.append(binder)
+    return tuple(parameters)
+
+
+def located(constraint: SchemaConstraint, line: int, col: int) -> tuple[int, int]:
+    """Where a constraint is written, or the given location if unknown.
+
+    Parameters
+    ----------
+    constraint : SchemaConstraint
+        The constraint.
+    line, col : int
+        The location to report when the constraint carries none.
+
+    Returns
+    -------
+    tuple[int, int]
+        The line and the column.
+    """
+    if isinstance(constraint, SchemaMembership | SchemaCondition) and constraint.line:
+        return constraint.line, constraint.col
+    return line, col
+
+
+def _sort_name(binder: QiecIndexBinder) -> str:
+    """The name of a binder's sort, for messages."""
+    sort = binder.sort
+    if isinstance(sort, QiecNatSort):
+        return "Nat"
+    if isinstance(sort, QiecUserIndexSort):
+        return sort.name
+    return type(sort).__name__.removeprefix("Qiec").removesuffix("Sort")
+
+
+def _domain(
+    rule: SequentRule,
+    binder: QiecIndexBinder,
+    sorts: Mapping[str, QiecIndexDecl],
+    bound: int | None,
+    where: RuleInstantiation,
+) -> tuple[SchemaValue, ...]:
+    """The values a parameter ranges over before membership constraints."""
+    sort = binder.sort
+    if isinstance(sort, QiecNatSort):
+        if bound is None:
+            raise SchemaError(
+                f"rule schema {rule.name!r}: parameter {binder.name!r} ranges over "
+                f"Nat; bound it in the instantiation, e.g. `{where.schema}"
+                f"[{binder.name} <= 2]`",
+                where.line,
+                where.col,
+            )
+        return tuple(range(bound + 1))
+    if isinstance(sort, QiecUserIndexSort):
+        declared = sorts.get(sort.name)
+        if declared is not None:
+            infinite = [item.name for item in declared.constructors if item.arguments]
+            if infinite:
+                raise SchemaError(
+                    f"rule schema {rule.name!r}: parameter {binder.name!r} ranges "
+                    f"over index sort {sort.name!r}, whose constructor "
+                    f"{infinite[0]!r} takes arguments; a schema parameter ranges "
+                    "over a finite sort",
+                    binder.line or rule.line,
+                    binder.col or rule.col,
+                )
+            return tuple(item.name for item in declared.constructors)
+        if sort.name == "Bool":
+            return (False, True)
+        raise SchemaError(
+            f"rule schema {rule.name!r}: parameter {binder.name!r} ranges over "
+            f"{sort.name!r}, which is no index sort of the module",
+            binder.line or rule.line,
+            binder.col or rule.col,
+        )
+    raise SchemaError(
+        f"rule schema {rule.name!r}: parameter {binder.name!r} ranges over "
+        f"{_sort_name(binder)}; a schema's parameters range over Nat, Bool, or "
+        "an index sort",
+        binder.line or rule.line,
+        binder.col or rule.col,
+    )
+
+
+def _nat_bound(parameter: str, constraints: tuple[SchemaConstraint, ...]) -> int | None:
+    """The largest numeral a bracketed condition admits for a ``Nat`` parameter."""
+    bounds: list[int] = []
+    for constraint in constraints:
+        if not isinstance(constraint, SchemaCondition):
+            continue
+        condition = constraint.condition
+        if not isinstance(condition, LetExprBinOp):
+            continue
+        left, right, op = condition.left, condition.right, condition.op
+        if isinstance(right, LetExprVar) and right.name == parameter:
+            left, right = right, left
+            op = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "=="}.get(op, op)
+        if not (
+            isinstance(left, LetExprVar)
+            and left.name == parameter
+            and isinstance(right, LetExprLiteral)
+            and right.integral
+        ):
+            continue
+        value = int(right.value)
+        if op == "<=" or op == "==":
+            bounds.append(value)
+        elif op == "<":
+            bounds.append(value - 1)
+    return min(bounds) if bounds else None
+
+
+def evaluate_condition(
+    node: LetExprNode,
+    environment: Mapping[str, SchemaValue],
+    values: frozenset[str],
+    where: tuple[str, int, int],
+) -> SchemaValue:
+    """Evaluate a constraint over one assignment.
+
+    Parameters
+    ----------
+    node : LetExprNode
+        The expression.
+    environment : Mapping[str, SchemaValue]
+        The parameters' values.
+    values : frozenset[str]
+        The index values in scope, which a name may spell.
+    where : tuple[str, int, int]
+        The schema's name and the instantiation's location, for refusals.
+
+    Returns
+    -------
+    SchemaValue
+        The expression's value.
+
+    Raises
+    ------
+    SchemaError
+        If the expression uses a name that is neither a parameter nor an
+        index value, an operator outside comparisons, arithmetic, and the
+        Boolean connectives, or operands of the wrong kind.
+    """
+    schema, line, col = where
+
+    def fail(message: str) -> SchemaError:
+        return SchemaError(f"rules {schema}: {message}", line, col)
+
+    if isinstance(node, LetExprLiteral):
+        if not node.integral:
+            raise fail(f"the numeral {node.value!r} is not a natural number")
+        return int(node.value)
+    if isinstance(node, LetExprBool):
+        return bool(node.value)
+    if isinstance(node, LetExprVar):
+        if node.name in environment:
+            return environment[node.name]
+        if node.name in values:
+            return node.name
+        raise fail(
+            f"{node.name!r} is neither a parameter of the schema nor a value of "
+            "one of its index sorts"
+        )
+    if isinstance(node, LetExprUnaryOp):
+        operand = evaluate_condition(node.operand, environment, values, where)
+        if node.op == "not":
+            if not isinstance(operand, bool):
+                raise fail("`not` applies to a Boolean")
+            return not operand
+        if isinstance(operand, bool) or not isinstance(operand, int):
+            raise fail("`-` applies to a number")
+        return -operand
+    if isinstance(node, LetExprBinOp):
+        left = evaluate_condition(node.left, environment, values, where)
+        right = evaluate_condition(node.right, environment, values, where)
+        if node.op in ("&&", "||"):
+            if not isinstance(left, bool) or not isinstance(right, bool):
+                raise fail(f"`{node.op}` joins Boolean conditions")
+            return (left and right) if node.op == "&&" else (left or right)
+        if node.op in ("==", "!="):
+            if type(left) is not type(right):
+                raise fail(
+                    f"`{node.op}` compares {render_value(left)!r} with "
+                    f"{render_value(right)!r}, values of different sorts"
+                )
+            return (left == right) if node.op == "==" else (left != right)
+        numeric = (
+            isinstance(left, int)
+            and not isinstance(left, bool)
+            and isinstance(right, int)
+            and not isinstance(right, bool)
+        )
+        if not numeric:
+            raise fail(f"`{node.op}` applies to numbers")
+        assert isinstance(left, int) and isinstance(right, int)
+        operations: dict[str, Callable[[int, int], SchemaValue]] = {
+            "<": lambda a, b: a < b,
+            "<=": lambda a, b: a <= b,
+            ">": lambda a, b: a > b,
+            ">=": lambda a, b: a >= b,
+            "+": lambda a, b: a + b,
+            "-": lambda a, b: a - b,
+            "*": lambda a, b: a * b,
+        }
+        operation = operations.get(node.op)
+        if operation is None:
+            raise fail(f"the operator `{node.op}` has no meaning on parameters")
+        return operation(left, right)
+    raise fail(f"a {node.kind} expression has no meaning on parameters")
+
+
+def assignments(
+    rule: SequentRule,
+    instantiation: RuleInstantiation,
+    sorts: Mapping[str, QiecIndexDecl],
+    restrictions: tuple[SchemaConstraint, ...] = (),
+) -> Iterator[tuple[SchemaValue, ...]]:
+    """Every assignment of a schema's parameters an instantiation admits.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        The schema.
+    instantiation : RuleInstantiation
+        The ``rules`` entry.
+    sorts : Mapping[str, QiecIndexDecl]
+        The module's index sorts.
+    restrictions : tuple[SchemaConstraint, ...]
+        Further constraints from an ``extends S[...]`` restriction; each
+        applies only when the schema has every parameter it mentions.
+
+    Yields
+    ------
+    tuple[SchemaValue, ...]
+        One value per parameter, in telescope order, in the order of the
+        domains (numerals ascending, index values in declaration order).
+
+    Raises
+    ------
+    SchemaError
+        If a constraint names no parameter, a domain is infinite or
+        unknown, or a condition is ill-formed.
+    """
+    parameters = schema_parameters(rule)
+    names = [binder.name for binder in parameters]
+    where = (instantiation.schema, instantiation.line, instantiation.col)
+    for constraint in instantiation.constraints:
+        mentioned = constraint_names(constraint)
+        unknown = sorted(mentioned - set(names) - index_values(sorts))
+        if (
+            isinstance(constraint, SchemaMembership)
+            and constraint.parameter not in names
+        ):
+            unknown = [constraint.parameter]
+        if unknown:
+            raise SchemaError(
+                f"rules {instantiation.schema}: schema {rule.name!r} has no "
+                f"parameter {unknown[0]!r}; its parameters are {', '.join(names)}",
+                *located(constraint, instantiation.line, instantiation.col),
+            )
+    applicable = tuple(
+        constraint
+        for constraint in restrictions
+        if (constraint_names(constraint) - index_values(sorts)) <= set(names)
+    )
+    constraints = (*instantiation.constraints, *applicable)
+    domains: list[tuple[SchemaValue, ...]] = []
+    for binder in parameters:
+        domain = _domain(
+            rule, binder, sorts, _nat_bound(binder.name, constraints), instantiation
+        )
+        for constraint in constraints:
+            if not (
+                isinstance(constraint, SchemaMembership)
+                and constraint.parameter == binder.name
+            ):
+                continue
+            if constraint.domain:
+                if constraint.domain != _sort_name(binder):
+                    raise SchemaError(
+                        f"rules {instantiation.schema}: parameter {binder.name!r} "
+                        f"ranges over {_sort_name(binder)}, not "
+                        f"{constraint.domain!r}",
+                        constraint.line,
+                        constraint.col,
+                    )
+                continue
+            outside = [
+                element
+                for element in constraint.elements
+                if element not in {render_value(value) for value in domain}
+            ]
+            if outside:
+                raise SchemaError(
+                    f"rules {instantiation.schema}: {outside[0]!r} is no value of "
+                    f"parameter {binder.name!r}, which ranges over "
+                    f"{_sort_name(binder)}",
+                    constraint.line,
+                    constraint.col,
+                )
+            domain = tuple(
+                value for value in domain if render_value(value) in constraint.elements
+            )
+        domains.append(domain)
+    values = index_values(sorts)
+    conditions = [
+        constraint.condition
+        for constraint in constraints
+        if isinstance(constraint, SchemaCondition)
+    ]
+    if instantiation.condition is not None:
+        conditions.append(instantiation.condition)
+    for assignment in product(*domains):
+        environment = dict(zip(names, assignment, strict=True))
+        admitted = True
+        for condition in conditions:
+            verdict = evaluate_condition(condition, environment, values, where)
+            if not isinstance(verdict, bool):
+                raise SchemaError(
+                    f"rules {instantiation.schema}: a constraint is "
+                    f"{render_value(verdict)!r}, not a condition",
+                    instantiation.line,
+                    instantiation.col,
+                )
+            if not verdict:
+                admitted = False
+                break
+        if admitted:
+            yield assignment
+
+
+def index_values(sorts: Mapping[str, QiecIndexDecl]) -> frozenset[str]:
+    """Every nullary index constructor of the module.
+
+    Parameters
+    ----------
+    sorts : Mapping[str, QiecIndexDecl]
+        The module's index sorts.
+
+    Returns
+    -------
+    frozenset[str]
+        The names a constraint may use as values.
+    """
+    return frozenset(
+        item.name
+        for declared in sorts.values()
+        for item in declared.constructors
+        if not item.arguments
+    )
+
+
+def constraint_names(constraint: SchemaConstraint) -> set[str]:
+    """The names a constraint mentions.
+
+    Parameters
+    ----------
+    constraint : SchemaConstraint
+        A constraint.
+
+    Returns
+    -------
+    set[str]
+        The parameter of a membership; every variable of a condition.
+    """
+    if isinstance(constraint, SchemaMembership):
+        return {constraint.parameter}
+    if isinstance(constraint, SchemaCondition):
+        found: set[str] = set()
+        stack: list[LetExprNode] = [constraint.condition]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, LetExprVar):
+                found.add(node.name)
+            elif isinstance(node, LetExprBinOp):
+                stack.extend((node.left, node.right))
+            elif isinstance(node, LetExprUnaryOp):
+                stack.append(node.operand)
+        return found
+    return set()
+
+
+def _names(pattern: ObjectExpr) -> set[str]:
+    """Every identifier a pattern mentions, heads included."""
+    if isinstance(pattern, TypeName):
+        return {pattern.name}
+    if isinstance(pattern, ObjectEffectApply):
+        found = {pattern.effect}
+        for argument in pattern.args:
+            found |= _names(argument)
+        return found
+    if isinstance(pattern, ObjectSpine):
+        return _names(pattern.head) | {pattern.slash, pattern.argument, pattern.length}
+    return set()
+
+
+def _spines(pattern: ObjectExpr) -> Iterator[ObjectSpine]:
+    """Every slash spine of a pattern."""
+    if isinstance(pattern, ObjectSpine):
+        yield pattern
+        yield from _spines(pattern.head)
+    elif isinstance(pattern, ObjectEffectApply):
+        for argument in pattern.args:
+            yield from _spines(argument)
+
+
+def instantiate(
+    rule: SequentRule,
+    assignment: tuple[SchemaValue, ...],
+) -> SequentRule:
+    """The instance of a schema at one assignment.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        The schema.
+    assignment : tuple[SchemaValue, ...]
+        One value per parameter, in telescope order.
+
+    Returns
+    -------
+    SequentRule
+        The rule, with no parameters, named ``r_v1_..._vk``.
+
+    Raises
+    ------
+    SchemaError
+        If a numeral or a Boolean heads an application or stands for a
+        slash, a spine's length is no numeral, two spines over one
+        sequence variable differ in length, or a spine's variables would
+        capture a name the rule already uses.
+    """
+    parameters = schema_parameters(rule)
+    environment = {
+        binder.name: value for binder, value in zip(parameters, assignment, strict=True)
+    }
+    used: set[str] = set()
+    for pattern in (*rule.premises, rule.conclusion):
+        used |= _names(pattern)
+    lengths: dict[str, str] = {}
+    for pattern in (*rule.premises, rule.conclusion):
+        for spine in _spines(pattern):
+            known = lengths.setdefault(spine.argument, spine.length)
+            if known != spine.length:
+                raise SchemaError(
+                    f"rule schema {rule.name!r}: the sequence variable "
+                    f"{spine.argument!r} has length {known!r} in one spine and "
+                    f"{spine.length!r} in another",
+                    spine.line,
+                    spine.col,
+                )
+    for pattern in (*rule.premises, rule.conclusion):
+        plain = _plain_names(pattern)
+        clash = sorted(plain & set(lengths))
+        if clash:
+            raise SchemaError(
+                f"rule schema {rule.name!r}: {clash[0]!r} is a sequence variable of "
+                "a slash spine and cannot also be an ordinary pattern variable",
+                rule.line,
+                rule.col,
+            )
+
+    def value_of(name: str, line: int, col: int) -> SchemaValue:
+        if name in environment:
+            return environment[name]
+        if name.isdigit():
+            return int(name)
+        return name
+
+    def atom(name: str, role: str, line: int, col: int) -> str:
+        value = value_of(name, line, col)
+        if isinstance(value, bool) or isinstance(value, int):
+            raise SchemaError(
+                f"rule schema {rule.name!r}: {name!r} is "
+                f"{render_value(value)!r} here, which cannot be {role}; only a "
+                "value of an index sort can",
+                line,
+                col,
+            )
+        return value
+
+    def substitute(pattern: ObjectExpr) -> ObjectExpr:
+        if isinstance(pattern, TypeName):
+            if pattern.name in environment:
+                return pattern.with_(name=render_value(environment[pattern.name]))
+            return pattern
+        if isinstance(pattern, ObjectEffectApply):
+            return pattern.with_(
+                effect=atom(
+                    pattern.effect,
+                    "the head of an application",
+                    pattern.line,
+                    pattern.col,
+                ),
+                args=tuple(substitute(argument) for argument in pattern.args),
+            )
+        if isinstance(pattern, ObjectSpine):
+            length = value_of(pattern.length, pattern.line, pattern.col)
+            if isinstance(length, bool) or not isinstance(length, int):
+                raise SchemaError(
+                    f"rule schema {rule.name!r}: the spine's length {pattern.length!r} "
+                    "is not a natural number",
+                    pattern.line,
+                    pattern.col,
+                )
+            slash = atom(pattern.slash, "a slash", pattern.line, pattern.col)
+            result = substitute(pattern.head)
+            for position in range(1, length + 1):
+                variable = f"{pattern.argument}_{position}"
+                if variable in used:
+                    raise SchemaError(
+                        f"rule schema {rule.name!r}: the spine's argument "
+                        f"{variable!r} would be the name {variable!r} the rule "
+                        "already uses; rename one of them",
+                        pattern.line,
+                        pattern.col,
+                    )
+                result = ObjectEffectApply(
+                    effect=slash,
+                    args=(
+                        result,
+                        TypeName(name=variable, line=pattern.line, col=pattern.col),
+                    ),
+                    line=pattern.line,
+                    col=pattern.col,
+                )
+            return result
+        return pattern
+
+    options = tuple(
+        _substitute_option(entry, environment, rule) for entry in rule.options
+    )
+    return SequentRule(
+        name="_".join((rule.name, *(render_value(value) for value in assignment))),
+        premises=tuple(substitute(premise) for premise in rule.premises),
+        conclusion=substitute(rule.conclusion),
+        options=options,
+        line=rule.line,
+        col=rule.col,
+    )
+
+
+def _plain_names(pattern: ObjectExpr) -> set[str]:
+    """The identifiers a pattern uses outside the arguments of its spines."""
+    if isinstance(pattern, TypeName):
+        return {pattern.name}
+    if isinstance(pattern, ObjectEffectApply):
+        found: set[str] = set()
+        for argument in pattern.args:
+            found |= _plain_names(argument)
+        return found
+    if isinstance(pattern, ObjectSpine):
+        return _plain_names(pattern.head)
+    return set()
+
+
+def _substitute_option(
+    entry: OptionEntry, environment: Mapping[str, SchemaValue], rule: SequentRule
+) -> OptionEntry:
+    """Resolve the parameters a ``shared`` pragma indexes its weight family by."""
+    if entry.key != SHARED_OPTION:
+        return entry
+    value = entry.value
+    if isinstance(value, OptionName):
+        return entry
+    if not isinstance(value, OptionCall):
+        raise SchemaError(
+            f"rule {rule.name!r}: `shared` names a weight family, as `shared = F` "
+            "or `shared = F(p, ...)`",
+            entry.line or rule.line,
+            entry.col or rule.col,
+        )
+    arguments: list[OptionValue] = []
+    for argument in value.args:
+        if isinstance(argument, OptionName) and argument.value in environment:
+            resolved = environment[argument.value]
+            arguments.append(
+                OptionName(value=render_value(resolved))
+                if isinstance(resolved, str | bool)
+                else OptionNumber(value=float(resolved))
+            )
+        else:
+            arguments.append(argument)
+    return entry.with_(value=value.with_(args=tuple(arguments)))
+
+
+def shared_weight_key(rule: SequentRule) -> str | None:
+    """The weight-family index a rule's ``shared`` pragma reads, if any.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        A rule with no parameters.
+
+    Returns
+    -------
+    str | None
+        ``F`` or ``F[a,b]`` (the family and its index, numerals as
+        integers), or ``None`` for a rule without the pragma.
+
+    Raises
+    ------
+    SchemaError
+        If the pragma's value is not a family name or a family applied to
+        numerals and names, or still names a parameter.
+    """
+    for entry in rule.options:
+        if entry.key != SHARED_OPTION:
+            continue
+        value = entry.value
+        if isinstance(value, OptionName):
+            return value.value
+        if isinstance(value, OptionCall):
+            rendered: list[str] = []
+            parameters = {binder.name for binder in schema_parameters(rule)}
+            for argument in value.args:
+                if (
+                    isinstance(argument, OptionName)
+                    and argument.value not in parameters
+                ):
+                    rendered.append(argument.value)
+                elif isinstance(argument, OptionNumber) and argument.value == int(
+                    argument.value
+                ):
+                    rendered.append(str(int(argument.value)))
+                else:
+                    raise SchemaError(
+                        f"rule {rule.name!r}: the shared weight family "
+                        f"{value.func!r} is indexed by names and numerals",
+                        entry.line or rule.line,
+                        entry.col or rule.col,
+                    )
+            return f"{value.func}[{','.join(rendered)}]"
+        raise SchemaError(
+            f"rule {rule.name!r}: `shared` names a weight family, as `shared = F` "
+            "or `shared = F(p, ...)`",
+            entry.line or rule.line,
+            entry.col or rule.col,
+        )
+    return None
+
+
+def family_parameter_key(key: str) -> str:
+    """The agenda engine's parameter key of a shared weight family's index.
+
+    Parameters
+    ----------
+    key : str
+        A `shared_weight_key` (``F`` or ``F[a,b]``).
+
+    Returns
+    -------
+    str
+        An injective spelling without dots: ``_`` doubled, ``[`` as
+        ``_L``, ``]`` as ``_R``, ``,`` as ``_C``.
+    """
+    return (
+        key.replace("_", "__").replace("[", "_L").replace("]", "_R").replace(",", "_C")
+    )
+
+
+def canonical_rule(rule: SequentRule, atoms: frozenset[str]) -> str:
+    """A rule's premises and conclusion up to the names of its variables.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        A rule.
+    atoms : frozenset[str]
+        The deduction's atoms; every other identifier (not a numeral) of a
+        pattern is a variable.
+
+    Returns
+    -------
+    str
+        The patterns with every variable renamed by first occurrence; two
+        rules with equal renderings derive the same items.
+    """
+    renaming: dict[str, str] = {}
+
+    def render(pattern: ObjectExpr) -> str:
+        if isinstance(pattern, TypeName):
+            if pattern.name not in atoms and not pattern.name.isdigit():
+                renaming.setdefault(pattern.name, f"_{len(renaming)}")
+                return renaming[pattern.name]
+            return pattern.name
+        if isinstance(pattern, ObjectEffectApply):
+            return (
+                pattern.effect
+                + "("
+                + ", ".join(render(argument) for argument in pattern.args)
+                + ")"
+            )
+        return type(pattern).__name__
+
+    premises = ", ".join(render(premise) for premise in rule.premises)
+    return f"{premises} |- {render(rule.conclusion)}"
+
+
+__all__ = [
+    "SHARED_OPTION",
+    "SchemaError",
+    "SchemaValue",
+    "assignments",
+    "canonical_rule",
+    "constraint_names",
+    "evaluate_condition",
+    "family_parameter_key",
+    "index_values",
+    "instantiate",
+    "located",
+    "render_value",
+    "schema_parameters",
+    "shared_weight_key",
+]
