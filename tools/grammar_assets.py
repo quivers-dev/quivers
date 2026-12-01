@@ -10,7 +10,7 @@ below is derived from it and must agree with it:
   and the derived vocabularies of the VS Code TextMate grammar;
 * the migration snapshot ``grammars/qvr/vcs/parsers/HEAD/source``, which
   ``qvr migrate`` parses the current grammar with, and its pinned hashes
-  ``GRAMMAR_ASSETS["HEAD"]`` in ``src/quivers/cli/migrations/_manifest.py``;
+  ``GRAMMAR_ASSETS["HEAD"]`` in ``src/quivers/_grammar_manifest.py``;
 * the panproto schema of the working grammar and its pinned commit
   ``SCHEMA_COMMITS["HEAD"]``;
 * the compiled ``grammars/qvr/vcs/parsers/HEAD/qvr.dylib`` and the tracked
@@ -58,7 +58,7 @@ ZED_HIGHLIGHTS = (
     ROOT / "editors" / "zed-extension-qvr" / "languages" / "qvr" / "highlights.scm"
 )
 VSCODE = ROOT / "editors" / "vscode-qvr"
-MANIFEST = ROOT / "src" / "quivers" / "cli" / "migrations" / "_manifest.py"
+MANIFEST = ROOT / "src" / "quivers" / "_grammar_manifest.py"
 GRAMMAR_BUILD = ROOT / "src" / "quivers" / "dsl" / "_grammar_build.py"
 SNAPSHOT_FILES = (
     "grammar.json",

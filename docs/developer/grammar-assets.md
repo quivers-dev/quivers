@@ -14,7 +14,7 @@ describes that procedure; the [migration guide](../guides/migration.md) describe
 | `grammars/qvr/src/{grammar.json,node-types.json,parser.c}` | `quivers.dsl`, which compiles `parser.c` on first use into a content-addressed library under `~/.cache/quivers` | `tests/dsl/test_qiec_grammar_assets.py` (regenerated from `grammar.js` and compared) |
 | `src/quivers/dsl/_grammar_data/grammar.json` | installed wheels and keyword introspection | the same module |
 | `grammars/qvr/queries/highlights.scm`, its Zed copy, and the vocabularies of `editors/vscode-qvr/syntaxes/qvr.tmLanguage.json` | tree-sitter highlighters, Zed, VS Code | the same module and `tests/cli/test_editor_release.py` |
-| `grammars/qvr/vcs/parsers/HEAD/source` and `GRAMMAR_ASSETS["HEAD"]` in `src/quivers/cli/migrations/_manifest.py` | `qvr migrate`, which parses the current grammar with this snapshot after checking its hashes | `tests/dsl/test_qiec_grammar_assets.py`, `tests/cli/test_migrate_chain.py` |
+| `grammars/qvr/vcs/parsers/HEAD/source` and `GRAMMAR_ASSETS["HEAD"]` in `src/quivers/_grammar_manifest.py` | `qvr migrate`, which parses the current grammar with this snapshot after checking its hashes | `tests/dsl/test_qiec_grammar_assets.py`, `tests/cli/test_migrate_chain.py` |
 | the panproto schema of the working grammar and `SCHEMA_COMMITS["HEAD"]` | `qvr migrate --check` and the coverage tests | `tests/cli/test_migrate_chain.py`, `tests/cli/test_migrate_release_hop.py` |
 | `grammars/qvr/vcs/parsers/HEAD/qvr.dylib` and `editors/vscode-qvr/vscode-qvr-<version>.vsix` | local snapshot builds and the VS Code release | `tools/check_editor_release.py --full` |
 

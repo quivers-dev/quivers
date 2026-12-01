@@ -7,7 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from quivers.cli.migrations import _manifest
+from quivers import _grammar_manifest as _manifest
 from tools.grammar_assets import parse_actions
 
 

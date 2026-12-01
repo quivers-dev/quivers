@@ -37,7 +37,7 @@ import re
 
 import didactic.api as dx
 
-from quivers.cli.migrations._manifest import SCHEMA_COMMITS
+from quivers._grammar_manifest import SCHEMA_COMMITS
 from quivers.dsl import parse
 from quivers.dsl.parser._registry import _Tree
 from quivers.dsl.parser.core import file_names, parse_tree

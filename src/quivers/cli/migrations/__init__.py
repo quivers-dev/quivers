@@ -26,7 +26,7 @@ To prepare a release:
 
 1. Freeze the working grammar as an immutable parser snapshot under
    ``grammars/qvr/vcs/parsers/v<next>`` and pin its asset hashes and
-   panproto schema commit in `quivers.cli.migrations._manifest`.
+   panproto schema commit in `quivers._grammar_manifest`.
 2. Set the release hop's ``TARGET_REVISION`` to ``"v<next>"``.
 3. Insert ``"v<next>"`` immediately before ``"HEAD"`` in `CHAIN` and
    register the explicit identity migrator for ``("v<next>", "HEAD")``.
@@ -65,7 +65,7 @@ from quivers.cli.migrations import v0_71_0_to_named_law_values as _hop_law_value
 from quivers.cli.migrations import weighted_total_long_to_head as _hop_weighted_total
 from quivers.cli.migrations import v0_72_0_to_v0_73_0 as _hop_release
 from quivers.cli.migrations._common import MigrationError
-from quivers.cli.migrations._manifest import SCHEMA_COMMITS, revisions_are_identical
+from quivers._grammar_manifest import SCHEMA_COMMITS, revisions_are_identical
 from quivers.cli.migrations._vcs import (
     BlameReport,
     DiffCoverageReport,
