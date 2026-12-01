@@ -21,6 +21,7 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes._shared import Statement
 from quivers.dsl.ast_nodes.objects import ObjectExpr
+from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.ast_nodes.qiec import (
     QiecBinder,
     QiecEffectRow,
@@ -164,6 +165,8 @@ class SignatureDecl(Statement):
         Its items, in order.
     definition : SignatureExpr | None
         The refined signature it abbreviates, for the ``=`` form.
+    equations : tuple[EquationDecl, ...]
+        The laws of its ``equations`` blocks.
     docs : tuple[str, ...]
         Doc-comment lines.
     line, col : int
@@ -173,6 +176,7 @@ class SignatureDecl(Statement):
     name: str
     items: tuple[Statement, ...] = ()
     definition: SignatureExpr | None = None
+    equations: tuple[EquationDecl, ...] = ()
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0

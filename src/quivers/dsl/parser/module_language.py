@@ -29,6 +29,7 @@ from quivers.dsl.ast_nodes.module_language import (
 from quivers.dsl.parser._helpers import _field_text, _required_field
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_type as _walk_object_type
+from quivers.dsl.parser.object_terms import walk_syntax_equations
 from quivers.dsl.parser.qiec import (
     _docs,
     _walk_effect_row,
@@ -228,6 +229,11 @@ def walk_module_language_statement(
             items=_walk_body(t, t.fields(vid, "items"), walk_statement),
             definition=(
                 walk_signature_expr(t, definition) if definition is not None else None
+            ),
+            equations=tuple(
+                equation
+                for laws in t.fields(vid, "laws")
+                for equation in walk_syntax_equations(t, laws)[0]
             ),
             docs=_docs(t, vid),
             line=line,

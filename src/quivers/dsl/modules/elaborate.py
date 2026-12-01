@@ -62,6 +62,7 @@ from quivers.dsl.ast_nodes import (
     QiecTypeName,
     Statement,
 )
+from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.modules.errors import ModuleError, SourceLocation, module_error
 from quivers.dsl.modules.generativity import PROGRAM_INSTANCES, allocation
@@ -90,6 +91,7 @@ from quivers.dsl.modules.resolve import (
 )
 from quivers.dsl.parser._registry import NameUse, NameView, _Tree
 from quivers.dsl.parser.core import walk_statements
+from quivers.dsl.parser.object_terms import walk_syntax_equations
 from quivers.dsl.parser.qiec import _walk_type
 from quivers.dsl.parser.scopes import FileNames, Region
 from quivers.dsl.parser.scopes import top_level_statements as top_level
@@ -284,11 +286,14 @@ class SignatureValue(dx.Model):
         Its items.
     constraints : tuple[SharingSpec, ...]
         The sharing constraints refining it.
+    laws : tuple[str, ...]
+        Its ``equations`` blocks: laws its computations satisfy.
     """
 
     identity: ModuleIdentity
     items: tuple[SignatureItem, ...] = ()
     constraints: tuple[SharingSpec, ...] = ()
+    laws: tuple[str, ...] = ()
 
     @property
     def display(self) -> str:
@@ -340,6 +345,74 @@ class SignatureValue(dx.Model):
             if item.name == name:
                 found = item
         return found
+
+
+class LawOperation(dx.Model):
+    """One computation of a signature read as an operation of its theory.
+
+    Attributes
+    ----------
+    name : str
+        The computation.
+    inputs : tuple[str, ...]
+        The sorts of its parameters.
+    output : str
+        The sort of its result.
+    """
+
+    name: str
+    inputs: tuple[str, ...] = ()
+    output: str
+
+
+class LawInterpretation(dx.Model):
+    """What interprets one sort or operation of a signature's theory.
+
+    Attributes
+    ----------
+    symbol : str
+        The sort or operation.
+    value : str
+        The run-time program's type or computation.
+    """
+
+    symbol: str
+    value: str
+
+
+class LawObligation(dx.Model):
+    """The laws of a signature that a matching module owes.
+
+    A signature's ``equations`` are a theory over its abstract families
+    (sorts) and its computations (operations); a module that matches the
+    signature is a model of that theory, checked once the program is
+    compiled (`quivers.dsl.check_signature_laws`).
+
+    Attributes
+    ----------
+    signature : str
+        The signature, as people read it.
+    instance : str
+        The matching module, as people read it.
+    sorts : tuple[str, ...]
+        The signature's abstract families.
+    operations : tuple[LawOperation, ...]
+        Its computations whose parameters and result are those families.
+    equations : tuple[EquationDecl, ...]
+        Its laws.
+    interpretations : tuple[LawInterpretation, ...]
+        Each sort's and operation's realization in the run-time program.
+    location : SourceLocation
+        Where the match is required.
+    """
+
+    signature: str
+    instance: str
+    sorts: tuple[str, ...] = ()
+    operations: tuple[LawOperation, ...] = ()
+    equations: tuple[EquationDecl, ...] = ()
+    interpretations: tuple[LawInterpretation, ...] = ()
+    location: SourceLocation
 
 
 class ModuleValue(dx.Model):
@@ -729,6 +802,7 @@ class ModuleSystem:
         self.created: list[ModuleIdentity] = []
         self.skolems: list[ModuleIdentity] = []
         self.witnesses: list[Witness] = []
+        self.laws: list[LawObligation] = []
         self.tests: tuple[TestDecl, ...] = ()
         self._solved: dict[str, ModuleIdentity] = {}
         self._solutions: dict[ModuleIdentity, dict[str, QiecTypeExpr]] = {}
@@ -1664,7 +1738,11 @@ class ModuleSystem:
                     column=declared.column,
                 )
             )
-        value = SignatureValue(identity=identity, items=tuple(items))
+        value = SignatureValue(
+            identity=identity,
+            items=tuple(items),
+            laws=tuple(tree.fields(info.vid, "laws")),
+        )
         self._signatures[identity] = value
         return value
 
@@ -1998,7 +2076,77 @@ class ModuleSystem:
             self._match_item(
                 item, spec, realization[item.name], prefix, location, probe
             )
+        if signature.laws:
+            self.laws.append(
+                self._law_obligation(signature, value, realization, items, location)
+            )
         return realization
+
+    def _law_obligation(
+        self,
+        signature: SignatureValue,
+        value: ModuleValue,
+        realization: Mapping[str, Symbol],
+        items: Mapping[str, Statement],
+        location: SourceLocation,
+    ) -> LawObligation:
+        """The laws a match owes, with the module's realizations."""
+        context = self.context(signature.identity)
+        tree = self.tree(context.region)
+        sorts = tuple(
+            item.name for item in signature.items if item.form in ("abstract", "alias")
+        )
+        names = self.names(context.region)
+        statements = self.statements(context.region)
+        tree.set_view(NameView())
+        operations: list[LawOperation] = []
+        for item in signature.items:
+            if item.form != "value":
+                continue
+            index = statements.index(item.statement)
+            walked = walk_statements(
+                tree,
+                names,
+                ((index, item.statement),),
+                self.graph.loaded[context.region.file].source.label,
+            ).statements
+            spec = walked[0] if walked else None
+            if not isinstance(spec, QiecComputationSpec):
+                continue
+            types = [parameter.type_expr for parameter in spec.parameters]
+            sort_names = [
+                node.name if isinstance(node, QiecTypeName) else ""
+                for node in (*types, spec.result_type)
+            ]
+            if all(name in sorts for name in sort_names):
+                operations.append(
+                    LawOperation(
+                        name=item.name,
+                        inputs=tuple(sort_names[:-1]),
+                        output=sort_names[-1],
+                    )
+                )
+        equations = tuple(
+            equation
+            for vid in signature.laws
+            for equation in walk_syntax_equations(tree, vid)[0]
+        )
+        interpretations = tuple(
+            LawInterpretation(
+                symbol=name,
+                value=_display_realization(self.realize(realization[name], "runtime")),
+            )
+            for name in (*sorts, *(item.name for item in operations))
+        )
+        return LawObligation(
+            signature=signature.display,
+            instance=module_display(value.identity),
+            sorts=sorts,
+            operations=tuple(operations),
+            equations=equations,
+            interpretations=interpretations,
+            location=location,
+        )
 
     def _match_item(
         self,
@@ -4079,3 +4227,4 @@ def uses_module_language(graph: ModuleGraph) -> bool:
             if loaded.tree.kind(_unwrap(loaded.tree, vid)) in MODULE_LANGUAGE_KINDS:
                 return True
     return False
+

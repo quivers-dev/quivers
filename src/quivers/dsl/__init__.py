@@ -34,6 +34,9 @@ Quick start
 
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Literal
+
+import didactic.api as dx
 
 from quivers.dsl.ast_nodes import Module
 from quivers.dsl.compiler import Compiler, CompileError
@@ -80,6 +83,15 @@ from quivers.dsl.modules import (
     module_error,
 )
 from quivers.dsl.modules.elaborate import mentions_abstract_item
+from quivers.dsl.theories import (
+    TheoryError,
+    TheoryValue,
+    check_instance,
+    finite_values,
+    named_type,
+    signature_theory,
+)
+from quivers.dsl.theories.carriers import CarrierError
 from quivers.dsl.parser import ParseError, parse, parse_file
 from quivers.dsl.program_theory import (
     QVR_DEDUCTION_PROTOCOL,
@@ -166,7 +178,7 @@ def _compile_flat(
     if data is not None:
         compiler.bind_data(data)
     try:
-        return compiler.compile()
+        program = compiler.compile()
     except CompileError as error:
         located = flat.source_map.locate(error.line, error.col)
         if located is None or flat.source_map.module_at(error.line) == flat.root:
@@ -175,6 +187,9 @@ def _compile_flat(
         raise CompileError(
             f"{located.file}: {message}", located.line, located.column
         ) from error
+    if flat.laws and program.qiec is not None:
+        check_signature_laws(flat, program.qiec)
+    return program
 
 
 def check_module_language(
@@ -271,6 +286,124 @@ def check_module_language(
             f"{located.file}: {message}", located.line, located.column
         ) from error
     return compiler.qiec_module
+
+
+class LawReport(dx.Model):
+    """How one module met its obligation to a signature's laws.
+
+    Attributes
+    ----------
+    signature : str
+        The signature.
+    instance : str
+        The module.
+    status : Literal["checked", "assumed"]
+        ``checked`` when every law held at every assignment of the
+        module's finite carriers; ``assumed`` when a carrier is not finite,
+        so the laws are recorded as assumed rather than passed.
+    reason : str
+        For an assumed obligation, why it could not be checked.
+    """
+
+    signature: str
+    instance: str
+    status: Literal["checked", "assumed"]
+    reason: str = ""
+
+
+def check_signature_laws(
+    flat: FlatProgram, module: QiecModule
+) -> tuple[LawReport, ...]:
+    """Check each module that matches a signature with laws as a model of them.
+
+    A signature's ``equations`` form a theory over its abstract families
+    (sorts) and its computations over them (operations), composed and
+    checked like a ``theory`` declaration; each matching module is checked
+    as a finite model of it by `quivers.dsl.theories.check_instance` when
+    its families are finite, and its obligation is recorded as assumed
+    otherwise.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
+    module : QiecModule
+        The compiled run-time program's checked module.
+
+    Returns
+    -------
+    tuple[LawReport, ...]
+        One report per obligation, in match order.
+
+    Raises
+    ------
+    ModuleError
+        With code ``signature-mismatch`` when a law fails (naming the law,
+        the assignment, and both sides' values) or is ill-formed.
+    """
+    reports: list[LawReport] = []
+    theories: dict[str, TheoryValue] = {}
+    for obligation in flat.laws:
+        location = obligation.location
+        try:
+            theory = theories.get(obligation.signature)
+            if theory is None:
+                theory = signature_theory(
+                    obligation.signature,
+                    obligation.sorts,
+                    [
+                        (item.name, item.inputs, item.output)
+                        for item in obligation.operations
+                    ],
+                    obligation.equations,
+                    {},
+                    line=location.line,
+                    col=location.column,
+                )
+                theories[obligation.signature] = theory
+            carriers = [
+                item.value
+                for item in obligation.interpretations
+                if item.symbol in obligation.sorts
+            ]
+            try:
+                for carrier in carriers:
+                    finite_values(named_type(carrier, module), module)
+            except CarrierError as error:
+                reports.append(
+                    LawReport(
+                        signature=obligation.signature,
+                        instance=obligation.instance,
+                        status="assumed",
+                        reason=str(error),
+                    )
+                )
+                continue
+            check_instance(
+                theory,
+                obligation.instance,
+                {item.symbol: item.value for item in obligation.interpretations},
+                module,
+                line=location.line,
+                col=location.column,
+            )
+        except TheoryError as error:
+            raise ModuleError(
+                ModuleDiagnostic(
+                    code="signature-mismatch",
+                    message=f"module {obligation.instance} does not satisfy the laws "
+                    f"of signature {obligation.signature}: {error.message}",
+                    location=location,
+                )
+            ) from error
+        reports.append(
+            LawReport(
+                signature=obligation.signature,
+                instance=obligation.instance,
+                status="checked",
+            )
+        )
+    return tuple(reports)
 
 
 def loads(
@@ -379,7 +512,9 @@ __all__ = [
     "QVR_SOURCE_VERSION",
     "CheckedQvrQiec",
     "CompileError",
+    "LawReport",
     "check_module_language",
+    "check_signature_laws",
     "Compiler",
     "EmitError",
     "Module",

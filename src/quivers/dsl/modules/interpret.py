@@ -32,7 +32,11 @@ from quivers.dsl.ast_nodes import (
     QiecIndexDecl,
     Statement,
 )
-from quivers.dsl.modules.elaborate import ModuleSystem, uses_module_language
+from quivers.dsl.modules.elaborate import (
+    LawObligation,
+    ModuleSystem,
+    uses_module_language,
+)
 from quivers.dsl.modules.errors import SourceLocation
 from quivers.dsl.modules.graph import ModuleGraph
 from quivers.dsl.modules.identity import (
@@ -168,6 +172,9 @@ class FlatProgram(dx.Model):
         It is compiled to check the module layer and discarded.
     checks : tuple[CheckSite, ...]
         The witnesses of the checking program.
+    laws : tuple[LawObligation, ...]
+        The laws of signatures that matching modules owe, checked once the
+        program is compiled.
     unfilled : tuple[HoleModule, ...]
         The holes the root needs that no link fills. The checking program
         checks the package with them abstract; the run-time program then
@@ -181,6 +188,7 @@ class FlatProgram(dx.Model):
     interfaces: tuple[ModuleInterface, ...] = ()
     checking: Module | None = None
     checks: tuple[CheckSite, ...] = ()
+    laws: tuple[LawObligation, ...] = ()
     unfilled: tuple[HoleModule, ...] = ()
 
     def interface(self, identity: ModuleIdentity) -> ModuleInterface:
@@ -495,6 +503,7 @@ def _interpret_module_language(
         interfaces=tuple(graph.checked[identity].interface for identity in graph.order),
         checking=Module(statements=tuple(checking)),
         checks=tuple(checks),
+        laws=tuple(system.laws),
         unfilled=tuple(
             hole
             for hole in graph.hole_closure().get(graph.root, ())
