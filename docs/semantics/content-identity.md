@@ -92,12 +92,28 @@ The size of an object, the domain and codomain of a program or deduction, a rule
 content, so editing any of them changes the hash of the declaration that states it and of every
 declaration that refers to it.
 
-Two kinds of structure declaration are identified by name as well as content. A category is an
-atom of a categorial calculus, distinct from every other atom by its name alone. A morphism,
-deduction, encoder, decoder, or relation owns learned parameters, and fit state keys those
-parameters by the declaration's name. For these *nominal* kinds the name is content, so two such
-declarations with equal content remain distinct and renaming one changes its hash. Every other
-structure declaration is identified by content: two objects of the same carrier are one object.
+Some kinds of structure declaration are identified by name as well as content, and each has a
+reason:
+
+| Kind | Why its name is content |
+| --- | --- |
+| category | an atom of a categorial calculus, distinct from every other atom by its name alone |
+| morphism, encoder, decoder, relation | owns learned parameters that the compiled runtime and its fit state key by the declaration's name, outside the checked core, where no other part of a fit's key sees a rename |
+| theory | its name is its identity of origin, so two theories with one presentation stay apart in a colimit |
+
+For these *nominal* kinds the name is content, so two such declarations with equal content remain
+distinct and renaming one changes its hash. Every other structure declaration is identified by
+content: two objects of the same carrier are one object.
+
+A deduction is not nominal, although it owns learned parameters. The checked core reads them with
+`Param.get` at a [`ParameterName`][quivers.qiec.ParameterName]: the deduction's name as the
+owner and the production's member path (`lex.0`, `rule.app:`), both names the core resolves by
+spelling, so they become ordinals like site labels. Renaming the deduction, or one of its rules,
+therefore changes no hash, while the spellings stay among the free names of every entry that reads
+them, which a fit's key records (see [what a fit is keyed by](#what-a-fit-is-keyed-by)): a renamed
+grammar reuses no stored fit whose parameters it would read under other names. Two deductions that
+differ in a rule, a lexical entry, or an option differ in content and hash differently; two that
+differ only in their names hash alike, as two equal computations do.
 
 An export has no name. Its position among the module's exports is content, since the first
 export is the module's primary entry: reordering exports changes the module digest.

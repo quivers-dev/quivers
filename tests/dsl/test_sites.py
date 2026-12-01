@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from quivers.cli import main
+from quivers.dsl import parse
 from quivers.dsl.compiler import Compiler
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.dsl.modules.sites import (
@@ -255,3 +256,51 @@ def test_the_reference_machine_reads_the_values_the_table_resolves() -> None:
     )
     assert run.log_joint is not None and again.log_joint is not None
     assert float(again.log_joint) == pytest.approx(float(run.log_joint), abs=1e-12)
+
+
+LEARNED = """object Term : FinSet 4
+object LogWeight : Real 1
+
+deduction G : Term -> Term [semiring=LogProb, start=NP, depth=4]
+    atoms NP, A, span, a
+    rule np_a : span(I, K, A), span(K, J, A) |- span(I, J, NP) #[learnable]
+    rule np_r : span(I, K, NP), span(K, J, A) |- span(I, J, NP) #[learnable]
+    lexicon
+        "a" : A = a
+
+program score_sentence : Term -> LogWeight
+    let chart = parse(G, sentence)
+    score log_Z = chart.goal_weight()
+    return log_Z
+
+export score_sentence
+"""
+
+
+def _learned(source: str) -> SiteTable:
+    module = Compiler(parse(source), module_name="m").qiec_module
+    assert module is not None
+    return site_table(module, "score_sentence")
+
+
+def test_learned_parameters_keep_their_identity_when_their_owner_is_renamed() -> None:
+    before = _learned(LEARNED)
+    after = _learned(
+        LEARNED.replace("deduction G ", "deduction Grammar ").replace(
+            "parse(G,", "parse(Grammar,"
+        )
+    )
+    parameters = [site for site in before.sites if site.kind == "parameter"]
+    assert [site.key for site in parameters] == ["G.rule.np_a:", "G.rule.np_r:"]
+    assert after.readdress(before) == {
+        "G.rule.np_a:": "Grammar.rule.np_a:",
+        "G.rule.np_r:": "Grammar.rule.np_r:",
+    }
+    changed = _learned(
+        LEARNED.replace(
+            "span(K, J, A) |- span(I, J, NP) #[learnable]\n    rule np_r",
+            "span(K, J, NP) |- span(I, J, NP) #[learnable]\n    rule np_r",
+        )
+    )
+    with pytest.raises(SiteError, match="no counterpart"):
+        changed.readdress(before)

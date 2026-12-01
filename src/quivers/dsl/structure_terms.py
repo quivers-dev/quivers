@@ -184,18 +184,23 @@ _MULTI_NAME: frozenset[type[Statement]] = frozenset(
 """Statement classes whose ``names`` field declares several independent names."""
 
 NOMINAL_KINDS: frozenset[StructureKind] = frozenset(
-    {"category", "morphism", "deduction", "encoder", "decoder", "relation", "theory"}
+    {"category", "morphism", "encoder", "decoder", "relation", "theory"}
 )
 """Structure kinds whose name is part of their meaning.
 
 A category is an atom of a categorial calculus, distinct from every other
-atom by its name alone; a morphism, deduction, encoder, decoder, or relation
-owns learned parameters, which fit state keys by the declaration's name. Two
-such declarations with the same content are still different declarations,
-so their name is content. A theory's name is content too: it is the
-theory's identity of origin, so two theories with one presentation are
-different theories, which a colimit keeps apart. Every other declaration is
-identified by its content, and its name is metadata."""
+atom by its name alone; a morphism, encoder, decoder, or relation owns
+learned parameters that the compiled runtime and its fit state key by the
+declaration's name, outside the checked core. Two such declarations with the
+same content are still different declarations, so their name is content. A
+theory's name is content too: it is the theory's identity of origin, so two
+theories with one presentation are different theories, which a colimit
+keeps apart. A deduction is not nominal: its learned parameters are read
+through `quivers.qiec.terms.ParameterName`, whose owner the core reads as a
+name, so the deduction's name reaches the free names of every entry that
+reads them, where fit keys see it, and the deduction itself is identified by
+its content. Every other declaration is identified by its content, and its
+name is metadata."""
 
 _METADATA_FIELDS = frozenset({"line", "col", "docs"})
 """Fields of every record that only locate or document it."""

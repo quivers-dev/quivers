@@ -52,7 +52,6 @@ from quivers.qiec.content_hash import (
 from quivers.qiec.module import QiecModule
 from quivers.qiec.names import (
     MEMBER_SEPARATOR,
-    is_member_of,
     source_spelling,
     split_module,
     target_identifier,
@@ -820,15 +819,20 @@ def _parameter_names(module: QiecModule) -> Iterator[ParameterName]:
 
 
 def _owner_key(hashes: ModuleHashes, owner: str) -> str:
-    """The content of an owner: the hashes of the declarations it generates."""
-    members: list[CoreJson] = []
-    members.extend(
-        sorted(
-            f"{declaration.kind}:{declaration.hash}"
-            for declaration in hashes.declarations
-            if is_member_of(declaration.name, owner)
-        )
+    """The content of a parameter owner: its own declaration's hash.
+
+    An owner of learned parameters (a deduction) is a structure declaration
+    identified by content, so its hash survives a rename.
+    """
+    own = sorted(
+        f"{declaration.kind}:{declaration.hash}"
+        for declaration in hashes.declarations
+        if declaration.name == owner
     )
+    if not own:
+        raise SiteError(f"no declaration {owner!r} owns the parameters it names")
+    members: list[CoreJson] = []
+    members.extend(own)
     return tagged_digest("site-owner", members)
 
 

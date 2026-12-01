@@ -728,3 +728,87 @@ def test_an_operation_an_equation_names_from_an_included_theory_is_content() -> 
     assert other_constant.declaration("theory", "Both").hash != (
         before.declaration("theory", "Both").hash
     )
+
+
+SCORED = (
+    GRAMMAR
+    + """object LogWeight : Real 1
+
+program score_sentence : Term -> LogWeight
+    let chart = parse(PCFG, sentence)
+    score log_Z = chart.goal_weight()
+    return log_Z
+
+export score_sentence
+"""
+)
+
+
+def test_renaming_a_deduction_preserves_its_structure_hash() -> None:
+    before = hashes(SCORED)
+    after = hashes(rename(SCORED, {"PCFG": "Grammar"}))
+    assert (
+        after.declaration("deduction", "Grammar").hash
+        == before.declaration("deduction", "PCFG").hash
+    )
+    assert multiset(after) == multiset(before)
+    assert after.module == before.module
+
+
+def test_a_renamed_deduction_stays_observable_to_the_entries_that_learn_it() -> None:
+    before = hashes(SCORED).declaration("entry", "score_sentence")
+    after = hashes(rename(SCORED, {"PCFG": "Grammar"})).declaration(
+        "entry", "score_sentence"
+    )
+    assert after.hash == before.hash
+    assert "PCFG" in before.names and "Grammar" in after.names
+    assert before.names != after.names
+
+
+def _twins(old: str = "", new: str = "") -> str:
+    second = GRAMMAR.split("\n", 2)[2].replace("deduction PCFG", "deduction Twin")
+    return GRAMMAR + "\n" + second.replace(old, new)
+
+
+def test_equal_deductions_are_one_content_and_a_changed_rule_is_another() -> None:
+    same = hashes(_twins())
+    assert (
+        same.declaration("deduction", "PCFG").hash
+        == same.declaration("deduction", "Twin").hash
+    )
+    changed = hashes(
+        _twins("span(K, J, VP) |- span(I, J, S)", "span(K, J, NP) |- span(I, J, S)")
+    )
+    assert (
+        changed.declaration("deduction", "PCFG").hash
+        != changed.declaration("deduction", "Twin").hash
+    )
+
+
+NOMINAL = """\
+category S, NP, VP, PP
+object A : FinSet 2
+object B : FinSet 3
+morphism f : A -> B
+morphism g : A -> B
+object Resp : FinSet 4
+program prog : Resp -> Resp
+    let x <- sample Bernoulli(probs=0.5)
+    return x
+export prog
+"""
+
+
+@pytest.mark.parametrize(
+    ("kind", "first", "second"), [("category", "S", "NP"), ("morphism", "f", "g")]
+)
+def test_kinds_identified_by_name_stay_nominal(
+    kind: DeclarationKind, first: str, second: str
+) -> None:
+    result = hashes(NOMINAL)
+    assert result.declaration(kind, first).hash != result.declaration(kind, second).hash
+    renamed = hashes(rename(NOMINAL, {first: "renamed"}))
+    assert (
+        renamed.declaration(kind, "renamed").hash
+        != result.declaration(kind, first).hash
+    )

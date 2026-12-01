@@ -89,11 +89,12 @@ parameter by a declaration that owns it (a deduction's learnable lexicon and rul
   spelling enters an identity. Two generative instances of one functor declare alpha-equivalent
   programs with one hash $\eta$; the ordinal $k$ tells them apart.
 
-A learned parameter's name is a `ParameterName`: its owner (a name of the core, which content
-identity reads as an ordinal) and its member path (data). Its identity is the digest of the
-content of the declarations its owner generates, the owner's ordinal among owners with that
-content, and the member path. Renaming a deduction therefore changes no content hash of the
-computations that read its parameters, while renaming a rule (which changes a member path) does.
+A learned parameter's name is a `ParameterName`: its owner and its member path, both names of the
+core, which content identity reads as ordinals. Its identity is the digest of the owner's own
+content hash (a deduction is identified by content, see
+[content identity](content-identity.md#structure-declarations)), the owner's ordinal among owners
+with that content, and the member path. Renaming a deduction or one of its rules therefore changes
+no content hash, while changing what a rule derives does.
 
 ## Sharing
 

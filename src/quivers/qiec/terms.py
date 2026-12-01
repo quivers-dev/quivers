@@ -780,10 +780,10 @@ class ParameterName(QiecModel):
     A declaration with learned parameters (a deduction's weighted lexicon
     and rules) reads each one through ``Param.get`` by a ``String`` name.
     The name is the owner's name followed by the parameter's member path
-    below it. The owner is a name the core resolves by spelling, so content
-    identity treats it as a name, not as data: renaming the owner leaves
-    every declaration that reads its parameters with the same hash, while a
-    run reads the spelled name.
+    below it. Both are names the core resolves by spelling, so content
+    identity treats them as names, not as data: renaming the owner or the
+    production a member path names leaves every declaration that reads the
+    parameter with the same hash, while a run reads the spelled name.
 
     Parameters
     ----------

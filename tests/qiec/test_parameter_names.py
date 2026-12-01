@@ -3,9 +3,10 @@
 A deduction's learnable rules and lexical entries read their weights through
 ``Param.get`` by a `ParameterName`: the deduction followed by the
 production's member path. Renaming the deduction renames the owner, which
-content identity treats as a name, so every hash is unchanged; renaming a
-rule changes the member path, which is data, so the hashes change. A run
-reads the spelled name, ``G.rule.np_a:``.
+content identity treats as a name, so every hash is unchanged; the member
+path is a name as well, so renaming a rule keeps the hashes while changing
+what the rule derives does not. A run reads the spelled name,
+``G.rule.np_a:``.
 """
 
 from __future__ import annotations
@@ -52,7 +53,9 @@ def _names(node: dx.Model) -> Iterator[ParameterName]:
         if isinstance(current, ParameterName):
             yield current
         if isinstance(current, dx.Model):
-            stack.extend(getattr(current, name) for name in type(current).__field_specs__)
+            stack.extend(
+                getattr(current, name) for name in type(current).__field_specs__
+            )
         elif isinstance(current, tuple | list):
             stack.extend(current)
 
@@ -78,10 +81,17 @@ define weight() : Real !{params} =
     assert sorted(original.values()) != sorted(renamed.values())
 
 
-def test_renaming_a_rule_changes_the_member_and_the_hash() -> None:
+def test_renaming_a_rule_keeps_the_hashes_and_changing_one_does_not() -> None:
     original = _hashes(SOURCE).hashes("computation")
     renamed = _hashes(RENAMED_RULE).hashes("computation")
-    assert sorted(original.values()) != sorted(renamed.values())
+    assert sorted(original.values()) == sorted(renamed.values())
+    changed = _hashes(
+        SOURCE.replace(
+            "span(K, J, A) |- span(I, J, NP) #[learnable]\n    rule np_r",
+            "span(K, J, NP) |- span(I, J, NP) #[learnable]\n    rule np_r",
+        )
+    ).hashes("computation")
+    assert sorted(original.values()) != sorted(changed.values())
 
 
 def test_a_run_reads_the_spelled_name() -> None:

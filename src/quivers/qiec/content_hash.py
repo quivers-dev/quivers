@@ -13,7 +13,8 @@ what a declaration means and drops everything that only names or locates it:
   unambiguous.
 - **Names become ordinals.** A static binder name (a telescope binder) and
   every name the core resolves by spelling (a site label, a plate axis, a
-  program parameter, an index-sort constructor) becomes the ordinal of its first
+  program parameter, an index-sort constructor, the owner and member path of
+  a learned parameter's name) becomes the ordinal of its first
   occurrence. Static names bound inside the declaration take ordinals in one
   space; names free in the declaration take ordinals in a second space, which is
   the declaration's *free-name interface*.
@@ -420,7 +421,7 @@ _FIELD_ROLES: dict[type[dx.Model], dict[str, _FieldRole]] = {
     DistributionValue: {"name": "metadata"},
     # Names the core resolves by spelling.
     SiteValue: {"label": "name"},
-    ParameterName: {"owner": "name"},
+    ParameterName: {"owner": "name", "member": "name"},
     ProgramSite: {"name": "name", "family": "family-name"},
     ProgramParameter: {"name": "name", "axes": "name"},
     PlateAxis: {"name": "name"},
