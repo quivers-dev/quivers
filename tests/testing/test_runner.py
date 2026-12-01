@@ -15,7 +15,7 @@ import re
 import pytest
 
 import quivers.cli.test as cli_test
-from quivers.dsl import ParseError, parse
+from quivers.dsl import ParseError, loads, parse
 from quivers.dsl.emit import module_to_source
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.testing import ResultCache, register_source_loader, run_module, run_paths
@@ -379,3 +379,10 @@ def test_a_literate_format_contributes_its_examples(tmp_path: Path) -> None:
     assert [(item.kind, item.name, item.status) for item in module.results] == [
         ("example", "prose", "passed")
     ]
+
+
+def test_the_compiler_never_reads_a_test_body() -> None:
+    """A test calls computations with named arguments, which in code would be
+    law calls; loading the module compiles its code alone."""
+    program = loads((FIXTURES / "exact_models.qvr").read_text())
+    assert program is not None

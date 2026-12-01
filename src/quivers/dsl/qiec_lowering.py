@@ -1264,8 +1264,12 @@ def _lower_qvr_with_companions(
 def _check_named_law_calls(
     syntax: surface.Module, families: Container[str], file_path: str
 ) -> None:
-    """Refuse names outside the family catalog before specialized consumers run."""
-    pending: list[HeldValue] = [syntax]
+    """Refuse names outside the family catalog before specialized consumers run.
+
+    Only the module's code is checked: in a test body a call with named
+    arguments runs a computation of the module, which is not a law call.
+    """
+    pending: list[HeldValue] = list(syntax.statements)
     while pending:
         node = pending.pop()
         if isinstance(node, surface.LetExprCall) and node.arg_names:
