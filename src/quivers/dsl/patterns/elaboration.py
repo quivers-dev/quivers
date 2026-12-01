@@ -3680,3 +3680,5 @@ def _or_alternative(
 
     walk(pattern)
     return found[-1] if found else pattern
+
+__all__: list[str] = []
