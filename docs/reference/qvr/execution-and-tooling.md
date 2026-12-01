@@ -9,13 +9,19 @@ machine* is the library's interpreter for QIEC, the Quivers Indexed Effect Core
 
 ## Check before you run
 
-`qvr check` parses, compiles, and validates one or more files:
+`qvr check` parses, compiles, and validates one or more files, each with the
+[modules](modules.md) it imports:
 
 ```bash
 qvr check model.qvr
 qvr check model.qvr other.qvr
 qvr check --target stan model.qvr
+qvr check pkg.experiments.boolean --root .
 ```
+
+A dotted module path is resolved below the `--root` directories (the working directory by
+default), and a file's imports below its own directory unless `--root` is given. A diagnostic in
+an imported module names that module's file and line.
 
 Without `--target`, it reports parser, constraint, compiler, and QIEC diagnostics. With a target,
 it also analyzes the reachable QIEC computation graph and reports each feature the target lacks as
@@ -50,7 +56,12 @@ An *entry point* is a named computation or program that a module exposes to `qvr
 
 ```bash
 qvr run model.qvr --list
+qvr run pkg.experiments.boolean:fit '[0.5]' --root .
 ```
+
+`qvr run` takes a file or a dotted module path, optionally with the entry after a colon. The
+entries are the module's own computations and programs, exported or not; an imported module's
+entries are listed by running that module. `qvr doc` renders a module's public interface.
 
 The listing marks each entry as a `computation` (declared with `define`) or a `program`, and shows
 its value parameters, static binders, residual effects, result type, and, for a program, its sample
@@ -226,7 +237,9 @@ The QVR language server (LSP) uses the compiler's typed source model. It provide
 
 - parser, checker, QIEC, and target capability diagnostics, each with a source range;
 - hovers for declarations, calls, operations, instances, and inferred rows;
-- definitions, references, and renaming for symbols the QVR source declares;
+- definitions, references, and renaming for symbols the QVR source declares, across the
+  [modules](modules.md) below the workspace folders, with open buffers read over the files on
+  disk;
 - nested document symbols for handler clauses, locals, calls, and program scopes;
 - completion of operations, names, keywords, built-ins, and paths by context;
 - semantic tokens classified by the rules of the Pygments lexer; and

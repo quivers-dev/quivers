@@ -224,7 +224,7 @@ calls on a prepared support, while code and learned parameters can change.
 
 An authored decoder can declare `max_candidates` to prepare its complete
 support before execution. This exposes the checked computation
-`D__law(code)` for decoder `D`. Its term type uses the signature name
+`D.law(code)` for decoder `D`. Its term type uses the signature name
 and the root object sort, for instance `Colors__TermValue`. Its
 constructors use the signature's prefix. The checked law uses the
 same neural heads as the decoder and keeps their gradients.

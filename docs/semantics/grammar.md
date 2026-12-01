@@ -279,7 +279,7 @@ stops growing. The weights are compared within the declared tolerance in rounded
 A deduction evaluated by its chart compares successive rounds over every item. In
 rounded arithmetic, weight agreement stops that chart only once more rounds have passed than the
 chart has items, which shows a cycle. The stop is handled by the deduction's settlement handler,
-`<D>__settle`. It certifies the value when the number of
+`<D>.settle`. It certifies the value when the number of
 derivations stopped growing, so the value sums every derivation, or when the semiring's arithmetic
 is exact and the two weights agree, since a fixed point reached from below is the least one. A
 stop by the tolerance in rounded arithmetic, such as under `LogProb`, certifies nothing: the run
@@ -812,8 +812,8 @@ of a finite draw, or a semiring sum, a semiring product, or a settlement, each o
 naming its semiring as a [`KernelSemiring`](../api/qiec/foreign.md#quivers.qiec.foreign.KernelSemiring).
 The runtime builds such a handler from that declaration and the laws the semiring establishes,
 never from the handler's name, and refuses a semiring that does not establish the laws the handler
-relies on. The handlers of a deduction $D$ are declared this way: `D__search` sums the derivations,
-`D__collect` multiplies the weights of one derivation, and `D__settle` settles an iteration (§5).
+relies on. The handlers of a deduction $D$ are declared this way: `D.search` sums the derivations,
+`D.collect` multiplies the weights of one derivation, and `D.settle` settles an iteration (§5).
 The full grammar,
 worked examples, and limits are in the [QIEC developer note](../developer/qiec.md).
 

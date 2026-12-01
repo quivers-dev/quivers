@@ -19,6 +19,11 @@ to the source line.
 | `decoder` | a typed `Compute[Code, Term]` request and computations for the negative log-likelihood | an attached PyTorch [decoder](../../guides/structural-compression-decoders-and-losses.md#decoder-blocks) |
 | `loss` | a named computation that calls its encoder and decoder | the attachments the loss reaches |
 
+A generated declaration is named by the declaration that generates it and a member path:
+`G.Item`, `G.run`, `G.read_goal.Outcomes`, `p.x_corpus`. Source names it the same way, and through
+an import as `L.G.Item` ([qualified names](modules.md#qualified-and-generated-names)). No authored
+name contains a `.`, so a generated name never collides with one.
+
 `Program.entry_points()` lists the public [entry points](execution-and-tooling.md#list-entry-points)
 of a compiled module. The generated helpers are visible in the checked module, but their names are
 not part of the interface, and a caller selects a documented entry.
@@ -38,9 +43,9 @@ semiring. For a span grammar, elaboration creates:
 4. a `Search` instance for the alternatives;
 5. a `Weight[K]` instance for the rule and lexical weights;
 6. a `Param` instance for learned weights;
-7. three handlers, each declaring what it computes in the semiring: `<D>__search` answers the
-   semiring sum over the alternatives of a choice, `<D>__collect` the semiring product of the
-   weights a derivation adds, and `<D>__settle` the value at which an iteration stops, when the
+7. three handlers, each declaring what it computes in the semiring: `<D>.search` answers the
+   semiring sum over the alternatives of a choice, `<D>.collect` the semiring product of the
+   weights a derivation adds, and `<D>.settle` the value at which an iteration stops, when the
    stop certifies it ([foreign handler semantics](../../api/qiec/foreign.md)); and
 8. a run computation that installs these handlers.
 
@@ -52,15 +57,15 @@ read from `Param` under the stable name that the agenda-based chart parser of th
 Under `normalize=lhs`, the rules that share a left-hand side are normalized as a group
 ([production probabilities](../../guides/deduction.md#production-probabilities-per-left-hand-side)).
 Each left-hand side with several productions, at least one of them learnable, gains a computation
-`<D>__lhs<i>`. It reads the free weights of those productions from `Param` and returns their
+`<D>.lhs<i>`. It reads the free weights of those productions from `Param` and returns their
 log-sum-exp, computed relative to the largest. Each rule and lexicon entry then adds its own free
 weight minus that normalizer, which is its entry of the group's `log_softmax`.
 
 When a program binds the grammar's production probabilities, the deduction is elaborated a second
-time. `<D>__weighted_axiom`, `<D>__weighted_derive`, and the other computations that read weights
+time. `<D>.weighted_axiom`, `<D>.weighted_derive`, and the other computations that read weights
 take a table of the productions' log probabilities as their last argument and read each weight from
-it, and `<D>__weighted_run` is the entry the program calls. A program that parses a corpus gains a
-helper `<program>__<let>_corpus` that calls the entry on each sentence and multiplies the answers in
+it, and `<D>.weighted_run` is the entry the program calls. A program that parses a corpus gains a
+helper `<program>.<let>_corpus` that calls the entry on each sentence and multiplies the answers in
 the semiring.
 
 The result type follows the semiring: a `LogWeight` for `LogProb` and `Viterbi`, a `Bool` for

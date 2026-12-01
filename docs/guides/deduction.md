@@ -500,7 +500,7 @@ arithmetic the chart stops on agreeing weights only once a cycle is shown, so an
 deduction always settles with equal counts. A cycle of unary rules raises the number of
 times a chain may repeat an item until two weights agree or the number of derivations stops
 growing, and its stop is judged as the chart's is. A deduction `D` declares three handlers,
-`D__search`, `D__collect`, and `D__settle`, whose
+`D.search`, `D.collect`, and `D.settle`, whose
 [`HandlerDef.foreign`](../api/qiec/effects.md#quivers.qiec.effects.HandlerDef) field states what
 each computes: the semiring sum over the search's choices, the semiring product of the
 weights, and the settlement of an iteration, each in the deduction's semiring given as
@@ -614,9 +614,9 @@ of the inside sums assumes that the guard evaluations succeed.
 #### Guards on matched terms
 
 A guard can also take matched constructor terms at the deduction's
-generated `D__Item` type. That signature contains the entire matched
+generated `D.Item` type. That signature contains the entire matched
 telescope in order, with each position variable at `Int` and each term
-variable at `D__Item`. It can use exhaustive `case` on those terms and their
+variable at `D.Item`. It can use exhaustive `case` on those terms and their
 matched children, alongside the scalar operations. The deduction's own
 constructor declarations determine the type and field order. A guard still
 has no static parameters, named calls, or effects. Rule patterns and
@@ -769,9 +769,9 @@ into a finite-height model.
 In a `program`, write `let readings = parse_outcomes(D, sentence, "form")` to get
 the full-span logical forms and their log inside weights. The selectors
 `"category"` and `"item"` return the category or the entire span item,
-respectively. All three produce the closed family `D__Outcomes`, with
-`D__outcome_end` for the empty list and `D__outcome_entry(key, weight, tail)`
-for each entry. The key has type `D__Item` and the weight has type `Real`.
+respectively. All three produce the closed family `D.Outcomes`, with
+`D.outcome_end` for the empty list and `D.outcome_entry(key, weight, tail)`
+for each entry. The key has type `D.Item` and the weight has type `Real`.
 The query sums the weights of all derivations whose goal has the same
 structural key, including derivations of distinct goal items that map to that
 key. When the deduction declares a start category, the query first restricts
@@ -916,10 +916,10 @@ export parse_with_boundary
 
 Instead of a string selector, pass the name of a checked computation. For
 instance, `parse_outcomes(D, sentence, classify)` calls `classify` on each
-positive-mass full-span goal. If `classify` has type `D__Item -> K` and an
-empty effect row, the result has family `D__classify__Outcomes`. Its
-constructors are `D__classify__outcome_end` and
-`D__classify__outcome_entry(key, weight, tail)`, where `key : K`.
+positive-mass full-span goal. If `classify` has type `D.Item -> K` and an
+empty effect row, the result has family `D.classify.Outcomes`. Its
+constructors are `D.classify.outcome_end` and
+`D.classify.outcome_entry(key, weight, tail)`, where `key : K`.
 
 The key type may be `Bool`, `Int`, `String`, `Unit`, or a closed algebraic
 family without parameters or indices whose fields have these key types.
@@ -1011,12 +1011,12 @@ positive mass. Two proofs of the same goal keep separate entries. The
 rule and lexical weight bindings of `parse_outcomes` are available here
 as well.
 
-The result family is `D__Proofs`. Its `D__proof_end` constructor is empty.
-`D__proof_entry[i, j, c, f](proof, weight, tail)` binds the endpoints,
-category, and form indices of a proof of type `D__SpanProof(i, j, c, f)`.
+The result family is `D.Proofs`. Its `D.proof_end` constructor is empty.
+`D.proof_entry[i, j, c, f](proof, weight, tail)` binds the endpoints,
+category, and form indices of a proof of type `D.SpanProof(i, j, c, f)`.
 For a deduction without forms, the entry has three indices. The category
-and form indices inhabit `D__Term`. The proof's constructors include
-`D__rule_<name>` for each rule and `D__axiom_span` for a lexical occurrence.
+and form indices inhabit `D.Term`. The proof's constructors include
+`D.rule_<name>` for each rule and `D.axiom_span` for a lexical occurrence.
 A QVR `case` can bind these indices and pass the proof to another checked
 computation. Enumeration makes no requests on behalf of that computation.
 Reifying positive-weight proofs takes work proportional to their explicit
@@ -1197,7 +1197,7 @@ can supply that computation. Its result is a closed outcome key of the same
 kind supported by the named keys of `parse_outcomes`.
 
 The query adds the weights of proofs with equal keys. It returns a
-`D__meaning__Outcomes` list with one entry per key. An entry contains the
+`D.meaning.Outcomes` list with one entry per key. An entry contains the
 meaning and its unnormalized log weight. The normalized form,
 `parse_normalized_proof_outcomes`, divides these masses by their total and
 requires positive total mass. Each key receives the sum of the mass
@@ -1233,9 +1233,9 @@ Use `parse_packed_boolean_outcomes(D, sentence, meaning)` for an
 each word one of two readings and computes the parity of a proof's readings.
 Its checked likelihood sums the probabilities of every odd-parity proof.
 
-The result is a `D__BooleanOutcomes` list. A
-`D__boolean_outcome_entry` contains a Boolean key, its log mass, and
-the remaining rows. The list ends with `D__boolean_outcome_end`.
+The result is a `D.BooleanOutcomes` list. A
+`D.boolean_outcome_entry` contains a Boolean key, its log mass, and
+the remaining rows. The list ends with `D.boolean_outcome_end`.
 It contains only positive-mass rows, in false-then-true order.
 `parse_normalized_packed_boolean_outcomes` divides by the total goal mass and
 refuses an empty or zero-mass result. Either list can serve as input to
@@ -1341,7 +1341,7 @@ yield two derivations of the form `approved` and one of `unresolved`. The
 form selector adds the two masses for `approved` before normalizing. The
 checked `to_claim` computation uses the parser's structural equality to
 construct an item of the prover's own family. For each such item, the call
-`Prover__run[1]([claim], [true])` asks whether the one supplied axiom proves
+`Prover.run[1]([claim], [true])` asks whether the one supplied axiom proves
 the goal in the Boolean semiring.
 
 <!-- compile: qiec -->

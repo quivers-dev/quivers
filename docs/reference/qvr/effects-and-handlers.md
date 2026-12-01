@@ -327,7 +327,7 @@ definition: a semiring sum over alternatives, a semiring product of added weight
 of a finite draw, or the settlement of an iteration. The `core` provider builds such a handler from
 that statement and the laws of the named semiring, and never from the handler's name
 ([foreign handler semantics](../../api/qiec/foreign.md)). The handlers that a deduction `D`
-generates, `D__search`, `D__collect`, and `D__settle`, are declared this way.
+generates, `D.search`, `D.collect`, and `D.settle`, are declared this way.
 
 The built-in `core` provider gives the implementations that program execution, deductions, and the
 prelude use. A structural model composes `core` with a provider that holds its compiled PyTorch

@@ -29,6 +29,7 @@ and diagnostic codes.
 | map, traverse, fold, or normalize a tensor of fixed shape | [Finite collection expressions](collection-expressions.md) |
 | write a model with draws, observations, calls, [marginalization](probabilistic-programs.md#exact-marginalization), groups, or scans | [Probabilistic programs](probabilistic-programs.md) |
 | see what parsers, deductions, and structural models elaborate to | [Generated computation graphs](generated-computations.md) |
+| split a program across files, import, open, export, or name a generated declaration | [Modules](modules.md) |
 | list and run entry points, attach providers, inspect [execution traces](../../guides/inference-foundations.md#trace-and-sample-sites), use the language server, or check a target | [Execution and tooling](execution-and-tooling.md) |
 | state tests, properties, and examples beside the code, check values exactly, or find the mutants a suite misses | [Tests, properties, and examples](testing.md) |
 
@@ -77,7 +78,7 @@ The table gives the corresponding interpretation for each declaration and applic
 | `define f[A : Type](x : A)` and `f[Real](value)` | type, index, or effect arguments in brackets | value parameters and arguments in parentheses |
 | `program p[Row : FinSet](x : Tensor[Real]([Row]))` | shared QIEC static telescope, extended with object and morphism binders | covariates, responses, and scalar hyperparameters |
 | `schema app[X, Y : Cat] : ...` and `rule app[X, Y] : ...` | category-pattern variables filled by static substitution | the resulting morphism's arguments, after matching |
-| `construct C[A, n](field) as F[A](n)` | family parameters and constructor indices | constructor fields |
+| `C[A, n](field)`, or `C(field)` with the statics inferred | family parameters and constructor indices | constructor fields |
 | parameterized effects and handlers | interfaces, indices, and types selected by their static telescopes | operation arguments, return values, and resumed values |
 | `family Vec[A : Type](n : Nat) : Type` | both the uniform parameter `A` and the refinable index `n` | no value is given by declaring the family |
 | `Tensor[A]([n])` | element type and shape | tensor entries given by a value parameter |

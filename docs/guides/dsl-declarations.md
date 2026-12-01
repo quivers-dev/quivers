@@ -1046,8 +1046,13 @@ per constructor, a `decoder` defines a distribution over terms given a vector, a
 
 ## Export
 
-`export` names a morphism or program as an output of the compiled module. A module
-may have several `export` declarations, and each is compiled into its own output:
+A declaration is private to its file unless it is exported, either by writing `export` before it
+or by naming it in an `export` statement. Exported declarations are what other files see when they
+[import](../reference/qvr/modules.md) this one. A file that is compiled or run directly sees all of
+its own declarations, exported or not.
+
+Among the exports, the first that is a morphism or a program is the compiled module's primary
+output, and every later morphism or program export is reachable by name on the compiled object:
 
 <!-- compile: false -->
 ```qvr
@@ -1055,3 +1060,7 @@ export f
 export fg
 export my_prog
 ```
+
+The same exports can be written on the declarations themselves, `export morphism f : A -> B` or
+`export program my_prog : ...`. A name spelled like a declaration keyword is exported in
+parentheses, `export (encoder)`.

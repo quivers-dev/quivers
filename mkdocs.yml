@@ -221,6 +221,8 @@ nav:
         - Probabilistic programs: reference/qvr/probabilistic-programs.md
         - Effects and handlers: reference/qvr/effects-and-handlers.md
         - Generated computation graphs: reference/qvr/generated-computations.md
+      - Modules:
+        - Modules, imports, and visibility: reference/qvr/modules.md
       - Execution and targets:
         - Execution and tooling: reference/qvr/execution-and-tooling.md
         - Tests, properties, and examples: reference/qvr/testing.md
@@ -240,6 +242,7 @@ nav:
     - Effects and type classes: semantics/effects.md
     - The program-shape protocol: semantics/program-theory.md
     - Typing and checking: semantics/typing.md
+    - Modules and static interpretation: semantics/modules.md
     - Tests and exact evaluation: semantics/testing.md
     - Content identity: semantics/content-identity.md
     - Implementation correspondence and limits: semantics/adequacy.md
@@ -431,6 +434,7 @@ nav:
     - DSL:
       - Overview: api/dsl/index.md
       - Parser: api/dsl/parser.md
+      - Modules: api/dsl/modules.md
       - AST Nodes: api/dsl/ast_nodes.md
       - Family schemas: api/dsl/family_schemas.md
       - Let-expression traversal: api/dsl/let_expr_traversal.md
@@ -552,6 +556,7 @@ nav:
     - Indexed Effect Core:
       - Overview: api/qiec/index.md
       - Identifiers: api/qiec/identifiers.md
+      - Qualified names: api/qiec/names.md
       - Kinds: api/qiec/kinds.md
       - Types: api/qiec/types.md
       - Declarations: api/qiec/declarations.md
