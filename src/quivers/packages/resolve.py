@@ -268,6 +268,33 @@ def _who(requirement: Requirement, root: str) -> str:
     return root if requirement.dependent is None else requirement.dependent.describe()
 
 
+def _lift(
+    steps: list[tuple[str, Requirement]],
+    who: dict[str, str],
+    root: str,
+    lines: list[str],
+    describe: str,
+) -> None:
+    """Lift an incompatibility one dependency edge at a time to the root."""
+    if not steps:
+        lines.append("So version solving failed.")
+        return
+    for position, (side, step) in enumerate(steps):
+        parent = root if step.dependent is None else step.dependent.describe()
+        who[side] = parent
+        if position == len(steps) - 1:
+            lines.append(
+                f"So, because {parent} depends on {step.written}, version solving "
+                "failed."
+            )
+            return
+        lines.append(
+            f"And because {parent} depends on {step.written}, "
+            + describe.format(**who)
+            + "."
+        )
+
+
 def explain_conflict(
     left: Requirement,
     right: Requirement,
@@ -297,42 +324,18 @@ def explain_conflict(
     str
         The explanation, one step per line.
     """
-    left_chain = _chain(left, by_node)
-    right_chain = _chain(right, by_node)
-    left_who = _who(left, root)
-    right_who = _who(right, root)
+    who = {"left": _who(left, root), "right": _who(right, root)}
     lines = [
-        f"Because {left_who} depends on {left.written}",
-        f"  and {right_who} depends on {right.written},",
+        f"Because {who['left']} depends on {left.written}",
+        f"  and {who['right']} depends on {right.written},",
     ]
-    if left_who == right_who:
-        lines.append(f"  {left_who} cannot be satisfied ({reason}).")
+    if who["left"] == who["right"]:
+        lines.append(f"  {who['left']} cannot be satisfied ({reason}).")
     else:
-        lines.append(f"  {left_who} is incompatible with {right_who} ({reason}).")
-    left_index = len(left_chain) - 1
-    right_index = len(right_chain) - 1
-    while left_index > 0 or right_index > 0:
-        if left_index >= right_index and left_index > 0:
-            left_index -= 1
-            step = left_chain[left_index]
-            target = step.dependent
-            left_who_now = root if target is None else target.describe()
-            lines.append(
-                f"And because {left_who_now} depends on {step.written}, "
-                f"{left_who_now} is incompatible with {right_who}."
-            )
-            left_who = left_who_now
-        else:
-            right_index -= 1
-            step = right_chain[right_index]
-            target = step.dependent
-            right_who_now = root if target is None else target.describe()
-            lines.append(
-                f"And because {right_who_now} depends on {step.written}, "
-                f"{left_who} is incompatible with {right_who_now}."
-            )
-            right_who = right_who_now
-    lines.append("So version solving failed.")
+        lines.append(f"  {who['left']} is incompatible with {who['right']} ({reason}).")
+    steps = [("left", step) for step in reversed(_chain(left, by_node)[:-1])]
+    steps.extend(("right", step) for step in reversed(_chain(right, by_node)[:-1]))
+    _lift(steps, who, root, lines, "{left} is incompatible with {right}")
     return "\n".join(lines)
 
 
@@ -360,19 +363,14 @@ def explain_missing(
     str
         The explanation, one step per line.
     """
-    chain = _chain(requirement, by_node)
-    who = _who(requirement, root)
+    who = {"left": _who(requirement, root)}
     lines = [
-        f"Because {who} depends on {requirement.written}",
+        f"Because {who['left']} depends on {requirement.written}",
         f"  and {reason},",
-        f"  {who} is forbidden.",
+        f"  {who['left']} is forbidden.",
     ]
-    for step in reversed(chain[:-1]):
-        dependent = root if step.dependent is None else step.dependent.describe()
-        lines.append(
-            f"And because {dependent} depends on {step.written}, {dependent} is forbidden."
-        )
-    lines.append("So version solving failed.")
+    steps = [("left", step) for step in reversed(_chain(requirement, by_node)[:-1])]
+    _lift(steps, who, root, lines, "{left} is forbidden")
     return "\n".join(lines)
 
 

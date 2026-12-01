@@ -19,7 +19,7 @@ from pathlib import Path
 import didactic.api as dx
 
 from quivers.packages.bump import InterfaceDiff, diff_interfaces
-from quivers.packages.git import GitCache, GitError, run_git
+from quivers.packages.git import GitCache, GitError, run_git, same_repository
 from quivers.packages.index import (
     IndexEntry,
     IndexRequirement,
@@ -350,7 +350,7 @@ def publish(
                 f"{source.kind}; a published package depends only on packages of "
                 "its index, so every dependent can resolve it"
             )
-        if manifest.index_url(source.index) != index_url:
+        if not same_repository(manifest.index_url(source.index), index_url):
             raise ReleaseError(
                 f"{manifest.name} depends on {dependency.name} from "
                 f"{manifest.index_url(source.index)}, not from this index "

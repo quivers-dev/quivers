@@ -18,6 +18,7 @@ import subprocess
 import tarfile
 import tempfile
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 
@@ -96,6 +97,33 @@ def is_commit(revision: str) -> bool:
         Whether it is forty lowercase hexadecimal digits.
     """
     return _COMMIT.fullmatch(revision) is not None
+
+
+def same_repository(left: str, right: str) -> bool:
+    """Whether two spellings name one repository.
+
+    A local repository may be spelled as a path or as a ``file://`` URL;
+    both name the same directory. Remote URLs are compared as written.
+
+    Parameters
+    ----------
+    left, right : str
+        Two repository spellings.
+
+    Returns
+    -------
+    bool
+        Whether they name the same repository.
+    """
+    return _canonical(left) == _canonical(right)
+
+
+def _canonical(url: str) -> str:
+    if url.startswith("file://"):
+        return str(Path(unquote(urlparse(url).path)).resolve())
+    if "://" not in url and not re.match(r"^[^/]+@[^:]+:", url):
+        return str(Path(url).expanduser().resolve())
+    return url
 
 
 class GitCache:
@@ -341,4 +369,11 @@ class GitCache:
         return self.mirror_path(url)
 
 
-__all__ = ["CACHE_DIRECTORY", "GitCache", "GitError", "is_commit", "run_git"]
+__all__ = [
+    "CACHE_DIRECTORY",
+    "GitCache",
+    "GitError",
+    "is_commit",
+    "run_git",
+    "same_repository",
+]

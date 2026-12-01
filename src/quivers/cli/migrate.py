@@ -25,6 +25,11 @@ reader to check, whether or not it migrated.
 ``--dry-run`` reports which files would change without writing
 output. ``--output DIR`` writes migrated copies under ``DIR``
 instead of overwriting the originals.
+
+``--dependency PKG@OLD..NEW`` migrates the modules of the package containing
+the working directory (and the run records given as paths) from one version
+of a dependency to another, along the dependency's interface lens (see
+`quivers.packages.migration`).
 """
 
 from __future__ import annotations
@@ -49,6 +54,7 @@ from quivers.cli.migrations import (
     vcs_coverage_report,
 )
 from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
+from quivers.cli.packages import migrate_dependency_main
 
 
 class MigrateError(Exception):
@@ -193,6 +199,8 @@ def main(args: argparse.Namespace) -> int:
 
     Returns 0 when every file migrated cleanly; 2 on invalid input.
     """
+    if getattr(args, "dependency", None):
+        return migrate_dependency_main(args)
     # ``--check`` runs the panproto-VCS coverage check across the
     # migration chain. For each adjacent (from, to) pair, computes
     # the schema diff and reports any source rule removed at the

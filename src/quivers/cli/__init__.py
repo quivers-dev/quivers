@@ -57,6 +57,8 @@ from typing import TYPE_CHECKING, Callable
 from quivers.cli.check import CheckDiagnostic, CheckSeverity, check_file, hole_notes
 from quivers.cli.check import main as check_main
 from quivers.cli._targets import search_roots
+from quivers.cli._package_parsers import add_package_parsers
+from quivers.cli._experiment_parsers import add_experiment_parser, add_weave_parser
 from quivers.cli.repl_complete import (
     Completion,
     all_completions,
@@ -126,6 +128,12 @@ _COMMAND_MODULES: dict[str, str] = {
     "test": "quivers.cli.test",
     "hash": "quivers.cli.hash",
     "cache": "quivers.cli.cache",
+    "experiment": "quivers.cli.experiment",
+    "weave": "quivers.cli.weave",
+    "lock": "quivers.cli.packages",
+    "build": "quivers.cli.packages",
+    "bump": "quivers.cli.packages",
+    "publish": "quivers.cli.packages",
 }
 
 
@@ -391,9 +399,24 @@ def main() -> int:
         "does not require --from.",
     )
     migrate.add_argument(
+        "--dependency",
+        default=None,
+        metavar="PKG@OLD..NEW",
+        help="Migrate the package's modules, and the run records given as paths, "
+        "from one version of a dependency to another along its interface lens.",
+    )
+    migrate.add_argument(
+        "--package",
+        default=None,
+        metavar="DIR",
+        help="With --dependency: the package directory (default: the one "
+        "containing the working directory).",
+    )
+    migrate.add_argument(
         "paths",
         nargs="*",
-        help=".qvr files, Markdown or .qvr.md files, or directories to migrate.",
+        help=".qvr files, Markdown or .qvr.md files, or directories to migrate; "
+        "with --dependency, run records.",
     )
 
     kernel = sub.add_parser(
@@ -610,6 +633,10 @@ def main() -> int:
     cache_limit.add_argument(
         "size", nargs="?", default=None, metavar="SIZE", help="The new limit (e.g. 2G)."
     )
+
+    add_package_parsers(sub)
+    add_experiment_parser(sub)
+    add_weave_parser(sub)
 
     args = parser.parse_args()
     if args.cmd == "check":
