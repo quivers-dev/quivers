@@ -401,3 +401,66 @@ def test_a_non_finite_float_has_no_core_form() -> None:
         canonical_json({"value": float("inf")})
     with pytest.raises(ContentHashError):
         canonical_json([float("nan")])
+
+
+CLOSURES = """\
+define fold_steps(xs : Tensor[Real]([3]), init : Real, step : Real * Real -> Real !{}) : Real !{} =
+    let a <- step(init, xs[0])
+    let b <- step(a, xs[1])
+    let c <- step(b, xs[2])
+    return c
+
+define scaled_sum(xs : Tensor[Real]([3]), scale : Real) : Real !{} =
+    let total <- fold_steps(xs, 0.0, p -> p[0] + scale * p[1])
+    return total
+"""
+
+LOCAL_DEFINITIONS = """\
+define parity(n : Int) : Bool !{} =
+    let e <- even(n)
+    return e
+where
+    define even(k : Int) : Bool !{} =
+        if k == 0 then
+            return true
+        else
+            let o <- odd(k - 1)
+            return o
+    define odd(k : Int) : Bool !{} =
+        if k == 0 then
+            return false
+        else
+            let o <- even(k - 1)
+            return o
+"""
+
+
+@pytest.mark.parametrize(
+    ("source", "mapping"),
+    [
+        (
+            CLOSURES,
+            {"p": "pair", "scale": "factor_of", "step": "combine", "total": "t"},
+        ),
+        (CLOSURES, {"fold_steps": "fold3", "scaled_sum": "weighted"}),
+        (LOCAL_DEFINITIONS, {"even": "is_even", "odd": "is_odd", "k": "m", "o": "r"}),
+    ],
+)
+def test_renaming_closures_and_local_definitions_preserves_hashes(
+    source: str, mapping: dict[str, str]
+) -> None:
+    assert multiset(hashes(rename(source, mapping))) == multiset(hashes(source))
+
+
+@pytest.mark.parametrize(
+    ("source", "old", "new"),
+    [
+        (CLOSURES, "p -> p[0] + scale * p[1]", "p -> p[0] - scale * p[1]"),
+        (CLOSURES, "p -> p[0] + scale * p[1]", "p -> p[1] + scale * p[0]"),
+        (LOCAL_DEFINITIONS, "let o <- even(k - 1)", "let o <- odd(k - 1)"),
+    ],
+)
+def test_changing_a_closure_or_local_definition_changes_a_hash(
+    source: str, old: str, new: str
+) -> None:
+    assert multiset(hashes(source.replace(old, new))) != multiset(hashes(source))

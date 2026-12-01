@@ -98,12 +98,17 @@ from quivers.qiec.terms import (
     CaseBranch,
     Comprehension,
     DistributionValue,
+    Lambda,
     LetBinding,
+    LetRec,
     LetValue,
     Local,
     PlateAxis,
+    RecursiveBinding,
     SiteValue,
     Var,
+    VariantBranch,
+    VariantRest,
 )
 from quivers.qiec.types import (
     EffectRef,
@@ -339,7 +344,7 @@ class ModuleHashes(dx.Model):
 # Field roles
 # ---------------------------------------------------------------------------
 
-type _FieldRole = Literal["metadata", "name", "family-name", "set"]
+type _FieldRole = Literal["metadata", "name", "family-name", "set", "token"]
 """How a field enters the core form when it is not plain content.
 
 ``metadata`` fields are dropped; ``name`` fields hold one name, a tuple of
@@ -347,7 +352,9 @@ names, or ``(name, value)`` pairs, each name becoming an ordinal;
 ``family-name`` fields hold the name of a distribution family, which resolves
 to a reference when the module declares that family; ``set`` fields hold a
 tuple the kernel sorts by identifier, which is a set whose order derives from
-names, so its elements are sorted by their own core forms instead."""
+names, so its elements are sorted by their own core forms instead; ``token``
+fields hold an identifier the elaborator derives from a source position (the
+code of a closure), which becomes an ordinal local to the declaration."""
 
 _FIELD_ROLES: dict[type[dx.Model], dict[str, _FieldRole]] = {
     # Declarations: the name is display metadata, the identity is the id.
@@ -371,6 +378,7 @@ _FIELD_ROLES: dict[type[dx.Model], dict[str, _FieldRole]] = {
     TypeConstructorRef: {"name": "metadata", "telescope": "metadata"},
     EffectRef: {"name": "metadata"},
     Call: {"name": "metadata"},
+    Lambda: {"name": "metadata", "code": "token"},
     DistributionValue: {"name": "metadata"},
     # Names the core resolves by spelling.
     SiteValue: {"label": "name"},
@@ -430,11 +438,15 @@ class _BindingForm(dx.Model):
     sequential : bool
         Whether ``binders`` holds `LetBinding` records, each of which binds
         over the values of the bindings after it and over ``scope``.
+    recursive : bool
+        Whether ``binders`` holds `RecursiveBinding` records, every one of
+        which binds over every binding's function and over ``scope``.
     """
 
     binders: str
     scope: tuple[str, ...]
     sequential: bool = False
+    recursive: bool = False
 
 
 _BINDING_FORMS: dict[type[dx.Model], _BindingForm] = {
@@ -446,6 +458,10 @@ _BINDING_FORMS: dict[type[dx.Model], _BindingForm] = {
     Comprehension: _BindingForm(binders="binder", scope=("body",)),
     CaseBranch: _BindingForm(binders="fields", scope=("body",)),
     LetValue: _BindingForm(binders="bindings", scope=("body",), sequential=True),
+    Lambda: _BindingForm(binders="parameter", scope=("body",)),
+    VariantBranch: _BindingForm(binders="binder", scope=("body",)),
+    VariantRest: _BindingForm(binders="binder", scope=("body",)),
+    LetRec: _BindingForm(binders="bindings", scope=("body",), recursive=True),
 }
 """The value-binding structure of the core: which field of each record binds
 locals and over which fields, as the kernel checker scopes them."""
@@ -1213,6 +1229,17 @@ class _Encoder:
                     }
                 )
             encoded[form.binders] = bindings
+        elif form.recursive:
+            recursive = cast(tuple[RecursiveBinding, ...], binders)
+            bound = [self._bind(binding.binder) for binding in recursive]
+            encoded[form.binders] = [
+                {
+                    "$type": _node_tag(binding),
+                    "binder": binder,
+                    "function": self.encode(binding.function),
+                }
+                for binding, binder in zip(recursive, bound, strict=True)
+            ]
         else:
             encoded[form.binders] = self._binders(binders)
         for name, field in fields:
@@ -1244,6 +1271,12 @@ class _Encoder:
         """
         if role == "name":
             return self._names(value)
+        if role == "token":
+            if not isinstance(value, StableId):
+                raise ContentHashError(
+                    f"a token field holds {type(value).__qualname__}"
+                )
+            return {"$t": self._token((value.namespace, value.digest))}
         if role == "set":
             if self._skip_sets:
                 return None
@@ -2004,13 +2037,15 @@ class _AlphaHasher:
         Returns
         -------
         list[tuple[str, QiecDatum]]
-            Its fields without the metadata ones, in declaration order.
+            Its fields without the metadata ones and the position-derived
+            identity tokens, in declaration order, so equal terms at
+            different source positions share a hash.
         """
         roles = _field_roles(type(value))
         return [
             (name, field)
             for name, field in _fields(value)
-            if roles.get(name) != "metadata"
+            if roles.get(name) not in {"metadata", "token"}
         ]
 
     def _record_summary(self, value: dx.Model, path: tuple[str | int, ...]) -> _Summary:
@@ -2073,9 +2108,23 @@ class _AlphaHasher:
         fields = self._content_fields(value)
         by_name = dict(fields)
         raw = by_name[form.binders]
+        functions: list[tuple[CoreJson, _Summary]] = []
         if form.sequential:
             bindings = list(cast(tuple[LetBinding, ...], raw))
             binders = [binding.binder for binding in bindings]
+        elif form.recursive:
+            bindings = []
+            recursive = cast(tuple[RecursiveBinding, ...], raw)
+            binders = [binding.binder for binding in recursive]
+            functions = [
+                (
+                    f"function-{index}",
+                    self.summary(
+                        binding.function, (*path, form.binders, index, "function")
+                    ),
+                )
+                for index, binding in enumerate(recursive)
+            ]
         else:
             bindings = []
             binders = (
@@ -2088,6 +2137,7 @@ class _AlphaHasher:
             for name in form.scope
             if name in by_name
         ]
+        scope = [*functions, *scope]
         variables = _join(cast(list[tuple[CoreJson, _Summary]], scope))
         structure: list[CoreJson] = [
             _node_tag(value),
