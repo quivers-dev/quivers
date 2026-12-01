@@ -849,7 +849,7 @@ class Normalizer:
                 "normalization by evaluation needs a unique typing, and the "
                 "term has several"
             )
-        return found[0]
+        return next(iter(found))
 
     def normalize(self, term: Term, context: Sequence[Term] = ()) -> Term:
         """The beta-eta-long normal form of a term at its principal type.

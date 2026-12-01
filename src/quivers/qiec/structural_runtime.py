@@ -41,6 +41,7 @@ from quivers.qiec.names import member_name
 from quivers.qiec.structured_sampleables import FiniteSampleable
 from quivers.qiec.types import REAL, TypeApplication, TypeExpr
 from quivers.structural import Decoder, Encoder, Signature, Term, TermArg
+from quivers.structural.losses import LossRegistry
 from quivers.structural.families import (
     SignatureFamilies,
     SignatureFamilyError,
@@ -721,7 +722,7 @@ def _loss_value(
         The weighted loss value, retaining its autograd graph.
     """
 
-    registry = program.losses
+    registry = cast(LossRegistry, program.losses)
     entry = next(item for item in registry.entries if item.name == name)
     environment = {"term": argument}
     value = entry.body(environment)
@@ -799,7 +800,7 @@ def _component_function(
         families = families_of(encoder.signature)
         return lambda argument, _context: encoder(_as_term(argument, families))
     if role == "decoder":
-        decoder = program.decoders[owner]
+        decoder = cast(Mapping[str, Decoder], program.decoders)[owner]
         families = families_of(decoder.signature)
         root = decoder._resolve_sort(None)
 
@@ -818,6 +819,8 @@ def _component_function(
             object
                 The decoded value.
             """
+            if not isinstance(argument, torch.Tensor):
+                raise TypeError(f"decoder {owner!r} takes a tensor code")
             term = decoder(argument)
             if families is None:
                 return term
@@ -825,9 +828,12 @@ def _component_function(
 
         return decode
     if role == "decoder-law":
-        decoder = program.decoders[owner]
+        decoder = cast(Mapping[str, Decoder], program.decoders)[owner]
         support = prepared_support(decoder, module.module)
-        expected = sampled_element(instance.entry.effect.arguments[1])
+        law_type = instance.entry.effect.arguments[1]
+        if not isinstance(law_type, TypeApplication):
+            raise TypeError(f"decoder law {owner!r} is not a checked law type")
+        expected = sampled_element(law_type)
         if support.element != expected:
             raise TypeError(
                 f"decoder {decoder.name!r} has no complete support of the checked type"
@@ -879,7 +885,7 @@ def _component_function(
 
         return law
     if role == "decoder-nll":
-        decoder = program.decoders[owner]
+        decoder = cast(Mapping[str, Decoder], program.decoders)[owner]
         families = families_of(decoder.signature)
 
         def nll(argument: object, _context: ClauseContext) -> torch.Tensor:

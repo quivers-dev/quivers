@@ -388,7 +388,7 @@ encoder E : S
     )
     with pytest.raises(
         CompileError,
-        match=r"encoder 'E': op 'Zap' is not in signature 'S'",
+        match=r"encoder 'E': op 'Zap' is not in syntax 'S'",
     ):
         loads(textwrap.dedent(src))
 
