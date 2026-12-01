@@ -35,6 +35,7 @@ import quivers.dsl.qiec_lowering as lowering
 from quivers._values import HeldValue
 from quivers.dsl.ast_nodes import Module, Statement
 from quivers.dsl.ast_nodes.declarations import DeductionDecl
+from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprCall,
     LetExprLambda,
@@ -119,13 +120,14 @@ class GeneratedDeclaration(dx.Model):
     name
         The declaration's name.
     statement
-        The declaration, as source syntax.
+        The declaration, as source syntax, or a generated property, which
+        the run-time module keeps among its tests.
     provenance
         Where it came from and the digest of everything it depends on.
     """
 
     name: str
-    statement: Statement = dx.field(opaque=True)
+    statement: Statement | TestDecl = dx.field(opaque=True)
     provenance: MetaProvenance
 
 
@@ -156,8 +158,9 @@ class MetaExpansion(dx.Model):
     Parameters
     ----------
     module
-        The run-time module: the source's run-time declarations with the
-        generated declarations spliced in where they were requested.
+        The run-time module: the source's run-time declarations, their
+        deriving clauses discharged, with the generated declarations spliced
+        in where they were requested. It has no meta phase of its own.
     generated
         Every generated declaration, in splice order.
     assertions
@@ -418,9 +421,12 @@ class _MetaPhase:
             produced = self._derive(checked, universe, request, wrapper, families)
             placed.setdefault(request.anchor, []).extend(produced)
         statements: list[Statement] = []
+        tests: list[TestDecl] = list(self.source.tests)
         seen: dict[str, GeneratedDeclaration] = {}
         for position, statement in enumerate(self.source.statements):
-            if not isinstance(statement, META_STATEMENT_TYPES):
+            if isinstance(statement, QiecFamilyDecl | DeductionDecl):
+                statements.append(statement.with_(deriving=()))
+            elif not isinstance(statement, META_STATEMENT_TYPES):
                 statements.append(statement)
             for item in placed.get(position, ()):
                 earlier = seen.get(item.name)
@@ -441,9 +447,12 @@ class _MetaPhase:
                     )
                 seen[item.name] = item
                 generated.append(item)
-                statements.append(item.statement)
+                if isinstance(item.statement, TestDecl):
+                    tests.append(item.statement)
+                else:
+                    statements.append(item.statement)
         return MetaExpansion(
-            module=Module(statements=tuple(statements)),
+            module=Module(statements=tuple(statements), tests=tuple(tests)),
             generated=tuple(generated),
             assertions=outcomes,
         )
@@ -1581,7 +1590,11 @@ class _MetaPhase:
         produced: list[GeneratedDeclaration] = []
         for statement in statements:
             text = canonical_syntax(statement)
-            name = declared_names(statement)[0]
+            name = (
+                statement.name
+                if isinstance(statement, TestDecl)
+                else declared_names(statement)[0]
+            )
             produced.append(
                 GeneratedDeclaration(
                     name=name,

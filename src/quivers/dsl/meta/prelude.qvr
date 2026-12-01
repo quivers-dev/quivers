@@ -105,6 +105,7 @@ family SynConstructor : Type
 family SynDecl : Type
     constructor DeclComputation : String * Seq[SynBinder] * Seq[SynParam] * SynType * SynRow * SynComp -> SynDecl
     constructor DeclFamily : String * Seq[SynBinder] * Seq[SynBinder] * Seq[SynConstructor] -> SynDecl
+    constructor DeclProperty : String * Seq[SynParam] * SynValue -> SynDecl
 
 #! How a constructor field relates to its family: a recursive occurrence,
 #! an occurrence of the named type parameter, or any other type.
@@ -212,6 +213,8 @@ define decl_name(d : SynDecl) : String !{} =
             return name
         DeclFamily(name, _, _, _) =>
             return name
+        DeclProperty(title, _, _) =>
+            return title
 
 #! The names a sequence of declarations declares.
 define decl_names(ds : Seq[SynDecl]) : Seq[String] !{} =

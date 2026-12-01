@@ -1,0 +1,116 @@
+# The meta phase and deriving
+
+This page states what the [meta phase](../reference/qvr/meta-and-deriving.md) computes and what
+its checks guarantee. The surface is described in the reference; here the phase is a function from
+a parsed module to a run-time module.
+
+## Two phases
+
+Write $M$ for a parsed module and split its statements into the meta part $M_1$ (meta
+declarations, static assertions, splices, deriving requests, meta imports) and the run-time part
+$M_0$. Let $D(M_0)$ be the index sorts and families of $M_0$ that mention only builtin types and
+such data, closed under that condition. The meta module is
+
+$$
+\mathcal{M}(M) = L \cup D(M_0) \cup M_1^{\mathrm{decl}} \cup W(M_1),
+$$
+
+where $L$ is the meta-phase library (its prelude and built-in handlers), $M_1^{\mathrm{decl}}$ the
+meta declarations and meta-imported declarations, and $W(M_1)$ one computation per assertion,
+splice, and deriving request. $\mathcal{M}(M)$ is checked by the ordinary checker, and its
+computations are evaluated by the reference machine. The phase rule is that no name of
+$M_1^{\mathrm{decl}}$ occurs in $M_0$; a violation is refused with `qiec-phase`. Meta code may read
+the data $D(M_0)$, so phase one sees phase zero's data but no phase-zero computation, and phase zero
+sees nothing of phase one: this is the staging discipline of multi-stage programming without
+cross-stage persistence of computations [@taha2000metaml].
+
+## Assertions and splices
+
+A static assertion $a$ denotes the value $\llbracket a \rrbracket \in \{\mathsf{true},
+\mathsf{false}\}$ of its condition on the reference machine; the module checks only if every
+assertion denotes $\mathsf{true}$. A splice of generator $g$ at arguments $\vec{v}$ denotes the
+declarations read back from $\llbracket g(\vec{v}) \rrbracket$, a value of the closed syntax
+families. The run-time module is
+
+$$
+\mathcal{E}(M) = M_0 \cup \bigcup_{s} \mathrm{read}(\llbracket s \rrbracket),
+$$
+
+with each generated declaration placed at its splice site. Quoted syntax is typed by its syntactic
+category, which the closed families enforce, and a generated declaration is typed by checking
+$\mathcal{E}(M)$, so it is held to the same standard as hand-written code [@xie2022staging]. A
+generated declaration that is identical to one generated before it is one declaration; two
+generated declarations of one name that differ are refused.
+
+Every meta computation is pure at its evaluation boundary, except that it may refuse through the
+prelude's `refusal` instance, which the evaluation handles into an outcome; a refusal fails the
+check at the request. Evaluation is bounded by a step budget, so the meta phase always terminates,
+possibly by failing the check.
+
+## Provenance
+
+A generated declaration $d$ produced by generator $g$ has the provenance digest
+
+$$
+h(d) = H\big(L,\ \mathrm{src}(\mathrm{reach}(g)),\ \mathrm{inputs},\ \mathrm{src}(d)\big),
+$$
+
+where $\mathrm{reach}(g)$ is the set of module meta declarations $g$ reaches through calls,
+$\mathrm{src}$ renders syntax without positions or comments, and the inputs are the generator's
+arguments or the family description and the class's arguments. $h(d)$ changes exactly when a meta
+input or $d$ changes, up to the collisions of the hash $H$. The provenance stands beside a
+declaration's [content hash](content-identity.md), which identifies its meaning only, so a derived
+declaration and an identical hand-written one hash alike.
+
+## Descriptions and derived operations
+
+A family $F$ with parameters $\Delta$ and indices $\Theta$ is a sum, over its constructors $c$,
+of products of field types over $c$'s own telescope:
+
+$$
+F\,\Delta\,\Theta \;\cong\; \sum_{c} \Sigma_{\Gamma_c}\ \prod_{i} A_{c,i},
+\qquad \Theta = \theta_c(\Gamma_c),
+$$
+
+a polynomial functor whose initial algebra is $F$. Its *description* is the code of that functor as
+meta-phase data [@chapman2010levitation; @devries2014true]. A deriving handler is a meta computation
+from descriptions to declarations, and each built-in class is a generic interpreter of the code
+[@magalhaes2010generic]:
+
+* `Eq` is the least relation that relates two values built by the same constructor from related
+  fields, with the field types' own equalities at the leaves;
+* `Ord` is the lexicographic order on (constructor position, fields), with the field types' orders;
+* `Hash` is a fold with the algebra $h \mapsto 31h + h_i \bmod (2^{31} - 1)$ seeded by the
+  constructor's position, so $x = y$ implies equal hashes;
+* `Fold` is the catamorphism $(\!|\alpha|\!)$: for an algebra $\alpha = [\alpha_c]_c$ on a carrier
+  $R$, the unique map with $(\!|\alpha|\!)(c(\vec{x})) = \alpha_c(\vec{x}')$, where $x'_i$ is
+  $(\!|\alpha|\!)(x_i)$ for a recursive field and $x_i$ otherwise [@meijer1991functional];
+* `Map` and `Traverse` are the functorial and traversable actions on the last type parameter,
+  `Traverse` sequencing the effects of its function in field order;
+* `Quote[T via q]` is the catamorphism whose algebra is the interpretation of a signature morphism
+  $q$ in $T$: each clause $q(c) = t_c$ is a term of $T$ over $c$'s field names, and
+  $\mathrm{quote}(c(\vec{x})) = t_c[\vec{x}'/\vec{\mathrm{fields}}]$. Being a catamorphism, it is the
+  unique such map.
+
+Indices enter derived operations heterogeneously: a binary method takes its operands at separate
+copies of the family's indices, so its definition needs no reasoning about index equality and
+agrees with the homogeneous one where the indices coincide. A parametric family's instance takes
+the method at each type parameter as a function argument, which the first-order boundary specializes
+away before code generation.
+
+Naturality along an inclusion follows from uniqueness: if $\iota : F \to F'$ includes a core
+family's constructors into an extension's, and $q' \circ \iota = q$ clause by clause, then
+$\mathrm{quote}_{F'} \circ \iota = \mathrm{quote}_F$, since both sides are catamorphisms out of $F$
+with the same algebra. A deduction extension that preserves its core's clauses therefore preserves
+its core's reification.
+
+## What the checks refuse
+
+| Check | Refuses |
+| --- | --- |
+| phase rule | a run-time reference to a meta declaration or meta-imported name |
+| library names | a module declaration that reuses a meta-prelude name in a module with a meta phase |
+| static assertion | a false or non-Boolean condition |
+| splice | a generator that is not a meta computation, returns something other than declarations, or refuses |
+| deriving | a class that names no handler, a family that does not exist, a field whose type has no instance of the class (naming field and instance), a morphism missing a constructor or naming a foreign one, `Map` on a family without type parameters, `Arbitrary` on an indexed family or one with no non-recursive constructor |
+| generated code | every check of the run-time module, reported at the splice with the generator named |

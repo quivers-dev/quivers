@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from quivers.dsl.ast_nodes import Statement
+from quivers.dsl.ast_nodes.testing import TestBinder, TestDecl, TestExpect
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprBinOp,
     LetExprBool,
@@ -746,7 +747,7 @@ class _Reader:
         """
         return tuple(read_string(item) for item in self.seq(value))
 
-    def declaration(self, value: object) -> Statement:
+    def declaration(self, value: object) -> Statement | TestDecl:
         """Read one ``SynDecl``.
 
         Parameters
@@ -756,8 +757,9 @@ class _Reader:
 
         Returns
         -------
-        Statement
-            A computation or family declaration.
+        Statement | TestDecl
+            A computation or family declaration, or a property, which a
+            module keeps beside its declarations.
 
         Raises
         ------
@@ -798,6 +800,30 @@ class _Reader:
                 indices=tuple(index_binders),
                 result_kind=QiecTypeKind(line=self.line, col=self.col),
                 constructors=tuple(self.constructor(c) for c in self.seq(constructors)),
+                line=self.line,
+                col=self.col,
+            )
+        if name == "DeclProperty":
+            title, variables, condition = fields
+            return TestDecl(
+                kind="property",
+                name=read_string(title),
+                steps=(
+                    TestExpect(
+                        subject=self.value(condition), line=self.line, col=self.col
+                    ),
+                ),
+                binders=tuple(
+                    TestBinder(
+                        name=parameter.name,
+                        type=parameter.type_expr,
+                        line=self.line,
+                        col=self.col,
+                    )
+                    for parameter in (
+                        self.parameter(item) for item in self.seq(variables)
+                    )
+                ),
                 line=self.line,
                 col=self.col,
             )
@@ -1396,7 +1422,7 @@ def _binary_operator(operator: str) -> str:
 
 def read_declarations(
     universe: MetaUniverse, value: object, *, line: int, col: int
-) -> tuple[Statement, ...]:
+) -> tuple[Statement | TestDecl, ...]:
     """Read the declarations a meta computation returned.
 
     Parameters
@@ -1412,8 +1438,8 @@ def read_declarations(
 
     Returns
     -------
-    tuple[Statement, ...]
-        The source declarations, in order.
+    tuple[Statement | TestDecl, ...]
+        The source declarations and properties, in order.
 
     Raises
     ------

@@ -335,6 +335,19 @@ define show_separator(accumulated : SynValue, first : Bool) : SynValue !{} =
 #! the unique fold it induces: a recursive field stands for its own
 #! reification, every other field for itself.
 define Quote(d : Desc, instances : Seq[String], target : SynType, q : Morph) : Seq[SynDecl] !{refusal} =
+    let declarations <- induced_fold(d, "quote", target, q)
+    return declarations
+
+#! Derive the inclusion of the family into another along a signature
+#! morphism, `F.include(x) : T`: the same fold as `Quote`, under the name
+#! `include`, so a family can be both reified and included.
+define Include(d : Desc, instances : Seq[String], target : SynType, q : Morph) : Seq[SynDecl] !{refusal} =
+    let declarations <- induced_fold(d, "include", target, q)
+    return declarations
+
+#! The fold a signature morphism induces, declared as the family's member
+#! named by `method`.
+define induced_fold(d : Desc, method : String, target : SynType, q : Morph) : Seq[SynDecl] !{refusal} =
     case (d, q)
         (Desc(family, parameters, indices, constructors), Morph(clauses)) =>
             let unknown <- unknown_clause(clauses, constructors)
@@ -346,7 +359,7 @@ define Quote(d : Desc, instances : Seq[String], target : SynType, q : Morph) : S
                     let operands = SeqCons("x", SeqNil)
                     let binders <- operand_binders(parameters, indices, operands)
                     let params <- operand_parameters(family, parameters, indices, operands)
-                    let name <- instance_name(family, "quote")
+                    let name <- instance_name(family, method)
                     let branches <- quote_branches(name, constructors, clauses)
                     let main : SynDecl = DeclComputation(name, binders, params, target, RowClosed(SeqNil), CompMatch(ValueVar("x"), branches))
                     return SeqCons(main, SeqNil)
@@ -959,3 +972,24 @@ define arbitrary_fields(instances : Seq[String], names : Seq[String], owner : St
                 return draw
         _ =>
             return CompReturn(ValueTuple(SeqCons(built, SeqCons(ValueVar(state), SeqNil))))
+
+# ----------------------------------------------------------------------
+# naturality of reification along an inclusion
+# ----------------------------------------------------------------------
+
+#! A property stating that reification is natural along an inclusion: for
+#! every value `x` of the core family, reifying the extension's image of `x`
+#! gives the core's reification of `x`, compared with the target's `eq`.
+#! Splice it with the core and extension families' names and the target's,
+#! where the core derives `Quote` and `Include` and the extension `Quote`.
+define quote_naturality(core : String, extension : String, target : String) : SynDecl !{} =
+    let core_quote <- instance_name(core, "quote")
+    let extension_quote <- instance_name(extension, "quote")
+    let include <- instance_name(core, "include")
+    let equal <- instance_name(target, "eq")
+    let x = ValueVar("x")
+    let left = ValueCall(core_quote, SeqCons(x, SeqNil))
+    let right = ValueCall(extension_quote, SeqCons(ValueCall(include, SeqCons(x, SeqNil)), SeqNil))
+    let condition = ValueCall(equal, SeqCons(left, SeqCons(right, SeqNil)))
+    let title = "reification of " + core + " is natural along its inclusion into " + extension
+    return DeclProperty(title, SeqCons(Param("x", TypeName(core)), SeqNil), condition)
