@@ -66,6 +66,33 @@ from quivers.dsl.parser.scopes import (
     top_level_statements,
 )
 
+from quivers.dsl.parser.module_language import (
+    MODULE_LANGUAGE_KINDS,
+    StatementWalker,
+    walk_module_expr,
+    walk_module_language_statement,
+    walk_signature_expr,
+)
+from quivers.dsl.parser.notation import (
+    NOTATION_STATEMENT_KINDS,
+    walk_notation_items,
+    walk_notation_statement,
+    walk_quotation,
+    walk_quotation_pattern,
+)
+from quivers.dsl.parser.object_terms import (
+    walk_judgment_decl,
+    walk_object_term,
+    walk_syntax_equations,
+)
+from quivers.dsl.parser.theories import (
+    THEORY_WALKERS,
+    walk_model_decl,
+    walk_theory_decl,
+    walk_theory_expression,
+    walk_view_decl,
+)
+
 __all__ = [
     "BINDER_POSITIONS",
     "CLOSED_KINDS",
@@ -104,4 +131,24 @@ __all__ = [
     "split_request_target",
     "top_level_statements",
     "walk_tree",
+]
+__all__ += [
+    "MODULE_LANGUAGE_KINDS",
+    "StatementWalker",
+    "walk_module_expr",
+    "walk_module_language_statement",
+    "walk_signature_expr",
+    "NOTATION_STATEMENT_KINDS",
+    "walk_notation_items",
+    "walk_notation_statement",
+    "walk_quotation",
+    "walk_quotation_pattern",
+    "walk_judgment_decl",
+    "walk_object_term",
+    "walk_syntax_equations",
+    "THEORY_WALKERS",
+    "walk_model_decl",
+    "walk_theory_decl",
+    "walk_theory_expression",
+    "walk_view_decl",
 ]
