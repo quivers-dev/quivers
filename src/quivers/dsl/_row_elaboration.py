@@ -1461,7 +1461,9 @@ class _RowElaboration:
             )
         else:
             statement = surface.QiecReturnComputation(
-                value=body_syntax, line=body_syntax.line, col=body_syntax.col
+                value=body_syntax,
+                line=int(getattr(body_syntax, "line", 0)),
+                col=int(getattr(body_syntax, "col", 0)),
             )
         saved = self._expected_result
         self._expected_result = (
@@ -1931,18 +1933,39 @@ class _RowElaboration:
         Computation
             The application of the elaborated function.
         """
+        case = self._case_macros.get(authored.callee)
+        definition = case or self._lambda_macros[authored.callee]
+        try:
+            scheme = principal_type(
+                definition, {local.name: local.type for local in context.locals}
+            )
+        except InferenceError:
+            scheme = None
+        expectations: tuple[TypeExpr | None, ...] = (None,) * len(authored.arguments)
+        if (
+            scheme is not None
+            and not scheme.binders
+            and isinstance(scheme.type, FunctionType)
+        ):
+            parameter = scheme.type.parameter
+            components = _product_components(parameter)
+            if len(authored.arguments) == 1:
+                expectations = (parameter,)
+            elif components is not None and len(components) == len(authored.arguments):
+                expectations = components
         values = tuple(
             self._lower_value(
-                argument, scope, context, static_bindings, (*path, position)
+                argument, scope, context, static_bindings, (*path, position), expected
             )
-            for position, argument in enumerate(authored.arguments)
+            for position, (argument, expected) in enumerate(
+                zip(authored.arguments, expectations, strict=True)
+            )
         )
         types = tuple(
             self._value_type(value, context, argument)
             for value, argument in zip(values, authored.arguments, strict=True)
         )
         domain = function_domain(types)
-        case = self._case_macros.get(authored.callee)
         function: Lambda = (
             self._lower_case_value(
                 case, scope, context, static_bindings, (*path, "function"), None, domain
@@ -2553,7 +2576,9 @@ class _RowElaboration:
                     )
                 else:
                     statement = surface.QiecReturnComputation(
-                        value=body_syntax, line=body_syntax.line, col=body_syntax.col
+                        value=body_syntax,
+                        line=int(getattr(body_syntax, "line", 0)),
+                        col=int(getattr(body_syntax, "col", 0)),
                     )
                 body = self._lower_computation(
                     statement,
@@ -2714,6 +2739,16 @@ class _RowElaboration:
         if isinstance(left_type, FunctionType) and isinstance(
             left_type.parameter, VariantType
         ):
+            if isinstance(authored.right, LetExprCaseValue):
+                written = {branch.label for branch in authored.right.branches}
+                shared = sorted(written & set(left_type.parameter.row.labels))
+                if shared:
+                    self._fail(
+                        authored,
+                        f"`++` combines case functions that both have the "
+                        f"alternative(s) {', '.join(shared)}",
+                        code="qiec-row-overlap",
+                    )
             remainder = (
                 _remainder(expected.parameter, left_type.parameter)
                 if isinstance(expected, FunctionType)
