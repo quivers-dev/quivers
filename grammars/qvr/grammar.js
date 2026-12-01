@@ -79,6 +79,7 @@ module.exports = grammar({
 
   conflicts: $ => [
     [$._program_static_arguments, $.option_entry],
+    [$.qiec_constructor_value, $.let_var],
   ],
 
 
@@ -105,6 +106,7 @@ module.exports = grammar({
       $.scoped_operation_decl,
       $.handler_decl,
       $.computation_decl,
+      $.pattern_synonym_decl,
       $.interpretation_decl,
       $.relation_decl,
       $.relation_compose_decl,
@@ -832,7 +834,7 @@ module.exports = grammar({
      * they have separate typing rules, and one spelling each. */
     qiec_pure_binding: $ => seq(
       'let',
-      field('binder', $.qiec_local_binding),
+      field('binder', choice($.qiec_local_binding, $._qiec_destructuring_pattern)),
       '=',
       field('value', $._qiec_value),
       $._newline,
@@ -841,7 +843,7 @@ module.exports = grammar({
 
     qiec_bind_computation: $ => seq(
       'let',
-      field('binder', $.qiec_local_binding),
+      field('binder', choice($.qiec_local_binding, $._qiec_destructuring_pattern)),
       '<-',
       field('first', $._qiec_inline_computation),
       field('then', $._qiec_computation),
@@ -865,10 +867,10 @@ module.exports = grammar({
     ),
 
     /* Ordinary application is the one call syntax. It is disjoint from an
-     * effect request, which is qualified by an instance, and from a
-     * constructor value, which is introduced by ``construct``. The value
-     * parentheses are required even when empty, so a nullary call is not
-     * read as a bare variable. */
+     * effect request, which is qualified by an instance, and it sits in
+     * computation position, where a constructor application (a value)
+     * cannot. The value parentheses are required even when empty, so a
+     * nullary call is not read as a bare variable. */
     qiec_call_computation: $ => seq(
       field('callee', $.identifier),
       optional(bracketedList(
@@ -971,10 +973,12 @@ module.exports = grammar({
       $._dedent,
     ),
 
+    /* The motive is optional: without it the case is checked against the
+     * type its position expects, at every index. */
     qiec_case_computation: $ => seq(
       'case',
       field('scrutinee', $._qiec_value),
-      field('motive', $.qiec_case_motive),
+      optional(field('motive', $.qiec_case_motive)),
       $._newline,
       $._indent,
       repeat1(choice(field('branches', $.qiec_case_branch), $._newline)),
@@ -988,30 +992,151 @@ module.exports = grammar({
       field('result', $._qiec_type_expr),
     ),
 
+    /* A branch is a pattern, an optional pure guard, and a body. */
     qiec_case_branch: $ => seq(
-      field('constructor', $.identifier),
-      optional(seq(
-        '[',
-        field('binders', $.qiec_case_static_binder),
-        repeat(seq(',', field('binders', $.qiec_case_static_binder))),
-        optional(','),
-        ']',
-      )),
-      optional(seq(
-        '(',
-        optional(seq(
-          field('fields', $.qiec_local_binding),
-          repeat(seq(',', field('fields', $.qiec_local_binding))),
-          optional(','),
-        )),
-        ')',
-      )),
+      field('pattern', $._qiec_pattern),
+      optional(seq('if', field('guard', $._let_arith))),
       '=>',
       $._newline,
       $._indent,
       field('body', $._qiec_computation),
       $._dedent,
     ),
+
+    // -----------------------------------------------------------------
+    // QIEC patterns
+    // -----------------------------------------------------------------
+
+    /* ``p | q`` binds the same names at the same types in both
+     * alternatives. It is the loosest pattern form; parenthesize an
+     * or-pattern to name the whole with ``as``. */
+    _qiec_pattern: $ => choice(
+      $.qiec_or_pattern,
+      $._qiec_single_pattern,
+    ),
+
+    _qiec_single_pattern: $ => choice(
+      $.qiec_as_pattern,
+      $._qiec_pattern_atom,
+    ),
+
+    qiec_or_pattern: $ => prec.left(seq(
+      field('alternatives', $._qiec_single_pattern),
+      repeat1(seq('|', field('alternatives', $._qiec_single_pattern))),
+    )),
+
+    qiec_as_pattern: $ => seq(
+      field('pattern', $._qiec_pattern_atom),
+      'as',
+      field('name', $.identifier),
+    ),
+
+    _qiec_pattern_atom: $ => choice(
+      $.qiec_wildcard_pattern,
+      $.qiec_name_pattern,
+      $.qiec_constructor_pattern,
+      $.qiec_literal_pattern,
+      $.qiec_tuple_pattern,
+      $.qiec_record_pattern,
+      $.qiec_paren_pattern,
+    ),
+
+    /* The heads a ``let`` may destructure with. A bare name is the
+     * ordinary local binding, so it is not repeated here. */
+    _qiec_destructuring_pattern: $ => choice(
+      $.qiec_wildcard_pattern,
+      $.qiec_constructor_pattern,
+      $.qiec_tuple_pattern,
+      $.qiec_record_pattern,
+      $.qiec_paren_pattern,
+    ),
+
+    qiec_wildcard_pattern: _ => '_',
+
+    /* A bare name is a nullary constructor when the scrutinee's type
+     * declares one of that name, and a variable otherwise. */
+    qiec_name_pattern: $ => seq(
+      field('name', $.identifier),
+      optional(seq(':', field('type', $._qiec_type_expr))),
+    ),
+
+    qiec_constructor_pattern: $ => seq(
+      field('constructor', $.identifier),
+      choice(
+        seq(
+          '[',
+          field('binders', $.qiec_case_static_binder),
+          repeat(seq(',', field('binders', $.qiec_case_static_binder))),
+          optional(','),
+          ']',
+          optional($._qiec_pattern_arguments),
+        ),
+        $._qiec_pattern_arguments,
+      ),
+    ),
+
+    _qiec_pattern_arguments: $ => seq(
+      '(',
+      optional(seq(
+        field('arguments', $._qiec_pattern_argument),
+        repeat(seq(',', field('arguments', $._qiec_pattern_argument))),
+        optional(','),
+      )),
+      ')',
+    ),
+
+    _qiec_pattern_argument: $ => choice($._qiec_pattern, $.qiec_binder_pattern),
+
+    /* ``x. body`` opens an argument that binds variables: the names are
+     * the bound variables, in binding order, and ``body`` matches the
+     * argument under them. */
+    qiec_binder_pattern: $ => seq(
+      repeat1(field('binders', $.identifier)),
+      '.',
+      field('body', $._qiec_pattern),
+    ),
+
+    qiec_literal_pattern: $ => field('value', choice(
+      $.signed_number,
+      $.string,
+      $.let_bool,
+      $.let_unit,
+    )),
+
+    qiec_tuple_pattern: $ => seq(
+      '(',
+      field('items', $._qiec_pattern),
+      ',',
+      field('items', $._qiec_pattern),
+      repeat(seq(',', field('items', $._qiec_pattern))),
+      optional(','),
+      ')',
+    ),
+
+    qiec_paren_pattern: $ => seq('(', field('pattern', $._qiec_pattern), ')'),
+
+    /* ``{l = p, m}`` matches labelled components; ``m`` alone binds the
+     * component to its own label, and a trailing ``..`` leaves the other
+     * labels unmatched. */
+    qiec_record_pattern: $ => seq(
+      '{',
+      optional(choice(
+        seq(
+          field('fields', $.qiec_record_field_pattern),
+          repeat(seq(',', field('fields', $.qiec_record_field_pattern))),
+          optional(seq(',', field('rest', $.qiec_record_rest))),
+        ),
+        field('rest', $.qiec_record_rest),
+      )),
+      '}',
+    ),
+
+    qiec_record_field_pattern: $ => seq(
+      field('label', $.identifier),
+      optional(seq('=', field('pattern', $._qiec_pattern))),
+    ),
+
+    qiec_record_rest: _ => '..',
 
     /* Constructor-local variables are patterns, not static applications.
      * The lowerer resolves these authored names to canonical branch skolems. */
@@ -1022,24 +1147,56 @@ module.exports = grammar({
       optional(seq(':', field('type', $._qiec_type_expr))),
     ),
 
-    /* A QIEC value is the shared pure-expression sublanguage plus
-     * constructor application. Variables, literals, operators, tuples,
-     * and builtin applications are the same nodes a ``program`` let step
-     * uses, so there is one expression tree for both surfaces. */
-    _qiec_value: $ => choice(
-      $.qiec_constructor_value,
-      $._let_arith,
+    /* A QIEC value is the shared pure-expression sublanguage. Variables,
+     * literals, operators, tuples, builtin and constructor applications,
+     * and annotations are the same nodes a ``program`` let step uses, so
+     * there is one expression tree for both surfaces. */
+    _qiec_value: $ => $._let_arith,
+
+    /* A constructor applied to explicit static arguments. Without them a
+     * constructor application is an ordinary call, ``Cons(x, xs)``. */
+    qiec_constructor_value: $ => seq(
+      optional(seq(field('qualifier', $.identifier), '.')),
+      field('constructor', $.identifier),
+      '[', commaSep1(field('static_arguments', $.qiec_static_argument)), ']',
+      '(', commaSep(field('fields', $._let_arith)), ')',
     ),
 
-    qiec_constructor_value: $ => seq(
-      'construct',
-      field('constructor', $.identifier),
-      optional(bracketedList(
-        $, '[', field('static_arguments', $.qiec_static_argument), ']',
+    /* ``(e : T)`` checks ``e`` against ``T``. */
+    qiec_annotated_value: $ => seq(
+      '(',
+      field('value', $._let_arith),
+      ':',
+      field('type', $._qiec_type_expr),
+      ')',
+    ),
+
+    /* ``pattern P(x, y) = p`` names a pattern. A use ``P(a, b)`` matches
+     * ``p`` with the parameters replaced, and builds the corresponding
+     * value when ``p`` is also an expression. */
+    pattern_synonym_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'pattern',
+      field('name', $.identifier),
+      optional(seq(
+        '[',
+        field('binders', $.qiec_case_static_binder),
+        repeat(seq(',', field('binders', $.qiec_case_static_binder))),
+        optional(','),
+        ']',
       )),
-      parenthesizedList($, field('fields', $._qiec_value)),
-      'as',
-      field('result', $._qiec_type_expr),
+      optional(seq(
+        '(',
+        optional(seq(
+          field('parameters', $.identifier),
+          repeat(seq(',', field('parameters', $.identifier))),
+          optional(','),
+        )),
+        ')',
+      )),
+      '=',
+      field('pattern', $._qiec_pattern),
+      $._newline,
     ),
 
     // -----------------------------------------------------------------
@@ -2286,6 +2443,8 @@ module.exports = grammar({
     _let_arith: $ => choice($.let_binop, $.let_unary, $._let_atom),
 
     _let_atom: $ => choice(
+      $.qiec_annotated_value,
+      $.qiec_constructor_value,
       $.let_paren,
       $.let_tuple,
       $.let_method_call,

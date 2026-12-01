@@ -226,7 +226,7 @@ QIEC indexed construction and case
 ==================
 
 define singleton[A : Type](value : A) : Vec[A](S(Z)) ! {} =
-    return construct Cons[A, Z](value, construct Nil[A]() as Vec[A](Z)) as Vec[A](S(Z))
+    return (Cons[A, Z](value, (Nil[A]() : Vec[A](Z))) : Vec[A](S(Z)))
 
 define head[A : Type, n : Nat](xs : Vec[A](S(n))) : A ! {} =
     case xs motive (m : Nat) => A
@@ -258,28 +258,30 @@ define head[A : Type, n : Nat](xs : Vec[A](S(n))) : A ! {} =
     (qiec_effect_row
       (qiec_effect_row_literal))
     (qiec_return_computation
-      (qiec_constructor_value
-        (identifier)
-        (qiec_static_argument
-          (qiec_type_name
-            (identifier)))
-        (qiec_static_argument
-          (qiec_type_name
-            (identifier)))
-        (let_var
-          (identifier))
+      (qiec_annotated_value
         (qiec_constructor_value
           (identifier)
           (qiec_static_argument
             (qiec_type_name
               (identifier)))
-          (qiec_type_application
-            (identifier)
-            (qiec_static_argument
-              (qiec_type_name
-                (identifier)))
-            (qiec_index_name
-              (identifier))))
+          (qiec_static_argument
+            (qiec_type_name
+              (identifier)))
+          (let_var
+            (identifier))
+          (qiec_annotated_value
+            (qiec_constructor_value
+              (identifier)
+              (qiec_static_argument
+                (qiec_type_name
+                  (identifier))))
+            (qiec_type_application
+              (identifier)
+              (qiec_static_argument
+                (qiec_type_name
+                  (identifier)))
+              (qiec_index_name
+                (identifier)))))
         (qiec_type_application
           (identifier)
           (qiec_static_argument
@@ -326,13 +328,14 @@ define head[A : Type, n : Nat](xs : Vec[A](S(n))) : A ! {} =
         (qiec_type_name
           (identifier)))
       (qiec_case_branch
-        (identifier)
-        (qiec_case_static_binder
-          (identifier))
-        (qiec_local_binding
-          (identifier))
-        (qiec_local_binding
-          (identifier))
+        (qiec_constructor_pattern
+          (identifier)
+          (qiec_case_static_binder
+            (identifier))
+          (qiec_name_pattern
+            (identifier))
+          (qiec_name_pattern
+            (identifier)))
         (qiec_return_computation
           (let_var
             (identifier)))))))
@@ -1125,3 +1128,441 @@ define at(estimator : Real) : Real !{} =
     (qiec_return_computation
       (let_var
         (identifier)))))
+
+==================
+QIEC constructors as names and inferred motives
+==================
+
+define pair[A : Type](x : A, y : A) : Vec[A](S(S(Z))) !{} =
+    return Cons(x, Cons(y, Nil))
+
+define first[A : Type, n : Nat](xs : Vec[A](S(n))) : A !{} =
+    case xs
+        Cons(head, _) =>
+            return head
+
+define tag(t : Term) : Term !{} =
+    return Term.Const("c")
+
+---
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_static_telescope
+      (qiec_type_binder
+        (identifier)
+        (qiec_type_kind)))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_application
+      (identifier)
+      (qiec_static_argument
+        (qiec_type_name
+          (identifier)))
+      (qiec_index_application
+        (identifier)
+        (qiec_index_application
+          (identifier)
+          (qiec_index_name
+            (identifier)))))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_call
+        (identifier)
+        (let_var
+          (identifier))
+        (let_call
+          (identifier)
+          (let_var
+            (identifier))
+          (let_var
+            (identifier))))))
+  (computation_decl
+    (identifier)
+    (qiec_static_telescope
+      (qiec_type_binder
+        (identifier)
+        (qiec_type_kind))
+      (qiec_index_binder
+        (identifier)
+        (qiec_index_sort
+          (qiec_nat_sort))))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_application
+        (identifier)
+        (qiec_static_argument
+          (qiec_type_name
+            (identifier)))
+        (qiec_index_application
+          (identifier)
+          (qiec_index_name
+            (identifier)))))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_case_computation
+      (let_var
+        (identifier))
+      (qiec_case_branch
+        (qiec_constructor_pattern
+          (identifier)
+          (qiec_name_pattern
+            (identifier))
+          (qiec_wildcard_pattern))
+        (qiec_return_computation
+          (let_var
+            (identifier))))))
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_method_call
+        (let_var
+          (identifier))
+        (identifier)
+        (let_string
+          (string))))))
+
+==================
+QIEC nested, literal, or, as, and guarded patterns
+==================
+
+define classify(t : Term, k : Int) : Int !{} =
+    case t
+        App(Lam(body), arg) if k > 0 =>
+            return 1
+        App(Const("c") | Var(_), _) as whole =>
+            return 2
+        Const(name) =>
+            case name
+                "c" =>
+                    return 3
+                _ =>
+                    return 4
+        _ =>
+            return 0
+
+---
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_case_computation
+      (let_var
+        (identifier))
+      (qiec_case_branch
+        (qiec_constructor_pattern
+          (identifier)
+          (qiec_constructor_pattern
+            (identifier)
+            (qiec_name_pattern
+              (identifier)))
+          (qiec_name_pattern
+            (identifier)))
+        (let_binop
+          (let_var
+            (identifier))
+          (let_literal
+            (integer)))
+        (qiec_return_computation
+          (let_literal
+            (integer))))
+      (qiec_case_branch
+        (qiec_as_pattern
+          (qiec_constructor_pattern
+            (identifier)
+            (qiec_or_pattern
+              (qiec_constructor_pattern
+                (identifier)
+                (qiec_literal_pattern
+                  (string)))
+              (qiec_constructor_pattern
+                (identifier)
+                (qiec_wildcard_pattern)))
+            (qiec_wildcard_pattern))
+          (identifier))
+        (qiec_return_computation
+          (let_literal
+            (integer))))
+      (qiec_case_branch
+        (qiec_constructor_pattern
+          (identifier)
+          (qiec_name_pattern
+            (identifier)))
+        (qiec_case_computation
+          (let_var
+            (identifier))
+          (qiec_case_branch
+            (qiec_literal_pattern
+              (string))
+            (qiec_return_computation
+              (let_literal
+                (integer))))
+          (qiec_case_branch
+            (qiec_wildcard_pattern)
+            (qiec_return_computation
+              (let_literal
+                (integer))))))
+      (qiec_case_branch
+        (qiec_wildcard_pattern)
+        (qiec_return_computation
+          (let_literal
+            (integer)))))))
+
+==================
+QIEC tuple, record, binder, and literal patterns
+==================
+
+define pick(p : Int * Bool, t : Term) : Int !{} =
+    let (n, flag) = p
+    case (n, flag)
+        (0, true) =>
+            return 0
+        (-1, _) =>
+            return 1
+        (m, false) =>
+            case t
+                Lam(x. Var(0)) =>
+                    return m
+                Let2(x y. body) =>
+                    return 2
+                {left = l, right, ..} =>
+                    return 3
+                (_) =>
+                    return 4
+        _ =>
+            return 5
+
+---
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_product_type
+        (qiec_type_name
+          (identifier))
+        (qiec_type_name
+          (identifier))))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_pure_binding
+      (qiec_tuple_pattern
+        (qiec_name_pattern
+          (identifier))
+        (qiec_name_pattern
+          (identifier)))
+      (let_var
+        (identifier))
+      (qiec_case_computation
+        (let_tuple
+          (let_var
+            (identifier))
+          (let_var
+            (identifier)))
+        (qiec_case_branch
+          (qiec_tuple_pattern
+            (qiec_literal_pattern
+              (signed_number
+                (integer)))
+            (qiec_literal_pattern
+              (let_bool)))
+          (qiec_return_computation
+            (let_literal
+              (integer))))
+        (qiec_case_branch
+          (qiec_tuple_pattern
+            (qiec_literal_pattern
+              (signed_number
+                (integer)))
+            (qiec_wildcard_pattern))
+          (qiec_return_computation
+            (let_literal
+              (integer))))
+        (qiec_case_branch
+          (qiec_tuple_pattern
+            (qiec_name_pattern
+              (identifier))
+            (qiec_literal_pattern
+              (let_bool)))
+          (qiec_case_computation
+            (let_var
+              (identifier))
+            (qiec_case_branch
+              (qiec_constructor_pattern
+                (identifier)
+                (qiec_binder_pattern
+                  (identifier)
+                  (qiec_constructor_pattern
+                    (identifier)
+                    (qiec_literal_pattern
+                      (signed_number
+                        (integer))))))
+              (qiec_return_computation
+                (let_var
+                  (identifier))))
+            (qiec_case_branch
+              (qiec_constructor_pattern
+                (identifier)
+                (qiec_binder_pattern
+                  (identifier)
+                  (identifier)
+                  (qiec_name_pattern
+                    (identifier))))
+              (qiec_return_computation
+                (let_literal
+                  (integer))))
+            (qiec_case_branch
+              (qiec_record_pattern
+                (qiec_record_field_pattern
+                  (identifier)
+                  (qiec_name_pattern
+                    (identifier)))
+                (qiec_record_field_pattern
+                  (identifier))
+                (qiec_record_rest))
+              (qiec_return_computation
+                (let_literal
+                  (integer))))
+            (qiec_case_branch
+              (qiec_paren_pattern
+                (qiec_wildcard_pattern))
+              (qiec_return_computation
+                (let_literal
+                  (integer))))))
+        (qiec_case_branch
+          (qiec_wildcard_pattern)
+          (qiec_return_computation
+            (let_literal
+              (integer))))))))
+
+==================
+QIEC pattern synonyms and destructuring binds
+==================
+
+pattern Redex(body, arg) = App(Lam(body), arg)
+
+pattern Head[k](x) = Cons[k](x, _)
+
+define step(t : Term) : Term !{} =
+    let Cons(h, tl) <- split(t)
+    let _ <- log(h)
+    case t
+        Redex(b, a) =>
+            return Redex(b, a)
+        other =>
+            return other
+
+---
+
+(source_file
+  (pattern_synonym_decl
+    (identifier)
+    (identifier)
+    (identifier)
+    (qiec_constructor_pattern
+      (identifier)
+      (qiec_constructor_pattern
+        (identifier)
+        (qiec_name_pattern
+          (identifier)))
+      (qiec_name_pattern
+        (identifier))))
+  (pattern_synonym_decl
+    (identifier)
+    (qiec_case_static_binder
+      (identifier))
+    (identifier)
+    (qiec_constructor_pattern
+      (identifier)
+      (qiec_case_static_binder
+        (identifier))
+      (qiec_name_pattern
+        (identifier))
+      (qiec_wildcard_pattern)))
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_bind_computation
+      (qiec_constructor_pattern
+        (identifier)
+        (qiec_name_pattern
+          (identifier))
+        (qiec_name_pattern
+          (identifier)))
+      (qiec_call_computation
+        (identifier)
+        (let_var
+          (identifier)))
+      (qiec_bind_computation
+        (qiec_wildcard_pattern)
+        (qiec_call_computation
+          (identifier)
+          (let_var
+            (identifier)))
+        (qiec_case_computation
+          (let_var
+            (identifier))
+          (qiec_case_branch
+            (qiec_constructor_pattern
+              (identifier)
+              (qiec_name_pattern
+                (identifier))
+              (qiec_name_pattern
+                (identifier)))
+            (qiec_return_computation
+              (let_call
+                (identifier)
+                (let_var
+                  (identifier))
+                (let_var
+                  (identifier)))))
+          (qiec_case_branch
+            (qiec_name_pattern
+              (identifier))
+            (qiec_return_computation
+              (let_var
+                (identifier)))))))))
