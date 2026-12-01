@@ -56,7 +56,7 @@ from quivers.dsl.modules import (
     parse_module_path,
 )
 from quivers.dsl.modules.errors import module_error
-from quivers.dsl.modules.graph import _visible_constructors
+from quivers.dsl.modules.graph import visible_constructors
 from quivers.dsl.parser._registry import _Tree
 from quivers.dsl.parser.core import file_names, parse_tree
 from quivers.dsl.parser.scopes import FileNames
@@ -443,7 +443,7 @@ class ModuleBuild:
             bare pattern name may refer to.
         """
         names = self.declared.get(key)
-        constructors = _visible_constructors(
+        constructors = visible_constructors(
             names, self.imports.get(key).imports, self._interfaces(key)
         )
         if not constructors:

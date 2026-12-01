@@ -196,7 +196,7 @@ def load_graph(root: ModuleSource, loader: ModuleLoader) -> ModuleGraph:
             - frozenset(checked[item.module].interface.names())
             for item in edges[identity]
         }
-        constructors = _visible_constructors(module.names, edges[identity], interfaces)
+        constructors = visible_constructors(module.names, edges[identity], interfaces)
         if constructors:
             module.names = file_names(
                 module.tree,
@@ -218,12 +218,28 @@ def load_graph(root: ModuleSource, loader: ModuleLoader) -> ModuleGraph:
     return ModuleGraph(root.identity, tuple(order), loaded, checked)
 
 
-def _visible_constructors(
+def visible_constructors(
     names: FileNames,
     imports: tuple[ResolvedImport, ...],
     interfaces: Mapping[ModuleIdentity, ModuleInterface],
 ) -> frozenset[str]:
-    """Imported constructors a bare pattern name may refer to."""
+    """Imported constructors a bare pattern name may refer to.
+
+    Parameters
+    ----------
+    names : FileNames
+        The importing module's names.
+    imports : tuple[ResolvedImport, ...]
+        Its imports.
+    interfaces : Mapping[ModuleIdentity, ModuleInterface]
+        The interfaces of the modules it imports.
+
+    Returns
+    -------
+    frozenset[str]
+        The constructor names that a selection list, an exclusion, or an
+        ``open`` brings into unqualified scope.
+    """
     found: set[str] = set()
     opened = {record.module for record in names.opens}
     for resolved in imports:
@@ -241,4 +257,4 @@ def _visible_constructors(
     return frozenset(found)
 
 
-__all__ = ["LoadedModule", "ModuleGraph", "load_graph"]
+__all__ = ["LoadedModule", "ModuleGraph", "load_graph", "visible_constructors"]
