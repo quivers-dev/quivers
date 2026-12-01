@@ -30,6 +30,15 @@ without them.
 """
 
 
+NOTATION_LAYER: frozenset[str] = frozenset({"notation_decl", "open_notation_decl"})
+"""Notation declarations and activations, which every backend accepts.
+
+They denote no run-time code: every quotation elaborates to the constructor
+tree it stands for before the module is checked, so a target renders those
+trees and the notations' generated ``Show`` instances like hand-written ones.
+"""
+
+
 class Backend(Protocol):
     """The protocol every backend module satisfies.
 
@@ -94,7 +103,8 @@ def unsupported_for(target: str, module: Module, *, allow: frozenset[str]) -> No
     [`QIEC_SURFACE`][quivers.transpile.QIEC_SURFACE]
     are always admitted because the caller has already lowered and checked the
     complete QIEC submodule, and so are the `THEORY_LAYER` declarations, which
-    the lowering boundary checks and which denote no run-time code. Renderer-level capability analysis decides which
+    the lowering boundary checks and which denote no run-time code, and the
+    `NOTATION_LAYER` statements, which elaborate away before the check. Renderer-level capability analysis decides which
     executable QIEC features the selected target can preserve.
 
     Parameters
@@ -123,7 +133,7 @@ def unsupported_for(target: str, module: Module, *, allow: frozenset[str]) -> No
     has_structural = "syntax_decl" in kinds and bool(
         kinds & {"encoder_decl", "decoder_decl", "interpretation_decl"}
     )
-    effective_allow = allow | QIEC_SURFACE | THEORY_LAYER
+    effective_allow = allow | QIEC_SURFACE | THEORY_LAYER | NOTATION_LAYER
     if has_program or has_schema_parser:
         effective_allow |= CATEGORICAL_METADATA_IGNORABLE
     if has_structural:

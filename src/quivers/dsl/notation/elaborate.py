@@ -27,7 +27,6 @@ from quivers.dsl.ast_nodes import (
     Module,
     QiecAnnotatedValue,
     QiecBindComputation,
-    QiecBinderPattern,
     QiecCallComputation,
     QiecComputation,
     QiecComputationDecl,
@@ -426,12 +425,10 @@ def core_pattern(core: CoreNode, *, file: str, line: int, col: int) -> QiecPatte
         )
         return QiecLiteralPattern(value=value, line=line, col=col)
     if isinstance(core, CoreBinding):
-        return QiecBinderPattern(
-            binders=tuple(f"__quoted_{name}" for name in core.names),
-            body=core_pattern(core.body, file=file, line=line, col=col),
-            line=line,
-            col=col,
-        )
+        # A binding field holds its body in the extended scope; the bound
+        # variables have no names in the host program, so the field is
+        # matched directly.
+        return core_pattern(core.body, file=file, line=line, col=col)
     assert isinstance(core, CoreApply)
     return QiecConstructorPattern(
         constructor=core.op,
