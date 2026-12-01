@@ -207,9 +207,6 @@ def _children_for_signature(name, sig):  # type: ignore[no-untyped-def]
                 [(f"{c.name} : {_ctor_line(c)}", []) for c in ctors],
             )
         )
-    binders = getattr(sig, "binders_t", ()) or ()
-    if binders:
-        children.append(("binders", [(b.name, []) for b in binders]))
     vkinds = getattr(sig, "vertex_kinds_t", ()) or ()
     if vkinds:
         children.append(("vertex_kinds", [(v.name, []) for v in vkinds]))
@@ -220,9 +217,7 @@ def _children_for_signature(name, sig):  # type: ignore[no-untyped-def]
 
 
 def _ctor_line(ctor):  # type: ignore[no-untyped-def]
-    args = getattr(ctor, "args", ()) or ()
-    ret = getattr(ctor, "return_sort", None) or getattr(ctor, "result", "?")
-    return f"{', '.join(str(a) for a in args)} -> {ret}"
+    return ctor.arity_text()
 
 
 def _children_for_encoder(name, enc):  # type: ignore[no-untyped-def]

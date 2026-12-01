@@ -148,7 +148,7 @@ def _decoder_presentation(
     ValueError
         If the decoder uses a binding signature or names a non-object sort.
     """
-    if signature.binders:
+    if not signature.is_first_order():
         raise ValueError("finite decoder support requires a first-order signature")
     root = signature.sorts.get(sort)
     if root is None or root.kind != "object":
@@ -665,7 +665,7 @@ def _structural_term_layout(
     KernelError
         If a reachable payload lacks the supported discrete representation.
     """
-    if signature.binders:
+    if not signature.is_first_order():
         raise ValueError("a typed structural encoder requires a first-order signature")
     presentation = _qualified_structural_presentation(signature)
     families, _ = presentation.declarations()

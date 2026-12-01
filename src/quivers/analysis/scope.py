@@ -427,7 +427,7 @@ def _scope_for_deduction(ref: ScopedRef) -> Mapping[str, ScopedRef]:
 
 def _scope_for_signature(ref: ScopedRef) -> Mapping[str, ScopedRef]:
     """A ``signature`` exposes ``sorts`` / ``constructors`` /
-    ``binders`` / ``vertex_kinds`` / ``edge_kinds`` as named
+    ``vertex_kinds`` / ``edge_kinds`` as named
     sub-maps."""
     decl = ref.node
     out: dict[str, ScopedRef] = {}
@@ -436,8 +436,6 @@ def _scope_for_signature(ref: ScopedRef) -> Mapping[str, ScopedRef]:
         ("sorts_t", "sort"),
         ("constructors", "constructor"),
         ("constructors_t", "constructor"),
-        ("binders", "binder"),
-        ("binders_t", "binder"),
         ("vertex_kinds", "vertex-kind"),
         ("vertex_kinds_t", "vertex-kind"),
         ("edge_kinds", "edge-kind"),

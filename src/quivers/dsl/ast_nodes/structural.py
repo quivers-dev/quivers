@@ -44,53 +44,54 @@ class SortDecl(dx.Model):
     col: int = 0
 
 
-class ConstructorDecl(dx.Model):
-    """A typed operation `name : s_1, ..., s_n -> s` in a signature."""
+class BoundVariableDecl(dx.Model):
+    """A variable an argument binds: ``x : Term`` or ``x : Term : ty``.
 
-    name: str
-    domain: tuple[str, ...]
-    codomain: str
-    line: int = 0
-    col: int = 0
-
-
-class BinderVar(dx.Model):
-    """A variable introduced by a binder.
-
-    ``var`` and ``annot`` are names used for diagnostics only;
-    references are by de-Bruijn index inside the scope. ``sort`` is
-    the sort of the variable itself; ``annot_sort`` is the sort of
-    the variable's type annotation, if one is supplied. When
-    ``annot_sort`` is set, the binder constructor takes one
-    additional positional argument (immediately preceding the
-    bound variable's role in the scope) of that sort, which the
-    encoder / decoder thread into Γ alongside the variable's
-    embedding.
+    ``name`` is a display name; references inside the argument are by
+    de Bruijn index. ``annotation`` names an earlier unbound argument by
+    its label; the encoder and decoder initialize the variable from it.
     """
 
-    var: str
+    name: str
     sort: str
-    annot: str | None = None
-    annot_sort: str | None = None
+    annotation: str | None = None
 
 
-class BinderArg(dx.Model):
-    """An argument of a binder constructor; ``scoped`` arguments live
-    in the extended context."""
+class ArgumentDecl(dx.Model):
+    """One argument of a constructor and its binding arity.
 
-    arg: str
+    ``Term`` is an unbound argument, ``(ty : Type)`` an unbound argument
+    labeled ``ty``, and ``(x : Term).Term`` an argument of sort ``Term``
+    that binds ``x``.
+    """
+
     sort: str
+    binds: tuple[BoundVariableDecl, ...] = ()
+    label: str | None = None
 
 
-class BinderDecl(dx.Model):
-    """A binder constructor introducing new scoped variables."""
+class ConstructorDecl(dx.Model):
+    """A typed operation ``name : a_1, ..., a_n -> s`` in a signature.
+
+    Each argument ``a_i`` carries its sort and the variables it binds.
+    """
 
     name: str
-    binds: tuple[BinderVar, ...]
-    scoped: tuple[BinderArg, ...]
+    arguments: tuple[ArgumentDecl, ...] = ()
     codomain: str
     line: int = 0
     col: int = 0
+
+    @property
+    def domain(self) -> tuple[str, ...]:
+        """The sort of each argument.
+
+        Returns
+        -------
+        tuple of str
+            The sorts, in order.
+        """
+        return tuple(argument.sort for argument in self.arguments)
 
 
 class VertexKindDecl(dx.Model):
@@ -209,10 +210,9 @@ class EncoderUpdateRule(dx.Model):
 __all__ = [
     "SortVocabLiteral",
     "SortDecl",
+    "BoundVariableDecl",
+    "ArgumentDecl",
     "ConstructorDecl",
-    "BinderVar",
-    "BinderArg",
-    "BinderDecl",
     "VertexKindDecl",
     "EdgeKindDecl",
     "SortDim",

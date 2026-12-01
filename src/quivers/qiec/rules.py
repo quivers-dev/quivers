@@ -1777,9 +1777,9 @@ def presentation_of(signature: Signature) -> RulePresentation:
 
     Each object sort is a judgment form without arguments. A constructor
     is a rule with no side condition: its object arguments are premises
-    in order and its data and index arguments are value fields. A binder
-    is a rule whose annotation arguments are premises and whose scoped
-    arguments are premises with the bound variables as hypotheses. The
+    in order and its data and index arguments are value fields. An
+    argument that binds variables is a premise with those variables as
+    hypotheses, so each premise carries its own binding arity. The
     presentation is built once per signature.
 
     Parameters
@@ -1795,8 +1795,8 @@ def presentation_of(signature: Signature) -> RulePresentation:
     Raises
     ------
     RuleError
-        If the signature is graph shaped, or a binder binds a variable of
-        a sort that is not an object sort.
+        If the signature is graph shaped, or an argument binds a variable
+        of a sort that is not an object sort.
     """
     known = _SIGNATURE_PRESENTATIONS.get(signature)
     if known is not None:
@@ -1850,36 +1850,35 @@ def presentation_of(signature: Signature) -> RulePresentation:
     rules: list[Rule] = []
     for constructor in signature.constructors_t:
         premises, values = split(constructor.domain)
+        hypotheses_at: list[tuple[Judgment, ...]] = []
+        for position in range(constructor.arity):
+            hypotheses = []
+            for variable in constructor.bound_at(position):
+                if variable.sort not in objects:
+                    raise RuleError(
+                        f"constructor {constructor.name!r} binds "
+                        f"{variable.name!r} of sort {variable.sort!r}, which is "
+                        "not an object sort"
+                    )
+                hypotheses.append(judgment(variable.sort))
+            hypotheses_at.append(tuple(hypotheses))
+        object_positions = [
+            position
+            for position, sort in enumerate(constructor.domain)
+            if signature.sorts[sort].kind == "object"
+        ]
+        premises = [
+            premise.with_(after=hypotheses_at[position])
+            if hypotheses_at[position]
+            else premise
+            for premise, position in zip(premises, object_positions, strict=True)
+        ]
         rules.append(
             Rule(
                 id=ConstructorId.derive("signature", signature.name, constructor.name),
                 name=constructor.name,
                 premises=tuple(premises),
                 conclusion=judgment(constructor.codomain),
-                values=tuple(values),
-            )
-        )
-    for binder in signature.binders_t:
-        hypotheses = []
-        for variable in binder.binds:
-            if variable.sort not in objects:
-                raise RuleError(
-                    f"binder {binder.name!r} binds {variable.var!r} of sort "
-                    f"{variable.sort!r}, which is not an object sort"
-                )
-            hypotheses.append(judgment(variable.sort))
-        annotations = [b.annot_sort for b in binder.binds if b.annot_sort is not None]
-        premises, values = split(annotations)
-        for argument in binder.scoped:
-            premises.append(
-                Premise(judgment=judgment(argument.sort), after=tuple(hypotheses))
-            )
-        rules.append(
-            Rule(
-                id=ConstructorId.derive("signature", signature.name, binder.name),
-                name=binder.name,
-                premises=tuple(premises),
-                conclusion=judgment(binder.codomain),
                 values=tuple(values),
             )
         )
@@ -3061,8 +3060,8 @@ def term_derivation(
 ) -> OpenDerivation:
     """The derivation of a structural term in its signature's presentation.
 
-    A constructor or binder node is a rule application, its data and
-    index arguments are values, and a bound variable is a hole.
+    A constructor node is a rule application, its data and index
+    arguments are values, and a bound variable is a hole.
 
     Parameters
     ----------
@@ -3167,12 +3166,10 @@ def term_derivation(
             continue
         argument = node.args[position]
         argument_sort = domain[position]
-        inner = scope
-        binder = signature.binders.get(node.op)
-        if binder is not None:
-            annotations = sum(1 for b in binder.binds if b.annot_sort is not None)
-            if position >= annotations:
-                inner = scope + tuple(b.sort for b in binder.binds)
+        inner = scope + tuple(
+            variable.sort
+            for variable in signature.constructor(node.op).bound_at(position)
+        )
         if signature.sorts[argument_sort].kind == "object":
             if not isinstance(argument, Term):
                 raise RuleError(f"{node.op!r} takes a term at position {position}")

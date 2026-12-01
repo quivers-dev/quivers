@@ -1,17 +1,20 @@
-"""Signatures: typed multi-sorted algebras with binders.
+"""Signatures: typed multi-sorted second-order algebras.
 
-A `Signature` is the runtime form of a ``signature { … }`` DSL
-declaration. It carries the sort table, constructor table, binder
-table, and (for graph-shaped signatures) vertex / edge kind tables.
+A `Signature` is the runtime form of a ``signature`` declaration. It
+carries the sort table, the constructor table, and, for graph-shaped
+signatures, the vertex and edge kind tables. Each argument of a
+constructor has a binding arity: the variables, of declared sorts, that
+are in scope in that argument and nowhere else. ``Let : Term, (x :
+Term).Term -> Term`` binds one variable in its second argument only.
 
-Terms over a signature are first-class Python values
-(`Term` instances): each carries the constructor / binder
-name and its positional arguments. The framework's encoder and
-decoder runtimes walk these records uniformly.
-
-The de-Bruijn discipline is enforced structurally: a ``BoundVar``
-term carries an integer index; binders push a fresh entry onto an
-implicit context Γ tracked by the encoder / decoder runtime.
+Terms over a signature are first-class Python values (`Term`
+instances): each carries the constructor name and its positional
+arguments. Variables are de Bruijn indices: ``BoundVar(i)`` refers to
+the ``i``-th enclosing bound variable, counting from the innermost.
+Bound variable names are display names, so alpha-equivalent terms are
+equal terms. The generated operations on terms (renaming, substitution,
+instantiation, free variables, equality, hashing, ordering, printing,
+and folds) are in `quivers.structural.binding`.
 
 All structured value types in this module are didactic
 `didactic.api.Model` records, matching the quivers
@@ -111,22 +114,111 @@ class Sort(dx.Model):
         return tuple(e.value for e in self.vocab)
 
 
+class BoundVariable(dx.Model):
+    """A variable an argument of a constructor binds.
+
+    The variable is in scope in exactly the argument that binds it. Its
+    name is used for display only: terms refer to it by de Bruijn index,
+    so two terms that differ only in the names of their bound variables
+    are the same term.
+
+    ``annotation`` is the position of an unbound argument of the same
+    constructor, before the binding argument, whose value annotates the
+    variable (a type annotation, for instance). The encoder and decoder
+    initialize the variable from it; substitution and equality ignore it.
+
+    Parameters
+    ----------
+    name : str
+        The display name.
+    sort : str
+        The variable's sort, an object sort of the signature.
+    annotation : int or None
+        The position of the annotating argument, if any.
+    """
+
+    name: str
+    sort: str
+    annotation: int | None = None
+
+
 class Constructor(dx.Model):
-    """A typed constructor symbol.
+    """A typed constructor symbol with a binding arity per argument.
+
+    A first-order constructor declares only ``domain``. A constructor
+    with binding also declares ``scopes``, one tuple of bound variables
+    per argument position, so ``Let : Term, (x : Term).Term -> Term``
+    has the scopes ``((), (x,))``: its second argument is in the scope
+    of one new variable of sort ``Term`` and its first is not. The last
+    variable of a scope is the innermost, de Bruijn index 0, inside the
+    argument. This is the second-order binding signature of Fiore,
+    Plotkin, and Turi.
 
     Parameters
     ----------
     name : str
         The constructor's name.
     domain : tuple of str
-        The sorts of its arguments, in order.
+        The sort of each argument, in order.
     codomain : str
         The sort it produces.
+    scopes : tuple of tuple of BoundVariable
+        Empty, or the variables each argument binds, one entry per
+        argument.
+    labels : tuple of str
+        Empty, or a display label per argument, ``""`` where none is
+        given; an annotation names its argument by label in source.
+
+    Raises
+    ------
+    didactic.api.ValidationError
+        If ``scopes`` or ``labels`` do not have one entry per argument,
+        or an annotation does not name an earlier unbound argument.
     """
 
     name: str
     domain: tuple[str, ...] = ()
     codomain: str = ""
+    scopes: tuple[tuple[BoundVariable, ...], ...] = ()
+    labels: tuple[str, ...] = ()
+
+    @dx.model_validator()
+    def _check_arities(self) -> None:
+        """Require one scope and label per argument and sound annotations.
+
+        Raises
+        ------
+        ValueError
+            If the tables have the wrong length, an annotation does not
+            name an earlier argument that binds nothing, or a scope binds
+            one name twice.
+        """
+        if self.scopes and len(self.scopes) != len(self.domain):
+            raise ValueError(
+                f"constructor {self.name!r}: {len(self.scopes)} scopes for "
+                f"{len(self.domain)} arguments"
+            )
+        if self.labels and len(self.labels) != len(self.domain):
+            raise ValueError(
+                f"constructor {self.name!r}: {len(self.labels)} labels for "
+                f"{len(self.domain)} arguments"
+            )
+        for position, scope in enumerate(self.scopes):
+            names = [variable.name for variable in scope]
+            if len(set(names)) != len(names):
+                raise ValueError(
+                    f"constructor {self.name!r}: argument {position} binds a name twice"
+                )
+            for variable in scope:
+                annotation = variable.annotation
+                if annotation is None:
+                    continue
+                if not 0 <= annotation < position or self.scopes[annotation]:
+                    raise ValueError(
+                        f"constructor {self.name!r}: the annotation of "
+                        f"{variable.name!r} must be an earlier argument that "
+                        "binds nothing"
+                    )
 
     @property
     def arity(self) -> int:
@@ -139,95 +231,86 @@ class Constructor(dx.Model):
         """
         return len(self.domain)
 
+    def bound_at(self, position: int) -> tuple[BoundVariable, ...]:
+        """The variables an argument binds.
 
-class BinderVarSpec(dx.Model):
-    """A scoped variable introduced by a binder.
+        Parameters
+        ----------
+        position : int
+            The argument position.
 
-    ``sort`` is the variable's own sort. ``annot_sort`` is the sort
-    of an optional *type annotation*, a sibling argument in the
-    enclosing Term that travels alongside the variable's embedding
-    in Γ. Used to track per-variable type information.
-
-    Parameters
-    ----------
-    var : str
-        The variable's name.
-    sort : str
-        Its sort.
-    annot_sort : str or None
-        The sort of its annotation, if any.
-    """
-
-    var: str
-    sort: str
-    annot_sort: str | None = None
-
-
-class BinderArgSpec(dx.Model):
-    """A scoped argument of a binder.
-
-    Parameters
-    ----------
-    arg : str
-        The argument's name.
-    sort : str
-        Its sort.
-    """
-
-    arg: str
-    sort: str
-
-
-class Binder(dx.Model):
-    """A binder constructor: introduces variables of given sorts into
-    the scope of given arguments.
-
-    Parameters
-    ----------
-    name : str
-        The binder's name.
-    binds : tuple of BinderVarSpec
-        The variables it introduces.
-    scoped : tuple of BinderArgSpec
-        The arguments in their scope.
-    codomain : str
-        The sort it produces.
-    """
-
-    name: str
-    binds: tuple[BinderVarSpec, ...] = ()
-    scoped: tuple[BinderArgSpec, ...] = ()
-    codomain: str = ""
+        Returns
+        -------
+        tuple of BoundVariable
+            Its scope, outermost first; empty for an unbound argument.
+        """
+        return self.scopes[position] if self.scopes else ()
 
     @property
-    def arity(self) -> int:
-        """The number of positional arguments of the binder in a `Term`.
-
-        Each annotated bound variable contributes one annotation
-        argument, and each scoped argument contributes one more.
+    def binding_arity(self) -> tuple[int, ...]:
+        """How many variables each argument binds.
 
         Returns
         -------
-        int
-            The arity.
+        tuple of int
+            One count per argument, zero for an unbound argument.
         """
-        n_annots = sum(1 for b in self.binds if b.annot_sort is not None)
-        return n_annots + len(self.scoped)
+        return tuple(len(self.bound_at(i)) for i in range(self.arity))
 
-    def domain(self) -> tuple[str, ...]:
-        """Positional sort sequence of the binder's arguments in the
-        enclosing `Term`: type-annotations for each annotated
-        bound variable (in declaration order, outer-context-evaluated),
-        followed by the scoped arguments (extended-context-evaluated).
+    @property
+    def binds_variables(self) -> bool:
+        """Whether some argument binds a variable.
 
         Returns
         -------
-        tuple[str, ...]
-            The sort name of each positional argument.
+        bool
+            ``True`` for a binding constructor.
         """
-        return tuple(
-            b.annot_sort for b in self.binds if b.annot_sort is not None
-        ) + tuple(a.sort for a in self.scoped)
+        return any(self.scopes)
+
+    def arity_text(self) -> str:
+        """The constructor's type as source writes it.
+
+        Returns
+        -------
+        str
+            ``A, (x : S).B -> C``, with a labeled argument as
+            ``(label : A)`` and an annotation as ``x : S : label``.
+        """
+        parts: list[str] = []
+        for position, sort in enumerate(self.domain):
+            scope = self.bound_at(position)
+            if scope:
+                variables = ", ".join(
+                    f"{v.name} : {v.sort}"
+                    + (
+                        f" : {self.label(v.annotation)}"
+                        if v.annotation is not None
+                        else ""
+                    )
+                    for v in scope
+                )
+                parts.append(f"({variables}).{sort}")
+            elif self.label(position):
+                parts.append(f"({self.label(position)} : {sort})")
+            else:
+                parts.append(sort)
+        return f"{', '.join(parts)} -> {self.codomain}".lstrip()
+
+    def label(self, position: int) -> str:
+        """The display label of an argument.
+
+        Parameters
+        ----------
+        position : int
+            The argument position.
+
+        Returns
+        -------
+        str
+            Its label, or ``""`` when it has none.
+        """
+        return self.labels[position] if self.labels else ""
 
 
 class VertexKind(dx.Model):
@@ -275,15 +358,16 @@ class EdgeKind(dx.Model):
 
 
 class Signature(dx.Model):
-    """A multi-sorted algebra signature with optional binders / graph
-    structure.
+    """A multi-sorted second-order signature, or a graph signature.
 
-    Sort, constructor, binder, vertex_kind and edge_kind tables are
-    represented as tuples of records (rather than dicts) so the
-    enclosing `dx.Model` keeps a schema-bearing layout. The
-    runtime exposes name-keyed tables (`sorts`, `constructors`, ...)
-    on top of those tuples, each built once per signature, and every
-    lookup through them takes constant time.
+    Sort, constructor, vertex_kind and edge_kind tables are represented
+    as tuples of records (rather than dicts) so the enclosing `dx.Model`
+    keeps a schema-bearing layout. The runtime exposes name-keyed tables
+    (`sorts`, `constructors`, ...) on top of those tuples, each built
+    once per signature, and every lookup through them takes constant
+    time. A constructor's arguments may bind variables (see
+    `Constructor`), so one table holds both first-order and binding
+    constructors.
 
     Parameters
     ----------
@@ -295,8 +379,6 @@ class Signature(dx.Model):
         Its sorts.
     constructors_t : tuple of Constructor
         Its constructors.
-    binders_t : tuple of Binder
-        Its binders.
     vertex_kinds_t : tuple of VertexKind
         Its vertex kinds, for a graph signature.
     edge_kinds_t : tuple of EdgeKind
@@ -307,7 +389,6 @@ class Signature(dx.Model):
     params: tuple[str, ...] = ()
     sorts_t: tuple[Sort, ...] = ()
     constructors_t: tuple[Constructor, ...] = ()
-    binders_t: tuple[Binder, ...] = ()
     vertex_kinds_t: tuple[VertexKind, ...] = ()
     edge_kinds_t: tuple[EdgeKind, ...] = ()
 
@@ -341,17 +422,6 @@ class Signature(dx.Model):
         return MappingProxyType({c.name: c for c in self.constructors_t})
 
     @cached_property
-    def binders(self) -> Mapping[str, Binder]:
-        """The binder declarations keyed by binder name.
-
-        Returns
-        -------
-        Mapping[str, Binder]
-            A read-only table, built once.
-        """
-        return MappingProxyType({b.name: b for b in self.binders_t})
-
-    @cached_property
     def vertex_kinds(self) -> Mapping[str, VertexKind]:
         """The graph vertex kinds keyed by kind name.
 
@@ -374,27 +444,34 @@ class Signature(dx.Model):
         return MappingProxyType({e.name: e for e in self.edge_kinds_t})
 
     @cached_property
-    def _binder_domains(self) -> Mapping[str, tuple[str, ...]]:
-        """The positional argument sorts of every binder, built once.
+    def variable_sorts(self) -> tuple[str, ...]:
+        """The sorts some argument binds a variable of, in sort order.
 
         Returns
         -------
-        Mapping[str, tuple[str, ...]]
-            A read-only table.
+        tuple of str
+            The sorts that have variables; a term of any other sort is
+            never a variable.
         """
-        return MappingProxyType({b.name: b.domain() for b in self.binders_t})
+        bound = {
+            variable.sort
+            for constructor in self.constructors_t
+            for scope in constructor.scopes
+            for variable in scope
+        }
+        return tuple(sort.name for sort in self.sorts_t if sort.name in bound)
 
     # ---- shape queries ----
 
     def is_inductive(self) -> bool:
-        """Whether the signature declares any constructor or binder.
+        """Whether the signature declares any constructor.
 
         Returns
         -------
         bool
             ``True`` when terms over the signature are inductive.
         """
-        return bool(self.constructors_t) or bool(self.binders_t)
+        return bool(self.constructors_t)
 
     def is_graph(self) -> bool:
         """Whether the signature declares both vertex and edge kinds.
@@ -406,27 +483,57 @@ class Signature(dx.Model):
         """
         return bool(self.vertex_kinds_t) and bool(self.edge_kinds_t)
 
+    def is_first_order(self) -> bool:
+        """Whether no constructor binds a variable.
+
+        Returns
+        -------
+        bool
+            ``True`` when every argument of every constructor is unbound.
+        """
+        return not any(c.binds_variables for c in self.constructors_t)
+
     def all_ops(self) -> Iterable[str]:
         """Iterate over every operation name of the signature.
 
         Yields
         ------
         str
-            Each constructor name in declaration order, then each
-            binder name in declaration order.
+            Each constructor name in declaration order.
         """
         for c in self.constructors_t:
             yield c.name
-        for b in self.binders_t:
-            yield b.name
 
-    def codomain_of(self, op: str) -> str:
-        """Return the codomain sort of a constructor or binder.
+    def constructor(self, op: str) -> Constructor:
+        """Return a constructor by name.
 
         Parameters
         ----------
         op : str
-            The constructor or binder name.
+            The constructor name.
+
+        Returns
+        -------
+        Constructor
+            Its declaration.
+
+        Raises
+        ------
+        KeyError
+            If no constructor of that name is declared.
+        """
+        constructor = self.constructors.get(op)
+        if constructor is None:
+            raise KeyError(f"signature {self.name!r}: op {op!r} is not a constructor")
+        return constructor
+
+    def codomain_of(self, op: str) -> str:
+        """Return the codomain sort of a constructor.
+
+        Parameters
+        ----------
+        op : str
+            The constructor name.
 
         Returns
         -------
@@ -436,49 +543,32 @@ class Signature(dx.Model):
         Raises
         ------
         KeyError
-            If ``op`` is neither a constructor nor a binder.
+            If ``op`` is not a constructor.
         """
-        constructor = self.constructors.get(op)
-        if constructor is not None:
-            return constructor.codomain
-        binder = self.binders.get(op)
-        if binder is not None:
-            return binder.codomain
-        raise KeyError(
-            f"signature {self.name!r}: op {op!r} not a constructor or binder"
-        )
+        return self.constructor(op).codomain
 
     def domain_of(self, op: str) -> tuple[str, ...]:
-        """Return the positional argument sorts of a constructor or binder.
+        """Return the positional argument sorts of a constructor.
 
         Parameters
         ----------
         op : str
-            The constructor or binder name.
+            The constructor name.
 
         Returns
         -------
         tuple[str, ...]
-            The sort of each positional argument; for a binder, as
-            given by `Binder.domain`.
+            The sort of each positional argument.
 
         Raises
         ------
         KeyError
-            If ``op`` is neither a constructor nor a binder.
+            If ``op`` is not a constructor.
         """
-        constructor = self.constructors.get(op)
-        if constructor is not None:
-            return constructor.domain
-        domain = self._binder_domains.get(op)
-        if domain is not None:
-            return domain
-        raise KeyError(
-            f"signature {self.name!r}: op {op!r} not a constructor or binder"
-        )
+        return self.constructor(op).domain
 
-    def is_binder(self, op: str) -> bool:
-        """Whether an operation name is a binder of the signature.
+    def binds_variables(self, op: str) -> bool:
+        """Whether some argument of a constructor binds a variable.
 
         Parameters
         ----------
@@ -488,9 +578,10 @@ class Signature(dx.Model):
         Returns
         -------
         bool
-            ``True`` when a binder of that name is declared.
+            ``True`` for a declared binding constructor.
         """
-        return op in self.binders
+        constructor = self.constructors.get(op)
+        return constructor is not None and constructor.binds_variables
 
     def sort_dim(self, sort: str) -> int | None:
         """Return the declared embedding dimension of a sort or vertex kind.
@@ -1015,7 +1106,7 @@ def _scopes(signature: Signature, op: str) -> tuple[tuple[str, int], ...]:
     signature : Signature
         The signature.
     op : str
-        A constructor or binder.
+        A constructor.
 
     Returns
     -------
@@ -1028,18 +1119,11 @@ def _scopes(signature: Signature, op: str) -> tuple[tuple[str, int], ...]:
         If the operation is not declared.
     """
     constructor = signature.constructors.get(op)
-    if constructor is not None:
-        return tuple((sort, 0) for sort in constructor.domain)
-    binder = signature.binders.get(op)
-    if binder is None:
+    if constructor is None:
         raise SubstitutionError(
-            f"op {op!r} is not a constructor or binder of signature {signature.name!r}"
+            f"op {op!r} is not a constructor of signature {signature.name!r}"
         )
-    count = len(binder.binds)
-    annotations = tuple(
-        (b.annot_sort, 0) for b in binder.binds if b.annot_sort is not None
-    )
-    return annotations + tuple((a.sort, count) for a in binder.scoped)
+    return tuple(zip(constructor.domain, constructor.binding_arity, strict=True))
 
 
 def substitute(term: Term, substitution: Substitution, signature: Signature) -> Term:
@@ -1210,9 +1294,7 @@ __all__ = [
     "SortVocabEntry",
     "Sort",
     "Constructor",
-    "BinderVarSpec",
-    "BinderArgSpec",
-    "Binder",
+    "BoundVariable",
     "VertexKind",
     "EdgeKind",
     "Signature",

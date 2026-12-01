@@ -8,9 +8,8 @@ via the `_Tree` view, and emits a fully constructed AST node.
 from __future__ import annotations
 
 from quivers.dsl.ast_nodes import (
-    BinderArg,
-    BinderDecl,
-    BinderVar,
+    ArgumentDecl,
+    BoundVariableDecl,
     BundleDecl,
     CategoryDecl,
     CompositionDecl,
@@ -667,7 +666,6 @@ def _walk_signature_decl(t: _Tree, vid: str, line: int, col: int) -> SignatureDe
     params = tuple(t.text(c) for c in t.fields(vid, "params"))
     sorts: list[SortDecl] = []
     constructors: list[ConstructorDecl] = []
-    binders: list[BinderDecl] = []
     vertex_kinds: list[VertexKindDecl] = []
     edge_kinds: list[EdgeKindDecl] = []
     for child in t.positional(vid):
@@ -681,9 +679,10 @@ def _walk_signature_decl(t: _Tree, vid: str, line: int, col: int) -> SignatureDe
                 if t.kind(c) == "constructor_decl":
                     constructors.append(_walk_constructor_decl(t, c))
         elif ck == "signature_binders":
+            # TRANSITION: removed when the regenerated grammar lands.
             for b in t.positional(child):
                 if t.kind(b) == "binder_decl":
-                    binders.append(_walk_binder_decl(t, b))
+                    constructors.append(_walk_transitional_binder(t, b))
         elif ck == "signature_vertex_kinds":
             for v in t.positional(child):
                 if t.kind(v) == "vertex_kind_decl":
@@ -697,7 +696,6 @@ def _walk_signature_decl(t: _Tree, vid: str, line: int, col: int) -> SignatureDe
         params=params,
         sorts=tuple(sorts),
         constructors=tuple(constructors),
-        binders=tuple(binders),
         vertex_kinds=tuple(vertex_kinds),
         edge_kinds=tuple(edge_kinds),
         docs=_decl_docs(t, vid),
@@ -723,51 +721,100 @@ def _walk_sort_decl(t: _Tree, vid: str) -> SortDecl:
 
 def _walk_constructor_decl(t: _Tree, vid: str) -> ConstructorDecl:
     name = _field_text(t, vid, "name")
-    domain = tuple(t.text(d) for d in t.fields(vid, "domain"))
+    arguments = tuple(
+        _walk_constructor_argument(t, argument)
+        for argument in t.fields(vid, "arguments")
+    ) + tuple(
+        # TRANSITION: removed when the regenerated grammar lands.
+        ArgumentDecl(sort=t.text(d))
+        for d in t.fields(vid, "domain")
+    )
     codomain = _field_text(t, vid, "codomain")
     ln, cl = t.line_col(vid)
     return ConstructorDecl(
         name=name,
-        domain=domain,
+        arguments=arguments,
         codomain=codomain,
         line=ln,
         col=cl,
     )
 
 
-def _walk_binder_decl(t: _Tree, vid: str) -> BinderDecl:
-    name = _field_text(t, vid, "name")
-    binds_list: list[BinderVar] = []
+def _walk_transitional_binder(t: _Tree, vid: str) -> ConstructorDecl:
+    # TRANSITION: removed when the regenerated grammar lands.
+    variables = []
+    labels = []
     for b in t.fields(vid, "binds"):
-        annot_vid = t.field(b, "annot")
-        annot_sort_vid = t.field(b, "annot_sort")
-        binds_list.append(
-            BinderVar(
-                var=_field_text(t, b, "var"),
+        annot = t.field(b, "annot")
+        annot_sort = t.field(b, "annot_sort")
+        variables.append(
+            BoundVariableDecl(
+                name=_field_text(t, b, "var"),
                 sort=_field_text(t, b, "sort"),
-                annot=t.text(annot_vid) if annot_vid is not None else None,
-                annot_sort=(
-                    t.text(annot_sort_vid) if annot_sort_vid is not None else None
-                ),
+                annotation=t.text(annot) if annot is not None else None,
             )
         )
+        if annot is not None and annot_sort is not None:
+            labels.append(ArgumentDecl(sort=t.text(annot_sort), label=t.text(annot)))
     scoped = tuple(
-        BinderArg(
-            arg=_field_text(t, a, "arg"),
-            sort=_field_text(t, a, "sort"),
-        )
+        ArgumentDecl(sort=_field_text(t, a, "sort"), binds=tuple(variables))
         for a in t.fields(vid, "scoped")
     )
-    codomain = _field_text(t, vid, "codomain")
     ln, cl = t.line_col(vid)
-    return BinderDecl(
-        name=name,
-        binds=tuple(binds_list),
-        scoped=scoped,
-        codomain=codomain,
+    return ConstructorDecl(
+        name=_field_text(t, vid, "name"),
+        arguments=(*labels, *scoped),
+        codomain=_field_text(t, vid, "codomain"),
         line=ln,
         col=cl,
     )
+
+
+def _walk_constructor_argument(t: _Tree, vid: str) -> ArgumentDecl:
+    """Read one argument arity: ``S``, ``(label : S)``, or ``(x : S).S``.
+
+    A parenthesized list without a following ``.`` and sort is a labeled
+    unbound argument, so it names exactly one sort.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The ``constructor_argument`` vertex.
+
+    Returns
+    -------
+    ArgumentDecl
+        The argument.
+
+    Raises
+    ------
+    ParseError
+        If a labeled argument lists more than one name or an annotation.
+    """
+    variables = tuple(
+        BoundVariableDecl(
+            name=_field_text(t, variable, "name"),
+            sort=_field_text(t, variable, "sort"),
+            annotation=(
+                t.text(annotation)
+                if (annotation := t.field(variable, "annotation")) is not None
+                else None
+            ),
+        )
+        for variable in t.fields(vid, "binds")
+    )
+    sort_vid = t.field(vid, "sort")
+    if sort_vid is not None:
+        return ArgumentDecl(sort=t.text(sort_vid), binds=variables)
+    if len(variables) != 1 or variables[0].annotation is not None:
+        ln, cl = t.line_col(vid)
+        raise ParseError(
+            f"line {ln}, col {cl}: a labeled argument is written `(label : Sort)`; "
+            "an argument that binds variables is written `(x : Sort).Sort`"
+        )
+    return ArgumentDecl(sort=variables[0].sort, label=variables[0].name)
 
 
 def _walk_vertex_kind_decl(t: _Tree, vid: str) -> VertexKindDecl:

@@ -50,7 +50,6 @@ from quivers.dsl.ast_nodes.qiec import QiecBinder, QiecValueParameter
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.program_steps import DrawArg, ProgramStep
 from quivers.dsl.ast_nodes.structural import (
-    BinderDecl,
     ConstructorDecl,
     EdgeKindDecl,
     EncoderInitRule,
@@ -527,7 +526,6 @@ class SignatureDecl(Statement):
     params: tuple[str, ...] = ()
     sorts: tuple[SortDecl, ...] = ()
     constructors: tuple[ConstructorDecl, ...] = ()
-    binders: tuple[BinderDecl, ...] = ()
     vertex_kinds: tuple[VertexKindDecl, ...] = ()
     edge_kinds: tuple[EdgeKindDecl, ...] = ()
     docs: tuple[str, ...] = ()

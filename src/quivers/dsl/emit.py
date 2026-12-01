@@ -221,8 +221,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecValue,
 )
 from quivers.dsl.ast_nodes.structural import (
-    BinderDecl,
-    BinderVar,
+    ArgumentDecl,
     ConstructorDecl,
     EdgeKindDecl,
     EncoderInitRule,
@@ -1969,10 +1968,6 @@ def _emit_signature(decl: SignatureDecl, indent: int) -> str:
         lines.append(f"{pad1}constructors")
         for ctor in decl.constructors:
             lines.append(_emit_constructor_decl(ctor, indent + 2))
-    if decl.binders:
-        lines.append(f"{pad1}binders")
-        for binder in decl.binders:
-            lines.append(_emit_binder_decl(binder, indent + 2))
     if decl.vertex_kinds:
         lines.append(f"{pad1}vertex_kinds")
         for vk in decl.vertex_kinds:
@@ -1991,40 +1986,27 @@ def _emit_sort_decl(sort: SortDecl, indent: int) -> str:
 
 
 def _emit_constructor_decl(ctor: ConstructorDecl, indent: int) -> str:
-    if ctor.domain:
-        domain = ", ".join(ctor.domain)
+    if ctor.arguments:
+        domain = ", ".join(_emit_constructor_argument(a) for a in ctor.arguments)
         return f"{_pad(indent)}{ctor.name} : {domain} -> {ctor.codomain}"
     return f"{_pad(indent)}{ctor.name} : -> {ctor.codomain}"
 
 
-def _emit_binder_decl(binder: BinderDecl, indent: int) -> str:
-    if not binder.binds or not binder.scoped:
-        raise EmitError(
-            f"emit: binder {binder.name!r} requires bound and scoped arguments"
-        )
-    binds = ", ".join(_emit_binder_var(v) for v in binder.binds)
-    scoped = ", ".join(f"{a.arg} : {a.sort}" for a in binder.scoped)
-    return (
-        f"{_pad(indent)}{binder.name} : binds ({binds}) in ({scoped}) "
-        f"-> {binder.codomain}"
-    )
-
-
-def _emit_binder_var(var: BinderVar) -> str:
-    head = f"{var.var} : {var.sort}"
-    if var.annot_sort is not None:
-        if var.annot is None:
+def _emit_constructor_argument(argument: ArgumentDecl) -> str:
+    if argument.label is not None:
+        if argument.binds:
             raise EmitError(
-                f"emit: binder variable {var.var!r} has an annotation sort "
-                "but no annotation name"
+                f"emit: argument {argument.label!r} is labeled and binds variables"
             )
-        head = f"{head} : {var.annot} : {var.annot_sort}"
-    elif var.annot is not None:
-        raise EmitError(
-            f"emit: binder variable {var.var!r} has an annotation name "
-            "but no annotation sort"
-        )
-    return head
+        return f"({argument.label} : {argument.sort})"
+    if not argument.binds:
+        return argument.sort
+    binds = ", ".join(
+        f"{v.name} : {v.sort}"
+        + (f" : {v.annotation}" if v.annotation is not None else "")
+        for v in argument.binds
+    )
+    return f"({binds}).{argument.sort}"
 
 
 def _emit_vertex_kind_decl(vk: VertexKindDecl, indent: int) -> str:

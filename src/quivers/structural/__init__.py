@@ -1,6 +1,7 @@
 """Structural compression: signatures, encoders, decoders, losses.
 
 Runtime substrate for QVR signatures, encoders, decoders, and attached losses:
+second-order binding signatures with their generated term operations, and
 a uniform algebraic interface for compressing structured objects to
 fixed-length vectors and decoding them under a learned distribution.
 """
@@ -14,9 +15,7 @@ from quivers.structural.signature import (
     SortVocabEntry,
     Sort,
     Constructor,
-    BinderVarSpec,
-    BinderArgSpec,
-    Binder,
+    BoundVariable,
     VertexKind,
     EdgeKind,
     Signature,
@@ -30,6 +29,28 @@ from quivers.structural.signature import (
     SubstitutionError,
     free_indices,
     substitute,
+)
+from quivers.structural.binding import (
+    Abstraction,
+    BindingError,
+    Name,
+    NamedTerm,
+    Scoped,
+    SubstitutionAlgebra,
+    alpha_equal,
+    binder_arity,
+    check_term,
+    compare,
+    content_hash,
+    fold,
+    free_variables,
+    from_named,
+    instantiate,
+    rename,
+    show,
+    sort_key,
+    to_named,
+    weaken,
 )
 from quivers.structural.encoder import (
     BOUND_VAR_OP,
@@ -59,9 +80,7 @@ __all__ = [
     "SortVocabEntry",
     "Sort",
     "Constructor",
-    "BinderVarSpec",
-    "BinderArgSpec",
-    "Binder",
+    "BoundVariable",
     "VertexKind",
     "EdgeKind",
     "Signature",
@@ -75,6 +94,27 @@ __all__ = [
     "SubstitutionError",
     "free_indices",
     "substitute",
+    # binding
+    "Abstraction",
+    "BindingError",
+    "Name",
+    "NamedTerm",
+    "Scoped",
+    "SubstitutionAlgebra",
+    "alpha_equal",
+    "binder_arity",
+    "check_term",
+    "compare",
+    "content_hash",
+    "fold",
+    "free_variables",
+    "from_named",
+    "instantiate",
+    "rename",
+    "show",
+    "sort_key",
+    "to_named",
+    "weaken",
     # encoder
     "BOUND_VAR_OP",
     "PerOpMode",

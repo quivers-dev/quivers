@@ -14,8 +14,7 @@ A term over Σ has exactly one of three argument shapes at each
 position, determined by the codomain sort's kind:
 
 * **object**: the argument is a `Term` whose ``op`` is a
-  constructor of Σ, a binder of Σ, or the reserved built-in
-  ``"BoundVar"``.
+  constructor of Σ or the reserved built-in ``"BoundVar"``.
 * **data**: the argument is a raw Python value (string, int,
   float, …) consumed by the encoder's per-data-sort embedder.
 * **index**: the argument is a non-negative integer denoting a
@@ -28,16 +27,17 @@ The reserved ``"BoundVar"`` op is the built-in de-Bruijn reference:
 ``Term("BoundVar", (i,))`` at an object position reads the i-th
 in-scope variable's embedding from Γ.
 
-Binders thread a `Context` of in-scope variables: each entry
-records the variable's sort, its embedding, and the type term
-captured at binding. Compressing a binder constructor:
+Binding constructors thread a `Context` of in-scope variables: each
+entry records the variable's sort, its embedding, and the annotation
+term captured at binding. Compressing a constructor whose arguments
+bind variables visits its arguments in order. For each argument it:
 
-1. Compresses each of the binder's ``binds`` arguments in the
-   OUTER context.
-2. Synthesises a fresh variable embedding from each via the
-   encoder's ``var_init`` function.
-3. Pushes the new entries onto Γ and recurses on the ``scoped``
-   arguments under the extended context.
+1. Mints a fresh embedding for each variable the argument binds, via
+   the encoder's ``var_init`` function, from the embedding of the
+   variable's annotating argument when it has one.
+2. Pushes the new entries onto Γ and compresses the argument under
+   the extended context, so an unbound argument sees the outer
+   context.
 
 Graph-shaped signatures are compressed by `forward_graph`:
 per-vertex-kind ``init`` seeds initial embeddings, finitely many
@@ -71,9 +71,9 @@ from .signature import (
 BOUND_VAR_OP = "BoundVar"
 """The reserved op name of a bound-variable term.
 
-A `Term` whose ``op`` is this name refers to a variable a binder
-introduced. The signature compiler forbids it as a user-declared
-constructor or binder name.
+A `Term` whose ``op`` is this name refers to a variable a binding
+argument introduced. The signature compiler forbids it as a
+user-declared constructor name.
 """
 
 
@@ -99,7 +99,7 @@ class PerOpFn(ValueModel):
     Parameters
     ----------
     op : str
-        The constructor or binder name the function interprets.
+        The constructor name the function interprets.
     mode : PerOpMode
         How the function combines its children.
     args : tuple[str, ...]
@@ -144,10 +144,10 @@ def make_default_op_fn(
     concatenated child embeddings.
 
     ``arg_dims`` is the tuple of per-argument dimensions in the
-    order in which the children are passed to the function. For
-    binders this is ``(annot_dim_1, …, annot_dim_k, scoped_dim_1,
-    …, scoped_dim_m)``. A nullary operation gets a learned constant
-    vector instead of an MLP.
+    order in which the children are passed to the function, which is
+    the order of the constructor's arguments whether or not they bind
+    variables. A nullary operation gets a learned constant vector
+    instead of an MLP.
 
     Parameters
     ----------
@@ -255,11 +255,11 @@ class Encoder(nn.Module):
     sort_dims : dict[str, int]
         Per-sort embedding dimension.
     op_fns : dict[str, PerOpFn]
-        One entry per constructor and binder of Σ. The DSL compiler
+        One entry per constructor of Σ. The DSL compiler
         scaffolds defaults for omitted ops.
     var_init_fns : dict[tuple[str, str] | str, Callable]
-        Variable initialisers called at every binder to mint a fresh
-        embedding for each introduced variable. An annotated variable
+        Variable initialisers called at every binding argument to mint a
+        fresh embedding for each variable it introduces. An annotated variable
         is keyed by ``(var_sort, annot_sort)`` and receives the
         annotation's embedding; an unannotated one is keyed by
         ``var_sort`` and receives ``None``.
@@ -376,14 +376,15 @@ class Encoder(nn.Module):
                 )
             return ctx.var(idx)
 
-        if op in sig.binders:
-            return self._compress_binder(term, ctx)
-        if op in sig.constructors:
+        constructor = sig.constructors.get(op)
+        if constructor is not None and constructor.binds_variables:
+            return self._compress_binding(term, ctx)
+        if constructor is not None:
             return self._compress_constructor(term, ctx)
 
         raise RuntimeError(
-            f"encoder {self.name!r}: op {op!r} is not a constructor / "
-            f"binder of signature {sig.name!r} and is not the reserved "
+            f"encoder {self.name!r}: op {op!r} is not a constructor "
+            f"of signature {sig.name!r} and is not the reserved "
             f"BoundVar"
         )
 
@@ -541,54 +542,55 @@ class Encoder(nn.Module):
             f"(a position whose sort matches the codomain {codomain!r})"
         )
 
-    def _compress_binder(self, term: Term, ctx: Context) -> torch.Tensor:
-        sig = self.signature
-        binder = sig.binders[term.op]
-        if len(term.args) != binder.arity:
+    def _compress_binding(self, term: Term, ctx: Context) -> torch.Tensor:
+        """Compress a constructor some of whose arguments bind variables.
+
+        Each argument is compressed in the context extended by the
+        variables it binds, in order, so an unbound argument sees the
+        outer context. A bound variable's embedding is minted by
+        ``var_init`` from the embedding of its annotating argument, which
+        is an earlier unbound argument, or from nothing.
+
+        Parameters
+        ----------
+        term : Term
+            The application.
+        ctx : Context
+            The outer context.
+
+        Returns
+        -------
+        torch.Tensor
+            The embedding of the application.
+
+        Raises
+        ------
+        RuntimeError
+            If the arity is wrong or a variable initializer is missing.
+        """
+        cons = self.signature.constructors[term.op]
+        if len(term.args) != cons.arity:
             raise RuntimeError(
-                f"encoder {self.name!r}: binder {term.op!r} expects "
-                f"{binder.arity} arguments, got {len(term.args)}"
+                f"encoder {self.name!r}: constructor {term.op!r} expects "
+                f"{cons.arity} arguments, got {len(term.args)}"
             )
-
-        # The binder's positional args are: one annotation per
-        # annotated bound variable (outer-context), followed by the
-        # scoped args (extended-context). Walk them in this order.
-        annotated_binds = [b for b in binder.binds if b.annot_sort is not None]
-        n_annots = len(annotated_binds)
-        annot_args = term.args[:n_annots]
-        scoped_args = term.args[n_annots:]
-
-        # Compress the type annotations in the outer context.
-        annot_embeds: list[torch.Tensor] = []
-        for spec, arg in zip(annotated_binds, annot_args):
-            assert spec.annot_sort is not None
-            annot_embeds.append(self._compress_arg(arg, spec.annot_sort, ctx))
-
-        # Mint a fresh variable embedding for each bound variable.
-        # Annotated vars consult `var_init_fns[(annot_sort, var_sort)]`
-        # to map the annotation embedding to the new variable's
-        # embedding. Unannotated vars use `var_init_fns[var_sort]`
-        # applied to a fresh zero vector of the var's dim.
-        ctx_ext = ctx
-        annotated_iter = iter(zip(annotated_binds, annot_embeds, annot_args))
-        for spec in binder.binds:
-            if spec.annot_sort is not None:
-                ann_spec, e_annot, raw_annot = next(annotated_iter)
-                e_var = self._make_var(spec.sort, ann_spec.annot_sort, e_annot)
-                type_term = raw_annot if isinstance(raw_annot, Term) else None
-                ctx_ext = ctx_ext.push(spec.sort, e_var, type_term)
-            else:
-                e_var = self._make_var(spec.sort, None, None)
-                ctx_ext = ctx_ext.push(spec.sort, e_var, None)
-
-        # Compress the scoped args in the extended context.
-        scoped_embeds: list[torch.Tensor] = []
-        for spec, arg in zip(binder.scoped, scoped_args):
-            scoped_embeds.append(self._compress_arg(arg, spec.sort, ctx_ext))
-
-        # The per-op function takes a flat list of child embeddings
-        # in the order [annot_1, …, annot_k, scoped_1, …, scoped_m].
-        children = annot_embeds + scoped_embeds
+        children: list[torch.Tensor] = []
+        for position, (sort, arg) in enumerate(zip(cons.domain, term.args)):
+            inner = ctx
+            for variable in cons.bound_at(position):
+                if variable.annotation is not None:
+                    annotation = term.args[variable.annotation]
+                    e_var = self._make_var(
+                        variable.sort,
+                        cons.domain[variable.annotation],
+                        children[variable.annotation],
+                    )
+                    type_term = annotation if isinstance(annotation, Term) else None
+                else:
+                    e_var = self._make_var(variable.sort, None, None)
+                    type_term = None
+                inner = inner.push(variable.sort, e_var, type_term)
+            children.append(self._compress_arg(arg, sort, inner))
         rule = self._require_op_fn(term.op)
         return rule.fn(*children)
 
