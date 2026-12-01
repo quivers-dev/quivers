@@ -459,9 +459,9 @@ signature Binders
         Expr : object
     constructors
         Pair : Expr, Expr -> Expr
-    binders
-        Outer : binds (outer : Expr) in (body : Expr) -> Expr
-        Inner : binds (inner : Expr) in (body : Expr) -> Expr
+    constructors
+        Outer : (outer : Expr).Expr -> Expr
+        Inner : (inner : Expr).Expr -> Expr
 """
     )
     signature = authored.signatures["Binders"]

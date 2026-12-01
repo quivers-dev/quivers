@@ -49,8 +49,8 @@ def test_signature_block_parses_and_compiles():
             Const : Name -> Term
             App   : Term, Term -> Term
             Base  : Name -> Type
-        binders
-            Lam : binds (ty : Type) in (body : Term) -> Term
+        constructors
+            Lam : (ty : Type).Term -> Term
     """
     prog = loads(textwrap.dedent(src))
     assert "LF" in prog.signatures
@@ -60,8 +60,8 @@ def test_signature_block_parses_and_compiles():
     assert sig.sorts["Name"].kind == "data"
     assert "App" in sig.constructors
     assert sig.constructors["App"].domain == ("Term", "Term")
-    assert "Lam" in sig.binders
-    assert sig.binders["Lam"].binds[0].sort == "Type"
+    assert sig.binds_variables("Lam")
+    assert sig.constructors["Lam"].bound_at(0)[0].sort == "Type"
 
 
 def test_encoder_default_scaffold_compiles():
@@ -253,8 +253,8 @@ def test_undeclared_binder_var_sort_raises():
     signature S
         sorts
             Term : object [dim=16]
-        binders
-            Lam : binds (x : Unknown) in (body : Term) -> Term
+        constructors
+            Lam : (x : Unknown).Term -> Term
     """
     with pytest.raises(CompileError, match="undeclared sort"):
         loads(textwrap.dedent(src))
@@ -418,9 +418,9 @@ def test_per_pair_var_init_overrides():
             Name : data   [dim=8]
         constructors
             Base : Name -> Type
-        binders
-            Lam : binds (x : Term : ty : Type) in (body : Term) -> Term
-            All : binds (a : Type) in (body : Term) -> Term
+        constructors
+            Lam : (ty : Type), (x : Term : ty).Term -> Term
+            All : (a : Type).Term -> Term
 
     encoder C : S
         dim Term = 16
@@ -446,9 +446,9 @@ def test_binder_threads_de_bruijn_context():
             Const : Name -> Term
             App   : Term, Term -> Term
             Base  : Name -> Type
-        binders
+        constructors
             # `Lam` binds a Term-sorted variable annotated by a Type.
-            Lam : binds (x : Term : ty : Type) in (body : Term) -> Term
+            Lam : (ty : Type), (x : Term : ty).Term -> Term
 
     encoder C : STLC
         dim Term = 16
@@ -457,8 +457,11 @@ def test_binder_threads_de_bruijn_context():
     prog = loads(textwrap.dedent(src))
     C = prog.encoders["C"]
     sig = prog.signatures["STLC"]
-    # Verify the binder's annot_sort plumbing.
-    assert sig.binders["Lam"].binds[0].annot_sort == "Type"
+    # Verify the bound variable's annotation plumbing.
+    lam = sig.constructors["Lam"]
+    variable = lam.bound_at(1)[0]
+    assert variable.annotation is not None
+    assert lam.domain[variable.annotation] == "Type"
     # \x:A. App(x, x): App takes two BoundVar(0)
     term = make_term(
         "Lam",

@@ -678,11 +678,6 @@ def _walk_signature_decl(t: _Tree, vid: str, line: int, col: int) -> SignatureDe
             for c in t.positional(child):
                 if t.kind(c) == "constructor_decl":
                     constructors.append(_walk_constructor_decl(t, c))
-        elif ck == "signature_binders":
-            # TRANSITION: removed when the regenerated grammar lands.
-            for b in t.positional(child):
-                if t.kind(b) == "binder_decl":
-                    constructors.append(_walk_transitional_binder(t, b))
         elif ck == "signature_vertex_kinds":
             for v in t.positional(child):
                 if t.kind(v) == "vertex_kind_decl":
@@ -724,10 +719,6 @@ def _walk_constructor_decl(t: _Tree, vid: str) -> ConstructorDecl:
     arguments = tuple(
         _walk_constructor_argument(t, argument)
         for argument in t.fields(vid, "arguments")
-    ) + tuple(
-        # TRANSITION: removed when the regenerated grammar lands.
-        ArgumentDecl(sort=t.text(d))
-        for d in t.fields(vid, "domain")
     )
     codomain = _field_text(t, vid, "codomain")
     ln, cl = t.line_col(vid)
@@ -735,36 +726,6 @@ def _walk_constructor_decl(t: _Tree, vid: str) -> ConstructorDecl:
         name=name,
         arguments=arguments,
         codomain=codomain,
-        line=ln,
-        col=cl,
-    )
-
-
-def _walk_transitional_binder(t: _Tree, vid: str) -> ConstructorDecl:
-    # TRANSITION: removed when the regenerated grammar lands.
-    variables = []
-    labels = []
-    for b in t.fields(vid, "binds"):
-        annot = t.field(b, "annot")
-        annot_sort = t.field(b, "annot_sort")
-        variables.append(
-            BoundVariableDecl(
-                name=_field_text(t, b, "var"),
-                sort=_field_text(t, b, "sort"),
-                annotation=t.text(annot) if annot is not None else None,
-            )
-        )
-        if annot is not None and annot_sort is not None:
-            labels.append(ArgumentDecl(sort=t.text(annot_sort), label=t.text(annot)))
-    scoped = tuple(
-        ArgumentDecl(sort=_field_text(t, a, "sort"), binds=tuple(variables))
-        for a in t.fields(vid, "scoped")
-    )
-    ln, cl = t.line_col(vid)
-    return ConstructorDecl(
-        name=_field_text(t, vid, "name"),
-        arguments=(*labels, *scoped),
-        codomain=_field_text(t, vid, "codomain"),
         line=ln,
         col=cl,
     )

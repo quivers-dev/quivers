@@ -50,8 +50,8 @@ signature MixedScope
         Read : Atom -> Expr
         AtomLeaf : -> Atom
         ExprLeaf : -> Expr
-    binders
-        Bind : binds (value : Atom) in (body : Expr) -> Expr
+    constructors
+        Bind : (value : Atom).Expr -> Expr
 
 interpret meaning [structure=cartesian, effects=[seed, view]] : MixedScope -> Real
     rule Merge = merge

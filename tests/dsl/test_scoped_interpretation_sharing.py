@@ -25,8 +25,8 @@ signature Scope
         Left : Expr -> Expr
         Right : -> Expr
         Fuse : Expr, Expr -> Expr
-    binders
-        Twice : binds (value : Expr) in (body : Expr) -> Expr
+    constructors
+        Twice : (value : Expr).Expr -> Expr
 
 interpret meaning [structure=cartesian, effects=[events]] : Scope -> Real
     rule Left = left

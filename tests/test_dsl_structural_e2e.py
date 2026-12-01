@@ -99,7 +99,9 @@ def test_example_compiles_and_registers_artifacts(program: Program) -> None:
     assert sig.sorts["Name"].kind == "data"
     assert sig.sorts["Name"].vocab_values == ("f", "x", "plus", "base")
     assert sig.constructors["App"].domain == ("Term", "Term")
-    assert sig.binders["Lam"].binds[0].annot_sort == "Type"
+    lam = sig.constructors["Lam"]
+    annotation = lam.bound_at(1)[0].annotation
+    assert annotation is not None and lam.domain[annotation] == "Type"
 
     enc, dec, losses = _artifacts(program)
     assert enc.name == "Enc"

@@ -285,7 +285,7 @@ def check_encoder_refusal() -> None:
         If a value is returned or the diagnostic differs.
     """
     wanted = (
-        "encoder 'fold': op 'Other' is not a constructor / binder of signature "
+        "encoder 'fold': op 'Other' is not a constructor of signature "
         "'Tree' and is not the reserved BoundVar"
     )
     try:
@@ -499,7 +499,7 @@ def check_decoder_replay() -> None:
         )
 
 
-TABLES = ("sorts", "constructors", "binders")
+TABLES = ("sorts", "constructors")
 """The name-keyed tables of a signature."""
 
 
