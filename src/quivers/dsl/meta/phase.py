@@ -25,6 +25,7 @@ from __future__ import annotations
 import re
 from collections import OrderedDict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from typing import Protocol
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -97,8 +98,6 @@ from quivers.dsl.meta.reflect import (
 )
 from quivers.dsl.meta.universe import MetaUniverse, MetaValueError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.incremental.engine import engine_identity
-from quivers.incremental.store import ArtifactStore
 from quivers.qiec.canonical import BUILTIN_TYPE_CONSTRUCTORS
 from quivers.qiec.content_hash import tagged_digest
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
@@ -1799,7 +1798,60 @@ meta module.
 LIBRARY_NAMESPACE = "meta-library"
 """The store namespace of checked meta-phase libraries."""
 
-_LIBRARY_STORE: ContextVar[ArtifactStore | None] = ContextVar(
+
+class LibraryStore(Protocol):
+    """A content-addressed store the checked library can persist in.
+
+    [`ArtifactStore`][quivers.incremental.store.ArtifactStore] is one.
+    """
+
+    @property
+    def root(self) -> Path:
+        """The store's directory."""
+        ...
+
+    def get(self, namespace: str, key: str) -> bytes | None:
+        """Read an entry's payload, or ``None`` when there is no entry.
+
+        Parameters
+        ----------
+        namespace : str
+            The namespace.
+        key : str
+            The key.
+
+        Returns
+        -------
+        bytes | None
+            The payload.
+        """
+        ...
+
+    def put(
+        self, namespace: str, key: str, payload: bytes, *, label: str = ""
+    ) -> dx.Model:
+        """Write an entry.
+
+        Parameters
+        ----------
+        namespace : str
+            The namespace.
+        key : str
+            The key.
+        payload : bytes
+            The payload.
+        label : str
+            A description of the entry.
+
+        Returns
+        -------
+        dx.Model
+            The written entry's record.
+        """
+        ...
+
+
+_LIBRARY_STORE: ContextVar[tuple[LibraryStore, str] | None] = ContextVar(
     "meta_library_store", default=None
 )
 _LIBRARY_CHECKS: dict[str, QiecModule] = {}
@@ -1807,57 +1859,64 @@ _LIBRARY_PERSISTED: set[tuple[Path, str]] = set()
 
 
 @contextmanager
-def persisting_meta_library(store: ArtifactStore) -> Iterator[ArtifactStore]:
+def persisting_meta_library(
+    store: LibraryStore, *, engine: str
+) -> Iterator[LibraryStore]:
     """Persist the checked meta-phase library in a store while in the block.
 
     Every meta phase run inside the block reads the checked library from the
     store, or checks it and writes it there, so a later process with the same
-    store reuses it instead of checking it again.
+    store and engine reuses it instead of checking it again.
 
     Parameters
     ----------
-    store : ArtifactStore
+    store : LibraryStore
         The store, usually the project's
         ([`ArtifactStore.for_project`][quivers.incremental.store.ArtifactStore.for_project]).
+    engine : str
+        The digest of the engine that checks the library
+        ([`engine_identity`][quivers.incremental.engine.engine_identity]);
+        an entry written under another engine is never read.
 
     Yields
     ------
-    ArtifactStore
+    LibraryStore
         The store.
     """
-    token = _LIBRARY_STORE.set(store)
+    token = _LIBRARY_STORE.set((store, engine))
     try:
         yield store
     finally:
         _LIBRARY_STORE.reset(token)
 
 
-def library_key() -> str:
+def library_key(engine: str) -> str:
     """The store key of the checked meta-phase library.
+
+    Parameters
+    ----------
+    engine : str
+        The digest of the engine that checks the library.
 
     Returns
     -------
     str
         The content-hash-domain digest, of kind ``meta-library-check``, of the
-        library's source digest and the engine identity
-        ([`engine_identity`][quivers.incremental.engine.engine_identity]), so an edit to the
-        library or a different engine misses every earlier entry.
+        library's source digest and the engine, so an edit to the library or a
+        different engine misses every earlier entry.
     """
     return tagged_digest(
         "meta-library-check",
-        {"library": meta_library().digest, "engine": engine_identity()},
+        {"library": meta_library().digest, "engine": engine},
     )
 
 
-def checked_library(store: ArtifactStore | None = None) -> QiecModule:
-    """The meta-phase library, checked once per process and per store.
+def checked_library() -> QiecModule:
+    """The meta-phase library, checked once per process.
 
-    Parameters
-    ----------
-    store : ArtifactStore | None
-        Where the checked library persists across processes; the store of
-        the enclosing `persisting_meta_library` block when ``None``, and the
-        process alone outside any block.
+    Inside a `persisting_meta_library` block the library is read from the
+    block's store when an earlier process wrote it there, and written there
+    otherwise.
 
     Returns
     -------
@@ -1871,26 +1930,32 @@ def checked_library(store: ArtifactStore | None = None) -> QiecModule:
     TypeError
         If the store's entry holds something other than a QIEC module.
     """
-    store = store if store is not None else _LIBRARY_STORE.get()
-    key = library_key()
-    checked = _LIBRARY_CHECKS.get(key)
-    if checked is None and store is not None:
-        payload = store.get(LIBRARY_NAMESPACE, key)
-        if payload is not None:
-            checked = _decode_library(payload)
-            _LIBRARY_PERSISTED.add((store.root, key))
-    if checked is None:
-        checked = _check_library()
-    _LIBRARY_CHECKS[key] = checked
-    if store is not None and (store.root, key) not in _LIBRARY_PERSISTED:
-        if store.get(LIBRARY_NAMESPACE, key) is None:
-            store.put(
-                LIBRARY_NAMESPACE,
-                key,
-                dumps(checked).encode("utf-8"),
-                label="checked meta-phase library",
-            )
-        _LIBRARY_PERSISTED.add((store.root, key))
+    persistence = _LIBRARY_STORE.get()
+    digest = meta_library().digest
+    checked = _LIBRARY_CHECKS.get(digest)
+    if persistence is None:
+        if checked is None:
+            checked = _check_library()
+            _LIBRARY_CHECKS[digest] = checked
+        return checked
+    store, engine = persistence
+    key = library_key(engine)
+    if (store.root, key) in _LIBRARY_PERSISTED and checked is not None:
+        return checked
+    payload = store.get(LIBRARY_NAMESPACE, key)
+    if payload is None:
+        if checked is None:
+            checked = _check_library()
+        store.put(
+            LIBRARY_NAMESPACE,
+            key,
+            dumps(checked).encode("utf-8"),
+            label="checked meta-phase library",
+        )
+    elif checked is None:
+        checked = _decode_library(payload)
+    _LIBRARY_CHECKS[digest] = checked
+    _LIBRARY_PERSISTED.add((store.root, key))
     return checked
 
 
@@ -1966,7 +2031,7 @@ def _check_meta_module(module: Module, *, file_path: str) -> QiecModule:
     key = tagged_digest(
         "meta-module-check",
         {
-            "library": library_key(),
+            "library": meta_library().digest,
             "file": file_path,
             "module": canonical_syntax(module),
         },
@@ -2290,6 +2355,7 @@ __all__ = [
     "LIBRARY_NAMESPACE",
     "META_FUEL",
     "GeneratedDeclaration",
+    "LibraryStore",
     "MetaExpansion",
     "StaticAssertion",
     "checked_library",

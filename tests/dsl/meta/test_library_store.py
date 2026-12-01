@@ -17,8 +17,9 @@ from quivers.dsl.meta import (
     checked_library,
     library_key,
     meta_library,
+    persisting_meta_library,
 )
-from quivers.incremental import ArtifactStore
+from quivers.incremental import ArtifactStore, engine_identity
 from quivers.qiec.module import QiecModule
 
 LATER_PROCESS = textwrap.dedent(
@@ -30,7 +31,7 @@ LATER_PROCESS = textwrap.dedent(
     from quivers.dsl import parse
     from quivers.dsl.meta import persisting_meta_library
     from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
-    from quivers.incremental import ArtifactStore
+    from quivers.incremental import ArtifactStore, engine_identity
     from quivers.qiec.execution import run_named
 
 
@@ -51,7 +52,8 @@ LATER_PROCESS = textwrap.dedent(
         let shown <- Shape.show(Box(2, 3))
         return shown
     '''
-    with persisting_meta_library(ArtifactStore(Path(sys.argv[1]))):
+    store = ArtifactStore(Path(sys.argv[1]))
+    with persisting_meta_library(store, engine=engine_identity()):
         module = lower_qvr_to_qiec(parse(source), file_path="shapes.qvr")
     print(run_named(module, "picture", ()).value)
     """
@@ -60,6 +62,12 @@ LATER_PROCESS = textwrap.dedent(
 
 def _store(tmp_path: Path) -> ArtifactStore:
     return ArtifactStore(tmp_path / "cache")
+
+
+def _checked(store: ArtifactStore, engine: str | None = None) -> QiecModule:
+    """Check the library inside a persisting block."""
+    with persisting_meta_library(store, engine=engine or engine_identity()):
+        return checked_library()
 
 
 def _fresh_process(monkeypatch: pytest.MonkeyPatch) -> list[int]:
@@ -82,11 +90,11 @@ def test_the_checked_library_is_written_under_its_key(
 ) -> None:
     store = _store(tmp_path)
     checks = _fresh_process(monkeypatch)
-    checked = checked_library(store)
+    checked = _checked(store)
     assert checks == [1]
     (entry,) = store.entries(LIBRARY_NAMESPACE)
-    assert entry.key == library_key()
-    assert checked_library(store) is checked
+    assert entry.key == library_key(engine_identity())
+    assert _checked(store) is checked
     assert checks == [1]
 
 
@@ -95,7 +103,7 @@ def test_a_later_process_reuses_the_persisted_library(
 ) -> None:
     store = _store(tmp_path)
     _fresh_process(monkeypatch)
-    checked_library(store)
+    _checked(store)
     source = Path(quivers.__file__).resolve().parents[1]
     environment = dict(os.environ, PYTHONPATH=str(source))
     completed = subprocess.run(
@@ -114,9 +122,9 @@ def test_a_persisted_library_is_read_without_checking(
 ) -> None:
     store = _store(tmp_path)
     _fresh_process(monkeypatch)
-    written = checked_library(store)
+    written = _checked(store)
     checks = _fresh_process(monkeypatch)
-    read = checked_library(store)
+    read = _checked(store)
     assert checks == []
     assert read == written
 
@@ -126,16 +134,13 @@ def test_another_engine_misses_the_persisted_library(
 ) -> None:
     store = _store(tmp_path)
     _fresh_process(monkeypatch)
-    checked_library(store)
-    original = library_key()
+    _checked(store)
     checks = _fresh_process(monkeypatch)
-    monkeypatch.setattr(phase, "engine_identity", lambda: "another engine")
-    assert library_key() != original
-    checked_library(store)
+    _checked(store, "another engine")
     assert checks == [1]
     assert {entry.key for entry in store.entries(LIBRARY_NAMESPACE)} == {
-        original,
-        library_key(),
+        library_key(engine_identity()),
+        library_key("another engine"),
     }
 
 
@@ -144,12 +149,12 @@ def test_an_edited_library_misses_the_persisted_library(
 ) -> None:
     store = _store(tmp_path)
     _fresh_process(monkeypatch)
-    checked_library(store)
-    original = library_key()
+    _checked(store)
+    original = library_key(engine_identity())
     checks = _fresh_process(monkeypatch)
     edited = meta_library().with_(digest="an edited library")
     monkeypatch.setattr(phase, "meta_library", lambda: edited)
-    assert library_key() != original
-    checked_library(store)
+    assert library_key(engine_identity()) != original
+    _checked(store)
     assert checks == [1]
     assert len(store.entries(LIBRARY_NAMESPACE)) == 2

@@ -68,6 +68,7 @@ from quivers.dsl.qiec_tooling import analyze_module
 from quivers.incremental.identity import IdentityError
 from quivers.incremental.queries import Input, Query, QueryCodec, QueryEngine
 from quivers.dsl.meta import persisting_meta_library
+from quivers.incremental.engine import engine_identity
 from quivers.incremental.store import ArtifactStore
 from quivers.qiec.content_hash import ModuleHashes, content_digest, module_hashes
 from quivers.qiec.effects import ComputationType
@@ -615,7 +616,11 @@ class ModuleBuild:
         """
         flat = self.program.get(key)
         store = self.engine.store
-        with nullcontext() if store is None else persisting_meta_library(store):
+        with (
+            nullcontext()
+            if store is None
+            else persisting_meta_library(store, engine=engine_identity())
+        ):
             analysis = analyze_module(
                 flat.module,
                 module_name=key,
