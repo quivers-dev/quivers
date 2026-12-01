@@ -19,11 +19,12 @@ from collections.abc import Sequence
 
 import didactic.api as dx
 
+from quivers._values import OPAQUE_BY_VALUE
+
 from quivers.dsl.notation.hygiene import variable_sorts
 from quivers.dsl.notation.table import (
     NotationTable,
     Production,
-    ShapeItem,
     SyntaxInfo,
     TemplateAbstraction,
     TemplateApply,
@@ -48,8 +49,8 @@ class _Binder(dx.Model):
 class _Operand(dx.Model):
     """What one operand hole matched."""
 
-    term: Term
-    binders: tuple[str, ...]
+    term: Term = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    binders: tuple[str, ...] = ()
 
 
 def _rename(
@@ -169,9 +170,7 @@ class _Matcher:
                 extended = (
                     *binders,
                     *(
-                        _Binder(
-                            name=name, visible=name in self.production.binder_holes
-                        )
+                        _Binder(name=name, visible=name in self.production.binder_holes)
                         for name in argument.names
                     ),
                 )
@@ -212,7 +211,7 @@ class _Printed(dx.Model):
 _IDENTIFIER_CHARS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
 )
-_GROUPING = frozenset("()[]{}\" ")
+_GROUPING = frozenset('()[]{}" ')
 
 
 def _join(left: str, right: str) -> str:
@@ -298,9 +297,12 @@ class _Printer:
                 chosen[item.text] = name
                 taken.append(name)
         text = ""
-        elements = production.elements
+        count = len(production.elements)
+        position = -1
         previous_role = ""
         for item in production.items:
+            if item.role != "space":
+                position += 1
             if item.role == "space":
                 text += item.text
                 previous_role = "space"
@@ -321,7 +323,10 @@ class _Printer:
             scope = names + tuple(chosen[name] for name in operand.binders)
             printed = self.print(operand.term, info, item.sort, scope)
             piece = printed.text
-            if printed.production and not self.allowed(production, item, elements, printed.production):
+            outer = (position == 0, position == count - 1)
+            if printed.production and not self.allowed(
+                production, outer, printed.production
+            ):
                 piece = f"({piece})"
             if previous_role == "operand":
                 text += " "
@@ -332,15 +337,13 @@ class _Printer:
     def allowed(
         self,
         parent: Production,
-        hole: ShapeItem,
-        elements: tuple[ShapeItem, ...],
+        outer: tuple[bool, bool],
         child: str,
     ) -> bool:
         inner = next(p for p in self.table.productions if p.qualified == child)
         if inner.fixity == "closed":
             return True
-        first = elements[0] is hole
-        last = elements[-1] is hole
+        first, last = outer
         if not first and not last:
             return True
         parent_level = self.table.level(parent)
@@ -349,21 +352,27 @@ class _Printer:
             return True
         if child_level != parent_level:
             return False
-        if first and parent.fixity in ("postfix", "infix") and (
-            parent.fixity == "postfix" or parent.assoc == "left"
+        if (
+            first
+            and parent.fixity in ("postfix", "infix")
+            and (parent.fixity == "postfix" or parent.assoc == "left")
         ):
             return inner.fixity == "postfix" or (
                 inner.fixity == "infix" and inner.assoc == "left"
             )
-        if last and parent.fixity in ("prefix", "infix") and (
-            parent.fixity == "prefix" or parent.assoc == "right"
+        if (
+            last
+            and parent.fixity in ("prefix", "infix")
+            and (parent.fixity == "prefix" or parent.assoc == "right")
         ):
             return inner.fixity == "prefix" or (
                 inner.fixity == "infix" and inner.assoc == "right"
             )
         return False
 
-    def constructor(self, term: Term, info: SyntaxInfo, names: tuple[str, ...]) -> _Printed:
+    def constructor(
+        self, term: Term, info: SyntaxInfo, names: tuple[str, ...]
+    ) -> _Printed:
         constructor = info.signature.constructors[term.op]
         local = split_module(term.op)[1]
         if not term.args:
@@ -372,7 +381,9 @@ class _Printer:
         for position, argument in enumerate(term.args):
             bound = constructor.bound_at(position)
             if not isinstance(argument, Term):
-                parts.append(f'"{argument}"' if isinstance(argument, str) else str(argument))
+                parts.append(
+                    f'"{argument}"' if isinstance(argument, str) else str(argument)
+                )
                 continue
             if bound:
                 taken = list(names)
@@ -386,7 +397,9 @@ class _Printer:
                 )
                 parts.append(f"{' '.join(fresh)}. {body.text}")
                 continue
-            parts.append(self.print(argument, info, constructor.domain[position], names).text)
+            parts.append(
+                self.print(argument, info, constructor.domain[position], names).text
+            )
         return _Printed(text=f"{local}({', '.join(parts)})")
 
 

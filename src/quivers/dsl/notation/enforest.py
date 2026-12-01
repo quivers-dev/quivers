@@ -28,6 +28,7 @@ import didactic.api as dx
 from quivers.dsl.notation.table import (
     NotationTable,
     Production,
+    ShapeItem,
     SyntaxInfo,
     fail,
 )
@@ -43,6 +44,12 @@ from quivers.qiec.names import split_module
 
 type SortKey = tuple[str, str] | None
 """A signature and one of its sorts, or ``None`` when not yet known."""
+
+type ReadingKey = tuple[str | int | ReadingKey, ...]
+"""A structural key of a reading."""
+
+type MemoKey = tuple[str | int | tuple[str, str] | None, ...]
+"""A memo key of the reader: the rule, its level or position, and a sort."""
 
 
 class ParseNode(dx.TaggedUnion, discriminator="kind"):
@@ -230,7 +237,7 @@ def _compatible(found: SortKey, required: SortKey) -> bool:
     return required is None or found is None or found == required
 
 
-def node_key(node: ParseNode) -> tuple[object, ...]:
+def node_key(node: ParseNode) -> ReadingKey:
     """A structural key of a reading, for telling readings apart.
 
     Parameters
@@ -240,7 +247,7 @@ def node_key(node: ParseNode) -> tuple[object, ...]:
 
     Returns
     -------
-    tuple[object, ...]
+    ReadingKey
         Equal for equal readings.
     """
     if isinstance(node, ParseUse):
@@ -257,7 +264,7 @@ def node_key(node: ParseNode) -> tuple[object, ...]:
     return ("ctor", node.op, tuple(_argument_key(a) for a in node.args))
 
 
-def _fill_key(fill: ParseFill) -> tuple[object, ...]:
+def _fill_key(fill: ParseFill) -> ReadingKey:
     if isinstance(fill, FillOperand):
         return node_key(fill.node)
     if isinstance(fill, FillBinder):
@@ -266,7 +273,7 @@ def _fill_key(fill: ParseFill) -> tuple[object, ...]:
     return ("data", fill.literal.start)
 
 
-def _argument_key(argument: ParseArgument) -> tuple[object, ...]:
+def _argument_key(argument: ParseArgument) -> ReadingKey:
     if isinstance(argument, ArgumentTerm):
         return node_key(argument.node)
     if isinstance(argument, ArgumentAbstraction):
@@ -288,7 +295,7 @@ def _keep(items: list[_Item]) -> list[_Item]:
     list[_Item]
         Without duplicates, two per span at most.
     """
-    seen: set[tuple[object, ...]] = set()
+    seen: set[tuple[int, SortKey, ReadingKey]] = set()
     counts: dict[tuple[int, SortKey], int] = {}
     kept: list[_Item] = []
     for end, node, sort in items:
@@ -314,7 +321,7 @@ class _Reader:
     ) -> None:
         self.tokens = tuple(tokens)
         self.context = context
-        self.memo: dict[tuple[object, ...], list[_Item]] = {}
+        self.memo: dict[MemoKey, list[_Item]] = {}
         self.furthest = 0
 
     # -- helpers ---------------------------------------------------------
@@ -388,7 +395,9 @@ class _Reader:
             if not _compatible(self.context.sort_of(production), sort):
                 continue
             fixity = production.fixity
-            if fixity == "prefix" or (fixity == "infix" and production.assoc == "right"):
+            if fixity == "prefix" or (
+                fixity == "infix" and production.assoc == "right"
+            ):
                 elements = production.elements
                 last = elements[-1]
                 last_sort = self.context.operand_sort(production, last.text)
@@ -452,7 +461,11 @@ class _Reader:
                         )
                         if not _compatible(node_sort, first_sort):
                             continue
-                        inner = elements[1:] if production.fixity == "postfix" else elements[1:-1]
+                        inner = (
+                            elements[1:]
+                            if production.fixity == "postfix"
+                            else elements[1:-1]
+                        )
                         for middle, fills in self.body(inner, start, production):
                             if production.fixity == "postfix":
                                 extended.append(
@@ -510,7 +523,11 @@ class _Reader:
                                 end,
                                 self.use(
                                     production,
-                                    (FillOperand(node=left), *fills, FillOperand(node=right)),
+                                    (
+                                        FillOperand(node=left),
+                                        *fills,
+                                        FillOperand(node=right),
+                                    ),
                                     position,
                                 ),
                                 self.context.sort_of(production),
@@ -524,16 +541,18 @@ class _Reader:
         token = self.token(position)
         line = getattr(token, "line", 0)
         col = getattr(token, "col", 0)
-        return ParseUse(production=production.qualified, fills=fills, line=line, col=col)
+        return ParseUse(
+            production=production.qualified, fills=fills, line=line, col=col
+        )
 
     def body(
-        self, elements: Sequence[object], position: int, production: Production
+        self, elements: Sequence[ShapeItem], position: int, production: Production
     ) -> list[tuple[int, tuple[ParseFill, ...]]]:
         """Read a production's tokens and inner holes from a position.
 
         Parameters
         ----------
-        elements : Sequence[object]
+        elements : Sequence[ShapeItem]
             The shape items between the outer operands.
         position : int
             Where to start.
@@ -547,9 +566,8 @@ class _Reader:
         """
         partial: list[tuple[int, tuple[ParseFill, ...]]] = [(position, ())]
         for element in elements:
-            assert hasattr(element, "role")
-            role = getattr(element, "role")
-            text = getattr(element, "text")
+            role = element.role
+            text = element.text
             following: list[tuple[int, tuple[ParseFill, ...]]] = []
             for at, fills in partial:
                 if role == "token":
@@ -605,7 +623,9 @@ class _Reader:
                             (
                                 position + 2,
                                 ParseConstructor(
-                                    op=self.context.flat_constructor(token), args=args, token=token
+                                    op=self.context.flat_constructor(token),
+                                    args=args,
+                                    token=token,
                                 ),
                                 (info.name, codomain),
                             )
@@ -627,8 +647,14 @@ class _Reader:
                 continue
             for end, fills in self.body(production.elements, position, production):
                 found.append(
-                    (end, self.use(production, fills, position), self.context.sort_of(production))
+                    (
+                        end,
+                        self.use(production, fills, position),
+                        self.context.sort_of(production),
+                    )
                 )
+        if not found:
+            self.reach(position)
         result = _keep(found)
         self.memo[key] = result
         return result
@@ -668,7 +694,9 @@ class _Reader:
                 if not info.is_object(argument_sort):
                     literal = inner.token(start)
                     if isinstance(literal, TokenLiteral):
-                        following.append((start + 1, (*args, ArgumentLiteral(literal=literal))))
+                        following.append(
+                            (start + 1, (*args, ArgumentLiteral(literal=literal)))
+                        )
                     else:
                         inner.reach(start)
                     continue
@@ -684,9 +712,17 @@ class _Reader:
                     if len(names) != len(bound) or not inner.word(cursor, "."):
                         inner.reach(cursor)
                         continue
-                    for end, body, _ in inner.expression(cursor + 1, (info.name, argument_sort)):
+                    for end, body, _ in inner.expression(
+                        cursor + 1, (info.name, argument_sort)
+                    ):
                         following.append(
-                            (end, (*args, ArgumentAbstraction(names=tuple(names), body=body)))
+                            (
+                                end,
+                                (
+                                    *args,
+                                    ArgumentAbstraction(names=tuple(names), body=body),
+                                ),
+                            )
                         )
                     continue
                 for end, node, _ in inner.expression(start, (info.name, argument_sort)):
@@ -789,9 +825,7 @@ def _uses(node: ParseNode) -> list[tuple[ParseUse, int, ParseNode]]:
     return found
 
 
-def _first_difference(
-    left: ParseNode, right: ParseNode
-) -> tuple[ParseNode, ParseNode]:
+def _first_difference(left: ParseNode, right: ParseNode) -> tuple[ParseNode, ParseNode]:
     """The outermost subreadings where two readings differ.
 
     Parameters
@@ -866,7 +900,7 @@ def production_of(use: ParseUse, table: NotationTable) -> Production:
 
 def _describe(token: ReadToken | None) -> str:
     if token is None:
-        return "the end of the quotation"
+        return "end of the quotation"
     if isinstance(token, TokenGroup):
         return "`(`"
     if isinstance(token, TokenAntiquote):
@@ -915,11 +949,12 @@ def enforest(
         raise fail("an empty quotation quotes nothing", file=file, line=line, col=col)
     strict = _Context(table, relaxed=False)
     reader = _Reader(tokens, strict)
+    partial = reader.expression(0, sort)
     readings = [
-        (node, found_sort)
-        for end, node, found_sort in reader.expression(0, sort)
-        if end == len(tokens)
+        (node, found_sort) for end, node, found_sort in partial if end == len(tokens)
     ]
+    for end, _, _ in partial:
+        reader.reach(end)
     if len(readings) > 1:
         first, second = _first_difference(readings[0][0], readings[1][0])
         at = first if isinstance(first, ParseUse) else second
@@ -937,11 +972,7 @@ def enforest(
         syntax, sort_name = found_sort if found_sort is not None else ("", "")
         return Reading(node=node, sort=sort_name, syntax=syntax)
     relaxed = _Reader(tokens, _Context(table, relaxed=True))
-    loose = [
-        node
-        for end, node, _ in relaxed.expression(0, sort)
-        if end == len(tokens)
-    ]
+    loose = [node for end, node, _ in relaxed.expression(0, sort) if end == len(tokens)]
     for candidate in loose:
         for use, _, operand in _uses(candidate):
             if not isinstance(operand, ParseUse):
@@ -969,8 +1000,7 @@ def enforest(
     stop_line = getattr(stop, "line", 0) or line
     stop_col = getattr(stop, "col", 0) if getattr(stop, "line", 0) else col
     raise fail(
-        f"the quotation does not read in the active notations: unexpected "
-        f"{_describe(stop)}",
+        f"the quotation does not read in the active notations at {_describe(stop)}",
         file=file,
         line=stop_line,
         col=stop_col,

@@ -248,7 +248,9 @@ def _split_dotted(atom: NotationAtom, table: NotationTable) -> list[ReadToken]:
     for index, segment in enumerate(atom.text.split(".")):
         if index:
             tokens.append(
-                TokenWord(text=".", start=byte, end=byte + 1, line=atom.line, col=column)
+                TokenWord(
+                    text=".", start=byte, end=byte + 1, line=atom.line, col=column
+                )
             )
             byte += 1
             column += 1
@@ -333,7 +335,12 @@ def read_tokens(
                 break
             tokens.extend(
                 _munch(
-                    run, table, start=item.start, line=item.line, col=item.col, file=file
+                    run,
+                    table,
+                    start=item.start,
+                    line=item.line,
+                    col=item.col,
+                    file=file,
                 )
             )
             index = following
@@ -412,7 +419,13 @@ def read_tokens(
         )
         tokens.extend(inner)
         tokens.append(
-            TokenWord(text=closer, start=item.end - 1, end=item.end, line=item.line, col=item.col)
+            TokenWord(
+                text=closer,
+                start=item.end - 1,
+                end=item.end,
+                line=item.line,
+                col=item.col,
+            )
         )
     return tuple(tokens)
 

@@ -17,6 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 
 import didactic.api as dx
 
+
 from quivers.dsl.ast_nodes import (
     LetExprCall,
     LetExprLiteral,
@@ -29,17 +30,20 @@ from quivers.dsl.ast_nodes import (
     QiecBinderPattern,
     QiecCallComputation,
     QiecComputation,
+    QiecComputationDecl,
     QiecConstructorPattern,
     QiecLiteralPattern,
     QiecLocalBinding,
     QiecNamePattern,
     QiecPattern,
+    QiecReturnComputation,
     QiecTypeApplication,
     QiecTypeExpr,
     QiecTypeName,
     QiecWildcardPattern,
     Statement,
     SyntaxDecl,
+    TestDecl,
 )
 from quivers.dsl.ast_nodes.notation import (
     NotationDecl,
@@ -72,7 +76,9 @@ from quivers.dsl.notation.table import (
     describe_notation,
     fail,
 )
+from quivers.dsl.notation.syntax_values import SyntaxValue
 from quivers.dsl.notation.tokens import read_quotation
+from quivers.dsl.parser.core import parse
 from quivers.qiec.names import member_name, split_module
 from quivers.structural.families import family_name, variable_name
 from quivers.structural.signature import Term
@@ -393,7 +399,9 @@ def core_pattern(core: CoreNode, *, file: str, line: int, col: int) -> QiecPatte
             constructor=variable_name(core.syntax, core.sort),
             arguments=(
                 QiecLiteralPattern(
-                    value=LetExprLiteral(value=core.index, integral=True, line=line, col=col),
+                    value=LetExprLiteral(
+                        value=core.index, integral=True, line=line, col=col
+                    ),
                     line=line,
                     col=col,
                 ),
@@ -494,7 +502,9 @@ class _Rewriter:
                     )
                 )
                 current = LetExprVar(
-                    name=name, line=antiquote.antiquote.line, col=antiquote.antiquote.col
+                    name=name,
+                    line=antiquote.antiquote.line,
+                    col=antiquote.antiquote.col,
                 )
             return current
 
@@ -510,14 +520,16 @@ class _Rewriter:
 
     def node(
         self,
-        node: object,
+        node: SyntaxValue,
         sink: list[tuple[str, QiecCallComputation]],
-    ) -> object:
+    ) -> SyntaxValue:
         if isinstance(node, tuple):
             return tuple(self.node(item, sink) for item in node)
         if not isinstance(node, dx.Model):
             return node
-        if isinstance(node, QiecAnnotatedValue) and isinstance(node.value, QiecQuotation):
+        if isinstance(node, QiecAnnotatedValue) and isinstance(
+            node.value, QiecQuotation
+        ):
             expected = self.program.sort_of_type(node.type_expr)
             return node.with_(value=self.quotation(node.value, expected, sink))
         if isinstance(node, QiecQuotation):
@@ -525,7 +537,9 @@ class _Rewriter:
         if isinstance(node, QiecQuotationPattern):
             active = node.notations if node.scoped else self.active
             quoted = read_quoted(node, self.program, active, None, file=self.file)
-            return core_pattern(quoted.core, file=self.file, line=node.line, col=node.col)
+            return core_pattern(
+                quoted.core, file=self.file, line=node.line, col=node.col
+            )
         if isinstance(node, QiecComputation):
             own: list[tuple[str, QiecCallComputation]] = []
             changes = self.fields(node, own)
@@ -544,8 +558,8 @@ class _Rewriter:
 
     def fields(
         self, node: dx.Model, sink: list[tuple[str, QiecCallComputation]]
-    ) -> dict[str, object]:
-        changes: dict[str, object] = {}
+    ) -> dict[str, SyntaxValue]:
+        changes: dict[str, SyntaxValue] = {}
         for name in type(node).__field_specs__:
             value = getattr(node, name)
             rewritten = self.node(value, sink)
@@ -567,7 +581,7 @@ def has_notation_surface(module: Module) -> bool:
     bool
         True when some statement or test holds notation surface.
     """
-    pending: list[object] = [*module.statements, *module.tests]
+    pending: list[SyntaxValue] = [*module.statements, *module.tests]
     while pending:
         node = pending.pop()
         if isinstance(
@@ -582,7 +596,10 @@ def has_notation_surface(module: Module) -> bool:
 
 
 def notation_program(
-    statements: Sequence[Statement], files: Mapping[str, str] | None = None, *, file: str
+    statements: Sequence[Statement],
+    files: Mapping[str, str] | None = None,
+    *,
+    file: str,
 ) -> NotationProgram:
     """The notations and signatures a program declares.
 
@@ -662,13 +679,26 @@ def expand_notation(module: Module, *, file_path: str) -> Module:
                     active = (*active, target)
             continue
         if isinstance(statement, NotationDecl):
-            program.table((statement.name,), file=file_path, line=statement.line, col=statement.col)
+            program.table(
+                (statement.name,),
+                file=file_path,
+                line=statement.line,
+                col=statement.col,
+            )
             continue
-        statements.append(_Rewriter(program, active, file=file_path).statement(statement))
-    tests = tuple(
-        _Rewriter(program, active, file=file_path).statement(test) for test in module.tests
-    )
-    return module.with_(statements=tuple(statements), tests=tests)
+        statements.append(
+            _Rewriter(program, active, file=file_path).statement(statement)
+        )
+    tests: list[TestDecl] = []
+    for test in module.tests:
+        rewriter = _Rewriter(program, active, file=file_path)
+        sink: list[tuple[str, QiecCallComputation]] = []
+        rewritten = rewriter.node(test, sink)
+        if sink:
+            rewriter.refuse_hoist(sink)
+        assert isinstance(rewritten, TestDecl)
+        tests.append(rewritten)
+    return module.with_(statements=tuple(statements), tests=tuple(tests))
 
 
 def describe_active(active: Sequence[str]) -> str:
@@ -696,5 +726,65 @@ __all__ = [
     "expand_notation",
     "has_notation_surface",
     "notation_program",
+    "parse_quotation",
+    "quote",
     "read_quoted",
 ]
+
+
+def parse_quotation(text: str) -> QiecQuotation:
+    """Read the text of a quotation's contents into its token tree.
+
+    Parameters
+    ----------
+    text : str
+        What stands between ``[|`` and ``|]``, on one line.
+
+    Returns
+    -------
+    QiecQuotation
+        The quotation, unscoped.
+
+    Raises
+    ------
+    ParseError
+        If the text is not a token tree.
+    """
+    module = parse(f"define __quoted() : Unit !{{}} =\n    return [| {text} |]\n")
+    (declaration,) = module.statements
+    assert isinstance(declaration, QiecComputationDecl)
+    body = declaration.body
+    assert isinstance(body, QiecReturnComputation)
+    assert isinstance(body.value, QiecQuotation)
+    return body.value
+
+
+def quote(
+    program: NotationProgram,
+    active: tuple[str, ...],
+    text: str,
+    *,
+    sort: SortKey = None,
+    file: str = "<quotation>",
+) -> Quoted:
+    """Read and expand the contents of a quotation.
+
+    Parameters
+    ----------
+    program : NotationProgram
+        The program's notations and signatures.
+    active : tuple[str, ...]
+        The flat names of the active notations.
+    text : str
+        The quotation's contents.
+    sort : SortKey
+        The sort it must build, if known.
+    file : str
+        The file, for diagnostics.
+
+    Returns
+    -------
+    Quoted
+        Its meaning and sort.
+    """
+    return read_quoted(parse_quotation(text), program, active, sort, file=file)

@@ -36,7 +36,7 @@ NOTATION_CODE = "qiec-notation"
 CONTEXT_TURNSTILE = "⊢"
 """The token that ends a quotation's context, as in ``[| x, y ⊢ x y |]``."""
 
-_SYMBOL_EXCLUDED = frozenset("()[]{}\"$#")
+_SYMBOL_EXCLUDED = frozenset('()[]{}"$#')
 """Characters a symbol token cannot contain: brackets, quotes, and the
 characters that open antiquotations and comments."""
 
@@ -44,7 +44,9 @@ _BRACKETS = frozenset({"[", "]", "{", "}"})
 """The bracket tokens a production may use; parentheses group."""
 
 
-def fail(message: str, *, file: str, line: int = 0, col: int = 0) -> QiecDiagnosticError:
+def fail(
+    message: str, *, file: str, line: int = 0, col: int = 0
+) -> QiecDiagnosticError:
     """A located notation diagnostic.
 
     Parameters
@@ -81,8 +83,10 @@ def is_word(text: str) -> bool:
     bool
         True for ``[A-Za-z_][A-Za-z0-9_]*``.
     """
-    return bool(text) and (text[0].isascii() and (text[0].isalpha() or text[0] == "_")) and all(
-        c.isascii() and (c.isalnum() or c == "_") for c in text
+    return (
+        bool(text)
+        and (text[0].isascii() and (text[0].isalpha() or text[0] == "_"))
+        and all(c.isascii() and (c.isalnum() or c == "_") for c in text)
     )
 
 
@@ -599,7 +603,9 @@ class _TemplateReader:
             )
         self.sorts[hole] = (role, sort)
 
-    def read(self, syntax: PatternSyntax, sort: str, scope: tuple[str, ...]) -> TemplateNode:
+    def read(
+        self, syntax: PatternSyntax, sort: str, scope: tuple[str, ...]
+    ) -> TemplateNode:
         signature = self.syntax.signature
         if syntax.kind == "leaf":
             leaf = syntax.leaf
@@ -752,7 +758,8 @@ def read_production(
     reader = _TemplateReader(production, syntax, holes, file)
     template_syntax = production.template
     if template_syntax.kind != "apply" and not (
-        template_syntax.kind == "name" and template_syntax.name in syntax.signature.constructors
+        template_syntax.kind == "name"
+        and template_syntax.name in syntax.signature.constructors
     ):
         raise fail(
             f"production `{production.name}`: the template is a constructor "
@@ -778,7 +785,9 @@ def read_production(
             before, text, after = _split_spacing(item.token)
             if not text:
                 items.append(
-                    ShapeItem(role="space", text=item.token, line=item.line, col=item.col)
+                    ShapeItem(
+                        role="space", text=item.token, line=item.line, col=item.col
+                    )
                 )
                 continue
             _check_token(text, item, file)
@@ -806,7 +815,9 @@ def read_production(
         role, hole_sort = assigned
         items.append(
             ShapeItem(
-                role="operand" if role == "operand" else ("binder" if role == "binder" else "data"),
+                role="operand"
+                if role == "operand"
+                else ("binder" if role == "binder" else "data"),
                 text=item.hole,
                 sort=hole_sort,
                 line=item.line,
@@ -985,7 +996,11 @@ class NotationTable(dx.Model):
         tuple[str, ...]
             The tokens that are not names.
         """
-        return tuple(sorted((t for t in self.tokens if not is_word(t)), key=lambda t: (-len(t), t)))
+        return tuple(
+            sorted(
+                (t for t in self.tokens if not is_word(t)), key=lambda t: (-len(t), t)
+            )
+        )
 
     @cached_property
     def reading_symbols(self) -> tuple[str, ...]:
@@ -1066,12 +1081,12 @@ class NotationTable(dx.Model):
         tuple[Production, ...]
             In activation order.
         """
-        return tuple(p for p in self.productions if p.syntax == syntax and p.sort == sort)
+        return tuple(
+            p for p in self.productions if p.syntax == syntax and p.sort == sort
+        )
 
 
-def _qualified_reference(
-    reference: str, notation: str, local: frozenset[str]
-) -> str:
+def _qualified_reference(reference: str, notation: str, local: frozenset[str]) -> str:
     """The qualified production a relation names.
 
     Parameters
@@ -1233,7 +1248,11 @@ def build_table(
 
     def tighter_than(level: int, path: tuple[int, ...]) -> set[int]:
         if level in path:
-            members = [productions[i].label for i in range(len(productions)) if level_of[i] == level]
+            members = [
+                productions[i].label
+                for i in range(len(productions))
+                if level_of[i] == level
+            ]
             first = next(i for i in range(len(productions)) if level_of[i] == level)
             raise fail(
                 f"the precedence relations form a cycle through {members[0]}",
@@ -1252,13 +1271,20 @@ def build_table(
 
     levels: list[Level] = []
     for number in range(len(roots)):
-        members = tuple(productions[i].qualified for i in range(len(productions)) if level_of[i] == number)
-        levels.append(Level(members=members, tighter=tuple(sorted(tighter_than(number, ())))))
+        members = tuple(
+            productions[i].qualified
+            for i in range(len(productions))
+            if level_of[i] == number
+        )
+        levels.append(
+            Level(members=members, tighter=tuple(sorted(tighter_than(number, ()))))
+        )
         members_of = [p for i, p in enumerate(productions) if level_of[i] == number]
         sides = {side for side in map(_side, members_of) if side is not None}
-        lone = any(
-            p.fixity == "infix" and p.assoc == "none" for p in members_of
-        ) and len(members_of) > 1
+        lone = (
+            any(p.fixity == "infix" and p.assoc == "none" for p in members_of)
+            and len(members_of) > 1
+        )
         if len(sides) > 1 or lone:
             first = members_of[0]
             raise fail(
@@ -1349,7 +1375,10 @@ def syntax_infos(signatures: Iterable[tuple[str, Signature]]) -> dict[str, Synta
     dict[str, SyntaxInfo]
         By flat name.
     """
-    return {name: SyntaxInfo(name=name, signature=signature) for name, signature in signatures}
+    return {
+        name: SyntaxInfo(name=name, signature=signature)
+        for name, signature in signatures
+    }
 
 
 ReferenceResolver = Callable[[str, int, int], tuple[str, ...]]

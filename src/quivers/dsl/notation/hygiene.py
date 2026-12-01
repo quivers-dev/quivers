@@ -34,6 +34,7 @@ from quivers.dsl.notation.enforest import (
     FillOperand,
     ParseAntiquote,
     ParseConstructor,
+    ParseFill,
     ParseName,
     ParseNode,
     ParseUse,
@@ -387,7 +388,9 @@ class _Expander:
         )
 
     def user_name(self, token: TokenName) -> SyntaxName:
-        return SyntaxName(text=token.text, scopes=self.use, line=token.line, col=token.col)
+        return SyntaxName(
+            text=token.text, scopes=self.use, line=token.line, col=token.col
+        )
 
     @staticmethod
     def leaf(literal: TokenLiteral) -> SyntaxLeaf:
@@ -403,7 +406,7 @@ class _Expander:
         self,
         template: TemplateNode,
         production: Production,
-        fills: dict[str, object],
+        fills: dict[str, ParseFill],
         expanded: dict[str, Syntax],
         introduced: tuple[int, int],
         use: ParseUse,
@@ -454,7 +457,7 @@ class _Expander:
         self,
         name: str,
         production: Production,
-        fills: dict[str, object],
+        fills: dict[str, ParseFill],
         introduced: tuple[int, int],
         use: ParseUse,
     ) -> SyntaxName:
@@ -574,7 +577,9 @@ class _Resolver:
                 args.append(
                     CoreBinding(
                         names=tuple(name.text for name in argument.names),
-                        body=self.resolve(argument.body, info, argument_sort, extended, inner),
+                        body=self.resolve(
+                            argument.body, info, argument_sort, extended, inner
+                        ),
                     )
                 )
                 continue
@@ -648,7 +653,9 @@ class _Resolver:
                     line=name.line,
                     col=name.col,
                 )
-            return CoreVariable(index=len(env) - 1 - position, syntax=info.name, sort=sort)
+            return CoreVariable(
+                index=len(env) - 1 - position, syntax=info.name, sort=sort
+            )
         if name.text in self.context and self.use_scope in effective:
             if sort not in variable_sorts(info):
                 raise fail(

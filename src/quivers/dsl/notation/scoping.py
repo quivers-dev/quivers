@@ -21,6 +21,7 @@ from collections.abc import Sequence
 
 import didactic.api as dx
 
+
 from quivers.dsl.ast_nodes import Statement, TestDecl
 from quivers.dsl.ast_nodes.notation import (
     NotationDecl,
@@ -32,6 +33,7 @@ from quivers.dsl.ast_nodes.notation import (
 from quivers.dsl.modules.identity import ModuleIdentity, flat_name
 from quivers.dsl.modules.interface import ModuleInterface
 from quivers.dsl.modules.resolve import CheckedModule
+from quivers.dsl.notation.syntax_values import SyntaxValue
 from quivers.dsl.notation.table import fail
 from quivers.qiec.names import member_name
 
@@ -143,7 +145,9 @@ class ModuleNotations:
                 return found
             for prefix in names:
                 if target.startswith(f"{prefix}."):
-                    entry = self.interfaces[resolved.module].get(target[len(prefix) + 1 :])
+                    entry = self.interfaces[resolved.module].get(
+                        target[len(prefix) + 1 :]
+                    )
                     if entry is not None and NOTATION_KIND in entry.kinds:
                         return (self.flat(entry.origin, entry.origin_name),)
             selected = {item.name for item in record.items or ()}
@@ -166,7 +170,9 @@ class ModuleNotations:
             col=col,
         )
 
-    def relation(self, notation: NotationDecl, relation: NotationRelation) -> NotationRelation:
+    def relation(
+        self, notation: NotationDecl, relation: NotationRelation
+    ) -> NotationRelation:
         """A relation with its other notations' productions named by flat name.
 
         Parameters
@@ -204,22 +210,24 @@ class ModuleNotations:
                 )
             return member_name(found[0], production)
 
-        return relation.with_(left=qualify(relation.left), right=qualify(relation.right))
+        return relation.with_(
+            left=qualify(relation.left), right=qualify(relation.right)
+        )
 
 
-def _scope_quotations(node: object, active: tuple[str, ...]) -> object:
+def _scope_quotations(node: SyntaxValue, active: tuple[str, ...]) -> SyntaxValue:
     """Record the active notations on every quotation below a node.
 
     Parameters
     ----------
-    node : object
+    node : SyntaxValue
         A syntax node, a tuple of them, or a leaf.
     active : tuple[str, ...]
         The active notations.
 
     Returns
     -------
-    object
+    SyntaxValue
         The node with its quotations scoped.
     """
     if isinstance(node, tuple):
@@ -229,7 +237,7 @@ def _scope_quotations(node: object, active: tuple[str, ...]) -> object:
         node = node.with_(notations=active, scoped=True)
     if not isinstance(node, dx.Model):
         return node
-    changes: dict[str, object] = {}
+    changes: dict[str, SyntaxValue] = {}
     for name in type(node).__field_specs__:
         value = getattr(node, name)
         scoped = _scope_quotations(value, active)
