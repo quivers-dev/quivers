@@ -181,7 +181,7 @@ def test_an_ill_sorted_law_is_refused_at_the_law() -> None:
 def test_an_operation_over_an_unknown_sort_is_refused() -> None:
     error = _refusal("theory T\n  operations\n    f : U -> U\n")
     assert "'U' is not a sort of the theory" in str(error)
-    assert (error.line, error.col) == (3, 4)
+    assert (error.line, error.col) == (3, 8)
 
 
 def test_a_reference_to_an_undeclared_theory_is_refused() -> None:

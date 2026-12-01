@@ -341,3 +341,51 @@ define module(signature : Int, implicit : Int) : Int !{} =
           (identifier))
         (let_var
           (identifier))))))
+
+================================================================================
+Signature with laws
+================================================================================
+
+signature Monoid
+    family T : Type
+    define unit() : T !{}
+    define plus(x : T, y : T) : T !{}
+    equations
+        left_unit : plus(unit, x) = x
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (signature_decl
+    (identifier)
+    (family_spec
+      (identifier)
+      (qiec_type_kind))
+    (computation_spec
+      (identifier)
+      (qiec_type_name
+        (identifier))
+      (qiec_effect_row
+        (qiec_effect_row_literal)))
+    (computation_spec
+      (identifier)
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_type_name
+        (identifier))
+      (qiec_effect_row
+        (qiec_effect_row_literal)))
+    (syntax_equations
+      (equation_decl
+        (identifier)
+        (object_term_application
+          (identifier)
+          (identifier)
+          (identifier))
+        (identifier)))))

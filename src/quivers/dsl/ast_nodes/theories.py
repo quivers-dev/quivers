@@ -197,18 +197,64 @@ class TheoryIncludeDecl(dx.Model):
     col: int = 0
 
 
+class TheoryBinderDecl(dx.Model):
+    """``a b : Ob``: names that range over one sort.
+
+    Parameters
+    ----------
+    names : tuple of str
+        The names bound.
+    sort : PatternSyntax
+        Their sort: a sort's name, or a dependent sort applied to earlier
+        names, ``Hom(a, b)``.
+    line, col : int
+        The source position.
+    """
+
+    names: tuple[str, ...]
+    sort: PatternSyntax
+    line: int = 0
+    col: int = 0
+
+
 class TheorySortDecl(dx.Model):
-    """A sort a theory declares.
+    """A sort a theory declares, ``Ob`` or ``Hom(a b : Ob)``.
 
     Parameters
     ----------
     name : str
         The sort's name.
+    parameters : tuple of TheoryBinderDecl
+        Its parameters, for a dependent sort.
     line, col : int
         The source position.
     """
 
     name: str
+    parameters: tuple[TheoryBinderDecl, ...] = ()
+    line: int = 0
+    col: int = 0
+
+
+class TheoryInputDecl(dx.Model):
+    """An input of an operation: a sort, ``(f : Hom(a, b))``, or ``{a b : Ob}``.
+
+    Parameters
+    ----------
+    names : tuple of str
+        The names of the inputs it declares, empty for one unnamed input.
+    sort : PatternSyntax
+        Their sort.
+    implicit : bool
+        Whether the inputs are implicit, inferred where the operation is
+        applied rather than written as arguments.
+    line, col : int
+        The source position.
+    """
+
+    names: tuple[str, ...] = ()
+    sort: PatternSyntax
+    implicit: bool = False
     line: int = 0
     col: int = 0
 
@@ -220,17 +266,17 @@ class TheoryOperationDecl(dx.Model):
     ----------
     name : str
         The operation's name.
-    inputs : tuple of str
-        The sort of each argument.
-    output : str
+    inputs : tuple of TheoryInputDecl
+        Its inputs, in order.
+    output : PatternSyntax
         The sort of its result.
     line, col : int
         The source position.
     """
 
     name: str
-    inputs: tuple[str, ...] = ()
-    output: str
+    inputs: tuple[TheoryInputDecl, ...] = ()
+    output: PatternSyntax
     line: int = 0
     col: int = 0
 
@@ -414,10 +460,12 @@ __all__ = [
     "ModelInterpretationDecl",
     "THEORY_STATEMENT_TYPES",
     "TheoryArgument",
+    "TheoryBinderDecl",
     "TheoryDecl",
     "TheoryExpr",
     "TheoryHiding",
     "TheoryIncludeDecl",
+    "TheoryInputDecl",
     "TheoryInstantiation",
     "TheoryOperationDecl",
     "TheoryParameterDecl",

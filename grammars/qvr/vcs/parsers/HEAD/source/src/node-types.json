@@ -18160,6 +18160,16 @@
           }
         ]
       },
+      "laws": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "syntax_equations",
+            "named": true
+          }
+        ]
+      },
       "name": {
         "multiple": false,
         "required": true,
@@ -19777,6 +19787,48 @@
     }
   },
   {
+    "type": "theory_binder",
+    "named": true,
+    "fields": {
+      "names": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "sort": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "object_term_application",
+            "named": true
+          },
+          {
+            "type": "object_term_instantiation",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "theory_decl",
     "named": true,
     "fields": {
@@ -19887,6 +19939,22 @@
     }
   },
   {
+    "type": "theory_explicit_input",
+    "named": true,
+    "fields": {
+      "binder": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "theory_binder",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "theory_hiding",
     "named": true,
     "fields": {
@@ -19930,6 +19998,22 @@
           },
           {
             "type": "theory_sum",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "theory_implicit_input",
+    "named": true,
+    "fields": {
+      "binder": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "theory_binder",
             "named": true
           }
         ]
@@ -20023,6 +20107,30 @@
           {
             "type": "identifier",
             "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "object_term_application",
+            "named": true
+          },
+          {
+            "type": "object_term_instantiation",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "theory_explicit_input",
+            "named": true
+          },
+          {
+            "type": "theory_implicit_input",
+            "named": true
           }
         ]
       },
@@ -20042,6 +20150,22 @@
         "types": [
           {
             "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "object_term_application",
+            "named": true
+          },
+          {
+            "type": "object_term_instantiation",
+            "named": true
+          },
+          {
+            "type": "string",
             "named": true
           }
         ]
@@ -20167,15 +20291,41 @@
     }
   },
   {
-    "type": "theory_sorts",
+    "type": "theory_sort",
     "named": true,
     "fields": {
-      "names": {
-        "multiple": true,
+      "name": {
+        "multiple": false,
         "required": true,
         "types": [
           {
             "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "theory_binder",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "theory_sorts",
+    "named": true,
+    "fields": {
+      "sorts": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "theory_sort",
             "named": true
           }
         ]

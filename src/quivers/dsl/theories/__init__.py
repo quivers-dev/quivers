@@ -33,6 +33,11 @@ from quivers.dsl.theories.carriers import (
     value_record,
 )
 from quivers.dsl.theories.classification import Verdict, classify
+from quivers.dsl.theories.instances import (
+    check_instance,
+    check_instance_view,
+    signature_theory,
+)
 from quivers.dsl.theories.layer import TheoryLayer, TheoryStatement, law_theory
 from quivers.dsl.theories.models import (
     MAX_ASSIGNMENTS,
@@ -111,6 +116,8 @@ __all__ = [
     "Verdict",
     "assemble",
     "build_local",
+    "check_instance",
+    "check_instance_view",
     "check_laws",
     "check_laws_hold",
     "check_rules",
@@ -138,6 +145,7 @@ __all__ = [
     "resolve_equation",
     "restricted",
     "signature_of",
+    "signature_theory",
     "sorts_of",
     "summed",
     "term_operations",

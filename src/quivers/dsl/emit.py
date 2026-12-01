@@ -50,12 +50,15 @@ from quivers.dsl.ast_nodes.meta import (
 from quivers.dsl.ast_nodes.judgments import JudgmentDecl
 from quivers.dsl.ast_nodes.theories import (
     ModelDecl,
+    TheoryBinderDecl,
     TheoryDecl,
     TheoryExpr,
     TheoryHiding,
+    TheoryInputDecl,
     TheoryInstantiation,
     TheoryRef,
     TheoryRenaming,
+    TheorySortDecl,
     TheorySum,
     ViewDecl,
 )
@@ -2160,18 +2163,26 @@ def _emit_module_expr(expr: ModuleExpr) -> str:
 def _emit_module_decl(decl: ModuleDecl, indent: int, prefix: str = "") -> str:
     head = f"{prefix}module {decl.name}"
     if decl.parameters:
-        head += "(" + ", ".join(
-            f"{item.name} : {_emit_signature_expr(item.signature)}"
-            for item in decl.parameters
-        ) + ")"
+        head += (
+            "("
+            + ", ".join(
+                f"{item.name} : {_emit_signature_expr(item.signature)}"
+                for item in decl.parameters
+            )
+            + ")"
+        )
     if decl.signature is not None:
-        head += (" :> " if decl.sealed else " : ") + _emit_signature_expr(decl.signature)
+        head += (" :> " if decl.sealed else " : ") + _emit_signature_expr(
+            decl.signature
+        )
     lines = _doc_lines(decl.docs, indent)
     if decl.definition is not None:
         lines.append(f"{_pad(indent)}{head} = {_emit_module_expr(decl.definition)}")
         return "\n".join(lines)
     if not decl.body:
-        raise EmitError(f"emit: module {decl.name!r} has neither a body nor a definition")
+        raise EmitError(
+            f"emit: module {decl.name!r} has neither a body nor a definition"
+        )
     lines.append(f"{_pad(indent)}{head}")
     lines.extend(_emit_statement(item, indent + 1) for item in decl.body)
     return "\n".join(lines)
@@ -2703,6 +2714,64 @@ def _emit_theory_expr(expression: TheoryExpr, nested: bool = False) -> str:
     return f"({text})" if nested else text
 
 
+def _emit_theory_binder(binder: TheoryBinderDecl) -> str:
+    """Render ``a b : Ob``.
+
+    Parameters
+    ----------
+    binder : TheoryBinderDecl
+        The binder.
+
+    Returns
+    -------
+    str
+        Its source text.
+    """
+    return f"{' '.join(binder.names)} : {_emit_object_term(binder.sort)}"
+
+
+def _emit_theory_sort(sort: TheorySortDecl) -> str:
+    """Render ``Ob`` or ``Hom(a b : Ob)``.
+
+    Parameters
+    ----------
+    sort : TheorySortDecl
+        The sort.
+
+    Returns
+    -------
+    str
+        Its source text.
+    """
+    if not sort.parameters:
+        return sort.name
+    return (
+        f"{sort.name}("
+        + ", ".join(_emit_theory_binder(b) for b in sort.parameters)
+        + ")"
+    )
+
+
+def _emit_theory_input(written: TheoryInputDecl) -> str:
+    """Render one input of an operation.
+
+    Parameters
+    ----------
+    written : TheoryInputDecl
+        The input.
+
+    Returns
+    -------
+    str
+        ``S``, ``(x : S)``, or ``{x : S}``.
+    """
+    sort = _emit_object_term(written.sort)
+    if not written.names:
+        return sort
+    body = f"{' '.join(written.names)} : {sort}"
+    return "{" + body + "}" if written.implicit else f"({body})"
+
+
 def _emit_theory(decl: TheoryDecl, indent: int) -> str:
     """Render a ``theory`` declaration.
 
@@ -2732,14 +2801,18 @@ def _emit_theory(decl: TheoryDecl, indent: int) -> str:
             f"{_emit_options(include.options)}"
         )
     if decl.sorts:
-        lines.append(f"{pad1}sorts " + ", ".join(s.name for s in decl.sorts))
+        lines.append(
+            f"{pad1}sorts " + ", ".join(_emit_theory_sort(s) for s in decl.sorts)
+        )
     if decl.operations:
         lines.append(f"{pad1}operations")
         pad2 = _pad(indent + 2)
         for operation in decl.operations:
-            inputs = ", ".join(operation.inputs)
+            inputs = ", ".join(_emit_theory_input(i) for i in operation.inputs)
             arrow = f"{inputs} -> " if inputs else "-> "
-            lines.append(f"{pad2}{operation.name} : {arrow}{operation.output}")
+            lines.append(
+                f"{pad2}{operation.name} : {arrow}{_emit_object_term(operation.output)}"
+            )
     if decl.equations or decl.assume_terminating:
         lines.append(f"{pad1}equations{_emit_options(decl.equation_options)}")
         pad2 = _pad(indent + 2)

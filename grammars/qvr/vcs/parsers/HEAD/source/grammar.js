@@ -2012,7 +2012,8 @@ module.exports = grammar({
 
     /* ``signature S`` declares a module type: its items are declarations,
      * and a family without constructors, a ``define`` without a body, or a
-     * deduction header without rules specifies an item abstractly.
+     * deduction header without rules specifies an item abstractly. An
+     * ``equations`` block states laws its computations satisfy.
      * ``signature S = T with family A = B`` names a refined signature. */
     signature_decl: $ => seq(
       optional(field('docs', $.doc_comment_group)),
@@ -2023,7 +2024,11 @@ module.exports = grammar({
         seq(
           $._newline,
           $._indent,
-          repeat1(choice(field('items', $._statement), $._newline)),
+          repeat1(choice(
+            field('items', $._statement),
+            field('laws', $.syntax_equations),
+            $._newline,
+          )),
           choice($._dedent, $._eof),
         ),
       ),
@@ -2376,8 +2381,23 @@ module.exports = grammar({
 
     theory_sorts: $ => seq(
       'sorts',
-      commaSep1(field('names', $.identifier)),
+      commaSep1(field('sorts', $.theory_sort)),
       $._newline,
+    ),
+
+    /* ``Ob`` or a dependent sort ``Hom(a b : Ob)``, whose parameters are
+     * typed by earlier sorts. */
+    theory_sort: $ => seq(
+      field('name', $.identifier),
+      optional(seq('(', commaSep1(field('parameters', $.theory_binder)), ')')),
+    ),
+
+    /* ``a b : Ob``: names and the sort they range over, which may apply a
+     * dependent sort to earlier names, ``f : Hom(a, b)``. */
+    theory_binder: $ => seq(
+      repeat1(field('names', $.identifier)),
+      ':',
+      field('sort', $._object_term),
     ),
 
     theory_operations: $ => seq(
@@ -2388,15 +2408,28 @@ module.exports = grammar({
       $._dedent,
     ),
 
-    /* ``mul : M, M -> M``; a constant is ``unit : -> M``. */
+    /* ``mul : M, M -> M``; a constant is ``unit : -> M``. An input may be
+     * named, ``(f : Hom(a, b))``, or implicit, ``{a b : Ob}``, so that later
+     * sorts can depend on it; ``comp : {a b c : Ob}, (f : Hom(a, b)),
+     * (g : Hom(b, c)) -> Hom(a, c)``. */
     theory_operation: $ => seq(
       field('name', $.identifier),
       ':',
-      optional(commaSep1(field('inputs', $.identifier))),
+      optional(commaSep1(field('inputs', $._theory_input))),
       '->',
-      field('output', $.identifier),
+      field('output', $._object_term),
       $._newline,
     ),
+
+    _theory_input: $ => choice(
+      $._object_term,
+      $.theory_explicit_input,
+      $.theory_implicit_input,
+    ),
+
+    theory_explicit_input: $ => seq('(', field('binder', $.theory_binder), ')'),
+
+    theory_implicit_input: $ => seq('{', field('binder', $.theory_binder), '}'),
 
     _theory_expr: $ => choice($._theory_term, $.theory_sum),
 

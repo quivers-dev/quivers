@@ -23,6 +23,7 @@ becomes the result's own declarations.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 
 from quivers.gat import (
@@ -30,8 +31,6 @@ from quivers.gat import (
     check_view,
     compose_span,
     composed_theory,
-    morphism_to_panproto,
-    render_term,
 )
 from quivers.gat.engine import Json
 from quivers.gat.errors import CompositionRefused, ViewRefused
@@ -42,7 +41,16 @@ from quivers.dsl.theories.presentation import (
     LocalPart,
     LocalSort,
     assemble,
+    operation_entries,
+    operation_inputs,
     operations_of,
+    rename_operation_entry,
+    rename_sort_entry,
+    rename_term,
+    sort_arguments,
+    sort_entries,
+    sort_head,
+    sort_parameters_of,
     sorts_of,
 )
 from quivers.dsl.theories.values import (
@@ -176,7 +184,7 @@ def _local_part(
     sort_names: Mapping[str, str],
     op_names: Mapping[str, str],
     keep_symbol: set[str],
-    rendered: Mapping[str, tuple[str, str]],
+    rendered: Mapping[str, tuple[Json, Json]],
 ) -> LocalPart:
     """The own declarations of a theory derived from ``value``.
 
@@ -192,7 +200,7 @@ def _local_part(
         The new name of each operation.
     keep_symbol : set of str
         The sorts and operations kept; the others are dropped.
-    rendered : mapping of str to (str, str)
+    rendered : mapping of str to (Json, Json)
         The new sides of each kept law of a moved origin, by flat name.
 
     Returns
@@ -200,7 +208,8 @@ def _local_part(
     LocalPart
         The derived theory's own declarations.
     """
-    ops = operations_of(value.theory)
+    sort_table = sort_entries(value.theory)
+    op_table = operation_entries(value.theory)
     sorts: list[LocalSort] = []
     operations: list[LocalOperation] = []
     laws: list[LocalLaw] = []
@@ -210,16 +219,23 @@ def _local_part(
         if member.kind == "sort" and member.name in keep_symbol:
             sorts.append(
                 LocalSort(
-                    name=sort_names[member.name], line=member.line, col=member.col
+                    name=sort_names[member.name],
+                    serialized=json.dumps(
+                        rename_sort_entry(sort_table[member.name], sort_names, op_names)
+                    ),
+                    line=member.line,
+                    col=member.col,
                 )
             )
         elif member.kind == "op" and member.name in keep_symbol:
-            _, inputs, output = ops[member.name]
             operations.append(
                 LocalOperation(
                     name=op_names[member.name],
-                    inputs=tuple(sort_names[s] for s in inputs),
-                    output=sort_names[output],
+                    serialized=json.dumps(
+                        rename_operation_entry(
+                            op_table[member.name], sort_names, op_names
+                        )
+                    ),
                     line=member.line,
                     col=member.col,
                 )
@@ -229,8 +245,7 @@ def _local_part(
             laws.append(
                 LocalLaw(
                     local=_moved_local(member, value),
-                    lhs=lhs,
-                    rhs=rhs,
+                    sides=json.dumps([lhs, rhs]),
                     oriented=member.kind == "rule",
                     line=member.line,
                     col=member.col,
@@ -320,14 +335,13 @@ def rename(
         sort_map=sort_names,
         op_renames=op_names,
     )
-    native = morphism_to_panproto(morphism)
-    rendered: dict[str, tuple[str, str]] = {}
+    rendered: dict[str, tuple[Json, Json]] = {}
     for member in value.members:
         if member.kind in ("eq", "rule") and member.origin in moved:
             lhs, rhs = law_terms(value, member.name)
             rendered[member.name] = (
-                native.apply_to_term(render_term(lhs), value.theory),
-                native.apply_to_term(render_term(rhs), value.theory),
+                rename_term(lhs, op_names),
+                rename_term(rhs, op_names),
             )
     local = _local_part(
         value, moved, sort_names, op_names, set(sorts) | set(ops), rendered
@@ -389,6 +403,48 @@ def _certify(
             )
 
 
+def _depending(value: TheoryValue, hidden: set[str]) -> set[str]:
+    """The sorts and operations whose signatures mention hidden symbols.
+
+    Parameters
+    ----------
+    value : TheoryValue
+        The theory.
+    hidden : set of str
+        Hidden sorts and operations.
+
+    Returns
+    -------
+    set of str
+        Every sort whose parameters, and every operation whose inputs or
+        output, mention a hidden symbol or one that does, transitively.
+    """
+    sort_table = sort_entries(value.theory)
+    op_table = operation_entries(value.theory)
+    closed = set(hidden)
+    changed = True
+    while changed:
+        changed = False
+        for name, entry in (*sort_table.items(), *op_table.items()):
+            if name in closed:
+                continue
+            if name in sort_table and entry is sort_table[name]:
+                expressions = [e for _, e in sort_parameters_of(entry)]
+            else:
+                expressions = [e for _, e, _ in operation_inputs(entry)]
+                if isinstance(entry, dict):
+                    expressions.append(entry.get("output"))
+            mentioned: set[str] = set()
+            for expression in expressions:
+                mentioned.add(sort_head(expression))
+                for argument in sort_arguments(expression):
+                    mentioned |= term_operations(argument)
+            if mentioned & closed:
+                closed.add(name)
+                changed = True
+    return closed - hidden
+
+
 def hide(
     value: TheoryValue,
     names: Sequence[tuple[str, int, int]],
@@ -436,10 +492,7 @@ def hide(
                 h_col,
             )
         hidden.add(hidden_name)
-    hidden_sorts = hidden & set(sorts)
-    for op, (_, inputs, output) in ops.items():
-        if hidden_sorts & {*inputs, output}:
-            hidden.add(op)
+    hidden |= _depending(value, hidden)
     fixed = [
         origin
         for origin in value.closure
@@ -449,13 +502,13 @@ def hide(
         )
     ]
     moved = (set(value.closure) - set(fixed)) | {value.name}
-    rendered: dict[str, tuple[str, str]] = {}
+    rendered: dict[str, tuple[Json, Json]] = {}
     for member in value.members:
         if member.kind in ("eq", "rule") and member.origin in moved:
             lhs, rhs = law_terms(value, member.name)
             if (term_operations(lhs) | term_operations(rhs)) & hidden:
                 continue
-            rendered[member.name] = (render_term(lhs), render_term(rhs))
+            rendered[member.name] = (lhs, rhs)
     keep = (set(sorts) | set(ops)) - hidden
     local = _local_part(
         value,
@@ -651,16 +704,23 @@ def instantiate(
             or _origin_in(provenance, generic, "sort", sort) in kept
         ):
             continue
-        sorts.append(LocalSort(name=sort, line=line, col=col))
+        sorts.append(
+            LocalSort(
+                name=sort,
+                serialized=json.dumps(sort_entries(flat)[sort]),
+                line=line,
+                col=col,
+            )
+        )
     operations: list[LocalOperation] = []
-    for op, (_, inputs, output) in operations_of(flat).items():
+    for op, entry in operation_entries(flat).items():
         if (
             _from_node(provenance, "op", op, "X")
             or _origin_in(provenance, generic, "op", op) in kept
         ):
             continue
         operations.append(
-            LocalOperation(name=op, inputs=inputs, output=output, line=line, col=col)
+            LocalOperation(name=op, serialized=json.dumps(entry), line=line, col=col)
         )
     laws: list[LocalLaw] = []
     law_kinds: tuple[tuple[SymbolKind, list[Json]], ...] = (
@@ -684,8 +744,7 @@ def instantiate(
             laws.append(
                 LocalLaw(
                     local=local,
-                    lhs=render_term(entry["lhs"]),
-                    rhs=render_term(entry["rhs"]),
+                    sides=json.dumps([entry["lhs"], entry["rhs"]]),
                     oriented=kind == "directed_eq",
                     line=member.line if member else line,
                     col=member.col if member else col,

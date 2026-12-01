@@ -8,10 +8,12 @@ from quivers.dsl.ast_nodes import (
     ModelDecl,
     ModelInterpretationDecl,
     TheoryArgument,
+    TheoryBinderDecl,
     TheoryDecl,
     TheoryExpr,
     TheoryHiding,
     TheoryIncludeDecl,
+    TheoryInputDecl,
     TheoryInstantiation,
     TheoryOperationDecl,
     TheoryParameterDecl,
@@ -176,6 +178,75 @@ def walk_theory_expression(t: _Tree, vid: str) -> TheoryExpr:
     raise ParseError(f"line {line}, col {col}: {kind} is not a theory expression")
 
 
+def _walk_binder(t: _Tree, vid: str) -> TheoryBinderDecl:
+    """Read ``a b : Ob``.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        A ``theory_binder`` vertex.
+
+    Returns
+    -------
+    TheoryBinderDecl
+        The binder.
+
+    Raises
+    ------
+    ParseError
+        If it has no sort.
+    """
+    line, col = t.line_col(vid)
+    sort = t.field(vid, "sort")
+    if sort is None:
+        raise ParseError(f"line {line}, col {col}: a binder needs a sort")
+    return TheoryBinderDecl(
+        names=tuple(t.text(n) for n in t.fields(vid, "names")),
+        sort=walk_object_term(t, sort),
+        line=line,
+        col=col,
+    )
+
+
+def _walk_input(t: _Tree, vid: str) -> TheoryInputDecl:
+    """Read one input of an operation.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        A sort, a ``theory_explicit_input``, or a ``theory_implicit_input``.
+
+    Returns
+    -------
+    TheoryInputDecl
+        The input.
+
+    Raises
+    ------
+    ParseError
+        If a named input has no binder.
+    """
+    kind = t.kind(vid)
+    line, col = t.line_col(vid)
+    if kind in ("theory_explicit_input", "theory_implicit_input"):
+        binder = t.field(vid, "binder")
+        if binder is None:
+            raise ParseError(f"line {line}, col {col}: an input needs a binder")
+        walked = _walk_binder(t, binder)
+        return TheoryInputDecl(
+            names=walked.names,
+            sort=walked.sort,
+            implicit=kind == "theory_implicit_input",
+            line=line,
+            col=col,
+        )
+    return TheoryInputDecl(sort=walk_object_term(t, vid), line=line, col=col)
+
+
 def walk_theory_decl(t: _Tree, vid: str, *, docs: tuple[str, ...] = ()) -> TheoryDecl:
     """Read a ``theory`` declaration.
 
@@ -226,18 +297,32 @@ def walk_theory_decl(t: _Tree, vid: str, *, docs: tuple[str, ...] = ()) -> Theor
         )
     sorts: list[TheorySortDecl] = []
     for block in t.fields(vid, "sorts"):
-        for name in t.fields(block, "names"):
-            s_line, s_col = t.line_col(name)
-            sorts.append(TheorySortDecl(name=t.text(name), line=s_line, col=s_col))
+        for sort in t.fields(block, "sorts"):
+            s_line, s_col = t.line_col(sort)
+            sorts.append(
+                TheorySortDecl(
+                    name=_field_text(t, sort, "name"),
+                    parameters=tuple(
+                        _walk_binder(t, b) for b in t.fields(sort, "parameters")
+                    ),
+                    line=s_line,
+                    col=s_col,
+                )
+            )
     operations: list[TheoryOperationDecl] = []
     for block in t.fields(vid, "operations"):
         for operation in t.fields(block, "operations"):
             o_line, o_col = t.line_col(operation)
+            output = t.field(operation, "output")
+            if output is None:
+                raise ParseError(f"line {o_line}, col {o_col}: an operation needs a sort")
             operations.append(
                 TheoryOperationDecl(
                     name=_field_text(t, operation, "name"),
-                    inputs=tuple(t.text(i) for i in t.fields(operation, "inputs")),
-                    output=_field_text(t, operation, "output"),
+                    inputs=tuple(
+                        _walk_input(t, i) for i in t.fields(operation, "inputs")
+                    ),
+                    output=walk_object_term(t, output),
                     line=o_line,
                     col=o_col,
                 )

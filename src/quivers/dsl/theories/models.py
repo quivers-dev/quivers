@@ -43,7 +43,12 @@ from quivers.dsl.theories.carriers import (
     _result_value,
     value_record,
 )
-from quivers.dsl.theories.presentation import operations_of, sorts_of
+from quivers.dsl.theories.presentation import (
+    is_dependent,
+    operations_of,
+    sort_parameters,
+    sorts_of,
+)
 from quivers.dsl.theories.values import (
     CheckedModel,
     CheckedView,
@@ -128,6 +133,40 @@ def _key(value: Value) -> str:
     return value.model_dump_json()
 
 
+def refuse_dependent(where: str, value: TheoryValue, line: int, col: int) -> None:
+    """Refuse a model of a theory with dependent sorts or implicit inputs.
+
+    Parameters
+    ----------
+    where : str
+        The model, for the refusal.
+    value : TheoryValue
+        Its theory.
+    line, col : int
+        Where the model is declared.
+
+    Raises
+    ------
+    TheoryError
+        If a sort of the theory takes parameters or an operation has an
+        implicit input: checking a finite model of such a theory needs
+        equations with variable contexts and models whose elements carry
+        their sort arguments, which panproto does not provide yet.
+    """
+    if not is_dependent(value.theory):
+        return
+    dependent = [s for s, params in sort_parameters(value.theory).items() if params]
+    raise TheoryError(
+        f"{where}: theory {value.name!r} has dependent sorts "
+        f"({', '.join(dependent) or 'implicit inputs'}); a finite model of a "
+        "dependent theory needs equations with variable contexts "
+        "(panproto/panproto#438) and fibered models (panproto/panproto#439), "
+        "which panproto does not provide yet",
+        line,
+        col,
+    )
+
+
 def interpreted_model(
     decl: ModelDecl, value: TheoryValue, module: QiecModule | None
 ) -> CheckedModel:
@@ -157,6 +196,7 @@ def interpreted_model(
         law of the theory fails in the model, with the assignment.
     """
     where = f"model {decl.name!r} of {value.name!r}"
+    refuse_dependent(where, value, decl.line, decl.col)
     sorts = list(sorts_of(value.theory))
     ops = operations_of(value.theory)
     given: dict[str, tuple[str, int, int]] = {}
@@ -484,6 +524,8 @@ def constructed_model(
     domain = registry[view.domain]
     codomain = registry[view.codomain]
     where = f"model {decl.name!r}"
+    refuse_dependent(where, domain, decl.line, decl.col)
+    refuse_dependent(where, codomain, decl.line, decl.col)
     if decl.construction == "reduct":
         if source.theory != codomain.name:
             raise TheoryError(
@@ -545,6 +587,7 @@ def constructed_model(
 
 
 __all__ = [
+    "refuse_dependent",
     "MAX_ASSIGNMENTS",
     "MAX_ELEMENTS",
     "MODEL_FUEL",

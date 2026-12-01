@@ -25,7 +25,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 import didactic.api as dx
+import json
+
 import panproto
+
 
 from quivers.gat import (
     ComposedTheory,
@@ -65,13 +68,28 @@ class LocalSort(dx.Model):
     ----------
     name : str
         The sort.
+    serialized : str
+        The sort in panproto's serialized shape, with its parameters.
     line, col : int
         Where it is declared.
     """
 
     name: str
+    serialized: str
     line: int = 0
     col: int = 0
+
+    @property
+    def entry(self) -> Json:
+        """The declaration in panproto's serialized shape.
+
+        Returns
+        -------
+        Json
+            The parsed `serialized` text.
+        """
+        value: Json = json.loads(self.serialized)
+        return value
 
 
 class LocalOperation(dx.Model):
@@ -81,19 +99,30 @@ class LocalOperation(dx.Model):
     ----------
     name : str
         The operation.
-    inputs : tuple of str
-        The sort of each argument.
-    output : str
-        The sort of its result.
+    serialized : str
+        The operation in panproto's serialized shape: its inputs, each with
+        a name, a sort expression, and whether it is implicit, and its
+        output sort expression.
     line, col : int
         Where it is declared.
     """
 
     name: str
-    inputs: tuple[str, ...] = ()
-    output: str
+    serialized: str
     line: int = 0
     col: int = 0
+
+    @property
+    def entry(self) -> Json:
+        """The declaration in panproto's serialized shape.
+
+        Returns
+        -------
+        Json
+            The parsed `serialized` text.
+        """
+        value: Json = json.loads(self.serialized)
+        return value
 
 
 class LocalLaw(dx.Model):
@@ -103,8 +132,8 @@ class LocalLaw(dx.Model):
     ----------
     local : str
         Its name as declared.
-    lhs, rhs : str
-        Its sides, in panproto's term syntax.
+    sides : str
+        Its two sides, as panproto serializes terms, in one JSON list.
     oriented : bool
         Whether it is a rule ``lhs ~> rhs``.
     line, col : int
@@ -112,11 +141,34 @@ class LocalLaw(dx.Model):
     """
 
     local: str
-    lhs: str
-    rhs: str
+    sides: str
     oriented: bool = False
     line: int = 0
     col: int = 0
+
+    @property
+    def lhs(self) -> Json:
+        """The left side.
+
+        Returns
+        -------
+        Json
+            The serialized term.
+        """
+        value: Json = json.loads(self.sides)[0]
+        return value
+
+    @property
+    def rhs(self) -> Json:
+        """The right side.
+
+        Returns
+        -------
+        Json
+            The serialized term.
+        """
+        value: Json = json.loads(self.sides)[1]
+        return value
 
 
 class LocalPart(dx.Model):
@@ -151,8 +203,303 @@ class LocalPart(dx.Model):
 
 
 # ---------------------------------------------------------------------------
-# panproto theories from parts
+# serialized sorts, operations, and terms
 # ---------------------------------------------------------------------------
+
+
+def sort_entry(name: str, parameters: Sequence[tuple[str, Json]] = ()) -> Json:
+    """A sort in panproto's serialized shape.
+
+    Parameters
+    ----------
+    name : str
+        The sort.
+    parameters : sequence of (str, Json)
+        Its parameters and their sort expressions, for a dependent sort.
+
+    Returns
+    -------
+    Json
+        The serialized sort.
+    """
+    return {
+        "name": name,
+        "params": [{"name": p, "sort": s} for p, s in parameters],
+        "kind": "Structural",
+        "closure": "Open",
+    }
+
+
+def operation_entry(
+    name: str, inputs: Sequence[tuple[str, Json, bool]], output: Json
+) -> Json:
+    """An operation in panproto's serialized shape.
+
+    Parameters
+    ----------
+    name : str
+        The operation.
+    inputs : sequence of (str, Json, bool)
+        Each input's name, sort expression, and whether it is implicit.
+    output : Json
+        The output sort expression.
+
+    Returns
+    -------
+    Json
+        The serialized operation.
+    """
+    return {
+        "name": name,
+        "inputs": [[n, s, "Yes" if implicit else "No"] for n, s, implicit in inputs],
+        "output": output,
+    }
+
+
+def sort_head(expression: Json) -> str:
+    """The sort a sort expression applies.
+
+    Parameters
+    ----------
+    expression : Json
+        A serialized sort expression: a name, or ``{"name", "args"}``.
+
+    Returns
+    -------
+    str
+        The sort's name.
+
+    Raises
+    ------
+    ValueError
+        If the value is not a sort expression.
+    """
+    if isinstance(expression, str):
+        return expression
+    if isinstance(expression, dict) and isinstance(expression.get("name"), str):
+        return str(expression["name"])
+    raise ValueError(f"not a serialized sort expression: {expression!r}")
+
+
+def sort_arguments(expression: Json) -> list[Json]:
+    """The argument terms of a sort expression.
+
+    Parameters
+    ----------
+    expression : Json
+        A serialized sort expression.
+
+    Returns
+    -------
+    list of Json
+        Its argument terms, empty for a plain sort.
+    """
+    if isinstance(expression, dict) and isinstance(expression.get("args"), list):
+        args = expression["args"]
+        assert isinstance(args, list)
+        return list(args)
+    return []
+
+
+def operation_inputs(entry: Json) -> list[tuple[str, Json, bool]]:
+    """Every input of a serialized operation.
+
+    Parameters
+    ----------
+    entry : Json
+        The operation in panproto's serialized shape.
+
+    Returns
+    -------
+    list of (str, Json, bool)
+        Each input's name, sort expression, and whether it is implicit.
+
+    Raises
+    ------
+    ValueError
+        If the entry is not an operation.
+    """
+    inputs = entry.get("inputs") if isinstance(entry, dict) else None
+    if not isinstance(inputs, list):
+        raise ValueError(f"not a serialized operation: {entry!r}")
+    found: list[tuple[str, Json, bool]] = []
+    for item in inputs:
+        if not isinstance(item, list | tuple) or len(item) != 3:
+            raise ValueError(f"not an operation input: {item!r}")
+        name, sort, implicit = item
+        if not isinstance(name, str):
+            raise ValueError(f"not an operation input: {item!r}")
+        found.append((name, sort, implicit == "Yes"))
+    return found
+
+
+def term_json(pattern: PatternArgument, where: str, line: int, col: int) -> Json:
+    """A checked first-order pattern as panproto serializes terms.
+
+    Parameters
+    ----------
+    pattern : PatternArgument
+        The pattern.
+    where : str
+        What the pattern belongs to, for the refusal.
+    line, col : int
+        Where it is written.
+
+    Returns
+    -------
+    Json
+        ``{"App": {"op", "args"}}`` for an application and ``{"Var"}`` for
+        a variable.
+
+    Raises
+    ------
+    TheoryError
+        If the pattern is not first order: a variable applied to arguments,
+        a bound variable, or a literal.
+    """
+    if isinstance(pattern, PatternApplication):
+        return {
+            "App": {
+                "op": pattern.op,
+                "args": [term_json(a, where, line, col) for a in pattern.args],
+            }
+        }
+    if isinstance(pattern, Metavariable):
+        if pattern.args:
+            raise TheoryError(
+                f"{where}: the variable {pattern.name!r} is applied to arguments; "
+                "the terms of a theory are first order",
+                line,
+                col,
+            )
+        return {"Var": pattern.name}
+    raise TheoryError(
+        f"{where}: {pattern!r} is not a term of the theory's operations; a theory's "
+        "terms are built from its operations and variables",
+        line,
+        col,
+    )
+
+
+def rename_term(term: Json, ops: Mapping[str, str]) -> Json:
+    """A serialized term with operations renamed.
+
+    Parameters
+    ----------
+    term : Json
+        The term.
+    ops : mapping of str to str
+        New names of operations; others keep theirs.
+
+    Returns
+    -------
+    Json
+        The renamed term.
+    """
+    if isinstance(term, dict):
+        application = term.get("App")
+        if isinstance(application, dict):
+            op = str(application.get("op"))
+            args = application.get("args")
+            return {
+                "App": {
+                    "op": ops.get(op, op),
+                    "args": [
+                        rename_term(a, ops)
+                        for a in (args if isinstance(args, list) else [])
+                    ],
+                }
+            }
+    return term
+
+
+def rename_sort_expression(
+    expression: Json, sorts: Mapping[str, str], ops: Mapping[str, str]
+) -> Json:
+    """A serialized sort expression with sorts and operations renamed.
+
+    Parameters
+    ----------
+    expression : Json
+        The sort expression.
+    sorts : mapping of str to str
+        New names of sorts.
+    ops : mapping of str to str
+        New names of operations.
+
+    Returns
+    -------
+    Json
+        The renamed expression.
+    """
+    head = sort_head(expression)
+    arguments = sort_arguments(expression)
+    if not arguments:
+        return sorts.get(head, head)
+    return {
+        "name": sorts.get(head, head),
+        "args": [rename_term(a, ops) for a in arguments],
+    }
+
+
+def rename_sort_entry(
+    entry: Json, sorts: Mapping[str, str], ops: Mapping[str, str]
+) -> Json:
+    """A serialized sort with sorts and operations renamed.
+
+    Parameters
+    ----------
+    entry : Json
+        The sort.
+    sorts : mapping of str to str
+        New names of sorts.
+    ops : mapping of str to str
+        New names of operations.
+
+    Returns
+    -------
+    Json
+        The renamed sort.
+    """
+    name = _sort_name(entry)
+    return sort_entry(
+        sorts.get(name, name),
+        [
+            (p, rename_sort_expression(s, sorts, ops))
+            for p, s in sort_parameters_of(entry)
+        ],
+    )
+
+
+def rename_operation_entry(
+    entry: Json, sorts: Mapping[str, str], ops: Mapping[str, str]
+) -> Json:
+    """A serialized operation with sorts and operations renamed.
+
+    Parameters
+    ----------
+    entry : Json
+        The operation.
+    sorts : mapping of str to str
+        New names of sorts.
+    ops : mapping of str to str
+        New names of operations.
+
+    Returns
+    -------
+    Json
+        The renamed operation.
+    """
+    name = str(entry["name"]) if isinstance(entry, dict) else ""
+    output = entry["output"] if isinstance(entry, dict) else None
+    return operation_entry(
+        ops.get(name, name),
+        [
+            (n, rename_sort_expression(s, sorts, ops), implicit)
+            for n, s, implicit in operation_inputs(entry)
+        ],
+        rename_sort_expression(output, sorts, ops),
+    )
 
 
 def _sort_name(entry: Json) -> str:
@@ -175,15 +522,42 @@ def _sort_name(entry: Json) -> str:
     """
     if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
         raise ValueError(f"not a serialized sort: {entry!r}")
-    name = entry["name"]
-    assert isinstance(name, str)
-    return name
+    return str(entry["name"])
+
+
+def sort_parameters_of(entry: Json) -> list[tuple[str, Json]]:
+    """The parameters of one serialized sort.
+
+    Parameters
+    ----------
+    entry : Json
+        The sort.
+
+    Returns
+    -------
+    list of (str, Json)
+        Each parameter's name and sort expression.
+
+    Raises
+    ------
+    ValueError
+        If the parameters are not serialized as panproto writes them.
+    """
+    params = entry.get("params", []) if isinstance(entry, dict) else []
+    if not isinstance(params, list):
+        raise ValueError(f"not serialized sort parameters: {params!r}")
+    found: list[tuple[str, Json]] = []
+    for param in params:
+        if not isinstance(param, dict) or not isinstance(param.get("name"), str):
+            raise ValueError(f"not a serialized sort parameter: {param!r}")
+        found.append((str(param["name"]), param.get("sort")))
+    return found
 
 
 def operation_signature(
     entry: Json,
 ) -> tuple[str, tuple[str, ...], tuple[str, ...], str]:
-    """Read a serialized operation.
+    """Read a serialized operation's explicit signature.
 
     Parameters
     ----------
@@ -193,33 +567,24 @@ def operation_signature(
     Returns
     -------
     tuple
-        Its name, its input names, its input sorts, and its output sort.
+        Its name, the names and sorts (by their head) of its explicit
+        inputs, which its applications take as arguments, and its output
+        sort's head. Implicit inputs are inferred where it is applied.
 
     Raises
     ------
     ValueError
         If the entry is not an operation.
     """
-    if not isinstance(entry, dict):
+    if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
         raise ValueError(f"not a serialized operation: {entry!r}")
-    name = entry.get("name")
-    output = entry.get("output")
-    inputs = entry.get("inputs")
-    if not isinstance(name, str) or not isinstance(output, str):
-        raise ValueError(f"not a serialized operation: {entry!r}")
-    if not isinstance(inputs, list):
-        raise ValueError(f"not a serialized operation: {entry!r}")
-    names: list[str] = []
-    sorts: list[str] = []
-    for item in inputs:
-        if not isinstance(item, list | tuple) or len(item) != 3:
-            raise ValueError(f"not an operation input: {item!r}")
-        input_name, input_sort = item[0], item[1]
-        if not isinstance(input_name, str) or not isinstance(input_sort, str):
-            raise ValueError(f"not an operation input: {item!r}")
-        names.append(input_name)
-        sorts.append(input_sort)
-    return name, tuple(names), tuple(sorts), output
+    explicit = [(n, s) for n, s, implicit in operation_inputs(entry) if not implicit]
+    return (
+        str(entry["name"]),
+        tuple(n for n, _ in explicit),
+        tuple(sort_head(s) for _, s in explicit),
+        sort_head(entry.get("output")),
+    )
 
 
 def sorts_of(theory: panproto.Theory) -> tuple[str, ...]:
@@ -238,10 +603,8 @@ def sorts_of(theory: panproto.Theory) -> tuple[str, ...]:
     return tuple(_sort_name(s) for s in theory.sorts)
 
 
-def operations_of(
-    theory: panproto.Theory,
-) -> dict[str, tuple[tuple[str, ...], tuple[str, ...], str]]:
-    """The operations of a theory.
+def sort_parameters(theory: panproto.Theory) -> dict[str, tuple[tuple[str, Json], ...]]:
+    """The parameters of each sort of a theory.
 
     Parameters
     ----------
@@ -251,7 +614,46 @@ def operations_of(
     Returns
     -------
     dict
-        Each operation's input names, input sorts, and output sort, by name.
+        Each sort's parameters as (name, serialized sort) pairs, empty for a
+        sort without parameters.
+    """
+    return {_sort_name(e): tuple(sort_parameters_of(e)) for e in theory.sorts}
+
+
+def is_dependent(theory: panproto.Theory) -> bool:
+    """Whether a theory has a sort with parameters or an implicit input.
+
+    Parameters
+    ----------
+    theory : panproto.Theory
+        The theory.
+
+    Returns
+    -------
+    bool
+        Whether some sort takes parameters or some operation has an
+        implicit input.
+    """
+    return any(sort_parameters(theory).values()) or any(
+        implicit for entry in theory.ops for _, _, implicit in operation_inputs(entry)
+    )
+
+
+def operations_of(
+    theory: panproto.Theory,
+) -> dict[str, tuple[tuple[str, ...], tuple[str, ...], str]]:
+    """The explicit signatures of a theory's operations.
+
+    Parameters
+    ----------
+    theory : panproto.Theory
+        The theory.
+
+    Returns
+    -------
+    dict
+        Each operation's explicit input names, their sorts' heads, and its
+        output sort's head, by name.
     """
     found: dict[str, tuple[tuple[str, ...], tuple[str, ...], str]] = {}
     for entry in theory.ops:
@@ -260,8 +662,40 @@ def operations_of(
     return found
 
 
+def operation_entries(theory: panproto.Theory) -> dict[str, Json]:
+    """The serialized operations of a theory, by name.
+
+    Parameters
+    ----------
+    theory : panproto.Theory
+        The theory.
+
+    Returns
+    -------
+    dict of str to Json
+        Each operation as panproto serializes it.
+    """
+    return {operation_signature(e)[0]: e for e in theory.ops}
+
+
+def sort_entries(theory: panproto.Theory) -> dict[str, Json]:
+    """The serialized sorts of a theory, by name.
+
+    Parameters
+    ----------
+    theory : panproto.Theory
+        The theory.
+
+    Returns
+    -------
+    dict of str to Json
+        Each sort as panproto serializes it.
+    """
+    return {_sort_name(e): e for e in theory.sorts}
+
+
 def input_names(arity: int) -> list[str]:
-    """The names panproto gives an operation's inputs.
+    """The names panproto gives an operation's unnamed inputs.
 
     Parameters
     ----------
@@ -271,8 +705,8 @@ def input_names(arity: int) -> list[str]:
     Returns
     -------
     list of str
-        ``x0``, ``x1``, ...: an operation's inputs are positional, and a
-        derived term refers to them by these names.
+        ``x0``, ``x1``, ...: an unnamed input is positional, and a derived
+        term refers to it by this name.
     """
     return [f"x{index}" for index in range(arity)]
 
@@ -305,6 +739,81 @@ def with_laws(
     return panproto.create_theory(spec)
 
 
+def _closed_symbols(
+    theory: panproto.Theory, sorts: set[str], ops: set[str]
+) -> tuple[set[str], set[str]]:
+    """Sorts and operations closed under what their signatures mention.
+
+    Parameters
+    ----------
+    theory : panproto.Theory
+        The theory they belong to.
+    sorts : set of str
+        Some of its sorts.
+    ops : set of str
+        Some of its operations.
+
+    Returns
+    -------
+    tuple of two sets of str
+        The sorts and operations, with every sort and operation their
+        parameters, inputs, outputs, and sort arguments mention.
+    """
+    sort_table = sort_entries(theory)
+    op_table = operation_entries(theory)
+    sorts, ops = set(sorts), set(ops)
+    pending: list[Json] = [sort_table[s] for s in sorts if s in sort_table] + [
+        op_table[o] for o in ops if o in op_table
+    ]
+    while pending:
+        entry = pending.pop()
+        expressions: list[Json] = []
+        if isinstance(entry, dict) and "params" in entry:
+            expressions = [s for _, s in sort_parameters_of(entry)]
+        elif isinstance(entry, dict):
+            expressions = [s for _, s, _ in operation_inputs(entry)] + [
+                entry.get("output")
+            ]
+        for expression in expressions:
+            head = sort_head(expression)
+            if head not in sorts and head in sort_table:
+                sorts.add(head)
+                pending.append(sort_table[head])
+            for argument in sort_arguments(expression):
+                for op in _applied_operations(argument):
+                    if op not in ops and op in op_table:
+                        ops.add(op)
+                        pending.append(op_table[op])
+    return sorts, ops
+
+
+def _applied_operations(term: Json) -> set[str]:
+    """The operations a serialized term applies.
+
+    Parameters
+    ----------
+    term : Json
+        The term.
+
+    Returns
+    -------
+    set of str
+        Its operations.
+    """
+    found: set[str] = set()
+    pending: list[Json] = [term]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, dict):
+            application = current.get("App")
+            if isinstance(application, dict) and isinstance(application.get("op"), str):
+                found.add(str(application["op"]))
+            pending.extend(current.values())
+        elif isinstance(current, list):
+            pending.extend(current)
+    return found
+
+
 def restricted(
     theory: panproto.Theory, name: str, sorts: set[str], ops: set[str]
 ) -> panproto.Theory:
@@ -317,16 +826,16 @@ def restricted(
     name : str
         The restriction's name.
     sorts : set of str
-        The sorts kept; every sort a kept operation mentions must be among
-        them.
+        The sorts kept, with every sort and operation they mention.
     ops : set of str
-        The operations kept.
+        The operations kept, with every sort and operation they mention.
 
     Returns
     -------
     panproto.Theory
         The restriction, in the theory's declaration order.
     """
+    sorts, ops = _closed_symbols(theory, sorts, ops)
     spec = theory.to_dict()
     spec["name"] = name
     spec["sorts"] = [s for s in theory.sorts if _sort_name(s) in sorts]
@@ -360,6 +869,34 @@ def law_entries(
     return eqs, directed
 
 
+def _expression(term: Json) -> Json:
+    """A serialized term as panproto's expression, for a rule's implementation.
+
+    panproto stores a rule's right side a second time as an expression of
+    its expression language, where application is curried.
+
+    Parameters
+    ----------
+    term : Json
+        The serialized term.
+
+    Returns
+    -------
+    Json
+        ``{"Var": x}`` for a variable or a constant, and nested binary
+        ``{"App": [f, a]}`` applications otherwise.
+    """
+    if isinstance(term, dict):
+        application = term.get("App")
+        if isinstance(application, dict):
+            expression: Json = {"Var": str(application.get("op"))}
+            args = application.get("args")
+            for argument in args if isinstance(args, list) else []:
+                expression = {"App": [expression, _expression(argument)]}
+            return expression
+    return term
+
+
 def build_local(
     name: str,
     base: panproto.Theory | None,
@@ -381,39 +918,52 @@ def build_local(
     origin : str
         The origin the own laws are qualified by.
     mentioned : tuple of two sets of str
-        The included sorts and operations the own declarations mention.
+        The included sorts and operations the own declarations mention,
+        closed under what their signatures mention.
 
     Returns
     -------
     panproto.Theory
         The mentioned included symbols, the own symbols, and the own laws.
     """
-    builder = panproto.TheoryBuilder(name)
     mentioned_sorts, mentioned_ops = mentioned
+    sorts: list[Json] = []
+    ops: list[Json] = []
     if base is not None:
-        for sort in sorts_of(base):
-            if sort in mentioned_sorts:
-                builder.sort(sort)
-    for sort in local.sorts:
-        builder.sort(sort.name)
-    if base is not None:
-        for op, (names, sorts, output) in operations_of(base).items():
-            if op in mentioned_ops:
-                builder.op(op, list(sorts), output, input_names=list(names))
-    for operation in local.operations:
-        builder.op(
-            operation.name,
-            list(operation.inputs),
-            operation.output,
-            input_names=input_names(len(operation.inputs)),
-        )
+        sorts = [s for s in base.sorts if _sort_name(s) in mentioned_sorts]
+        ops = [o for o in base.ops if operation_signature(o)[0] in mentioned_ops]
+    sorts.extend(s.entry for s in local.sorts)
+    ops.extend(o.entry for o in local.operations)
+    eqs: list[Json] = []
+    directed: list[Json] = []
     for law in local.laws:
         qualified = law_name(origin, law.local)
         if law.oriented:
-            builder.directed_eq(qualified, law.lhs, law.rhs, law.rhs)
+            directed.append(
+                {
+                    "name": qualified,
+                    "lhs": law.lhs,
+                    "rhs": law.rhs,
+                    "impl_term": _expression(law.rhs),
+                    "inverse": None,
+                    "source_kind": None,
+                    "target_kind": None,
+                    "coercion_class": "Opaque",
+                }
+            )
         else:
-            builder.eq(qualified, law.lhs, law.rhs)
-    return builder.build()
+            eqs.append({"name": qualified, "lhs": law.lhs, "rhs": law.rhs})
+    return panproto.create_theory(
+        {
+            "name": name,
+            "extends": [],
+            "sorts": sorts,
+            "ops": ops,
+            "eqs": eqs,
+            "directed_eqs": directed,
+            "policies": [],
+        }
+    )
 
 
 def law_name(origin: str, local: str) -> str:
@@ -442,23 +992,25 @@ def law_name(origin: str, local: str) -> str:
 def first_order_signature(
     name: str, sorts: Sequence[str], ops: Mapping[str, tuple[tuple[str, ...], str]]
 ) -> Signature:
-    """The binding signature of a first-order presentation.
+    """The binding signature of a presentation's erasure.
 
     Parameters
     ----------
     name : str
         The signature's name.
     sorts : sequence of str
-        Its sorts.
+        Its sorts, by name.
     ops : mapping of str to (input sorts, output sort)
-        Its operations.
+        Each operation's explicit inputs' sorts and output sort, by their
+        heads.
 
     Returns
     -------
     Signature
         A signature whose sorts are object sorts and whose constructors
         bind nothing, so that the equation checker of binding signatures
-        checks the presentation's equations.
+        checks the presentation's equations up to the arguments of
+        dependent sorts, which panproto's typechecker then checks.
     """
     return Signature(
         name=name,
@@ -467,52 +1019,6 @@ def first_order_signature(
             Constructor(name=op, domain=inputs, codomain=output)
             for op, (inputs, output) in ops.items()
         ),
-    )
-
-
-def _render_pattern(pattern: PatternArgument, where: str, line: int, col: int) -> str:
-    """Render a checked first-order pattern in panproto's term syntax.
-
-    Parameters
-    ----------
-    pattern : PatternArgument
-        The pattern.
-    where : str
-        What the pattern belongs to, for the refusal.
-    line, col : int
-        Where it is written.
-
-    Returns
-    -------
-    str
-        ``op(t, ...)`` for an application (``op()`` for a constant) and
-        the name for a variable.
-
-    Raises
-    ------
-    TheoryError
-        If the pattern is not first order: a variable applied to arguments,
-        a bound variable, or a literal.
-    """
-    if isinstance(pattern, PatternApplication):
-        arguments = ", ".join(
-            _render_pattern(a, where, line, col) for a in pattern.args
-        )
-        return f"{pattern.op}({arguments})"
-    if isinstance(pattern, Metavariable):
-        if pattern.args:
-            raise TheoryError(
-                f"{where}: the variable {pattern.name!r} is applied to arguments; "
-                "the terms of a theory are first order",
-                line,
-                col,
-            )
-        return pattern.name
-    raise TheoryError(
-        f"{where}: {pattern!r} is not a term of the theory's operations; a theory's "
-        "terms are built from its operations and variables",
-        line,
-        col,
     )
 
 
@@ -527,7 +1033,9 @@ def check_laws(
     binding signatures (`quivers.structural.rewriting.make_equation`): a
     bare name is an operation when the signature declares one and a
     variable otherwise, both sides have one sort, and every variable of a
-    rule's right side occurs on its left.
+    rule's right side occurs on its left. For a theory with dependent
+    sorts the check is of the sorts' heads; panproto typechecks the
+    arguments when the theory is composed.
 
     Parameters
     ----------
@@ -541,7 +1049,7 @@ def check_laws(
     Returns
     -------
     tuple of LocalLaw
-        The checked laws in panproto's term syntax.
+        The checked laws, serialized.
 
     Raises
     ------
@@ -588,8 +1096,12 @@ def check_laws(
         laws.append(
             LocalLaw(
                 local=equation.name,
-                lhs=_render_pattern(left, where, equation.line, equation.col),
-                rhs=_render_pattern(right, where, equation.line, equation.col),
+                sides=json.dumps(
+                    [
+                        term_json(left, where, equation.line, equation.col),
+                        term_json(right, where, equation.line, equation.col),
+                    ]
+                ),
                 oriented=equation.oriented,
                 line=equation.line,
                 col=equation.col,
@@ -613,54 +1125,30 @@ def _mentioned(
     Returns
     -------
     tuple of two sets of str
-        The mentioned included sorts (closed under the sorts of the
-        mentioned operations) and operations.
+        The mentioned included sorts and operations, closed under what
+        their signatures mention.
     """
     if base is None:
         return set(), set()
     base_sorts = set(sorts_of(base))
-    base_ops = operations_of(base)
+    base_ops = set(operations_of(base))
     sorts: set[str] = set()
     ops: set[str] = set()
+    expressions: list[Json] = []
+    for sort in local.sorts:
+        expressions.extend(s for _, s in sort_parameters_of(sort.entry))
     for operation in local.operations:
-        sorts.update(
-            s for s in (*operation.inputs, operation.output) if s in base_sorts
-        )
+        expressions.extend(s for _, s, _ in operation_inputs(operation.entry))
+        if isinstance(operation.entry, dict):
+            expressions.append(operation.entry.get("output"))
+    for expression in expressions:
+        if sort_head(expression) in base_sorts:
+            sorts.add(sort_head(expression))
+        for argument in sort_arguments(expression):
+            ops |= _applied_operations(argument) & base_ops
     for law in local.laws:
-        for token in _term_tokens(law.lhs) + _term_tokens(law.rhs):
-            if token in base_ops:
-                ops.add(token)
-    for op in ops:
-        _, input_sorts, output = base_ops[op]
-        sorts.update((*input_sorts, output))
-    return sorts, ops
-
-
-def _term_tokens(term: str) -> list[str]:
-    """The names applied in a term of panproto's term syntax.
-
-    Parameters
-    ----------
-    term : str
-        The term, built by `_render_pattern`.
-
-    Returns
-    -------
-    list of str
-        Every name immediately followed by ``(``.
-    """
-    names: list[str] = []
-    current = ""
-    for character in term:
-        if character == "(":
-            if current:
-                names.append(current)
-            current = ""
-        elif character in ", )":
-            current = ""
-        else:
-            current += character
-    return names
+        ops |= (_applied_operations(law.lhs) | _applied_operations(law.rhs)) & base_ops
+    return _closed_symbols(base, sorts, ops)
 
 
 # ---------------------------------------------------------------------------
@@ -868,9 +1356,6 @@ def assemble(
             ops = set(operations_of(value.signature)) & mentioned_ops
             if not sorts and not ops:
                 continue
-            for op in ops:
-                _, input_sorts, output = operations_of(value.signature)[op]
-                sorts.update((*input_sorts, output))
             part = diagram.node(
                 "R",
                 origin,
@@ -1099,11 +1584,27 @@ def signature_of(value: TheoryValue, extra: LocalPart | None = None) -> Signatur
     if extra is not None:
         sorts.extend(s.name for s in extra.sorts if s.name not in sorts)
         for operation in extra.operations:
-            ops[operation.name] = (operation.inputs, operation.output)
+            _, _, inputs, output = operation_signature(operation.entry)
+            ops[operation.name] = (inputs, output)
     return first_order_signature(value.name, sorts, ops)
 
 
 __all__ = [
+    "is_dependent",
+    "operation_entries",
+    "operation_entry",
+    "operation_inputs",
+    "rename_operation_entry",
+    "rename_sort_entry",
+    "rename_sort_expression",
+    "rename_term",
+    "sort_arguments",
+    "sort_entries",
+    "sort_entry",
+    "sort_head",
+    "sort_parameters",
+    "sort_parameters_of",
+    "term_json",
     "LocalLaw",
     "LocalOperation",
     "LocalPart",

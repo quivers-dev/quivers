@@ -280,6 +280,8 @@ _ROLES: dict[str, dict[str, _Role]] = {
     "TheoryParameterDecl": {"name": "binder"},
     "TheorySortDecl": {"name": "binder"},
     "TheoryOperationDecl": {"name": "binder"},
+    "TheoryBinderDecl": {"names": "binder"},
+    "TheoryInputDecl": {"names": "binder"},
     "TheoryArgument": {"parameter": "literal"},
     "TheoryRename": {"source": "literal", "target": "literal"},
     "TheoryHiding": {"names": "literal"},

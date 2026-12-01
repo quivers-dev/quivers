@@ -17,7 +17,8 @@ theory Monoid
   (theory_decl
     (identifier)
     (theory_sorts
-      (identifier))
+      (theory_sort
+        (identifier)))
     (theory_operations
       (theory_operation
         (identifier)
@@ -77,7 +78,8 @@ theory Commutative
   (theory_decl
     (identifier)
     (theory_sorts
-      (identifier)))
+      (theory_sort
+        (identifier))))
   (theory_decl
     (identifier)
     (theory_parameter
@@ -237,3 +239,84 @@ export theory
   (export_decl
     (expr_ident
       (identifier))))
+
+================================================================================
+dependent sorts and typed operation inputs
+================================================================================
+
+theory Category
+  sorts Ob, Hom(a b : Ob)
+  operations
+    id : (a : Ob) -> Hom(a, a)
+    comp : {a b c : Ob}, (f : Hom(a, b)), (g : Hom(b, c)) -> Hom(a, c)
+  equations
+    assoc : comp(comp(f, g), h) = comp(f, comp(g, h))
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (theory_decl
+    (identifier)
+    (theory_sorts
+      (theory_sort
+        (identifier))
+      (theory_sort
+        (identifier)
+        (theory_binder
+          (identifier)
+          (identifier)
+          (identifier))))
+    (theory_operations
+      (theory_operation
+        (identifier)
+        (theory_explicit_input
+          (theory_binder
+            (identifier)
+            (identifier)))
+        (object_term_application
+          (identifier)
+          (identifier)
+          (identifier)))
+      (theory_operation
+        (identifier)
+        (theory_implicit_input
+          (theory_binder
+            (identifier)
+            (identifier)
+            (identifier)
+            (identifier)))
+        (theory_explicit_input
+          (theory_binder
+            (identifier)
+            (object_term_application
+              (identifier)
+              (identifier)
+              (identifier))))
+        (theory_explicit_input
+          (theory_binder
+            (identifier)
+            (object_term_application
+              (identifier)
+              (identifier)
+              (identifier))))
+        (object_term_application
+          (identifier)
+          (identifier)
+          (identifier))))
+    (syntax_equations
+      (equation_decl
+        (identifier)
+        (object_term_application
+          (identifier)
+          (object_term_application
+            (identifier)
+            (identifier)
+            (identifier))
+          (identifier))
+        (object_term_application
+          (identifier)
+          (identifier)
+          (object_term_application
+            (identifier)
+            (identifier)
+            (identifier)))))))

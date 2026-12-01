@@ -35,7 +35,7 @@ from quivers.dsl.ast_nodes import (
     TheorySum,
     ViewDecl,
 )
-from quivers.dsl.ast_nodes._shared import OptionFlag
+from quivers.dsl.ast_nodes._shared import OptionFlag, OptionNumber
 from quivers.dsl.theories.algebra import hide, instantiate, rename, summed
 from quivers.dsl.theories.carriers import render_value
 from quivers.dsl.theories.classification import classify
@@ -45,9 +45,7 @@ from quivers.dsl.theories.models import (
     interpreted_model,
 )
 from quivers.dsl.theories.presentation import (
-    LocalOperation,
     LocalPart,
-    LocalSort,
     assemble,
     check_laws,
     operations_of,
@@ -64,6 +62,7 @@ from quivers.dsl.theories.values import (
     TheoryParameter,
     TheoryValue,
 )
+from quivers.dsl.theories.signatures import own_signature
 from quivers.dsl.theories.views import elaborate_view, resolve_equation
 from quivers.qiec.module import QiecModule
 
@@ -87,6 +86,8 @@ class _Inclusion(dx.Model):
         The classification the inclusion declares.
     assumed : bool
         Whether a declared classification may be recorded unproved.
+    search : int or None
+        The most elements per sort a model search for a refutation tries.
     line, col : int
         Where the inclusion is written.
     """
@@ -95,6 +96,7 @@ class _Inclusion(dx.Model):
     included: str
     declared: Classification | None = None
     assumed: bool = False
+    search: int | None = None
     line: int = 0
     col: int = 0
 
@@ -208,6 +210,65 @@ class TheoryLayer:
             If no theory of that name is declared.
         """
         return self.theories[name]
+
+    def add_theory(self, value: TheoryValue) -> TheoryValue:
+        """Record a theory built outside a ``theory`` declaration.
+
+        A module signature that carries equations is a theory
+        (`quivers.dsl.theories.instances.signature_theory`); recording it
+        here lets views and models refer to it by its origin.
+
+        Parameters
+        ----------
+        value : TheoryValue
+            The theory.
+
+        Returns
+        -------
+        TheoryValue
+            The theory.
+
+        Raises
+        ------
+        TheoryError
+            If a theory, view, or model of the same name is declared.
+        """
+        earlier = self._declared.get(value.name)
+        if earlier is not None:
+            kind, line = earlier
+            raise TheoryError(
+                f"{value.name!r} is already declared as a {kind} at line {line}",
+                value.line,
+                value.col,
+            )
+        self._declared[value.name] = ("theory", value.line)
+        return self._register(value)
+
+    def check_view(self, decl: ViewDecl) -> CheckedView:
+        """Elaborate one view and settle its obligations with the known models.
+
+        Parameters
+        ----------
+        decl : ViewDecl
+            The view.
+
+        Returns
+        -------
+        CheckedView
+            The view, each obligation established or assumed.
+
+        Raises
+        ------
+        TheoryError
+            If the view is refused, an obligation is refuted by a model of
+            its codomain, or an obligation is neither established nor
+            assumed.
+        """
+        self._claim(decl)
+        self._view(decl)
+        view = self._settle(self.views[decl.name])
+        self.views[decl.name] = view
+        return view
 
     def check(self, module: QiecModule | None) -> None:
         """Elaborate and check every queued declaration.
@@ -476,7 +537,7 @@ class TheoryLayer:
 
     def _include_options(
         self, include: TheoryIncludeDecl
-    ) -> tuple[Classification | None, bool]:
+    ) -> tuple[Classification | None, bool, int | None]:
         """The classification an inclusion declares.
 
         Parameters
@@ -487,17 +548,35 @@ class TheoryLayer:
         Returns
         -------
         tuple
-            The declared classification, and whether it may be assumed.
+            The declared classification, whether it may be assumed, and the
+            bound of a model search for a refutation, if one is asked for.
 
         Raises
         ------
         TheoryError
             If an option is not ``conservative``, ``definitional``, or
-            ``assumed`` as a flag, or two classifications are declared.
+            ``assumed`` as a flag, or ``search=N`` with ``N`` a positive
+            integer, or two classifications are declared.
         """
         declared: Classification | None = None
         assumed = False
+        search: int | None = None
         for option in include.options:
+            if option.key == "search":
+                value = option.value
+                if (
+                    not isinstance(value, OptionNumber)
+                    or value.value != int(value.value)
+                    or value.value < 1
+                ):
+                    raise TheoryError(
+                        "`search` takes the most elements per sort a model search "
+                        "tries, a positive integer, as in `search=3`",
+                        option.line,
+                        option.col,
+                    )
+                search = int(value.value)
+                continue
             if not isinstance(option.value, OptionFlag):
                 raise TheoryError(
                     f"the inclusion option {option.key!r} takes no value",
@@ -510,7 +589,8 @@ class TheoryLayer:
             if option.key not in _CLASSIFICATIONS:
                 raise TheoryError(
                     f"{option.key!r} is not an inclusion option; write "
-                    "`conservative` or `definitional`, optionally with `assumed`",
+                    "`conservative` or `definitional`, optionally with `assumed`, "
+                    "and `search=N`",
                     option.line,
                     option.col,
                 )
@@ -528,7 +608,7 @@ class TheoryLayer:
                 include.line,
                 include.col,
             )
-        return declared, assumed
+        return declared, assumed, search
 
     def _theory(self, decl: TheoryDecl) -> None:
         """Elaborate a theory declaration.
@@ -578,7 +658,7 @@ class TheoryLayer:
                 )
             )
         for include in decl.includes:
-            declared, assumed = self._include_options(include)
+            declared, assumed, search = self._include_options(include)
             value = self._evaluate(include.theory)
             includes.append(value)
             pending.append(
@@ -587,6 +667,7 @@ class TheoryLayer:
                     included=value.name,
                     declared=declared,
                     assumed=assumed,
+                    search=search,
                     line=include.line,
                     col=include.col,
                 )
@@ -606,43 +687,7 @@ class TheoryLayer:
             line=decl.line,
             col=decl.col,
         )
-        base_sorts = set(sorts_of(base.theory))
-        own_sorts: list[LocalSort] = []
-        for sort in decl.sorts:
-            if any(s.name == sort.name for s in own_sorts):
-                raise TheoryError(
-                    f"theory {decl.name!r} declares the sort {sort.name!r} twice",
-                    sort.line,
-                    sort.col,
-                )
-            own_sorts.append(LocalSort(name=sort.name, line=sort.line, col=sort.col))
-        known_sorts = base_sorts | {s.name for s in own_sorts}
-        own_ops: list[LocalOperation] = []
-        for operation in decl.operations:
-            if any(o.name == operation.name for o in own_ops):
-                raise TheoryError(
-                    f"theory {decl.name!r} declares the operation {operation.name!r} twice",
-                    operation.line,
-                    operation.col,
-                )
-            for sort in (*operation.inputs, operation.output):
-                if sort not in known_sorts:
-                    raise TheoryError(
-                        f"theory {decl.name!r}, operation {operation.name!r}: {sort!r} "
-                        "is not a sort of the theory or of a theory it includes",
-                        operation.line,
-                        operation.col,
-                    )
-            own_ops.append(
-                LocalOperation(
-                    name=operation.name,
-                    inputs=operation.inputs,
-                    output=operation.output,
-                    line=operation.line,
-                    col=operation.col,
-                )
-            )
-        signature_part = LocalPart(sorts=tuple(own_sorts), operations=tuple(own_ops))
+        signature_part = own_signature(decl, base)
         laws = check_laws(decl.name, decl.equations, signature_of(base, signature_part))
         local = signature_part.with_(
             laws=laws, assume_terminating=decl.assume_terminating
@@ -872,7 +917,9 @@ class TheoryLayer:
         """
         extension = self.theories[inclusion.theory]
         included = self.theories[inclusion.included]
-        verdict = classify(included, extension, self.models_of(included.name))
+        verdict = classify(
+            included, extension, self.models_of(included.name), inclusion.search
+        )
         record = ExtensionRecord(
             theory=extension.name,
             included=included.name,
@@ -880,6 +927,8 @@ class TheoryLayer:
             declared=inclusion.declared,
             reason=verdict.reason,
             witness=verdict.witness,
+            search_bound=inclusion.search,
+            searched_models=verdict.search.models if verdict.search else 0,
             line=inclusion.line,
             col=inclusion.col,
         )

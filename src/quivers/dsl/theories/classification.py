@@ -53,9 +53,11 @@ from quivers.dsl.theories.models import MAX_ELEMENTS
 from quivers.dsl.theories.presentation import (
     operations_of,
     restricted,
+    sort_parameters,
     sorts_of,
     with_laws,
 )
+from quivers.dsl.theories.search import SearchResult, search_refutation
 from quivers.dsl.theories.values import (
     CheckedModel,
     Classification,
@@ -76,11 +78,15 @@ class Verdict(dx.Model):
         Why.
     witness : ExtensionWitness or None
         The model with no expansion, for ``"neither"``.
+    search : SearchResult or None
+        The bounded model search, when the inclusion asked for one and the
+        classification was not settled without it.
     """
 
     classification: Classification
     reason: str
     witness: ExtensionWitness | None = None
+    search: SearchResult | None = None
 
 
 class _Law(dx.Model):
@@ -312,7 +318,10 @@ def _sort_of(
 
 
 def classify(
-    base: TheoryValue, extension: TheoryValue, models: Sequence[CheckedModel]
+    base: TheoryValue,
+    extension: TheoryValue,
+    models: Sequence[CheckedModel],
+    search_bound: int | None = None,
 ) -> Verdict:
     """Classify the inclusion of one theory into another that includes it.
 
@@ -324,11 +333,17 @@ def classify(
         A theory that includes it.
     models : sequence of CheckedModel
         Checked models of ``base``, which may refute conservativity.
+    search_bound : int or None
+        When given, and neither the syntactic conditions nor ``models``
+        settle the classification, the models of ``base`` with at most
+        this many elements per sort are searched for one with no expansion
+        (`quivers.dsl.theories.search.search_refutation`).
 
     Returns
     -------
     Verdict
-        The classification and its argument.
+        The classification and its argument. A search that finds nothing
+        leaves it undetermined within its bound, never conservative.
     """
     base_sorts = set(sorts_of(base.theory))
     base_ops = set(operations_of(base.theory))
@@ -423,14 +438,47 @@ def classify(
     blockers = [f"operation {op!r}" for op in into_old] + [
         f"law {_display(extension, law.name)!r}" for law in old_sort_laws
     ]
+    reason = (
+        "the checker neither establishes nor refutes conservativity: "
+        + ", ".join(blockers)
+        + " may constrain the included theory's sorts, and no checked model of "
+        f"{base.name!r} refutes it"
+    )
+    if search_bound is None:
+        return Verdict(classification="undetermined", reason=reason)
+    if any(sort_parameters(base.theory).values()):
+        return Verdict(
+            classification="undetermined",
+            reason=reason
+            + "; the bounded search enumerates models of theories whose sorts "
+            "take no parameters, and models of dependent sorts await fibered "
+            "models in panproto (panproto/panproto#439)",
+        )
+    search = search_refutation(base, extension, search_bound)
+    if search.witness is not None:
+        found = search.witness
+        return Verdict(
+            classification="neither",
+            reason=(
+                f"{found.model}, a model of {base.name!r} with at most "
+                f"{search_bound} elements per sort, has no expansion: the laws of "
+                f"{extension.name!r} identify its elements {found.left} and "
+                f"{found.right} of sort {found.sort!r}"
+            ),
+            witness=found,
+            search=search,
+        )
+    scope = (
+        f"none of the {search.models} models of {base.name!r} with at most "
+        f"{search_bound} elements per sort refutes it"
+        if search.exhausted
+        else f"the search stopped after {search.models} models of {base.name!r} "
+        f"with at most {search_bound} elements per sort without refuting it"
+    )
     return Verdict(
         classification="undetermined",
-        reason=(
-            "the checker neither establishes nor refutes conservativity: "
-            + ", ".join(blockers)
-            + " may constrain the included theory's sorts, and no checked model of "
-            f"{base.name!r} refutes it"
-        ),
+        reason=f"{reason}; undetermined within bound {search_bound}: {scope}",
+        search=search,
     )
 
 

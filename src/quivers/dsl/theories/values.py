@@ -377,6 +377,12 @@ class ExtensionRecord(dx.Model):
         The argument for the classification.
     witness : ExtensionWitness or None
         The model with no expansion, for ``"neither"``.
+    search_bound : int or None
+        The most elements per sort the model search tried, when the
+        inclusion asked for one; an ``"undetermined"`` classification then
+        holds within this bound only.
+    searched_models : int
+        The models of the included theory the search examined.
     line, col : int
         Where the inclusion is written.
     """
@@ -388,6 +394,8 @@ class ExtensionRecord(dx.Model):
     status: LawStatus = "established"
     reason: str = ""
     witness: ExtensionWitness | None = None
+    search_bound: int | None = None
+    searched_models: int = 0
     line: int = 0
     col: int = 0
 
