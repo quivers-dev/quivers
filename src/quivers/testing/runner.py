@@ -49,6 +49,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecValueParameter,
 )
 from quivers.dsl.ast_nodes.testing import TestDecl, TestExpect, TestLet
+from quivers.dsl.meta import expand_meta
 from quivers.qiec.module import QiecModule
 from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.types import TypeExpr
@@ -730,7 +731,9 @@ class CheckedModule(dx.Model):
     path
         The file.
     parsed
-        The parsed module, tests included.
+        The parsed module after its meta phase, tests included: the
+        generated declarations spliced in and generated properties among
+        the tests.
     checked
         The checked module, with one computation per property whose
         parameters are its variables.
@@ -770,7 +773,9 @@ def check_module(parsed: Module, path: str) -> CheckedModule:
     Parameters
     ----------
     parsed : Module
-        The parsed module.
+        The parsed module. Its meta phase runs first, so the properties a
+        splice generates are among the tests and the declarations it
+        generates are checked with the module.
     path : str
         Its file, for diagnostics.
 
@@ -784,6 +789,7 @@ def check_module(parsed: Module, path: str) -> CheckedModule:
     ValueError
         If the module has no checked QIEC part to run.
     """
+    parsed = expand_meta(parsed, module_name=Path(path).stem, file_path=path).module
     extended = Module(statements=(*parsed.statements, *_binder_declarations(parsed)))
     compiler = Compiler(extended, module_name=Path(path).stem, file_path=path)
     checked = compiler.qiec_module
@@ -1239,6 +1245,12 @@ def run_module(
     except (OSError, ParseError) as error:
         return ModuleReport(path=str(path), error=str(error))
     parsed = parsed.with_(tests=(*parsed.tests, *extra))
+    try:
+        parsed = expand_meta(
+            parsed, module_name=path.stem, file_path=str(path)
+        ).module
+    except Exception as error:  # noqa: BLE001 - every meta-phase failure is reported
+        return ModuleReport(path=str(path), error=f"{type(error).__name__}: {error}")
     tests = tuple(test for test in parsed.tests if select is None or select(test))
     if not tests:
         return ModuleReport(path=str(path))
