@@ -1,0 +1,326 @@
+"""Packages on disk and where they come from.
+
+A `Package` is a manifest and the directory its modules live in, together
+with how it was found: a directory named by a path dependency, a commit of a
+git repository, an index entry (which names a repository and a commit), or
+the standard library that ships with quivers. `PackageSources` materializes
+each kind, reading git repositories through the project cache.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import didactic.api as dx
+
+import quivers
+from quivers.dsl.modules.identity import parse_module_path
+from quivers.dsl.modules.loader import MODULE_SUFFIX
+from quivers.packages.git import GitCache
+from quivers.packages.lockfile import LockedModule, SourceKind
+from quivers.packages.manifest import (
+    MANIFEST_NAME,
+    Manifest,
+    ManifestError,
+    parse_manifest,
+    read_manifest,
+)
+from quivers.packages.versions import Version
+
+STANDARD_LIBRARY = "std"
+"""The name of the package that ships with quivers."""
+
+STANDARD_LIBRARY_ROOT = Path(quivers.__file__).resolve().parent / "stdlib"
+"""The directory the standard library's modules live in, as ``std/...``."""
+
+
+class Package(dx.Model):
+    """A package's manifest and the place its modules are.
+
+    Attributes
+    ----------
+    manifest : Manifest
+        Its manifest.
+    directory : str
+        Its directory, absolute.
+    source : SourceKind
+        How it was found.
+    location : str
+        For a path dependency, the directory relative to the root package;
+        for a git dependency, the repository; for an indexed one, the
+        index's repository; empty for the root and the standard library.
+    commit : str
+        The commit of its source, for ``git`` and ``index``.
+    revision : str
+        For ``git``, the revision the depending manifest names.
+    implicit : bool
+        Whether every package depends on it without saying so (the
+        standard library).
+    published : tuple[LockedModule, ...]
+        For an indexed version, the module hashes its index entry
+        publishes.
+    """
+
+    manifest: Manifest
+    directory: str
+    source: SourceKind
+    location: str = ""
+    commit: str = ""
+    revision: str = ""
+    implicit: bool = False
+    published: tuple[LockedModule, ...] = ()
+
+    @property
+    def name(self) -> str:
+        """The package's name.
+
+        Returns
+        -------
+        str
+            ``manifest.name``.
+        """
+        return self.manifest.name
+
+    @property
+    def version(self) -> Version:
+        """The package's version.
+
+        Returns
+        -------
+        Version
+            ``manifest.version``.
+        """
+        return self.manifest.version
+
+    def module_root(self) -> Path:
+        """The directory module paths of this package are relative to.
+
+        Returns
+        -------
+        Path
+            ``<directory>/<manifest.source>``.
+        """
+        return Path(self.directory) / self.manifest.source
+
+    def module_paths(self) -> tuple[str, ...]:
+        """Every module of the package: each ``.qvr`` file in its namespace.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The dotted module paths, sorted.
+        """
+        root = self.module_root()
+        namespace = root / self.name
+        found: set[str] = set()
+        candidates = [root / f"{self.name}{MODULE_SUFFIX}"]
+        if namespace.is_dir():
+            candidates.extend(namespace.rglob("*" + MODULE_SUFFIX))
+        for file in candidates:
+            if not file.is_file():
+                continue
+            relative = file.relative_to(root).with_suffix("")
+            dotted = ".".join(relative.parts)
+            try:
+                parse_module_path(dotted)
+            except ValueError:
+                continue
+            found.add(dotted)
+        return tuple(sorted(found))
+
+    def describe(self) -> str:
+        """The package as diagnostics name it.
+
+        Returns
+        -------
+        str
+            ``name version`` and, for a dependency, where it came from.
+        """
+        text = f"{self.name} {self.version.render()}"
+        if self.source == "path":
+            return f"{text} (path {self.location})"
+        if self.source == "git":
+            return f"{text} (git {self.location} at {self.commit[:12]})"
+        if self.source == "index":
+            return f"{text} (index {self.location})"
+        if self.source == "builtin":
+            return f"{text} (the standard library)"
+        return text
+
+
+def standard_library(root: Path = STANDARD_LIBRARY_ROOT) -> Package:
+    """The standard library, the package every package depends on.
+
+    Its version is the version of quivers it ships with, and every module
+    below ``std/`` is exposed.
+
+    Parameters
+    ----------
+    root : Path
+        The directory its ``std`` modules live in.
+
+    Returns
+    -------
+    Package
+        The package.
+    """
+    manifest = Manifest(
+        name=STANDARD_LIBRARY,
+        version=Version.parse(quivers.__version__.split("+")[0].split(".dev")[0]),
+    )
+    package = Package(
+        manifest=manifest,
+        directory=str(root.resolve()),
+        source="builtin",
+        implicit=True,
+    )
+    return package.with_(manifest=manifest.with_(modules=package.module_paths()))
+
+
+class PackageSources:
+    """Materialize packages from their sources.
+
+    Parameters
+    ----------
+    root : Path
+        The root package's directory, which path dependencies are recorded
+        relative to.
+    cache : GitCache
+        The project's git cache.
+    """
+
+    def __init__(self, root: Path, cache: GitCache) -> None:
+        self.root = root.resolve()
+        self.cache = cache
+
+    def root_package(self) -> Package:
+        """The root package.
+
+        Returns
+        -------
+        Package
+            The package whose manifest is in the root directory.
+
+        Raises
+        ------
+        ManifestError
+            If its manifest is missing or malformed.
+        """
+        return Package(
+            manifest=read_manifest(self.root), directory=str(self.root), source="path"
+        )
+
+    def directory(self, directory: Path) -> Package:
+        """The package in a directory, as a path dependency.
+
+        Parameters
+        ----------
+        directory : Path
+            The package's directory.
+
+        Returns
+        -------
+        Package
+            The package, located relative to the root package.
+
+        Raises
+        ------
+        ManifestError
+            If the directory has no manifest or it is malformed.
+        """
+        resolved = directory.resolve()
+        relative = Path(_relative(resolved, self.root))
+        return Package(
+            manifest=read_manifest(resolved),
+            directory=str(resolved),
+            source="path",
+            location=relative.as_posix(),
+        )
+
+    def git_manifest(self, url: str, commit: str) -> Manifest:
+        """The manifest at a commit of a repository, without extracting it.
+
+        Parameters
+        ----------
+        url : str
+            The repository.
+        commit : str
+            The commit.
+
+        Returns
+        -------
+        Manifest
+            The manifest at the repository's top.
+
+        Raises
+        ------
+        ManifestError
+            If the commit has no manifest or it is malformed.
+        GitError
+            If the commit cannot be read.
+        """
+        text = self.cache.read(url, commit, MANIFEST_NAME)
+        where = f"{url} at {commit[:12]}: {MANIFEST_NAME}"
+        if text is None:
+            raise ManifestError(f"{where} does not exist: the repository is no package")
+        return parse_manifest(text, where=where)
+
+    def git(
+        self,
+        url: str,
+        commit: str,
+        *,
+        source: SourceKind = "git",
+        revision: str = "",
+    ) -> Package:
+        """The package at a commit of a repository, extracted into the cache.
+
+        Parameters
+        ----------
+        url : str
+            The repository.
+        commit : str
+            The commit.
+        source : SourceKind
+            ``git`` for a git dependency, ``index`` for an indexed version.
+        revision : str
+            The revision the depending manifest names.
+
+        Returns
+        -------
+        Package
+            The package.
+
+        Raises
+        ------
+        ManifestError
+            If the commit has no manifest or it is malformed.
+        GitError
+            If the commit cannot be read.
+        """
+        directory = self.cache.checkout(url, commit)
+        return Package(
+            manifest=read_manifest(directory),
+            directory=str(directory),
+            source=source,
+            location=url,
+            commit=commit,
+            revision=revision,
+        )
+
+
+def _relative(path: Path, start: Path) -> str:
+    try:
+        return path.relative_to(start).as_posix() or "."
+    except ValueError:
+        return Path(os.path.relpath(path, start)).as_posix()
+
+
+__all__ = [
+    "Package",
+    "PackageSources",
+    "STANDARD_LIBRARY",
+    "STANDARD_LIBRARY_ROOT",
+    "standard_library",
+]
