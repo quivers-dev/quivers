@@ -59,7 +59,9 @@ from quivers.qiec.types import (
     FunctionType,
     RecordType,
     RowField,
+    TypeExpr,
     TypeRow,
+    TypeVariable,
     VariantType,
 )
 
@@ -74,7 +76,7 @@ _S = row_variable("s")
 _T = row_variable("t")
 
 
-def _row(*fields: tuple[str, object], tail: object = None) -> TypeRow:
+def _row(*fields: tuple[str, TypeExpr], tail: TypeVariable | None = None) -> TypeRow:
     """A row of labelled types over an optional tail."""
     return TypeRow(
         fields=tuple(RowField(label=label, type=type_) for label, type_ in fields),
@@ -100,8 +102,6 @@ def test_a_row_rejects_a_repeated_label() -> None:
 
 
 def test_a_row_tail_must_be_a_row_variable() -> None:
-    from quivers.qiec.types import TypeVariable
-
     with pytest.raises(dx.ValidationError, match="kind Row"):
         _row(("a", INT), tail=TypeVariable(name="A"))
 
@@ -213,7 +213,7 @@ def test_two_open_rows_combine_only_through_a_stated_predicate() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _record(**fields: object) -> RecordValue:
+def _record(**fields: float | int) -> RecordValue:
     """A record of literals."""
     values = tuple(
         RecordFieldValue(

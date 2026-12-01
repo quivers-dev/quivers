@@ -12,12 +12,13 @@ import pytest
 import torch
 
 from quivers.dsl import Compiler, parse
+from quivers.qiec.module import QiecModule
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.row_inference import InferenceError, expression_of, principal_type
 from quivers.qiec import run_named
 
 
-def _module(source: str):
+def _module(source: str) -> QiecModule:
     """The checked module of a source."""
     compiler = Compiler(parse(source), module_name="rows", file_path="rows.qvr")
     module = compiler.qiec_module
@@ -27,7 +28,9 @@ def _module(source: str):
 
 def _run(source: str, entry: str = "main") -> float:
     """The value an entry returns on the reference machine."""
-    return float(run_named(_module(source), entry).value)
+    value = run_named(_module(source), entry).value
+    assert isinstance(value, torch.Tensor | int | float)
+    return float(value)
 
 
 def _refused(source: str) -> QiecDiagnosticError:
@@ -338,4 +341,3 @@ define main() : Real !{} =
     return w.weights[1] + w.bias
 """
     assert _run(source) == pytest.approx(2.5, rel=1e-12)
-    assert isinstance(torch.tensor(0.0), torch.Tensor)

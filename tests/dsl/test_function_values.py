@@ -11,13 +11,16 @@ from __future__ import annotations
 import math
 
 import pytest
+import torch
 
+from quivers._values import HeldValue
 from quivers.dsl import Compiler, parse
+from quivers.qiec.module import QiecModule
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import run_named
 
 
-def _module(source: str):
+def _module(source: str) -> QiecModule:
     """The checked module of a source."""
     compiler = Compiler(parse(source), module_name="functions", file_path="f.qvr")
     module = compiler.qiec_module
@@ -25,9 +28,22 @@ def _module(source: str):
     return module
 
 
-def _run(source: str, entry: str = "main") -> object:
-    """The value an entry returns on the reference machine."""
-    return run_named(_module(source), entry).value
+def _number(value: HeldValue) -> float:
+    """A returned scalar as a float."""
+    assert isinstance(value, torch.Tensor | int | float)
+    return float(value)
+
+
+def _run(source: str, entry: str = "main") -> float:
+    """The scalar an entry returns on the reference machine."""
+    return _number(run_named(_module(source), entry).value)
+
+
+def _run_pair(source: str, entry: str = "main") -> tuple[float, float]:
+    """The pair an entry returns on the reference machine."""
+    value = run_named(_module(source), entry).value
+    assert isinstance(value, tuple) and len(value) == 2
+    return _number(value[0]), _number(value[1])
 
 
 def _refused(source: str) -> QiecDiagnosticError:
@@ -55,7 +71,7 @@ define main() : Real !{} =
 
 
 def test_a_closure_captures_the_values_in_scope() -> None:
-    assert float(_run(HIGHER_ORDER)) == pytest.approx(12.0, rel=1e-12)
+    assert _run(HIGHER_ORDER) == pytest.approx(12.0, rel=1e-12)
 
 
 DYNAMIC = """
@@ -75,7 +91,7 @@ define main() : Real !{} =
 
 
 def test_a_function_chosen_at_run_time_is_applied() -> None:
-    assert float(_run(DYNAMIC)) == pytest.approx(46.0, rel=1e-12)
+    assert _run(DYNAMIC) == pytest.approx(46.0, rel=1e-12)
 
 
 def test_a_named_computation_is_a_function_value() -> None:
@@ -92,7 +108,7 @@ define main() : Real !{} =
     let r <- twice(double, 1.5)
     return r
 """
-    assert float(_run(source)) == pytest.approx(6.0, rel=1e-12)
+    assert _run(source) == pytest.approx(6.0, rel=1e-12)
 
 
 def test_a_polymorphic_computation_is_instantiated_by_the_function_type() -> None:
@@ -109,7 +125,7 @@ define main() : Real !{} =
     let r <- twice(identity, 2.5)
     return r
 """
-    assert float(_run(source)) == pytest.approx(2.5, rel=1e-12)
+    assert _run(source) == pytest.approx(2.5, rel=1e-12)
 
 
 TALLY = """
@@ -145,9 +161,9 @@ define main() : Real * Real !{} =
 
 
 def test_an_effectful_closure_is_handled_where_it_is_applied() -> None:
-    value = _run(TALLY)
-    assert float(value[0]) == pytest.approx(4.0, rel=1e-12)
-    assert float(value[1]) == pytest.approx(1.0 + 2.0, rel=1e-12)
+    value, total = _run_pair(TALLY)
+    assert value == pytest.approx(4.0, rel=1e-12)
+    assert total == pytest.approx(1.0 + 2.0, rel=1e-12)
 
 
 def test_a_higher_order_computation_performs_the_row_of_its_function() -> None:
@@ -221,7 +237,7 @@ define main() : Real !{} =
     let r <- shifted(1.0, 0.5)
     return r
 """
-    assert float(_run(source)) == pytest.approx(1.5, rel=1e-12)
+    assert _run(source) == pytest.approx(1.5, rel=1e-12)
 
 
 def test_a_local_definition_may_not_take_static_binders() -> None:
@@ -269,7 +285,7 @@ def test_collection_operations_take_function_values() -> None:
     total = 0.0 + 2.0 + 4.0
     soft = math.log(math.exp(0.0) + math.exp(2.0) + math.exp(4.0))
     walked = 2.0
-    assert float(_run(COLLECTIONS)) == pytest.approx(
+    assert _run(COLLECTIONS) == pytest.approx(
         mapped + shifted + total + soft + walked, rel=1e-12
     )
 
@@ -282,7 +298,7 @@ define main() : Real !{} =
     let z = g(f(2.0)) + g(1.0)
     return z
 """
-    assert float(_run(source)) == pytest.approx(7.0 + 2.0, rel=1e-12)
+    assert _run(source) == pytest.approx(7.0 + 2.0, rel=1e-12)
 
 
 def test_a_resumption_cannot_be_captured_by_a_function() -> None:
@@ -358,9 +374,7 @@ define main() : Real !{} =
 
 def test_collection_operations_apply_named_computations() -> None:
     soft = math.log(math.exp(0.0) + math.exp(1.0) + math.exp(2.0))
-    assert float(_run(NAMED_COLLECTIONS)) == pytest.approx(
-        2.0 + 0.0 + 6.0 + soft, rel=1e-12
-    )
+    assert _run(NAMED_COLLECTIONS) == pytest.approx(2.0 + 0.0 + 6.0 + soft, rel=1e-12)
 
 
 def test_a_pure_collection_refuses_an_effectful_named_computation() -> None:

@@ -13,6 +13,7 @@ from __future__ import annotations
 import pytest
 import torch
 
+from quivers._values import HeldValue
 from quivers.continuous import MonadicProgram
 from quivers.dsl import Compiler, loads, parse
 from quivers.qiec import run_named
@@ -23,7 +24,7 @@ from quivers.qiec.elimination import (
     is_first_order,
     nodes,
 )
-from quivers.qiec.module import validate_module
+from quivers.qiec.module import QiecModule, validate_module
 from quivers.qiec.terms import Case, ConstructorValue
 from tests.dsl.test_function_values import (
     COLLECTIONS,
@@ -46,18 +47,19 @@ PROGRAMS = {
 }
 
 
-def _module(source: str):
+def _module(source: str) -> QiecModule:
     """The checked module of a source."""
     module = Compiler(parse(source), module_name="fo", file_path="fo.qvr").qiec_module
     assert module is not None
     return module
 
 
-def _flat(value: object) -> list[float]:
+def _flat(value: HeldValue) -> list[float]:
     """A returned value as a flat list of floats."""
     if isinstance(value, tuple):
         return [item for part in value for item in _flat(part)]
-    return [float(value)]  # type: ignore[arg-type]
+    assert isinstance(value, torch.Tensor | int | float)
+    return [float(value)]
 
 
 @pytest.mark.parametrize("name", sorted(PROGRAMS))
@@ -87,7 +89,7 @@ def test_a_first_order_module_is_its_own_translation() -> None:
     assert first_order_module(module) is module
 
 
-def _closure_cases(module) -> int:
+def _closure_cases(module: QiecModule) -> int:
     """How many cases dispatch on a closure family."""
     closures = {
         family.id for family in module.families if family.name.startswith("__Closure")
@@ -149,7 +151,7 @@ define main() : Int !{} =
     return r
 """
     )
-    assert int(run_named(module, "main").value) == 0
+    assert _flat(run_named(module, "main").value) == [0.0]
     with pytest.raises(EliminationError, match="polymorphic recursion"):
         eliminate(module)
 
@@ -195,9 +197,11 @@ def test_a_compiled_program_with_closures_has_the_reference_log_joint(
     base: float, z: float
 ) -> None:
     sites = {"base": base, "z": z}
-    reference = float(
+    log_joint = (
         loads(DRAWING).run("drawing", data={"y": _Y4}, sites=sites, seed=0).log_joint
     )
+    assert log_joint is not None
+    reference = float(log_joint)
     program = loads(DRAWING).morphism
     assert isinstance(program, MonadicProgram)
     compiled = float(
@@ -213,7 +217,7 @@ def test_a_compiled_program_with_closures_has_the_reference_log_joint(
     assert compiled == pytest.approx(reference, rel=1e-5)
     scale = z + 1.0 if base > 1.0 else 2.0 * z
 
-    def f64(value: object) -> torch.Tensor:
+    def f64(value: float | tuple[float, ...]) -> torch.Tensor:
         return torch.tensor(value, dtype=torch.float64)
 
     oracle = (
