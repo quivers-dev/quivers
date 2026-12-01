@@ -49,7 +49,9 @@ from quivers.dsl.parser.scopes import (
     ImportedName,
     LABEL_POSITIONS,
     MODULE_POSITIONS,
+    ModuleHole,
     ModuleImport,
+    ModuleLink,
     ModuleOpen,
     OTHER_REFERENCE_POSITIONS,
     Occurrence,
@@ -57,6 +59,7 @@ from quivers.dsl.parser.scopes import (
     REFERENCE_POSITIONS,
     Role,
     SEQUENTIAL_SCOPES,
+    SiteShare,
     TREE_SCOPES,
     VALUE_DECLARATION_KINDS,
     WHOLE_SCOPES,
@@ -66,6 +69,13 @@ from quivers.dsl.parser.scopes import (
     top_level_statements,
 )
 
+from quivers.dsl.parser.linking import (
+    LINKING_WALKERS,
+    PREAMBLE_KINDS,
+    walk_hole,
+    walk_link,
+    walk_share,
+)
 from quivers.dsl.parser.module_language import (
     MODULE_LANGUAGE_KINDS,
     StatementWalker,
@@ -133,6 +143,14 @@ __all__ = [
     "walk_tree",
 ]
 __all__ += [
+    "LINKING_WALKERS",
+    "ModuleHole",
+    "ModuleLink",
+    "PREAMBLE_KINDS",
+    "SiteShare",
+    "walk_hole",
+    "walk_link",
+    "walk_share",
     "MODULE_LANGUAGE_KINDS",
     "StatementWalker",
     "walk_module_expr",
