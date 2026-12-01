@@ -5809,7 +5809,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         step = self._with_passed_inputs(step, scope, state, extents)
         for position, argument in enumerate(step.call.arguments):
             for name in _free_let_names(argument):
-                if scope.lookup(name) is not None or name in self._lambda_macros:
+                if (
+                    scope.lookup(name) is not None
+                    or name in self._lambda_macros
+                    or self._names_a_constant(name)
+                ):
                     continue
                 type_ = self._input_type(name, state)
                 if (
@@ -6156,7 +6160,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         free = frozenset(
             name
             for name in _free_let_names(expr)
-            if scope.lookup(name) is None and name not in self._lambda_macros
+            if scope.lookup(name) is None
+            and name not in self._lambda_macros
+            and not self._names_a_constant(name)
         )
         fixed, reduced, tensor_inputs, _ = _unify_free_shapes(
             expr,
@@ -6796,7 +6802,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             for name in _free_let_names(expr):
                 if name in depends:
                     found |= depends[name]
-                elif name not in bound and name not in self._lambda_macros:
+                elif (
+                    name not in bound
+                    and name not in self._lambda_macros
+                    and not self._names_a_constant(name)
+                ):
                     found.add(name)
             return found
 

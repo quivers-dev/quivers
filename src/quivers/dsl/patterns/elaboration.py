@@ -410,6 +410,27 @@ class _PatternElaboration:
             if constructor.name == target and constructor.family == family.id
         )
 
+    def _names_a_constant(self: _Elaborator, name: str) -> bool:
+        """Whether a free name in an expression denotes a constructor or synonym.
+
+        A name a program reads without binding is one of its inputs, unless
+        the name is a constructor or a pattern synonym, which denote values
+        of their own.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+
+        Returns
+        -------
+        bool
+            True when the name is a constructor or a pattern synonym.
+        """
+        return bool(self._constructor_candidates(name)) or (
+            name in self._pattern_synonyms()
+        )
+
     def _family_by_id(self: _Elaborator, family: FamilyId) -> FamilyDecl:
         """A registered family by identity.
 
