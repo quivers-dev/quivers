@@ -40,6 +40,7 @@ the reference machine gives the same request.
 
 from __future__ import annotations
 
+import copy
 import weakref
 from collections.abc import Callable, Iterator, Mapping
 from typing import Literal, cast, get_args
@@ -1340,7 +1341,10 @@ class _RowDesugarer:
                                 result_type=side.binder.type,
                             )
                         ),
-                        then=side.body,
+                        # Each alternative runs its own copy of the part's
+                        # branch, so the cases a later pass writes into it
+                        # open scopes of their own.
+                        then=copy.deepcopy(side.body),
                     ),
                 )
             )
