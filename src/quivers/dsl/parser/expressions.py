@@ -139,6 +139,12 @@ def _walk_type(t: _Tree, vid: str) -> ObjectExpr:
             line=line,
             col=col,
         )
+    if k == "object_spine":
+        raise ParseError(
+            f"line {line}, col {col}: a slash spine `Y |e Z ... n` is a sequence "
+            "pattern of a rule schema; write it only in the premises and the "
+            "conclusion of a rule with parameters"
+        )
     if k == "discrete_constructor":
         ctor = _constructor_name(t, vid)
         args, kwargs = _walk_constructor_args(t, vid)

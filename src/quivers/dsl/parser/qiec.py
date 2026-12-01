@@ -1455,10 +1455,12 @@ def walk_module_binders(t: _Tree, vid: str) -> tuple[QiecModuleBinder, ...]:
             continue
         line, col = t.line_col(child)
         signature = _required_field(t, child, "signature")
+        core = t.field(signature, "core")
         binders.append(
             QiecModuleBinder(
                 name=_field_text(t, child, "name"),
-                signature=_field_text(t, signature, "base"),
+                signature=_field_text(t, signature, "base") if core is None else "",
+                core=t.text(core) if core is not None else "",
                 constraints=tuple(
                     QiecModuleSharing(
                         name=_field_text(t, item, "name"),

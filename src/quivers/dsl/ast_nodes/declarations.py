@@ -45,6 +45,13 @@ from quivers.dsl.ast_nodes._shared import (
     OptionString,
     OptionValue,
 )
+from quivers.dsl.ast_nodes.deduction_parts import (
+    DeductionCore,
+    DeductionExtension,
+    LexiconReference,
+    RuleInstantiation,
+    SymbolOrigin,
+)
 from quivers.dsl.ast_nodes.expressions import Expr
 from quivers.dsl.ast_nodes.qiec import DerivingClass, QiecBinder, QiecValueParameter
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
@@ -433,6 +440,13 @@ class SequentRule(dx.Model):
     * ``#[parent = rule_name]`` -- compose this rule's weight
       additively with the named parent rule's weight on the same
       bindings. Specialisation as a correction term.
+    * ``#[shared = F(p, q)]`` -- the rule's weight is the learnable
+      weight family ``F`` at the index ``(p, q)``: one log-weight per
+      index, read by every rule that names the same family and index.
+
+    ``parameters`` is the static telescope of a rule schema
+    (``rule r[n : Nat, e : Dir] : ...``); a rule with parameters is a
+    family of rules that a ``rules`` line instantiates.
     """
 
     name: str
@@ -441,6 +455,7 @@ class SequentRule(dx.Model):
     options: tuple[OptionEntry, ...] = ()
     line: int = 0
     col: int = 0
+    parameters: tuple[QiecBinder, ...] = ()
 
 
 class LexiconCategory(dx.TaggedUnion, discriminator="kind"):
@@ -499,6 +514,13 @@ class DeductionDecl(Statement):
     ``depth=...``, ``axioms=...``, ``signature=...``, ``encoder=...``.
     ``deriving`` holds the classes of the header's ``deriving (...)``
     clause, derived for the deduction's generated item family.
+
+    ``extends``, ``lexicons``, and ``instantiations`` are the
+    signatures, lexicon modules, and schema instantiations the body
+    names; composition (`quivers.dsl.deduction_composition`) replaces
+    them by the rules, atoms, and entries they stand for and records
+    each symbol's declaration in ``origins`` and the signatures
+    extended in ``cores``.
     """
 
     name: str
@@ -515,6 +537,11 @@ class DeductionDecl(Statement):
     line: int = 0
     col: int = 0
     deriving: tuple[DerivingClass, ...] = ()
+    extends: tuple[DeductionExtension, ...] = ()
+    lexicons: tuple[LexiconReference, ...] = ()
+    instantiations: tuple[RuleInstantiation, ...] = ()
+    origins: tuple[SymbolOrigin, ...] = ()
+    cores: tuple[DeductionCore, ...] = ()
     kind: Literal["deduction_decl"] = "deduction_decl"
 
 

@@ -84,6 +84,25 @@ class ObjectEffectApply(ObjectExpr):
     kind: Literal["object_effect_apply"] = "object_effect_apply"
 
 
+class ObjectSpine(ObjectExpr):
+    """A slash spine ``head |slash argument ... length`` of a rule schema.
+
+    The category ``head`` taking ``length`` arguments ``argument_1``
+    through ``argument_length``, each through the slash ``slash``: a
+    sequence pattern whose length is a schema parameter or a numeral.
+    Instantiating the schema replaces it by the nested applications it
+    stands for.
+    """
+
+    head: ObjectExpr
+    slash: str
+    argument: str
+    length: str
+    line: int = 0
+    col: int = 0
+    kind: Literal["object_spine"] = "object_spine"
+
+
 class DiscreteConstructor(ObjectExpr):
     """A discrete-type constructor call: currently ``FinSet(N)``."""
 
@@ -135,4 +154,5 @@ __all__ = [
     "TypeName",
     "ObjectProduct",
     "ObjectSlash",
+    "ObjectSpine",
 ]

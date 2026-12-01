@@ -541,9 +541,13 @@ class QiecModuleBinder(dx.Model):
     name
         The parameter's name.
     signature
-        The signature's name, as name resolution reads it.
+        The signature's name, as name resolution reads it; empty for a
+        deduction parameter.
     constraints
         Its ``with family`` constraints.
+    core
+        For ``module D : Deduction extends S``, the deduction signature
+        ``S`` every deduction passed for it extends; empty otherwise.
     implicit
         Whether calls leave the argument to instance resolution.
     position
@@ -561,6 +565,7 @@ class QiecModuleBinder(dx.Model):
     position: int = 0
     line: int = 0
     col: int = 0
+    core: str = ""
 
 
 class QiecFamilyConstructor(dx.Model):

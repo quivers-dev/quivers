@@ -1,0 +1,267 @@
+================================================================================
+Deduction signature with a rule schema and its instantiation
+================================================================================
+
+deduction signature Core deriving (Eq)
+    atoms S, NP, Fwd, Bwd, span
+    extends Base
+    rule forward[n : Nat, e : Dir] : span(I, K, Fwd(X, Y)), span(K, J, Y |e Z ... n) |- span(I, J, X |e Z ... n)
+    rules forward[n <= 2, e in Dir] where n > 0 || e == Fwd, backward[e in {Fwd}]
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (deduction_signature_decl
+    (identifier)
+    (deriving_clause
+      (deriving_class
+        (identifier)))
+    (deduction_atoms
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier))
+    (deduction_extends
+      (deduction_extension
+        (identifier)))
+    (deduction_rule
+      (identifier)
+      (qiec_static_telescope
+        (qiec_index_binder
+          (identifier)
+          (qiec_index_sort
+            (qiec_nat_sort)))
+        (qiec_index_binder
+          (identifier)
+          (qiec_index_sort
+            (qiec_user_index_sort
+              (identifier)))))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_effect_apply
+          (identifier)
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier))))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_spine
+          (object_atom
+            (identifier))
+          (identifier)
+          (identifier)
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_spine
+          (object_atom
+            (identifier))
+          (identifier)
+          (identifier)
+          (identifier))))
+    (rule_instantiations
+      (rule_instantiation
+        (identifier)
+        (schema_constraint
+          (let_binop
+            (let_var
+              (identifier))
+            (let_literal
+              (integer))))
+        (schema_constraint
+          (identifier)
+          (identifier))
+        (let_binop
+          (let_binop
+            (let_var
+              (identifier))
+            (let_literal
+              (integer)))
+          (let_binop
+            (let_var
+              (identifier))
+            (let_var
+              (identifier)))))
+      (rule_instantiation
+        (identifier)
+        (schema_constraint
+          (identifier)
+          (enum_set_literal
+            (identifier)))))))
+
+================================================================================
+Lexicon module typed against a deduction signature
+================================================================================
+
+lexicon Words for Core
+    atoms the, cat
+    "the" : Fwd(NP, N) = the #[learnable]
+    "cat" : N = cat
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (lexicon_decl
+    (identifier)
+    (identifier)
+    (deduction_atoms
+      (identifier)
+      (identifier))
+    (lexicon_entry
+      (string)
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier)))
+      (let_var
+        (identifier))
+      (lexicon_pragma
+        (pragma_entry
+          (identifier))))
+    (lexicon_entry
+      (string)
+      (object_atom
+        (identifier))
+      (let_var
+        (identifier)))))
+
+================================================================================
+Deduction extending signatures and taking lexicon modules
+================================================================================
+
+deduction G : Word -> Word [semiring=LogProb, start=S]
+    extends Core, Composition[n <= 1]
+    lexicon Words, More
+    rule unary : span(I, J, X) |- span(I, J, X)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (option_block
+      (option_entry
+        (identifier)
+        (identifier))
+      (option_entry
+        (identifier)
+        (identifier)))
+    (deduction_extends
+      (deduction_extension
+        (identifier))
+      (deduction_extension
+        (identifier)
+        (schema_constraint
+          (let_binop
+            (let_var
+              (identifier))
+            (let_literal
+              (integer))))))
+    (deduction_lexicon_modules
+      (identifier)
+      (identifier))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))))))
+
+================================================================================
+A deduction named signature keeps its name
+================================================================================
+
+deduction signature : Word -> Word
+    atoms S
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (deduction_atoms
+      (identifier))))
+
+================================================================================
+Module parameter typed by a deduction signature
+================================================================================
+
+define read(module D : Deduction extends Core, i : D.Item) : Int !{} =
+    return 0
+
+define plain(module D : Deduction, i : D.Item) : Int !{} =
+    return 0
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_module_parameter
+      (identifier)
+      (signature_expr
+        (identifier)))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_literal
+        (integer))))
+  (computation_decl
+    (identifier)
+    (qiec_module_parameter
+      (identifier)
+      (signature_expr
+        (identifier)))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_literal
+        (integer)))))
