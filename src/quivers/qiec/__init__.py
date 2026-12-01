@@ -109,18 +109,21 @@ from quivers.qiec import contracts, foreign, rules
 from quivers.qiec.names import (
     MEMBER_SEPARATOR,
     MODULE_SEPARATOR,
+    TARGET_DRAW_SEPARATOR,
+    TARGET_ESCAPE,
     TARGET_MEMBER_SEPARATOR,
     TARGET_MODULE_SEPARATOR,
-    check_target_identifiers,
     is_member_of,
     local_segment,
     member_name,
     member_path,
     member_prefix,
     module_qualified,
+    source_name,
     source_spelling,
     split_module,
     target_identifier,
+    target_names,
 )
 from quivers.qiec.contracts import *  # noqa: F403
 from quivers.qiec.foreign import *  # noqa: F403
@@ -1817,16 +1820,19 @@ __all__ += [
 __all__ += [
     "MEMBER_SEPARATOR",
     "MODULE_SEPARATOR",
+    "TARGET_DRAW_SEPARATOR",
+    "TARGET_ESCAPE",
     "TARGET_MEMBER_SEPARATOR",
     "TARGET_MODULE_SEPARATOR",
-    "check_target_identifiers",
     "is_member_of",
     "local_segment",
     "member_name",
     "member_path",
     "member_prefix",
     "module_qualified",
+    "source_name",
     "source_spelling",
     "split_module",
     "target_identifier",
+    "target_names",
 ]

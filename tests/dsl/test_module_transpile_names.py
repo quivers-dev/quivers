@@ -5,8 +5,8 @@ target that renders the same program written in one file, with the
 imported declaration spelled ``lib__arith___shift`` (``.`` as ``__``,
 ``:`` as ``___``) and never with its flat-program punctuation; a target
 that refuses the one-file program refuses the split one with the same
-kinds. Two declarations that would share a spelling are refused before
-rendering.
+kinds. The spelling is injective, so an authored name that contains those
+underscore runs is escaped and renders as a distinct identifier.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import pytest
 
 from quivers.dsl import parse
 from quivers.dsl.modules import MappingLoader, interpret_source
+from quivers.qiec.names import source_name, target_identifier
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 
 FIXTURE = (
@@ -65,8 +66,7 @@ def test_an_imported_computation_renders_under_its_spelled_name(target: str) -> 
     assert "shift" in single_text
 
 
-def test_a_spelling_shared_by_two_declarations_is_refused() -> None:
-    _, split = _split()
+def test_names_the_separators_once_conflated_render_as_distinct_identifiers() -> None:
     clash = interpret_source(
         "import lib.arith (shift)\n\n"
         "define lib__arith___shift(x : Real) : Real !{} =\n"
@@ -77,10 +77,11 @@ def test_a_spelling_shared_by_two_declarations_is_refused() -> None:
         "    return z\n",
         loader=MappingLoader({"lib.arith": "export " + SHIFT}),
     )
+    authored = target_identifier("lib__arith___shift")
+    assert authored == "lib_____uu_____arith_____uuu_____shift"
     for target in ("numpyro", "pyro", "webppl"):
-        with pytest.raises(UnsupportedConstruct) as caught:
-            transpile(clash.module, target=target)
-        (kind,) = caught.value.kinds
-        assert kind.startswith("name:target-collision:")
-        assert "'lib.arith.shift' and 'lib__arith___shift'" in kind
-    assert split is not None
+        text = transpile(clash.module, target=target).decode("utf-8")
+        assert "lib__arith___shift" in text
+        assert authored in text
+        assert source_name(authored) == "lib__arith___shift"
+        assert source_name("lib__arith___shift") == "lib.arith:shift"

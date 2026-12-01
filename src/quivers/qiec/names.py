@@ -20,6 +20,7 @@ producer and consumer of generated names agrees on their spelling.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
 MEMBER_SEPARATOR = "."
 """Separates a declaration's name from the member path of what it generates."""
@@ -205,77 +206,250 @@ def source_spelling(name: str) -> str:
 
 
 TARGET_MEMBER_SEPARATOR = "__"
-"""How identifier-restricted consumers spell ``.``."""
+"""How identifier-restricted consumers spell a ``.`` between two segments."""
 
 TARGET_MODULE_SEPARATOR = "___"
-"""How identifier-restricted consumers spell ``:``."""
+"""How identifier-restricted consumers spell a ``:`` between two segments."""
+
+TARGET_DRAW_SEPARATOR = "____"
+"""How identifier-restricted consumers spell a ``$`` between two segments.
+
+``theta$z`` names the site ``z`` of a program drawn under ``theta``.
+"""
+
+TARGET_ESCAPE = "_____"
+"""Opens and closes an escaped run of punctuation in a target identifier."""
+
+_SHORT_RUNS: dict[str, str] = {
+    "_": "_",
+    MEMBER_SEPARATOR: TARGET_MEMBER_SEPARATOR,
+    MODULE_SEPARATOR: TARGET_MODULE_SEPARATOR,
+    "$": TARGET_DRAW_SEPARATOR,
+}
+_SHORT_DECODING: dict[int, str] = {
+    len(spelled): written for written, spelled in _SHORT_RUNS.items()
+}
+
+_ESCAPE_CODES: dict[str, str] = {
+    "_": "u",
+    ".": "d",
+    ":": "m",
+    "$": "s",
+    "(": "l",
+    ")": "r",
+    ",": "c",
+    "=": "e",
+    "#": "h",
+    "*": "a",
+    " ": "p",
+    "[": "b",
+    "]": "k",
+    "/": "q",
+}
+_ESCAPE_DECODING: dict[str, str] = {code: char for char, code in _ESCAPE_CODES.items()}
+_HEX_OPEN = "U"
+_HEX_CLOSE = "Z"
+_HEX_DIGITS = frozenset("0123456789ABCDEF")
+
+
+def _word_char(char: str) -> bool:
+    return char.isascii() and char.isalnum()
+
+
+def _escape(run: str) -> str:
+    codes: list[str] = []
+    for char in run:
+        code = _ESCAPE_CODES.get(char)
+        codes.append(
+            code if code is not None else f"{_HEX_OPEN}{ord(char):X}{_HEX_CLOSE}"
+        )
+    return TARGET_ESCAPE + "".join(codes) + TARGET_ESCAPE
 
 
 def target_identifier(name: str) -> str:
-    """Spell a qualified name as a plain identifier.
+    """Spell a qualified name as a plain identifier, injectively.
 
     Transpile targets and PyTorch module names admit only
-    ``[A-Za-z_][A-Za-z0-9_]*``. A member separator is spelled with two
-    underscores and a module separator with three, so a single-module
-    program spells its generated names as plain ``G__Item``. Distinct
-    qualified names can still spell the same identifier when a declared
-    name itself contains a run of underscores; `check_target_identifiers`
-    refuses such a collision rather than conflating the two names.
+    ``[A-Za-z_][A-Za-z0-9_]*``. A name is read as alternating runs of ASCII
+    letters and digits, kept as they are, and maximal runs of every other
+    character, each spelled by where it stands and what it holds:
+
+    * between two letter-or-digit runs, a single ``_`` stays ``_``, a
+      ``.`` is ``__``, a ``:`` is ``___``, and a ``$`` is ``____``;
+    * at the start or the end of the name, a run of one to three
+      underscores stays as written;
+    * any other run is escaped: ``_____`` (five underscores), one code per
+      character (``u`` for ``_``, ``d`` for ``.``, ``m`` for ``:``, ``s``
+      for ``$``, ``l`` and ``r`` for the parentheses, ``c`` for ``,``,
+      ``e`` for ``=``, ``h`` for ``#``, ``a`` for ``*``, ``p`` for a
+      space, ``b`` and ``k`` for the brackets, ``q`` for ``/``, and
+      ``U<hex>Z`` for any other character), and ``_____`` again.
+
+    Every underscore run of the result therefore has a length that says
+    what it is, so `source_name` reads the name back and two distinct names
+    never share a spelling. A one-module program keeps its readable
+    spellings: ``G.Item`` is ``G__Item``, ``lib.arith:shift`` is
+    ``lib__arith___shift``, and ``theta$z`` is ``theta____z``.
 
     Parameters
     ----------
     name : str
-        A flat-program name.
+        A flat-program name, a site address, or any other qualified name.
 
     Returns
     -------
     str
         The identifier spelling.
-    """
-    return name.replace(MODULE_SEPARATOR, TARGET_MODULE_SEPARATOR).replace(
-        MEMBER_SEPARATOR, TARGET_MEMBER_SEPARATOR
-    )
-
-
-def check_target_identifiers(names: tuple[str, ...] | list[str] | set[str]) -> None:
-    """Refuse two names that spell the same target identifier.
-
-    Parameters
-    ----------
-    names : tuple[str, ...] | list[str] | set[str]
-        The flat-program names one target renders.
 
     Raises
     ------
     ValueError
-        Naming both declarations when two distinct names share a spelling.
+        If ``name`` is empty or starts with a digit, which no qualified
+        name does.
     """
-    seen: dict[str, str] = {}
-    for name in sorted(set(names)):
-        spelled = target_identifier(name)
-        other = seen.get(spelled)
-        if other is not None and other != name:
-            raise ValueError(
-                f"declarations {source_spelling(other)!r} and "
-                f"{source_spelling(name)!r} both spell the target identifier "
-                f"{spelled!r}; rename one of them"
-            )
-        seen[spelled] = name
+    if not name:
+        raise ValueError("an empty name has no target spelling")
+    if name[0].isascii() and name[0].isdigit():
+        raise ValueError(f"{name!r} starts with a digit and is not a qualified name")
+    spelled: list[str] = []
+    index = 0
+    while index < len(name):
+        end = index
+        if _word_char(name[index]):
+            while end < len(name) and _word_char(name[end]):
+                end += 1
+            spelled.append(name[index:end])
+            index = end
+            continue
+        while end < len(name) and not _word_char(name[end]):
+            end += 1
+        run = name[index:end]
+        edge = index == 0 or end == len(name)
+        if edge and set(run) == {"_"} and len(run) <= 3:
+            spelled.append(run)
+        elif not edge and run in _SHORT_RUNS:
+            spelled.append(_SHORT_RUNS[run])
+        else:
+            spelled.append(_escape(run))
+        index = end
+    return "".join(spelled)
+
+
+def _decode_escape(identifier: str, start: int) -> tuple[str, int]:
+    close = identifier.find(TARGET_ESCAPE, start)
+    if close <= start:
+        raise ValueError(f"{identifier!r} has an unterminated or empty escape")
+    content = identifier[start:close]
+    decoded: list[str] = []
+    position = 0
+    while position < len(content):
+        code = content[position]
+        if code == _HEX_OPEN:
+            stop = content.find(_HEX_CLOSE, position + 1)
+            digits = content[position + 1 : stop] if stop > 0 else ""
+            if not digits or not set(digits) <= _HEX_DIGITS:
+                raise ValueError(f"{identifier!r} has a malformed character code")
+            decoded.append(chr(int(digits, 16)))
+            position = stop + 1
+            continue
+        char = _ESCAPE_DECODING.get(code)
+        if char is None:
+            raise ValueError(f"{identifier!r} has an unknown escape code {code!r}")
+        decoded.append(char)
+        position += 1
+    return "".join(decoded), close + len(TARGET_ESCAPE)
+
+
+def source_name(identifier: str) -> str:
+    """Read a target identifier back as the qualified name it spells.
+
+    The inverse of `target_identifier`: ``source_name(target_identifier(n))``
+    is ``n`` for every name ``n`` it accepts.
+
+    Parameters
+    ----------
+    identifier : str
+        An identifier `target_identifier` produced.
+
+    Returns
+    -------
+    str
+        The qualified name.
+
+    Raises
+    ------
+    ValueError
+        If ``identifier`` is not a spelling `target_identifier` produces.
+    """
+    if not identifier:
+        raise ValueError("an empty identifier spells no name")
+    decoded: list[str] = []
+    index = 0
+    while index < len(identifier):
+        char = identifier[index]
+        if _word_char(char):
+            decoded.append(char)
+            index += 1
+            continue
+        if char != "_":
+            raise ValueError(f"{identifier!r} is not a target identifier")
+        end = index
+        while end < len(identifier) and identifier[end] == "_":
+            end += 1
+        length = end - index
+        if length == len(TARGET_ESCAPE):
+            text, index = _decode_escape(identifier, end)
+            if index < len(identifier) and identifier[index] == "_":
+                raise ValueError(f"{identifier!r} continues an escape with '_'")
+            decoded.append(text)
+            continue
+        if length > len(TARGET_ESCAPE):
+            raise ValueError(f"{identifier!r} has a run of {length} underscores")
+        if index == 0 or end == len(identifier):
+            if length > 3:
+                raise ValueError(f"{identifier!r} has an edge run of {length}")
+            decoded.append("_" * length)
+        else:
+            decoded.append(_SHORT_DECODING[length])
+        index = end
+    return "".join(decoded)
+
+
+def target_names(names: Iterable[str]) -> dict[str, str]:
+    """The reverse map from target identifiers to the names they spell.
+
+    Parameters
+    ----------
+    names : Iterable[str]
+        Qualified names one rendering spells.
+
+    Returns
+    -------
+    dict[str, str]
+        Each name's `target_identifier` mapped to the name, sorted by
+        identifier. The map is a bijection because the spelling is
+        injective.
+    """
+    spelled = {target_identifier(name): name for name in set(names)}
+    return dict(sorted(spelled.items()))
 
 
 __all__ = [
     "MEMBER_SEPARATOR",
     "MODULE_SEPARATOR",
+    "TARGET_DRAW_SEPARATOR",
+    "TARGET_ESCAPE",
     "TARGET_MEMBER_SEPARATOR",
     "TARGET_MODULE_SEPARATOR",
-    "check_target_identifiers",
     "is_member_of",
     "local_segment",
     "member_name",
     "member_path",
     "member_prefix",
     "module_qualified",
+    "source_name",
     "source_spelling",
     "split_module",
     "target_identifier",
+    "target_names",
 ]
