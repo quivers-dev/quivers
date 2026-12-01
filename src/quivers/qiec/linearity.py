@@ -385,8 +385,8 @@ type _Pending = tuple[tuple[Local, Computation], ...]
 """The binders and continuations waiting for a term's result, outermost first."""
 
 
-def _aborts(request: Perform, stack: _Stack) -> bool:
-    """Whether a request is answered by a clause that never resumes.
+def _answering(request: Perform, stack: _Stack) -> HandlerClauseDef | None:
+    """The clause that answers a request made in a clause body, if known.
 
     Parameters
     ----------
@@ -398,18 +398,18 @@ def _aborts(request: Perform, stack: _Stack) -> bool:
 
     Returns
     -------
-    bool
-        True when the first handler of the instance outward that has a
-        clause for the operation gives it grade ``0``.
+    HandlerClauseDef or None
+        The clause of the first handler of the instance outward that has a
+        clause for the operation, or ``None`` when no such handler is known
+        here, in which case the request may resume with any value.
     """
     for instance, handler in reversed(stack):
         if instance != request.request.instance:
             continue
         clause = handler.clause(request.request.operation)
-        if clause is None:
-            continue
-        return clause.grade is ResumptionGrade.ZERO
-    return False
+        if clause is not None:
+            return clause
+    return None
 
 
 def _reaches(
@@ -454,9 +454,24 @@ def _reaches(
             term.first, env, (*pending, (term.binder, term.then)), stack, fuel
         )
     if isinstance(term, Perform):
-        if _aborts(term, stack):
+        clause = _answering(term, stack)
+        if clause is None or clause.body is None:
+            return resumed_with(_UNKNOWN)
+        if clause.grade is ResumptionGrade.ZERO:
             return False
-        return resumed_with(_UNKNOWN)
+        # The continuation runs once per shot of the clause that answers
+        # the request, with the value that shot resumes with.
+        bound = {
+            parameter.name: _value(argument, env)
+            for parameter, argument in zip(
+                clause.parameters, term.request.arguments, strict=False
+            )
+        }
+        return any(
+            resumed_with(shot)
+            for path in _shot_paths(clause.body, bound, fuel)
+            for shot in path
+        )
     if isinstance(term, If):
         condition = _value(term.condition, env)
         if isinstance(condition, bool):
