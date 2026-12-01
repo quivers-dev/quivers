@@ -1,0 +1,38 @@
+import rsa.speaker as S
+
+export define some_probability(speaker : Tensor[Real]([2, 3]), world : Int) : Real !{} =
+    let utterance_distribution = speaker[world]
+    return utterance_distribution[0]
+
+export define some_probabilities(speaker : Tensor[Real]([2, 3])) : Tensor[Real]([2]) !{} =
+    let probabilities <- traverse([0, 1], world -> some_probability(speaker, world))
+    return probabilities
+
+export define lexical_speakers(alpha : Real, epsilon : Real) : Tensor[Real]([3, 2]) !{} =
+    let world_prior = [0.5, 0.5]
+    let all_meaning = [1.0, epsilon]
+    let some_meanings = [[1.0, 1.0], [epsilon, 1.0], [1.0, epsilon]]
+    let speakers <- traverse(
+        some_meanings,
+        some_meaning -> S.pragmatic_speaker(some_meaning, all_meaning, world_prior, alpha),
+    )
+    let probabilities <- traverse(speakers, speaker -> some_probabilities(speaker))
+    return probabilities
+
+export define lexical_listener(alpha : Real, epsilon : Real) : Tensor[Real]([2]) !{} =
+    let speakers <- lexical_speakers(alpha, epsilon)
+    let likelihoods = map(
+        [0, 1],
+        world -> fold(
+            speakers,
+            0.0,
+            total -> speaker -> total + speaker[world],
+        ) / real(length(speakers)),
+    )
+    let masses = map(likelihoods, likelihood -> 0.5 * likelihood)
+    let normalizer = fold(masses, 0.0, total -> mass -> total + mass)
+    return map(masses, mass -> mass / normalizer)
+
+export define state_likelihood(speakers : Tensor[Real]([3, 2]), lexicon_index : Tensor[Int]([6]), world_index : Tensor[Int]([6]), state : Int) : Real !{} =
+    let speaker = speakers[lexicon_index[state]]
+    return speaker[world_index[state]]

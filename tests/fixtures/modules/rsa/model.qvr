@@ -1,0 +1,56 @@
+import rsa.lexical as L
+open L
+
+index Evidence = Answered | Predict
+
+family Interpretation(e : Evidence) : Type
+    constructor Chose : Int -> Interpretation(Answered)
+    constructor Unanswered : Interpretation(Predict)
+
+instance random : Random
+instance score : Score
+
+define interpret[e : Evidence](response : Interpretation(e), p_all : Real, p_not_all : Real) : Int !{random, score} =
+    let listener = Categorical(probs=[p_all, p_not_all])
+    case response motive (t : Evidence) => Int
+        Chose(world) =>
+            perform score.add(log_prob(listener, world))
+            return world
+        Unanswered =>
+            let world <- perform random.sample[Int](site("interpretation"), listener)
+            return world
+
+object CommunicationState : FinSet 6
+object Event : FinSet 1
+object Posterior : Real 2
+
+program lexical_uncertainty_rsa : Event -> Posterior
+    let raw_alpha <- sample Normal(loc=0.0, scale=1.0)
+    let alpha = exp(raw_alpha)
+    let epsilon = 0.000001
+    let posterior <- lexical_listener(alpha, epsilon)
+    let p_all = posterior[0]
+    let p_not_all = posterior[1]
+    let choice = int(listener_choice)
+    let response <- interpret[Answered](
+        (Chose(choice) : Interpretation(Answered)),
+        p_all,
+        p_not_all,
+    )
+    let speakers <- lexical_speakers(alpha, epsilon)
+    let states = [0, 1, 2, 3, 4, 5]
+    let lexicon_index = [0, 0, 1, 1, 2, 2]
+    let world_index = [0, 1, 0, 1, 0, 1]
+    let speaker_some <- traverse(
+        states,
+        state -> state_likelihood(speakers, lexicon_index, world_index, state),
+    )
+    let state_prior = map(states, state -> 1.0 / real(length(states)))
+
+    marginalize state : CommunicationState <- Categorical(probs=state_prior) [reduction=logsumexp]
+        let p_some = speaker_some[state]
+        observe heard_some : Event <- Bernoulli(probs=p_some)
+
+    return posterior
+
+export lexical_uncertainty_rsa

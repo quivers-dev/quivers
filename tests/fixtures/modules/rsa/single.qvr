@@ -1,0 +1,119 @@
+# The lexical-uncertainty RSA model of docs/examples/qiec as one module.
+#
+# tests/dsl/test_module_golden.py checks that the modules beside this file,
+# which split it into one module per layer, compute what it computes.
+
+index Evidence = Answered | Predict
+
+family Interpretation(e : Evidence) : Type
+    constructor Chose : Int -> Interpretation(Answered)
+    constructor Unanswered : Interpretation(Predict)
+
+instance random : Random
+instance score : Score
+
+define interpret[e : Evidence](response : Interpretation(e), p_all : Real, p_not_all : Real) : Int !{random, score} =
+    let listener = Categorical(probs=[p_all, p_not_all])
+    case response motive (t : Evidence) => Int
+        Chose(world) =>
+            perform score.add(log_prob(listener, world))
+            return world
+        Unanswered =>
+            let world <- perform random.sample[Int](site("interpretation"), listener)
+            return world
+
+define literal_listener(meaning : Tensor[Real]([2]), world_prior : Tensor[Real]([2])) : Tensor[Real]([2]) !{} =
+    let masses = map([0, 1], world -> meaning[world] * world_prior[world])
+    let normalizer = fold(masses, 0.0, total -> mass -> total + mass)
+    return map(masses, mass -> mass / normalizer)
+
+define utterance_utility(listeners : Tensor[Real]([3, 2]), costs : Tensor[Real]([3]), world : Int, utterance : Int, alpha : Real) : Real !{} =
+    let listener = listeners[utterance]
+    return alpha * (log(listener[world]) - costs[utterance])
+
+define speaker_at_world(listeners : Tensor[Real]([3, 2]), costs : Tensor[Real]([3]), world : Int, alpha : Real) : Tensor[Real]([3]) !{} =
+    let utilities <- traverse(
+        [0, 1, 2],
+        utterance -> utterance_utility(listeners, costs, world, utterance, alpha),
+    )
+    let log_normalizer = logsumexp_over(utilities, utility -> utility)
+    return map(utilities, utility -> exp(utility - log_normalizer))
+
+define pragmatic_speaker(some_meaning : Tensor[Real]([2]), all_meaning : Tensor[Real]([2]), world_prior : Tensor[Real]([2]), alpha : Real) : Tensor[Real]([2, 3]) !{} =
+    let meanings = [some_meaning, all_meaning, [1.0, 1.0]]
+    let costs = [1.0, 1.0, 5.0]
+    let listeners <- traverse(meanings, meaning -> literal_listener(meaning, world_prior))
+    let speaker <- traverse([0, 1], world -> speaker_at_world(listeners, costs, world, alpha))
+    return speaker
+
+define some_probability(speaker : Tensor[Real]([2, 3]), world : Int) : Real !{} =
+    let utterance_distribution = speaker[world]
+    return utterance_distribution[0]
+
+define some_probabilities(speaker : Tensor[Real]([2, 3])) : Tensor[Real]([2]) !{} =
+    let probabilities <- traverse([0, 1], world -> some_probability(speaker, world))
+    return probabilities
+
+define lexical_speakers(alpha : Real, epsilon : Real) : Tensor[Real]([3, 2]) !{} =
+    let world_prior = [0.5, 0.5]
+    let all_meaning = [1.0, epsilon]
+    let some_meanings = [[1.0, 1.0], [epsilon, 1.0], [1.0, epsilon]]
+    let speakers <- traverse(
+        some_meanings,
+        some_meaning -> pragmatic_speaker(some_meaning, all_meaning, world_prior, alpha),
+    )
+    let probabilities <- traverse(speakers, speaker -> some_probabilities(speaker))
+    return probabilities
+
+define lexical_listener(alpha : Real, epsilon : Real) : Tensor[Real]([2]) !{} =
+    let speakers <- lexical_speakers(alpha, epsilon)
+    let likelihoods = map(
+        [0, 1],
+        world -> fold(
+            speakers,
+            0.0,
+            total -> speaker -> total + speaker[world],
+        ) / real(length(speakers)),
+    )
+    let masses = map(likelihoods, likelihood -> 0.5 * likelihood)
+    let normalizer = fold(masses, 0.0, total -> mass -> total + mass)
+    return map(masses, mass -> mass / normalizer)
+
+define state_likelihood(speakers : Tensor[Real]([3, 2]), lexicon_index : Tensor[Int]([6]), world_index : Tensor[Int]([6]), state : Int) : Real !{} =
+    let speaker = speakers[lexicon_index[state]]
+    return speaker[world_index[state]]
+
+object CommunicationState : FinSet 6
+object Event : FinSet 1
+object Posterior : Real 2
+
+program lexical_uncertainty_rsa : Event -> Posterior
+    let raw_alpha <- sample Normal(loc=0.0, scale=1.0)
+    let alpha = exp(raw_alpha)
+    let epsilon = 0.000001
+    let posterior <- lexical_listener(alpha, epsilon)
+    let p_all = posterior[0]
+    let p_not_all = posterior[1]
+    let choice = int(listener_choice)
+    let response <- interpret[Answered](
+        (Chose(choice) : Interpretation(Answered)),
+        p_all,
+        p_not_all,
+    )
+    let speakers <- lexical_speakers(alpha, epsilon)
+    let states = [0, 1, 2, 3, 4, 5]
+    let lexicon_index = [0, 0, 1, 1, 2, 2]
+    let world_index = [0, 1, 0, 1, 0, 1]
+    let speaker_some <- traverse(
+        states,
+        state -> state_likelihood(speakers, lexicon_index, world_index, state),
+    )
+    let state_prior = map(states, state -> 1.0 / real(length(states)))
+
+    marginalize state : CommunicationState <- Categorical(probs=state_prior) [reduction=logsumexp]
+        let p_some = speaker_some[state]
+        observe heard_some : Event <- Bernoulli(probs=p_some)
+
+    return posterior
+
+export lexical_uncertainty_rsa
