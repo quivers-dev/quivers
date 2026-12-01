@@ -109,6 +109,9 @@ class DocumentState:
         self.workspace = workspace if workspace is not None else Workspace()
         self._source_map: SourceMap | None = None
         self._root_lines = 0
+        #: The program the document's analysis read: its own statements,
+        #: or the flat program of its module graph.
+        self.flat_module: Module | None = None
         self.version = 0
         self.source = ""
         self.module = Module(statements=())
@@ -132,6 +135,7 @@ class DocumentState:
         self._registry = None
         self.env = {}
         self._source_map = None
+        self.flat_module = None
         try:
             module = parse(source, file_path=self.uri)
         except ParseError as e:
@@ -149,6 +153,7 @@ class DocumentState:
             return
         self.module = module
         analyzed = self._flat_module(module)
+        self.flat_module = analyzed
         if analyzed is None:
             self._base_diagnostics = list(self.diagnostics)
             return
@@ -296,6 +301,18 @@ class DocumentState:
             )
             return None
         return flat.module
+
+    @property
+    def source_map(self) -> SourceMap | None:
+        """Where each line of the analyzed program comes from.
+
+        Returns
+        -------
+        SourceMap | None
+            The module graph's source map, or ``None`` for a document
+            without imports.
+        """
+        return self._source_map
 
     def registry(self) -> KernelRegistry | None:
         """The registry the checked module validates against.

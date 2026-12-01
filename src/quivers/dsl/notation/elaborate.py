@@ -54,6 +54,7 @@ from quivers.dsl.ast_nodes.notation import (
 from quivers.dsl.compiler.structural import _signature_from_declaration
 from quivers.dsl.notation.enforest import (
     ParseAntiquote,
+    Reading,
     ParseName,
     SortKey,
     enforest,
@@ -193,12 +194,15 @@ class Quoted(dx.Model):
         Its sort, empty for a bare antiquotation.
     context : tuple[str, ...]
         The names of its free variables, outermost first.
+    reading : Reading | None
+        How it was read, for tooling.
     """
 
     core: CoreNode
     syntax: str = ""
     sort: str = ""
     context: tuple[str, ...] = ()
+    reading: Reading | None = None
 
     def term(self) -> Term:
         """The host term of a quotation that splices nothing.
@@ -263,6 +267,7 @@ def read_quoted(
                 antiquote=reading.node.token.antiquote, syntax="", sort=""
             ),
             context=context,
+            reading=reading,
         )
     else:
         candidates = [
@@ -290,7 +295,9 @@ def read_quoted(
             )
         info, sort = candidates[0]
     core = expand_reading(reading.node, table, info, sort, text.context, file=file)
-    return Quoted(core=core, syntax=info.name, sort=sort, context=context)
+    return Quoted(
+        core=core, syntax=info.name, sort=sort, context=context, reading=reading
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -727,6 +734,8 @@ __all__ = [
     "has_notation_surface",
     "notation_program",
     "parse_quotation",
+    "render_core",
+    "scope_local_notation",
     "quote",
     "read_quoted",
 ]
@@ -788,3 +797,117 @@ def quote(
         Its meaning and sort.
     """
     return read_quoted(parse_quotation(text), program, active, sort, file=file)
+
+
+def scope_local_notation(module: Module) -> Module:
+    """Record on each quotation the notations its own module has opened.
+
+    A module read alone (no module graph) opens only its own notations;
+    each quotation records the ones ``open notation`` statements before it
+    activate, as module scoping does for a graph.
+
+    Parameters
+    ----------
+    module : Module
+        A parsed module.
+
+    Returns
+    -------
+    Module
+        The module, every quotation scoped.
+    """
+    if not has_notation_surface(module):
+        return module
+    active: tuple[str, ...] = ()
+    statements: list[Statement] = []
+    for statement in module.statements:
+        if isinstance(statement, OpenNotationDecl):
+            targets = statement.notations or (statement.target,)
+            active = (*active, *(name for name in targets if name not in active))
+            statements.append(statement)
+            continue
+        scoped = _scope(statement, active)
+        assert isinstance(scoped, Statement)
+        statements.append(scoped)
+    return module.with_(statements=tuple(statements))
+
+
+def _scope(node: SyntaxValue, active: tuple[str, ...]) -> SyntaxValue:
+    """Scope the unscoped quotations below a node.
+
+    Parameters
+    ----------
+    node : SyntaxValue
+        A syntax node, a tuple of them, or a leaf.
+    active : tuple[str, ...]
+        The active notations.
+
+    Returns
+    -------
+    SyntaxValue
+        The node, each unscoped quotation naming ``active``.
+    """
+    if isinstance(node, tuple):
+        items = tuple(_scope(item, active) for item in node)
+        return node if all(a is b for a, b in zip(items, node, strict=True)) else items
+    if isinstance(node, QiecQuotation | QiecQuotationPattern) and not node.scoped:
+        node = node.with_(notations=active, scoped=True)
+    if not isinstance(node, dx.Model):
+        return node
+    changes: dict[str, SyntaxValue] = {}
+    for name in type(node).__field_specs__:
+        value = getattr(node, name)
+        scoped = _scope(value, active)
+        if scoped is not value:
+            changes[name] = scoped
+    return node.with_(**changes) if changes else node
+
+
+def render_core(core: CoreNode) -> str:
+    """The surface text of a quotation's meaning.
+
+    Parameters
+    ----------
+    core : CoreNode
+        The meaning.
+
+    Returns
+    -------
+    str
+        Its constructor tree, each variable written ``Sig.S.var(i)``, each
+        splice ``$x`` (or ``$(...)``), weakened by ``Sig.S.shift``.
+    """
+    if isinstance(core, CoreAntiquote):
+        written = core.antiquote
+        text = f"${written.name}" if written.name is not None else "$(...)"
+        for step in core.shifts:
+            shift = member_name(family_name(core.syntax, core.sort), "shift")
+            text = f"{_local_name(shift)}({text}, {step.cutoff}, {step.amount})"
+        return text
+    if isinstance(core, CoreVariable):
+        return f"{_local_name(variable_name(core.syntax, core.sort))}({core.index})"
+    if isinstance(core, CoreLeaf):
+        return f'"{core.text}"' if core.is_text else str(core.number)
+    if isinstance(core, CoreBinding):
+        return render_core(core.body)
+    assert isinstance(core, CoreApply)
+    head = _local_name(core.op)
+    if not core.args:
+        return head
+    return f"{head}({', '.join(render_core(a) for a in core.args)})"
+
+
+def _local_name(name: str) -> str:
+    """A flat-program name without its module.
+
+    Parameters
+    ----------
+    name : str
+        A flat name.
+
+    Returns
+    -------
+    str
+        The name within its module.
+    """
+    return split_module(name)[1]

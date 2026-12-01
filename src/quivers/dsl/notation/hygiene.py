@@ -32,6 +32,7 @@ from quivers.dsl.notation.enforest import (
     FillBinder,
     FillData,
     FillOperand,
+    FillToken,
     ParseAntiquote,
     ParseConstructor,
     ParseFill,
@@ -380,7 +381,8 @@ class _Expander:
         assert isinstance(node, ParseUse)
         production = production_of(node, self.table)
         holes = [item for item in production.elements if item.role != "token"]
-        fills = dict(zip((hole.text for hole in holes), node.fills, strict=True))
+        own = [fill for fill in node.fills if not isinstance(fill, FillToken)]
+        fills = dict(zip((hole.text for hole in holes), own, strict=True))
         introduced = (definition_scope(production.notation), fresh_scope())
         expanded: dict[str, Syntax] = {}
         return self.instantiate(

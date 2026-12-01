@@ -99,6 +99,19 @@ class FillData(ParseFill):
     kind: Literal["fill_data"] = "fill_data"
 
 
+class FillToken(ParseFill):
+    """A token a production's shape matched, kept for tooling.
+
+    Parameters
+    ----------
+    token : TokenWord
+        The token.
+    """
+
+    token: TokenWord
+    kind: Literal["fill_token"] = "fill_token"
+
+
 class ParseUse(ParseNode):
     """A production applied to its holes' fills.
 
@@ -107,7 +120,7 @@ class ParseUse(ParseNode):
     production : str
         The production's qualified name.
     fills : tuple[ParseFill, ...]
-        One fill per hole, in shape order.
+        One fill per hole and one `FillToken` per token, in shape order.
     line, col : int
         Where the use starts.
     """
@@ -269,6 +282,8 @@ def _fill_key(fill: ParseFill) -> ReadingKey:
         return node_key(fill.node)
     if isinstance(fill, FillBinder):
         return ("binder", fill.name.text, fill.name.start)
+    if isinstance(fill, FillToken):
+        return ("token", fill.token.start)
     assert isinstance(fill, FillData)
     return ("data", fill.literal.start)
 
@@ -571,8 +586,11 @@ class _Reader:
             following: list[tuple[int, tuple[ParseFill, ...]]] = []
             for at, fills in partial:
                 if role == "token":
-                    if self.word(at, text):
-                        following.append((at + 1, fills))
+                    found = self.token(at)
+                    if isinstance(found, TokenWord) and found.text == text:
+                        following.append((at + 1, (*fills, FillToken(token=found))))
+                    else:
+                        self.reach(at)
                     continue
                 if role == "binder":
                     found = self.token(at)
@@ -1014,6 +1032,7 @@ __all__ = [
     "FillBinder",
     "FillData",
     "FillOperand",
+    "FillToken",
     "ParseAntiquote",
     "ParseArgument",
     "ParseConstructor",

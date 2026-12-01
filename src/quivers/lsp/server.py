@@ -99,6 +99,7 @@ from quivers.dsl.qiec_tooling import (
 )
 from quivers.qiec.effects import render_row
 from quivers.qiec.module import inferred_computation_type
+from quivers.lsp.notation import NotationTarget, notation_definition, notation_hover
 from quivers.lsp.document import DocumentState, decl_names
 from quivers.lsp.holes import fill_candidates, fill_edit, goal_at, hole_span, render_goal
 from quivers.lsp.workspace import (
@@ -289,6 +290,17 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         if doc is None:
             return None
         position = _python_position(doc.source, params.position)
+        quotation = notation_hover(
+            doc.flat_module or doc.module,
+            doc.source,
+            position.line,
+            position.character,
+            file=doc.uri,
+        )
+        if quotation is not None:
+            return lsp.Hover(
+                contents=lsp.MarkupContent(kind=lsp.MarkupKind.Markdown, value=quotation)
+            )
         if doc.qiec_module is not None:
             goal = goal_at(
                 doc.qiec_module, doc.source, position.line, position.character
@@ -370,6 +382,16 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         if doc is None:
             return None
         position = _python_position(doc.source, params.position)
+        production = notation_definition(
+            doc.flat_module or doc.module,
+            doc.source,
+            position.line,
+            position.character,
+            file=doc.uri,
+            source_map=doc.source_map,
+        )
+        if production is not None:
+            return [_notation_location(doc, production)]
         scoped = _scoped_ref_at(doc, position.line, position.character)
         if scoped is not None:
             target = _scoped_ref_position(doc, scoped)
@@ -574,6 +596,32 @@ def build_server(*, target: str | None = None) -> LanguageServer:
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
+
+
+def _notation_location(doc: DocumentState, target: NotationTarget) -> lsp.Location:
+    """The location of a production a quotation's token was read by.
+
+    Parameters
+    ----------
+    doc : DocumentState
+        The document the token is in.
+    target : NotationTarget
+        The production's declaration.
+
+    Returns
+    -------
+    lsp.Location
+        Its name, in the document or in the module that declares it.
+    """
+    if not target.file:
+        start = _wire_position(doc.source, target.line, target.col)
+        end = _wire_position(doc.source, target.line, target.col + target.length)
+        return lsp.Location(uri=doc.uri, range=lsp.Range(start=start, end=end))
+    path = Path(target.file)
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    start = _wire_position(text, target.line, target.col)
+    end = _wire_position(text, target.line, target.col + target.length)
+    return lsp.Location(uri=path.resolve().as_uri(), range=lsp.Range(start=start, end=end))
 
 
 def _env_kinds_for(doc: DocumentState) -> dict[str, str]:
