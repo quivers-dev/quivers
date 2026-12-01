@@ -55,6 +55,7 @@ from quivers.dsl.ast_nodes import (
     LetFactorCase,
     ObjectCoproduct,
     ObjectEffectApply,
+    ObjectFeatures,
     ObjectExpr,
     TypeName,
     ObjectProduct,
@@ -136,6 +137,16 @@ def _walk_type(t: _Tree, vid: str) -> ObjectExpr:
         return ObjectEffectApply(
             effect=t.text(effect_vid),
             args=tuple(_walk_type(t, av) for av in arg_vids),
+            line=line,
+            col=col,
+        )
+    if k == "object_features":
+        atom_vid = t.field(vid, "atom")
+        if atom_vid is None:
+            raise ParseError(f"object_features missing atom at {vid}")
+        return ObjectFeatures(
+            atom=t.text(atom_vid),
+            features=tuple(_walk_type(t, fv) for fv in t.fields(vid, "features")),
             line=line,
             col=col,
         )

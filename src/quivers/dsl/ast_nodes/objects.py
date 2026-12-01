@@ -103,6 +103,22 @@ class ObjectSpine(ObjectExpr):
     kind: Literal["object_spine"] = "object_spine"
 
 
+class ObjectFeatures(ObjectExpr):
+    """An atom at feature values, ``NP[sg]`` or ``NP[n]``, in a refined deduction.
+
+    The atom is declared with features (``atoms NP[num : Num]``); each
+    feature is a member of the feature's category set or a variable over
+    it. Expanding the deduction (`quivers.dsl.lexical`) replaces it by the
+    atom the refinement declares for those values.
+    """
+
+    atom: str
+    features: tuple[ObjectExpr, ...]
+    line: int = 0
+    col: int = 0
+    kind: Literal["object_features"] = "object_features"
+
+
 class DiscreteConstructor(ObjectExpr):
     """A discrete-type constructor call: currently ``FinSet(N)``."""
 
@@ -151,6 +167,7 @@ __all__ = [
     "ObjectCoproduct",
     "ObjectEffectApply",
     "ObjectExpr",
+    "ObjectFeatures",
     "TypeName",
     "ObjectProduct",
     "ObjectSlash",

@@ -53,6 +53,15 @@ from quivers.dsl.ast_nodes.deduction_parts import (
     SymbolOrigin,
 )
 from quivers.dsl.ast_nodes.expressions import Expr
+from quivers.dsl.ast_nodes.lexical import (
+    AtomFeatures,
+    CategoryBinder,
+    CategorySetDecl,
+    LexicalRuleDecl,
+    LexicalTemplate,
+    RuleWeightSource,
+    SemanticsDecl,
+)
 from quivers.dsl.ast_nodes.semirings import DeductionSemiring
 from quivers.dsl.ast_nodes.qiec import DerivingClass, QiecBinder, QiecValueParameter
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
@@ -448,6 +457,11 @@ class SequentRule(dx.Model):
     ``parameters`` is the static telescope of a rule schema
     (``rule r[n : Nat, e : Dir] : ...``); a rule with parameters is a
     family of rules that a ``rules`` line instantiates.
+
+    ``weight_source`` is set only on rules that lexicon expansion
+    (`quivers.dsl.lexical`) generates: a rule specialized to a lazily
+    instantiated entry reads its source rule's weight, and a lexical rule
+    applied in the chart reads its own weight family.
     """
 
     name: str
@@ -457,6 +471,7 @@ class SequentRule(dx.Model):
     line: int = 0
     col: int = 0
     parameters: tuple[QiecBinder, ...] = ()
+    weight_source: RuleWeightSource | None = None
 
 
 class LexiconCategory(dx.TaggedUnion, discriminator="kind"):
@@ -493,10 +508,26 @@ class LexiconCategoryRestricted(LexiconCategory):
     kind: Literal["restricted"] = "restricted"
 
 
+class LexiconCategoryPolymorphic(LexiconCategory):
+    """``"and" : ∀ X in Conj. Fwd(Bwd(X, X), X) = coord[X]``.
+
+    A category schema: one entry per assignment of members of the named
+    category sets to the variables (`quivers.dsl.lexical`).
+    """
+
+    binders: tuple[CategoryBinder, ...]
+    category: ObjectExpr
+    kind: Literal["polymorphic"] = "polymorphic"
+
+
 class LexiconEntry(dx.Model):
     """One lexicon-block entry: ``"word", ... : CAT = LF``.
 
-    Each word maps to the same category and logical form.
+    Each word maps to the same category and logical form. ``weights``
+    names the learned weight families the entry's weight multiplies:
+    a written entry names them with ``#[shared = F]``, and lexicon
+    expansion gives every instance of a polymorphic entry its entry's
+    family and an entry a lexical rule derives the rule's family.
     """
 
     words: tuple[str, ...]
@@ -505,6 +536,7 @@ class LexiconEntry(dx.Model):
     options: tuple[OptionEntry, ...] = ()
     line: int = 0
     col: int = 0
+    weights: tuple[str, ...] = ()
 
 
 class DeductionDecl(Statement):
@@ -524,6 +556,12 @@ class DeductionDecl(Statement):
     them by the rules, atoms, and entries they stand for and records
     each symbol's declaration in ``origins`` and the signatures
     extended in ``cores``.
+
+    ``category_sets``, ``semantics``, ``templates``, ``lexical_rules``,
+    ``features``, and ``refines`` are the body's ``categories``,
+    ``semantics``, ``template``, ``lexical rule``, featured ``atoms``, and
+    ``refines`` lines; lexicon expansion (`quivers.dsl.lexical`) turns a
+    deduction that uses them into one that does not.
     """
 
     name: str
@@ -546,6 +584,12 @@ class DeductionDecl(Statement):
     origins: tuple[SymbolOrigin, ...] = ()
     cores: tuple[DeductionCore, ...] = ()
     semiring: DeductionSemiring | None = None
+    category_sets: tuple[CategorySetDecl, ...] = ()
+    semantics: SemanticsDecl | None = None
+    templates: tuple[LexicalTemplate, ...] = ()
+    lexical_rules: tuple[LexicalRuleDecl, ...] = ()
+    features: tuple[AtomFeatures, ...] = ()
+    refines: str = ""
     kind: Literal["deduction_decl"] = "deduction_decl"
 
 
@@ -735,6 +779,7 @@ __all__ = [
     "DefineDecl",
     "LexiconCategory",
     "LexiconCategoryFixed",
+    "LexiconCategoryPolymorphic",
     "LexiconCategoryRestricted",
     "LexiconCategoryWildcard",
     "LexiconEntry",
