@@ -104,7 +104,7 @@ def load_file_graph(
     file = Path(path).resolve()
     search = tuple(Path(root).resolve() for root in roots) if roots else (file.parent,)
     files = FileSystemLoader(search)
-    module_path = files.module_path_of(file)
+    module_path = files.root_path_of(file)
     root = ModuleSource(
         identity=SourceModule(path=module_path),
         label=str(path),

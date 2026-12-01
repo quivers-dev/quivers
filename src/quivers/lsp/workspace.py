@@ -203,7 +203,7 @@ class Workspace:
         roots = self.roots_for(resolved)
         files = FileSystemLoader(roots)
         root = ModuleSource(
-            identity=SourceModule(path=files.module_path_of(resolved)),
+            identity=SourceModule(path=files.root_path_of(resolved)),
             label=str(resolved),
             text=self.text_of(resolved),
             file=str(resolved),

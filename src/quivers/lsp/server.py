@@ -549,14 +549,19 @@ def _env_kinds_for(doc: DocumentState) -> dict[str, str]:
 
 def _workspace_roots(ls: LanguageServer) -> tuple[Path, ...]:
     """The client's workspace folders, the directories module paths start at."""
+    try:
+        workspace = ls.workspace
+    except RuntimeError:
+        # A server that has not been initialized has no workspace folders.
+        return ()
     folders = tuple(
         file
-        for folder in ls.workspace.folders.values()
+        for folder in workspace.folders.values()
         if (file := file_of_uri(folder.uri)) is not None
     )
     if folders:
         return folders
-    root = ls.workspace.root_path
+    root = workspace.root_path
     return (Path(root),) if root else ()
 
 

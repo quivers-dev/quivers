@@ -17,6 +17,7 @@ from quivers.dsl import CompileError, Compiler, load, loads, parse
 from quivers.dsl.modules import (
     MappingLoader,
     ModuleError,
+    SourceModule,
     interpret_file,
     interpret_module,
     interpret_source,
@@ -537,3 +538,18 @@ def test_imported_morphisms_compose_in_the_compiled_runtime() -> None:
     assert program.morphism.domain.name == "lib.maps:A"
     assert program.morphism.codomain.name == "lib.maps:A"
     assert sum(parameter.numel() for parameter in program.parameters()) == 3 * 4 + 4 * 3
+
+
+def test_a_root_file_need_not_be_importable(tmp_path: Path) -> None:
+    _write(tmp_path, "arith.basic", ARITH)
+    main = tmp_path / "rsa-model.qvr"
+    main.write_text(
+        "import arith.basic as A\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let y <- A.double(x)\n"
+        "    return y\n",
+        encoding="utf-8",
+    )
+    program = load(main)
+    assert _value(program, "go", 1.0) == pytest.approx(2.0, abs=0.0)
+    assert interpret_file(main).root == SourceModule(path=("rsa-model",))

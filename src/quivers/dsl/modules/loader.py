@@ -162,6 +162,38 @@ class FileSystemLoader:
             + ", ".join(str(root) for root in self.roots)
         )
 
+    def root_path_of(self, file: str | Path) -> tuple[str, ...]:
+        """The path of a file compiled as a root module.
+
+        A root is named by its location like any module, but it is never
+        found by an import, so its file name need not be an identifier:
+        ``lexical-uncertainty.qvr`` is a root module named
+        ``lexical-uncertainty``, which no module can import.
+
+        Parameters
+        ----------
+        file : str | Path
+            A ``.qvr`` file.
+
+        Returns
+        -------
+        tuple[str, ...]
+            Its path segments relative to the root containing it.
+
+        Raises
+        ------
+        ValueError
+            If the file lies below no root.
+        """
+        resolved = Path(file).resolve()
+        for root in self.roots:
+            if resolved.is_relative_to(root):
+                return resolved.relative_to(root).with_suffix("").parts
+        raise ValueError(
+            f"{file} lies below none of the module roots "
+            + ", ".join(str(root) for root in self.roots)
+        )
+
 
 class MappingLoader:
     """Hold module sources in memory, keyed by dotted module path.
