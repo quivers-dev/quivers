@@ -1180,12 +1180,14 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
     if isinstance(stmt, QiecEffectLawDecl):
         lines = _doc_lines(stmt.docs, indent)
         operations = ", ".join(stmt.operations)
-        handlers = ", ".join(stmt.handlers)
+        handlers = (
+            f", handlers=[{', '.join(stmt.handlers)}]" if stmt.handlers else ""
+        )
         method = "" if stmt.method == "finite" else f", method={stmt.method}"
         lines.append(
             f"{_pad(indent)}effect_law {stmt.name} [instance={stmt.instance}, "
-            f"operations=[{operations}], left={stmt.left}, right={stmt.right}, "
-            f"handlers=[{handlers}]{method}]"
+            f"operations=[{operations}], left={stmt.left}, right={stmt.right}"
+            f"{handlers}{method}]"
         )
         return "\n".join(lines)
     if isinstance(stmt, QiecHandlerDecl):

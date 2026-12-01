@@ -216,9 +216,9 @@ def test_duplicate_nominal_law_name_fails_at_second_declaration():
         ("handlers=[state, constant]", "handlers=[state, state]", "nonempty distinct"),
         ("handlers=[state, constant]", "handlers=[state, 1]", "nonempty distinct"),
         (
-            "handlers=[state, constant]",
-            "method=polynomial",
-            "missing effect law options handlers",
+            "left=write_read, ",
+            "",
+            "missing effect law options left",
         ),
         ("handlers=[state, constant]", "trust=assumed", "unexpected effect law option"),
         (

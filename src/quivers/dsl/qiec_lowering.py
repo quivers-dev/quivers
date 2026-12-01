@@ -39,6 +39,7 @@ from quivers.dsl._effect_law_declarations import (
     _authored_derivative_rules,
     _authored_effect_interchanges,
     _authored_effect_law_obligations,
+    _check_local_effect_theories,
     _authored_implicit_derivatives,
 )
 from quivers.dsl._site_estimator_declarations import _authored_site_estimators
@@ -694,6 +695,7 @@ class QvrQiecLowerer:
         registry = validate_module(module)
         check_prefold_interpretations(elaborator, module, registry)
         _authored_effect_law_obligations(source.syntax, module, source.file_path)
+        _check_local_effect_theories(source.syntax, module, source.file_path)
         _authored_effect_interchanges(source.syntax, module, source.file_path)
         _authored_derivative_rules(source.syntax, module, source.file_path)
         _authored_bernoulli_completions(source.syntax, module, source.file_path)

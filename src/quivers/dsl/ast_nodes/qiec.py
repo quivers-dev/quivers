@@ -1566,7 +1566,9 @@ class QiecEffectLawDecl(Statement):
     left, right
         The names of the open checked computations on the two sides.
     handlers
-        The handlers to check independently against the equation.
+        The handlers to check independently against the equation. Empty
+        makes the law a local theory of the instance: every handler
+        installed for the instance is checked against it.
     docs
         The declaration's doc comments.
     line, col
