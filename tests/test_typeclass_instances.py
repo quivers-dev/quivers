@@ -12,9 +12,12 @@ from __future__ import annotations
 from abc import ABC
 
 import pytest
+import torch
 
+from quivers.core.morphisms import observed
 from quivers.core.objects import FinSet
 from quivers.monadic import instances
+from quivers.monadic.laws import check_typeclass_laws
 from quivers.monadic.typeclasses import (
     Applicative,
     Functor,
@@ -117,3 +120,37 @@ def test_instances_are_scoped_by_import() -> None:
     assert InstanceScope(imports=(library,)).resolve(Monad, "Maybe") is maybe
     with pytest.raises(InstanceError):
         InstanceScope().resolve(Monad, "Maybe")
+
+
+def test_an_instance_is_checked_against_its_class_laws_by_name() -> None:
+    checks = check_typeclass_laws(instances.Maybe(), Monad, ENV)
+    status = {check.law: check.status for check in checks}
+    for law in (
+        "functor_identity",
+        "functor_composition",
+        "monad_left_unit",
+        "monad_right_unit",
+        "monad_associativity",
+    ):
+        assert status[law] == "checked"
+    assert status["monad_kleisli"] == "assumed"
+    assert all(
+        check.checked_at == ("E",) for check in checks if check.status == "checked"
+    )
+
+
+class _BrokenMaybe(instances.Maybe):
+    """A Maybe whose unit sends every value to nothing."""
+
+    def pure(self, A: FinSet):  # noqa: N803
+        lifted = self.fmap_obj(A)
+        data = torch.zeros(A.size, lifted.size)
+        data[:, lifted.size - 1] = 1.0
+        return observed(A, lifted, data)
+
+
+def test_a_failing_law_is_refused_by_name() -> None:
+    with pytest.raises(InstanceError) as caught:
+        check_typeclass_laws(_BrokenMaybe(), Monad, ENV)
+    assert caught.value.code == "signature-mismatch"
+    assert "law 'monad_left_unit'" in str(caught.value)

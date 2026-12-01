@@ -382,8 +382,18 @@ def signature_of(typeclass: Typeclass) -> ClassSignature:
     theory = _THEORIES.get(typeclass.__name__)
     laws: tuple[str, ...] = ()
     if theory is not None:
+        closure: list[TypeclassTheory] = []
+        pending = [theory]
+        while pending:
+            spec = pending.pop(0)
+            if spec in closure:
+                continue
+            closure.append(spec)
+            pending.extend(spec.extends)
         laws = tuple(
-            item.name for spec in (theory, *theory.extends) for item in spec.equations
+            dict.fromkeys(
+                item.name for spec in reversed(closure) for item in spec.equations
+            )
         )
     return ClassSignature(
         name=typeclass.__name__,
