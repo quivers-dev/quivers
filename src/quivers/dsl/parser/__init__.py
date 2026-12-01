@@ -33,7 +33,7 @@ from quivers.dsl.parser.core import (
     parse_tree,
     walk_tree,
 )
-from quivers.dsl.parser._registry import NameUse, NameView, ParseError
+from quivers.dsl.parser._registry import NameUse, NameView, ParseError, ParseTree
 from quivers.dsl.parser.names import (
     local_name_view,
     split_member_path,
@@ -83,6 +83,7 @@ __all__ = [
     "OTHER_REFERENCE_POSITIONS",
     "Occurrence",
     "ParseError",
+    "ParseTree",
     "Position",
     "REFERENCE_POSITIONS",
     "RESERVED_LET_WORDS",

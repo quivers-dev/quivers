@@ -110,8 +110,13 @@ class NameView(dx.Model):
     line_offset: int = 0
 
 
-class _Tree:
-    """Indexed view of a parsed panproto schema."""
+class ParseTree:
+    """Indexed view of a parsed panproto schema.
+
+    The walkers read a file's concrete syntax through it: its vertices,
+    fields, and source text, the latter through the name view name
+    resolution sets (`set_view`).
+    """
 
     def __init__(self, schema, source: bytes) -> None:
         self.schema = schema
@@ -258,3 +263,7 @@ class _Tree:
         kids = [e.tgt for e in self.children.get(parent_id, []) if e.kind == name]
         kids.sort(key=self._sort_key)
         return kids
+
+
+_Tree = ParseTree
+"""The name the parse walkers use for `ParseTree`."""

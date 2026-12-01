@@ -12,5 +12,21 @@ is no duplicate parser, type-checker, or token vocabulary.
 """
 
 from quivers.lsp.server import SERVER_NAME, SERVER_VERSION, build_server
+from quivers.lsp.workspace import (
+    SpanLocation,
+    Workspace,
+    byte_offset,
+    file_of_uri,
+    line_column,
+)
 
-__all__ = ["SERVER_NAME", "SERVER_VERSION", "build_server"]
+__all__ = [
+    "SERVER_NAME",
+    "SERVER_VERSION",
+    "SpanLocation",
+    "Workspace",
+    "build_server",
+    "byte_offset",
+    "file_of_uri",
+    "line_column",
+]

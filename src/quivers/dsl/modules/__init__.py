@@ -25,9 +25,15 @@ from quivers.dsl.modules.errors import (
     ModuleError,
     ModuleErrorCode,
     SourceLocation,
+    module_error,
     near_misses,
 )
-from quivers.dsl.modules.graph import LoadedModule, ModuleGraph, load_graph
+from quivers.dsl.modules.graph import (
+    LoadedModule,
+    ModuleGraph,
+    load_graph,
+    visible_constructors,
+)
 from quivers.dsl.modules.identity import (
     ROOT_MODULE_NAME,
     ModuleIdentity,
@@ -57,6 +63,7 @@ from quivers.dsl.modules.loader import (
 from quivers.dsl.modules.resolve import (
     CheckedModule,
     Resolution,
+    ResolutionRole,
     ResolvedImport,
     Symbol,
     check_module,
@@ -267,6 +274,7 @@ __all__ = [
     "ModuleSource",
     "ROOT_MODULE_NAME",
     "Resolution",
+    "ResolutionRole",
     "ResolvedImport",
     "SourceLocation",
     "SourceMap",
@@ -283,8 +291,10 @@ __all__ = [
     "load_graph",
     "module_display",
     "name_view",
+    "module_error",
     "near_misses",
     "parse_module_path",
     "source_module",
     "symbol_flat_name",
+    "visible_constructors",
 ]

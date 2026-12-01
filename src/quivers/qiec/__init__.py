@@ -106,6 +106,22 @@ from quivers.qiec.checking import (
     infer_value,
 )
 from quivers.qiec import contracts, foreign, rules
+from quivers.qiec.names import (
+    MEMBER_SEPARATOR,
+    MODULE_SEPARATOR,
+    TARGET_MEMBER_SEPARATOR,
+    TARGET_MODULE_SEPARATOR,
+    check_target_identifiers,
+    is_member_of,
+    local_segment,
+    member_name,
+    member_path,
+    member_prefix,
+    module_qualified,
+    source_spelling,
+    split_module,
+    target_identifier,
+)
 from quivers.qiec.contracts import *  # noqa: F403
 from quivers.qiec.foreign import *  # noqa: F403
 from quivers.qiec.rules import *  # noqa: F403
@@ -1797,4 +1813,20 @@ __all__ += [
     "nodes",
     "rewrite",
     "substitute_locals",
+]
+__all__ += [
+    "MEMBER_SEPARATOR",
+    "MODULE_SEPARATOR",
+    "TARGET_MEMBER_SEPARATOR",
+    "TARGET_MODULE_SEPARATOR",
+    "check_target_identifiers",
+    "is_member_of",
+    "local_segment",
+    "member_name",
+    "member_path",
+    "member_prefix",
+    "module_qualified",
+    "source_spelling",
+    "split_module",
+    "target_identifier",
 ]
