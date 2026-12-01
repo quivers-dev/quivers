@@ -124,13 +124,21 @@ def is_pattern_variable(expr: ObjectExpr, atoms: frozenset[str]) -> bool:
     )
 
 
-def position_slots(decl: DeductionDecl) -> PositionSlots:
+def position_slots(
+    decl: DeductionDecl, *, lexicalized: bool | None = None
+) -> PositionSlots:
     """Infer which slot of each applied symbol holds a chart position.
 
     Parameters
     ----------
     decl : DeductionDecl
         The deduction.
+    lexicalized : bool | None
+        Whether the deduction reads its axioms off a sentence through a
+        lexicon, which makes the first two slots of ``span`` positions;
+        ``None`` reads it from the deduction (`has_lexicon`). A deduction
+        signature has no lexicon of its own and describes the lexicalized
+        deductions extending it.
 
     Returns
     -------
@@ -182,7 +190,7 @@ def position_slots(decl: DeductionDecl) -> PositionSlots:
     for rule in decl.rules:
         for pattern in (*rule.premises, rule.conclusion):
             register(pattern)
-    if has_lexicon(decl):
+    if has_lexicon(decl) if lexicalized is None else lexicalized:
         flags = ensure(SPAN_SYMBOL, 2)
         flags[0] = flags[1] = True
 

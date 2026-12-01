@@ -76,7 +76,9 @@ class ReificationError(ValueError):
         self.col = col
 
 
-def slot_sorts(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
+def slot_sorts(
+    decl: DeductionDecl, *, lexicalized: bool | None = None
+) -> dict[str, tuple[str, ...]]:
     """Each symbol of a deduction and the sorts of its slots.
 
     A slot is ``Int`` where it holds a chart position (`position_slots`)
@@ -87,6 +89,9 @@ def slot_sorts(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
     ----------
     decl : DeductionDecl
         A composed deduction.
+    lexicalized : bool | None
+        Whether to read it as reading a sentence through a lexicon
+        (`position_slots`); ``None`` reads that from the deduction.
 
     Returns
     -------
@@ -110,7 +115,7 @@ def slot_sorts(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
     for entry in decl.lexicon:
         if isinstance(entry.category, LexiconCategoryFixed):
             visit(entry.category.category)
-    flags = position_slots(decl)
+    flags = position_slots(decl, lexicalized=lexicalized)
     sorts: dict[str, tuple[str, ...]] = {}
     for symbol, arity in arities.items():
         marks = flags.get(symbol, [])

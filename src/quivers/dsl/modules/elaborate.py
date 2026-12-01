@@ -46,7 +46,11 @@ from quivers.dsl.ast_nodes import (
     QiecFamilyConstructor,
     QiecIndexName,
     DeductionDecl,
+    DeductionSignatureDecl,
     DeductionSpec,
+    LexiconDecl,
+    SequentRule,
+    TypeName,
     ExportDecl,
     LetExprCall,
     LetExprNode,
@@ -72,6 +76,7 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.dsl.ast_nodes.testing import TestDecl
+from quivers.dsl.deduction_reification import slot_sorts
 from quivers.dsl.modules.errors import ModuleError, SourceLocation, module_error
 from quivers.dsl.modules.generativity import PROGRAM_INSTANCES, allocation
 from quivers.dsl.modules.graph import ModuleGraph
@@ -147,6 +152,9 @@ _MANIFEST_KINDS = frozenset(
 """Declarations a signature may state in full, as manifest items."""
 
 _IGNORED_FIELDS = frozenset({"line", "col", "docs"})
+
+_DEDUCTION_STATEMENTS = frozenset({"deduction_decl", "deduction_signature_decl"})
+"""Statements a ``Deduction extends S`` signature reads."""
 
 ABSTRACT_CONSTRUCTOR = "#abstract"
 """Suffix of the one constructor of an abstract family's skolem.
@@ -245,11 +253,12 @@ class SignatureItem(dx.Model):
         The item's name.
     kind : str
         Its declaration kind (``family``, ``computation``, ``effect``...).
-    form : Literal["abstract", "alias", "manifest", "value", "deduction", "member"]
+    form : Literal["abstract", "alias", "manifest", "value", "deduction", "member", "items"]
         How the signature states it: an abstract family, a family that
         equals a type, a declaration given in full, a computation given by
-        its type, a deduction given by its header, or a member (a
-        constructor) of a manifest family.
+        its type, a deduction given by its header, a member (a
+        constructor) of a manifest family or of a deduction's items, or
+        the item family of ``Deduction extends S``.
     statement : str
         The declaring statement.
     line, column : int
@@ -258,10 +267,27 @@ class SignatureItem(dx.Model):
 
     name: str
     kind: str
-    form: Literal["abstract", "alias", "manifest", "value", "deduction", "member"]
+    form: Literal[
+        "abstract", "alias", "manifest", "value", "deduction", "member", "items"
+    ]
     statement: str
     line: int = 0
     column: int = 0
+
+
+class DeductionSymbol(dx.Model):
+    """One constructor of the items of ``Deduction extends S``.
+
+    Attributes
+    ----------
+    name : str
+        The atom it is named by.
+    sorts : tuple[str, ...]
+        ``"int"`` (a chart position) or ``"item"`` per slot.
+    """
+
+    name: str
+    sorts: tuple[str, ...] = ()
 
 
 class SharingSpec(dx.Model):
@@ -299,12 +325,18 @@ class SignatureValue(dx.Model):
         The sharing constraints refining it.
     laws : tuple[str, ...]
         Its ``equations`` blocks: laws its computations satisfy.
+    deduction : tuple[DeductionSymbol, ...] | None
+        For ``Deduction extends S`` (``identity`` names ``S``), the core's
+        constructors: a matching module is a deduction extending ``S``,
+        whose item family ``Item`` has them and possibly more; ``None``
+        for a declared signature.
     """
 
     identity: ModuleIdentity
     items: tuple[SignatureItem, ...] = ()
     constraints: tuple[SharingSpec, ...] = ()
     laws: tuple[str, ...] = ()
+    deduction: tuple[DeductionSymbol, ...] | None = None
 
     @property
     def display(self) -> str:
@@ -433,14 +465,16 @@ class ModuleValue(dx.Model):
         The module.
     interface : ModuleInterface
         The names it exports.
-    form : Literal["structure", "functor", "parameter", "sealed"]
+    form : Literal["structure", "functor", "parameter", "sealed", "deduction"]
         A structure, a functor (whose members cannot be named until it is
-        applied), a functor parameter, or a sealed module.
+        applied), a functor parameter, a sealed module, or a deduction
+        (passed for a ``Deduction extends S`` parameter; its members are
+        its item family ``Item`` and its constructors, by atom).
     """
 
     identity: ModuleIdentity
     interface: ModuleInterface
-    form: Literal["structure", "functor", "parameter", "sealed"]
+    form: Literal["structure", "functor", "parameter", "sealed", "deduction"]
 
 
 class Context:
@@ -800,6 +834,7 @@ class ModuleSystem:
         self._contexts: dict[ModuleIdentity, Context] = {}
         self._values: dict[ModuleIdentity, ModuleValue] = {}
         self._signatures: dict[ModuleIdentity, SignatureValue] = {}
+        self._deduction_signatures: dict[ModuleIdentity, SignatureValue] = {}
         self._evaluating: list[ModuleIdentity] = []
         self._seals: dict[ModuleIdentity, Seal] = {}
         self._realized: dict[tuple[ModuleIdentity, str, Mode], Realization] = {}
@@ -1084,7 +1119,8 @@ class ModuleSystem:
     ) -> SignatureValue:
         """The signature a parameter names, resolved in the enclosing scope."""
         tree = self.tree(region)
-        base = tree.field(signature_vid, "base")
+        core = tree.field(signature_vid, "core")
+        base = tree.field(signature_vid, "base") if core is None else core
         if base is None:
             raise module_error(
                 "signature-item",
@@ -1111,6 +1147,16 @@ class ModuleSystem:
                 location,
             )
         symbol = resolution.symbol
+        if core is not None:
+            if "deduction_signature" not in symbol.kinds or resolution.path:
+                raise module_error(
+                    "signature-item",
+                    f"{occurrence.text!r} is not a deduction signature",
+                    location,
+                )
+            return self.deduction_signature_value(
+                NestedModule(parent=symbol.module, name=symbol.name)
+            )
         if "signature" not in symbol.kinds or resolution.path:
             raise module_error(
                 "signature-item",
@@ -1244,6 +1290,10 @@ class ModuleSystem:
                 interface=self.graph.interface(identity),
                 form="structure",
             )
+        if isinstance(identity, NestedModule):
+            deduction = self.deduction_value(identity)
+            if deduction is not None:
+                return deduction
         if isinstance(identity, ParameterModule):
             signature = self.parameter_signature(identity)
             return ModuleValue(
@@ -1808,6 +1858,13 @@ class ModuleSystem:
             that is not an abstract family of it.
         """
         tree = self.tree(context.region)
+        core = tree.field(vid, "core")
+        if core is not None:
+            return self.deduction_signature_value(
+                self._declaration_named(
+                    context, core, "deduction_signature", "deduction signature"
+                )
+            )
         base = tree.field(vid, "base")
         location = self.vertex_location(context.region, vid)
         if base is None:
@@ -1859,6 +1916,382 @@ class ModuleSystem:
                 )
             )
         return signature.with_(constraints=tuple(constraints))
+
+    # -- deductions as modules ----------------------------------------------
+
+    def _declared_as(
+        self, identity: ModuleIdentity, kinds: frozenset[str]
+    ) -> tuple[Context, str] | None:
+        """The region instance and statement declaring a nested name of a kind.
+
+        Parameters
+        ----------
+        identity : ModuleIdentity
+            A name declared in a module, as a nested identity.
+        kinds : frozenset[str]
+            The statement kinds accepted.
+
+        Returns
+        -------
+        tuple[Context, str] | None
+            The declaring module's instance and the statement, or ``None``
+            when the identity names no such declaration.
+        """
+        if not isinstance(identity, NestedModule):
+            return None
+        try:
+            context = self.context(identity.parent)
+        except TypeError:
+            return None
+        vid = self.declaring_statement(context.region, identity.name)
+        if vid is None or self.tree(context.region).kind(vid) not in kinds:
+            return None
+        return context, vid
+
+    def _declaration_named(
+        self, context: Context, vid: str, kind: str, what: str
+    ) -> NestedModule:
+        """The declaration a name token names, which must be of a kind.
+
+        Parameters
+        ----------
+        context : Context
+            The region instance the token is written in.
+        vid : str
+            The token.
+        kind : str
+            The declaration kind required.
+        what : str
+            The kind as people read it, for refusals.
+
+        Returns
+        -------
+        NestedModule
+            The declaration, as a nested identity of its module.
+
+        Raises
+        ------
+        ModuleError
+            If the token names nothing in scope or a declaration of
+            another kind.
+        """
+        tree = self.tree(context.region)
+        location = self.vertex_location(context.region, vid)
+        resolution = self.resolution(context.region, vid)
+        if resolution is None or resolution.symbol is None:
+            raise module_error(
+                "name-unknown", f"no {what} {_raw(tree, vid)!r} is in scope", location
+            )
+        symbol, path = self.dereference(
+            self._instantiate(resolution.symbol, context), resolution.path, location
+        )
+        if path or kind not in symbol.kinds:
+            raise module_error(
+                "signature-item", f"{_raw(tree, vid)!r} is not a {what}", location
+            )
+        return NestedModule(parent=symbol.module, name=symbol.name)
+
+    def deduction_closure(
+        self, identity: NestedModule, path: tuple[NestedModule, ...] = ()
+    ) -> tuple[NestedModule, ...]:
+        """The deduction signatures a deduction or a signature includes.
+
+        Parameters
+        ----------
+        identity : NestedModule
+            A deduction or a deduction signature.
+        path : tuple[NestedModule, ...]
+            The signatures being included, to refuse a cycle.
+
+        Returns
+        -------
+        tuple[NestedModule, ...]
+            Every signature it extends, directly or not, bases first; a
+            signature is included in its own closure.
+
+        Raises
+        ------
+        ModuleError
+            If an ``extends`` entry names no deduction signature, or the
+            signatures extend one another in a cycle.
+        """
+        found = self._declared_as(identity, _DEDUCTION_STATEMENTS)
+        if found is None:
+            raise TypeError(f"{module_display(identity)} declares no deduction")
+        context, vid = found
+        if identity in path:
+            raise module_error(
+                "module-recursion",
+                "deduction signatures extend one another in a cycle: "
+                + " -> ".join(item.name for item in (*path, identity)),
+                self.vertex_location(context.region, vid),
+            )
+        tree = self.tree(context.region)
+        out: list[NestedModule] = []
+        for child in tree.positional(vid):
+            if tree.kind(child) != "deduction_extends":
+                continue
+            for extension in tree.fields(child, "signatures"):
+                name = tree.field(extension, "name")
+                if name is None:
+                    continue
+                core = self._declaration_named(
+                    context, name, "deduction_signature", "deduction signature"
+                )
+                for item in self.deduction_closure(core, (*path, identity)):
+                    if item not in out:
+                        out.append(item)
+        if tree.kind(vid) == "deduction_signature_decl" and identity not in out:
+            out.append(identity)
+        return tuple(out)
+
+    def _walked(self, identity: NestedModule, kind: str) -> Statement:
+        """The walked declaration a nested identity names."""
+        walked = self.declaration(
+            Symbol(module=identity.parent, name=identity.name, kinds=(kind,)),
+            "checking",
+        )
+        if walked is None:
+            raise TypeError(f"{module_display(identity)} has no declaration")
+        return walked
+
+    def _deduction_probe(self, identity: NestedModule) -> DeductionDecl:
+        """A deduction or signature with every atom and rule it includes.
+
+        The probe is what slot sorts are inferred from: the atoms and the
+        rules (schemata aside) of the signatures it extends, its own, and,
+        for a deduction, the atoms and entries of its lexicon modules.
+        """
+        atoms: list[str] = []
+        rules: list[SequentRule] = []
+        for core in self.deduction_closure(identity):
+            signature = self._walked(core, "deduction_signature")
+            assert isinstance(signature, DeductionSignatureDecl)
+            atoms.extend(atom for atom in signature.atoms if atom not in atoms)
+            rules.extend(rule for rule in signature.rules if not rule.parameters)
+        found = self._declared_as(identity, frozenset({"deduction_decl"}))
+        if found is None:
+            return DeductionDecl(
+                name=identity.name,
+                domain=TypeName(name=identity.name),
+                codomain=TypeName(name=identity.name),
+                atoms=tuple(atoms),
+                rules=tuple(rules),
+            )
+        context, vid = found
+        tree = self.tree(context.region)
+        entries = []
+        for child in tree.positional(vid):
+            if tree.kind(child) != "deduction_lexicon_modules":
+                continue
+            for name in tree.fields(child, "lexicons"):
+                lexicon = self._walked(
+                    self._declaration_named(context, name, "lexicon", "lexicon module"),
+                    "lexicon",
+                )
+                assert isinstance(lexicon, LexiconDecl)
+                atoms.extend(atom for atom in lexicon.atoms if atom not in atoms)
+                entries.extend(lexicon.entries)
+        deduction = self._walked(identity, "deduction")
+        assert isinstance(deduction, DeductionDecl)
+        atoms.extend(atom for atom in deduction.atoms if atom not in atoms)
+        return deduction.with_(
+            atoms=tuple(atoms),
+            rules=(*rules, *(rule for rule in deduction.rules if not rule.parameters)),
+            lexicon=(*entries, *deduction.lexicon),
+            extends=(),
+            lexicons=(),
+            instantiations=(),
+        )
+
+    def deduction_signature_value(self, identity: NestedModule) -> SignatureValue:
+        """The signature ``Deduction extends S`` of a deduction signature ``S``.
+
+        Its items are the item family ``Item`` and its constructors, one
+        per atom ``S`` declares or includes, typed as the lexicalized
+        deductions extending ``S`` type them: a slot is a chart position
+        where ``S``'s rules make it one and in the first two slots of
+        ``span``, and an item otherwise.
+
+        Parameters
+        ----------
+        identity : NestedModule
+            The deduction signature.
+
+        Returns
+        -------
+        SignatureValue
+            The signature.
+
+        Raises
+        ------
+        ModuleError
+            If ``S`` extends an unknown signature or extends itself.
+        """
+        found = self._deduction_signatures.get(identity)
+        if found is not None:
+            return found
+        declared = self._declared_as(identity, frozenset({"deduction_signature_decl"}))
+        if declared is None:
+            raise TypeError(f"{module_display(identity)} is no deduction signature")
+        context, vid = declared
+        probe = self._deduction_probe(identity)
+        sorts = slot_sorts(probe, lexicalized=True)
+        location = self.vertex_location(context.region, vid)
+        value = SignatureValue(
+            identity=identity,
+            items=(
+                SignatureItem(
+                    name="Item",
+                    kind="family",
+                    form="items",
+                    statement=vid,
+                    line=location.line,
+                    column=location.column,
+                ),
+                *(
+                    SignatureItem(
+                        name=atom,
+                        kind="constructor",
+                        form="member",
+                        statement=vid,
+                        line=location.line,
+                        column=location.column,
+                    )
+                    for atom in probe.atoms
+                ),
+            ),
+            deduction=tuple(
+                DeductionSymbol(name=atom, sorts=sorts.get(atom, ()))
+                for atom in probe.atoms
+            ),
+        )
+        self._deduction_signatures[identity] = value
+        return value
+
+    def deduction_value(self, identity: NestedModule) -> ModuleValue | None:
+        """A deduction seen as the module of its items, if the identity is one.
+
+        Parameters
+        ----------
+        identity : NestedModule
+            A name declared in a module.
+
+        Returns
+        -------
+        ModuleValue | None
+            The deduction's interface (``Item`` and a constructor per
+            atom), or ``None`` when the name declares no deduction.
+        """
+        if self._declared_as(identity, frozenset({"deduction_decl"})) is None:
+            return None
+        probe = self._deduction_probe(identity)
+        names = {"Item": "family", **{atom: "constructor" for atom in probe.atoms}}
+        return ModuleValue(
+            identity=identity,
+            interface=ModuleInterface(
+                identity=identity,
+                entries=tuple(
+                    InterfaceEntry(
+                        name=name, origin=identity, origin_name=name, kinds=(kind,)
+                    )
+                    for name, kind in sorted(names.items())
+                ),
+            ),
+            form="deduction",
+        )
+
+    def _deduction_skolem(
+        self, signature: SignatureValue, module: ModuleIdentity
+    ) -> QiecFamilyDecl:
+        """The checking program's item family of a ``Deduction extends S`` parameter.
+
+        It has the core's constructors and one more no code can name, the
+        extension's constructors, so a case over it covers that one with a
+        wildcard: generic code never assumes the core is all there is.
+        """
+        family = flat_name(module, "Item")
+        item = QiecTypeName(name=family)
+        constructors = [
+            QiecFamilyConstructor(
+                name=flat_name(module, symbol.name),
+                arguments=tuple(
+                    QiecTypeName(name="Int") if sort == "int" else item
+                    for sort in symbol.sorts
+                ),
+                result=item,
+            )
+            for symbol in signature.deduction or ()
+        ]
+        constructors.append(
+            QiecFamilyConstructor(name=family + ABSTRACT_CONSTRUCTOR, result=item)
+        )
+        return QiecFamilyDecl(
+            name=family, result_kind=QiecTypeKind(), constructors=tuple(constructors)
+        )
+
+    def _match_deduction(
+        self,
+        value: ModuleValue,
+        signature: SignatureValue,
+        location: SourceLocation,
+        prefix: str,
+    ) -> dict[str, Symbol]:
+        """Check that a deduction extends a signature (see `match`)."""
+        core = signature.identity
+        assert isinstance(core, NestedModule)
+        realization = {
+            item.name: Symbol(module=value.identity, name=item.name, kinds=(item.kind,))
+            for item in signature.items
+        }
+        if isinstance(value.identity, ParameterModule):
+            # Generic code passing on its own parameter: the parameter's
+            # signature must extend the core asked for.
+            given = self.parameter_signature(value.identity)
+            given_core = given.identity
+            if (
+                given.deduction is None
+                or not isinstance(given_core, NestedModule)
+                or core not in self.deduction_closure(given_core)
+            ):
+                raise module_error(
+                    "signature-mismatch",
+                    f"{prefix}: Deduction extends {core.name} takes a deduction "
+                    f"extending {core.name}, and {module_display(value.identity)} is "
+                    f"known only by {given.display}",
+                    location,
+                )
+            return realization
+        if value.form != "deduction":
+            raise module_error(
+                "signature-mismatch",
+                f"{prefix}: Deduction extends {core.name} takes a deduction, and "
+                f"{module_display(value.identity)} is a module",
+                location,
+            )
+        deduction = value.identity
+        assert isinstance(deduction, NestedModule)
+        if core not in self.deduction_closure(deduction):
+            raise module_error(
+                "signature-mismatch",
+                f"{prefix}: deduction {deduction.name} does not extend deduction "
+                f"signature {core.name}",
+                location,
+            )
+        sorts = slot_sorts(self._deduction_probe(deduction))
+        for symbol in signature.deduction or ():
+            actual = sorts.get(symbol.name, ())
+            if actual != symbol.sorts:
+                raise module_error(
+                    "signature-mismatch",
+                    f"{prefix}: deduction {deduction.name} gives constructor "
+                    f"{symbol.name!r} the slots ({', '.join(actual)}), and "
+                    f"Deduction extends {core.name} the slots "
+                    f"({', '.join(symbol.sorts)}): a lexicalized deduction's span "
+                    "positions are Int",
+                    location,
+                )
+        return realization
 
     def hole_signature(self, hole: HoleModule) -> SignatureValue:
         """The signature a hole of the package is checked against.
@@ -2063,6 +2496,8 @@ class ModuleSystem:
         prefix = f"module {subject} does not match signature {signature.display}" + (
             f" of parameter {parameter}" if parameter else ""
         )
+        if signature.deduction is not None:
+            return self._match_deduction(value, signature, location, prefix)
         realization: dict[str, Symbol] = {}
         for item in signature.items:
             entry = value.interface.get(item.name)
@@ -2328,12 +2763,27 @@ class ModuleSystem:
             with fillings is still the root, of which a program has one
             instance), ``display:name`` otherwise.
         """
-        is_root = module == self.root or (
+        return name if self._is_root(module) else flat_name(module, name)
+
+    def _is_root(self, module: ModuleIdentity) -> bool:
+        """Whether a module is the program's root, possibly linked.
+
+        Parameters
+        ----------
+        module : ModuleIdentity
+            A module.
+
+        Returns
+        -------
+        bool
+            True for the root and for the root applied to its hole
+            fillings, of which a program has one instance.
+        """
+        return module == self.root or (
             isinstance(module, AppliedModule)
             and module.functor == self.root
             and not module.instance
         )
-        return name if is_root else flat_name(module, name)
 
     def realize(self, symbol: Symbol, mode: Mode) -> Realization:
         """What a module-level name is in a flat program.
@@ -2399,6 +2849,11 @@ class ModuleSystem:
         if isinstance(module, HoleModule):
             return self._abstract(
                 module, self.hole_signature(module), symbol.name, mode
+            )
+        if self._declared_as(module, frozenset({"deduction_decl"})) is not None:
+            assert isinstance(module, NestedModule)
+            return NamedRealization(
+                name=self.flat(module.parent, member_name(module.name, symbol.name))
             )
         context = self.context(module)
         vid = self.declaring_statement(context.region, symbol.name)
@@ -2827,7 +3282,10 @@ class ModuleSystem:
         )
         if context.identity == self.root and walked.tests:
             self.tests = (*self.tests, *walked.tests)
-        if context.identity == self.root and walked.experiments:
+        # An experiment runs the run-time program, so it reads the names of
+        # the root's run-time walk (the root linked with its fillings is
+        # still the root), never the checking walk's skolems.
+        if mode == "runtime" and walked.experiments and self._is_root(context.identity):
             self.experiments = (*self.experiments, *walked.experiments)
         return tuple(self.expand(statement) for statement in walked.statements)
 
@@ -2894,9 +3352,17 @@ class ModuleSystem:
             ).get(symbol.name)
         if isinstance(module, ParameterModule):
             signature = self.parameter_signature(module)
+            if signature.deduction is not None:
+                return (
+                    self._deduction_skolem(signature, module)
+                    if symbol.name == "Item"
+                    else None
+                )
             return self.walk_items(self.signature_context(signature, module), mode).get(
                 symbol.name
             )
+        if self._declared_as(module, frozenset({"deduction_decl"})) is not None:
+            return None
         context = self.context(module)
         vid = self.declaring_statement(context.region, symbol.name)
         if vid is None:
@@ -3473,6 +3939,13 @@ class ModuleSystem:
                     if isinstance(argument, LetExprVar)
                     else None
                 )
+                named = (
+                    self._named.get(argument.name)
+                    if isinstance(argument, LetExprVar)
+                    else None
+                )
+                if module is None and named is not None and "deduction" in named.kinds:
+                    module = NestedModule(parent=named.module, name=named.name)
                 if module is None:
                     raise module_error(
                         "module-application",
@@ -3926,6 +4399,9 @@ class ModuleSystem:
                 elif isinstance(module, HoleModule):
                     signature = self.hole_signature(module)
                 else:
+                    continue
+                if signature.deduction is not None:
+                    out.append(self._deduction_skolem(signature, module))
                     continue
                 context = self.signature_context(signature, module)
                 seen: set[int] = set()
