@@ -99,7 +99,7 @@ def _term(
     )
 
 
-def sort_expression(
+def _sort_expression(
     pattern: PatternSyntax,
     scope: Sequence[str],
     sorts: Mapping[str, int],
@@ -186,7 +186,7 @@ def _own_sort(
     scope: list[str] = []
     parameters: list[tuple[str, Json]] = []
     for binder in decl.parameters:
-        expression = sort_expression(binder.sort, scope, sorts, ops, where)
+        expression = _sort_expression(binder.sort, scope, sorts, ops, where)
         for name in binder.names:
             if name in scope:
                 raise TheoryError(
@@ -238,7 +238,7 @@ def _own_operation(
     scope: list[str] = []
     inputs: list[tuple[str, Json, bool]] = []
     for position, written in enumerate(decl.inputs):
-        expression = sort_expression(written.sort, scope, sorts, ops, where)
+        expression = _sort_expression(written.sort, scope, sorts, ops, where)
         names = written.names or (f"x{position}",)
         for name in names:
             if name in scope:
@@ -249,7 +249,7 @@ def _own_operation(
                 )
             scope.append(name)
             inputs.append((name, expression, written.implicit))
-    output = sort_expression(decl.output, scope, sorts, ops, where)
+    output = _sort_expression(decl.output, scope, sorts, ops, where)
     return LocalOperation(
         name=decl.name,
         serialized=json.dumps(operation_entry(decl.name, inputs, output)),
@@ -310,4 +310,4 @@ def own_signature(decl: TheoryDecl, base: TheoryValue) -> LocalPart:
     return LocalPart(sorts=tuple(own_sorts), operations=tuple(own_ops))
 
 
-__all__ = ["own_signature", "sort_expression"]
+__all__ = ["own_signature"]

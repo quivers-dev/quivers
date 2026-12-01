@@ -34,6 +34,8 @@ from quivers.gat import (
     ComposedTheory,
     CompositionRefused,
     DiagramEdge,
+    IllTypedResult,
+    IllTypedTransport,
     NameClash,
     compose_diagram,
     composed_theory,
@@ -333,7 +335,7 @@ def operation_inputs(entry: Json) -> list[tuple[str, Json, bool]]:
     return found
 
 
-def term_json(pattern: PatternArgument, where: str, line: int, col: int) -> Json:
+def _term_json(pattern: PatternArgument, where: str, line: int, col: int) -> Json:
     """A checked first-order pattern as panproto serializes terms.
 
     Parameters
@@ -361,7 +363,7 @@ def term_json(pattern: PatternArgument, where: str, line: int, col: int) -> Json
         return {
             "App": {
                 "op": pattern.op,
-                "args": [term_json(a, where, line, col) for a in pattern.args],
+                "args": [_term_json(a, where, line, col) for a in pattern.args],
             }
         }
     if isinstance(pattern, Metavariable):
@@ -1098,8 +1100,8 @@ def check_laws(
                 local=equation.name,
                 sides=json.dumps(
                     [
-                        term_json(left, where, equation.line, equation.col),
-                        term_json(right, where, equation.line, equation.col),
+                        _term_json(left, where, equation.line, equation.col),
+                        _term_json(right, where, equation.line, equation.col),
                     ]
                 ),
                 oriented=equation.oriented,
@@ -1266,6 +1268,16 @@ def _refusal(
             f"theory {owner!r}: the {what} {conflict.name!r} is declared by both "
             f"{' and by '.join(sources)}, and no shared theory relates them; rename "
             f"one of them with `renaming`, or declare it once in a theory both include",
+            line,
+            col,
+        )
+    if isinstance(conflict, IllTypedResult | IllTypedTransport):
+        return TheoryError(
+            f"theory {owner!r}: {error.message}; panproto infers the sort of a law's "
+            "variable from the sides, so in a theory with dependent sorts a "
+            "variable whose sort arguments the sides do not determine needs an "
+            "equation context, which panproto does not provide yet "
+            "(panproto/panproto#438)",
             line,
             col,
         )
@@ -1604,7 +1616,6 @@ __all__ = [
     "sort_head",
     "sort_parameters",
     "sort_parameters_of",
-    "term_json",
     "LocalLaw",
     "LocalOperation",
     "LocalPart",

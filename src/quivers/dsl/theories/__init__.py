@@ -32,13 +32,20 @@ from quivers.dsl.theories.carriers import (
     render_value,
     value_record,
 )
-from quivers.dsl.theories.classification import Verdict, classify
+from quivers.dsl.theories.classification import (
+    Verdict,
+    classify,
+)
 from quivers.dsl.theories.instances import (
     check_instance,
     check_instance_view,
     signature_theory,
 )
-from quivers.dsl.theories.layer import TheoryLayer, TheoryStatement, law_theory
+from quivers.dsl.theories.layer import (
+    TheoryLayer,
+    TheoryStatement,
+    law_theory,
+)
 from quivers.dsl.theories.models import (
     MAX_ASSIGNMENTS,
     MAX_ELEMENTS,
@@ -47,6 +54,7 @@ from quivers.dsl.theories.models import (
     constructed_model,
     interpreted_model,
     laws_as_equations,
+    refuse_dependent,
 )
 from quivers.dsl.theories.presentation import (
     LocalLaw,
@@ -59,14 +67,36 @@ from quivers.dsl.theories.presentation import (
     check_rules,
     first_order_signature,
     input_names,
+    is_dependent,
     law_entries,
     law_name,
+    operation_entries,
+    operation_entry,
+    operation_inputs,
     operation_signature,
     operations_of,
+    rename_operation_entry,
+    rename_sort_entry,
+    rename_sort_expression,
+    rename_term,
     restricted,
     signature_of,
+    sort_arguments,
+    sort_entries,
+    sort_entry,
+    sort_head,
+    sort_parameters,
+    sort_parameters_of,
     sorts_of,
     with_laws,
+)
+from quivers.dsl.theories.search import (
+    MAX_SEARCHED_MODELS,
+    SearchResult,
+    search_refutation,
+)
+from quivers.dsl.theories.signatures import (
+    own_signature,
 )
 from quivers.dsl.theories.values import (
     CheckedModel,
@@ -84,7 +114,11 @@ from quivers.dsl.theories.values import (
     TheoryParameter,
     TheoryValue,
 )
-from quivers.dsl.theories.views import elaborate_view, inclusion_view, resolve_equation
+from quivers.dsl.theories.views import (
+    elaborate_view,
+    inclusion_view,
+    resolve_equation,
+)
 
 __all__ = [
     "CarrierError",
@@ -101,12 +135,14 @@ __all__ = [
     "LocalSort",
     "MAX_ASSIGNMENTS",
     "MAX_ELEMENTS",
+    "MAX_SEARCHED_MODELS",
     "MODEL_FUEL",
     "Member",
     "MemberKind",
     "ObligationRecord",
     "ResultValue",
     "RuleCheck",
+    "SearchResult",
     "SymbolInterpretation",
     "TheoryError",
     "TheoryLayer",
@@ -131,6 +167,7 @@ __all__ = [
     "input_names",
     "instantiate",
     "interpreted_model",
+    "is_dependent",
     "law_entries",
     "law_name",
     "law_terms",
@@ -138,14 +175,30 @@ __all__ = [
     "laws_as_equations",
     "maximal",
     "named_type",
+    "operation_entries",
+    "operation_entry",
+    "operation_inputs",
     "operation_signature",
     "operations_of",
+    "own_signature",
+    "refuse_dependent",
     "rename",
+    "rename_operation_entry",
+    "rename_sort_entry",
+    "rename_sort_expression",
+    "rename_term",
     "render_value",
     "resolve_equation",
     "restricted",
+    "search_refutation",
     "signature_of",
     "signature_theory",
+    "sort_arguments",
+    "sort_entries",
+    "sort_entry",
+    "sort_head",
+    "sort_parameters",
+    "sort_parameters_of",
     "sorts_of",
     "summed",
     "term_operations",
