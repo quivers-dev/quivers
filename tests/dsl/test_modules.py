@@ -8,10 +8,13 @@ flat program computes what the single-file program computes.
 
 from __future__ import annotations
 
+import argparse
+import json
 from pathlib import Path
 
 import pytest
 
+from quivers.cli.doc import main as doc_main
 from quivers.cli.repl_session import ReplSession
 from quivers.dsl import CompileError, Compiler, load, loads, parse
 from quivers.dsl.modules import (
@@ -553,3 +556,39 @@ def test_a_root_file_need_not_be_importable(tmp_path: Path) -> None:
     program = load(main)
     assert _value(program, "go", 1.0) == pytest.approx(2.0, abs=0.0)
     assert interpret_file(main).root == SourceModule(path=("rsa-model",))
+
+
+def test_qvr_doc_renders_only_the_public_interface(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write(tmp_path, "arith.basic", ARITH)
+    _write(tmp_path, "arith.facade", "import arith.basic (double)\nexport double\n")
+    status = doc_main(
+        argparse.Namespace(
+            modules=["arith.basic", "arith.facade"],
+            root=[str(tmp_path)],
+            format="markdown",
+            imports=False,
+        )
+    )
+    assert status == 0
+    page = capsys.readouterr().out
+    assert "# module arith.basic" in page and "# module arith.facade" in page
+    assert "## `double` (computation)" in page
+    assert "Doubles its argument." in page
+    assert "secret" not in page
+    assert "Re-exported from `arith.basic`." in page
+    status = doc_main(
+        argparse.Namespace(
+            modules=["arith.basic"], root=[str(tmp_path)], format="json", imports=False
+        )
+    )
+    (artifact,) = json.loads(capsys.readouterr().out)
+    assert [entry["name"] for entry in artifact["entries"]] == ["double", "quad", "shift"]
+    unknown = doc_main(
+        argparse.Namespace(
+            modules=["arith.basci"], root=[str(tmp_path)], format="markdown", imports=False
+        )
+    )
+    assert unknown == 1
+    assert "did you mean 'arith.basic'" in capsys.readouterr().err

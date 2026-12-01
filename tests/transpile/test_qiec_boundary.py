@@ -159,7 +159,7 @@ def test_graphical_targets_refuse_named_qiec_parameters() -> None:
 @pytest.mark.parametrize(
     ("example", "expected"),
     [
-        ("schema_chart_parser", "qiec:capability:search:lp_parser__run"),
+        ("schema_chart_parser", "qiec:capability:search:lp_parser.run"),
         ("term_autoencoder", "qiec:capability:neural-attachment:reconstruct"),
     ],
 )

@@ -25,7 +25,82 @@ Every public name is re-exported here so ``from quivers.dsl.parser
 import X`` keeps working unchanged.
 """
 
-from quivers.dsl.parser.core import RESERVED_LET_WORDS, parse, parse_file
-from quivers.dsl.parser._registry import ParseError
+from quivers.dsl.parser.core import (
+    RESERVED_LET_WORDS,
+    file_names,
+    parse,
+    parse_file,
+    parse_tree,
+    walk_tree,
+)
+from quivers.dsl.parser._registry import NameUse, NameView, ParseError
+from quivers.dsl.parser.names import (
+    local_name_view,
+    split_member_path,
+    split_request_target,
+)
+from quivers.dsl.parser.scopes import (
+    BINDER_POSITIONS,
+    CLOSED_KINDS,
+    DECLARATION_POSITIONS,
+    Declared,
+    ExportedName,
+    FileNames,
+    ImportedName,
+    LABEL_POSITIONS,
+    MODULE_POSITIONS,
+    ModuleImport,
+    ModuleOpen,
+    OTHER_REFERENCE_POSITIONS,
+    Occurrence,
+    Position,
+    REFERENCE_POSITIONS,
+    Role,
+    SEQUENTIAL_SCOPES,
+    TREE_SCOPES,
+    VALUE_DECLARATION_KINDS,
+    WHOLE_SCOPES,
+    WRAPPER_KINDS,
+    analyze_names,
+    declared_constructors,
+    top_level_statements,
+)
 
-__all__ = ["RESERVED_LET_WORDS", "ParseError", "parse", "parse_file"]
+__all__ = [
+    "BINDER_POSITIONS",
+    "CLOSED_KINDS",
+    "DECLARATION_POSITIONS",
+    "Declared",
+    "ExportedName",
+    "FileNames",
+    "ImportedName",
+    "LABEL_POSITIONS",
+    "MODULE_POSITIONS",
+    "ModuleImport",
+    "ModuleOpen",
+    "NameUse",
+    "NameView",
+    "OTHER_REFERENCE_POSITIONS",
+    "Occurrence",
+    "ParseError",
+    "Position",
+    "REFERENCE_POSITIONS",
+    "RESERVED_LET_WORDS",
+    "Role",
+    "SEQUENTIAL_SCOPES",
+    "TREE_SCOPES",
+    "VALUE_DECLARATION_KINDS",
+    "WHOLE_SCOPES",
+    "WRAPPER_KINDS",
+    "analyze_names",
+    "declared_constructors",
+    "file_names",
+    "local_name_view",
+    "parse",
+    "parse_file",
+    "parse_tree",
+    "split_member_path",
+    "split_request_target",
+    "top_level_statements",
+    "walk_tree",
+]

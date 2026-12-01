@@ -93,7 +93,7 @@ def machine() -> Reader:
     entry = next(
         computation
         for computation in module.computations
-        if computation.name == "G__run"
+        if computation.name == "G.run"
     )
     installed = reached_handlers(module, entry.id)
     providers = {

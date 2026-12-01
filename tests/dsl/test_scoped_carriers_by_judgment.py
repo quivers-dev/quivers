@@ -98,18 +98,18 @@ define wrong_producer[G : Type]() : Lookalike !{seed, view} =
     let value <- contents(item)
     return (lookalike(value) : Lookalike)
 
-define introduce[G : Type](body : MixedScope__ScopedProof_Expr[Real, Reading, MixedScope__ScopedFrame_Atom[G, Reading]] * G) : Real !{seed, view} =
+define introduce[G : Type](body : MixedScope.ScopedProof_Expr[Real, Reading, MixedScope.ScopedFrame_Atom[G, Reading]] * G) : Real !{seed, view} =
     let value <- perform seed.scale(3.0)
     let bound = (reading(value) : Reading)
     meaning.apply_Bind_0[G](body, bound)
 
 define evaluate() : Real !{seed, view} =
-    let member = (MixedScope__ScopedHere_Atom[Real, Reading, MixedScope__ScopedEmpty]() : MixedScope__ScopedMember_Atom[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]])
-    let variable = (MixedScope__ScopedHypothesis_Atom[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]](member) : MixedScope__ScopedProof_Atom[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]])
-    let read = (MixedScope__ScopedRule_Read[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]](variable) : MixedScope__ScopedProof_Expr[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]])
-    let bind = (MixedScope__ScopedRule_Bind[Real, Reading, MixedScope__ScopedEmpty](read) : MixedScope__ScopedProof_Expr[Real, Reading, MixedScope__ScopedEmpty])
-    let atom = (MixedScope__ScopedRule_AtomLeaf[Real, Reading, MixedScope__ScopedEmpty]() : MixedScope__ScopedProof_Atom[Real, Reading, MixedScope__ScopedEmpty])
-    let syntax = (MixedScope__ScopedRule_Merge[Real, Reading, MixedScope__ScopedEmpty](atom, bind) : MixedScope__ScopedProof_Expr[Real, Reading, MixedScope__ScopedEmpty])
+    let member = (MixedScope.ScopedHere_Atom[Real, Reading, MixedScope.ScopedEmpty]() : MixedScope.ScopedMember_Atom[Real, Reading, MixedScope.ScopedFrame_Atom[MixedScope.ScopedEmpty, Reading]])
+    let variable = (MixedScope.ScopedHypothesis_Atom[Real, Reading, MixedScope.ScopedFrame_Atom[MixedScope.ScopedEmpty, Reading]](member) : MixedScope.ScopedProof_Atom[Real, Reading, MixedScope.ScopedFrame_Atom[MixedScope.ScopedEmpty, Reading]])
+    let read = (MixedScope.ScopedRule_Read[Real, Reading, MixedScope.ScopedFrame_Atom[MixedScope.ScopedEmpty, Reading]](variable) : MixedScope.ScopedProof_Expr[Real, Reading, MixedScope.ScopedFrame_Atom[MixedScope.ScopedEmpty, Reading]])
+    let bind = (MixedScope.ScopedRule_Bind[Real, Reading, MixedScope.ScopedEmpty](read) : MixedScope.ScopedProof_Expr[Real, Reading, MixedScope.ScopedEmpty])
+    let atom = (MixedScope.ScopedRule_AtomLeaf[Real, Reading, MixedScope.ScopedEmpty]() : MixedScope.ScopedProof_Atom[Real, Reading, MixedScope.ScopedEmpty])
+    let syntax = (MixedScope.ScopedRule_Merge[Real, Reading, MixedScope.ScopedEmpty](atom, bind) : MixedScope.ScopedProof_Expr[Real, Reading, MixedScope.ScopedEmpty])
     meaning(syntax)
 
 define execute(theta : Real, beta : Real) : Real !{} =

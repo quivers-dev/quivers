@@ -94,7 +94,7 @@ _REFUSALS: dict[str, dict[str, str]] = {
     },
     "D": {"bugs": "marginalize:grouped-index-map"},
     "E": {
-        target: "qiec:capability:search:Ambiguous__run"
+        target: "qiec:capability:search:Ambiguous.run"
         for target in available_targets()
     },
     "F": {target: "param-source:mlp" for target in available_targets()},
@@ -663,7 +663,7 @@ def test_e_every_target_refuses_the_search() -> None:
     for target in available_targets():
         with pytest.raises(UnsupportedConstruct) as caught:
             transpile(module, target=target)
-        assert caught.value.kinds == ["qiec:capability:search:Ambiguous__run"], (
+        assert caught.value.kinds == ["qiec:capability:search:Ambiguous.run"], (
             target,
             caught.value.kinds,
         )

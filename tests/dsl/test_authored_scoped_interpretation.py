@@ -35,13 +35,13 @@ from quivers.qiec import (
 from quivers.transpile import UnsupportedConstruct, transpile
 
 
-_EMPTY = "Binders__ScopedEmpty"
-_FRAME = "Binders__ScopedFrame_Expr"
-_PROOF = "Binders__ScopedProof_Expr"
-_MEMBER = "Binders__ScopedMember_Expr"
+_EMPTY = "Binders.ScopedEmpty"
+_FRAME = "Binders.ScopedFrame_Expr"
+_PROOF = "Binders.ScopedProof_Expr"
+_MEMBER = "Binders.ScopedMember_Expr"
 _ONE = f"{_FRAME}[{_EMPTY}, Real]"
 _TWO = f"{_FRAME}[{_ONE}, Real]"
-_PREFIX = "Binders__Scoped"
+_PREFIX = "Binders.Scoped"
 
 SOURCE = f"""\
 signature Binders

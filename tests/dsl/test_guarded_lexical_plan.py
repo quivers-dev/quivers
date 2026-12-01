@@ -40,8 +40,8 @@ def _source(selector, accepts_off):
     )
     if accepts_off:
         text = text.replace(
-            "Forms__On =>\n                    return k == 1\n                Forms__Off =>",
-            "Forms__Off =>\n                    return k == 1\n                Forms__On =>",
+            "Forms.On =>\n                    return k == 1\n                Forms.Off =>",
+            "Forms.Off =>\n                    return k == 1\n                Forms.On =>",
             1,
         )
     return text + PROGRAM.format(selector=selector)

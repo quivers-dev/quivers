@@ -589,7 +589,7 @@ def render_page(cells: list[Cell]) -> str:
         "own program can combine several. Run the target check and transpilation "
         "on that complete program before relying on a measured neighboring cell.",
         "",
-        "For instance, `qiec:capability:search:lp_parser__run` says that the target "
+        "For instance, `qiec:capability:search:lp_parser.run` says that the target "
         "cannot preserve the search capability required by the named parser "
         "entry. The identifier points to a missing execution feature, not a "
         "statistical failure of the parser. A refusal shared by every backend "

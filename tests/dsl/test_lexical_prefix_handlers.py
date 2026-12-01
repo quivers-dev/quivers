@@ -185,7 +185,7 @@ def test_reflection_requires_the_original_prefixed_proof_index():
     before = "meaning[a, b, Wrap(S), lex](child)"
     assert source.count(before) == 1
     erased = source.replace(before, "meaning[a, b, S, lex](child)")
-    with pytest.raises(QiecDiagnosticError, match="expected Prefix__SpanProof"):
+    with pytest.raises(QiecDiagnosticError, match="expected Prefix.SpanProof"):
         load_source(erased)
 
 
@@ -199,7 +199,7 @@ def _prefold_source() -> str:
         .replace("    rule unprefix = preserve", "    rule unprefix = close_meaning")
         .replace(
             "define preserve",
-            """define close_meaning[a : Nat, b : Nat](child : Prefix__SpanProof(a, b, Wrap(S), lex)) : Real !{random} =
+            """define close_meaning[a : Nat, b : Nat](child : Prefix.SpanProof(a, b, Wrap(S), lex)) : Real !{random} =
     handle cell with read_env(0.25) in
         meaning[a, b, Wrap(S), lex](child)
 

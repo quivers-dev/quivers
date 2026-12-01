@@ -127,4 +127,4 @@ def main(args: object) -> int:
     return 1 if failed else 0
 
 
-__all__ = ["main", "render_interface"]
+__all__: list[str] = []

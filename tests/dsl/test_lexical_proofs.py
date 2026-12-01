@@ -678,7 +678,7 @@ export two
     sorts = {sort.name: sort for sort in compiled.qiec.index_sorts}
     assert sorts["Term"].constructors == ("Plain",)
     assert "same" in sorts["Mix.Term"].constructors
-    assert "another" in sorts["Other__Term"].constructors
+    assert "another" in sorts["Other.Term"].constructors
 
 
 @pytest.mark.parametrize("cap_option", ("", ", proof_nodes=10"))

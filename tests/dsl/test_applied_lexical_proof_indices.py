@@ -136,7 +136,7 @@ def test_applied_index_still_rejects_foreign_sorts_and_wrong_rank() -> None:
     ]
     (sort,) = descriptor.proof_presentation.index_sorts
     pair = _form(sort, ("On", "Off", "On"))
-    other = sort.with_(name="Other__Term")
+    other = sort.with_(name="Other.Term")
     wrong = _form(other, ("On", "Off", "On")).arguments[1]
     for child in (wrong, IndexLiteral(value=1, sort=NAT)):
         with pytest.raises(dx.ValidationError, match="wrong sort"):

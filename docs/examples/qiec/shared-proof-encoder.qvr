@@ -49,11 +49,11 @@ define predict(form : Meaning, code : Tensor[Real]([2]), theta : Tensor[Real]([4
         word(value) =>
             return 0.5
 
-define predictions(rows : Mix__Proofs, theta : Tensor[Real]([4])) : Real !{} =
+define predictions(rows : Mix.Proofs, theta : Tensor[Real]([4])) : Real !{} =
     case rows motive => Real
-        Mix__proof_end =>
+        Mix.proof_end =>
             return 0.0
-        Mix__proof_entry[i, j, category, form](proof, weight, tail) =>
+        Mix.proof_entry[i, j, category, form](proof, weight, tail) =>
             let reading <- meaning[i, j, category, form](proof)
             let code <- embed_proof[i, j, category, form](proof)
             let probability <- predict(reading, code, theta)

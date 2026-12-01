@@ -473,3 +473,5 @@ FEATURE = Feature(
         Keyword(word="hiding", policy="contextual"),
     ),
 )
+
+__all__: list[str] = []

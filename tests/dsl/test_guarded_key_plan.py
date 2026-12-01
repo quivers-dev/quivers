@@ -21,23 +21,23 @@ from tests.dsl.test_guarded_lexical_plan import _source as guarded_source
 
 
 KEY = """
-define read_form(item : Forms__Item) : Forms__Item !{} =
-    case item motive => Forms__Item
-        Forms__span(left, right, category, meaning) =>
+define read_form(item : Forms.Item) : Forms.Item !{} =
+    case item motive => Forms.Item
+        Forms.span(left, right, category, meaning) =>
             return meaning
-        Forms__Box(child) =>
+        Forms.Box(child) =>
             return item
-        Forms__On =>
+        Forms.On =>
             return item
-        Forms__Off =>
+        Forms.Off =>
             return item
-        Forms__A =>
+        Forms.A =>
             return item
-        Forms__B =>
+        Forms.B =>
             return item
-        Forms__S =>
+        Forms.S =>
             return item
-        Forms__plain =>
+        Forms.plain =>
             return item
 
 """
@@ -106,7 +106,7 @@ def test_guarded_item_pushforward_groups_distinct_items_before_normalizing():
                 isinstance(row, RuntimeConstructor)
                 and row.constructor == group.foreign.empty
             )
-            actual = torch.stack((masses["Forms__plain"], masses["Forms__On"]))
+            actual = torch.stack((masses["Forms.plain"], masses["Forms.On"]))
 
             # Two guarded proofs give category S and form plain. The third
             # lexical occurrence gives category B in two separate applications,

@@ -59,7 +59,7 @@ def _weights_by_name(module, bare_rows, mode):
         assert isinstance(weight, torch.Tensor)
         if mode == "item":
             category, form = key.fields[2:]
-            assert constructor_names[category.constructor] == "Mix__S"
+            assert constructor_names[category.constructor] == "Mix.S"
             name = constructor_names[form.constructor]
         else:
             assert constructor_names[key.constructor] == "Envelope"
@@ -71,7 +71,7 @@ def _weights_by_name(module, bare_rows, mode):
         assert name not in masses
         masses[name] = weight
     assert isinstance(row, RuntimeConstructor) and row.fields == ()
-    names = ("Mix__same", "Mix__inverse") if mode == "item" else ("Truth", "Number")
+    names = ("Mix.same", "Mix.inverse") if mode == "item" else ("Truth", "Number")
     return torch.stack(tuple(masses[name] for name in names))
 
 

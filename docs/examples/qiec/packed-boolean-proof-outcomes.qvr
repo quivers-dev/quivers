@@ -36,11 +36,11 @@ define xor(left : Bool, right : Bool) : Bool !{} =
     else
         return true
 
-define truth_mass(rows : Parity__BooleanOutcomes) : Real !{} =
+define truth_mass(rows : Parity.BooleanOutcomes) : Real !{} =
     case rows motive => Real
-        Parity__boolean_outcome_end =>
+        Parity.boolean_outcome_end =>
             return 0.0
-        Parity__boolean_outcome_entry(key, weight, tail) =>
+        Parity.boolean_outcome_entry(key, weight, tail) =>
             if key then
                 return exp(weight)
             else

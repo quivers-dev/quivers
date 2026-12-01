@@ -38,7 +38,7 @@ def test_example_scores_a_response_from_the_proved_readings() -> None:
     public = compiled.run("assess", data=observed)
     response = torch.tensor((2 * yes + no) / 3, dtype=torch.float64)
     assert public.log_joint == pytest.approx(response.log().item())
-    boundaries = {"pack_tokens", "Reading__outcomes", "to_claim", "Prover__run"}
+    boundaries = {"pack_tokens", "Reading.outcomes", "to_claim", "Prover.run"}
     calls = [
         event.detail["computation"]
         for event in public.result.trace
@@ -46,11 +46,11 @@ def test_example_scores_a_response_from_the_proved_readings() -> None:
     ]
     assert calls == [
         "pack_tokens",
-        "Reading__outcomes",
+        "Reading.outcomes",
         "to_claim",
-        "Prover__run",
+        "Prover.run",
         "to_claim",
-        "Prover__run",
+        "Prover.run",
     ]
 
     module = compiled.qiec
@@ -102,11 +102,11 @@ def test_example_scores_a_response_from_the_proved_readings() -> None:
 
 def test_example_requires_the_explicit_typed_adapter() -> None:
     source = _example().replace(
-        "Prover__run[1]([claim], [true])", "Prover__run[1]([form], [true])"
+        "Prover.run[1]([claim], [true])", "Prover.run[1]([form], [true])"
     )
     with pytest.raises(
         QiecDiagnosticError,
-        match=r"expected Tensor\[Prover__Item\].*got Tensor\[Reading__Item\]",
+        match=r"expected Tensor\[Prover.Item\].*got Tensor\[Reading.Item\]",
     ) as error:
         load_source(source)
     assert error.value.code == "qiec-call"
@@ -179,10 +179,10 @@ def test_neural_observation_backpropagates_through_parser_and_prover() -> None:
             assert initial.log_joint == pytest.approx(float(expected.detach()))
             boundaries = {
                 "pack_tokens",
-                "Reading__outcomes",
+                "Reading.outcomes",
                 "read_network",
                 "to_claim",
-                "Prover__run",
+                "Prover.run",
                 "neural_response",
             }
             calls = [
@@ -193,13 +193,13 @@ def test_neural_observation_backpropagates_through_parser_and_prover() -> None:
             ]
             assert calls == [
                 "pack_tokens",
-                "Reading__outcomes",
+                "Reading.outcomes",
                 "read_network",
                 "to_claim",
-                "Prover__run",
+                "Prover.run",
                 "neural_response",
                 "to_claim",
-                "Prover__run",
+                "Prover.run",
                 "neural_response",
             ]
         actual_gradient = torch.autograd.grad(run.log_joint, (weights, network))
@@ -216,11 +216,11 @@ def test_weighted_reading_law_draws_and_scores_the_same_nominal_forms() -> None:
     compiled = load_source(
         _example()
         + """
-define approved_form() : Reading__Item !{} =
-    return (Reading__approved() : Reading__Item)
+define approved_form() : Reading.Item !{} =
+    return (Reading.approved() : Reading.Item)
 
-define unresolved_form() : Reading__Item !{} =
-    return (Reading__unresolved() : Reading__Item)
+define unresolved_form() : Reading.Item !{} =
+    return (Reading.unresolved() : Reading.Item)
 """
     )
     module = loads(dumps(compiled.qiec))
@@ -294,7 +294,7 @@ def test_outcome_law_accepts_rows_grouped_by_a_checked_key() -> None:
     source = (
         _example()
         + """
-define meaning(item : Reading__Item) : Bool !{} =
+define meaning(item : Reading.Item) : Bool !{} =
     return true
 
 define draw_meaning(law : Sampleable[Bool]) : Real !{random} =

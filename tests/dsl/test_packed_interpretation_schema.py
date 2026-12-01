@@ -153,7 +153,7 @@ handler reading for Retrieval : Real -> Real [coverage=total, forwards=none, imp
         resume(value)
 
 define packed_reply() : Real !{} =
-    let rows <- Parity__parity__packed_boolean_outcomes[2](["x", "x"], true)
+    let rows <- Parity.parity.packed_boolean_outcomes[2](["x", "x"], true)
     truth_mass(rows)
 
 define query_reading() : Real !{} =

@@ -508,20 +508,20 @@ def test_schema_chart_parser_elaborates_as_a_checked_deduction() -> None:
     )
     validate_module(module)
     assert loads(dumps(module)) == module
-    assert [family.name for family in module.families] == ["lp_parser__Item"]
+    assert [family.name for family in module.families] == ["lp_parser.Item"]
     assert [computation.name for computation in module.computations] == [
-        "lp_parser__eq",
-        "lp_parser__show",
-        "lp_parser__goal",
-        "lp_parser__fail",
-        "lp_parser__axiom",
-        "lp_parser__derive",
-        "lp_parser__run",
+        "lp_parser.eq",
+        "lp_parser.show",
+        "lp_parser.goal",
+        "lp_parser.fail",
+        "lp_parser.axiom",
+        "lp_parser.derive",
+        "lp_parser.run",
     ]
     assert [handler.name for handler in module.handlers] == [
-        "lp_parser__search",
-        "lp_parser__collect",
-        "lp_parser__settle",
+        "lp_parser.search",
+        "lp_parser.collect",
+        "lp_parser.settle",
     ]
 
 
