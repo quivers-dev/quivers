@@ -272,6 +272,15 @@ def main() -> int:
         help="Seed the reference generator a program run draws with.",
     )
     run.add_argument(
+        "--cache",
+        action="store_true",
+        help=(
+            "Reuse a stored run with the same entry hash, arguments, data, "
+            "sites, options, seed, and engine from the project cache, or "
+            "store this one; requires --seed."
+        ),
+    )
+    run.add_argument(
         "--runtime",
         default=None,
         metavar="FILE.json",

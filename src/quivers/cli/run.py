@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sys
+from typing import cast
 
 from quivers.cli._targets import interpret_target, parse_target, search_roots
 from quivers.dsl import Compiler, ParseError
@@ -26,7 +27,10 @@ from quivers.qiec import (
     parse_bindings,
     render_entry,
 )
-from quivers.qiec.entries import json_value
+from quivers.incremental.fits import FitCache
+from quivers.incremental.store import StoreError
+from quivers.qiec.entries import HostValue, json_value
+from quivers.qiec.serialization import JsonValue
 from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.names import MODULE_SEPARATOR
 
@@ -166,7 +170,9 @@ def main(args: object) -> int:
             if runtime_path
             else RuntimeConfiguration()
         )
-        arguments = tuple(_argument(item) for item in positional)
+        arguments = cast(
+            tuple[HostValue, ...], tuple(_argument(item) for item in positional)
+        )
         data = parse_bindings(tuple(getattr(args, "data", ()) or ()))
         sites = parse_bindings(tuple(getattr(args, "site", ()) or ()))
         fuel = getattr(args, "fuel", None)
@@ -174,18 +180,37 @@ def main(args: object) -> int:
             raise ValueError("--fuel must be a positive number of steps")
         seed = getattr(args, "seed", None)
         numbers = NumberDomain.exact() if bool(getattr(args, "exact", False)) else None
-        run = invoke_entry(
-            module,
-            name,
-            arguments,
-            data=data,
-            sites=sites,
-            static_arguments=tuple(getattr(args, "static", ()) or ()),
-            runtime=runtime,
-            fuel=fuel,
-            seed=int(seed) if seed is not None else None,
-            numbers=numbers,
-        )
+        static_arguments = tuple(getattr(args, "static", ()) or ())
+        if bool(getattr(args, "cache", False)):
+            cached = FitCache.for_project(path).run(
+                module,
+                name,
+                arguments,
+                data=data,
+                sites=sites,
+                static_arguments=static_arguments,
+                runtime=runtime,
+                fuel=fuel,
+                seed=int(seed) if seed is not None else None,
+                numbers=numbers,
+            )
+            if not isinstance(cached.payload, dict):
+                raise ValueError(f"cached run {cached.key} is not a run record")
+            payload = cached.payload
+        else:
+            run = invoke_entry(
+                module,
+                name,
+                arguments,
+                data=data,
+                sites=sites,
+                static_arguments=static_arguments,
+                runtime=runtime,
+                fuel=fuel,
+                seed=int(seed) if seed is not None else None,
+                numbers=numbers,
+            )
+            payload = cast(dict[str, JsonValue], json.loads(json.dumps(run.to_data())))
     except ExecutionFailure as error:
         return _emit_failure(error.diagnostic, json_output=json_output)
     except ParseError as error:
@@ -196,6 +221,13 @@ def main(args: object) -> int:
     except ModuleError as error:
         return _emit_failure(
             ExecutionDiagnostic(code=error.code, message=str(error), computation=name),
+            json_output=json_output,
+        )
+    except StoreError as error:
+        return _emit_failure(
+            ExecutionDiagnostic(
+                code="qiec-run-cache", message=str(error), computation=name
+            ),
             json_output=json_output,
         )
     except (OSError, ValueError, KeyError) as error:
@@ -211,22 +243,23 @@ def main(args: object) -> int:
             json_output=json_output,
         )
 
-    payload = run.to_data()
     if json_output:
         sys.stdout.write(json.dumps(payload, indent=2) + "\n")
     else:
         value = payload["value"]
         shown = value if isinstance(value, str) and numbers is not None else repr(value)
-        line = f"{run.entry.name} = {shown} : {payload['result_type']}"
+        line = f"{name} = {shown} : {payload['result_type']}"
         if "log_joint" in payload:
             line += f"  log_joint = {payload['log_joint']!r}"
         sys.stdout.write(line + "\n")
-        if bool(getattr(args, "trace", False)):
-            for event in run.result.trace:
-                sys.stderr.write(
-                    f"trace[{event.sequence}] {event.event} "
-                    f"{json.dumps(dict(event.detail), default=repr, sort_keys=True)}\n"
-                )
+        trace = payload.get("trace", [])
+        if bool(getattr(args, "trace", False)) and isinstance(trace, list):
+            for event in trace:
+                if isinstance(event, dict):
+                    sys.stderr.write(
+                        f"trace[{event['sequence']}] {event['event']} "
+                        f"{json.dumps(event['detail'], sort_keys=True)}\n"
+                    )
     return 0
 
 

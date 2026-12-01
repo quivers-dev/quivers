@@ -114,3 +114,24 @@ def test_qvr_cache_manages_the_store(
     assert ArtifactStore(directory).entries() == ()
     assert run(monkeypatch, "cache", "--dir", str(directory), "limit", "nonsense") == 1
     assert "not a size" in capsys.readouterr().err
+
+
+def test_qvr_run_reuses_a_cached_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("QVR_CACHE_DIR", raising=False)
+    (tmp_path / ".qvr").mkdir()
+    source = tmp_path / "model.qvr"
+    source.write_text(PROGRAM)
+    arguments = ("run", "--cache", "--seed", "0", "--json", str(source), "shift", "1.5")
+    assert run(monkeypatch, *arguments) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert run(monkeypatch, *arguments) == 0
+    second = json.loads(capsys.readouterr().out)
+    assert first == second and first["value"] == 2.5
+    entries = ArtifactStore(tmp_path / ".qvr" / "cache").entries("run")
+    assert len(entries) == 1
+    assert (
+        run(monkeypatch, "run", "--cache", "--json", str(source), "shift", "1.5") == 1
+    )
+    assert "without a seed" in capsys.readouterr().out
