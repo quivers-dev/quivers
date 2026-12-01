@@ -34,6 +34,7 @@ module is refused with the module paths it is close to (`module-unknown`).
 | `import syntax.lambda hiding (shift)` | every public name except `shift`, unqualified and through the path |
 | `open L` | every name the import of `L` reaches, unqualified |
 | `open L (Term)`, `open L hiding (shift)` | the listed names, or all but the listed names, unqualified |
+| `meta import tools.arith` | the public names, for the [meta phase](meta-and-deriving.md#meta-imports) only |
 
 `open` names an alias or the path of an import. Imports and opens come before the module's
 declarations. An unqualified name resolves to the innermost of: a local binder, a declaration of
