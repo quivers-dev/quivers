@@ -170,6 +170,23 @@ class TermReal(QiecModel):
             raise ValueError("a structure term real must be finite")
 
 
+class TermNonFinite(QiecModel):
+    """A real literal with no finite value.
+
+    A declaration may hold one, as a weight the checker goes on to refuse,
+    and the wire format admits only finite numbers, so the three non-finite
+    reals are a form of their own.
+
+    Parameters
+    ----------
+    value : {"infinity", "negative-infinity", "nan"}
+        Which non-finite real.
+    """
+
+    value: Literal["infinity", "negative-infinity", "nan"]
+    tag: Literal["non_finite"] = "non_finite"
+
+
 class TermBool(QiecModel):
     """A boolean literal.
 
@@ -387,6 +404,7 @@ type StructureTerm = (
     TermText
     | TermInt
     | TermReal
+    | TermNonFinite
     | TermBool
     | TermNone
     | TermBinder
@@ -588,6 +606,7 @@ __all__ = [
     "TermMapping",
     "TermName",
     "TermNode",
+    "TermNonFinite",
     "TermNone",
     "TermReal",
     "TermRef",

@@ -43,6 +43,7 @@ deduction's atoms binds as a schematic variable of the deduction.
 
 from __future__ import annotations
 
+import math
 import typing
 from collections.abc import Callable, Mapping
 from functools import cache
@@ -95,6 +96,7 @@ from quivers.qiec.structures import (
     TermMapping,
     TermName,
     TermNode,
+    TermNonFinite,
     TermNone,
     TermReal,
     TermRef,
@@ -267,6 +269,14 @@ _DECLARED_FIELD: dict[type[Statement], str] = {
     if statement is not ExportDecl
 }
 """The field holding each statement's own name."""
+
+
+_NON_FINITE: dict[str, float] = {
+    "infinity": math.inf,
+    "negative-infinity": -math.inf,
+    "nan": math.nan,
+}
+"""The real each non-finite term denotes."""
 
 
 class StructureEncodingError(ValueError):
@@ -575,6 +585,12 @@ class _Encoder:
         if isinstance(value, int):
             return TermInt(value=value)
         if isinstance(value, float):
+            if math.isnan(value):
+                return TermNonFinite(value="nan")
+            if math.isinf(value):
+                return TermNonFinite(
+                    value="infinity" if value > 0 else "negative-infinity"
+                )
             return TermReal(value=value)
         if isinstance(value, str):
             return self._string(value, role)
@@ -847,6 +863,8 @@ class _Decoder:
             return None
         if isinstance(term, TermBool | TermInt | TermReal | TermText):
             return term.value
+        if isinstance(term, TermNonFinite):
+            return _NON_FINITE[term.value]
         if isinstance(term, TermBinder | TermName):
             return term.spelling
         if isinstance(term, TermSelf):

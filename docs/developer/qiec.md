@@ -119,7 +119,7 @@ its position among the module's exports and records that position as content,
 since the first export is the module's primary entry. A statement that declares
 several independent names (`object A, B : FinSet 3`) declares each separately.
 
-A structure term is a first-order tree over twelve forms:
+A structure term is a first-order tree over thirteen forms:
 
 | Form | Meaning |
 |---|---|
@@ -128,7 +128,7 @@ A structure term is a first-order tree over twelve forms:
 | `TermBinder(spelling)` | a name the declaration binds |
 | `TermName(spelling)` | an occurrence of a bound name, or a free data name of a program |
 | `TermSelf()` | the declaration's own name |
-| `TermText`, `TermInt`, `TermReal`, `TermBool`, `TermNone` | literal content |
+| `TermText`, `TermInt`, `TermReal`, `TermNonFinite`, `TermBool`, `TermNone` | literal content; `TermNonFinite` holds an infinite or not-a-number real, which the wire format admits only as this form |
 | `TermSequence(items)`, `TermMapping(entries)` | ordered sequences and key-sorted mappings |
 
 A record omits a field equal to its form's default, so one declaration has one

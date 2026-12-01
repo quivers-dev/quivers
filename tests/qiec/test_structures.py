@@ -18,6 +18,7 @@ from quivers.qiec.structures import (
     TermEntry,
     TermName,
     TermNode,
+    TermNonFinite,
     TermReal,
     TermRef,
     TermSelf,
@@ -189,3 +190,26 @@ def test_every_structure_kind_is_a_hashed_declaration_kind() -> None:
     kinds = set(DeclarationKind.__value__.__args__)
     assert set(STRUCTURE_KINDS) <= kinds
     assert set(STRUCTURE_KINDS) == set(StructureKind.__value__.__args__)
+
+
+def test_non_finite_reals_cross_the_wire_as_their_own_form() -> None:
+    term = TermNode(
+        head="OptionNumber",
+        fields=(
+            TermField(
+                label="value",
+                value=TermSequence(
+                    items=(
+                        TermNonFinite(value="infinity"),
+                        TermNonFinite(value="negative-infinity"),
+                        TermNonFinite(value="nan"),
+                    )
+                ),
+            ),
+        ),
+    )
+    item = declaration("m", "object", "Obs", term)
+    module = QiecModule(module="m", source_protocol=SOURCE_PROTOCOL, structures=(item,))
+    assert loads(dumps(module)) == module
+    with pytest.raises(dx.ValidationError):
+        TermNonFinite(value="huge")  # type: ignore[arg-type]
