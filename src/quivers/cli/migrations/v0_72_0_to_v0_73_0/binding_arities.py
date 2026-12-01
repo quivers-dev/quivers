@@ -39,8 +39,8 @@ Probe: a signature without binders parses at v0.72.0 and, respelled
 whose domain sorts are now wrapped in ``constructor_argument`` nodes, with
 the same sorts, order, and codomain. The rules ``signature_decl``,
 ``signature_sorts``, ``signature_constructors``,
-``signature_vertex_kinds``, and ``signature_edge_kinds`` are renamed
-``syntax_*`` with unchanged bodies. The deduction ``binders`` entry keeps
+``signature_vertex_kinds``, ``signature_edge_kinds``, and the hidden
+``_signature_body_entry`` are renamed ``syntax_*`` with unchanged bodies. The deduction ``binders`` entry keeps
 its syntax.
 
 Keywords: ``syntax`` (contextual: a keyword only where a declaration
@@ -496,6 +496,7 @@ FEATURE = Feature(
     source_rule_coverage=frozenset(
         {
             "signature_decl",
+            "_signature_body_entry",
             "signature_sorts",
             "signature_constructors",
             "signature_vertex_kinds",
