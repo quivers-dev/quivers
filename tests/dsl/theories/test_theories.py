@@ -8,8 +8,12 @@ conservative.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import panproto
 import pytest
+
+from quivers.cli.check import check_file
 
 from quivers.dsl import CompileError, loads, parse
 from quivers.dsl.emit import module_to_source
@@ -612,3 +616,23 @@ def test_two_laws_stating_one_equation_are_one_law_of_the_colimit() -> None:
     laws = {m.local: m.name for m in restated.members if m.kind == "eq"}
     assert laws["again"] == laws["assoc"]
     assert len(restated.theory.eqs) == 3
+
+
+def test_qvr_check_reports_a_broken_view_at_its_declaration(tmp_path: Path) -> None:
+    source = (
+        SEMIRING
+        + "\nview broken : Monoid -> Semiring\n  unit => one\n  mul(x, y) => plus(x, y)\n"
+    )
+    path = tmp_path / "semiring.qvr"
+    path.write_text(source, encoding="utf-8")
+    diagnostics = check_file(path)
+    errors = [d for d in diagnostics if d.severity == "error"]
+    assert len(errors) == 1
+    assert "view 'broken' does not establish the equation" in errors[0].message
+    assert (
+        errors[0].line
+        == source.splitlines().index("view broken : Monoid -> Semiring") + 1
+    )
+    assert check_file(tmp_path / "semiring.qvr") == diagnostics
+    path.write_text(SEMIRING, encoding="utf-8")
+    assert [d for d in check_file(path) if d.severity == "error"] == []
