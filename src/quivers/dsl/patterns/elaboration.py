@@ -48,10 +48,14 @@ from quivers.dsl.patterns.resolution import (
     RAs,
     RBinder,
     ROr,
-    RVariable,
     ResolvedPattern,
 )
-from quivers.dsl.patterns.statics import StaticVariable, abstract, binder_for, free_statics
+from quivers.dsl.patterns.statics import (
+    StaticVariable,
+    abstract,
+    binder_for,
+    free_statics,
+)
 from quivers.dsl.patterns.structures import (
     Alternative,
     FamilyStructure,
@@ -266,6 +270,51 @@ class _Env(dx.Model):
     )
     prebound: frozenset[str] = frozenset()
 
+    def moved(
+        self,
+        *,
+        values: dict[Occurrence, Value] | None = None,
+        types: dict[Occurrence, TypeExpr] | None = None,
+        skolems: dict[tuple[Occurrence, str], tuple[StaticArgument, ...]] | None = None,
+        alternatives: dict[tuple[Occurrence, str], Alternative] | None = None,
+        context: CheckContext | None = None,
+        prebound: frozenset[str] | None = None,
+    ) -> _Env:
+        """This environment with some of its parts replaced.
+
+        Parameters
+        ----------
+        values : dict[Occurrence, Value] or None
+            New occurrence values, or ``None`` to keep these.
+        types : dict[Occurrence, TypeExpr] or None
+            New occurrence types.
+        skolems : dict[tuple[Occurrence, str], tuple[StaticArgument, ...]] or None
+            New skolems.
+        alternatives : dict[tuple[Occurrence, str], Alternative] or None
+            New tested alternatives.
+        context : CheckContext or None
+            A new context.
+        prebound : frozenset[str] or None
+            New prebound names.
+
+        Returns
+        -------
+        _Env
+            The new environment; the expected type, scope, and static
+            bindings are kept.
+        """
+        return _Env(
+            values=self.values if values is None else values,
+            types=self.types if types is None else types,
+            skolems=self.skolems if skolems is None else skolems,
+            alternatives=self.alternatives if alternatives is None else alternatives,
+            context=self.context if context is None else context,
+            scope=self.scope,
+            static_bindings=self.static_bindings,
+            expected=self.expected,
+            prebound=self.prebound if prebound is None else prebound,
+        )
+
 
 class _Match(dx.Model):
     """One match being lowered.
@@ -300,7 +349,9 @@ class _PatternElaboration:
     # ------------------------------------------------------------------
     # tables
 
-    def _pattern_synonyms(self: _Elaborator) -> dict[str, surface.QiecPatternSynonymDecl]:
+    def _pattern_synonyms(
+        self: _Elaborator,
+    ) -> dict[str, surface.QiecPatternSynonymDecl]:
         """The module's pattern synonyms, by name.
 
         Returns
@@ -594,7 +645,8 @@ class _PatternElaboration:
             # fixes the rest; any other partly solved type is no hint.
             hint = (
                 current
-                if ground or isinstance(current, TypeApplication)
+                if ground
+                or isinstance(current, TypeApplication)
                 and self._names_family_type(current)
                 else None
             )
@@ -761,8 +813,10 @@ class _PatternElaboration:
                 f"{render_static(annotated)}",
                 code="qiec-index",
             )
-        if expected is not None and expected != annotated and not (
-            expected == REAL and annotated == INT
+        if (
+            expected is not None
+            and expected != annotated
+            and not (expected == REAL and annotated == INT)
         ):
             self._fail(
                 authored,
@@ -861,7 +915,9 @@ class _PatternElaboration:
             argument = environment.get(pattern.name)
             if argument is not None:
                 return argument
-            return surface.LetExprVar(name=pattern.name, line=pattern.line, col=pattern.col)
+            return surface.LetExprVar(
+                name=pattern.name, line=pattern.line, col=pattern.col
+            )
         if isinstance(pattern, surface.QiecConstructorPattern):
             return surface.LetExprCall(
                 func=pattern.constructor,
@@ -889,7 +945,7 @@ class _PatternElaboration:
             "qiec_as_pattern": "an as-pattern",
             "qiec_binder_pattern": "a binder pattern",
             "qiec_record_pattern": "a record pattern",
-        }.get(pattern.kind, pattern.kind)
+        }.get(str(pattern.kind), str(pattern.kind))
         self._fail(
             pattern,
             f"pattern synonym {synonym.name!r} cannot build a value, because its "
@@ -1136,7 +1192,10 @@ class _PatternElaboration:
             )
         clauses = tuple(
             _MatchClause(
-                pattern=branch.pattern, guard=branch.guard, body=branch.body, node=branch
+                pattern=branch.pattern,
+                guard=branch.guard,
+                body=branch.body,
+                node=branch,
             )
             for branch in authored.branches
         )
@@ -1241,7 +1300,9 @@ class _PatternElaboration:
             If the pattern does not match every value of the bound type
             (with a witness), or the continuation fails to check.
         """
-        clause = _MatchClause(pattern=authored.pattern, body=authored.then, node=authored)
+        clause = _MatchClause(
+            pattern=authored.pattern, body=authored.then, node=authored
+        )
         if isinstance(authored, surface.QiecPatternBinding):
             value = self._lower_value(
                 authored.value, scope, context, static_bindings, (*path, "value")
@@ -1529,7 +1590,11 @@ class _PatternElaboration:
 
     def _bindings_at(
         self: _Elaborator, leaf: Leaf, env: _Env
-    ) -> tuple[list[tuple[ValueBinding, Value, TypeExpr]], dict[str, StaticArgument], list[TelescopeBinder]]:
+    ) -> tuple[
+        list[tuple[ValueBinding, Value, TypeExpr]],
+        dict[str, StaticArgument],
+        list[TelescopeBinder],
+    ]:
         """The values and statics a leaf's clause binds, in its environment.
 
         Parameters
@@ -1554,7 +1619,9 @@ class _PatternElaboration:
         values: list[tuple[ValueBinding, Value, TypeExpr]] = []
         for binding in leaf.values:
             if binding.variable is not None:
-                constructor = self.registry.constructor(_constructor_id(self, binding.variable))
+                constructor = self.registry.constructor(
+                    _constructor_id(self, binding.variable)
+                )
                 family = self._family_by_id(constructor.family)
                 type_: TypeExpr = TypeApplication(
                     constructor=family.type_constructor,
@@ -1577,7 +1644,9 @@ class _PatternElaboration:
             alternative = env.alternatives[(binding.occurrence, binding.key)]
             statics[binding.name] = skolem
             binders.append(
-                self._rename_binder(alternative.telescope[binding.position], binding.name)
+                self._rename_binder(
+                    alternative.telescope[binding.position], binding.name
+                )
             )
         bound_scope = (*env.scope, *binders)
         merged = {**env.static_bindings, **statics}
@@ -1694,7 +1763,15 @@ class _PatternElaboration:
             )
             return (
                 self._guarded(
-                    clause, scope, env, bindings, locals_, sources, match, then, otherwise
+                    clause,
+                    scope,
+                    env,
+                    bindings,
+                    locals_,
+                    sources,
+                    match,
+                    then,
+                    otherwise,
                 ),
                 then_type,
             )
@@ -2042,15 +2119,14 @@ class _PatternElaboration:
             skolems = constructor_skolems(constructor, scope_id)
             substitution = _selector_substitution(selector, constructor, skolems)
             field_types = tuple(
-                substitute_type(field.type, substitution) for field in constructor.fields
+                substitute_type(field.type, substitution)
+                for field in constructor.fields
             )
             fields = tuple(
                 Local(name=name, type=type_)
                 for name, type_ in zip(arm.names, field_types, strict=True)
             )
-            branch_context = context.with_static_scope(
-                scope_id, _identities(skolems)
-            )
+            branch_context = context.with_static_scope(scope_id, _identities(skolems))
             for field in fields:
                 try:
                     branch_context = branch_context.extend(field)
@@ -2058,9 +2134,9 @@ class _PatternElaboration:
                     self._fail_kernel(match.clauses[arm_index].node, error)
             statics: dict[str, StaticArgument] = {}
             for name, static in arm.statics:
-                if isinstance(static, TypeVariable | IndexVariable | EffectVariable) and (
-                    static in arm.minted
-                ):
+                if isinstance(
+                    static, TypeVariable | IndexVariable | EffectVariable
+                ) and (static in arm.minted):
                     statics[name] = skolems[arm.minted.index(static)]
                 else:
                     statics[name] = static
@@ -2161,7 +2237,7 @@ class _PatternElaboration:
             return self._lower_node(
                 match,
                 branch.target,
-                env.with_(values=values, types=occurrence_types),
+                env.moved(values=values, types=occurrence_types),
                 region,
             )
         if structure.lowering == "custom":
@@ -2290,7 +2366,7 @@ class _PatternElaboration:
                 return self._lower_node(
                     match,
                     target,
-                    env.with_(context=context, values=values, types=types),
+                    env.moved(context=context, values=values, types=types),
                     region,
                 )
 
@@ -2382,7 +2458,7 @@ class _PatternElaboration:
             prebound = env.prebound | {
                 name for name in names if not name.startswith("__match")
             }
-            inner = env.with_(
+            inner = env.moved(
                 values=values,
                 types=types,
                 skolems=skolem_map,
@@ -2472,11 +2548,17 @@ class _PatternElaboration:
         value = env.values[occurrence]
         alternatives = {item.key: item for item in structure.alternatives()}
         targets = [branch.target for branch in switch.branches]
-        shared_target = next(
-            target for target in targets if targets.count(target) > 1
-        )
+        shared_target = next(target for target in targets if targets.count(target) > 1)
         named = [branch for branch in switch.branches if branch.target != shared_target]
-        stage_inputs: list[tuple[Alternative, ConstructorDecl, StaticScopeId, tuple[StaticArgument, ...], tuple[TypeExpr, ...]]] = []
+        stage_inputs: list[
+            tuple[
+                Alternative,
+                ConstructorDecl,
+                StaticScopeId,
+                tuple[StaticArgument, ...],
+                tuple[TypeExpr, ...],
+            ]
+        ] = []
         for branch in switch.branches:
             alternative = alternatives[cast(str, branch.key)]
             constructor = structure.constructor(alternative)
@@ -2572,11 +2654,11 @@ class _PatternElaboration:
             returned = ConstructorValue(
                 constructor=default_id if stage is None else stage.id,
                 static_arguments=(
-                    tuple(parameters)
-                    if stage is None
-                    else (*parameters, *skolems)
+                    tuple(parameters) if stage is None else (*parameters, *skolems)
                 ),
-                fields=() if stage is None else tuple(Var(local=field) for field in fields),
+                fields=()
+                if stage is None
+                else tuple(Var(local=field) for field in fields),
                 result_type=stage_type,
             )
             first_branches.append(
@@ -2596,7 +2678,9 @@ class _PatternElaboration:
             ),
             branches=tuple(first_branches),
         )
-        stage_local = Local(name=_fresh(f"__stage_{switch.id}", env.context), type=stage_type)
+        stage_local = Local(
+            name=_fresh(f"__stage_{switch.id}", env.context), type=stage_type
+        )
         context = env.context.extend(stage_local)
         second_branches: list[CaseBranch] = []
         result: TypeExpr | None = None
@@ -2613,11 +2697,15 @@ class _PatternElaboration:
                     *instantiate_telescope(stage.telescope, skolems).types,
                 ),
                 indices=(
-                    *instantiate_telescope(family.parameters, tuple(parameters)).indices,
+                    *instantiate_telescope(
+                        family.parameters, tuple(parameters)
+                    ).indices,
                     *instantiate_telescope(stage.telescope, skolems).indices,
                 ),
                 effects=(
-                    *instantiate_telescope(family.parameters, tuple(parameters)).effects,
+                    *instantiate_telescope(
+                        family.parameters, tuple(parameters)
+                    ).effects,
                     *instantiate_telescope(stage.telescope, skolems).effects,
                 ),
             )
@@ -2644,7 +2732,7 @@ class _PatternElaboration:
             body, body_type = self._lower_node(
                 match,
                 branch.target,
-                env.with_(
+                env.moved(
                     values=values,
                     types=types,
                     skolems=skolem_map,
@@ -2672,7 +2760,7 @@ class _PatternElaboration:
         body, body_type = self._lower_node(
             match,
             shared_target,
-            env.with_(context=context.with_static_scope(default_scope, ())),
+            env.moved(context=context.with_static_scope(default_scope, ())),
             region,
         )
         if result is not None:
@@ -2776,21 +2864,20 @@ class _PatternElaboration:
         names: list[str] = []
         taken = {local.name for local in env.context.locals}
         direct: dict[int, str] = {}
-        if (
-            isinstance(target, Leaf)
-            and not target.guarded
-            and not region.select
-        ):
+        if isinstance(target, Leaf) and not target.guarded and not region.select:
             for binding in target.values:
-                if binding.variable is not None or len(binding.occurrence) != len(
-                    switch.occurrence
-                ) + 1:
+                if (
+                    binding.variable is not None
+                    or len(binding.occurrence) != len(switch.occurrence) + 1
+                ):
                     continue
                 if binding.occurrence[:-1] != switch.occurrence:
                     continue
                 key, position = parse_step(binding.occurrence[-1])
-                if key == alternative.key and position not in direct and (
-                    binding.name not in env.prebound
+                if (
+                    key == alternative.key
+                    and position not in direct
+                    and (binding.name not in env.prebound)
                 ):
                     direct[position] = binding.name
         for position in range(count):
@@ -3283,8 +3370,10 @@ def _pattern_names(pattern: surface.QiecPattern) -> set[str]:
     if isinstance(pattern, surface.QiecRecordPattern):
         names: set[str] = set()
         for field in pattern.fields:
-            names |= {field.label} if field.pattern is None else _pattern_names(
-                field.pattern
+            names |= (
+                {field.label}
+                if field.pattern is None
+                else _pattern_names(field.pattern)
             )
         return names
     return set()

@@ -420,8 +420,12 @@ class PatternResolver(dx.Model):
             return self._resolve_literal(pattern, type_, structure)
         if isinstance(pattern, QiecTuplePattern):
             choices = structure.alternatives()
-            if structure.lowering != "product" or len(choices) != 1 or (
-                choices[0].form != "tuple" or choices[0].arity != len(pattern.items)
+            if (
+                structure.lowering != "product"
+                or len(choices) != 1
+                or (
+                    choices[0].form != "tuple" or choices[0].arity != len(pattern.items)
+                )
             ):
                 raise PatternError(
                     pattern,
@@ -463,9 +467,7 @@ class PatternResolver(dx.Model):
             )
         raise PatternError(pattern, f"unknown pattern form {type(pattern).__name__}")
 
-    def _named(
-        self, structure: MatchStructure, name: str
-    ) -> tuple[Alternative, ...]:
+    def _named(self, structure: MatchStructure, name: str) -> tuple[Alternative, ...]:
         """The alternatives of a structure with a given name.
 
         Parameters
@@ -496,7 +498,8 @@ class PatternResolver(dx.Model):
         return tuple(
             alternative
             for alternative in structure.alternatives()
-            if alternative.name == target and alternative.form in ("constructor", "name")
+            if alternative.name == target
+            and alternative.form in ("constructor", "name")
         )
 
     def _resolve_name(
@@ -565,9 +568,7 @@ class PatternResolver(dx.Model):
                 alternative=alternative, line=pattern.line, col=pattern.col
             )
         if synonym is not None:
-            return self._expand(
-                synonym, (), (), pattern, type_, frame, expanding
-            )
+            return self._expand(synonym, (), (), pattern, type_, frame, expanding)
         if "." in pattern.name:
             raise PatternError(
                 pattern,
@@ -750,7 +751,9 @@ class PatternResolver(dx.Model):
                 col=pattern.col,
             )
         if isinstance(value, LetExprUnit) and type_ == UNIT:
-            return RAlternative(alternative=UNIT_VALUE, line=pattern.line, col=pattern.col)
+            return RAlternative(
+                alternative=UNIT_VALUE, line=pattern.line, col=pattern.col
+            )
         if isinstance(value, LetExprLiteral) and not value.integral:
             raise PatternError(
                 pattern,
@@ -891,7 +894,8 @@ class PatternResolver(dx.Model):
         if synonym.name in expanding:
             chain = " -> ".join((*expanding, synonym.name))
             raise PatternError(
-                use, f"pattern synonym {synonym.name!r} is defined in terms of itself ({chain})"
+                use,
+                f"pattern synonym {synonym.name!r} is defined in terms of itself ({chain})",
             )
         if len(arguments) != len(synonym.parameters):
             raise PatternError(
@@ -913,16 +917,12 @@ class PatternResolver(dx.Model):
             },
             statics={
                 binder.name: (
-                    statics[position]
-                    if statics
-                    else f"{synonym.name}#{binder.name}"
+                    statics[position] if statics else f"{synonym.name}#{binder.name}"
                 )
                 for position, binder in enumerate(synonym.static_binders)
             },
         )
-        return self._resolve(
-            synonym.pattern, type_, inner, (*expanding, synonym.name)
-        )
+        return self._resolve(synonym.pattern, type_, inner, (*expanding, synonym.name))
 
     def _check_or(
         self,

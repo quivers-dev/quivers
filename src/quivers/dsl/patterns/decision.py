@@ -371,9 +371,7 @@ class _Compiler(dx.Model):
             if not isinstance(pattern, RWildcard)
         ]
         if not refutable:
-            otherwise = (
-                self.compile(occurrences, rows[1:]) if first.guarded else None
-            )
+            otherwise = self.compile(occurrences, rows[1:]) if first.guarded else None
             return self.add(
                 lambda identity: Leaf(
                     id=identity,
@@ -420,9 +418,7 @@ class _Compiler(dx.Model):
         int
             The switch's id.
         """
-        named = {
-            key for row in rows for key in _head_keys(row.patterns[column])
-        }
+        named = {key for row in rows for key in _head_keys(row.patterns[column])}
         rest = (*occurrences[:column], *occurrences[column + 1 :])
         default: int | None = None
         branches: list[Branch] = []
@@ -490,7 +486,9 @@ class _Compiler(dx.Model):
         branches = []
         for value in literals:
             specialized = tuple(
-                row for source in rows for row in _specialize_literal(source, column, value)
+                row
+                for source in rows
+                for row in _specialize_literal(source, column, value)
             )
             branches.append(
                 Branch(literal=value, target=self.compile(rest, specialized))
@@ -565,9 +563,11 @@ def _normalized(row: Row, occurrences: tuple[Occurrence, ...]) -> Row:
                     )
                 pattern = pattern.body
                 continue
-            if isinstance(pattern, ROr) and any(
-                isinstance(item, RWildcard) for item in pattern.alternatives
-            ) and not _binds(pattern):
+            if (
+                isinstance(pattern, ROr)
+                and any(isinstance(item, RWildcard) for item in pattern.alternatives)
+                and not _binds(pattern)
+            ):
                 pattern = RWildcard(line=pattern.line, col=pattern.col)
                 continue
             break
@@ -712,7 +712,10 @@ def _specialize(
             *row.statics,
             *(
                 StaticBinding(
-                    name=name, occurrence=occurrence, key=alternative.key, position=index
+                    name=name,
+                    occurrence=occurrence,
+                    key=alternative.key,
+                    position=index,
                 )
                 for index, name in enumerate(pattern.statics)
             ),

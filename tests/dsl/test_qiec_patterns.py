@@ -225,7 +225,7 @@ define f(s : String) : Int !{} =
 """,
         dropped="        _ =>\n            return 0\n",
         witness="_ (not 'a', 'b')",
-        repeated="        \"b\" =>\n            return 2\n",
+        repeated='        "b" =>\n            return 2\n',
     ),
     "bool-tuple": CoverageCase(
         complete="""\
@@ -450,7 +450,7 @@ define f[n : Nat](xs : Vec[Real](n)) : Real !{} =
             "branch 'Var' binds 2 fields; expected 1",
         ),
         (
-            "define f(n : Int) : Int !{} =\n    case n\n        \"one\" =>\n"
+            'define f(n : Int) : Int !{} =\n    case n\n        "one" =>\n'
             "            return 1\n        _ =>\n            return 0\n",
             "the literal pattern cannot match a value of type Int",
         ),
@@ -617,13 +617,13 @@ define both(t : Term, k : Int) : Int * Int !{} =
 _TERMS = (
     "App(Lam(Var(0)), Var(5))",
     "App(Lam(Var(0)), Var(1))",
-    "App(Lam(Const(\"x\")), Const(\"y\"))",
+    'App(Lam(Const("x")), Const("y"))',
     "App(Var(3), Lam(Var(0)))",
-    "App(Const(\"x\"), Var(9))",
+    'App(Const("x"), Var(9))',
     "App(App(Var(0), Var(1)), Var(2))",
-    "Const(\"c\")",
-    "Const(\"d\")",
-    "Const(\"e\")",
+    'Const("c")',
+    'Const("d")',
+    'Const("e")',
     "Var(0)",
     "Var(4)",
     "Lam(Var(1))",
@@ -632,10 +632,12 @@ _TERMS = (
 
 @pytest.mark.parametrize("term", _TERMS)
 @pytest.mark.parametrize("k", (2, 7))
-def test_nested_patterns_agree_with_their_nested_case_encoding(term: str, k: int) -> None:
+def test_nested_patterns_agree_with_their_nested_case_encoding(
+    term: str, k: int
+) -> None:
     module = _module(
         _SEMANTICS
-        + f"\ndefine probe(k : Int) : Int * Int !{{}} =\n"
+        + "\ndefine probe(k : Int) : Int * Int !{} =\n"
         + f"    let r <- both({term}, k)\n    return r\n"
     )
     result = run_named(module, "probe", (torch.tensor(k),)).value
@@ -649,7 +651,7 @@ def test_first_match_semantics_on_the_reference_machine() -> None:
         + "\ndefine probe(k : Int) : Int !{} =\n"
         + "    let a <- classify(App(Lam(Var(0)), Var(5)), k)\n"
         + "    let b <- classify(App(Lam(Var(0)), Var(1)), k)\n"
-        + "    let c <- classify(Const(\"d\"), k)\n"
+        + '    let c <- classify(Const("d"), k)\n'
         + "    let d <- classify(Var(0), k)\n"
         + "    let e <- classify(Lam(Var(0)), k)\n"
         + "    return a * 10000 + b * 1000 + c * 100 + d * 10 + e\n"
@@ -695,7 +697,10 @@ define probe(x : Real, y : Real) : Real * Real !{} =
     value = run_named(
         module,
         "probe",
-        (torch.tensor(1.0, dtype=torch.float64), torch.tensor(10.0, dtype=torch.float64)),
+        (
+            torch.tensor(1.0, dtype=torch.float64),
+            torch.tensor(10.0, dtype=torch.float64),
+        ),
     ).value
     assert isinstance(value, tuple)
     assert (float(value[0]), float(value[1])) == (1111.0, 11.0)
@@ -884,7 +889,9 @@ def test_the_bound_is_earned_by_sharing_the_default(width: int) -> None:
     assert lowered_size(tree, shared) <= 4 * width + 2
     counts = leaf_counts(tree, shared)
     assert max(counts.values()) <= width
-    assert all(isinstance(tree.node(node), Leaf | Switch) for node in range(len(tree.nodes)))
+    assert all(
+        isinstance(tree.node(node), Leaf | Switch) for node in range(len(tree.nodes))
+    )
 
 
 def test_coverage_counts_a_guarded_clause_as_covering_nothing() -> None:
@@ -1024,4 +1031,3 @@ def test_a_closed_record_pattern_must_name_every_label() -> None:
             module_name="records",
             file_path="r.qvr",
         )
-

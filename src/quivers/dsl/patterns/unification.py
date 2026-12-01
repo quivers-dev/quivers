@@ -91,7 +91,9 @@ def _meta_name(term: StaticArgument) -> str | None:
     return None
 
 
-def apply(term: StaticArgument, solution: Mapping[str, StaticArgument]) -> StaticArgument:
+def apply(
+    term: StaticArgument, solution: Mapping[str, StaticArgument]
+) -> StaticArgument:
     """Substitute a solution into a term.
 
     Parameters
@@ -112,7 +114,10 @@ def apply(term: StaticArgument, solution: Mapping[str, StaticArgument]) -> Stati
     indices: list[tuple[str, object]] = []
     effects: list[tuple[str, object]] = []
     for name, value in solution.items():
-        if isinstance(value, IndexVariable | IndexLiteral | IndexConstructor | IndexSum | ShapeIndex):
+        if isinstance(
+            value,
+            IndexVariable | IndexLiteral | IndexConstructor | IndexSum | ShapeIndex,
+        ):
             indices.append((name, value))
         elif isinstance(value, EffectRef | EffectVariable):
             effects.append((name, value))
@@ -245,7 +250,8 @@ def unify(left: StaticArgument, right: StaticArgument, solution: Solution) -> bo
     if len(left_children) != len(right_children):
         return False
     return all(
-        unify(a, b, solution) for a, b in zip(left_children, right_children, strict=True)
+        unify(a, b, solution)
+        for a, b in zip(left_children, right_children, strict=True)
     )
 
 
@@ -278,7 +284,7 @@ def _unify_shift(
             continue
         try:
             shifted = shift_index(other, -sum_.constant)  # type: ignore[arg-type]
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             return False
         solution[meta] = shifted
         return True

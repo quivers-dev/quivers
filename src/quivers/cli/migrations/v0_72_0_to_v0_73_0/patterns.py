@@ -133,7 +133,9 @@ FEATURE = Feature(
     name="patterns",
     probes=(
         IdentityProbe(name="branch-forms", source=_BRANCH_FORMS, reshaped=_RESHAPED),
-        IdentityProbe(name="parenthesized-nullary", source=_PAREN_FORMS, reshaped=_RESHAPED),
+        IdentityProbe(
+            name="parenthesized-nullary", source=_PAREN_FORMS, reshaped=_RESHAPED
+        ),
         IdentityProbe(name="static-binders", source=_STATIC_ONLY, reshaped=_RESHAPED),
         IdentityProbe(name="plain-motive", source=_PLAIN_MOTIVE, reshaped=_RESHAPED),
         IdentityProbe(name="pattern-as-a-name", source=_NAMES),

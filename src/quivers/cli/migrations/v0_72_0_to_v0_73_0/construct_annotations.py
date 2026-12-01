@@ -70,7 +70,9 @@ def _collect_construct(view: SchemaView, vid: str) -> Iterable[Edit]:
     start, end = view.span(vid)
     name = view.field(vid, "constructor")
     if name is None:
-        raise refusal(view, start, "a construct form without a constructor", "(c(...) : T)")
+        raise refusal(
+            view, start, "a construct form without a constructor", "(c(...) : T)"
+        )
     name_start, _ = view.span(name)
     text = view.source[start:end].decode("utf-8")
     if "\n" in text:

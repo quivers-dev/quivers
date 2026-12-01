@@ -695,7 +695,11 @@ class LiteralStructure(dx.Model):
 
 
 type StructureProvider = Callable[
-    [TypeExpr, KernelRegistry, dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]]],
+    [
+        TypeExpr,
+        KernelRegistry,
+        dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]],
+    ],
     MatchStructure | None,
 ]
 """Describe a type's matching structure, or return ``None`` to decline it.

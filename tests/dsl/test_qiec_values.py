@@ -118,7 +118,10 @@ define pair(a : Real, b : Real) : Vec[Real](S(S(Z))) !{} =
     result = run_named(
         module,
         "pair",
-        (torch.tensor(1.0, dtype=torch.float64), torch.tensor(2.0, dtype=torch.float64)),
+        (
+            torch.tensor(1.0, dtype=torch.float64),
+            torch.tensor(2.0, dtype=torch.float64),
+        ),
     ).value
     assert isinstance(result, RuntimeConstructor)
 
@@ -139,7 +142,10 @@ define sum2(a : Real, b : Real) : Real !{} =
     total = run_named(
         module,
         "sum2",
-        (torch.tensor(1.5, dtype=torch.float64), torch.tensor(2.0, dtype=torch.float64)),
+        (
+            torch.tensor(1.5, dtype=torch.float64),
+            torch.tensor(2.0, dtype=torch.float64),
+        ),
     ).value
     assert float(total) == 3.5
 
@@ -154,7 +160,10 @@ define one(a : Real) : Real !{} =
             return x
 """
     )
-    assert float(run_named(module, "one", (torch.tensor(4.0, dtype=torch.float64),)).value) == 4.0
+    assert (
+        float(run_named(module, "one", (torch.tensor(4.0, dtype=torch.float64),)).value)
+        == 4.0
+    )
 
 
 @pytest.mark.parametrize(
@@ -229,7 +238,9 @@ define probe(n : Int) : Int !{} =
     assert int(run_named(module, "probe", (torch.tensor(5),)).value) == 7
 
 
-def test_an_inferred_static_argument_conflicting_with_an_explicit_one_is_refused() -> None:
+def test_an_inferred_static_argument_conflicting_with_an_explicit_one_is_refused() -> (
+    None
+):
     error = _refusal(
         """\
 define f(x : Real) : Vec[Int](S(Z)) !{} =

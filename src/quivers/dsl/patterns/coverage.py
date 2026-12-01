@@ -216,7 +216,9 @@ class _Space(dx.Model):
             (item for item in structure.alternatives() if item.key == key), None
         )
 
-    def field_types(self, variable: int, alternative: Alternative) -> tuple[TypeExpr, ...]:
+    def field_types(
+        self, variable: int, alternative: Alternative
+    ) -> tuple[TypeExpr, ...]:
         """The types of an alternative's fields at a variable.
 
         Parameters
@@ -491,9 +493,7 @@ def _type_inhabited(type_: TypeExpr, space: _Space, fuel: int, depth_key: int) -
     return False
 
 
-def _variable_inhabited(
-    nabla: _Nabla, variable: int, space: _Space, fuel: int
-) -> bool:
+def _variable_inhabited(nabla: _Nabla, variable: int, space: _Space, fuel: int) -> bool:
     """Whether an unconstrained-by-construction variable has a value.
 
     Parameters
