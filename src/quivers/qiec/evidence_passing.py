@@ -49,6 +49,7 @@ from quivers.qiec.identifiers import (
     HandlerId,
     OperationId,
     SourceOrigin,
+    StaticScopeId,
 )
 from quivers.qiec.module import (
     NamedComputation,
@@ -96,6 +97,7 @@ from quivers.qiec.types import (
     FunctionType,
     IndexVariable,
     StaticArgument,
+    TypeExpr,
     TypeVariable,
 )
 
@@ -291,6 +293,43 @@ def _tail_reply(
             branches.append(branch.with_(body=reply))
         return body.with_(branches=tuple(branches))
     return None
+
+
+def _reply_typed(term: Computation, reply: TypeExpr) -> Computation:
+    """Retype the case analyses on the tail paths of a reply computation.
+
+    A clause's case analysis produced the handler's answer; once its tail
+    resumptions are returns, it produces the reply, so its motive's result
+    type is the operation's.
+
+    Parameters
+    ----------
+    term : Computation
+        A reply computation built by `_tail_reply`.
+    reply : TypeExpr
+        The request's result type.
+
+    Returns
+    -------
+    Computation
+        The computation with each tail case analysis returning ``reply``.
+    """
+    if isinstance(term, Case):
+        return term.with_(
+            motive=term.motive.with_(result_type=reply),
+            branches=tuple(
+                branch.with_(body=_reply_typed(branch.body, reply))
+                for branch in term.branches
+            ),
+        )
+    if isinstance(term, Bind):
+        return term.with_(then=_reply_typed(term.then, reply))
+    if isinstance(term, If):
+        return term.with_(
+            then=_reply_typed(term.then, reply),
+            otherwise=_reply_typed(term.otherwise, reply),
+        )
+    return term
 
 
 def evidence_obstacle(handler: HandlerDef) -> str | None:
@@ -696,6 +735,7 @@ class _Compiler:
         self.specialized: dict[_Key, NamedComputation] = {}
         self.pending: dict[_Key, NamedComputation] = {}
         self.companions: list[NamedComputation] = []
+        self.inlined = 0
 
     def compile(self, computation: NamedComputation) -> NamedComputation:
         """Compile one computation that installs a tail-resumptive handler.
@@ -909,7 +949,10 @@ class _Compiler:
             fresh,
             renamed,
         )
-        reply = _moved_computation(reply, fresh, renamed)
+        reply = _reply_typed(
+            self._rescoped(_moved_computation(reply, fresh, renamed)),
+            request.result_type,
+        )
         return _bound(
             (
                 *zip(clause_parameters, request.arguments, strict=True),
@@ -922,6 +965,55 @@ class _Compiler:
             ),
             reply,
         )
+
+    def _rescoped(self, term: Computation) -> Computation:
+        """Give the case analyses of inlined clause code fresh static scopes.
+
+        A clause inlined at two requests would otherwise repeat its case
+        branches' scopes in one body, and the kernel requires them fresh.
+
+        Parameters
+        ----------
+        term : Computation
+            Inlined clause code.
+
+        Returns
+        -------
+        Computation
+            The code with every case branch under a scope of its own.
+
+        Raises
+        ------
+        _NotPassable
+            If a branch binds static arguments, whose variables are tied to
+            the scope that binds them.
+        """
+        if isinstance(term, Case):
+            branches = []
+            for branch in term.branches:
+                if branch.static_arguments:
+                    raise _NotPassable(
+                        "inlines a clause whose case analysis binds static arguments"
+                    )
+                self.inlined += 1
+                branches.append(
+                    branch.with_(
+                        scope=StaticScopeId.derive(
+                            "evidence-inline", str(branch.scope), self.inlined
+                        ),
+                        body=self._rescoped(branch.body),
+                    )
+                )
+            return term.with_(branches=tuple(branches))
+        if isinstance(term, Bind):
+            return term.with_(
+                first=self._rescoped(term.first), then=self._rescoped(term.then)
+            )
+        if isinstance(term, If):
+            return term.with_(
+                then=self._rescoped(term.then), otherwise=self._rescoped(term.otherwise)
+            )
+        return term
 
     def _install(
         self, term: Handle, environment: _Environment, fresh: _LocalNames
@@ -995,8 +1087,10 @@ class _Compiler:
                 fresh,
                 renamed,
             )
-            returned = _moved_computation(
-                substitute_computation(clause.body, substitution), fresh, renamed
+            returned = self._rescoped(
+                _moved_computation(
+                    substitute_computation(clause.body, substitution), fresh, renamed
+                )
             )
             body = Bind(
                 binder=binder,

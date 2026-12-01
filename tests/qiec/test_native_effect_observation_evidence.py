@@ -224,7 +224,7 @@ define squared_through_handler(p : Real) : Real !{} =
 """
     plan = Compiler(parse(source)).effect_plan("squared_through_handler")
     assert any(
-        step.computation == plan.computation and step.stage == "handler-discharge"
+        step.computation == plan.computation and step.stage == "evidence-passing"
         for step in plan.stages
     )
     request = EffectScalarObservationRequest((2,), (3,), allow_shared_fork=True)
