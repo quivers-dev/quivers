@@ -191,6 +191,9 @@ def check_module_language(
         functor parameter or a sealed module as a concrete type.
     CompileError
         If the checking program fails to compile for another reason.
+    QiecDiagnosticError
+        If QIEC elaboration of the checking program fails for another
+        reason.
     """
     if flat.checking is None:
         return
@@ -199,10 +202,15 @@ def check_module_language(
         compiler.bind_data(data)
     try:
         compiler.compile()
-    except CompileError as error:
-        message = str(error).removeprefix(f"line {error.line}, col {error.col}: ")
+    except (CompileError, QiecDiagnosticError) as error:
+        if isinstance(error, QiecDiagnosticError):
+            line, column = error.line, error.column
+            message = f"[{error.code}] {error.message}"
+        else:
+            line, column = error.line, error.col
+            message = str(error).removeprefix(f"line {line}, col {column}: ")
         for site in flat.checks:
-            if site.line == error.line:
+            if site.line == line:
                 raise ModuleError(
                     ModuleDiagnostic(
                         code="signature-mismatch",
@@ -210,10 +218,8 @@ def check_module_language(
                         location=site.location,
                     )
                 ) from error
-        located = flat.source_map.locate(error.line, error.col)
-        location = located or SourceLocation(
-            file=file_path, line=error.line, column=error.col
-        )
+        located = flat.source_map.locate(line, column)
+        location = located or SourceLocation(file=file_path, line=line, column=column)
         if mentions_abstract_item(message):
             raise ModuleError(
                 ModuleDiagnostic(
@@ -224,7 +230,11 @@ def check_module_language(
                     location=location,
                 )
             ) from error
-        if located is None or flat.source_map.module_at(error.line) == flat.root:
+        if (
+            isinstance(error, QiecDiagnosticError)
+            or located is None
+            or flat.source_map.module_at(line) == flat.root
+        ):
             raise
         raise CompileError(
             f"{located.file}: {message}", located.line, located.column
