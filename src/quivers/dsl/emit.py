@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import math
 
+from quivers.dsl.ast_nodes.holes import LetExprHole, QiecTypeHole
 from quivers.dsl.ast_nodes.meta import (
     DerivingDecl,
     MetaDecl,
@@ -730,6 +731,10 @@ def _emit_let_expr(e: LetExprNode) -> str:
         return _emit_qiec_value(e)
     if isinstance(e, QiecQuotation):
         return _emit_quotation(e.items)
+    if isinstance(e, LetExprHole):
+        if e.type_expr is None:
+            return f"?{e.name}"
+        return f"(?{e.name} : {_emit_qiec_type(e.type_expr)})"
     if isinstance(e, LetExprVar):
         return e.name
     if isinstance(e, LetExprLiteral):
@@ -1441,6 +1446,8 @@ def _emit_qiec_type_child(type_expr: QiecTypeExpr, minimum: int) -> str:
 
 
 def _emit_qiec_type(type_expr: QiecTypeExpr) -> str:
+    if isinstance(type_expr, QiecTypeHole):
+        return f"?{type_expr.name}"
     if isinstance(type_expr, QiecTypeName):
         return type_expr.name
     if isinstance(type_expr, QiecTypeApplication):
