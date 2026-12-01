@@ -142,6 +142,11 @@ def declaration_keywords() -> frozenset[str]:
         return frozenset(), False
 
     words, _ = first(rules["_declaration"], frozenset({"_declaration"}))
+    # Words the grammar still reads as an exported name after ``export``
+    # need no parentheses.
+    if "_declaration_word" in rules:
+        exported_names, _ = first(rules["_declaration_word"], frozenset())
+        words = words - exported_names
     return frozenset(word for word in words if re.fullmatch(r"[A-Za-z_]\w*", word))
 
 

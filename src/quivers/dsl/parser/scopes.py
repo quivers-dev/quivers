@@ -951,7 +951,10 @@ class _Walk:
                 value = inner[0] if len(inner) == 1 else None
             if value is not None:
                 is_name = self.tree.kind(value) == "expr_ident"
-                name_vid = self.tree.positional(value)[0] if is_name else value
+                # A declaration word exported by name is an ``expr_ident``
+                # token of its own, with no identifier child.
+                children = self.tree.positional(value) if is_name else []
+                name_vid = children[0] if children else value
                 start, end = self.span(name_vid)
                 line, column = self.tree.line_col_at(start)
                 self.exported_names.append(

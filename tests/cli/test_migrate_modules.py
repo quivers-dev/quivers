@@ -83,7 +83,7 @@ def test_a_parser_definition_is_a_deduction_for_the_rewrite() -> None:
 
 
 def test_keyword_spelled_exports_are_parenthesized_and_others_kept() -> None:
-    assert {"encoder", "decoder", "loss", "program", "deduction", "judgment"} <= (
+    assert {"encoder", "decoder", "loss", "program", "deduction"} <= (
         declaration_keywords()
     )
     assert "example" not in declaration_keywords()
