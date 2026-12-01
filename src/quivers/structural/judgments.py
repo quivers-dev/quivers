@@ -771,7 +771,7 @@ class JudgmentSystem:
         if goal.judgment == LOOKUP:
             yield from self._lookup(goal, state, depth, failure)
             return
-        rules = self._by_judgment.get(goal.judgment, ())
+        rules = self._candidates(goal)
         if not rules:
             failure.note(depth, f"no rule concludes {goal.judgment}")
         for rule in rules:
@@ -787,6 +787,47 @@ class JudgmentSystem:
             yield from self._premises(
                 fresh, goal, list(fresh.premises), (), branch, depth, failure
             )
+
+    def _candidates(self, goal: Goal) -> tuple[JudgmentRule, ...]:
+        """The rules whose conclusion can match a goal's scoped term.
+
+        A rule whose scoped argument is a constructor pattern applies only
+        to a term with that constructor at the root, and a variable pattern
+        only to a variable, so the search indexes rules by the head of that
+        argument; a metavariable there applies to every term.
+
+        Parameters
+        ----------
+        goal : Goal
+            The goal.
+
+        Returns
+        -------
+        tuple of JudgmentRule
+            The candidate rules, in declaration order.
+        """
+        rules = self._by_judgment.get(goal.judgment, ())
+        form = self.forms.get(goal.judgment)
+        if form is None:
+            return tuple(rules)
+        scoped = self.scoped_position(form)
+        if scoped is None:
+            return tuple(rules)
+        term = goal.arguments[scoped]
+        if not isinstance(term, Term):
+            return tuple(rules)
+        chosen: list[JudgmentRule] = []
+        for rule in rules:
+            argument = rule.conclusion.arguments[scoped]
+            if isinstance(argument, VariablePattern):
+                if term.op == BOUND_VAR:
+                    chosen.append(rule)
+            elif isinstance(argument, PatternApplication):
+                if argument.op == term.op:
+                    chosen.append(rule)
+            else:
+                chosen.append(rule)
+        return tuple(chosen)
 
     def _premises(
         self,
