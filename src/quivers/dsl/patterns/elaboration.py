@@ -79,7 +79,12 @@ from quivers.qiec.coverage import (
     under,
 )
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
-from quivers.qiec.identifiers import ConstructorId, FamilyId, StaticScopeId
+from quivers.qiec.identifiers import (
+    ConstructorId,
+    FamilyId,
+    StaticScopeId,
+    StaticVariableId,
+)
 from quivers.qiec.kinds import IndexBinder, Telescope, TelescopeBinder
 from quivers.qiec.names import module_qualified, split_module
 from quivers.qiec.substitution import (
@@ -2931,9 +2936,10 @@ class _PatternElaboration:
                 types[child] = field.type
             renaming = StaticSubstitution(
                 rigid=tuple(
-                    (cast(StaticVariable, original).identity, fresh)
-                    for original, fresh in zip(item.kept, skolems, strict=True)
-                    if cast(StaticVariable, original).identity is not None
+                    (identity, fresh)
+                    for identity, fresh in zip(
+                        _identities(item.kept), skolems, strict=True
+                    )
                 )
             )
             skolem_map = dict(env.skolems)
@@ -3183,7 +3189,7 @@ def _generated_name(stem: str, family: FamilyId) -> str:
     return f"{stem}_{family.digest[:16]}"
 
 
-def _identities(statics: tuple[StaticArgument, ...]) -> tuple:
+def _identities(statics: tuple[StaticArgument, ...]) -> tuple[StaticVariableId, ...]:
     """The identities of rigid variables.
 
     Parameters
