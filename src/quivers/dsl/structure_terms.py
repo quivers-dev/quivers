@@ -77,6 +77,7 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.ast_nodes.judgments import JudgmentDecl
 from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.structural.patterns import PatternSyntax
+from quivers.dsl.ast_nodes.semirings import SemiringDecl
 from quivers.dsl.ast_nodes.theories import (
     ModelDecl,
     TheoryDecl,
@@ -144,6 +145,7 @@ type StructureStatement = (
     | TheoryDecl
     | ViewDecl
     | ModelDecl
+    | SemiringDecl
 )
 """A statement recorded as a structure declaration."""
 
@@ -172,6 +174,7 @@ _KINDS: dict[type[Statement], StructureKind] = {
     TheoryDecl: "theory",
     ViewDecl: "view",
     ModelDecl: "model",
+    SemiringDecl: "semiring",
 }
 """The structure kind of each statement class a structure declaration records."""
 
@@ -208,6 +211,12 @@ _METADATA_FIELDS = frozenset({"line", "col", "docs"})
 _ROLES: dict[str, dict[str, _Role]] = {
     # Statement provenance that does not change what the statement means.
     "DeductionDecl": {"deriving": "metadata", "atoms": "binder", "binders": "binder"},
+    # A composed deduction's record of where each atom was declared and
+    # which signatures it extends refers to its atoms by their binders.
+    "SymbolOrigin": {"symbol": "variable"},
+    "DeductionCore": {"symbols": "variable", "deriving": "metadata"},
+    # A deduction's semiring parameter is a label: nothing refers to it.
+    "DeductionSemiring": {"name": "metadata"},
     "SequentRule": {"name": "binder"},
     "RuleDecl": {"variables": "binder"},
     "SchemaParameter": {"names": "binder"},

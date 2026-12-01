@@ -39,6 +39,7 @@ from quivers.dsl.ast_nodes import (
     QiecComputationDecl,
     RuleDecl,
     SchemaDecl,
+    SemiringDecl,
     SyntaxDecl,
     JudgmentDecl,
     Statement,
@@ -47,8 +48,20 @@ from quivers.dsl.ast_nodes import (
     ObjectDecl,
     ObjectExpr,
 )
+from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.latent_weights import LatentWeightsError, expand_latent_weights
 from quivers.dsl.theories import TheoryError, TheoryLayer
+from quivers.dsl.compiler._deduction_positions import position_slots
+from quivers.dsl.semirings import (
+    SEMIRING_THEORY,
+    CheckedSemiring,
+    SemiringError,
+    check_instance,
+    convergent,
+    declared_instances,
+    deduction_semiring,
+    require_convergence,
+)
 from quivers.dsl.structure_terms import (
     StructureEncodingError,
     StructureLayer,
@@ -90,6 +103,7 @@ from quivers.dsl.qiec_lowering import (
     non_qiec_projection,
     _module_name,
 )
+from quivers.dsl.lexical import LexicalError, expand_lexical
 from quivers.qiec import (
     ClosedInterpretationBinding,
     PackedBooleanInterpretationBinding,
@@ -227,6 +241,7 @@ class Compiler(
         self._qiec_file_path = file_path
         self._structures = StructureLayer()
         self._theory_layer = TheoryLayer()
+        self._semirings: dict[str, CheckedSemiring] = {}
         for statement in module.statements:
             if isinstance(statement, ImportDecl | OpenDecl):
                 raise CompileError(
@@ -236,6 +251,20 @@ class Compiler(
                     statement.line,
                     statement.col,
                 )
+        try:
+            module = compose_deductions(module)
+        except CompositionError as error:
+            raise CompileError(str(error), error.line, error.col) from error
+        try:
+            lexical = expand_lexical(
+                module,
+                module_name=module_name or _module_name(file_path),
+                file_path=file_path,
+            )
+        except LexicalError as error:
+            raise CompileError(error.message, error.line, error.col) from error
+        module = lexical.module
+        self._refinements = lexical.refinements
         try:
             module = expand_latent_weights(module, LATENT_WEIGHT_HEADS)
         except LatentWeightsError as error:
@@ -1013,6 +1042,7 @@ class Compiler(
             self._compile_statement(stmt)
         self._finish_object_languages(tuple(self._module.statements))
         self._finish_theories()
+        self._finish_semirings()
         qiec_module = self.qiec_module
         if (
             qiec_module is not None
@@ -1033,7 +1063,9 @@ class Compiler(
         program.syntaxes = getattr(self, "_signatures", {})
         program.theories = getattr(self, "_theories", {})
         program.judgments = getattr(self, "_judgments", {})
+        program.refinements = dict(self._refinements)
         program.theory_layer = self._theory_layer
+        program.semirings = dict(self._semirings)
         program.encoders = getattr(self, "_encoders", {})
         program.decoders = getattr(self, "_decoders", {})
         program.losses = getattr(self, "_loss_registry", None)
@@ -1419,6 +1451,7 @@ class Compiler(
                 continue
             self._compile_statement(stmt)
         self._finish_theories()
+        self._finish_semirings()
         env: dict = {}
         env["__algebra__"] = self._algebra
         qiec_module = self.qiec_module
@@ -1458,6 +1491,70 @@ class Compiler(
             for name in names:
                 env.setdefault(name, statement)
         return env
+
+    def _finish_semirings(self) -> None:
+        """Check the semiring instances and what each deduction's semiring owes.
+
+        Every ``semiring`` instance is checked against the laws of its
+        theory. A deduction whose rules may derive an item from itself must
+        run in an instance whose theory guarantees the fixpoint, be generic
+        over such a theory, or declare how its iteration stops.
+
+        Raises
+        ------
+        CompileError
+            At the first instance or deduction refused.
+        """
+        statements = self._module.statements
+        instances = declared_instances(statements)
+        try:
+            for decl in instances.values():
+                theory = self._theory_layer.theories.get(decl.theory)
+                if theory is None:
+                    raise SemiringError(
+                        f"semiring {decl.name!r} instantiates {decl.theory!r}, "
+                        "which is not a theory in scope",
+                        decl.line,
+                        decl.col,
+                    )
+                self._semirings[decl.name] = check_instance(decl, theory)
+            for stmt in statements:
+                if not isinstance(stmt, DeductionDecl):
+                    continue
+                system = getattr(self, "_deductions", {}).get(stmt.name)
+                if system is None:
+                    continue
+                choice = deduction_semiring(stmt, instances)
+                if choice.theory is not None:
+                    value = self._theory_layer.theories.get(choice.theory)
+                    if value is None or SEMIRING_THEORY not in (
+                        value.name,
+                        *value.closure,
+                    ):
+                        assert stmt.semiring is not None
+                        raise SemiringError(
+                            f"deduction {stmt.name!r} is generic over "
+                            f"{choice.theory!r}, which is not a theory that "
+                            f"includes {SEMIRING_THEORY}",
+                            stmt.semiring.line,
+                            stmt.semiring.col,
+                        )
+                    guaranteed, label = convergent(value), choice.theory
+                elif choice.instance is not None:
+                    checked = self._semirings[choice.instance]
+                    guaranteed = checked.convergent
+                    label = f"{choice.instance} (an instance of {checked.theory})"
+                else:
+                    guaranteed, label = False, "the log semiring"
+                require_convergence(
+                    stmt,
+                    system.rules,
+                    position_slots(stmt),
+                    convergent=guaranteed,
+                    semiring=label,
+                )
+        except SemiringError as error:
+            raise CompileError(error.message, error.line, error.col) from error
 
     def _finish_theories(self) -> None:
         """Check the module's theories, views, and models.
@@ -1521,6 +1618,10 @@ class Compiler(
             self._compile_loss(stmt)
         elif isinstance(stmt, TheoryDecl | ViewDecl | ModelDecl):
             self._theory_layer.add(stmt)
+        elif isinstance(stmt, SemiringDecl):
+            # An instance is checked against its theory once the theory
+            # layer is (`_finish_semirings`).
+            pass
         elif isinstance(stmt, ShareDecl):
             # A share ties sites and parameters where programs draw from
             # programs; checking it here reports a mismatch at the share.

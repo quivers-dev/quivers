@@ -97,6 +97,8 @@ from quivers.dsl.meta.reflect import (
     syn_type,
 )
 from quivers.dsl.meta.universe import MetaUniverse, MetaValueError
+from quivers.dsl.deduction_composition import CompositionError, compose_deductions
+from quivers.dsl.lexical import LexicalError, expand_lexical
 from quivers.dsl.notation.elaborate import expand_notation
 from quivers.dsl.notation.rendering import SHOW_MEMBER, shown_value
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
@@ -331,6 +333,28 @@ def expand_meta(module: Module, *, module_name: str, file_path: str) -> MetaExpa
         refuses or returns something other than declarations
         (``qiec-splice``, ``qiec-deriving``), or a meta evaluation fails.
     """
+    try:
+        module = compose_deductions(module)
+    except CompositionError as error:
+        raise QiecDiagnosticError(
+            str(error),
+            code="qiec-deduction",
+            file=file_path,
+            line=error.line,
+            column=error.col,
+        ) from error
+    try:
+        module = expand_lexical(
+            module, module_name=module_name, file_path=file_path
+        ).module
+    except LexicalError as error:
+        raise QiecDiagnosticError(
+            error.message,
+            code=LexicalError.code,
+            file=file_path,
+            line=error.line,
+            column=error.col,
+        ) from error
     if not has_meta_surface(module):
         return MetaExpansion(module=module)
     module = expand_notation(module, file_path=file_path)

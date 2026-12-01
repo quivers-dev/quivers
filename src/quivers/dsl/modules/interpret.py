@@ -490,6 +490,9 @@ def _interpret_module_language(
     system = ModuleSystem(graph, offsets)
     runtime_files, _ = system.program("runtime")
     runtime = _assemble(graph, runtime_files, phase_one, interfaces)
+    spellings = root_spellings(runtime, graph.checked[graph.root])
+    if spellings is not None:
+        runtime.append(spellings)
     checking_files, skolems = system.program("checking")
     checking = [*skolems, *_assemble(graph, checking_files, phase_one, interfaces)]
     checks: list[CheckSite] = []

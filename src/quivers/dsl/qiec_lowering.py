@@ -128,6 +128,8 @@ from quivers.qiec.hefty import (
 )
 from quivers.qiec.tunneling import tunnel_body
 from quivers.qiec.types import RecordType, VariantType
+from quivers.dsl.deduction_composition import CompositionError, compose_deductions
+from quivers.dsl.lexical import LexicalError, expand_lexical
 from quivers.dsl.latent_weights import LatentWeightsError, expand_latent_weights
 from quivers.dsl.structure_terms import (
     StructureEncodingError,
@@ -315,8 +317,8 @@ drops them, so the tuple fixes where the two routes divide a module.
 
 #: Declarations the program elaboration reads beside the QIEC statements:
 #: the programs and deductions themselves and the objects, morphisms, and
-#: let aliases their steps refer to, and the ``share`` statements that tie
-#: their sites and parameters. They stay in the ordinary compiler's
+#: let aliases their steps refer to, the ``share`` statements that tie
+#: their sites and parameters, and the semiring instances deductions run in. They stay in the ordinary compiler's
 #: projection as well, since it builds the runtime program from them.
 PROGRAM_CONTEXT_TYPES = (
     surface.ProgramDecl,
@@ -331,6 +333,7 @@ PROGRAM_CONTEXT_TYPES = (
     surface.DecoderDecl,
     surface.LossDecl,
     surface.ShareDecl,
+    *surface.SEMIRING_STATEMENT_TYPES,
 )
 
 
@@ -1271,6 +1274,28 @@ def _lower_qvr_with_companions(
         module_name = _module_name(file_path)
     spellings = name_spellings(module)
     module = expand_notation(module, file_path=file_path)
+    try:
+        module = compose_deductions(module)
+    except CompositionError as error:
+        raise QiecDiagnosticError(
+            str(error),
+            code="qiec-deduction",
+            file=file_path,
+            line=error.line,
+            column=error.col,
+        ) from error
+    try:
+        module = expand_lexical(
+            module, module_name=module_name, file_path=file_path
+        ).module
+    except LexicalError as error:
+        raise QiecDiagnosticError(
+            error.message,
+            code=LexicalError.code,
+            file=file_path,
+            line=error.line,
+            column=error.col,
+        ) from error
     structures = _checked_structure_layer(module, module_name, file_path)
     expansion = expand_meta(module, module_name=module_name, file_path=file_path)
     module = qualify_holes(expansion.module)

@@ -63,7 +63,8 @@ from quivers.dsl.ast_nodes.theories import (
     TheorySum,
     ViewDecl,
 )
-from quivers.dsl.ast_nodes.modules import ImportDecl
+from quivers.dsl.ast_nodes.modules import ImportDecl, OpenDecl
+from quivers.dsl.ast_nodes.linking import HoleDecl, LinkDecl, ShareDecl
 from quivers.dsl.ast_nodes.module_language import (
     MODULE_LANGUAGE_STATEMENT_TYPES,
     DeductionSpec,
@@ -157,6 +158,18 @@ from quivers.dsl.ast_nodes.expressions import (
     ExprTrace,
     ExprTransCompose,
 )
+from quivers.dsl.ast_nodes.rows import (
+    LetExprCaseValue,
+    LetExprInjection,
+    LetExprProjection,
+    LetExprRecord,
+    QiecRecordDecl,
+    QiecRecordType,
+    QiecRowField,
+    QiecRowKind,
+    QiecRowPredicate,
+    QiecVariantType,
+)
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprBinOp,
     LetExprBool,
@@ -186,6 +199,7 @@ from quivers.dsl.ast_nodes.notation import (
     QiecQuotationPattern,
 )
 from quivers.structural.patterns import PatternSyntax
+from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.dsl.ast_nodes.testing import TestDecl, TestExpect, TestLet
 from quivers.dsl.ast_nodes.objects import (
     ContinuousConstructor,
@@ -352,12 +366,100 @@ def module_to_source(module: Module) -> str:
     entries.extend(
         (test.line, 1, index, _emit_test(test)) for index, test in enumerate(declared)
     )
+    entries.extend(
+        (experiment.line, 1, index, _emit_experiment(experiment))
+        for index, experiment in enumerate(module.experiments)
+    )
     entries.sort(key=lambda entry: (entry[0] or _LAST, entry[1], entry[2]))
     return "\n\n".join(entry[3] for entry in entries) + "\n"
 
 
 _LAST = 1 << 62
 """The sort position of a node with no source line: after every located one."""
+
+
+def _emit_experiment_string(value: str) -> str:
+    """A string literal denoting ``value``, escaping quotes and backslashes."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _emit_experiment_value(text: str) -> str:
+    """The literal an experiment writes for a value kept as JSON text."""
+    value = json.loads(text)
+
+    def literal(item: object) -> str:
+        if isinstance(item, bool):
+            return "true" if item else "false"
+        if isinstance(item, int | float):
+            return json.dumps(item)
+        if isinstance(item, str):
+            return _emit_experiment_string(item)
+        if isinstance(item, list):
+            return "[" + ", ".join(literal(element) for element in item) + "]"
+        raise EmitError(f"emit: an experiment value is a literal, not {item!r}")
+
+    return literal(value)
+
+
+def _emit_experiment(experiment: ExperimentDecl) -> str:
+    """Emit an ``experiment`` declaration, its clauses in canonical order.
+
+    Parameters
+    ----------
+    experiment : ExperimentDecl
+        The declaration.
+
+    Returns
+    -------
+    str
+        Its source, doc comment first.
+    """
+    pad = _pad(1)
+    lines = [*_doc_lines(experiment.docs, 0), f"experiment {experiment.name}"]
+    lines.append(f"{pad}program {experiment.program}")
+    for data in experiment.data:
+        pin = "" if data.pin is None else " " + data.pin.render()
+        lines.append(
+            f"{pad}data {data.name} <- {_emit_experiment_string(data.path)}{pin}"
+        )
+    for fixed in experiment.fixed:
+        lines.append(f"{pad}fix {fixed.name} = {_emit_experiment_value(fixed.value)}")
+    options = ", ".join(
+        f"{item.name} = {_emit_experiment_value(item.value)}"
+        for item in experiment.infer.options
+    )
+    lines.append(
+        f"{pad}infer {experiment.infer.method}" + (f"({options})" if options else "")
+    )
+    lines.append(f"{pad}seed {experiment.seed}")
+    for sweep in experiment.sweeps:
+        values = ", ".join(_emit_experiment_value(value) for value in sweep.values)
+        lines.append(f"{pad}sweep {sweep.name} in [{values}]")
+    if experiment.reference is not None:
+        pin = (
+            ""
+            if experiment.reference.pin is None
+            else " " + experiment.reference.pin.render()
+        )
+        lines.append(
+            f"{pad}reference {_emit_experiment_string(experiment.reference.path)}{pin}"
+        )
+    if experiment.tolerances:
+        lines.append(
+            f"{pad}tolerance "
+            + ", ".join(
+                f"{item.name} = {_emit_experiment_value(item.value)}"
+                for item in experiment.tolerances
+            )
+        )
+    for link in experiment.links:
+        lines.append(f"{pad}link {link.hole} = {link.module}")
+    for handler in experiment.handlers:
+        lines.append(
+            f"{pad}handle {handler.instance} with "
+            f"{_emit_qiec_handler_application(handler.handler)}"
+        )
+    return "\n".join(lines)
 
 
 def _emit_test(test: TestDecl) -> str:
@@ -805,6 +907,30 @@ def _emit_let_expr(e: LetExprNode) -> str:
         return f"{base}.{e.method}({args})"
     if isinstance(e, LetExprLambda):
         return f"{e.param} -> {_emit_let_expr(e.body)}"
+    if isinstance(e, LetExprRecord):
+        fields = ", ".join(
+            f"{field.label} = {_emit_let_expr(field.value)}" for field in e.fields
+        )
+        if e.base is None:
+            return "{" + fields + "}"
+        return "{" + f"{_emit_let_atom(e.base)} with {fields}" + "}"
+    if isinstance(e, LetExprProjection):
+        return f"{_emit_let_projection_receiver(e.record)}.{e.label}"
+    if isinstance(e, LetExprInjection):
+        if e.payload is None:
+            return f"<{e.label}>"
+        return f"<{e.label} = {_emit_injection_payload(e.payload)}>"
+    if isinstance(e, LetExprCaseValue):
+        branches = ", ".join(
+            (
+                f"{branch.label} => "
+                if branch.binder is None
+                else f"{branch.label}({branch.binder}) => "
+            )
+            + _emit_let_expr(branch.body)
+            for branch in e.branches
+        )
+        return "case { " + branches + " }"
     if isinstance(e, LetExprFactor):
         return _emit_let_factor(e)
     if isinstance(e, LetExprTabulation):
@@ -815,6 +941,64 @@ def _emit_let_expr(e: LetExprNode) -> str:
             f"{_emit_let_expr(e.body)}"
         )
     raise EmitError(f"emit: unknown LetExprNode kind {type(e).__name__!r}")
+
+
+def _emit_let_projection_receiver(e: LetExprNode) -> str:
+    """Emit the record a field read reads from.
+
+    Parameters
+    ----------
+    e : LetExprNode
+        A variable, or a field read of one.
+
+    Returns
+    -------
+    str
+        The receiver's dotted spelling.
+
+    Raises
+    ------
+    EmitError
+        If the receiver is neither, since ``x.l`` reads only a name.
+    """
+    if isinstance(e, LetExprVar):
+        return e.name
+    if isinstance(e, LetExprProjection):
+        return f"{_emit_let_projection_receiver(e.record)}.{e.label}"
+    raise EmitError(
+        f"emit: a field read requires a variable receiver, got {type(e).__name__!r}"
+    )
+
+
+def _emit_injection_payload(e: LetExprNode) -> str:
+    """Emit the payload of an injection ``<l = v>``.
+
+    The grammar admits a name, a literal, a tuple, a string, a Boolean,
+    the unit value, or a record there; anything else is parenthesized.
+
+    Parameters
+    ----------
+    e : LetExprNode
+        The payload.
+
+    Returns
+    -------
+    str
+        Its source.
+    """
+    text = _emit_let_expr(e)
+    if isinstance(
+        e,
+        LetExprVar
+        | LetExprLiteral
+        | LetExprTuple
+        | LetExprString
+        | LetExprBool
+        | LetExprUnit
+        | LetExprRecord,
+    ) and not text.startswith("-"):
+        return text
+    return f"({text})"
 
 
 def _emit_axis_binders(binders: tuple[LetAxisBinder, ...]) -> str:
@@ -845,9 +1029,11 @@ _OPERATOR_PRECEDENCE: dict[str, int] = {
     ">=": 3,
     "+": 4,
     "-": 4,
+    "++": 4,
     "*": 5,
     "/": 5,
     "%": 5,
+    "\\": 5,
 }
 
 
@@ -1377,6 +1563,12 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         return _with_docs(stmt.docs, indent, text)
     if isinstance(stmt, QiecComputationDecl):
         return _emit_qiec_computation_decl(stmt, indent)
+    if isinstance(stmt, QiecRecordDecl):
+        text = (
+            f"record {stmt.name}{_emit_qiec_telescope(stmt.binders)} "
+            f"{_emit_qiec_row_type(stmt.type)}"
+        )
+        return _with_docs(stmt.docs, indent, text)
     if isinstance(stmt, CompositionDecl):
         return _emit_composition(stmt, indent)
     if isinstance(stmt, CategoryDecl):
@@ -1429,6 +1621,17 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         return _emit_loss(stmt, indent)
     if isinstance(stmt, ProgramDecl):
         return _emit_program(stmt, indent)
+    if isinstance(stmt, ImportDecl):
+        prefix = "export import" if stmt.reexport else "import"
+        return _with_docs(stmt.docs, indent, f"{prefix} {_imported(stmt)}")
+    if isinstance(stmt, OpenDecl):
+        return f"{_pad(indent)}open {stmt.module}{_selection(stmt.items, stmt.hidden)}"
+    if isinstance(stmt, HoleDecl):
+        return _with_docs(stmt.docs, indent, f"hole {stmt.path} : {stmt.signature}")
+    if isinstance(stmt, LinkDecl):
+        return _with_docs(stmt.docs, indent, f"link {stmt.hole} = {stmt.module}")
+    if isinstance(stmt, ShareDecl):
+        return _with_docs(stmt.docs, indent, f"share {stmt.site} with {stmt.target}")
     raise EmitError(f"emit: unknown Statement kind {type(stmt).__name__!r}")
 
 
@@ -1452,6 +1655,8 @@ def _emit_qiec_index_sort(sort: QiecIndexSort) -> str:
 def _emit_qiec_kind(kind) -> str:
     if isinstance(kind, QiecTypeKind):
         return "Type"
+    if isinstance(kind, QiecRowKind):
+        return "Row"
     raise EmitError(f"emit: QIEC kind {type(kind).__name__!r} has no surface form")
 
 
@@ -1462,7 +1667,80 @@ def _emit_qiec_binder(binder: QiecBinder) -> str:
         return f"{binder.name} : {_emit_qiec_index_sort(binder.sort)}"
     if isinstance(binder, QiecEffectBinder):
         return f"{binder.name} : Effect"
+    if isinstance(binder, QiecRowPredicate):
+        left = _emit_row_operand(binder.left)
+        if binder.larger is not None:
+            return f"{left} <= {_emit_row_operand(binder.larger)}"
+        if binder.right is None or binder.result is None:
+            raise EmitError("emit: a row combination needs both parts and a result")
+        return (
+            f"{left} ++ {_emit_row_operand(binder.right)} ~ "
+            f"{_emit_row_operand(binder.result)}"
+        )
     raise EmitError(f"emit: unknown QIEC binder {type(binder).__name__!r}")
+
+
+def _emit_row_operand(row: QiecRecordType) -> str:
+    """Emit an operand of a row predicate: a row variable, or a row in braces.
+
+    Parameters
+    ----------
+    row : QiecRecordType
+        The operand.
+
+    Returns
+    -------
+    str
+        ``r`` for a bare row variable, ``{l : T | r}`` otherwise.
+    """
+    if not row.fields and row.tail is not None:
+        return row.tail
+    return _emit_qiec_row_type(row)
+
+
+def _emit_row_entries(fields: tuple[QiecRowField, ...], tail: str | None) -> str:
+    """Emit the entries and tail of a row, without its brackets.
+
+    Parameters
+    ----------
+    fields : tuple[QiecRowField, ...]
+        The labelled entries; an entry with no type is a bare label.
+    tail : str or None
+        The row variable, or None for a closed row.
+
+    Returns
+    -------
+    str
+        ``l : T, m | r``.
+    """
+    entries = ", ".join(
+        field.label
+        if field.type is None
+        else f"{field.label} : {_emit_qiec_type(field.type)}"
+        for field in fields
+    )
+    if tail is None:
+        return entries
+    return f"{entries} | {tail}" if entries else f"| {tail}"
+
+
+def _emit_qiec_row_type(type_expr: QiecRecordType | QiecVariantType) -> str:
+    """Emit a record type in braces or a variant type in angle brackets.
+
+    Parameters
+    ----------
+    type_expr : QiecRecordType or QiecVariantType
+        The type.
+
+    Returns
+    -------
+    str
+        Its source.
+    """
+    entries = _emit_row_entries(type_expr.fields, type_expr.tail)
+    if isinstance(type_expr, QiecVariantType):
+        return f"<{entries}>"
+    return "{" + entries + "}"
 
 
 def _emit_qiec_telescope(binders: tuple[QiecBinder, ...]) -> str:
@@ -1541,12 +1819,25 @@ def _emit_qiec_type(type_expr: QiecTypeExpr) -> str:
             _emit_qiec_type_child(component, _QIEC_TYPE_PREC_PRODUCT)
             for component in type_expr.components
         )
+    if isinstance(type_expr, QiecRecordType | QiecVariantType):
+        return _emit_qiec_row_type(type_expr)
     if isinstance(type_expr, QiecFunctionType):
         parameter = _emit_qiec_type_child(
             type_expr.parameter, _QIEC_TYPE_PREC_FUNCTION + 1
         )
-        result = _emit_qiec_type_child(type_expr.result, _QIEC_TYPE_PREC_FUNCTION)
-        return f"{parameter} -> {result}"
+        # A row after a nested arrow would attach to the nearer arrow, so
+        # an arrow result is parenthesized whenever either arrow has a row.
+        nested = isinstance(type_expr.result, QiecFunctionType) and (
+            type_expr.row is not None or type_expr.result.row is not None
+        )
+        result = (
+            f"({_emit_qiec_type(type_expr.result)})"
+            if nested
+            else _emit_qiec_type_child(type_expr.result, _QIEC_TYPE_PREC_FUNCTION)
+        )
+        if type_expr.row is None:
+            return f"{parameter} -> {result}"
+        return f"{parameter} -> {result} {_emit_qiec_row(type_expr.row)}"
     if isinstance(type_expr, QiecFinType):
         return f"Fin {_emit_qiec_index(type_expr.extent)}"
     if isinstance(type_expr, QiecTensorType):
@@ -2165,6 +2456,11 @@ def _emit_qiec_computation_decl(decl: QiecComputationDecl, indent: int) -> str:
     lines = _doc_lines(decl.docs, indent)
     lines.append(f"{_pad(indent)}{head}")
     lines.extend(_emit_qiec_computation(decl.body, indent + 1))
+    if decl.locals:
+        lines.append(f"{_pad(indent)}where")
+        lines.extend(
+            _emit_qiec_computation_decl(local, indent + 1) for local in decl.locals
+        )
     return "\n".join(lines)
 
 
@@ -2272,6 +2568,21 @@ def _emit_module_language(stmt: Statement, indent: int) -> str:
     raise EmitError(f"emit: unknown module-language statement {type(stmt).__name__!r}")
 
 
+def _selection(items: tuple[str, ...] | None, hidden: tuple[str, ...]) -> str:
+    if items is not None:
+        return " (" + ", ".join(items) + ")"
+    if hidden:
+        return " hiding (" + ", ".join(hidden) + ")"
+    return ""
+
+
+def _imported(imported: ImportDecl) -> str:
+    text = imported.path
+    if imported.alias is not None:
+        text += f" as {imported.alias}"
+    return text + _selection(imported.items, imported.hidden)
+
+
 def _with_docs(docs: tuple[str, ...], indent: int, text: str) -> str:
     lines = _doc_lines(docs, indent)
     lines.append(f"{_pad(indent)}{text}")
@@ -2303,14 +2614,9 @@ def _emit_meta_statement(
     if isinstance(stmt, MetaDecl):
         if isinstance(stmt.declaration, ImportDecl):
             imported = stmt.declaration
-            text = f"meta import {imported.path}"
-            if imported.alias is not None:
-                text += f" as {imported.alias}"
-            if imported.items is not None:
-                text += " (" + ", ".join(imported.items) + ")"
-            elif imported.hidden:
-                text += " hiding (" + ", ".join(imported.hidden) + ")"
-            return _with_docs(imported.docs, indent, text)
+            return _with_docs(
+                imported.docs, indent, f"meta import {_imported(imported)}"
+            )
         inner = _emit_statement(stmt.declaration, indent)
         docs = len(stmt.declaration.docs)
         lines = inner.split("\n")
@@ -2450,9 +2756,7 @@ def _emit_deduction(decl: DeductionDecl, indent: int) -> str:
     if decl.extends:
         lines.append(_emit_extends(decl.extends, indent + 1))
     if decl.lexicons:
-        lines.append(
-            f"{pad1}lexicon " + ", ".join(item.name for item in decl.lexicons)
-        )
+        lines.append(f"{pad1}lexicon " + ", ".join(item.name for item in decl.lexicons))
     for rule in decl.rules:
         lines.append(_emit_sequent_rule(rule, indent + 1))
     if decl.instantiations:

@@ -102,6 +102,7 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("theory_decl", "name"): "theory",
     ("view_decl", "name"): "view",
     ("model_decl", "name"): "model",
+    ("semiring_decl", "name"): "semiring",
 }
 
 #: Declaration kinds whose values support member access: a morphism takes
@@ -270,6 +271,11 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("view_mapping", "target"),
         ("view_assumption", "equations"),
         ("model_interpretation", "symbol"),
+        # A semiring instance names its algebra by the subject of its law
+        # claims, and a deduction's semiring parameter is a label of the
+        # deduction.
+        ("semiring_decl", "algebra"),
+        ("deduction_semiring", "name"),
     }
 )
 
@@ -448,6 +454,10 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("model_decl", "theory"),
         ("model_decl", "view"),
         ("model_interpretation", "value"),
+        ("semiring_decl", "theory"),
+        ("semiring_decl", "carrier"),
+        ("deduction_semiring", "instance"),
+        ("deduction_semiring", "theory"),
     }
 )
 

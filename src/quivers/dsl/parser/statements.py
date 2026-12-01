@@ -80,6 +80,7 @@ from quivers.dsl.parser.deduction_modules import (
     walk_deduction_signature_decl,
     walk_lexicon_decl,
 )
+from quivers.dsl.parser.lexical import walk_lexical_body, walk_polymorphic_category
 from quivers.dsl.parser.module_language import (
     MODULE_LANGUAGE_KINDS,
     walk_module_language_statement,
@@ -575,12 +576,13 @@ def _walk_deduction_decl(t: _Tree, vid: str, line: int, col: int) -> DeductionDe
     body = walk_deduction_body(
         t, vid, entry=_walk_lexicon_entry, pragma=_walk_lexicon_pragma
     )
+    lexical = walk_lexical_body(t, vid, pragma=_walk_lexicon_pragma)
     return DeductionDecl(
         name=t.text(name_vid),
         domain=_walk_type(t, dom_vid),
         codomain=_walk_type(t, cod_vid),
         options=options,
-        atoms=body.atoms,
+        atoms=lexical.atoms,
         binders=body.binders,
         rules=body.rules,
         lexicon=body.lexicon,
@@ -594,6 +596,12 @@ def _walk_deduction_decl(t: _Tree, vid: str, line: int, col: int) -> DeductionDe
         lexicons=body.lexicons,
         instantiations=body.instantiations,
         semiring=walk_deduction_semiring(t, t.field(vid, "semiring")),
+        category_sets=lexical.category_sets,
+        semantics=lexical.semantics,
+        templates=lexical.templates,
+        lexical_rules=lexical.lexical_rules,
+        features=lexical.features,
+        refines=lexical.refines,
     )
 
 
@@ -632,6 +640,8 @@ def _walk_lexicon_entry(t: _Tree, vid: str) -> LexiconEntry:
     elif cat_vid is not None and t.kind(cat_vid) == "enum_set_literal":
         atoms = tuple(t.text(av) for av in t.fields(cat_vid, "elements"))
         category = LexiconCategoryRestricted(atoms=atoms)
+    elif cat_vid is not None and t.kind(cat_vid) == "lexicon_polymorphic_category":
+        category = walk_polymorphic_category(t, cat_vid)
     elif cat_vid is not None:
         category = LexiconCategoryFixed(category=_walk_type(t, cat_vid))
     else:
