@@ -329,6 +329,10 @@ class _MetaPhase:
             statement.declaration
             for statement in module.statements
             if isinstance(statement, MetaDecl)
+            and isinstance(
+                statement.declaration,
+                QiecComputationDecl | QiecFamilyDecl | QiecIndexDecl,
+            )
         )
         self.assertions = tuple(
             statement
@@ -350,6 +354,7 @@ class _MetaPhase:
             statement.declaration.name: (statement.line, statement.col)
             for statement in module.statements
             if isinstance(statement, MetaDecl)
+            and isinstance(statement.declaration, QiecComputationDecl)
         }
         self.meta_computations = {
             declaration.name: declaration

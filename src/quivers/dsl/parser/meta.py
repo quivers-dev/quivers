@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import quivers.dsl.parser.core as core
 from quivers.dsl.ast_nodes._shared import Statement
 from quivers.dsl.ast_nodes.meta import (
     DerivingDecl,
@@ -50,12 +51,17 @@ def walk_meta_statement(t: _Tree, vid: str) -> Statement:
     ------
     ParseError
         If the vertex is not a meta-phase statement, or a ``meta`` prefix
-        stands before a declaration the meta phase does not hold.
+        stands before a declaration the meta phase does not hold. A
+        ``meta import`` walks to a `MetaDecl` holding the import.
     """
     kind = t.kind(vid)
     line, col = t.line_col(vid)
     if kind == "meta_decl":
-        inner = _walk_qiec_statement(t, _required_field(t, vid, "declaration"))
+        declaration = _required_field(t, vid, "declaration")
+        if t.kind(declaration) == "import_decl":
+            imported = core._walk_import(t, declaration, reexport=False)
+            return MetaDecl(declaration=imported, line=line, col=col)
+        inner = _walk_qiec_statement(t, declaration)
         if not isinstance(inner, QiecComputationDecl | QiecFamilyDecl | QiecIndexDecl):
             raise ParseError(
                 f"line {line}, col {col}: `meta` applies to a computation, "

@@ -38,6 +38,7 @@ from quivers.dsl.ast_nodes.meta import (
     SpliceDecl,
     StaticAssertDecl,
 )
+from quivers.dsl.ast_nodes.modules import ImportDecl
 from quivers.dsl.ast_nodes.qiec import DerivingClass
 from quivers.dsl.ast_nodes.declarations import (
     BundleDecl,
@@ -2040,6 +2041,16 @@ def _emit_meta_statement(
     stmt: MetaDecl | StaticAssertDecl | SpliceDecl | DerivingDecl, indent: int
 ) -> str:
     if isinstance(stmt, MetaDecl):
+        if isinstance(stmt.declaration, ImportDecl):
+            imported = stmt.declaration
+            text = f"meta import {imported.path}"
+            if imported.alias is not None:
+                text += f" as {imported.alias}"
+            if imported.items is not None:
+                text += " (" + ", ".join(imported.items) + ")"
+            elif imported.hidden:
+                text += " hiding (" + ", ".join(imported.hidden) + ")"
+            return _with_docs(imported.docs, indent, text)
         inner = _emit_statement(stmt.declaration, indent)
         docs = len(stmt.declaration.docs)
         lines = inner.split("\n")

@@ -12,6 +12,7 @@ from typing import Literal
 
 from quivers.dsl.ast_nodes._shared import Statement
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
+from quivers.dsl.ast_nodes.modules import ImportDecl
 from quivers.dsl.ast_nodes.qiec import (
     DerivingClass,
     QiecComputationDecl,
@@ -27,7 +28,9 @@ class MetaDecl(Statement):
     Parameters
     ----------
     declaration
-        The computation, family, or index sort declared for the meta phase.
+        The computation, family, or index sort declared for the meta phase,
+        or the import (``meta import M``) whose module is available to the
+        meta phase only.
     line
         The 1-based source line of ``meta``, or 0 when unknown.
     col
@@ -36,7 +39,7 @@ class MetaDecl(Statement):
         The discriminator; always ``"meta_decl"``.
     """
 
-    declaration: QiecComputationDecl | QiecFamilyDecl | QiecIndexDecl
+    declaration: QiecComputationDecl | QiecFamilyDecl | QiecIndexDecl | ImportDecl
     line: int = 0
     col: int = 0
     kind: Literal["meta_decl"] = "meta_decl"

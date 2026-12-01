@@ -167,6 +167,7 @@ module.exports = grammar({
         $.computation_decl,
         $.indexed_family_decl,
         $.index_decl,
+        $.import_decl,
       )),
     ),
 
