@@ -431,6 +431,24 @@ class _PatternElaboration:
             name in self._pattern_synonyms()
         )
 
+    def _names_family_type(self: _Elaborator, type_: TypeApplication) -> bool:
+        """Whether a type application applies a registered family.
+
+        Parameters
+        ----------
+        type_ : TypeApplication
+            The application, possibly mentioning metavariables.
+
+        Returns
+        -------
+        bool
+            True when its constructor is a family's type constructor.
+        """
+        return any(
+            family.type_constructor.id == type_.constructor.id
+            for family in self.registry.families.values()
+        )
+
     def _family_by_id(self: _Elaborator, family: FamilyId) -> FamilyDecl:
         """A registered family by identity.
 
@@ -512,7 +530,11 @@ class _PatternElaboration:
                 f"field(s), got {len(fields)}",
                 code="qiec-kind",
             )
-        metas = metavariables(binders, f"{constructor.name}.{len(path)}.")
+        metas = metavariables(
+            binders,
+            f"{constructor.name}@{getattr(authored, 'line', 0)}:"
+            f"{getattr(authored, 'col', 0)}:{len(path)}.",
+        )
         solution: Solution = {}
         explicit: dict[str, StaticArgument] = {}
         if statics is not None:
@@ -567,13 +589,22 @@ class _PatternElaboration:
             declared = substitute_type(definition.type, meta_substitution)
             current = cast(TypeExpr, apply(declared, solution))
             ground = not unsolved(current)
+            # A partly solved family type still selects the family of a
+            # constructor written in the field, whose own unification then
+            # fixes the rest; any other partly solved type is no hint.
+            hint = (
+                current
+                if ground or isinstance(current, TypeApplication)
+                and self._names_family_type(current)
+                else None
+            )
             value = self._lower_value(
                 field_source,
                 scope,
                 context,
                 static_bindings,
                 (*path, position),
-                current if ground else None,
+                hint,
             )
             actual = self._value_type(value, context, field_source)
             if not unify(current, actual, solution):
