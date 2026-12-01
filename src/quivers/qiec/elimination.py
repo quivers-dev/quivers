@@ -49,6 +49,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
+from quivers.qiec.axes import erase_axes
 from quivers.qiec.checking import (
     CheckContext,
     infer_computation,
@@ -2146,10 +2147,12 @@ def first_order_module(module: QiecModule) -> QiecModule:
     Returns
     -------
     QiecModule
-        The module itself when it is already first order, else its
-        specialized translation.
+        The module itself when it is already first order and names no
+        tensor axis, else its specialized translation with every axis name
+        erased (`erase_axes`), so compiled and exported readers see
+        positional arrays in canonical order.
     """
-    return eliminate(module).module
+    return erase_axes(eliminate(module).module)
 
 
 def _reachable(

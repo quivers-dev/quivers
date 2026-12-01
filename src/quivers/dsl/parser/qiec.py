@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Literal, cast
 
 from quivers.dsl.ast_nodes.qiec import (
@@ -1115,9 +1116,17 @@ _QIEC_TYPE_WALKERS: dict[str, Callable[[_Tree, str], QiecTypeExpr]] = {}
 such as the tensor axis forms of `quivers.dsl.parser.axes`."""
 
 
+_QIEC_TYPE_WALKERS: dict[str, Callable[[_Tree, str], QiecTypeExpr]] = {}
+"""Walkers for type forms whose parser modules register them on import,
+such as the tensor axis forms of `quivers.dsl.parser.axes`."""
+
+
 def _walk_type(t: _Tree, vid: str) -> QiecTypeExpr:
     line, col = t.line_col(vid)
     kind = t.kind(vid)
+    registered = _QIEC_TYPE_WALKERS.get(kind)
+    if registered is not None:
+        return registered(t, vid)
     registered = _QIEC_TYPE_WALKERS.get(kind)
     if registered is not None:
         return registered(t, vid)

@@ -341,7 +341,9 @@ class ShapeIndex(QiecModel):
     tag: Literal["shape_index"] = "shape_index"
 
 
-type IndexTerm = IndexVariable | IndexLiteral | IndexConstructor | IndexSum | ShapeIndex
+type IndexTerm = (
+    IndexVariable | IndexLiteral | AxisExtent | IndexConstructor | IndexSum | ShapeIndex
+)
 """A static index: a variable, a literal, a constructor application, or a shape."""
 
 
@@ -672,6 +674,54 @@ type TypeExpr = (
     | VariantType
 )
 """A type: a variable, an application, a function, an equality, a record, or a variant."""
+
+
+type AxisType = TypeExpr | UserIndexSort
+"""What a named tensor axis ranges over: a finite type or a finite index sort."""
+
+
+class AxisExtent(IndexLiteral):
+    """The extent of a tensor axis named by a finite type.
+
+    A tensor dimension is a natural number, its extent. A dimension that
+    is an `AxisExtent` is also named: it ranges over the elements of
+    `axis` in that type's canonical order, so its extent is the type's
+    cardinality. Positional dimensions are plain literals and variables,
+    which is the ``Fin n`` case. Because the name is part of the
+    dimension, every computation on shapes (slicing, broadcasting, a
+    comprehension's extent, a plate's size) carries it unchanged, and two
+    tensors over different finite types of one cardinality have different
+    types.
+
+    Parameters
+    ----------
+    value
+        The axis's cardinality.
+    sort
+        Always the `Nat` sort: the dimension is an extent.
+    axis
+        The finite type or index sort the axis ranges over.
+    tag
+        The serialization discriminator; always ``"axis_extent"``.
+    """
+
+    axis: AxisType = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["axis_extent"] = "axis_extent"  # type: ignore[assignment]
+
+    @dx.model_validator()
+    def _validate_axis(self) -> None:
+        """Reject an extent that is not a natural-number count.
+
+        Raises
+        ------
+        ValueError
+            If the sort is not `Nat` or the value is not a nonnegative
+            integer.
+        """
+        if not isinstance(self.sort, NatSort):
+            raise ValueError("an axis extent has the Nat sort")
+        if isinstance(self.value, bool) or not isinstance(self.value, int):
+            raise ValueError("an axis extent is an integer cardinality")
 
 
 class EffectVariable(QiecModel):
@@ -1067,6 +1117,8 @@ def render_static(term: StaticArgument) -> str:
     """
     if isinstance(term, TypeVariable | EffectVariable | IndexVariable):
         return term.name
+    if isinstance(term, AxisExtent):
+        return render_axis(term.axis)
     if isinstance(term, IndexLiteral):
         return str(term.value)
     if isinstance(term, IndexSum):
@@ -1085,6 +1137,21 @@ def render_static(term: StaticArgument) -> str:
     if isinstance(term, ShapeIndex):
         inner = ", ".join(render_static(dimension) for dimension in term.dimensions)
         return f"[{inner}]"
+    if (
+        isinstance(term, TypeApplication)
+        and term.constructor.id == _TENSOR_ID
+        and len(term.arguments) == 2
+        and isinstance(term.arguments[1], ShapeIndex)
+        and any(isinstance(item, AxisExtent) for item in term.arguments[1].dimensions)
+    ):
+        element = term.arguments[0]
+        rendered = render_static(element)
+        if isinstance(element, FunctionType | EqualityType):
+            rendered = f"({rendered})"
+        axes = ", ".join(
+            _render_dimension(item) for item in term.arguments[1].dimensions
+        )
+        return f"{rendered}[{axes}]"
     if isinstance(term, TypeApplication | EffectRef):
         name = term.constructor.name if isinstance(term, TypeApplication) else term.name
         statics = [
@@ -1120,6 +1187,55 @@ def render_static(term: StaticArgument) -> str:
     if isinstance(term, EqualityType):
         return f"{render_static(term.left)} ~ {render_static(term.right)}"
     raise TypeError(f"not a static term: {term!r}")
+
+
+_TENSOR_ID = TypeId.derive("builtin", "Tensor")
+"""The identity of the builtin tensor constructor, which renders as axes."""
+
+
+def render_axis(axis: AxisType) -> str:
+    """Render what a named axis ranges over, as a tensor type spells it.
+
+    Parameters
+    ----------
+    axis : AxisType
+        A finite type or a finite index sort.
+
+    Returns
+    -------
+    str
+        The sort's name, or the type's rendering; a product type renders
+        with ``*`` between parenthesized components.
+    """
+    if isinstance(axis, UserIndexSort):
+        return axis.name
+    if (
+        isinstance(axis, TypeApplication)
+        and axis.constructor.id
+        == TypeId.derive("builtin", "Product", len(axis.arguments))
+        and len(axis.arguments) >= 2
+    ):
+        return "(" + " * ".join(render_static(item) for item in axis.arguments) + ")"
+    return render_static(axis)
+
+
+def _render_dimension(dimension: IndexTerm) -> str:
+    """Render one tensor dimension as the axis it is written as.
+
+    Parameters
+    ----------
+    dimension : IndexTerm
+        A named axis's extent, or a positional extent.
+
+    Returns
+    -------
+    str
+        The axis's type for a named dimension, ``Fin n`` for a positional
+        one.
+    """
+    if isinstance(dimension, AxisExtent):
+        return render_axis(dimension.axis)
+    return f"Fin {render_static(dimension)}"
 
 
 def render_row_entries(row: EffectRow) -> str:
@@ -1180,6 +1296,8 @@ __all__ = [
     "add_indices",
     "shift_index",
     "IndexLiteral",
+    "AxisExtent",
+    "AxisType",
     "IndexTerm",
     "IndexVariable",
     "REAL",
@@ -1200,6 +1318,7 @@ __all__ = [
     "product_type",
     "bind_effect_rows",
     "render_row_entries",
+    "render_axis",
     "render_row_fields",
     "render_static",
     "static_kind",

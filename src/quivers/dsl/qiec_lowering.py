@@ -111,6 +111,7 @@ from quivers.dsl._deduction_outcomes import (
 )
 from quivers.dsl.structural_elaboration import _StructuralElaboration
 from quivers.dsl.patterns.elaboration import _PatternElaboration
+from quivers.dsl._axis_elaboration import _AxisElaboration
 from quivers.dsl._row_elaboration import _RowElaboration
 from quivers.dsl._hole_elaboration import _HoleElaboration, qualify_holes
 from quivers.qiec.holes import has_holes
@@ -1897,6 +1898,7 @@ class _Elaborator(
     _DeductionElaboration,
     _StructuralElaboration,
     _PatternElaboration,
+    _AxisElaboration,
     _RowElaboration,
     _HoleElaboration,
 ):
@@ -1979,6 +1981,7 @@ class _Elaborator(
             tuple[surface.QiecWeightedTotal, tuple[ComputationId, ComputationId]]
         ] = []
         self._init_rows()
+        self._init_axes()
 
     def declare_data_layer(self) -> None:
         """Declare every family, constructor, effect, and instance of the source.
@@ -3460,6 +3463,9 @@ class _Elaborator(
         static_bindings = self._with_instance(static_bindings)
         if isinstance(authored, QiecTypeHole):
             return self._lower_type_hole(authored, scope, static_bindings)
+        tensor = self._lower_axis_type(authored, scope, static_bindings)
+        if tensor is not None:
+            return tensor
         rows = self._lower_row_type(authored, scope, static_bindings)
         if rows is not None:
             return rows

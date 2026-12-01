@@ -894,6 +894,8 @@ module.exports = grammar({
       $.qiec_type_paren,
       $.qiec_record_type,
       $.qiec_variant_type,
+      $.qiec_fin_type,
+      $.qiec_tensor_type,
     ),
 
     /* Records and variants share one row syntax: entries ``label : T``,
@@ -927,6 +929,8 @@ module.exports = grammar({
       $.qiec_type_paren,
       $.qiec_record_type,
       $.qiec_variant_type,
+      $.qiec_fin_type,
+      $.qiec_tensor_type,
     ),
 
     qiec_function_type: $ => prec.right(1, seq(
@@ -987,6 +991,22 @@ module.exports = grammar({
     )),
     qiec_type_name: $ => field('name', $.identifier),
     qiec_type_paren: $ => seq('(', field('type', $._qiec_type_expr), ')'),
+
+    /* ``Fin n``: the positions ``0`` to ``n - 1``, a tensor's positional
+     * axis. ``Real[Fin 3, Fin 2]`` is a 3-by-2 array read by position;
+     * ``Real[World]`` is read by the values of the finite type ``World``,
+     * as the type application ``Real[World]`` with a saturated head. */
+    qiec_fin_type: $ => seq('Fin', field('extent', $._qiec_index_term)),
+
+    /* A tensor of a compound element type: ``(Pair[Int])[World]``. */
+    qiec_tensor_type: $ => prec.left(seq(
+      field('element', choice($.qiec_type_paren, $.qiec_tensor_type)),
+      '[',
+      field('axes', $._qiec_type_expr),
+      repeat(seq(',', field('axes', $._qiec_type_expr))),
+      optional(','),
+      ']',
+    )),
 
     _qiec_index_term: $ => choice(
       $.qiec_index_application,
@@ -3495,6 +3515,8 @@ module.exports = grammar({
       $.let_list,
       $.let_factor,
       $.let_lambda,
+      $.let_tabulation,
+      $.let_reduction,
       $.let_record,
       $.let_injection,
       $.let_case_value,
@@ -3613,6 +3635,33 @@ module.exports = grammar({
       field('array', $.let_var),
       $._let_indices,
     )),
+
+    /* ``for w : World, s : Subject. e`` tabulates ``e`` over finite
+     * types into a tensor indexed by them; ``logsumexp over w : World. e``
+     * reduces over them. The space after ``.`` is required, since
+     * ``World.e`` is one qualified name. */
+    let_tabulation: $ => prec.right(seq(
+      'for',
+      field('binders', $.let_axis_binder),
+      repeat(seq(',', field('binders', $.let_axis_binder))),
+      '.',
+      field('body', $._let_arith),
+    )),
+
+    let_reduction: $ => prec.right(seq(
+      field('operator', $.identifier),
+      'over',
+      field('binders', $.let_axis_binder),
+      repeat(seq(',', field('binders', $.let_axis_binder))),
+      '.',
+      field('body', $._let_arith),
+    )),
+
+    let_axis_binder: $ => seq(
+      field('name', $.identifier),
+      ':',
+      field('axis', $._qiec_type_expr),
+    ),
 
     let_paren: $ => seq('(', $._let_arith, ')'),
     let_var: $ => $.identifier,

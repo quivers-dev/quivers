@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterator, Mapping
 from typing import Protocol
 
 from quivers.dsl import ast_nodes as surface
+from quivers.dsl.ast_nodes.axes import LetExprReduction, LetExprTabulation
 from quivers.dsl.ast_nodes.holes import LetExprHole
 from quivers.dsl.ast_nodes.rows import (
     LetExprCaseValue,
@@ -131,6 +132,8 @@ def let_expr_children(
         return (expr.record,)
     if isinstance(expr, LetExprCaseValue):
         return tuple(branch.body for branch in expr.branches)
+    if isinstance(expr, LetExprTabulation | LetExprReduction):
+        return (expr.body,)
     if extension is not None and (children := extension.children(expr)) is not None:
         return children
     raise TypeError(
@@ -294,6 +297,8 @@ def map_let_expr(
                     )
                 )
             )
+        if isinstance(node, LetExprTabulation | LetExprReduction):
+            return transform(node.with_(body=rebuild(node.body)))
         if extension is not None and (children := extension.children(node)) is not None:
             return transform(extension.rebuild(node, tuple(map(rebuild, children))))
         raise TypeError(
@@ -364,6 +369,9 @@ def free_let_names(
             for case in node.cases:
                 visit(case.value, inner)
             return
+        if isinstance(node, LetExprTabulation | LetExprReduction):
+            visit(node.body, local_bound | {binder.name for binder in node.binders})
+            return
         if isinstance(node, LetExprCaseValue):
             for branch in node.branches:
                 visit(
@@ -423,6 +431,9 @@ def free_let_callees(
             inner = local_bound | {binder.var for binder in node.binders}
             for child in let_expr_children(node, extension=extension):
                 visit(child, inner)
+            return
+        elif isinstance(node, LetExprTabulation | LetExprReduction):
+            visit(node.body, local_bound | {binder.name for binder in node.binders})
             return
         elif isinstance(node, LetExprCaseValue):
             for branch in node.branches:
@@ -510,6 +521,8 @@ def substitute_let_expr(
             occupied.add(node.param)
         elif isinstance(node, surface.LetExprFactor):
             occupied.update(binder.var for binder in node.binders)
+        elif isinstance(node, LetExprTabulation | LetExprReduction):
+            occupied.update(binder.name for binder in node.binders)
         elif isinstance(node, LetExprCaseValue):
             occupied.update(
                 branch.binder for branch in node.branches if branch.binder is not None
@@ -691,6 +704,41 @@ def substitute_let_expr(
                     )
                     for case in cases
                 ),
+            )
+        if isinstance(node, LetExprTabulation | LetExprReduction):
+            bound = {binder.name for binder in node.binders}
+            inner = {key: value for key, value in active.items() if key not in bound}
+            inner_indices = (
+                inner
+                if active_indices is active
+                else {
+                    key: value
+                    for key, value in active_indices.items()
+                    if key not in bound
+                }
+            )
+            inner_callees = {
+                key: value for key, value in active_callees.items() if key not in bound
+            }
+            captures = replacement_names(
+                inner, inner_indices, inner_callees, node.body
+            )
+            axis_binders = list(node.binders)
+            body = node.body
+            for position, binder in enumerate(axis_binders):
+                if binder.name not in captures:
+                    continue
+                renamed = fresh(binder.name)
+                alpha = {
+                    binder.name: surface.LetExprVar(
+                        name=renamed, line=binder.line, col=binder.col
+                    )
+                }
+                body = replace(body, alpha, {binder.name: renamed}, alpha)
+                axis_binders[position] = binder.with_(name=renamed)
+            return node.with_(
+                binders=tuple(axis_binders),
+                body=replace(body, inner, inner_callees, inner_indices),
             )
         if isinstance(node, surface.LetExprMethodCall):
             return node.with_(

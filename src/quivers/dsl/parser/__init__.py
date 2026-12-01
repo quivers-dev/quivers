@@ -83,6 +83,12 @@ from quivers.dsl.parser.module_language import (
     walk_module_language_statement,
     walk_signature_expr,
 )
+from quivers.dsl.parser.axes import (
+    walk_fin_type,
+    walk_reduction,
+    walk_tabulation,
+    walk_tensor_type,
+)
 from quivers.dsl.parser.notation import (
     NOTATION_STATEMENT_KINDS,
     walk_notation_items,
@@ -151,6 +157,10 @@ __all__ += [
     "walk_hole",
     "walk_link",
     "walk_share",
+    "walk_fin_type",
+    "walk_reduction",
+    "walk_tabulation",
+    "walk_tensor_type",
     "MODULE_LANGUAGE_KINDS",
     "StatementWalker",
     "walk_module_expr",

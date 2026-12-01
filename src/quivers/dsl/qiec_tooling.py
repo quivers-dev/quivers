@@ -131,6 +131,7 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
         "qiec-hole",
         "qiec-hole-goal",
         "qiec-hole-fill",
+        "qiec-axis",
     }
 )
 

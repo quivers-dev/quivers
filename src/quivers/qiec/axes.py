@@ -1,0 +1,1099 @@
+"""Finite types as the index sets of tensor axes.
+
+A tensor's dimensions are extents. A dimension that is an
+[`AxisExtent`][quivers.qiec.types.AxisExtent] is also named: it ranges over
+the elements of a finite type, in the order that type fixes, so a tensor
+``Real[World]`` is a function from ``World`` to ``Real`` laid out as an array
+[@paszke2021getting]. A positional dimension is the ``Fin n`` case: it
+ranges over the positions ``0`` to ``n - 1``.
+
+This module answers what such an axis is:
+
+- whether a type is finite, and its elements in canonical order
+  ([`axis_elements`][quivers.qiec.axes.axis_elements]) with their
+  coordinate labels;
+- its cardinality ([`axis_cardinality`][quivers.qiec.axes.axis_cardinality])
+  and the extent that names it
+  ([`axis_extent`][quivers.qiec.axes.axis_extent]);
+- the canonical order of a tensor's axes
+  ([`canonical_dimensions`][quivers.qiec.axes.canonical_dimensions]): named
+  axes first, sorted by the axis's rendering, then positional axes in the
+  order written, so a tensor type does not depend on the order its axes
+  are written in;
+- the axis map of a tensor type, which data binding and transpile targets
+  read ([`tensor_axes`][quivers.qiec.axes.tensor_axes]);
+- the erasure of names at the first-order boundary
+  ([`erase_axes`][quivers.qiec.axes.erase_axes]), after which every
+  compiled or exported reader sees positional arrays in canonical order.
+
+The canonical order of a finite type's elements:
+
+| Type | Elements, in order |
+| --- | --- |
+| ``Bool`` | ``false``, ``true`` |
+| ``Unit`` | ``unit`` |
+| an index sort of nullary constructors | its constructors, in declaration order |
+| a closed family | its constructors in declaration order, each with its fields varying lexicographically, the first field slowest |
+| a product ``A * B`` | lexicographic, ``A`` slowest |
+| a record ``{a : A, b : B}`` | lexicographic over the fields in label order |
+| a variant ``<a : A, b : B>`` | the labels in order, each with its payload's elements |
+
+Every other type is not finite, and naming an axis by it is refused with the
+property that fails: an infinite primitive, a recursive family, a family
+with indices or with a constructor that binds its own statics, a function
+type, an open row, an abstract type variable.
+"""
+
+from __future__ import annotations
+
+import weakref
+from collections.abc import Iterator, Mapping
+from itertools import product as cartesian
+from typing import Protocol, cast
+
+import didactic.api as dx
+
+from quivers._values import OPAQUE_BY_VALUE
+from quivers.qiec._models import QiecModel
+from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
+from quivers.qiec.identifiers import ConstructorId, FamilyId, TypeId
+from quivers.qiec.kinds import NAT, IndexBinder, TypeBinder, UserIndexSort
+from quivers.qiec.substitution import StaticSubstitution, substitute_type
+from quivers.qiec.types import (
+    BOOL,
+    UNIT,
+    AxisExtent,
+    AxisType,
+    EqualityType,
+    FunctionType,
+    IndexLiteral,
+    IndexTerm,
+    RecordType,
+    ShapeIndex,
+    TypeApplication,
+    TypeExpr,
+    TypeVariable,
+    VariantType,
+    render_axis,
+    render_static,
+)
+
+
+class Declarations(Protocol):
+    """The declarations enumerating a finite type reads.
+
+    [`KernelRegistry`][quivers.qiec.checking.KernelRegistry] and the
+    elaborator's tables both provide them.
+    """
+
+    @property
+    def families(self) -> Mapping[FamilyId, FamilyDecl]:
+        """The declared families, by identity."""
+        ...
+
+    @property
+    def constructors(self) -> Mapping[ConstructorId, ConstructorDecl]:
+        """The declared constructors, by identity."""
+        ...
+
+
+class FiniteAxisError(TypeError):
+    """A type named as an axis is not finite, or an extent misnames it.
+
+    Parameters
+    ----------
+    message : str
+        What was refused and the property that fails.
+    code : str
+        The diagnostic code, ``qiec-axis``.
+    """
+
+    def __init__(self, message: str, code: str = "qiec-axis") -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+
+
+class ElementTree(QiecModel):
+    """The structure of one element of a finite type.
+
+    Parameters
+    ----------
+    kind
+        ``"bool"``, ``"unit"``, ``"index"`` (an index sort's constructor),
+        ``"constructor"`` (a family constructor), ``"tuple"``, ``"record"``,
+        or ``"variant"``.
+    head
+        The Boolean's spelling, the constructor's name, or the variant's
+        label; empty for a tuple, a record, or unit.
+    labels
+        The record's field labels in order, aligned with ``parts``.
+    parts
+        The trees of the element's components, in order.
+    """
+
+    kind: str
+    head: str = ""
+    labels: tuple[str, ...] = ()
+    parts: tuple[ElementTree, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
+class AxisElement(QiecModel):
+    """One element of a finite type, as an axis coordinate.
+
+    Parameters
+    ----------
+    label
+        The element's coordinate label: ``true``, ``Linguist``,
+        ``{knows = true, linguist = false}``, ``(Red, 2)``.
+    tree
+        The element's structure: a constructor, label, or literal name at
+        the head with the trees of its parts, which the elaborator turns
+        into a value or a static index.
+    """
+
+    label: str
+    tree: ElementTree = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+class TensorAxis(QiecModel):
+    """One axis of a tensor type, as data and targets see it.
+
+    Parameters
+    ----------
+    name
+        The axis's name: the rendering of its finite type, or ``Fin n``
+        for a positional axis, with ``#k`` appended to the ``k``-th
+        repeat of a name within one tensor type.
+    extent
+        Its extent, when static.
+    coordinates
+        The coordinate labels in canonical order; for a positional axis,
+        the positions ``0`` to ``n - 1`` as text.
+    named
+        Whether the axis is named by a finite type.
+    """
+
+    name: str
+    extent: int | None
+    coordinates: tuple[str, ...] = ()
+    named: bool = False
+
+
+_PRODUCT_PREFIX = "Product"
+
+
+def product_components(type_: TypeExpr) -> tuple[TypeExpr, ...] | None:
+    """The components of a builtin product type.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A type.
+
+    Returns
+    -------
+    tuple[TypeExpr, ...] or None
+        The component types, or ``None`` when the type is not a product.
+    """
+    if not isinstance(type_, TypeApplication):
+        return None
+    arity = len(type_.arguments)
+    if arity < 2 or type_.constructor.id != TypeId.derive(
+        "builtin", _PRODUCT_PREFIX, arity
+    ):
+        return None
+    components = tuple(
+        argument
+        for argument in type_.arguments
+        if isinstance(
+            argument,
+            TypeVariable
+            | TypeApplication
+            | FunctionType
+            | EqualityType
+            | RecordType
+            | VariantType,
+        )
+    )
+    return components if len(components) == arity else None
+
+
+def family_of(type_: TypeApplication, registry: Declarations) -> FamilyDecl | None:
+    """The declared family a type application applies, if any.
+
+    Parameters
+    ----------
+    type_ : TypeApplication
+        A type application.
+    registry : KernelRegistry
+        The declarations in scope.
+
+    Returns
+    -------
+    FamilyDecl or None
+        The family, or ``None`` for a builtin constructor.
+    """
+    for family in registry.families.values():
+        if family.type_constructor.id == type_.constructor.id:
+            return family
+    return None
+
+
+def constructor_field_types(
+    family: FamilyDecl,
+    constructor: ConstructorDecl,
+    type_: TypeApplication,
+) -> tuple[TypeExpr, ...]:
+    """A constructor's field types at the family's static arguments.
+
+    Parameters
+    ----------
+    family : FamilyDecl
+        The family.
+    constructor : ConstructorDecl
+        One of its constructors.
+    type_ : TypeApplication
+        The family applied to its parameters.
+
+    Returns
+    -------
+    tuple[TypeExpr, ...]
+        The field types with the parameters substituted.
+    """
+    types: list[tuple[str, TypeExpr]] = []
+    indices: list[tuple[str, IndexTerm]] = []
+    for binder, argument in zip(family.parameters, type_.arguments, strict=True):
+        if isinstance(binder, TypeBinder):
+            types.append((binder.name, cast(TypeExpr, argument)))
+        elif isinstance(binder, IndexBinder):
+            indices.append((binder.name, cast(IndexTerm, argument)))
+    substitution = StaticSubstitution(types=tuple(types), indices=tuple(indices))
+    return tuple(
+        substitute_type(field.type, substitution) for field in constructor.fields
+    )
+
+
+def _not_finite(axis: AxisType, reason: str) -> FiniteAxisError:
+    """The refusal of an axis type that is not finite.
+
+    Parameters
+    ----------
+    axis : AxisType
+        The type.
+    reason : str
+        The property that fails.
+
+    Returns
+    -------
+    FiniteAxisError
+        The diagnostic, code ``qiec-axis``.
+    """
+    return FiniteAxisError(f"{render_axis(axis)} cannot index a tensor axis: {reason}")
+
+
+def _trees(
+    axis: AxisType, registry: Declarations, visiting: frozenset[TypeId]
+) -> Iterator[ElementTree]:
+    """Enumerate the element trees of a finite type in canonical order.
+
+    Parameters
+    ----------
+    axis : AxisType
+        The type.
+    registry : KernelRegistry
+        The declarations in scope.
+    visiting : frozenset[TypeId]
+        The families being enumerated around this one, to refuse
+        recursion.
+
+    Yields
+    ------
+    ElementTree
+        Each element.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the type is not finite.
+    """
+    if isinstance(axis, UserIndexSort):
+        if any(arity for arity in axis.arities):
+            raise _not_finite(
+                axis,
+                "an index sort with a constructor that takes arguments is recursive",
+            )
+        for name in axis.constructors:
+            yield ElementTree(kind="index", head=name)
+        return
+    if axis == BOOL:
+        yield ElementTree(kind="bool", head="false")
+        yield ElementTree(kind="bool", head="true")
+        return
+    if axis == UNIT:
+        yield ElementTree(kind="unit")
+        return
+    components = product_components(axis)
+    if components is not None:
+        for parts in cartesian(
+            *(tuple(_trees(component, registry, visiting)) for component in components)
+        ):
+            yield ElementTree(kind="tuple", parts=tuple(parts))
+        return
+    if isinstance(axis, RecordType):
+        if not axis.row.closed:
+            raise _not_finite(axis, "an open record row has unknown fields")
+        for parts in cartesian(
+            *(
+                tuple(_trees(field.type, registry, visiting))
+                for field in axis.row.fields
+            )
+        ):
+            yield ElementTree(kind="record", labels=axis.row.labels, parts=tuple(parts))
+        return
+    if isinstance(axis, VariantType):
+        if not axis.row.closed:
+            raise _not_finite(axis, "an open variant row has unknown alternatives")
+        for field in axis.row.fields:
+            for payload in _trees(field.type, registry, visiting):
+                yield ElementTree(kind="variant", head=field.label, parts=(payload,))
+        return
+    if isinstance(axis, TypeApplication):
+        family = family_of(axis, registry)
+        if family is None:
+            raise _not_finite(axis, "its values are not finitely many")
+        if not family.closed:
+            raise _not_finite(axis, "an opaque family has no constructor list")
+        if family.indices:
+            raise _not_finite(
+                axis, "an indexed family's constructors depend on its indices"
+            )
+        if family.type_constructor.id in visiting:
+            raise _not_finite(axis, "a recursive family has infinitely many values")
+        inner = visiting | {family.type_constructor.id}
+        for identity in family.constructors:
+            constructor = registry.constructors[identity]
+            if constructor.telescope:
+                raise _not_finite(
+                    axis,
+                    f"constructor {constructor.name!r} binds static variables of "
+                    "its own",
+                )
+            fields = constructor_field_types(family, constructor, axis)
+            for parts in cartesian(
+                *(tuple(_trees(field, registry, inner)) for field in fields)
+            ):
+                yield ElementTree(
+                    kind="constructor", head=constructor.name, parts=tuple(parts)
+                )
+        return
+    raise _not_finite(axis, "only finite data types index an axis")
+
+
+def element_label(tree: ElementTree) -> str:
+    """The coordinate label of one element.
+
+    Parameters
+    ----------
+    tree : ElementTree
+        The element.
+
+    Returns
+    -------
+    str
+        Its surface spelling: ``true``, ``Red``, ``Pair(Red, true)``,
+        ``(Red, true)``, ``{a = Red, b = true}``, ``<a = Red>``, ``<a>``.
+    """
+    parts = [element_label(part) for part in tree.parts]
+    if tree.kind in {"bool", "index"}:
+        return tree.head
+    if tree.kind == "unit":
+        return "unit"
+    if tree.kind == "constructor":
+        return tree.head if not parts else f"{tree.head}({', '.join(parts)})"
+    if tree.kind == "tuple":
+        return f"({', '.join(parts)})"
+    if tree.kind == "record":
+        inner = ", ".join(
+            f"{label} = {part}" for label, part in zip(tree.labels, parts, strict=True)
+        )
+        return "{" + inner + "}"
+    payload = tree.parts[0]
+    if payload.kind == "unit":
+        return f"<{tree.head}>"
+    return f"<{tree.head} = {parts[0]}>"
+
+
+def axis_elements(axis: AxisType, registry: Declarations) -> tuple[AxisElement, ...]:
+    """The elements of a finite type, in canonical order.
+
+    Parameters
+    ----------
+    axis : AxisType
+        A finite type or index sort.
+    registry : KernelRegistry
+        The declarations in scope.
+
+    Returns
+    -------
+    tuple[AxisElement, ...]
+        Each element with its coordinate label.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the type is not finite, naming the property that fails.
+    """
+    return tuple(
+        AxisElement(label=element_label(tree), tree=tree)
+        for tree in _trees(axis, registry, frozenset())
+    )
+
+
+def axis_cardinality(axis: AxisType, registry: Declarations) -> int:
+    """The number of elements of a finite type.
+
+    Parameters
+    ----------
+    axis : AxisType
+        A finite type or index sort.
+    registry : KernelRegistry
+        The declarations in scope.
+
+    Returns
+    -------
+    int
+        Its cardinality.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the type is not finite.
+    """
+    return _cardinality(axis, registry, frozenset())
+
+
+def _cardinality(
+    axis: AxisType, registry: Declarations, visiting: frozenset[TypeId]
+) -> int:
+    """Count a finite type's elements without listing them.
+
+    Parameters
+    ----------
+    axis : AxisType
+        The type.
+    registry : KernelRegistry
+        The declarations in scope.
+    visiting : frozenset[TypeId]
+        The families enclosing this one.
+
+    Returns
+    -------
+    int
+        The count.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the type is not finite.
+    """
+    if isinstance(axis, UserIndexSort | VariantType) or axis in (BOOL, UNIT):
+        if isinstance(axis, VariantType) and axis.row.closed:
+            return sum(
+                _cardinality(field.type, registry, visiting)
+                for field in axis.row.fields
+            )
+        return sum(1 for _ in _trees(axis, registry, visiting))
+    components = product_components(axis)
+    if components is not None:
+        return _product(_cardinality(item, registry, visiting) for item in components)
+    if isinstance(axis, RecordType) and axis.row.closed:
+        return _product(
+            _cardinality(field.type, registry, visiting) for field in axis.row.fields
+        )
+    if isinstance(axis, TypeApplication):
+        family = family_of(axis, registry)
+        if family is not None and family.closed and not family.indices:
+            if family.type_constructor.id in visiting:
+                raise _not_finite(axis, "a recursive family has infinitely many values")
+            inner = visiting | {family.type_constructor.id}
+            total = 0
+            for identity in family.constructors:
+                constructor = registry.constructors[identity]
+                if constructor.telescope:
+                    raise _not_finite(
+                        axis,
+                        f"constructor {constructor.name!r} binds static variables "
+                        "of its own",
+                    )
+                total += _product(
+                    _cardinality(field, registry, inner)
+                    for field in constructor_field_types(family, constructor, axis)
+                )
+            return total
+    return sum(1 for _ in _trees(axis, registry, visiting))
+
+
+def _product(counts: Iterator[int]) -> int:
+    """The product of counts.
+
+    Parameters
+    ----------
+    counts : Iterator[int]
+        The factors.
+
+    Returns
+    -------
+    int
+        Their product; one for none.
+    """
+    total = 1
+    for count in counts:
+        total *= count
+    return total
+
+
+def element_ordinal(axis: AxisType, tree: ElementTree, registry: Declarations) -> int:
+    """The position of one element in its type's canonical order.
+
+    Parameters
+    ----------
+    axis : AxisType
+        A finite type or index sort.
+    tree : ElementTree
+        An element of it.
+
+    registry : Declarations
+        The declarations in scope.
+
+    Returns
+    -------
+    int
+        The element's ordinal, computed by mixed radix without listing
+        the type's elements.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the type is not finite or the tree is not one of its elements.
+    """
+    return _ordinal(axis, tree, registry, frozenset())
+
+
+def _ordinal(
+    axis: AxisType,
+    tree: ElementTree,
+    registry: Declarations,
+    visiting: frozenset[TypeId],
+) -> int:
+    """Rank one element tree within a finite type.
+
+    Parameters
+    ----------
+    axis : AxisType
+        The type.
+    tree : ElementTree
+        The element.
+    registry : Declarations
+        The declarations in scope.
+    visiting : frozenset[TypeId]
+        The families enclosing this one.
+
+    Returns
+    -------
+    int
+        The rank.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the tree is not an element of the type.
+    """
+    if isinstance(axis, UserIndexSort):
+        if tree.kind != "index" or tree.head not in axis.constructors:
+            raise _not_element(axis, tree)
+        return axis.constructors.index(tree.head)
+    if axis == BOOL and tree.kind == "bool":
+        return 1 if tree.head == "true" else 0
+    if axis == UNIT and tree.kind == "unit":
+        return 0
+    components = product_components(axis)
+    if components is not None and tree.kind == "tuple":
+        return _mixed(components, tree, registry, visiting, axis)
+    if (
+        isinstance(axis, RecordType)
+        and tree.kind == "record"
+        and tree.labels == axis.row.labels
+    ):
+        return _mixed(
+            tuple(field.type for field in axis.row.fields),
+            tree,
+            registry,
+            visiting,
+            axis,
+        )
+    if isinstance(axis, VariantType) and tree.kind == "variant" and tree.parts:
+        offset = 0
+        for field in axis.row.fields:
+            if field.label == tree.head:
+                return offset + _ordinal(field.type, tree.parts[0], registry, visiting)
+            offset += _cardinality(field.type, registry, visiting)
+    if isinstance(axis, TypeApplication) and tree.kind == "constructor":
+        family = family_of(axis, registry)
+        if family is not None:
+            _cardinality(axis, registry, visiting)
+            inner = visiting | {family.type_constructor.id}
+            offset = 0
+            for identity in family.constructors:
+                constructor = registry.constructors[identity]
+                fields = constructor_field_types(family, constructor, axis)
+                if constructor.name == tree.head:
+                    return offset + _mixed(fields, tree, registry, inner, axis)
+                offset += _product(
+                    _cardinality(field, registry, inner) for field in fields
+                )
+    raise _not_element(axis, tree)
+
+
+def _mixed(
+    types: tuple[TypeExpr, ...],
+    tree: ElementTree,
+    registry: Declarations,
+    visiting: frozenset[TypeId],
+    axis: AxisType,
+) -> int:
+    """Rank the parts of a compound element lexicographically.
+
+    Parameters
+    ----------
+    types : tuple[TypeExpr, ...]
+        The parts' types: a constructor's fields, a product's components,
+        or a record's fields in label order.
+    tree : ElementTree
+        The compound element.
+    registry : Declarations
+        The declarations in scope.
+    visiting : frozenset[TypeId]
+        The families enclosing the parts.
+    axis : AxisType
+        The compound type, for the diagnostic.
+
+    Returns
+    -------
+    int
+        The rank, the first part varying slowest.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the parts do not match the types.
+    """
+    if len(types) != len(tree.parts):
+        raise _not_element(axis, tree)
+    rank = 0
+    for type_, part in zip(types, tree.parts, strict=True):
+        rank = rank * _cardinality(type_, registry, visiting) + _ordinal(
+            type_, part, registry, visiting
+        )
+    return rank
+
+
+def _not_element(axis: AxisType, tree: ElementTree) -> FiniteAxisError:
+    """The refusal of a value that is not an element of an axis type.
+
+    Parameters
+    ----------
+    axis : AxisType
+        The type.
+    tree : ElementTree
+        The value.
+
+    Returns
+    -------
+    FiniteAxisError
+        The diagnostic.
+    """
+    return FiniteAxisError(
+        f"{element_label(tree)} is not an element of {render_axis(axis)}"
+    )
+
+
+def axis_extent(axis: AxisType, registry: Declarations) -> AxisExtent:
+    """The dimension of an axis named by a finite type.
+
+    Parameters
+    ----------
+    axis : AxisType
+        A finite type or index sort.
+    registry : KernelRegistry
+        The declarations in scope.
+
+    Returns
+    -------
+    AxisExtent
+        The named extent.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the type is not finite.
+    """
+    return AxisExtent(value=axis_cardinality(axis, registry), sort=NAT, axis=axis)
+
+
+def named_extents(root: object) -> Iterator[ShapeIndex]:
+    """Every shape under a static term or kernel node that names an axis.
+
+    Parameters
+    ----------
+    root : object
+        A type, a static term, or any kernel node.
+
+    Yields
+    ------
+    ShapeIndex
+        Each shape with at least one named dimension, once per occurrence.
+    """
+    stack: list[object] = [root]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, tuple):
+            stack.extend(node)
+        elif isinstance(node, ShapeIndex):
+            if named_dimensions(node.dimensions):
+                yield node
+            stack.extend(node.dimensions)
+        elif isinstance(node, AxisExtent):
+            stack.append(node.axis)
+        elif isinstance(node, QiecModel):
+            stack.extend(getattr(node, name) for name in type(node).__field_specs__)
+
+
+def check_axes(root: object, registry: Declarations) -> None:
+    """Check every named shape under a term.
+
+    A named dimension must be the cardinality of a finite type. Axis order
+    is not checked here: a type written in source is put in canonical
+    order by the elaborator, while terms the elaborator builds may lay an
+    intermediate out in another order before permuting it.
+
+    Parameters
+    ----------
+    root : object
+        A type or other static term.
+    registry : Declarations
+        The declarations in scope.
+
+    Raises
+    ------
+    FiniteAxisError
+        If an axis is not finite or its extent is not its cardinality.
+    """
+    for shape in named_extents(root):
+        for dimension in shape.dimensions:
+            if isinstance(dimension, AxisExtent):
+                check_axis_extent(dimension, registry)
+
+
+def check_axis_extent(extent: AxisExtent, registry: Declarations) -> None:
+    """Check that a named extent is its axis's cardinality.
+
+    Parameters
+    ----------
+    extent : AxisExtent
+        A named dimension.
+    registry : KernelRegistry
+        The declarations in scope.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the axis is not finite, or the extent is not its cardinality.
+    """
+    count = axis_cardinality(extent.axis, registry)
+    if count != extent.value:
+        raise FiniteAxisError(
+            f"axis {render_axis(extent.axis)} has {count} elements, not the "
+            f"claimed extent {extent.value}"
+        )
+
+
+def _axis_key(dimension: IndexTerm) -> tuple[int, str]:
+    """The sort key of one dimension in canonical axis order.
+
+    Parameters
+    ----------
+    dimension : IndexTerm
+        A tensor dimension.
+
+    Returns
+    -------
+    tuple[int, str]
+        Named axes first, by their rendering; positional axes after them,
+        all with one key so a stable sort keeps their written order.
+    """
+    if isinstance(dimension, AxisExtent):
+        return (0, render_axis(dimension.axis))
+    return (1, "")
+
+
+def canonical_dimensions(dimensions: tuple[IndexTerm, ...]) -> tuple[IndexTerm, ...]:
+    """A tensor's dimensions in canonical axis order.
+
+    Parameters
+    ----------
+    dimensions : tuple[IndexTerm, ...]
+        The dimensions as written.
+
+    Returns
+    -------
+    tuple[IndexTerm, ...]
+        Named axes sorted by the rendering of their types (repeats of one
+        type keep their written order), then positional axes in written
+        order.
+    """
+    return tuple(sorted(dimensions, key=_axis_key))
+
+
+def canonical_order(dimensions: tuple[IndexTerm, ...]) -> tuple[int, ...]:
+    """The source position of each axis in canonical order.
+
+    Parameters
+    ----------
+    dimensions : tuple[IndexTerm, ...]
+        The dimensions as laid out.
+
+    Returns
+    -------
+    tuple[int, ...]
+        For each canonical position, the position of the dimension that
+        goes there; the identity when the layout is canonical.
+    """
+    return tuple(
+        sorted(
+            range(len(dimensions)), key=lambda position: _axis_key(dimensions[position])
+        )
+    )
+
+
+def is_canonical(dimensions: tuple[IndexTerm, ...]) -> bool:
+    """Whether dimensions are in canonical axis order.
+
+    Parameters
+    ----------
+    dimensions : tuple[IndexTerm, ...]
+        A tensor's dimensions.
+
+    Returns
+    -------
+    bool
+        True when sorting them canonically leaves them unchanged.
+    """
+    return canonical_dimensions(dimensions) == dimensions
+
+
+def axis_name(dimension: IndexTerm) -> str:
+    """The name of one dimension as data and targets spell it.
+
+    Parameters
+    ----------
+    dimension : IndexTerm
+        A tensor dimension.
+
+    Returns
+    -------
+    str
+        The rendering of a named axis's type, or ``Fin n`` for a positional
+        one.
+    """
+    if isinstance(dimension, AxisExtent):
+        return render_axis(dimension.axis)
+    return f"Fin {render_static(dimension)}"
+
+
+def tensor_axes(
+    dimensions: tuple[IndexTerm, ...], registry: Declarations
+) -> tuple[TensorAxis, ...]:
+    """The axes of a tensor, with names and coordinate labels.
+
+    Parameters
+    ----------
+    dimensions : tuple[IndexTerm, ...]
+        The tensor's dimensions, in canonical order.
+    registry : KernelRegistry
+        The declarations in scope.
+
+    Returns
+    -------
+    tuple[TensorAxis, ...]
+        One entry per dimension. A name that repeats within the tensor is
+        suffixed ``#1``, ``#2``, ... by occurrence, so every axis has a
+        distinct name.
+    """
+    names = [axis_name(dimension) for dimension in dimensions]
+    counts = {name: names.count(name) for name in names}
+    seen: dict[str, int] = {}
+    axes: list[TensorAxis] = []
+    for name, dimension in zip(names, dimensions, strict=True):
+        if counts[name] > 1:
+            seen[name] = seen.get(name, 0) + 1
+            name = f"{name}#{seen[name]}"
+        if isinstance(dimension, AxisExtent):
+            axes.append(
+                TensorAxis(
+                    name=name,
+                    extent=dimension.value,
+                    coordinates=tuple(
+                        element.label
+                        for element in axis_elements(dimension.axis, registry)
+                    ),
+                    named=True,
+                )
+            )
+        elif isinstance(dimension, IndexLiteral) and isinstance(dimension.value, int):
+            axes.append(
+                TensorAxis(
+                    name=name,
+                    extent=dimension.value,
+                    coordinates=tuple(
+                        str(position) for position in range(dimension.value)
+                    ),
+                )
+            )
+        else:
+            axes.append(TensorAxis(name=name, extent=None))
+    return tuple(axes)
+
+
+def named_dimensions(dimensions: tuple[IndexTerm, ...]) -> bool:
+    """Whether any dimension is named by a finite type.
+
+    Parameters
+    ----------
+    dimensions : tuple[IndexTerm, ...]
+        A tensor's dimensions.
+
+    Returns
+    -------
+    bool
+        True when one is an `AxisExtent`.
+    """
+    return any(isinstance(dimension, AxisExtent) for dimension in dimensions)
+
+
+def positional(dimension: IndexTerm) -> IndexTerm:
+    """One dimension with its name forgotten.
+
+    Parameters
+    ----------
+    dimension : IndexTerm
+        A dimension.
+
+    Returns
+    -------
+    IndexTerm
+        The plain extent of a named dimension; any other dimension itself.
+    """
+    if isinstance(dimension, AxisExtent):
+        return IndexLiteral(value=dimension.value, sort=NAT)
+    return dimension
+
+
+def _erase(node: object, memo: dict[int, object]) -> object:
+    """Forget the axis names in one node and everything under it.
+
+    Parameters
+    ----------
+    node : object
+        A kernel record, a tuple, or a leaf.
+    memo : dict[int, object]
+        The erasure of each node already visited, by identity, so a shared
+        subgraph is rebuilt once.
+
+    Returns
+    -------
+    object
+        The node with every named extent replaced by its plain extent; the
+        node itself when nothing under it is named.
+    """
+    known = memo.get(id(node))
+    if known is not None:
+        return known
+    result: object = node
+    if isinstance(node, AxisExtent):
+        result = IndexLiteral(value=node.value, sort=NAT)
+    elif isinstance(node, tuple):
+        items = tuple(_erase(item, memo) for item in node)
+        if any(new is not old for new, old in zip(items, node, strict=True)):
+            result = items
+    elif isinstance(node, QiecModel):
+        changes = {
+            name: erased
+            for name in type(node).__field_specs__
+            if (erased := _erase(getattr(node, name), memo)) is not getattr(node, name)
+        }
+        if changes:
+            result = node.with_(**changes)
+    memo[id(node)] = result
+    return result
+
+
+def erase_axes[T](root: T) -> T:
+    """Forget every axis name in a kernel graph.
+
+    The compiled runtime and every transpile target read arrays in
+    canonical order by position; this is the boundary where names stop.
+
+    Parameters
+    ----------
+    root : T
+        A module, or any kernel node.
+
+    Returns
+    -------
+    T
+        The graph with every named extent replaced by its plain extent;
+        the root itself when it names no axis.
+    """
+    if isinstance(root, QiecModel):
+        cached = _ERASED.get(root)
+        if cached is not None:
+            return cast(T, cached)
+        erased = _erase(root, {})
+        _ERASED[root] = erased
+        return cast(T, erased)
+    return cast(T, _erase(root, {}))
+
+
+_ERASED: weakref.WeakKeyDictionary[QiecModel, object] = weakref.WeakKeyDictionary()
+"""The erasure of each module already erased, so repeated readers share it."""
+
+
+__all__ = [
+    "AxisElement",
+    "Declarations",
+    "ElementTree",
+    "FiniteAxisError",
+    "TensorAxis",
+    "axis_cardinality",
+    "axis_elements",
+    "axis_extent",
+    "axis_name",
+    "canonical_dimensions",
+    "canonical_order",
+    "check_axes",
+    "constructor_field_types",
+    "check_axis_extent",
+    "element_label",
+    "element_ordinal",
+    "erase_axes",
+    "family_of",
+    "is_canonical",
+    "named_dimensions",
+    "named_extents",
+    "positional",
+    "product_components",
+    "tensor_axes",
+]

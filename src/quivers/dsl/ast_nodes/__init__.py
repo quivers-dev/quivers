@@ -352,6 +352,13 @@ from quivers.dsl.ast_nodes.theories import (
     ViewMappingDecl,
 )
 from quivers.dsl.ast_nodes.holes import LetExprHole, QiecTypeHole
+from quivers.dsl.ast_nodes.axes import (
+    LetAxisBinder,
+    LetExprReduction,
+    LetExprTabulation,
+    QiecFinType,
+    QiecTensorType,
+)
 from quivers.dsl.ast_nodes.rows import (
     LetExprCaseBranch,
     LetExprCaseValue,
@@ -672,6 +679,11 @@ __all__ = [
 ]
 __all__ += [
     "LetExprCaseBranch",
+    "LetAxisBinder",
+    "LetExprReduction",
+    "LetExprTabulation",
+    "QiecFinType",
+    "QiecTensorType",
     "LetExprCaseValue",
     "LetExprInjection",
     "LetExprProjection",

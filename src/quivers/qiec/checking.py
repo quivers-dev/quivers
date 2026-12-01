@@ -168,6 +168,7 @@ from quivers.qiec.terms import (
     Value,
     Var,
 )
+from quivers.qiec.axes import FiniteAxisError, check_axes
 from quivers.qiec.canonical import (
     LOG_WEIGHT,
     SITE_CONSTRUCTOR,
@@ -745,6 +746,10 @@ class KernelRegistry(QiecModel):
         """
         check_type(type_, scope, registry=self)
         self._record_type_constructors(type_)
+        try:
+            check_axes(type_, self)
+        except FiniteAxisError as error:
+            raise KernelError(error.message, error.code) from error
 
     def validate_effect_row(self, row: EffectRow) -> None:
         """Validate all concrete interface applications in an effect row.
