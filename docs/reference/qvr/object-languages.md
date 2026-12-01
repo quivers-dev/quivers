@@ -40,6 +40,9 @@ names are display names: terms are stored with de Bruijn indices, so alpha-equiv
 equal. A constructor with no arguments is written `C : -> S`. The `sorts` block gives each sort the
 kind `object`, `data` (with an optional vocabulary `[vocab=["a", "b"]]`), or `index`.
 
+Terms of a syntax may also be written in user notation, `[| λx. x |]`, with binders by name; see
+[Notation and quotation](notation.md).
+
 ## The families of a syntax
 
 Each object sort `S` of a syntax `Σ` is a checked family `Σ.S` whose constructors are the syntax's
