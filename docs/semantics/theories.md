@@ -201,7 +201,12 @@ otherwise.
 Every theory, view, and model is a declaration of the
 [checked core](content-identity.md), recorded as a structure declaration
 and hashed by content; a theory's name is part of its content, since it is
-its origin.
+its origin. The variables of a law and of a view's mapping are bound, so
+renaming them keeps the hash; a bare name of a law that some theory of the
+module uses as an operation is read as that operation and stays content.
+Theories, views, and models denote no run-time code: every transpile target
+checks them at its lowering boundary and renders the module's computations
+and programs without them.
 
 The limits: theories are many-sorted, with sorts that take no parameters
 and operations that bind no variables. A model's carriers are finite, so a

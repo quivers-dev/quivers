@@ -21,6 +21,15 @@ from quivers.transpile._api import (
 )
 
 
+THEORY_LAYER: frozenset[str] = frozenset({"theory_decl", "view_decl", "model_decl"})
+"""Theory, view, and model declarations, which every backend accepts.
+
+They denote no run-time code: the lowering boundary checks them against the
+checked module, and a target renders the module's computations and programs
+without them.
+"""
+
+
 class Backend(Protocol):
     """The protocol every backend module satisfies.
 
@@ -84,7 +93,8 @@ def unsupported_for(target: str, module: Module, *, allow: frozenset[str]) -> No
     ``program_decl``. The QIEC forms in
     [`QIEC_SURFACE`][quivers.transpile.QIEC_SURFACE]
     are always admitted because the caller has already lowered and checked the
-    complete QIEC submodule. Renderer-level capability analysis decides which
+    complete QIEC submodule, and so are the `THEORY_LAYER` declarations, which
+    the lowering boundary checks and which denote no run-time code. Renderer-level capability analysis decides which
     executable QIEC features the selected target can preserve.
 
     Parameters
@@ -113,7 +123,7 @@ def unsupported_for(target: str, module: Module, *, allow: frozenset[str]) -> No
     has_structural = "syntax_decl" in kinds and bool(
         kinds & {"encoder_decl", "decoder_decl", "interpretation_decl"}
     )
-    effective_allow = allow | QIEC_SURFACE
+    effective_allow = allow | QIEC_SURFACE | THEORY_LAYER
     if has_program or has_schema_parser:
         effective_allow |= CATEGORICAL_METADATA_IGNORABLE
     if has_structural:

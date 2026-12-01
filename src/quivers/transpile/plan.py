@@ -101,6 +101,8 @@ from quivers.qiec.terms import (
 )
 from quivers.dsl.program_elaboration import GAP_CODE, LATENT_WEIGHT_HEADS
 from quivers.dsl.latent_weights import expand_latent_weights
+from quivers.dsl.ast_nodes.theories import THEORY_STATEMENT_TYPES
+from quivers.dsl.theories import TheoryError, TheoryLayer
 from quivers.dsl.structure_terms import (
     module_structure_layer,
     structured_module,
@@ -3072,6 +3074,7 @@ def checked_module(
         If a QIEC declaration is rejected.
     """
     if not has_qiec_surface(module):
+        _check_theory_layer(module, None)
         return None
     try:
         qiec_module: QiecModule = lower_qvr_to_qiec(module)
@@ -3082,6 +3085,7 @@ def checked_module(
             # lower; the program itself reaches the renderer through its
             # plan alone, and the gap is recorded on the plan.
             partial = lower_qvr_to_qiec(module, elaborate_programs=False)
+            _check_theory_layer(module, partial)
             _refuse_holes(partial, target)
             qiec_module = _first_order(partial, target)
             validate_module(qiec_module)
@@ -3091,12 +3095,50 @@ def checked_module(
         raise UnsupportedConstruct(
             f"qvr-{target}", [_elaboration_kind(error.code, error.message)]
         ) from error
+    _check_theory_layer(module, qiec_module)
     _refuse_holes(qiec_module, target)
     qiec_module = _first_order(qiec_module, target)
     validate_module(qiec_module)
     if require_target_runtime:
         _refuse_host_runtime_calls(_select_outcome_scope(qiec_module, module), target)
     return qiec_module
+
+
+def _check_theory_layer(source: Module, checked: QiecModule | None) -> None:
+    """Check a module's theories, views, and models at the lowering boundary.
+
+    They denote no run-time code, so every target renders the module
+    without them; their checks still hold for what is transpiled.
+
+    Parameters
+    ----------
+    source : Module
+        The parsed module.
+    checked : QiecModule or None
+        Its checked core, whose types and computations interpret models.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        With code ``qiec-theory``, at the first declaration the theory layer
+        refuses.
+    """
+    layer = TheoryLayer()
+    for statement in source.statements:
+        if isinstance(statement, THEORY_STATEMENT_TYPES):
+            layer.add(statement)
+    if not layer.declarations:
+        return
+    try:
+        layer.check(checked)
+    except TheoryError as error:
+        raise QiecDiagnosticError(
+            error.message,
+            code="qiec-theory",
+            file="<source>",
+            line=error.line,
+            column=error.col,
+        ) from error
 
 
 def _refuse_holes(module: QiecModule, target: str) -> None:
