@@ -1,0 +1,573 @@
+"""The QIEC families of a binding signature and the codec of their values.
+
+Each object sort ``S`` of a signature ``Sig`` is one closed QIEC family,
+named ``Sig.S`` (`quivers.qiec.names.member_name`). Its constructors are the
+signature's constructors into ``S``, under their own names, with one field
+per argument in source order: an object argument is a field of its sort's
+family, a data argument a field of the data sort's value type, and an index
+argument an ``Int``. An argument that binds variables is the body in the
+extended scope, a de Bruijn term like any other. Every sort some argument
+binds has a variable constructor ``Sig.S.var(index : Int)``, the
+``BoundVar(index)`` of `quivers.structural.signature`.
+
+The families are the one family notion of a signature: computations, case
+analysis, deductions, encoders, decoders, and decoder laws all use them.
+At the host boundary a value of ``Sig.S`` is a structural `Term`, so
+`SignatureFamilies.value` and `SignatureFamilies.term` convert between the
+two; the conversion is the identity on the tree, so it costs the term's
+size.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from functools import cached_property, lru_cache
+from types import MappingProxyType
+
+import didactic.api as dx
+import torch
+
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
+from quivers.qiec.checking import KernelRegistry
+from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
+from quivers.qiec.evaluator import Evaluator, RuntimeConstructor
+from quivers.qiec.identifiers import ConstructorId, FamilyId
+from quivers.qiec.module import QiecModule, validate_module
+from quivers.qiec.names import member_name
+from quivers.qiec.numbers import host_index, host_real
+from quivers.qiec.terms import ConstructorValue, LiteralValue, Return, Value
+from quivers.qiec.types import INT, REAL, STRING, TypeApplication, TypeExpr
+from quivers.structural.binding import BOUND_VAR
+from quivers.structural.signature import Signature, Term, TermArg
+
+VARIABLE_MEMBER = "var"
+"""The member name of a sort's variable constructor."""
+
+SIGNATURE_PROTOCOL = "quivers-signature"
+"""The source protocol of the standalone module of a signature's families."""
+
+
+class SignatureFamilyError(ValueError):
+    """A signature has no QIEC families, or a value does not fit them."""
+
+
+def family_name(signature: str, sort: str) -> str:
+    """The QIEC family name of a signature's sort.
+
+    Parameters
+    ----------
+    signature : str
+        The signature's name.
+    sort : str
+        The object sort.
+
+    Returns
+    -------
+    str
+        ``signature.sort``.
+    """
+    return member_name(signature, sort)
+
+
+def variable_name(signature: str, sort: str) -> str:
+    """The variable constructor name of a signature's sort.
+
+    Parameters
+    ----------
+    signature : str
+        The signature's name.
+    sort : str
+        The sort.
+
+    Returns
+    -------
+    str
+        ``signature.sort.var``.
+    """
+    return member_name(signature, sort, VARIABLE_MEMBER)
+
+
+def _data_type(signature: Signature, sort: str) -> TypeExpr:
+    """The value type of a data or index argument.
+
+    Parameters
+    ----------
+    signature : Signature
+        The signature.
+    sort : str
+        A data or index sort.
+
+    Returns
+    -------
+    TypeExpr
+        ``Int`` for an index sort; for a data sort the type of its
+        vocabulary's values, ``String`` when it declares none.
+
+    Raises
+    ------
+    SignatureFamilyError
+        If a data sort's vocabulary mixes value types, which no single
+        field type holds.
+    """
+    declared = signature.sorts[sort]
+    if declared.kind == "index":
+        return INT
+    kinds = {entry.kind for entry in declared.vocab}
+    if not kinds:
+        return STRING
+    if len(kinds) > 1:
+        raise SignatureFamilyError(
+            f"signature {signature.name!r}: data sort {sort!r} mixes "
+            f"{sorted(kinds)} values; a family field holds one value type"
+        )
+    return {"string": STRING, "integer": INT, "float": REAL}[kinds.pop()]
+
+
+class SignatureFamilies(ValueModel):
+    """The closed QIEC families of one term signature in one module.
+
+    Parameters
+    ----------
+    signature : Signature
+        The signature; it must be first-order or binding, not graph shaped.
+    module : str
+        The name of the module that declares the families, which their
+        identities derive from.
+    """
+
+    signature: Signature = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    module: str
+
+    @dx.model_validator()
+    def _check_shape(self) -> None:
+        """Require a term signature.
+
+        Raises
+        ------
+        SignatureFamilyError
+            If the signature is graph shaped or has no object sort.
+        """
+        if self.signature.vertex_kinds_t or self.signature.edge_kinds_t:
+            raise SignatureFamilyError(
+                f"signature {self.signature.name!r} is graph shaped; its values are "
+                "graphs, not terms of sort families"
+            )
+        if not any(s.kind == "object" for s in self.signature.sorts_t):
+            raise SignatureFamilyError(
+                f"signature {self.signature.name!r} declares no object sort"
+            )
+
+    # -- declarations ----------------------------------------------------
+
+    @cached_property
+    def families(self) -> Mapping[str, FamilyDecl]:
+        """The family of every object sort, keyed by sort.
+
+        Returns
+        -------
+        Mapping of str to FamilyDecl
+            The families, in sort order.
+        """
+        found: dict[str, FamilyDecl] = {}
+        for sort in self.signature.sorts_t:
+            if sort.kind != "object":
+                continue
+            name = family_name(self.signature.name, sort.name)
+            identity = FamilyId.derive(self.module, "family", name)
+            members = [
+                ConstructorId.derive(identity, "constructor", c.name)
+                for c in self.signature.constructors_t
+                if c.codomain == sort.name
+            ]
+            if sort.name in self.signature.variable_sorts:
+                members.append(
+                    ConstructorId.derive(
+                        identity,
+                        "constructor",
+                        variable_name(self.signature.name, sort.name),
+                    )
+                )
+            found[sort.name] = FamilyDecl(
+                id=identity,
+                name=name,
+                parameters=(),
+                indices=(),
+                constructors=tuple(members),
+                closed=True,
+            )
+        return MappingProxyType(found)
+
+    def type_of(self, sort: str) -> TypeApplication:
+        """The QIEC type of a sort.
+
+        Parameters
+        ----------
+        sort : str
+            An object sort.
+
+        Returns
+        -------
+        TypeApplication
+            Its family, applied to nothing.
+
+        Raises
+        ------
+        SignatureFamilyError
+            If the sort is not an object sort.
+        """
+        family = self.families.get(sort)
+        if family is None:
+            raise SignatureFamilyError(
+                f"sort {sort!r} of signature {self.signature.name!r} is not an "
+                "object sort"
+            )
+        return TypeApplication(constructor=family.type_constructor)
+
+    def _field_type(self, sort: str) -> TypeExpr:
+        """The type of a field holding an argument of a sort.
+
+        Parameters
+        ----------
+        sort : str
+            The argument's sort.
+
+        Returns
+        -------
+        TypeExpr
+            The family for an object sort, else the value type.
+        """
+        if self.signature.sorts[sort].kind == "object":
+            return self.type_of(sort)
+        return _data_type(self.signature, sort)
+
+    @cached_property
+    def constructors(self) -> Mapping[str, ConstructorDecl]:
+        """Every constructor, keyed by its name in the families.
+
+        Returns
+        -------
+        Mapping of str to ConstructorDecl
+            The signature's constructors under their own names, then the
+            variable constructors under ``Sig.S.var``.
+        """
+        found: dict[str, ConstructorDecl] = {}
+        for constructor in self.signature.constructors_t:
+            family = self.families[constructor.codomain]
+            fields = tuple(
+                FieldDef(
+                    name=constructor.label(position) or f"arg{position}",
+                    type=self._field_type(sort),
+                )
+                for position, sort in enumerate(constructor.domain)
+            )
+            found[constructor.name] = ConstructorDecl(
+                id=ConstructorId.derive(family.id, "constructor", constructor.name),
+                family=family.id,
+                name=constructor.name,
+                telescope=(),
+                fields=fields,
+                result_indices=(),
+            )
+        for sort in self.signature.variable_sorts:
+            family = self.families[sort]
+            name = variable_name(self.signature.name, sort)
+            found[name] = ConstructorDecl(
+                id=ConstructorId.derive(family.id, "constructor", name),
+                family=family.id,
+                name=name,
+                telescope=(),
+                fields=(FieldDef(name="index", type=INT),),
+                result_indices=(),
+            )
+        return MappingProxyType(found)
+
+    @cached_property
+    def bindings(self) -> Mapping[ConstructorId, tuple[tuple[ConstructorId, ...], ...]]:
+        """For each binding constructor, the variables each field binds.
+
+        Returns
+        -------
+        Mapping
+            Per field, the variable constructor of each bound variable's
+            sort, outermost first; an empty tuple for an unbound field.
+        """
+        found: dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]] = {}
+        for constructor in self.signature.constructors_t:
+            if not constructor.binds_variables:
+                continue
+            found[self.constructors[constructor.name].id] = tuple(
+                tuple(
+                    self.constructors[
+                        variable_name(self.signature.name, variable.sort)
+                    ].id
+                    for variable in constructor.bound_at(position)
+                )
+                for position in range(constructor.arity)
+            )
+        return MappingProxyType(found)
+
+    @cached_property
+    def _by_id(self) -> Mapping[ConstructorId, ConstructorDecl]:
+        """Constructors by identity.
+
+        Returns
+        -------
+        Mapping
+            The table.
+        """
+        return MappingProxyType({c.id: c for c in self.constructors.values()})
+
+    @cached_property
+    def _variable_ids(self) -> Mapping[ConstructorId, str]:
+        """The variable constructors' identities with their sorts.
+
+        Returns
+        -------
+        Mapping
+            Identity to sort.
+        """
+        return MappingProxyType(
+            {
+                self.constructors[variable_name(self.signature.name, sort)].id: sort
+                for sort in self.signature.variable_sorts
+            }
+        )
+
+    def to_module(self) -> QiecModule:
+        """The families as a standalone checked module.
+
+        Returns
+        -------
+        QiecModule
+            The families and constructors, nothing else.
+        """
+        return QiecModule(
+            module=self.module,
+            source_protocol=SIGNATURE_PROTOCOL,
+            families=tuple(self.families.values()),
+            constructors=tuple(self.constructors.values()),
+        )
+
+    @cached_property
+    def registry(self) -> KernelRegistry:
+        """The checked registry of the families.
+
+        Returns
+        -------
+        KernelRegistry
+            The registry values of the families are checked against.
+        """
+        return validate_module(self.to_module())
+
+    # -- the codec -------------------------------------------------------
+
+    def syntax(self, term: Term, sort: str) -> ConstructorValue:
+        """The QIEC constructor value of a structural term.
+
+        Parameters
+        ----------
+        term : Term
+            The term.
+        sort : str
+            Its sort.
+
+        Returns
+        -------
+        ConstructorValue
+            The same tree over the families.
+
+        Raises
+        ------
+        SignatureFamilyError
+            If the term does not fit the signature.
+        """
+        if term.op == BOUND_VAR:
+            index = term.args[0]
+            if sort not in self.signature.variable_sorts:
+                raise SignatureFamilyError(
+                    f"sort {sort!r} has no variables, but the term is a variable"
+                )
+            declared = self.constructors[variable_name(self.signature.name, sort)]
+            return ConstructorValue(
+                constructor=declared.id,
+                static_arguments=(),
+                fields=(LiteralValue(value=index, type=INT),),
+                result_type=self.type_of(sort),
+            )
+        constructor = self.signature.constructors.get(term.op)
+        if constructor is None or constructor.codomain != sort:
+            raise SignatureFamilyError(
+                f"{term.op!r} is not a constructor of sort {sort!r} in signature "
+                f"{self.signature.name!r}"
+            )
+        if len(term.args) != constructor.arity:
+            raise SignatureFamilyError(
+                f"{term.op!r} takes {constructor.arity} arguments, got {len(term.args)}"
+            )
+        fields: list[Value] = []
+        for argument, argument_sort in zip(term.args, constructor.domain, strict=True):
+            fields.append(self._field_syntax(argument, argument_sort))
+        return ConstructorValue(
+            constructor=self.constructors[term.op].id,
+            static_arguments=(),
+            fields=tuple(fields),
+            result_type=self.type_of(sort),
+        )
+
+    def _field_syntax(self, argument: TermArg, sort: str) -> Value:
+        """The QIEC value of one argument.
+
+        Parameters
+        ----------
+        argument : TermArg
+            The argument.
+        sort : str
+            Its sort.
+
+        Returns
+        -------
+        Value
+            A constructor value or a literal.
+
+        Raises
+        ------
+        SignatureFamilyError
+            If the argument's kind does not match its sort.
+        """
+        kind = self.signature.sorts[sort].kind
+        if kind == "object":
+            if not isinstance(argument, Term):
+                raise SignatureFamilyError(f"sort {sort!r} takes a term")
+            return self.syntax(argument, sort)
+        if isinstance(argument, Term):
+            raise SignatureFamilyError(f"sort {sort!r} takes a value, not a term")
+        value_type = _data_type(self.signature, sort)
+        if value_type == STRING and not isinstance(argument, str):
+            raise SignatureFamilyError(f"data sort {sort!r} holds strings")
+        if value_type == INT and (
+            not isinstance(argument, int) or isinstance(argument, bool)
+        ):
+            raise SignatureFamilyError(f"sort {sort!r} holds integers")
+        if value_type == REAL and not isinstance(argument, float | int):
+            raise SignatureFamilyError(f"data sort {sort!r} holds reals")
+        return LiteralValue(value=argument, type=value_type)
+
+    def value(self, term: Term, sort: str) -> RuntimeConstructor:
+        """The runtime value of a structural term, as the machine holds it.
+
+        Parameters
+        ----------
+        term : Term
+            The term.
+        sort : str
+            Its sort.
+
+        Returns
+        -------
+        RuntimeConstructor
+            The evaluated constructor tree.
+        """
+        result = Evaluator().evaluate(Return(value=self.syntax(term, sort)))
+        assert isinstance(result, RuntimeConstructor)
+        return result
+
+    def term(self, value: RuntimeConstructor) -> Term:
+        """The structural term of a runtime value.
+
+        Parameters
+        ----------
+        value : RuntimeConstructor
+            A value of one of the families.
+
+        Returns
+        -------
+        Term
+            The same tree.
+
+        Raises
+        ------
+        SignatureFamilyError
+            If a constructor does not belong to the families.
+        """
+        if value.constructor in self._variable_ids:
+            (index,) = value.fields
+            return Term(op=BOUND_VAR, args=(host_index(index, "a variable's index"),))
+        declared = self._by_id.get(value.constructor)
+        if declared is None:
+            raise SignatureFamilyError(
+                f"a value's constructor is not one of signature "
+                f"{self.signature.name!r}'s"
+            )
+        constructor = self.signature.constructor(declared.name)
+        arguments: list[TermArg] = []
+        for field, sort in zip(value.fields, constructor.domain, strict=True):
+            kind = self.signature.sorts[sort].kind
+            if kind == "object":
+                if not isinstance(field, RuntimeConstructor):
+                    raise SignatureFamilyError(f"field of sort {sort!r} is not a term")
+                arguments.append(self.term(field))
+                continue
+            value_type = _data_type(self.signature, sort)
+            if value_type == STRING:
+                if not isinstance(field, str):
+                    raise SignatureFamilyError(
+                        f"field of sort {sort!r} is not a string"
+                    )
+                arguments.append(field)
+            elif value_type == INT:
+                arguments.append(host_index(field, f"a field of sort {sort!r}"))
+            elif isinstance(field, torch.Tensor):
+                arguments.append(host_real(field, f"a field of sort {sort!r}"))
+            elif isinstance(field, float):
+                arguments.append(field)
+            else:
+                raise SignatureFamilyError(f"field of sort {sort!r} is not a real")
+        return Term(op=declared.name, args=tuple(arguments))
+
+    def sort_of_type(self, type_: TypeExpr) -> str | None:
+        """The sort whose family a type is, if any.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            A type.
+
+        Returns
+        -------
+        str or None
+            The sort, or ``None`` when the type is not one of the families.
+        """
+        for sort, family in self.families.items():
+            if type_ == TypeApplication(constructor=family.type_constructor):
+                return sort
+        return None
+
+
+@lru_cache(maxsize=256)
+def signature_families(signature: Signature, module: str) -> SignatureFamilies:
+    """The families of a signature in a module, built once.
+
+    Parameters
+    ----------
+    signature : Signature
+        The signature.
+    module : str
+        The declaring module's name.
+
+    Returns
+    -------
+    SignatureFamilies
+        The families.
+    """
+    return SignatureFamilies(signature=signature, module=module)
+
+
+__all__ = [
+    "SIGNATURE_PROTOCOL",
+    "VARIABLE_MEMBER",
+    "SignatureFamilies",
+    "SignatureFamilyError",
+    "family_name",
+    "signature_families",
+    "variable_name",
+]
