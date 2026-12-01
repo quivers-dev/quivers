@@ -56,8 +56,23 @@ from quivers.dsl.modules.interpret import (
     name_view,
     symbol_flat_name,
 )
+from quivers.dsl.modules.linking import (
+    HoleDeclaration,
+    LinkDeclaration,
+    check_well_founded,
+    describe_links,
+    hole_closure,
+    hole_interface,
+    hole_of,
+    hole_records,
+    link_records,
+    linked_identity,
+    resolve_signature,
+    unfilled,
+)
 from quivers.dsl.modules.sites import (
     OwnerTie,
+    ShareError,
     SiteAddress,
     SiteError,
     SiteKind,
@@ -68,6 +83,7 @@ from quivers.dsl.modules.sites import (
     SiteTies,
     address_segments,
     site_table,
+    site_ties,
 )
 from quivers.dsl.modules.loader import (
     ChainLoader,
@@ -289,7 +305,20 @@ def interpret_source(
 
 
 __all__ = [
+    "HoleDeclaration",
+    "LinkDeclaration",
+    "check_well_founded",
+    "describe_links",
+    "hole_closure",
+    "hole_interface",
+    "hole_of",
+    "hole_records",
+    "link_records",
+    "linked_identity",
+    "resolve_signature",
+    "unfilled",
     "OwnerTie",
+    "ShareError",
     "SiteAddress",
     "SiteError",
     "SiteKind",
@@ -300,6 +329,7 @@ __all__ = [
     "SiteTies",
     "address_segments",
     "site_table",
+    "site_ties",
     "ChainLoader",
     "CheckedModule",
     "FileSystemLoader",

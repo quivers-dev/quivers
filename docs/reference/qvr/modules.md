@@ -126,7 +126,8 @@ Static interpretation walks the modules in dependency order and concatenates the
 into one flat program. The root's declarations keep their names. A declaration of any other module
 is named by the module path and its name, separated by `:`, which source never spells:
 `syntax.lambda:normalize`, `grammars.ccg:CCG.Item`. Entry points, traces, and diagnostics use these
-names; transpile targets spell `.` as `__` and `:` as `___`. An error inside an imported module
+names; transpile targets spell `.` as `__` and `:` as `___`, by a spelling that is injective (see
+[holes, linking, and sites](linking-and-sites.md#site-addresses-identities-and-run-records)). An error inside an imported module
 names that module's file and line.
 
 Each module is checked against the interfaces of the modules it imports, never their bodies.

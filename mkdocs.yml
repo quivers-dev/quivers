@@ -224,9 +224,11 @@ nav:
         - Generated computation graphs: reference/qvr/generated-computations.md
         - "Object languages: syntax, equations, and judgments": reference/qvr/object-languages.md
         - The meta phase and deriving: reference/qvr/meta-and-deriving.md
+        - Notation and quotation: reference/qvr/notation.md
       - Modules:
         - Modules, imports, and visibility: reference/qvr/modules.md
         - Signatures, functors, and module parameters: reference/qvr/signatures-and-functors.md
+        - Holes, linking, and sites: reference/qvr/linking-and-sites.md
         - Theories, views, and models: reference/qvr/theories.md
       - Execution and targets:
         - Execution and tooling: reference/qvr/execution-and-tooling.md
@@ -253,8 +255,10 @@ nav:
     - Typing and checking: semantics/typing.md
     - Modules and static interpretation: semantics/modules.md
     - Signatures, functors, and their static interpretation: semantics/functors.md
+    - Linking and sites: semantics/linking.md
     - Theories, views, and models: semantics/theories.md
     - The meta phase and deriving: semantics/meta.md
+    - Notation and quotation: semantics/notation.md
     - Tests and exact evaluation: semantics/testing.md
     - Typed holes: semantics/typed-holes.md
     - Content identity: semantics/content-identity.md
@@ -450,6 +454,7 @@ nav:
       - Modules: api/dsl/modules.md
       - Theories: api/dsl/theories.md
       - Meta phase: api/dsl/meta.md
+      - Notation: api/dsl/notation.md
       - Structure terms: api/dsl/structure_terms.md
       - AST Nodes: api/dsl/ast_nodes.md
       - Family schemas: api/dsl/family_schemas.md

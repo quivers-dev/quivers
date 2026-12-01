@@ -154,4 +154,5 @@ distinct flat names and their learnable parameters are distinct, and their abstr
 distinct families: a value of one is refused where the other's is expected. Two applications of an
 applicative functor at the same arguments are one identity, so they have one set of declarations
 and equal families. Sample sites and parameter names are qualified by these identities, so the
-parameters two generative instances allocate are kept apart by name as well.
+parameters two generative instances allocate are kept apart by name as well; their rename-stable
+identities and the `share` declarations that tie them are in [linking and sites](linking.md).
