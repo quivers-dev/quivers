@@ -68,6 +68,40 @@ types, effect rows, handler coverage and resumption grades, foreign semantics, a
 literal, including the parameter keys a deduction reads its learned weights by and the strings a
 generated `show` computation prints.
 
+## Structure declarations
+
+A module's objects, programs, deductions, relations, losses, encoders, decoders, contractions,
+categories, rules, schemas, bundles, syntax declarations, compositions, judgments, defines,
+morphisms, and exports are hashed declarations too: the checked module records each as a
+[structure declaration](../developer/qiec.md#structure-declarations), whose kind is the
+declaration's kind (`object`, `program`, `deduction`, `relation`, `loss`, ...). Its core form is
+the core form of its structure term, under the same rules:
+
+- a name the declaration binds (a deduction's atoms, rule names, and schematic variables, a
+  rule's variables, a program's parameters and the names its steps bind, the variables of an
+  encoder's or decoder's rules) is a static name and takes the ordinal of its first occurrence;
+- a free variable of a program is one of its data names, a free name like a program parameter of
+  its entry;
+- a reference to another structure declaration is that declaration's hash, as for any reference;
+- every other string (a string literal, a family or semiring name, an operator, an option key)
+  and every number is content;
+- the declaration's own name, positions, and documentation are metadata.
+
+The size of an object, the domain and codomain of a program or deduction, a rule's
+`#[learnable]`, an arc's labels and weight, a relation's states, and a loss's weight are all
+content, so editing any of them changes the hash of the declaration that states it and of every
+declaration that refers to it.
+
+Two kinds of structure declaration are identified by name as well as content. A category is an
+atom of a categorial calculus, distinct from every other atom by its name alone. A morphism,
+deduction, encoder, decoder, or relation owns learned parameters, and fit state keys those
+parameters by the declaration's name. For these *nominal* kinds the name is content, so two such
+declarations with equal content remain distinct and renaming one changes its hash. Every other
+structure declaration is identified by content: two objects of the same carrier are one object.
+
+An export has no name. Its position among the module's exports is content, since the first
+export is the module's primary entry: reordering exports changes the module digest.
+
 ## Components
 
 A declaration that refers to itself, directly or through others, is hashed together with every
