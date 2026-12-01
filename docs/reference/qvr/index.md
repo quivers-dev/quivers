@@ -27,6 +27,7 @@ and diagnostic codes.
 | declare an effect, create effect instances, write rows, or handle requests | [Effects and handlers](effects-and-handlers.md) |
 | write `define`, call a computation, recurse, branch, or distinguish pure and effectful binding | [Computations](computations.md) |
 | map, traverse, fold, or normalize a tensor of fixed shape | [Finite collection expressions](collection-expressions.md) |
+| index a tensor by a finite type, tabulate, reduce over it, or bind labeled data | [Tensors indexed by finite types](finite-axes.md) |
 | write a model with draws, observations, calls, [marginalization](probabilistic-programs.md#exact-marginalization), groups, or scans | [Probabilistic programs](probabilistic-programs.md) |
 | see what parsers, deductions, and structural models elaborate to | [Generated computation graphs](generated-computations.md) |
 | declare a language of terms with binding, its equations and normal forms, or a typing judgment over it | [Object languages: syntax, equations, and judgments](object-languages.md) |
