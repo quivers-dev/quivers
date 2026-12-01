@@ -12,15 +12,15 @@ from collections.abc import Callable
 
 import didactic.api as dx
 
-from quivers.dsl.ast_nodes import (
+from quivers.dsl.ast_nodes._shared import OptionEntry
+from quivers.dsl.ast_nodes.declarations import LexiconCategoryPolymorphic
+from quivers.dsl.ast_nodes.lexical import (
     AtomFeature,
     AtomFeatures,
     CategoryBinder,
     CategorySetDecl,
     LexicalRuleDecl,
     LexicalTemplate,
-    LexiconCategoryPolymorphic,
-    OptionEntry,
     SemanticClause,
     SemanticsDecl,
 )

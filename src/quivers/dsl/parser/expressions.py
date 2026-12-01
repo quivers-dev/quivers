@@ -55,13 +55,13 @@ from quivers.dsl.ast_nodes import (
     LetFactorCase,
     ObjectCoproduct,
     ObjectEffectApply,
-    ObjectFeatures,
     ObjectExpr,
     TypeName,
     ObjectProduct,
     ObjectSlash,
 )
 from quivers.dsl.parser._helpers import _required_field, _required_text
+from quivers.dsl.ast_nodes.objects import ObjectFeatures
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.names import split_member_path
 
