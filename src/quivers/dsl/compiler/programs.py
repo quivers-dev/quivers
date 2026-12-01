@@ -93,6 +93,13 @@ from quivers.core.objects import FinSet, ProductSet, SetObject
 from quivers.core.wiring import EinsumWiring
 from quivers.dsl.modules.sites import ShareError, SiteTies, site_ties
 from quivers.dsl.program_templates import instantiate_tied
+from quivers.dsl.ast_nodes.qiec import QiecTypeApplication
+from quivers.dsl.ast_nodes.axes import (
+    LetExprReduction,
+    LetExprTabulation,
+    QiecFinType,
+    QiecTensorType,
+)
 from quivers.dsl.ast_nodes import (
     AxisSpec,
     BindStep,
@@ -790,6 +797,52 @@ def _calls_a_computation(
             local.difference_update(introduced)
 
     return visit(steps)
+
+
+def _reads_finite_axes(decl: ProgramDecl) -> bool:
+    """Whether a program tabulates, reduces, or reads data over finite types.
+
+    Such a program runs as its checked computation, where elements of
+    finite types select axes and labeled data is aligned to them.
+
+    Parameters
+    ----------
+    decl : ProgramDecl
+        The program.
+
+    Returns
+    -------
+    bool
+        True when a step holds a tabulation or a typed reduction, or a
+        parameter's tensor type has an axis that is not ``Fin n``.
+    """
+    for parameter in decl.value_parameters:
+        written = parameter.type_expr
+        if isinstance(written, QiecTensorType):
+            return True
+        if not isinstance(written, QiecTypeApplication) or not written.static_arguments:
+            continue
+        tensor = written.constructor in _ELEMENT_TYPES or any(
+            isinstance(argument, QiecFinType) for argument in written.static_arguments
+        )
+        if tensor and not all(
+            isinstance(argument, QiecFinType) for argument in written.static_arguments
+        ):
+            return True
+    stack: list[object] = list(decl.draws)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, LetExprTabulation | LetExprReduction):
+            return True
+        if isinstance(node, tuple):
+            stack.extend(node)
+        elif isinstance(node, dx.Model):
+            stack.extend(getattr(node, name) for name in type(node).__field_specs__)
+    return False
+
+
+_ELEMENT_TYPES = frozenset({"Real", "Int", "Bool", "String", "LogWeight", "Unit"})
+"""The builtin element types a tensor type is written with."""
 
 
 def _scanned_step_programs(steps: tuple[ProgramStep, ...]) -> tuple[str, ...]:
@@ -4372,6 +4425,7 @@ class _ProgramsMixin:
         if not step_program and (
             any(_marginal_draw(step) is not None for step in decl.draws)
             or _calls_a_computation(decl.draws, getattr(self, "_deductions", None))
+            or _reads_finite_axes(decl)
         ):
             # Named calls and marginal draws execute their checked computation.
             self._bind_checked_program(decl, domain, codomain)

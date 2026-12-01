@@ -10,6 +10,8 @@ in every call site.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import didactic.api as dx
 
 from quivers.continuous.spaces import (
@@ -27,7 +29,7 @@ from quivers.continuous.spaces import (
     Sphere,
     Stiefel,
 )
-from quivers.core.objects import CoproductSet, FinSet, ProductSet, SetObject
+from quivers.core.objects import CoproductSet, EnumSet, FinSet, ProductSet, SetObject
 from quivers.dsl.ast_nodes import (
     ContinuousConstructor,
     DiscreteConstructor,
@@ -39,6 +41,13 @@ from quivers.dsl.ast_nodes import (
     ObjectSlash,
 )
 from quivers.dsl.compiler._prelude import CompileError
+from quivers.qiec.axes import FiniteAxisError, axis_elements
+from quivers.qiec.axis_data import ModuleDeclarations
+from quivers.qiec.types import AxisType, TypeApplication
+
+if TYPE_CHECKING:
+    from quivers.dsl.qiec_lowering import QvrQiecSource
+    from quivers.qiec.module import QiecModule
 
 
 def _prod(xs: list[int]) -> int:
@@ -164,6 +173,8 @@ class _ResolutionMixin:
 
     _objects: dict[str, SetObject]
     _spaces: dict[str, ContinuousSpace]
+    _qiec_source: QvrQiecSource | None
+    qiec_module: QiecModule | None
 
     def _resolve_index_size(self, texpr: ObjectExpr) -> int:
         """Resolve a type expression in index position to a cardinality.
@@ -277,11 +288,62 @@ class _ResolutionMixin:
             return self._objects[name]
         if name in self._spaces:
             return self._spaces[name]
+        finite = self._finite_type_object(name, texpr)
+        if finite is not None:
+            return finite
         raise CompileError(
             f"undefined object or space {name!r}",
             texpr.line,
             texpr.col,
         )
+
+    def _finite_type_object(self, name: str, texpr: TypeName) -> EnumSet | None:
+        """The finite set of a finite type's elements, named by the type.
+
+        An index sort or an unparameterized family of the module's checked
+        core names a set whose elements are the type's elements in canonical
+        order, so a step may range a plate over it as over an object.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+        texpr : TypeName
+            The name as written, for diagnostics.
+
+        Returns
+        -------
+        EnumSet or None
+            The set, or None when the name declares no such type.
+
+        Raises
+        ------
+        CompileError
+            If the type is not finite.
+        """
+        module = self.qiec_module if self._qiec_source is not None else None
+        if module is None:
+            return None
+        axis: AxisType | None = next(
+            (sort for sort in module.index_sorts if sort.name == name), None
+        )
+        if axis is None:
+            family = next(
+                (
+                    item
+                    for item in module.families
+                    if item.name == name and not (*item.parameters, *item.indices)
+                ),
+                None,
+            )
+            if family is None:
+                return None
+            axis = TypeApplication(constructor=family.type_constructor)
+        try:
+            elements = axis_elements(axis, ModuleDeclarations(module))
+        except FiniteAxisError as error:
+            raise CompileError(error.message, texpr.line, texpr.col) from error
+        return EnumSet(name=name, elements=tuple(element.label for element in elements))
 
     def _resolve_discrete_constructor(
         self,

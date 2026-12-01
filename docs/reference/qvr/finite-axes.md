@@ -79,7 +79,7 @@ that leave some axes unselected read a tensor over the rest:
 index Subject = Ann | Bo | Cy
 index Item = Easy | Hard
 
-define score(ability : Real[Subject], difficulty : Real[Item]) : Real[Subject, Item] !{} =
+define predict(ability : Real[Subject], difficulty : Real[Item]) : Real[Subject, Item] !{} =
     return for s : Subject, i : Item. ability[s] - difficulty[i]
 
 define hardest(scores : Real[Subject, Item]) : Real[Subject] !{} =
@@ -125,15 +125,15 @@ one value per element of `Subject`, a `Real[Subject]`, in a plate named `Subject
 index Subject = Ann | Bo | Cy
 index Item = Easy | Hard
 
-define score(ability : Real[Subject], difficulty : Real[Item]) : Real[Subject, Item] !{} =
+define predict(ability : Real[Subject], difficulty : Real[Item]) : Real[Subject, Item] !{} =
     return for s : Subject, i : Item. ability[s] - difficulty[i]
 
 object Out : Real 1
 
-program irt(y : Real[Subject, Item]) : Subject -> Out
+program irt(y : Real[Subject, Item]) : Out -> Out
     let ability : Subject <- sample Normal(loc=0.0, scale=1.0)
     let difficulty : Item <- sample Normal(loc=0.0, scale=1.0)
-    let eta <- score(ability, difficulty)
+    let eta <- predict(ability, difficulty)
     score fit = sum over s : Subject, i : Item. eta[s, i] * y[s, i]
     return ability
 

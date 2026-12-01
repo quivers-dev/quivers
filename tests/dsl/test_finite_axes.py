@@ -10,6 +10,7 @@ import torch
 from quivers.dsl import Compiler, loads, parse
 from quivers.dsl.compiler import CompileError
 from quivers.dsl.emit import module_to_source
+from quivers.effects.checked_program import CheckedProgram
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import AxisExtent, render_static, run_named
 from quivers.qiec.canonical import tensor_shape
@@ -276,3 +277,27 @@ def test_the_axis_forms_emit_to_a_fixed_point() -> None:
         "sum over s : Subject. ",
     ):
         assert fragment in emitted
+
+
+PROGRAM = """index Subject = Ann | Bo | Cy
+index Item = Easy | Hard
+
+define predict(ability : Real[Subject], difficulty : Real[Item]) : Real[Subject, Item] !{} =
+    return for s : Subject, i : Item. ability[s] - difficulty[i]
+
+object Out : Real 1
+
+program irt(y : Real[Subject, Item]) : Out -> Out
+    let ability : Subject <- sample Normal(loc=0.0, scale=1.0)
+    let difficulty : Item <- sample Normal(loc=0.0, scale=1.0)
+    let eta <- predict(ability, difficulty)
+    score fit = sum over s : Subject, i : Item. eta[s, i] * y[s, i]
+    return ability
+
+export irt
+"""
+
+
+def test_a_program_over_finite_axes_loads_as_its_checked_computation() -> None:
+    program = loads(PROGRAM)
+    assert isinstance(program.morphism, CheckedProgram)
