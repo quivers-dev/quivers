@@ -36,6 +36,7 @@ from quivers.dsl.ast_nodes.rows import (
     QiecVariantType,
 )
 from quivers.dsl.let_expr_traversal import substitute_let_expr
+from quivers.dsl.row_inference import InferenceError, principal_type
 from quivers.dsl.patterns.structures import (
     Alternative,
     BranchBody,
@@ -1428,13 +1429,7 @@ class _RowElaboration:
             fit the expected type.
         """
         if not isinstance(expected, FunctionType) and parameter_type is None:
-            self._fail(
-                authored,
-                "a function's parameter type is not written, so it needs a known "
-                "function type: annotate it, `(x -> e : A -> B)`, or pass it where "
-                "a function type is expected",
-                code="qiec-function",
-            )
+            parameter_type = self._inferred_parameter(authored, context)
         domain = (
             expected.parameter if isinstance(expected, FunctionType) else parameter_type
         )
@@ -1493,6 +1488,52 @@ class _RowElaboration:
         )
         self._value_type(function, context, authored)
         return function
+
+    def _inferred_parameter(
+        self: _Elaborator,
+        authored: surface.LetExprLambda | LetExprCaseValue,
+        context: CheckContext,
+    ) -> TypeExpr:
+        """The parameter type of a function whose type nothing states.
+
+        Parameters
+        ----------
+        authored : surface.LetExprLambda or LetExprCaseValue
+            The function.
+        context : CheckContext
+            The bindings in scope, whose types inference reads.
+
+        Returns
+        -------
+        TypeExpr
+            The parameter type of the function's principal type.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the principal type is polymorphic, so no single parameter
+            type is determined, or inference cannot type the function.
+        """
+        try:
+            scheme = principal_type(
+                authored, {local.name: local.type for local in context.locals}
+            )
+        except InferenceError as error:
+            self._fail(
+                authored,
+                "a function's parameter type is not written, so it needs a known "
+                "function type: annotate it, `(x -> e : A -> B)`, or pass it where "
+                f"a function type is expected ({error})",
+                code="qiec-function",
+            )
+        if scheme.binders or not isinstance(scheme.type, FunctionType):
+            self._fail(
+                authored,
+                f"the function has the polymorphic type `{scheme.render()}`; use it "
+                "where a function type fixes its parameter, or annotate it",
+                code="qiec-function",
+            )
+        return scheme.type.parameter
 
     def _synthesized_function_type(
         self: _Elaborator,
@@ -2441,6 +2482,8 @@ class _RowElaboration:
         variant = (
             expected.parameter if isinstance(expected, FunctionType) else parameter_type
         )
+        if variant is None:
+            variant = self._inferred_parameter(authored, context)
         if not isinstance(variant, VariantType):
             self._fail(
                 authored,

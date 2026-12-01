@@ -1104,7 +1104,10 @@ def render_static(term: StaticArgument) -> str:
             rendered += f"({', '.join(shapes)})"
         return rendered
     if isinstance(term, FunctionType):
-        rendered = f"{render_static(term.parameter)} -> {render_static(term.result)}"
+        parameter = render_static(term.parameter)
+        if isinstance(term.parameter, FunctionType):
+            parameter = f"({parameter})"
+        rendered = f"{parameter} -> {render_static(term.result)}"
         if term.effects.entries or term.effects.tail is not None:
             rendered += " !{" + render_row_entries(term.effects) + "}"
         return rendered
