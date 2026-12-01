@@ -34,7 +34,7 @@ from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.qiec import QiecModule, run_named, validate_module
 from quivers.qiec.evaluator import RuntimeConstructor
-from quivers.qiec.coverage import Equation
+from quivers.qiec.coverage import IndexEquation
 from quivers.qiec.identifiers import TypeId
 from quivers.qiec.terms import Bind, Case, Computation, If, LiteralValue, Return
 from quivers.qiec.types import (
@@ -903,7 +903,7 @@ _COLORS = tuple(
 
 
 def _abstract_structure(
-    type_: TypeExpr, assumptions: tuple[Equation, ...] = ()
+    type_: TypeExpr, assumptions: tuple[IndexEquation, ...] = ()
 ) -> FiniteStructure:
     """Colors and tuples of colors, with no family behind them.
 
@@ -911,7 +911,7 @@ def _abstract_structure(
     ----------
     type_ : TypeExpr
         ``Color`` or a tuple of ``Color``.
-    assumptions : tuple[Equation, ...]
+    assumptions : tuple[IndexEquation, ...]
         Index equations, which these types have no indices to use.
 
     Returns

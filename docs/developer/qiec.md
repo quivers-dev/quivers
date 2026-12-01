@@ -192,8 +192,10 @@ an explicit `CaseMotive`, the result type as a function of the scrutinee's indic
 that stand for an unknown index inside that one branch [@peytonjones2006simple], together with
 local equality evidence. Neither may escape the branch in which it was introduced.
 
-Each branch establishes equations: every scrutinee index equals the constructor's result index at
-the branch's skolems. The checker keeps them as the branch's givens and solves them, together with
+Each branch establishes index equations
+([`IndexEquation`][quivers.qiec.coverage.IndexEquation]): every scrutinee index equals the
+constructor's result index at the branch's skolems. The checker keeps them as the branch's givens
+and solves them, together with
 the givens of every enclosing branch, by first-order unification
 ([`solve_equations`][quivers.qiec.coverage.solve_equations]), which assumes only that distinct
 constructors are distinct and that constructors are injective. A constructor is omitted from the

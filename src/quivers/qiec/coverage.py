@@ -185,11 +185,11 @@ def _closed_distinct(left: StaticArgument, right: StaticArgument) -> bool:
     return False
 
 
-type Equation = tuple[StaticArgument, StaticArgument]
+type IndexEquation = tuple[StaticArgument, StaticArgument]
 """Two static terms an enclosing branch has shown equal."""
 
 
-def given_equations(givens: tuple[BranchGiven, ...]) -> tuple[Equation, ...]:
+def given_equations(givens: tuple[BranchGiven, ...]) -> tuple[IndexEquation, ...]:
     """The equations a context's branch givens state.
 
     Parameters
@@ -199,7 +199,7 @@ def given_equations(givens: tuple[BranchGiven, ...]) -> tuple[Equation, ...]:
 
     Returns
     -------
-    tuple[Equation, ...]
+    tuple[IndexEquation, ...]
         Each given's two sides.
     """
     return tuple((given.equality.left, given.equality.right) for given in givens)
@@ -404,7 +404,7 @@ def _unify(
 
 
 def solve_equations(
-    equations: tuple[Equation, ...],
+    equations: tuple[IndexEquation, ...],
 ) -> StaticSubstitution | None:
     """The most general unifier of static equations, or ``None`` if they contradict.
 
@@ -416,13 +416,13 @@ def solve_equations(
 
     Parameters
     ----------
-    equations : tuple[Equation, ...]
+    equations : tuple[IndexEquation, ...]
         The equations.
 
     Returns
     -------
     StaticSubstitution or None
-        The unifier, applied transitively by `under`, or ``None``.
+        The unifier, applied transitively by `apply_unifier`, or ``None``.
     """
     solution: dict[tuple[str, object], StaticArgument] = {}
     try:
@@ -434,7 +434,7 @@ def solve_equations(
     return _substitution(resolved)
 
 
-def under(term: StaticArgument, unifier: StaticSubstitution) -> StaticArgument:
+def apply_unifier(term: StaticArgument, unifier: StaticSubstitution) -> StaticArgument:
     """A term with a unifier applied.
 
     Parameters
@@ -453,7 +453,7 @@ def under(term: StaticArgument, unifier: StaticSubstitution) -> StaticArgument:
 
 
 def equal_under(
-    left: StaticArgument, right: StaticArgument, equations: tuple[Equation, ...]
+    left: StaticArgument, right: StaticArgument, equations: tuple[IndexEquation, ...]
 ) -> bool:
     """Whether two static terms are equal given some equations.
 
@@ -461,7 +461,7 @@ def equal_under(
     ----------
     left, right : StaticArgument
         The terms.
-    equations : tuple[Equation, ...]
+    equations : tuple[IndexEquation, ...]
         Equations known to hold, such as a branch's givens.
 
     Returns
@@ -478,7 +478,7 @@ def equal_under(
     unifier = solve_equations(equations)
     if unifier is None:
         return True
-    return under(left, unifier) == under(right, unifier)
+    return apply_unifier(left, unifier) == apply_unifier(right, unifier)
 
 
 def check_coverage(
@@ -542,7 +542,7 @@ def refine_branch(
     constructor: ConstructorDecl,
     scrutinee: TypeApplication,
     constructor_arguments: tuple[StaticArgument, ...],
-    assumptions: tuple[Equation, ...] = (),
+    assumptions: tuple[IndexEquation, ...] = (),
 ) -> BranchRefinement:
     """Introduce constructor skolems and index equalities for a branch.
 
@@ -566,7 +566,7 @@ def refine_branch(
     constructor_arguments : tuple[StaticArgument, ...]
         Arguments instantiating the constructor's local telescope,
         normally the rigid skolems from `constructor_skolems`.
-    assumptions : tuple[Equation, ...]
+    assumptions : tuple[IndexEquation, ...]
         Equations the enclosing branches established, which the branch's
         own equations are solved together with.
 
@@ -616,7 +616,7 @@ def refine_branch(
         )
 
     givens: list[BranchGiven] = []
-    equations: list[Equation] = []
+    equations: list[IndexEquation] = []
     for position, (binder, actual, result) in enumerate(
         zip(family.indices, actual_indices, constructor.result_indices, strict=True)
     ):
@@ -633,7 +633,8 @@ def refine_branch(
     if unifier is None or known is None:
         reachability = Reachability.IMPOSSIBLE
     elif all(
-        under(actual, known) == under(result, known) for actual, result in equations
+        apply_unifier(actual, known) == apply_unifier(result, known)
+        for actual, result in equations
     ):
         reachability = Reachability.REACHABLE
     else:
@@ -691,7 +692,7 @@ def check_indexed_coverage(
     constructors: tuple[ConstructorDecl, ...],
     scrutinee: TypeApplication,
     patterns: tuple[BranchPattern, ...],
-    assumptions: tuple[Equation, ...] = (),
+    assumptions: tuple[IndexEquation, ...] = (),
 ) -> CoverageResult:
     """Coverage with omissions justified by closed-index contradiction.
 
@@ -709,7 +710,7 @@ def check_indexed_coverage(
         The applied family type being matched.
     patterns : tuple[BranchPattern, ...]
         The branch patterns written.
-    assumptions : tuple[Equation, ...]
+    assumptions : tuple[IndexEquation, ...]
         Equations the enclosing branches established.
 
     Returns
@@ -784,14 +785,14 @@ __all__ = [
     "BranchRefinement",
     "CoverageResult",
     "CoverageStatus",
+    "IndexEquation",
     "Reachability",
-    "Equation",
+    "apply_unifier",
     "check_coverage",
     "check_indexed_coverage",
     "equal_under",
     "given_equations",
     "solve_equations",
-    "under",
     "constructor_skolems",
     "join_branch_rows",
     "refine_branch",

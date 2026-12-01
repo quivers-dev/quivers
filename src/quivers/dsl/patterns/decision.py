@@ -40,7 +40,7 @@ from quivers.dsl.patterns.structures import (
     MatchStructure,
     branch_equations,
 )
-from quivers.qiec.coverage import Equation
+from quivers.qiec.coverage import IndexEquation
 from quivers.qiec.identifiers import StaticScopeId
 from quivers.dsl.ast_nodes import QiecTypeExpr
 from quivers.qiec.types import TypeExpr
@@ -346,7 +346,7 @@ class _Compiler(dx.Model):
         self,
         occurrences: tuple[Occurrence, ...],
         rows: tuple[Row, ...],
-        assumptions: tuple[Equation, ...] = (),
+        assumptions: tuple[IndexEquation, ...] = (),
     ) -> int:
         """Compile a clause matrix.
 
@@ -356,7 +356,7 @@ class _Compiler(dx.Model):
             The columns.
         rows : tuple[Row, ...]
             The rows.
-        assumptions : tuple[Equation, ...]
+        assumptions : tuple[IndexEquation, ...]
             The index equations the tests on the path here establish.
 
         Returns
@@ -412,7 +412,7 @@ class _Compiler(dx.Model):
         column: int,
         occurrences: tuple[Occurrence, ...],
         rows: tuple[Row, ...],
-        assumptions: tuple[Equation, ...],
+        assumptions: tuple[IndexEquation, ...],
     ) -> int:
         """Test an occurrence of a finite type.
 
@@ -428,7 +428,7 @@ class _Compiler(dx.Model):
             Every column.
         rows : tuple[Row, ...]
             The rows.
-        assumptions : tuple[Equation, ...]
+        assumptions : tuple[IndexEquation, ...]
             The index equations in force.
 
         Returns
@@ -488,7 +488,7 @@ class _Compiler(dx.Model):
         column: int,
         rest: tuple[Occurrence, ...],
         rows: tuple[Row, ...],
-        assumptions: tuple[Equation, ...],
+        assumptions: tuple[IndexEquation, ...],
     ) -> int:
         """Test an occurrence of a literal domain.
 
@@ -502,7 +502,7 @@ class _Compiler(dx.Model):
             The other columns.
         rows : tuple[Row, ...]
             The rows.
-        assumptions : tuple[Equation, ...]
+        assumptions : tuple[IndexEquation, ...]
             The index equations in force.
 
         Returns
@@ -883,7 +883,7 @@ def compile_match(
     patterns: tuple[tuple[ResolvedPattern, bool], ...],
     scrutinee: TypeExpr,
     structure_of: StructureUnder,
-    assumptions: tuple[Equation, ...] = (),
+    assumptions: tuple[IndexEquation, ...] = (),
 ) -> DecisionTree:
     """Compile clauses to a decision tree.
 
@@ -895,7 +895,7 @@ def compile_match(
         The type of the value matched.
     structure_of : StructureUnder
         Describes the matching structure of a type under index equations.
-    assumptions : tuple[Equation, ...]
+    assumptions : tuple[IndexEquation, ...]
         The index equations the enclosing matches established.
 
     Returns

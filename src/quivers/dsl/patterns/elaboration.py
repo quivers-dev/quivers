@@ -72,11 +72,11 @@ from quivers.dsl.patterns.unification import (
 )
 from quivers.qiec.checking import CheckContext, KernelError, infer_computation
 from quivers.qiec.coverage import (
-    Equation,
+    IndexEquation,
+    apply_unifier,
     constructor_skolems,
     given_equations,
     solve_equations,
-    under,
 )
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.identifiers import (
@@ -241,7 +241,7 @@ class _Region(dx.Model):
     selector: _Selector | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
-    start: tuple[Equation, ...] = dx.field(
+    start: tuple[IndexEquation, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     unshareable: list[bool] = dx.field(
@@ -454,7 +454,7 @@ class _PatternElaboration:
         return table
 
     def _structure(
-        self: _Elaborator, type_: TypeExpr, assumptions: tuple[Equation, ...] = ()
+        self: _Elaborator, type_: TypeExpr, assumptions: tuple[IndexEquation, ...] = ()
     ) -> MatchStructure:
         """The matching structure of a type in this module.
 
@@ -462,7 +462,7 @@ class _PatternElaboration:
         ----------
         type_ : TypeExpr
             The type.
-        assumptions : tuple[Equation, ...]
+        assumptions : tuple[IndexEquation, ...]
             The index equations in force where the type is matched.
 
         Returns
@@ -651,7 +651,7 @@ class _PatternElaboration:
             StaticArgument
                 The term with the equations' unifier applied.
             """
-            return term if unifier is None else under(term, unifier)
+            return term if unifier is None else apply_unifier(term, unifier)
 
         if expected is not None:
             expected = cast(TypeExpr, normal(expected))
@@ -1580,7 +1580,7 @@ class _PatternElaboration:
         clauses: tuple[_MatchClause, ...],
         resolved: list[ResolvedPattern],
         scrutinee_type: TypeExpr,
-        assumptions: tuple[Equation, ...],
+        assumptions: tuple[IndexEquation, ...],
     ) -> None:
         """Refuse a redundant clause or or-pattern alternative.
 
@@ -1599,7 +1599,7 @@ class _PatternElaboration:
             Their resolved patterns.
         scrutinee_type : TypeExpr
             The type matched.
-        assumptions : tuple[Equation, ...]
+        assumptions : tuple[IndexEquation, ...]
             The index equations the enclosing matches established.
 
         Raises
@@ -2105,11 +2105,11 @@ class _PatternElaboration:
             region.unshareable.append(True)
             return values, statics
         refined = [
-            (binding, value, cast(TypeExpr, under(type_, unifier)))
+            (binding, value, cast(TypeExpr, apply_unifier(type_, unifier)))
             for binding, value, type_ in values
         ]
         return refined, {
-            name: under(static, unifier) for name, static in statics.items()
+            name: apply_unifier(static, unifier) for name, static in statics.items()
         }
 
     def _record_arm(
@@ -2790,7 +2790,9 @@ class _PatternElaboration:
                     scope=scope_id,
                     skolems=skolems,
                     types=types,
-                    refined=tuple(cast(TypeExpr, under(t, unifier)) for t in types),
+                    refined=tuple(
+                        cast(TypeExpr, apply_unifier(t, unifier)) for t in types
+                    ),
                     kept=tuple(
                         skolem
                         for skolem in skolems
@@ -2963,7 +2965,7 @@ class _PatternElaboration:
             )
             skolem_map = dict(env.skolems)
             skolem_map[(occurrence, alternative.key)] = tuple(
-                substitute_static(under(original, item.unifier), renaming)
+                substitute_static(apply_unifier(original, item.unifier), renaming)
                 for original in item.skolems
             )
             alternative_map = dict(env.alternatives)
@@ -3680,5 +3682,6 @@ def _or_alternative(
 
     walk(pattern)
     return found[-1] if found else pattern
+
 
 __all__: list[str] = []

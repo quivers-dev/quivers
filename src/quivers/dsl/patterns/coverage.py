@@ -45,12 +45,12 @@ from quivers.dsl.patterns.structures import (
     MatchStructure,
     branch_equations,
 )
-from quivers.qiec.coverage import Equation, solve_equations
+from quivers.qiec.coverage import IndexEquation, solve_equations
 from quivers.qiec.identifiers import StaticScopeId
 from quivers.qiec.types import StaticArgument, TypeExpr
 
 
-type StructureUnder = Callable[[TypeExpr, tuple[Equation, ...]], MatchStructure]
+type StructureUnder = Callable[[TypeExpr, tuple[IndexEquation, ...]], MatchStructure]
 """Describe a type's matching structure under index equations in force."""
 
 
@@ -154,7 +154,7 @@ class _Nabla(dx.Model):
     negative: dict[int, frozenset[str]] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
     )
-    assumptions: tuple[Equation, ...] = dx.field(
+    assumptions: tuple[IndexEquation, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
@@ -210,7 +210,7 @@ class _Space(dx.Model):
         return variable
 
     def alternative(
-        self, variable: int, key: str, assumptions: tuple[Equation, ...] = ()
+        self, variable: int, key: str, assumptions: tuple[IndexEquation, ...] = ()
     ) -> Alternative | None:
         """The alternative of a variable's type with a key.
 
@@ -220,7 +220,7 @@ class _Space(dx.Model):
             The variable.
         key : str
             The key.
-        assumptions : tuple[Equation, ...]
+        assumptions : tuple[IndexEquation, ...]
             The index equations in force.
 
         Returns
@@ -278,7 +278,7 @@ class _Space(dx.Model):
 
     def equations(
         self, variable: int, alternative: Alternative
-    ) -> tuple[Equation, ...]:
+    ) -> tuple[IndexEquation, ...]:
         """The index equations an alternative establishes at a variable.
 
         Parameters
@@ -290,7 +290,7 @@ class _Space(dx.Model):
 
         Returns
         -------
-        tuple[Equation, ...]
+        tuple[IndexEquation, ...]
             The equations, at the variable's skolems for the alternative.
         """
         structure = self.structure_of(self.types[variable], ())
@@ -551,7 +551,7 @@ def _type_inhabited(
     space: _Space,
     fuel: int,
     depth_key: int,
-    assumptions: tuple[Equation, ...],
+    assumptions: tuple[IndexEquation, ...],
 ) -> bool:
     """Whether a type has a value, looking ``fuel`` fields deep.
 
@@ -565,7 +565,7 @@ def _type_inhabited(
         How much deeper to look.
     depth_key : int
         A number distinguishing the skolem scopes of nested fields.
-    assumptions : tuple[Equation, ...]
+    assumptions : tuple[IndexEquation, ...]
         The index equations in force.
 
     Returns
@@ -744,7 +744,7 @@ def check_coverage(
     clauses: tuple[Clause, ...],
     scrutinee: TypeExpr,
     structure_of: StructureUnder,
-    assumptions: tuple[Equation, ...] = (),
+    assumptions: tuple[IndexEquation, ...] = (),
 ) -> CoverageReport:
     """Check a match for exhaustiveness and redundancy.
 
@@ -756,7 +756,7 @@ def check_coverage(
         The type of the value matched.
     structure_of : StructureUnder
         Describes the matching structure of a type under index equations.
-    assumptions : tuple[Equation, ...]
+    assumptions : tuple[IndexEquation, ...]
         The index equations the enclosing matches established.
 
     Returns

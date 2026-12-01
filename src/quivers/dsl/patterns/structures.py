@@ -27,7 +27,7 @@ from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.coverage import (
     BranchRefinement,
-    Equation,
+    IndexEquation,
     Reachability,
     constructor_skolems,
     given_equations,
@@ -255,7 +255,7 @@ class FamilyStructure(dx.Model):
     bindings: dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
     )
-    assumptions: tuple[Equation, ...] = dx.field(
+    assumptions: tuple[IndexEquation, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
@@ -369,7 +369,7 @@ class FamilyStructure(dx.Model):
 
     def equations(
         self, alternative: Alternative, statics: tuple[StaticArgument, ...]
-    ) -> tuple[Equation, ...]:
+    ) -> tuple[IndexEquation, ...]:
         """The equations matching an alternative establishes.
 
         Parameters
@@ -381,7 +381,7 @@ class FamilyStructure(dx.Model):
 
         Returns
         -------
-        tuple[Equation, ...]
+        tuple[IndexEquation, ...]
             Each of the application's indices equals the constructor's
             result index at the statics.
         """
@@ -816,7 +816,7 @@ def branch_equations(
     structure: MatchStructure,
     alternative: Alternative,
     statics: tuple[StaticArgument, ...],
-) -> tuple[Equation, ...]:
+) -> tuple[IndexEquation, ...]:
     """The index equations matching an alternative establishes, if any.
 
     Parameters
@@ -830,7 +830,7 @@ def branch_equations(
 
     Returns
     -------
-    tuple[Equation, ...]
+    tuple[IndexEquation, ...]
         A family's index equations; nothing for any other structure,
         whose alternatives refine no indices.
     """
@@ -843,7 +843,7 @@ def structure_of(
     type_: TypeExpr,
     registry: KernelRegistry,
     bindings: dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]],
-    assumptions: tuple[Equation, ...] = (),
+    assumptions: tuple[IndexEquation, ...] = (),
 ) -> MatchStructure:
     """Describe a type's matching structure.
 
@@ -855,7 +855,7 @@ def structure_of(
         The registry declaring the module's families.
     bindings : dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]]
         The binding arities of constructors whose fields bind variables.
-    assumptions : tuple[Equation, ...]
+    assumptions : tuple[IndexEquation, ...]
         Equations the enclosing matches established.
 
     Returns
