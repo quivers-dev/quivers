@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from quivers.cli.repl_session import ReplSession
 from quivers.dsl import CompileError, Compiler, load, loads, parse
 from quivers.dsl.modules import (
     MappingLoader,
@@ -502,3 +503,21 @@ def test_an_error_in_an_imported_module_names_that_module(tmp_path: Path) -> Non
         load(main, roots=(tmp_path,))
     assert "broken.qvr" in str(caught.value)
     assert caught.value.line == 3
+
+
+def test_the_repl_loads_a_file_with_imports(tmp_path: Path) -> None:
+    _write(tmp_path, "arith.basic", ARITH)
+    main = _write(
+        tmp_path,
+        "main",
+        "import arith.basic as A\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let y <- A.double(x)\n"
+        "    return y\n",
+    )
+    session = ReplSession()
+    assert session.load_file(main).ok
+    broken = _write(tmp_path, "broken", "import arith.basic (secret)\n")
+    response = session.load_file(broken)
+    assert not response.ok
+    assert [item.code for item in response.diagnostics] == ["name-private"]

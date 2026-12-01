@@ -68,6 +68,7 @@ from quivers.dsl import (
 )
 from quivers.dsl.ast_nodes import (
     ExportDecl,
+    ImportDecl,
     ExprCompose,
     ExprIdent,
     ExprTensorProduct,
@@ -137,6 +138,7 @@ from quivers.qiec.effects import render_row
 from quivers.qiec.entries import json_value
 from quivers.qiec.module import inferred_computation_type, validate_module
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
+from quivers.dsl.modules import ModuleError, interpret_file
 
 Severity = Literal["error", "warning", "info", "ok"]
 
@@ -361,6 +363,23 @@ class ReplSession:
                 ),
             )
             return _resp("", self._last_diags)
+        if any(isinstance(item, ImportDecl) for item in module.statements):
+            # A file with imports is the root of a module graph; the
+            # session holds the flat program its graph interprets to.
+            try:
+                module = interpret_file(p).module
+            except ModuleError as e:
+                location = e.diagnostic.location
+                self._last_diags = (
+                    Diagnostic(
+                        message=e.diagnostic.render(),
+                        severity="error",
+                        code=e.code,
+                        line=location.line,
+                        col=location.column,
+                    ),
+                )
+                return _resp("", self._last_diags)
         self._loaded_source = source.decode("utf-8", errors="replace")
         return self._install_module(module, source_path=p)
 
