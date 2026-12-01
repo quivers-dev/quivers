@@ -163,12 +163,14 @@ explore all of them, while the operation's type stays the same.
 
 - `Operation(name, parameter, result)`: one operation;
 - `EffectSignature(name, operations)`: a signature, whose `to_theory()` returns it as
-  a [panproto](https://github.com/panproto/panproto) theory;
+  a [panproto](https://github.com/panproto/panproto) theory with one operation per
+  operation of the signature and no equations;
 - `FreeMonad(signature)`: the free monad over the signature, an instance of `Monad`;
 - `Handler(signature, target, return_clause, operation_clauses)`: an interpretation
-  of `FreeMonad` computations in the monad `target`, whose `as_theory_morphism()`
-  returns a panproto theory with one operation for the return clause and one for each
-  operation clause.
+  of `FreeMonad` computations in the monad `target`. Its `clause_theory()` has one
+  operation for the return clause and one for each operation clause, and its
+  `as_theory_morphism()` is the theory morphism from the signature's theory into it,
+  sending each operation to its clause, as panproto checks it.
 
 ## QIEC effect interfaces and rows
 

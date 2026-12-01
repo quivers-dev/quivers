@@ -46,6 +46,7 @@ from quivers.core.algebras import PRODUCT_FUZZY
 from quivers.core.morphisms import Morphism, observed
 from quivers.core.morphisms import identity as id_morph
 from quivers.core.objects import FinSet, ProductSet, SetObject
+from quivers.gat import MorphismRecord, check_view
 from quivers.monadic.instances import (
     _evaluation_morphism,
     _function_space,
@@ -76,8 +77,8 @@ class EffectSignature(dx.Model):
     """A signature of effect operations.
 
     Realisable both as a Python value (a tuple of operations) and as
-    a `panproto.Theory` whose sorts are `SetObject` and
-    whose operations are the listed `Operation` instances.
+    a panproto theory with one sort ``Carrier`` and one operation per
+    listed `Operation`.
 
     Attributes
     ----------
@@ -90,43 +91,30 @@ class EffectSignature(dx.Model):
     name: str
     operations: tuple[Operation, ...] = ()
 
-    def to_theory(self) -> object:
-        """Realise this signature as a panproto Theory.
+    def to_theory(self) -> panproto.Theory:
+        """Realise this signature as a panproto theory.
 
         Returns
         -------
         panproto.Theory
-            The theory whose single sort is ``Carrier``, whose
-            operations are one per `operations` entry with
-            input ``parameter * (result -> Carrier)`` and output
-            ``Carrier``, and whose equations are the three monad
-            laws (left/right unit, associativity).
+            ``Th<name>``, whose single sort is ``Carrier`` and whose
+            operations are one per `operations` entry,
+            ``op(parameter, continuation) : Carrier``, an operation node
+            of the free monad's carrier. It has no equations: the free
+            monad over a signature satisfies only the monad laws of its
+            construction, which hold of `FreeMonad` up to its depth
+            bound, and imposes none on the operations.
         """
-
-        op_specs: list[dict] = []
+        builder = panproto.TheoryBuilder(f"Th{self.name}")
+        builder.sort("Carrier")
         for op in self.operations:
-            op_specs.append(
-                {
-                    "name": op.name,
-                    "inputs": [
-                        ("parameter", "Carrier"),
-                        ("continuation", "Carrier"),
-                    ],
-                    "output": "Carrier",
-                }
+            builder.op(
+                op.name,
+                ["Carrier", "Carrier"],
+                "Carrier",
+                input_names=["parameter", "continuation"],
             )
-        spec = {
-            "id": f"quivers.effect.{self.name}",
-            "description": f"Free monad over the {self.name} signature.",
-            "theories": [
-                {
-                    "theory": f"Th{self.name}",
-                    "sorts": [{"name": "Carrier"}],
-                    "ops": op_specs,
-                }
-            ],
-        }
-        return panproto.create_theory(spec)
+        return builder.build()
 
 
 # ---------------------------------------------------------------------------
@@ -302,44 +290,59 @@ class Handler(ValueModel):
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
-    def as_theory_morphism(self) -> object:
-        """Realise this handler as a panproto theory morphism.
+    def clause_theory(self) -> panproto.Theory:
+        """The theory of this handler's clauses.
 
-        The morphism's domain is ``signature.to_theory()``; its
-        codomain is the target monad's panproto theory.
+        Returns
+        -------
+        panproto.Theory
+            ``Th<name>Target``, whose single sort is ``Carrier`` and whose
+            operations are ``return_clause(value) : Carrier`` and, for each
+            operation of the signature, its clause
+            ``op(parameter, continuation) : Carrier``.
         """
+        builder = panproto.TheoryBuilder(f"Th{self.signature.name}Target")
+        builder.sort("Carrier")
+        builder.op("return_clause", ["Carrier"], "Carrier", input_names=["value"])
+        for op in self.signature.operations:
+            builder.op(
+                op.name,
+                ["Carrier", "Carrier"],
+                "Carrier",
+                input_names=["parameter", "continuation"],
+            )
+        return builder.build()
 
-        spec = {
-            "id": f"quivers.handler.{self.signature.name}",
-            "description": (
-                f"Handler from {self.signature.name} into the registered target monad."
-            ),
-            "theories": [
-                {
-                    "theory": f"Th{self.signature.name}Target",
-                    "sorts": [{"name": "Carrier"}],
-                    "ops": [
-                        {
-                            "name": "return_clause",
-                            "inputs": [("value", "Carrier")],
-                            "output": "Carrier",
-                        },
-                        *[
-                            {
-                                "name": op.name,
-                                "inputs": [
-                                    ("parameter", "Carrier"),
-                                    ("continuation", "Carrier"),
-                                ],
-                                "output": "Carrier",
-                            }
-                            for op in self.signature.operations
-                        ],
-                    ],
-                }
-            ],
-        }
-        return panproto.create_theory(spec)
+    def as_theory_morphism(self) -> MorphismRecord:
+        """Realise this handler as a theory morphism, checked by panproto.
+
+        The morphism goes from ``signature.to_theory()`` to
+        `clause_theory`, sending each operation to the clause that
+        interprets it, and panproto checks that it is a theory morphism
+        (`quivers.gat.check_view`).
+
+        Returns
+        -------
+        MorphismRecord
+            The morphism.
+
+        Raises
+        ------
+        ViewRefused
+            If panproto does not accept the assignment as a theory
+            morphism.
+        """
+        domain = self.signature.to_theory()
+        codomain = self.clause_theory()
+        morphism = MorphismRecord(
+            name=f"handle_{self.signature.name}",
+            domain=domain.name,
+            codomain=codomain.name,
+            sort_map={"Carrier": "Carrier"},
+            op_renames={op.name: op.name for op in self.signature.operations},
+        )
+        check_view(morphism, domain, codomain)
+        return morphism
 
     def run(self, A: SetObject, depth: int = 3) -> Morphism:
         """Apply this handler to a free-monad computation up to ``depth``.

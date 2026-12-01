@@ -44,7 +44,9 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 
 from quivers.core.morphisms import Morphism
+from quivers.core.morphisms import identity as id_morph
 from quivers.core.objects import SetObject
+from quivers.monadic._function_spaces import _curry, _function_space
 
 
 class Functor(ABC):
@@ -118,13 +120,31 @@ class Applicative(Functor, ABC):
     ) -> Morphism:
         """Apply a binary function under the Applicative.
 
-        Default derivation: ``liftA2 f x y = apply(apply(pure f, x), y)``.
-        Concrete instances may override for efficiency.
+        Default derivation: ``liftA2 f x y = apply(fmap(curry f, x), y)``,
+        where ``curry f : A → [B → C]`` reads ``f`` as a function into the
+        finite function space. Concrete instances may override for
+        efficiency.
+
+        Parameters
+        ----------
+        A, B, C : SetObject
+            The factors and the codomain of ``f``.
+        f : Morphism
+            A function ``A × B → C``.
+
+        Returns
+        -------
+        Morphism
+            ``F(A) ⊗ F(B) → F(C)``.
+
+        Raises
+        ------
+        ValueError
+            If ``f`` is not a function, so it has no curried form.
         """
-        raise NotImplementedError(
-            "lift_a2 default derivation requires a panproto-side "
-            "currying construction; override on the concrete instance"
-        )
+        curried = _curry(f, A, B, C)
+        lifted = self.fmap(A, _function_space(B, C), curried)
+        return (lifted @ id_morph(self.fmap_obj(B))) >> self.apply(B, C)
 
 
 class Monad(Applicative, ABC):
@@ -154,15 +174,24 @@ class Monad(Applicative, ABC):
         """``μ_A : F(F(A)) → F(A)``."""
 
     def bind(self, A: SetObject, B: SetObject, k: Morphism) -> Morphism:
-        """Monadic bind: ``F(A) ⊗ (A → F(B)) → F(B)``.
+        """Monadic bind of a fixed continuation: ``F(A) → F(B)``.
 
         Default derivation: ``bind(m, k) = join_B(fmap(k)(m))``. Override
         on the concrete instance for a more direct realisation.
+
+        Parameters
+        ----------
+        A, B : SetObject
+            The value types before and after the continuation.
+        k : Morphism
+            The continuation ``A → F(B)``.
+
+        Returns
+        -------
+        Morphism
+            ``fmap(k) >> join_B``.
         """
-        raise NotImplementedError(
-            "bind default derivation requires panproto-side composition; "
-            "override on the concrete instance"
-        )
+        return self.fmap(A, self.fmap_obj(B), k) >> self.join(B)
 
 
 class Alternative(Applicative, ABC):
