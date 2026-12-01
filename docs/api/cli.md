@@ -75,7 +75,11 @@ Flags:
   fail if a removed rule has no converter. This mode does not migrate files.
 
 Directory arguments are walked recursively, and individual `.qvr`
-files may also be given. The migration tooling is built on the
+files may also be given. Markdown files, including literate `.qvr.md`
+modules, are migrated block by block: each fenced `qvr` block is rewritten
+in place according to its `<!-- compile: ... -->` marker, and every
+`compile: false` fragment is listed as `review PATH:LINE` for a reader to
+check. The migration tooling is built on the
 in-tree panproto VCS at `grammars/qvr/vcs/`. A new release adds a
 migration without changing the earlier migration steps.
 

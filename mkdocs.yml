@@ -568,6 +568,7 @@ nav:
     - Public API and Exports: developer/public-api.md
     - Model Interface Capability Audit: developer/model-interface-roadmap.md
     - Quivers Indexed Effect Core: developer/qiec.md
+    - Grammar Assets and Migration: developer/grammar-assets.md
     - Changelog: developer/changelog.md
     - Inference benchmark results: developer/inference-benchmarks.md
     - Joint alignment MAP benchmark: developer/string-alignment-map-benchmark.md

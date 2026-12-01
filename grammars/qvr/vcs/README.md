@@ -29,12 +29,14 @@ grammars/qvr/vcs/
 Grammar work is prepared under the explicit `HEAD` revision. A release then
 freezes that revision under its git tag. The complete workflow is:
 
-1. While developing, append the working-tree schema with
-   `python grammars/qvr/vcs/build_schemas.py --revision HEAD`. This preserves
-   immutable tagged history. Do not use `--reset` or rewrite historical
-   `SCHEMA_COMMITS` entries. Regenerate the current parser with `python
-   grammars/qvr/vcs/build_parsers.py --revision HEAD --force`. Update the
-   migration manifest and test the previous release to `HEAD` path.
+1. While developing, run `python tools/grammar_assets.py regenerate` after each
+   grammar edit and `python tools/grammar_assets.py ritual` before committing a
+   finished change. The ritual appends the working-tree schema with
+   `python grammars/qvr/vcs/build_schemas.py --revision HEAD`, which preserves
+   immutable tagged history, rebuilds the current parser with
+   `python grammars/qvr/vcs/build_parsers.py --revision HEAD`, and pins both in the
+   migration manifest. Do not use `--reset` or rewrite historical
+   `SCHEMA_COMMITS` entries. Test the previous release to `HEAD` path.
 2. Commit the tested feature changes, then make a separate version and
    changelog preparation commit and open the pull request. Tag the git release
    only after merging and successful main-branch CI, as part of the authorized

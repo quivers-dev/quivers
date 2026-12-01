@@ -120,18 +120,18 @@ describes how the checker resolves each row to a sample request.
 ## What `qvr migrate` does {#what-qvr-migrate-does}
 
 For each file, the migrator parses the source with the grammar of the source revision,
-converts each top-level declaration, checks it against the target grammar, and checks
-the assembled file:
+rewrites the constructs whose syntax changed, and parses the result with the grammar of
+the target revision before writing it:
 
 ```mermaid
 flowchart LR
     A["Source bytes<br/><small>revision X</small>"] -->|"parse with X"| B["Versioned tree-sitter grammar"]
-    B --> C["Parse-tree schema"] -->|"convert each declaration"| D["X → Y converter"]
-    D -->|"validate with Y"| E{"Declaration valid?"}
-    E -->|"yes"| F["Concatenate converted declarations"]
-    F -->|"parse + validate as one file"| G{"Whole file valid?"}
+    B --> C["Parse-tree schema"] -->|"collect rewrites"| D["X → Y hop"]
+    D --> E{"Rewrites disjoint?"}
+    E -->|"yes"| F["Apply the rewrites to the source bytes"]
+    F -->|"parse + validate with Y"| G{"Whole file valid?"}
     G -->|"yes"| H["Source bytes<br/><small>revision Y</small>"]
-    E -->|"no"| STOP1["Stop with declaration diagnostic"]
+    E -->|"no"| STOP1["Stop with the location of the conflict"]
     G -->|"no"| STOP2["Stop with file diagnostic"]
     class A qv-input
     class B,C,D,F qv-checked
@@ -140,15 +140,35 @@ flowchart LR
     class STOP1,STOP2 qv-foundation
 ```
 
-A declaration whose kind has no converter for a hop is passed on unchanged and then
-checked against the target grammar like any other, so it stops the migration if the
-target grammar does not accept it. In that case the migrator also prints, on standard
-error, the revisions at which the grammar rule was introduced and last present
-([Blame on migration failure](#vcs-blame-on-migration-failure)).
+A rewrite replaces only the bytes of the construct it changes, so comments, blank
+lines, and formatting elsewhere in the file are kept byte for byte. A construct that
+has no mechanical rewrite stops the migration with its line, its column, and what to
+write instead; the migrator never approximates or drops it. A file in which nothing
+changed is returned unchanged after both parses.
 
 A migration across several revisions composes the conversions between adjacent
 revisions. The installed package includes the grammar of every revision as a compiled
-parser, so `qvr migrate` never compiles a parser at run time.
+parser, so `qvr migrate` never compiles a parser at run time; a source checkout
+compiles each revision's parser once, on first use.
+
+## Markdown and literate modules
+
+`qvr migrate` also migrates the fenced `qvr` blocks of Markdown files, including
+literate `.qvr.md` modules, when they are named directly or found under a directory
+argument. Each block is rewritten in place and keeps its indentation. The comment on
+the line before a fence selects how the block is migrated:
+
+| Marker | Migration |
+| --- | --- |
+| none, `<!-- compile: standalone -->`, `<!-- compile: qiec -->` | the block is a complete file |
+| `<!-- compile: cumulative -->`, `<!-- compile: qiec-cumulative -->` | the block continues the earlier cumulative blocks of the file and is migrated together with them |
+| `<!-- compile: false -->` | the block is a fragment: it is migrated on its own if it parses, and listed for review either way |
+
+In a `.qvr.md` module every unmarked block is part of one tangled module, so the
+blocks are migrated cumulatively. A block whose body only includes a `.qvr` file is
+left alone, since the included file is migrated itself. Every fragment is reported on
+standard output as `review PATH:LINE: ...`, saying whether it migrated, so that no
+fragment is passed over silently.
 
 ## Declaration options
 
@@ -189,6 +209,12 @@ Migrate between two given revisions:
 
 ```bash
 qvr migrate --from vX.Y.Z --to vA.B.C model.qvr
+```
+
+Migrate the QVR blocks of a documentation tree and report its fragments:
+
+```bash
+qvr migrate --from vX.Y.Z docs/
 ```
 
 Report what would change and write nothing:
@@ -256,8 +282,9 @@ or handlers in older source. `qvr migrate --check` lists every hop.
 
 The v0.64.2 to v0.65.0 hop separates static binders from runtime arguments.
 Versions v0.65.0–v0.67.0 share one parser, and versions v0.68.0–v0.70.0
-share the parser that introduced handler parameters. The hop from v0.70.0
-to `HEAD` validates the source against both parsers and preserves its bytes.
+share the parser that introduced handler parameters. The newest release
+migrates to `HEAD`, the grammar of the source tree, through one hop that
+collects the rewrites of every language feature changed since that release.
 
 ## `--check` mode: coverage against the VCS
 
@@ -296,34 +323,35 @@ it does not parse there. The message names the release whose hop needs a convert
 
 ## Maintaining the migration chain
 
-Prepare a grammar change on its feature branch before preparing the release:
+A grammar change is prepared on its feature branch:
 
-1. Regenerate the current grammar assets and their packaged mirrors.
-2. Index the working-tree schema with
-   `python grammars/qvr/vcs/build_schemas.py --revision HEAD`.
-   This appends the current untagged schema without rebuilding immutable
-   tagged history. Existing release tags and their `SCHEMA_COMMITS` identities
-   must remain unchanged; do not use `--reset` for feature development.
-3. Build the development parser with
-   `python grammars/qvr/vcs/build_parsers.py --revision HEAD`.
-   Rebuild required historical parsers with the same script's tagged revision
-   selection, or omit `--revision` to build the complete chain. The wheel build
-   compiles the current parser and stored revisions for its target platform.
-4. Register the development revision and its hop in `CHAIN` and `MIGRATORS`
-   in `src/quivers/cli/migrations/__init__.py`.
-5. If the grammar changed structurally, write a hop module with
-   one converter per changed declaration kind and a `SOURCE_RULE_COVERAGE` frozenset
-   of the source rules it handles.
-6. If the grammar is byte-identical to the previous release, register
-   `_identity.migrator(previous, current)` in `MIGRATORS`.
-7. Run `qvr migrate --check` to confirm that the new hop covers every removed rule.
+1. Edit `grammars/qvr/grammar.js` and add a tree-sitter corpus case for every new
+   form.
+2. Run `python tools/grammar_assets.py regenerate`. It regenerates the parser, the
+   packaged grammar data, the highlight queries, and the `HEAD` parser snapshot
+   with its pinned hashes, and runs the corpus tests.
+3. Add a feature module to the release hop package, the
+   `v<released>_to_v<next>` package of `quivers.cli.migrations`. The module's
+   `FEATURE` declares the rewrites, the old forms that keep their meaning, the
+   refused constructs with their replacements, and the new keywords; the hop
+   loads it automatically. A pure extension declares only its identity probes.
+4. Run `python tools/grammar_assets.py ritual`. In addition it appends the working
+   grammar to the schema history with
+   `python grammars/qvr/vcs/build_schemas.py --revision HEAD`, pins the new commit
+   in `SCHEMA_COMMITS`, rebuilds the `HEAD` parser library, repackages the VS Code
+   extension, and runs the asset tests. Released schema identities are immutable:
+   never rebuild the history with `--reset`, which assigns every release a new
+   commit id.
+5. Run `qvr migrate --check` to confirm that every removed rule is covered, then
+   migrate the repository's `.qvr` files and documentation with
+   `qvr migrate --from v<released> docs/ tests/ regression.qvr README.md`.
 
 Commit the feature changes first, then make a separate version and changelog
-preparation commit and open the pull request. The release tag comes only after
-merging and successful main-branch CI, as part of the authorized release.
-Development grammar preparation does not create a release tag. After the
-release is tagged, appending its schema and parser records its tagged
-historical snapshots.
+preparation commit and open the pull request. Preparing the release freezes the
+working grammar as the release's parser snapshot, pins the hop's target to the new
+release, and adds an identity hop from the release to `HEAD`. The release tag comes
+only after merging and successful main-branch CI, as part of the authorized release.
+The [grammar asset procedure](../developer/grammar-assets.md) describes each step.
 
 The migrators do not read the grammar history to perform a migration: they walk the
 parsed source. The history serves `--check` and the blame message.
