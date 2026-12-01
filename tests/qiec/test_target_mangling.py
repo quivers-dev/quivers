@@ -24,7 +24,7 @@ IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 # Every character class the spelling distinguishes: a letter, a digit, the
 # underscore, the separators, and the punctuation of instantiation paths.
-ALPHABET = ("a", "7", "_", ".", ":", "$", "(", ")", ",", "=", "#", ">", " ", "é")
+ALPHABET = ("a", "7", "_", ".", ":", "$", "(", ")", ",", "=", "#", ">", "?", "é")
 EXHAUSTIVE_LENGTH = 5
 SAMPLE_SIZE = 20000
 SEED = 505
@@ -105,6 +105,7 @@ def test_generated_site_paths_never_share_a_target_identifier() -> None:
         ("__helper", "__helper"),
         ("trailing_", "trailing_"),
         ("lib__arith___shift", "lib_____uu_____arith_____uuu_____shift"),
+        ("?Worlds:holds", "_____w_____Worlds___holds"),
         (
             "Discourse(Worlds.Boolean):fit.prior",
             "Discourse_____l_____Worlds__Boolean_____rm_____fit__prior",

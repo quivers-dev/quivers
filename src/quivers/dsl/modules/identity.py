@@ -71,6 +71,27 @@ class SourceModule(ModuleIdentity):
     kind: Literal["source_module"] = "source_module"
 
 
+HOLE_MARK = "?"
+"""Marks the display of a hole, so ``?Worlds`` never names a source module."""
+
+
+class HoleModule(ModuleIdentity):
+    """An unfilled hole of a package (``hole Worlds : WorldModel``).
+
+    Modules import a hole by its path like any module and are checked
+    against its signature; linking fills it, and a module that depends on
+    holes is then identified by the fillings it is linked with.
+
+    Attributes
+    ----------
+    path : tuple[str, ...]
+        The hole's module path's segments.
+    """
+
+    path: tuple[str, ...]
+    kind: Literal["hole_module"] = "hole_module"
+
+
 def module_display(identity: ModuleIdentity) -> str:
     """A module identity as people read it.
 
@@ -82,7 +103,8 @@ def module_display(identity: ModuleIdentity) -> str:
     Returns
     -------
     str
-        The dotted module path for a source module.
+        The dotted module path for a source module; ``?`` and the path for
+        a hole.
 
     Raises
     ------
@@ -91,6 +113,8 @@ def module_display(identity: ModuleIdentity) -> str:
     """
     if isinstance(identity, SourceModule):
         return ".".join(identity.path)
+    if isinstance(identity, HoleModule):
+        return HOLE_MARK + ".".join(identity.path)
     raise TypeError(f"no display for module identity {type(identity).__name__}")
 
 
@@ -135,6 +159,8 @@ def source_module(text: str) -> SourceModule:
 
 
 __all__ = [
+    "HOLE_MARK",
+    "HoleModule",
     "ModuleIdentity",
     "flat_name",
     "module_display",

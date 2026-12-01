@@ -35,7 +35,9 @@ from quivers.dsl.modules.graph import (
     visible_constructors,
 )
 from quivers.dsl.modules.identity import (
+    HOLE_MARK,
     ROOT_MODULE_NAME,
+    HoleModule,
     ModuleIdentity,
     SourceModule,
     flat_name,
@@ -261,6 +263,8 @@ __all__ = [
     "CheckedModule",
     "FileSystemLoader",
     "FlatProgram",
+    "HOLE_MARK",
+    "HoleModule",
     "InterfaceEntry",
     "LoadedModule",
     "MODULE_SUFFIX",

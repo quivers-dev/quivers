@@ -247,6 +247,7 @@ _ESCAPE_CODES: dict[str, str] = {
     "/": "q",
     ">": "g",
     "<": "t",
+    "?": "w",
 }
 _ESCAPE_DECODING: dict[str, str] = {code: char for char, code in _ESCAPE_CODES.items()}
 _HEX_OPEN = "U"
@@ -285,7 +286,7 @@ def target_identifier(name: str) -> str:
       for ``$``, ``l`` and ``r`` for the parentheses, ``c`` for ``,``,
       ``e`` for ``=``, ``h`` for ``#``, ``a`` for ``*``, ``p`` for a
       space, ``b`` and ``k`` for the brackets, ``q`` for ``/``, ``g`` and
-      ``t`` for ``>`` and ``<``, and ``U<hex>Z`` for any other character),
+      ``t`` for ``>`` and ``<``, ``w`` for ``?``, and ``U<hex>Z`` for any other character),
       and ``_____`` again.
 
     Every underscore run of the result therefore has a length that says
