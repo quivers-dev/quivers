@@ -823,7 +823,13 @@ class EGraph:
 
 
 def check_renaming_law(law: Equation, signature: Signature) -> None:
-    """Require a law the saturation backend can apply in both directions.
+    """Require a law the saturation backend can apply.
+
+    Both sides use the same metavariables (the law is regular), so equal
+    terms have the same free variables. Each side is either in Miller's
+    pattern fragment, with every metavariable applied to distinct bound
+    variables, or a bare metavariable; a law is applied only from a side
+    that is a constructor application, and at least one side is.
 
     Parameters
     ----------
@@ -835,17 +841,10 @@ def check_renaming_law(law: Equation, signature: Signature) -> None:
     Raises
     ------
     SaturationError
-        If a side is outside the pattern fragment, a metavariable is
-        applied to a term, or the sides use different metavariables; the
+        If the sides use different metavariables, both sides are bare
+        metavariables, or a side is outside the pattern fragment; the
         message names the law.
     """
-    for side in (law.left, law.right):
-        try:
-            check_miller_pattern(side, signature)
-        except PatternError as error:
-            raise SaturationError(
-                f"law {law.name!r} is outside the saturation backend: {error}"
-            ) from error
     left = {m.name for m in metavariables(law.left)}
     right = {m.name for m in metavariables(law.right)}
     if left != right:
@@ -854,6 +853,34 @@ def check_renaming_law(law: Equation, signature: Signature) -> None:
             f"law {law.name!r} is not regular: metavariable {missing[0]!r} occurs on "
             "one side only, so the two sides have different free variables"
         )
+    sides = [side for side in (law.left, law.right) if not _bare(side)]
+    if not sides:
+        raise SaturationError(
+            f"law {law.name!r} equates two metavariables and applies nowhere"
+        )
+    for side in sides:
+        try:
+            check_miller_pattern(side, signature)
+        except PatternError as error:
+            raise SaturationError(
+                f"law {law.name!r} is outside the saturation backend: {error}"
+            ) from error
+
+
+def _bare(side: PatternArgument) -> bool:
+    """Whether a side is a metavariable applied to nothing.
+
+    Parameters
+    ----------
+    side : PatternArgument
+        The side.
+
+    Returns
+    -------
+    bool
+        ``True`` for a bare metavariable.
+    """
+    return isinstance(side, Metavariable) and not side.args
 
 
 class CostModel(dx.Model):
@@ -969,6 +996,8 @@ class Saturation:
             for law in self.laws:
                 for forward in (True, False):
                     source = law.left if forward else law.right
+                    if _bare(source):
+                        continue
                     for ref in graph.roots():
                         for binding in graph.ematch(source, ref, 0, {}):
                             matches.append((law, forward, ref, binding))
