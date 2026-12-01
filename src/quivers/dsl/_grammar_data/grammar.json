@@ -44,6 +44,63 @@
       "members": [
         {
           "type": "SYMBOL",
+          "name": "_declaration"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "export_decl"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "exported_decl"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "import_decl"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "open_decl"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "test_decl"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "property_decl"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "example_decl"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "static_assert_decl"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "splice_decl"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "deriving_decl"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "pragma_outer"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "pragma_inner"
+        }
+      ]
+    },
+    "_declaration": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
           "name": "index_decl"
         },
         {
@@ -152,22 +209,6 @@
         },
         {
           "type": "SYMBOL",
-          "name": "export_decl"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "exported_decl"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "import_decl"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "open_decl"
-        },
-        {
-          "type": "SYMBOL",
           "name": "deduction_decl"
         },
         {
@@ -192,39 +233,7 @@
         },
         {
           "type": "SYMBOL",
-          "name": "test_decl"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "property_decl"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "example_decl"
-        },
-        {
-          "type": "SYMBOL",
           "name": "meta_decl"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "static_assert_decl"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "splice_decl"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "deriving_decl"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "pragma_outer"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "pragma_inner"
         }
       ]
     },
@@ -13047,8 +13056,17 @@
           "type": "FIELD",
           "name": "declaration",
           "content": {
-            "type": "SYMBOL",
-            "name": "_statement"
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "_declaration"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "import_decl"
+              }
+            ]
           }
         }
       ]

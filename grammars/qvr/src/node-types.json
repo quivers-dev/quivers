@@ -3790,10 +3790,6 @@
             "named": true
           },
           {
-            "type": "deriving_decl",
-            "named": true
-          },
-          {
             "type": "effect_decl",
             "named": true
           },
@@ -3811,18 +3807,6 @@
           },
           {
             "type": "encoder_decl",
-            "named": true
-          },
-          {
-            "type": "example_decl",
-            "named": true
-          },
-          {
-            "type": "export_decl",
-            "named": true
-          },
-          {
-            "type": "exported_decl",
             "named": true
           },
           {
@@ -3866,27 +3850,11 @@
             "named": true
           },
           {
-            "type": "open_decl",
-            "named": true
-          },
-          {
             "type": "pattern_synonym_decl",
             "named": true
           },
           {
-            "type": "pragma_inner",
-            "named": true
-          },
-          {
-            "type": "pragma_outer",
-            "named": true
-          },
-          {
             "type": "program_decl",
-            "named": true
-          },
-          {
-            "type": "property_decl",
             "named": true
           },
           {
@@ -3926,19 +3894,7 @@
             "named": true
           },
           {
-            "type": "splice_decl",
-            "named": true
-          },
-          {
-            "type": "static_assert_decl",
-            "named": true
-          },
-          {
             "type": "string_graph_decl",
-            "named": true
-          },
-          {
-            "type": "test_decl",
             "named": true
           }
         ]

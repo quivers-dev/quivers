@@ -44,31 +44,33 @@ signature Lam (E, T)
     (signature_constructors
       (constructor_decl
         (identifier)
-        (identifier)
+        (constructor_argument
+          (identifier))
+        (constructor_argument
+          (identifier))
+        (identifier))
+      (constructor_decl
         (identifier)
         (identifier))
       (constructor_decl
         (identifier)
-        (identifier)))
-    (signature_binders
-      (binder_decl
-        (identifier)
-        (binder_var_decl
-          (identifier)
-          (identifier))
-        (binder_arg_decl
-          (identifier)
+        (constructor_argument
+          (argument_variable
+            (identifier)
+            (identifier))
           (identifier))
         (identifier))
-      (binder_decl
+      (constructor_decl
         (identifier)
-        (binder_var_decl
-          (identifier)
-          (identifier)
-          (identifier)
-          (identifier))
-        (binder_arg_decl
-          (identifier)
+        (constructor_argument
+          (argument_variable
+            (identifier)
+            (identifier)))
+        (constructor_argument
+          (argument_variable
+            (identifier)
+            (identifier)
+            (identifier))
           (identifier))
         (identifier)))
     (signature_vertex_kinds
@@ -129,6 +131,57 @@ signature Lambda
 
 ---
 
+(source_file
+  (signature_decl
+    (identifier)
+    (signature_sorts
+      (sort_decl
+        (identifier)
+        (sort_kind))
+      (sort_decl
+        (identifier)
+        (sort_kind)))
+    (signature_constructors
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (argument_variable
+            (identifier)
+            (identifier))
+          (identifier))
+        (identifier))
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (identifier))
+        (constructor_argument
+          (argument_variable
+            (identifier)
+            (identifier))
+          (identifier))
+        (identifier))
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (identifier))
+        (constructor_argument
+          (argument_variable
+            (identifier)
+            (identifier))
+          (argument_variable
+            (identifier)
+            (identifier))
+          (identifier))
+        (identifier))
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (argument_variable
+            (identifier)
+            (identifier))
+          (identifier))
+        (identifier)))))
+
 ==================
 signature equations and oriented rules
 ==================
@@ -151,6 +204,115 @@ signature Lambda
 
 ---
 
+(source_file
+  (signature_decl
+    (identifier)
+    (signature_sorts
+      (sort_decl
+        (identifier)
+        (sort_kind)))
+    (signature_constructors
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (argument_variable
+            (identifier)
+            (identifier))
+          (identifier))
+        (identifier))
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (identifier))
+        (constructor_argument
+          (identifier))
+        (identifier))
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (identifier))
+        (constructor_argument
+          (identifier))
+        (identifier))
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (identifier))
+        (identifier))
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (identifier))
+        (constructor_argument
+          (argument_variable
+            (identifier)
+            (identifier))
+          (argument_variable
+            (identifier)
+            (identifier))
+          (identifier))
+        (identifier)))
+    (signature_equations
+      (option_block
+        (option_entry
+          (identifier)
+          (identifier)))
+      (equation_decl
+        (identifier)
+        (object_term_application
+          (identifier)
+          (object_term_application
+            (identifier)
+            (object_term_abstraction
+              (identifier)
+              (object_term_instantiation
+                (identifier)
+                (identifier))))
+          (identifier))
+        (object_term_instantiation
+          (identifier)
+          (identifier)))
+      (equation_decl
+        (identifier)
+        (object_term_application
+          (identifier)
+          (object_term_application
+            (identifier)
+            (identifier)
+            (identifier)))
+        (identifier))
+      (equation_decl
+        (identifier)
+        (object_term_application
+          (identifier)
+          (object_term_application
+            (identifier)
+            (identifier)
+            (identifier))
+          (object_term_abstraction
+            (identifier)
+            (identifier)
+            (object_term_instantiation
+              (identifier)
+              (identifier)
+              (identifier))))
+        (object_term_instantiation
+          (identifier)
+          (identifier)
+          (identifier)))
+      (equation_decl
+        (identifier)
+        (object_term_application
+          (identifier)
+          (object_term_abstraction
+            (identifier)
+            (object_term_application
+              (identifier)
+              (identifier)
+              (identifier))))
+        (identifier))
+      (termination_assumption))))
+
 ==================
 judgment with modes and rules
 ==================
@@ -162,3 +324,98 @@ judgment Ty(ctx : Context[Type] in, t : Term in, ty : Type out)
     rule id[a] : |- Ty(ctx, Const("id"), Arr(a, a)) #[weight=0.5]
 
 ---
+
+(source_file
+  (judgment_decl
+    (identifier)
+    (judgment_argument
+      (identifier)
+      (judgment_sort
+        (identifier)
+        (identifier)))
+    (judgment_argument
+      (identifier)
+      (judgment_sort
+        (identifier)))
+    (judgment_argument
+      (identifier)
+      (judgment_sort
+        (identifier)))
+    (judgment_rule
+      (identifier)
+      (object_term_application
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier))
+      (object_term_application
+        (identifier)
+        (identifier)
+        (object_term_application
+          (identifier)
+          (identifier))
+        (identifier)))
+    (judgment_rule
+      (identifier)
+      (object_term_application
+        (identifier)
+        (context_extension
+          (identifier)
+          (context_entry
+            (identifier)
+            (identifier)))
+        (identifier)
+        (identifier))
+      (object_term_application
+        (identifier)
+        (identifier)
+        (object_term_application
+          (identifier)
+          (object_term_abstraction
+            (identifier)
+            (identifier)))
+        (object_term_application
+          (identifier)
+          (identifier)
+          (identifier))))
+    (judgment_rule
+      (identifier)
+      (object_term_application
+        (identifier)
+        (identifier)
+        (identifier)
+        (object_term_application
+          (identifier)
+          (identifier)
+          (identifier)))
+      (object_term_application
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier))
+      (object_term_application
+        (identifier)
+        (identifier)
+        (object_term_application
+          (identifier)
+          (identifier)
+          (identifier))
+        (identifier)))
+    (judgment_rule
+      (identifier)
+      (identifier)
+      (object_term_application
+        (identifier)
+        (identifier)
+        (object_term_application
+          (identifier)
+          (string))
+        (object_term_application
+          (identifier)
+          (identifier)
+          (identifier)))
+      (lexicon_pragma
+        (pragma_entry
+          (identifier)
+          (signed_number
+            (float)))))))

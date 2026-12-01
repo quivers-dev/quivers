@@ -78,6 +78,7 @@ module.exports = grammar({
   word: $ => $.identifier,
 
   conflicts: $ => [
+    [$._qiec_type_expr, $.qiec_effectful_function_type],
     [$._program_static_arguments, $.option_entry],
     [$._program_static_arguments, $.object_atom],
     [$.qiec_constructor_value, $.let_var],
@@ -107,6 +108,7 @@ module.exports = grammar({
       $.scoped_operation_decl,
       $.handler_decl,
       $.computation_decl,
+      $.record_decl,
       $.pattern_synonym_decl,
       $.interpretation_decl,
       $.relation_decl,
@@ -521,6 +523,24 @@ module.exports = grammar({
       $._indent,
       field('body', $._qiec_computation),
       $._dedent,
+      optional(seq(
+        'where',
+        $._newline,
+        $._indent,
+        repeat1(choice(field('locals', $.computation_decl), $._newline)),
+        $._dedent,
+      )),
+    ),
+
+    /* ``record WorldModel {facts : Facts, prior : Real}`` names a record
+     * type; the brackets bind the row and type variables it is over. */
+    record_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'record',
+      field('name', $.identifier),
+      optional(field('binders', $.qiec_static_telescope)),
+      field('type', $.qiec_record_type),
+      $._newline,
     ),
 
     // A closed interpretation names existing computations for the
@@ -735,12 +755,25 @@ module.exports = grammar({
       $.qiec_type_binder,
       $.qiec_index_binder,
       $.qiec_effect_binder,
+      $.qiec_row_predicate,
     ),
+
+    /* ``r ++ s ~ t`` states that the disjoint rows ``r`` and ``s`` make up
+     * ``t``; ``{l : T} <= r`` that every entry of the left row is in ``r``. */
+    qiec_row_predicate: $ => seq(
+      field('left', $._qiec_row_operand),
+      choice(
+        seq('++', field('right', $._qiec_row_operand), '~', field('result', $._qiec_row_operand)),
+        seq('<=', field('larger', $._qiec_row_operand)),
+      ),
+    ),
+
+    _qiec_row_operand: $ => choice($.identifier, $.qiec_record_type),
 
     qiec_type_binder: $ => seq(
       field('name', $.identifier),
       ':',
-      field('kind', $.qiec_type_kind),
+      field('kind', choice($.qiec_type_kind, $.qiec_row_kind)),
     ),
 
     qiec_effect_binder: $ => seq(
@@ -758,6 +791,7 @@ module.exports = grammar({
     qiec_index_telescope: $ => bracketedList($, '(', field('binders', $.qiec_index_binder), ')'),
 
     qiec_type_kind: _ => 'Type',
+    qiec_row_kind: _ => 'Row',
     qiec_effect_kind: _ => 'Effect',
 
     qiec_index_sort: $ => choice(
@@ -779,10 +813,32 @@ module.exports = grammar({
 
     _qiec_type_expr: $ => choice(
       $.qiec_function_type,
+      $.qiec_effectful_function_type,
       $.qiec_product_type,
       $.qiec_type_application,
       $.qiec_type_name,
       $.qiec_type_paren,
+      $.qiec_record_type,
+      $.qiec_variant_type,
+    ),
+
+    /* Records and variants share one row syntax: entries ``label : T``,
+     * where a bare label carries ``Unit``, and an optional tail ``| r``. */
+    qiec_record_type: $ => seq('{', optional($._qiec_row), '}'),
+    qiec_variant_type: $ => seq('<', optional($._qiec_row), '>'),
+
+    _qiec_row: $ => choice(
+      seq(
+        field('fields', $.qiec_row_field),
+        repeat(seq(',', field('fields', $.qiec_row_field))),
+        optional(seq('|', field('tail', $.identifier))),
+      ),
+      seq('|', field('tail', $.identifier)),
+    ),
+
+    qiec_row_field: $ => seq(
+      field('label', $.identifier),
+      optional(seq(':', field('type', $._qiec_type_expr))),
     ),
 
     /* A non-arrow, non-product type factor. Declaration signatures use this
@@ -794,6 +850,8 @@ module.exports = grammar({
       $.qiec_type_application,
       $.qiec_type_name,
       $.qiec_type_paren,
+      $.qiec_record_type,
+      $.qiec_variant_type,
     ),
 
     qiec_function_type: $ => prec.right(1, seq(
@@ -801,6 +859,15 @@ module.exports = grammar({
       '->',
       field('result', $._qiec_type_expr),
     )),
+
+    /* ``A -> B !{e}``: the row is what applying the function performs. In a
+     * computation's result position the row after an arrow may instead be
+     * the computation's own; the parser keeps both readings until one
+     * fails, so ``: A -> B !{} =`` is a pure function result. */
+    qiec_effectful_function_type: $ => seq(
+      field('function', $.qiec_function_type),
+      field('row', $.qiec_effect_row),
+    ),
 
     qiec_product_type: $ => prec.left(2, seq(
       field('left', $._qiec_type_expr),
@@ -2620,6 +2687,9 @@ module.exports = grammar({
       $.let_list,
       $.let_factor,
       $.let_lambda,
+      $.let_record,
+      $.let_injection,
+      $.let_case_value,
       $.let_string,
       $.let_bool,
       $.let_unit,
@@ -2637,6 +2707,59 @@ module.exports = grammar({
       commaSep1(field('items', $._let_arith)),
       optional(','),
       ')',
+    ),
+
+    /* ``{l = v, m = w}`` builds a record; ``{x with l = v}`` extends ``x``
+     * by fields it lacks. */
+    let_record: $ => seq(
+      '{',
+      optional(choice(
+        commaSep1(field('fields', $.let_record_field)),
+        seq(field('base', $._let_arith), 'with', commaSep1(field('fields', $.let_record_field))),
+      )),
+      '}',
+    ),
+
+    let_record_field: $ => seq(
+      field('label', $.identifier),
+      '=',
+      field('value', $._let_arith),
+    ),
+
+    /* ``<l = v>`` injects ``v`` into the alternative ``l``; ``<l>`` injects
+     * ``unit``. The payload is a name, a literal, a record, or a
+     * parenthesized expression, so ``>`` closes the injection. */
+    let_injection: $ => seq(
+      '<',
+      field('label', $.identifier),
+      optional(seq('=', field('payload', choice(
+        $.let_var,
+        $.let_literal,
+        $.let_paren,
+        $.let_tuple,
+        $.let_string,
+        $.let_bool,
+        $.let_unit,
+        $.let_record,
+      )))),
+      '>',
+    ),
+
+    /* ``case { l(x) => e, m => f }`` is a function on a variant, one branch
+     * per alternative; two such functions on disjoint rows combine with
+     * ``++``. */
+    let_case_value: $ => seq(
+      'case',
+      '{',
+      commaSep1(field('branches', $.let_case_branch)),
+      '}',
+    ),
+
+    let_case_branch: $ => seq(
+      field('label', $.identifier),
+      optional(seq('(', field('binder', $.identifier), ')')),
+      '=>',
+      field('body', $._let_arith),
     ),
 
     let_bool: _ => choice('true', 'false'),
@@ -2720,12 +2843,12 @@ module.exports = grammar({
       )),
       prec.left(PREC.let_add, seq(
         field('left', $._let_arith),
-        field('op', choice('+', '-')),
+        field('op', choice('+', '-', '++')),
         field('right', $._let_arith),
       )),
       prec.left(PREC.let_mul, seq(
         field('left', $._let_arith),
-        field('op', choice('*', '/', '%')),
+        field('op', choice('*', '/', '%', '\\')),
         field('right', $._let_arith),
       )),
     ),
