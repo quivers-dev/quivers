@@ -96,6 +96,9 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("computation_spec", "name"): "computation",
     ("deduction_spec", "name"): "deduction",
     ("module_decl", "name"): "module",
+    ("theory_decl", "name"): "theory",
+    ("view_decl", "name"): "view",
+    ("model_decl", "name"): "model",
 }
 
 #: Declaration kinds whose values support member access: a morphism takes
@@ -224,6 +227,22 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("encoder_var_init", "var_sort"),
         ("encoder_var_init", "annot_sort"),
         ("encoder_var_init", "ty"),
+        # A theory's sorts, operations, and parameters, a view's mappings,
+        # and a model's interpreted symbols are members of the theory,
+        # named bare inside it, in the views from it, and in its models.
+        ("theory_parameter", "name"),
+        ("theory_sorts", "names"),
+        ("theory_operation", "name"),
+        ("theory_operation", "inputs"),
+        ("theory_operation", "output"),
+        ("theory_argument", "parameter"),
+        ("theory_rename", "source"),
+        ("theory_rename", "target"),
+        ("theory_hiding", "names"),
+        ("view_mapping", "source"),
+        ("view_mapping", "target"),
+        ("view_assumption", "equations"),
+        ("model_interpretation", "symbol"),
     }
 )
 
@@ -374,6 +393,22 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("string_graph_factor", "relation"),
         ("string_graph_factor", "scope"),
         ("string_graph_variable", "alphabet"),
+        ("theory_argument", "theory"),
+        ("theory_argument", "view"),
+        ("theory_decl", "value"),
+        ("theory_hiding", "theory"),
+        ("theory_include", "theory"),
+        ("theory_instantiation", "theory"),
+        ("theory_parameter", "theory"),
+        ("theory_renaming", "theory"),
+        ("theory_sum", "shared"),
+        ("theory_sum", "summands"),
+        ("view_decl", "codomain"),
+        ("view_decl", "domain"),
+        ("model_decl", "source"),
+        ("model_decl", "theory"),
+        ("model_decl", "view"),
+        ("model_interpretation", "value"),
     }
 )
 
@@ -388,9 +423,12 @@ CLOSED_KINDS: frozenset[str] = frozenset(
     }
 )
 
-#: Fields of a deduction header that belong to its private language.
+#: Fields of a declaration that belong to its private language: a deduction
+#: header's options, and the members of a theory or a view.
 _CLOSED_FIELDS: dict[str, frozenset[str]] = {
     "deduction_decl": frozenset({"options"}),
+    "theory_decl": frozenset({"sorts", "operations", "equations"}),
+    "view_decl": frozenset({"mappings", "assumptions"}),
 }
 
 #: Nodes whose binders (found in the first fields) are visible in the
