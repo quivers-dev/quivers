@@ -1162,6 +1162,52 @@ def instantiate_effect(
     return RowEntry(instance=instance, effect=effect)
 
 
+def tunneled_instance(instance: EffectInstanceId) -> EffectInstanceId:
+    """The row entry of requests to an instance that tunnel past one handler.
+
+    A `Mask` of ``instance`` routes its body's requests past the innermost
+    handler of the instance. Its row records them under this derived
+    identity, so the handler they skip does not discharge them; that
+    handler's installation then restores the identity, and the next
+    handler out sees them as requests to ``instance``.
+
+    Parameters
+    ----------
+    instance : EffectInstanceId
+        The masked instance.
+
+    Returns
+    -------
+    EffectInstanceId
+        The identity its tunneled requests carry in a row.
+    """
+    return EffectInstanceId.derive("tunnel", str(instance))
+
+
+def restore_tunneled(row: EffectRow, instance: EffectInstanceId) -> EffectRow:
+    """Give requests that tunneled past a handler their instance back.
+
+    Parameters
+    ----------
+    row : EffectRow
+        The residual row of a handler installation for ``instance``.
+    instance : EffectInstanceId
+        The handled instance.
+
+    Returns
+    -------
+    EffectRow
+        The row with every entry of ``tunneled_instance(instance)`` renamed
+        to ``instance``.
+    """
+    tunneled = tunneled_instance(instance)
+    if not row.contains(tunneled):
+        return row
+    restored = row.without(tunneled)
+    entry = next(item for item in row.entries if item.instance == tunneled)
+    return restored.add(RowEntry(instance=instance, effect=entry.effect))
+
+
 def render_instance(
     identity: EffectInstanceId, names: Mapping[EffectInstanceId, str] | None = None
 ) -> str:
@@ -1258,6 +1304,8 @@ __all__ = [
     "instantiate_effect",
     "render_instance",
     "render_row",
+    "restore_tunneled",
+    "tunneled_instance",
     "unify_effect_rows",
 ]
 

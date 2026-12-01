@@ -115,6 +115,7 @@ from quivers.qiec.terms import (
     LetValue,
     LiteralValue,
     Local,
+    Mask,
     NewInstance,
     Perform,
     PrimitiveApplication,
@@ -170,6 +171,7 @@ type ObstacleKind = Literal[
     "growth",
     "address",
     "resumption-grade",
+    "tunnel",
 ]
 """What stops a handler from being discharged."""
 
@@ -195,7 +197,8 @@ class DischargeObstacle(QiecModel):
         ``"resumption-grade"`` means discharge cannot preserve a clause's
         usage check or the runtime's copy permission. Several shots can
         reach the same unspent one-shot token, and a captured opaque
-        sampleable can require permission to copy.
+        sampleable can require permission to copy. ``"tunnel"`` is a mask
+        whose skipped handler is not compiled by evidence passing.
     reason
         The obstacle as a clause naming the handler and the clause, to
         follow "the computation".
@@ -706,7 +709,7 @@ def _subterms(term: Computation) -> tuple[Computation, ...]:
             pending.extend((item.otherwise, item.then))
         elif isinstance(item, Case):
             pending.extend(branch.body for branch in item.branches)
-        elif isinstance(item, NewInstance | WithTraceAddresses):
+        elif isinstance(item, NewInstance | WithTraceAddresses | Mask):
             pending.append(item.body)
     return tuple(found)
 
@@ -1878,6 +1881,13 @@ class _Discharger:
                     "address",
                     "enters an already discharged region whose restored addresses "
                     "would cross a new handler boundary",
+                    self.owner.origin,
+                )
+            elif isinstance(term, Mask):
+                raise _Undischarged(
+                    "tunnel",
+                    "routes requests that reach it through an open row past a "
+                    "handler that is not compiled by evidence passing",
                     self.owner.origin,
                 )
             else:  # pragma: no cover - closed union

@@ -66,6 +66,7 @@ type _ObstacleKind = Literal[
     "growth",
     "address",
     "resumption-grade",
+    "tunnel",
 ]
 
 

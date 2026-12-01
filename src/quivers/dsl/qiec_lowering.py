@@ -113,6 +113,7 @@ from quivers.dsl._row_elaboration import _RowElaboration
 from quivers.dsl.ast_nodes.rows import QiecRecordDecl, QiecRowKind, QiecRowPredicate
 from quivers.qiec.kinds import DATA_ROW
 from quivers.qiec.module import row_theory
+from quivers.qiec.tunneling import tunnel_body
 from quivers.qiec.types import RecordType, VariantType
 from quivers.dsl.latent_weights import LatentWeightsError, expand_latent_weights
 from quivers.dsl.program_elaboration import (
@@ -3193,6 +3194,11 @@ class _Elaborator(
                 ),
                 predicates=predicates,
             )
+            try:
+                body = tunnel_body(computation.type, parameters, body)
+            except KernelError as error:
+                self._fail_kernel(declaration.body, error, fallback="qiec-tunnel")
+            computation = computation.with_(body=body)
             try:
                 actual = infer_computation(body, self.registry, context)
             except (KernelError, TypeError, ValueError, dx.ValidationError) as error:

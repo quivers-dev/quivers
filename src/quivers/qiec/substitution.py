@@ -56,6 +56,7 @@ from quivers.qiec.terms import (
     LogDensity,
     LogMass,
     ConditionalValue,
+    Mask,
     NewInstance,
     Perform,
     PrimitiveApplication,
@@ -1144,7 +1145,8 @@ def substitute_computation(
             | Apply
             | VariantCase
             | VariantSplit
-            | LetRec,
+            | LetRec
+            | Mask,
         )
         and not substitution.types
         and not substitution.indices
@@ -1253,6 +1255,11 @@ def substitute_computation(
                 substitute_value(argument, substitution)
                 for argument in computation.arguments
             ),
+        )
+    if isinstance(computation, Mask):
+        return Mask(
+            instance=computation.instance,
+            body=substitute_computation(computation.body, substitution),
         )
     if isinstance(computation, NewInstance):
         return NewInstance(

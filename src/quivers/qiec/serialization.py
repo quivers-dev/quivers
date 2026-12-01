@@ -332,6 +332,7 @@ from quivers.qiec.terms import (
     InstanceAddress,
     WithTraceAddresses,
     NewInstance,
+    Mask,
     Resume,
     AttachmentRef,
     Bind,
@@ -680,6 +681,7 @@ _NODE_CLASSES = (
     WithTraceAddresses,
     Resume,
     NewInstance,
+    Mask,
     # rows, records, variants, and functions
     DataRowKind,
     RowField,

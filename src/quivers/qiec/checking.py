@@ -36,6 +36,8 @@ from quivers.qiec.effects import (
     RowEntry,
     render_instance,
     render_row,
+    restore_tunneled,
+    tunneled_instance,
 )
 from quivers.qiec.coverage import (
     BranchPattern,
@@ -119,6 +121,7 @@ from quivers.qiec.terms import (
     _INSTANCE_ADDRESS,
     _RETURN_ADDRESS,
     Resume,
+    Mask,
     NewInstance,
     Call,
     AttachmentRef,
@@ -1917,7 +1920,7 @@ def _computation_static_scopes(computation: Computation) -> tuple[StaticScopeId,
             | Resume,
         ):
             continue
-        if isinstance(term, NewInstance | WithTraceAddresses):
+        if isinstance(term, NewInstance | WithTraceAddresses | Mask):
             pending.append(term.body)
         elif isinstance(term, Bind):
             pending.append(term.then)
@@ -3753,10 +3756,13 @@ def _infer_computation(
             raise KernelError(
                 f"handler {handler.name!r} does not match the lexical effect instance"
             )
-        residual = (
-            inner.effects.without(computation.instance)
-            if handler.total
-            else inner.effects
+        residual = restore_tunneled(
+            (
+                inner.effects.without(computation.instance)
+                if handler.total
+                else inner.effects
+            ),
+            computation.instance,
         )
         return _checked_computation_type(
             residual.union(introduced),
@@ -3770,6 +3776,8 @@ def _infer_computation(
         return _infer_pure_application(computation, registry, context)
     if isinstance(computation, NewInstance):
         return _infer_new_instance(computation, registry, context)
+    if isinstance(computation, Mask):
+        return _infer_mask(computation, registry, context)
     if isinstance(computation, Resume):
         return _infer_resume(computation, registry, context)
     if isinstance(computation, Apply | VariantCase | VariantSplit | LetRec):
@@ -4137,6 +4145,46 @@ def _infer_new_instance(
         registry,
         context,
     )
+
+
+def _infer_mask(
+    mask: Mask,
+    registry: KernelRegistry,
+    context: CheckContext,
+) -> ComputationType:
+    """Check a mask: its body's requests to the instance tunnel outward.
+
+    Parameters
+    ----------
+    mask : Mask
+        The mask to check.
+    registry : KernelRegistry
+        Registry the body is resolved against.
+    context : CheckContext
+        Scope the mask occurs in.
+
+    Returns
+    -------
+    ComputationType
+        The body's type, with its explicit requests to the instance
+        recorded under `tunneled_instance`, so the handler they skip does
+        not discharge them and restores them for the next one out. A
+        request that reaches the instance through an open tail stays in
+        the tail.
+
+    Raises
+    ------
+    KernelError
+        If the body does not check.
+    """
+    inner = _infer_computation(mask.body, registry, context)
+    effect = inner.effects.lookup(mask.instance)
+    if effect is None:
+        return inner
+    tunneled = inner.effects.without(mask.instance).add(
+        RowEntry(instance=tunneled_instance(mask.instance), effect=effect)
+    )
+    return _checked_computation_type(tunneled, inner.result, registry, context)
 
 
 def _predicate_rows(predicate: RowPredicate) -> tuple[TypeRow, ...]:
@@ -4730,7 +4778,7 @@ def resumption_use(computation: Computation) -> ResumptionUse:
         return NEVER
     if isinstance(computation, Bind):
         return resumption_use(computation.first).then(resumption_use(computation.then))
-    if isinstance(computation, NewInstance | WithTraceAddresses):
+    if isinstance(computation, NewInstance | WithTraceAddresses | Mask):
         return resumption_use(computation.body)
     if isinstance(computation, Handle):
         # A `resume` inside a handled computation still names this

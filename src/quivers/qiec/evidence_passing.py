@@ -466,6 +466,26 @@ def _innermost(
     return -1, None
 
 
+def _evidence_instances(environment: _Environment) -> frozenset[EffectInstanceId]:
+    """The instances whose next handler, past every mask, is evidence.
+
+    Parameters
+    ----------
+    environment : _Environment
+        The scopes in force, outermost first.
+
+    Returns
+    -------
+    frozenset[EffectInstanceId]
+        Each instance a request would find evidence for.
+    """
+    return frozenset(
+        scope.instance
+        for scope in environment
+        if isinstance(_innermost(environment, scope.instance)[1], _Evidence)
+    )
+
+
 def _answering(
     environment: _Environment, instance: EffectInstanceId, operation: OperationId
 ) -> _Evidence | None:
@@ -723,14 +743,7 @@ class _Compiler:
                 branches=tuple(
                     branch.with_(body=self._compile(branch.body, environment, fresh))
                     for branch in term.branches
-                ),
-                rest=(
-                    None
-                    if term.rest is None
-                    else term.rest.with_(
-                        body=self._compile(term.rest.body, environment, fresh)
-                    )
-                ),
+                )
             )
         if isinstance(term, VariantSplit):
             return term.with_(
@@ -795,6 +808,8 @@ class _Compiler:
         for function in functions:
             if isinstance(function.result_type, FunctionType):
                 rows.append(function.result_type.effects)
+        if isinstance(term, Call):
+            rows.append(EffectRow(tail=term.effects.tail))
         for row in rows:
             for entry in row.entries:
                 position, scope = _innermost(environment, entry.instance)
@@ -803,6 +818,14 @@ class _Compiler:
                         f"applies a function value that requests `{entry.instance}`, "
                         f"which the handler `{scope.handler.name}` would answer as evidence"
                     )
+            if row.tail is not None:
+                for instance in _evidence_instances(environment):
+                    if instance not in row.tail.lacks:
+                        raise _NotPassable(
+                            f"reaches instance `{instance}`, which is compiled to "
+                            f"evidence, through the open row `{row.tail.name}`, whose "
+                            f"requests are known only where it is instantiated"
+                        )
 
     def _inline(
         self, request: EffectRequest, evidence: _Evidence, fresh: _LocalNames

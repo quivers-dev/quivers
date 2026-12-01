@@ -95,6 +95,7 @@ from quivers.qiec.terms import (
     LogDensity,
     LogMass,
     ConditionalValue,
+    Mask,
     NewInstance,
     Perform,
     PrimitiveApplication,
@@ -1430,6 +1431,19 @@ class _InstanceFrame(ContinuationFrame):
         return DynamicAddressFrame(scope="instance", key=self.serial)
 
 
+class _MaskFrame(ContinuationFrame):
+    """A stack frame routing one instance's requests past a handler.
+
+    Parameters
+    ----------
+    instance
+        The masked instance. A request to it searching outward through
+        this frame skips the next handler of the instance it meets.
+    """
+
+    instance: EffectInstanceId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
 class _ClauseFrame(ContinuationFrame):
     """A stack frame beneath an authored clause body while it runs.
 
@@ -1539,6 +1553,7 @@ type _Frame = (
     | _PureFrame
     | _RestoredTraceAddresses
     | _InstanceFrame
+    | _MaskFrame
     | _ClauseFrame
     | _AnswerFrame
     | _PathFrame
@@ -1553,6 +1568,7 @@ _FRAME_CLASSES = (
     _PureFrame,
     _RestoredTraceAddresses,
     _InstanceFrame,
+    _MaskFrame,
     _ClauseFrame,
     _AnswerFrame,
     _PathFrame,
@@ -3734,7 +3750,7 @@ class Evaluator:
                         )
                     env = Scope.of(frame.environment)
                     continue
-                if isinstance(frame, _RestoredTraceAddresses):
+                if isinstance(frame, _RestoredTraceAddresses | _MaskFrame):
                     continue
                 if isinstance(frame, _InstanceFrame):
                     if self.trace_hook is not None:
@@ -4114,6 +4130,10 @@ class Evaluator:
                 )
                 current = current.body
                 continue
+            if isinstance(current, Mask):
+                stack.append(_MaskFrame(instance=current.instance))
+                current = current.body
+                continue
             if isinstance(current, NewInstance):
                 self._instance_serial += 1
                 serial = self._instance_serial
@@ -4472,12 +4492,24 @@ class Evaluator:
             no body or the wrong arity.
         """
         index = search_index
+        skipped = 0
         while index >= 0:
             frame = stack[index]
+            if isinstance(frame, _MaskFrame) and frame.instance == request.instance:
+                skipped += 1
+                index -= 1
+                continue
             if (
                 not isinstance(frame, _HandlerFrame)
                 or frame.instance != request.instance
             ):
+                index -= 1
+                continue
+            if skipped:
+                # A mask between the request and this handler routes the
+                # request past it, as a tunnel past a handler the code
+                # that installed it was never given this request for.
+                skipped -= 1
                 index -= 1
                 continue
             handler = frame.handler

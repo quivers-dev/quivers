@@ -60,6 +60,7 @@ from quivers.qiec.kinds import (
     validate_telescope,
 )
 from quivers.qiec.rows import RowPredicate, RowTheory, row_of
+from quivers.qiec.tunneling import check_tunneling
 from quivers.qiec.terms import (
     ApplyPure,
     Lambda,
@@ -76,6 +77,7 @@ from quivers.qiec.terms import (
     If,
     InstanceAddress,
     Local,
+    Mask,
     NewInstance,
     Perform,
     WithTraceAddresses,
@@ -511,7 +513,7 @@ def _structural_children(term: Computation) -> tuple[Computation, ...]:
         nested = tuple(branch.body for branch in term.branches)
     elif isinstance(term, If):
         nested = (term.then, term.otherwise)
-    elif isinstance(term, NewInstance | WithTraceAddresses):
+    elif isinstance(term, NewInstance | WithTraceAddresses | Mask):
         nested = (term.body,)
     elif isinstance(term, VariantCase):
         nested = tuple(branch.body for branch in term.branches)
@@ -988,6 +990,12 @@ def _recheck_bodies(module: QiecModule, registry: KernelRegistry) -> None:
         )
         for parameter in computation.parameters:
             registry.validate_type(parameter.type)
+        check_tunneling(
+            computation.type,
+            computation.parameters,
+            computation.body,
+            subject=f"computation {computation.name!r}",
+        )
         actual = _infer_named_body(computation, registry)
         expected = computation.type
         description = "type"

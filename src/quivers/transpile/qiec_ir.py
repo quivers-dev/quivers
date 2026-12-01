@@ -2868,14 +2868,19 @@ def project_for_target(
     ------
     UnsupportedConstruct
         If the selected graph needs a native pure application with no target
-        representation, or an unsupported outcome operation.
+        representation, a mask that evidence passing did not compile away
+        (no target routes a request past a handler), or an unsupported
+        outcome operation.
     """
     supported = capabilities or capabilities_for_target(target)
     module = first_order_module(module)
     _refuse_outcome_projection(module, target)
     selected = _target_discharge(module, discharged, target, supported)
     projected = module if selected is None else selected.module
-    unsupported = _pure_application_refusals(projected)
+    unsupported = [
+        *_pure_application_refusals(projected),
+        *_tunnel_refusals(projected),
+    ]
     if unsupported:
         raise UnsupportedConstruct(f"qvr-{target.removeprefix('qvr-')}", unsupported)
     if selected is None:
@@ -2901,6 +2906,31 @@ def _pure_application_refusals(module: QiecModule) -> list[str]:
         f"qiec:capability:pure-application:{name}"
         for name, body in bodies
         if any(isinstance(term, tm.ApplyPure) for term in _subterms(body))
+    ]
+
+
+def _tunnel_refusals(module: QiecModule) -> list[str]:
+    """Name the computations of a target projection that keep a mask.
+
+    A mask routes a request past the innermost handler of its instance.
+    Evidence passing compiles a mask over a tail-resumptive handler away;
+    no target renders one that remains.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The projection.
+
+    Returns
+    -------
+    list[str]
+        One ``qiec:capability:tunnel:<computation>`` kind per computation
+        whose body keeps a mask.
+    """
+    return [
+        f"qiec:capability:tunnel:{item.name}"
+        for item in module.computations
+        if any(isinstance(term, tm.Mask) for term in _subterms(item.body))
     ]
 
 
