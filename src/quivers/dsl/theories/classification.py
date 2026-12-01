@@ -50,7 +50,12 @@ from quivers.gat.engine import Json
 from quivers.dsl.theories.algebra import term_operations
 from quivers.dsl.theories.carriers import render_value
 from quivers.dsl.theories.models import MAX_ELEMENTS
-from quivers.dsl.theories.presentation import operations_of, restricted, sorts_of, with_laws
+from quivers.dsl.theories.presentation import (
+    operations_of,
+    restricted,
+    sorts_of,
+    with_laws,
+)
 from quivers.dsl.theories.values import (
     CheckedModel,
     Classification,
@@ -283,7 +288,9 @@ def _holds_in(
     return all(isinstance(o, Discharged | Derivable) for o in checked.obligations)
 
 
-def _sort_of(term: Json, ops: dict[str, tuple[tuple[str, ...], tuple[str, ...], str]]) -> str | None:
+def _sort_of(
+    term: Json, ops: dict[str, tuple[tuple[str, ...], tuple[str, ...], str]]
+) -> str | None:
     """The sort of a serialized term applying an operation.
 
     Parameters
@@ -330,7 +337,7 @@ def classify(
     new_ops = set(ext_ops) - base_ops
     base_laws = set(base.names("eq", "rule"))
     laws = [
-        _Law(name=entry["name"], lhs=entry["lhs"], rhs=entry["rhs"])
+        _Law(name=str(entry["name"]), lhs=entry["lhs"], rhs=entry["rhs"])
         for entry in (*extension.theory.eqs, *extension.theory.directed_eqs)
         if isinstance(entry, dict) and entry.get("name") not in base_laws
     ]

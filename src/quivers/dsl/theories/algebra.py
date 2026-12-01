@@ -127,7 +127,9 @@ def maximal(origins: Sequence[str], registry: Mapping[str, TheoryValue]) -> list
     return [
         origin
         for origin in origins
-        if not any(origin in registry[other].closure for other in origins if other != origin)
+        if not any(
+            origin in registry[other].closure for other in origins if other != origin
+        )
     ]
 
 
@@ -207,7 +209,9 @@ def _local_part(
             continue
         if member.kind == "sort" and member.name in keep_symbol:
             sorts.append(
-                LocalSort(name=sort_names[member.name], line=member.line, col=member.col)
+                LocalSort(
+                    name=sort_names[member.name], line=member.line, col=member.col
+                )
             )
         elif member.kind == "op" and member.name in keep_symbol:
             _, inputs, output = ops[member.name]
@@ -642,14 +646,22 @@ def instantiate(
 
     sorts: list[LocalSort] = []
     for sort in sorts_of(flat):
-        if _from_node(provenance, "sort", sort, "X") or _origin_in(provenance, generic, "sort", sort) in kept:
+        if (
+            _from_node(provenance, "sort", sort, "X")
+            or _origin_in(provenance, generic, "sort", sort) in kept
+        ):
             continue
         sorts.append(LocalSort(name=sort, line=line, col=col))
     operations: list[LocalOperation] = []
     for op, (_, inputs, output) in operations_of(flat).items():
-        if _from_node(provenance, "op", op, "X") or _origin_in(provenance, generic, "op", op) in kept:
+        if (
+            _from_node(provenance, "op", op, "X")
+            or _origin_in(provenance, generic, "op", op) in kept
+        ):
             continue
-        operations.append(LocalOperation(name=op, inputs=inputs, output=output, line=line, col=col))
+        operations.append(
+            LocalOperation(name=op, inputs=inputs, output=output, line=line, col=col)
+        )
     laws: list[LocalLaw] = []
     law_kinds: tuple[tuple[SymbolKind, list[Json]], ...] = (
         ("eq", flat.eqs),
@@ -736,7 +748,9 @@ def summed(
     reach = [{s.name, *s.closure} for s in summands]
     declared: set[str] = set()
     for theory, s_line, s_col in shared:
-        holders = [s.name for s, r in zip(summands, reach, strict=True) if theory.name in r]
+        holders = [
+            s.name for s, r in zip(summands, reach, strict=True) if theory.name in r
+        ]
         if len(holders) < 2:
             raise TheoryError(
                 f"theory {theory.name!r} is declared shared, but "

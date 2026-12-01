@@ -66,9 +66,7 @@ def named_type(name: str, module: QiecModule) -> TypeExpr:
                     "closed type"
                 )
             return TypeApplication(constructor=family.type_constructor, arguments=())
-    raise CarrierError(
-        f"{name!r} is not Bool, Unit, or a data family of the module"
-    )
+    raise CarrierError(f"{name!r} is not Bool, Unit, or a data family of the module")
 
 
 def _family(type_: TypeApplication, module: QiecModule) -> FamilyDecl | None:
@@ -160,7 +158,9 @@ def _family_values(
         with static binders or a field of an infinite type.
     """
     if not family.closed:
-        raise CarrierError(f"family {family.name!r} is opaque, so its values are unknown")
+        raise CarrierError(
+            f"family {family.name!r} is opaque, so its values are unknown"
+        )
     if family.parameters or family.indices:
         raise CarrierError(f"family {family.name!r} takes parameters or indices")
     if type_ in enclosing:
@@ -215,7 +215,9 @@ def value_record(value: HeldValue, module: QiecModule) -> Value:
     """
     if isinstance(value, torch.Tensor):
         if value.dim() != 0:
-            raise CarrierError(f"a tensor of shape {tuple(value.shape)} is not finite data")
+            raise CarrierError(
+                f"a tensor of shape {tuple(value.shape)} is not finite data"
+            )
         if value.dtype == torch.bool:
             return BoolValue(value=bool(value.item()))
         if value.dtype.is_floating_point or value.dtype.is_complex:

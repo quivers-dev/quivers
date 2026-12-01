@@ -180,7 +180,9 @@ def _sort_name(entry: Json) -> str:
     return name
 
 
-def operation_signature(entry: Json) -> tuple[str, tuple[str, ...], tuple[str, ...], str]:
+def operation_signature(
+    entry: Json,
+) -> tuple[str, tuple[str, ...], tuple[str, ...], str]:
     """Read a serialized operation.
 
     Parameters
@@ -334,7 +336,9 @@ def restricted(
     return panproto.create_theory(spec)
 
 
-def law_entries(theory: panproto.Theory, names: set[str]) -> tuple[list[Json], list[Json]]:
+def law_entries(
+    theory: panproto.Theory, names: set[str]
+) -> tuple[list[Json], list[Json]]:
     """The serialized equations and rules of a theory with given names.
 
     Parameters
@@ -557,6 +561,15 @@ def check_laws(
         try:
             left = resolve(equation.left, signature)
             right = resolve(equation.right, signature)
+            if not isinstance(
+                left, PatternApplication | Metavariable
+            ) or not isinstance(right, PatternApplication | Metavariable):
+                raise TheoryError(
+                    f"{where}: a law relates terms of the theory's operations and "
+                    "variables, not literals",
+                    equation.line,
+                    equation.col,
+                )
             make_equation(
                 equation.name,
                 left,
@@ -608,7 +621,9 @@ def _mentioned(
     sorts: set[str] = set()
     ops: set[str] = set()
     for operation in local.operations:
-        sorts.update(s for s in (*operation.inputs, operation.output) if s in base_sorts)
+        sorts.update(
+            s for s in (*operation.inputs, operation.output) if s in base_sorts
+        )
     for law in local.laws:
         for token in _term_tokens(law.lhs) + _term_tokens(law.rhs):
             if token in base_ops:
@@ -746,7 +761,11 @@ def _refusal(
             for ref in group:
                 origin = diagram.origins.get(ref.node, ref.node)
                 member = members.get((origin, ref.name))
-                place = f" (line {member.line})" if member is not None and member.line else ""
+                place = (
+                    f" (line {member.line})"
+                    if member is not None and member.line
+                    else ""
+                )
                 described.append(f"{origin}{place}")
             text = " and ".join(dict.fromkeys(described))
             if text not in sources:
@@ -858,11 +877,25 @@ def assemble(
             diagram.edge(part, law_nodes[origin])
             diagram.edge(part, own_label)
         own_members.extend(
-            Member(kind="sort", name=s.name, origin=name, local=s.name, line=s.line, col=s.col)
+            Member(
+                kind="sort",
+                name=s.name,
+                origin=name,
+                local=s.name,
+                line=s.line,
+                col=s.col,
+            )
             for s in local.sorts
         )
         own_members.extend(
-            Member(kind="op", name=o.name, origin=name, local=o.name, line=o.line, col=o.col)
+            Member(
+                kind="op",
+                name=o.name,
+                origin=name,
+                local=o.name,
+                line=o.line,
+                col=o.col,
+            )
             for o in local.operations
         )
         own_members.extend(
@@ -879,7 +912,9 @@ def assemble(
         for member in own_members:
             members[(name, member.local)] = member
         try:
-            composition = compose_diagram(diagram.nodes, diagram.edges, result_name=name)
+            composition = compose_diagram(
+                diagram.nodes, diagram.edges, result_name=name
+            )
         except CompositionRefused as error:
             raise _refusal(error, diagram, name, members, line, col) from error
     if composition is None:

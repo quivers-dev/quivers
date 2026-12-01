@@ -19,6 +19,7 @@ it. Then the layer settles what needs every model:
 
 from __future__ import annotations
 
+import didactic.api as dx
 import panproto
 
 from quivers.gat import verify_model
@@ -73,7 +74,7 @@ _CLASSIFICATIONS: tuple[Classification, ...] = ("definitional", "conservative")
 """The classifications an inclusion may declare."""
 
 
-class _Inclusion:
+class _Inclusion(dx.Model):
     """An inclusion to classify once every model is checked.
 
     Parameters
@@ -90,21 +91,12 @@ class _Inclusion:
         Where the inclusion is written.
     """
 
-    def __init__(
-        self,
-        theory: str,
-        included: str,
-        declared: Classification | None,
-        assumed: bool,
-        line: int,
-        col: int,
-    ) -> None:
-        self.theory = theory
-        self.included = included
-        self.declared = declared
-        self.assumed = assumed
-        self.line = line
-        self.col = col
+    theory: str
+    included: str
+    declared: Classification | None = None
+    assumed: bool = False
+    line: int = 0
+    col: int = 0
 
 
 def _parenthesized(name: str) -> str:
@@ -358,7 +350,9 @@ class TheoryLayer:
             )
         if isinstance(expression, TheoryHiding):
             inner = self._evaluate(expression.theory)
-            name = f"{_parenthesized(inner.name)} hiding ({', '.join(expression.names)})"
+            name = (
+                f"{_parenthesized(inner.name)} hiding ({', '.join(expression.names)})"
+            )
             if name in self.theories:
                 return self.theories[name]
             visible = self._register(
@@ -372,7 +366,12 @@ class TheoryLayer:
                 )
             )
             self._inclusions.append(
-                _Inclusion(inner.name, visible.name, None, False, expression.line, expression.col)
+                _Inclusion(
+                    theory=inner.name,
+                    included=visible.name,
+                    line=expression.line,
+                    col=expression.col,
+                )
             )
             return visible
         if isinstance(expression, TheoryInstantiation):
@@ -380,7 +379,11 @@ class TheoryLayer:
         if isinstance(expression, TheorySum):
             summands = [self._evaluate(s) for s in expression.summands]
             shared = [
-                (self._lookup(s, expression.line, expression.col), expression.line, expression.col)
+                (
+                    self._lookup(s, expression.line, expression.col),
+                    expression.line,
+                    expression.col,
+                )
                 for s in expression.shared
             ]
             name = " + ".join(_parenthesized(s.name) for s in summands)
@@ -471,7 +474,9 @@ class TheoryLayer:
             )
         return value
 
-    def _include_options(self, include: TheoryIncludeDecl) -> tuple[Classification | None, bool]:
+    def _include_options(
+        self, include: TheoryIncludeDecl
+    ) -> tuple[Classification | None, bool]:
         """The classification an inclusion declares.
 
         Parameters
@@ -513,7 +518,9 @@ class TheoryLayer:
                 raise TheoryError(
                     "an inclusion declares one classification", option.line, option.col
                 )
-            declared = "definitional" if option.key == "definitional" else "conservative"
+            declared = (
+                "definitional" if option.key == "definitional" else "conservative"
+            )
         if assumed and declared is None:
             raise TheoryError(
                 "`assumed` qualifies a declared classification; write `conservative` "
@@ -552,18 +559,37 @@ class TheoryLayer:
             includes.append(value)
             parameters.append(TheoryParameter(name=parameter.name, theory=value.name))
             pending.append(
-                _Inclusion(decl.name, value.name, None, False, parameter.line, parameter.col)
+                _Inclusion(
+                    theory=decl.name,
+                    included=value.name,
+                    line=parameter.line,
+                    col=parameter.col,
+                )
             )
         if decl.value is not None:
             value = self._evaluate(decl.value)
             includes.append(value)
-            pending.append(_Inclusion(decl.name, value.name, None, False, decl.line, decl.col))
+            pending.append(
+                _Inclusion(
+                    theory=decl.name,
+                    included=value.name,
+                    line=decl.line,
+                    col=decl.col,
+                )
+            )
         for include in decl.includes:
             declared, assumed = self._include_options(include)
             value = self._evaluate(include.theory)
             includes.append(value)
             pending.append(
-                _Inclusion(decl.name, value.name, declared, assumed, include.line, include.col)
+                _Inclusion(
+                    theory=decl.name,
+                    included=value.name,
+                    declared=declared,
+                    assumed=assumed,
+                    line=include.line,
+                    col=include.col,
+                )
             )
         if decl.equation_options:
             option = decl.equation_options[0]
@@ -572,7 +598,14 @@ class TheoryLayer:
                 option.line,
                 option.col,
             )
-        base = assemble(decl.name, includes, LocalPart(), self.theories, line=decl.line, col=decl.col)
+        base = assemble(
+            decl.name,
+            includes,
+            LocalPart(),
+            self.theories,
+            line=decl.line,
+            col=decl.col,
+        )
         base_sorts = set(sorts_of(base.theory))
         own_sorts: list[LocalSort] = []
         for sort in decl.sorts:
@@ -876,4 +909,3 @@ class TheoryLayer:
 
 
 __all__ = ["TheoryLayer", "TheoryStatement", "law_theory"]
-

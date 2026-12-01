@@ -223,8 +223,13 @@ def interpreted_model(
                 o_col,
             )
         _check_signature(
-            where, op, computation, [carrier_types[s] for s in inputs],
-            carrier_types[output], o_line, o_col,
+            where,
+            op,
+            computation,
+            [carrier_types[s] for s in inputs],
+            carrier_types[output],
+            o_line,
+            o_col,
         )
         allowed = {_key(r) for r in records[output]}
         entries: list[TableEntry] = []
@@ -415,9 +420,12 @@ def check_laws_hold(
             "rule", violation.equation
         )
         local = member.local if member is not None else violation.equation
-        origin = f" of {member.origin!r}" if member and member.origin != value.name else ""
+        origin = (
+            f" of {member.origin!r}" if member and member.origin != value.name else ""
+        )
         assignment = ", ".join(
-            f"{entry.key} = {render_value(entry.value)}" for entry in violation.assignment
+            f"{entry.key} = {render_value(entry.value)}"
+            for entry in violation.assignment
         )
         raise TheoryError(
             f"{where} violates the law {local!r}{origin} at {assignment}: the left "

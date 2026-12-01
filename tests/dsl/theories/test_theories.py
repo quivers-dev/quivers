@@ -13,7 +13,7 @@ import pytest
 
 from quivers.dsl import CompileError, loads, parse
 from quivers.dsl.emit import module_to_source
-from quivers.dsl.theories import TheoryLayer
+from quivers.dsl.theories import MemberKind, TheoryLayer, TheoryValue
 from quivers.gat import BoolValue
 from quivers.qiec.content_hash import module_hashes
 
@@ -40,6 +40,12 @@ def _refusal(source: str, modules: dict[str, str] | None = None) -> CompileError
     return caught.value
 
 
+def _origin(value: TheoryValue, kind: MemberKind, name: str) -> str:
+    member = value.member(kind, name)
+    assert member is not None
+    return member.origin
+
+
 def _local_names(layer: TheoryLayer, theory: str, *kinds: str) -> list[str]:
     return [m.local for m in layer.theories[theory].members if m.kind in kinds]
 
@@ -55,8 +61,8 @@ def test_a_theory_declares_its_sorts_operations_and_laws() -> None:
     assert _local_names(layer, "Monoid", "sort") == ["S"]
     assert _local_names(layer, "Monoid", "op") == ["unit", "mul"]
     assert _local_names(layer, "Monoid", "eq") == ["left_unit", "right_unit", "assoc"]
-    assert monoid.member("sort", "S").origin == "Carrier"
-    assert monoid.member("op", "mul").origin == "Monoid"
+    assert _origin(monoid, "sort", "S") == "Carrier"
+    assert _origin(monoid, "op", "mul") == "Monoid"
     assert monoid.closure == ("Carrier",)
     assert [p.name for p in monoid.parameters] == ["C"]
 
@@ -84,7 +90,12 @@ def test_the_colimit_agrees_with_the_hand_written_flat_presentation() -> None:
     layer = _layer(SEMIRING)
     builder = panproto.TheoryBuilder("FlatSemiring")
     builder.sort("S")
-    for op, inputs in (("zero", []), ("one", []), ("plus", ["S", "S"]), ("times", ["S", "S"])):
+    for op, inputs in (
+        ("zero", []),
+        ("one", []),
+        ("plus", ["S", "S"]),
+        ("times", ["S", "S"]),
+    ):
         builder.op(op, inputs, "S", input_names=[f"x{i}" for i in range(len(inputs))])
     laws = {
         "a": ("plus(zero(), x)", "x"),
@@ -127,16 +138,15 @@ def test_two_copies_of_one_theory_clash_on_what_they_do_not_rename() -> None:
 
 
 def test_an_undeclared_shared_theory_is_refused() -> None:
-    error = _refusal(
-        SEMIRING + "\ntheory Unshared = Additive + Multiplicative\n"
-    )
+    error = _refusal(SEMIRING + "\ntheory Unshared = Additive + Multiplicative\n")
     assert "both include 'Carrier'" in str(error)
     assert "write `over Carrier`" in str(error)
 
 
 def test_a_declared_shared_theory_must_be_included_by_two_summands() -> None:
     error = _refusal(
-        SEMIRING + "\ntheory Other\n  sorts T\n\ntheory Odd = Additive + Other over Carrier\n"
+        SEMIRING
+        + "\ntheory Other\n  sorts T\n\ntheory Odd = Additive + Other over Carrier\n"
     )
     assert "'Carrier' is declared shared, but only 'Additive' includes it" in str(error)
 
@@ -205,7 +215,7 @@ def test_a_renaming_is_a_copy_whose_unrenamed_includes_keep_their_origin() -> No
     additive = layer.theories["Monoid renaming (unit => zero, mul => plus)"]
     assert additive.includes == ("Carrier",)
     assert sorted(_local_names(layer, additive.name, "op")) == ["plus", "zero"]
-    assert additive.member("sort", "S").origin == "Carrier"
+    assert _origin(additive, "sort", "S") == "Carrier"
 
 
 def test_a_renaming_of_an_unknown_symbol_is_refused() -> None:
@@ -243,7 +253,7 @@ def test_a_generic_theory_is_instantiated_by_pushout_along_a_fitting_view() -> N
     )
     instance = layer.theories["Monoid[C := Bit via bit]"]
     assert [m.name for m in instance.members if m.kind == "sort"] == ["B"]
-    assert instance.member("sort", "B").origin == "Bit"
+    assert _origin(instance, "sort", "B") == "Bit"
     assert instance.includes == ("Bit",)
     ops = {m.name: m.origin for m in instance.members if m.kind == "op"}
     assert ops == {"unit": instance.name, "mul": instance.name}
@@ -256,7 +266,9 @@ def test_a_generic_theory_is_instantiated_by_pushout_along_a_fitting_view() -> N
 
 
 def test_an_instantiation_without_a_view_needs_an_including_theory() -> None:
-    error = _refusal(MONOID + "\ntheory Bit\n  sorts B\n\ntheory Bad = Monoid[C := Bit]\n")
+    error = _refusal(
+        MONOID + "\ntheory Bit\n  sorts B\n\ntheory Bad = Monoid[C := Bit]\n"
+    )
     assert "'Bit' does not include 'Carrier'" in str(error)
     layer = _layer(
         MONOID
@@ -264,7 +276,7 @@ def test_an_instantiation_without_a_view_needs_an_including_theory() -> None:
         + "\ntheory Good = Monoid[C := Named]\n"
     )
     good = layer.theories["Monoid[C := Named]"]
-    assert good.member("sort", "S").origin == "Carrier"
+    assert _origin(good, "sort", "S") == "Carrier"
     assert good.includes == ("Named",)
 
 
@@ -280,7 +292,8 @@ def test_an_instantiation_must_give_every_parameter() -> None:
 
 def test_a_view_discharges_its_obligations_and_checks_them_in_models() -> None:
     layer = _layer(
-        BOOLEANS + "\nview additive : Monoid -> Semiring\n  unit => zero\n  mul => plus\n"
+        BOOLEANS
+        + "\nview additive : Monoid -> Semiring\n  unit => zero\n  mul => plus\n"
     )
     view = layer.views["additive"]
     statuses = {o.equation.local: (o.status, o.checked_in) for o in view.obligations}
@@ -312,7 +325,9 @@ def test_a_view_that_does_not_establish_an_equation_must_assume_it() -> None:
     )
     error = _refusal(broken)
     assert "view 'broken' does not establish the equation" in str(error)
-    assert "its image plus(one(), x) = x" in str(error) or "plus(x, one())" in str(error)
+    assert "its image plus(one(), x) = x" in str(error) or "plus(x, one())" in str(
+        error
+    )
     assert "write `assume" in str(error)
     layer = _layer(broken + "  assume left_unit, right_unit\n")
     statuses = {o.equation.local: o.status for o in layer.views["broken"].obligations}
@@ -392,7 +407,9 @@ def test_a_model_carrier_must_be_finite() -> None:
         + "\ndefine add_int(a : Int, b : Int) : Int !{} =\n    return a + b\n"
         + "\nmodel Integers of Monoid\n  S = Int\n  unit = zero_int\n  mul = add_int\n"
     )
-    assert "sort 'S' is interpreted by 'Int', which is not a finite carrier" in str(error)
+    assert "sort 'S' is interpreted by 'Int', which is not a finite carrier" in str(
+        error
+    )
 
 
 def test_a_reduct_along_a_view_interprets_the_domain_by_the_images() -> None:
@@ -405,9 +422,9 @@ def test_a_reduct_along_a_view_interprets_the_domain_by_the_images() -> None:
     assert model.theory == "Monoid"
     assert model.construction == "reduct"
     assert model.model.lookup("unit", ()) == BoolValue(value=True)
-    assert model.model.lookup("mul", (BoolValue(value=True), BoolValue(value=False))) == (
-        BoolValue(value=False)
-    )
+    assert model.model.lookup(
+        "mul", (BoolValue(value=True), BoolValue(value=False))
+    ) == (BoolValue(value=False))
 
 
 def test_a_free_extension_along_an_inclusion_keeps_a_conservative_base() -> None:
@@ -472,7 +489,9 @@ def test_an_explicit_definition_is_established_definitional() -> None:
     assert record.status == "established"
 
 
-def test_a_declared_classification_the_checker_cannot_establish_must_be_assumed() -> None:
+def test_a_declared_classification_the_checker_cannot_establish_must_be_assumed() -> (
+    None
+):
     source = (
         MONOID
         + "\ntheory Commutative\n  include Monoid [conservative]\n  equations\n"
@@ -522,7 +541,7 @@ def test_a_theory_imported_from_another_module_keeps_its_origin() -> None:
     )
     commutative = layer.theories["Commutative"]
     assert commutative.includes == ("algebra.monoid:Monoid",)
-    assert commutative.member("op", "mul").origin == "algebra.monoid:Monoid"
+    assert _origin(commutative, "op", "mul") == "algebra.monoid:Monoid"
 
 
 def test_theory_declarations_emit_back_to_source_that_parses_identically() -> None:
@@ -549,24 +568,35 @@ def test_model_view_and_theory_remain_names_outside_declarations() -> None:
         + "\ndefine model(a : Bool) : Bool !{} =\n    return a\n"
         + "\ndefine view(a : Bool) : Bool !{} =\n    let b <- model(a)\n    return b\n"
     )
-    assert program.theory_layer.declarations == ()
+    layer = program.theory_layer
+    assert isinstance(layer, TheoryLayer)
+    assert layer.declarations == ()
 
 
 def test_theories_views_and_models_are_declarations_of_the_checked_core() -> None:
-    source = BOOLEANS + "\nview additive : Monoid -> Semiring\n  unit => zero\n  mul => plus\n"
-    program = loads(source)
-    kinds = {(s.kind, s.name) for s in program.qiec.structures}
-    assert {("theory", "Monoid"), ("view", "additive"), ("model", "Booleans")} <= kinds
-    hashes = module_hashes(program.qiec)
-    reformatted = loads(
-        source.replace("left_unit : mul(unit, x) = x", "left_unit :   mul(unit,x)   = x")
+    source = (
+        BOOLEANS
+        + "\nview additive : Monoid -> Semiring\n  unit => zero\n  mul => plus\n"
     )
+    program = loads(source)
+    checked = program.qiec
+    assert checked is not None
+    kinds = {(s.kind, s.name) for s in checked.structures}
+    assert {("theory", "Monoid"), ("view", "additive"), ("model", "Booleans")} <= kinds
+    hashes = module_hashes(checked)
+    reformatted = loads(
+        source.replace(
+            "left_unit : mul(unit, x) = x", "left_unit :   mul(unit,x)   = x"
+        )
+    )
+    assert reformatted.qiec is not None
     assert module_hashes(reformatted.qiec).declaration(
         "theory", "Monoid"
     ) == hashes.declaration("theory", "Monoid")
     changed_law = loads(
         source.replace("left_unit : mul(unit, x) = x", "left_unit : mul(x, unit) = x")
     )
+    assert changed_law.qiec is not None
     assert module_hashes(changed_law.qiec).declaration(
         "theory", "Monoid"
     ) != hashes.declaration("theory", "Monoid")

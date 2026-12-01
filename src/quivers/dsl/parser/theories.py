@@ -176,9 +176,7 @@ def walk_theory_expression(t: _Tree, vid: str) -> TheoryExpr:
     raise ParseError(f"line {line}, col {col}: {kind} is not a theory expression")
 
 
-def walk_theory_decl(
-    t: _Tree, vid: str, *, docs: tuple[str, ...] = ()
-) -> TheoryDecl:
+def walk_theory_decl(t: _Tree, vid: str, *, docs: tuple[str, ...] = ()) -> TheoryDecl:
     """Read a ``theory`` declaration.
 
     Parameters

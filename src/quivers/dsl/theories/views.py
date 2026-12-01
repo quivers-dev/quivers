@@ -46,7 +46,11 @@ from quivers.structural.patterns import (
 
 
 def _render(
-    pattern: PatternArgument, variables: Mapping[str, str], where: str, line: int, col: int
+    pattern: PatternArgument,
+    variables: Mapping[str, str],
+    where: str,
+    line: int,
+    col: int,
 ) -> str:
     """Render a derived term, naming its variables as panproto does.
 
@@ -72,7 +76,9 @@ def _render(
         If the term is not first order.
     """
     if isinstance(pattern, PatternApplication):
-        arguments = ", ".join(_render(a, variables, where, line, col) for a in pattern.args)
+        arguments = ", ".join(
+            _render(a, variables, where, line, col) for a in pattern.args
+        )
         return f"{pattern.op}({arguments})"
     if isinstance(pattern, Metavariable) and not pattern.args:
         return variables[pattern.name]
@@ -189,10 +195,15 @@ def elaborate_view(
         source = mapping.source
         where = f"{view}, mapping of {source.name!r}"
         mapped = source.name
-        if mapped in sort_map or mapped in op_renames or mapped in derived or any(
-            p[0] == mapped for p in pending
+        if (
+            mapped in sort_map
+            or mapped in op_renames
+            or mapped in derived
+            or any(p[0] == mapped for p in pending)
         ):
-            raise TheoryError(f"{view} maps {mapped!r} twice", mapping.line, mapping.col)
+            raise TheoryError(
+                f"{view} maps {mapped!r} twice", mapping.line, mapping.col
+            )
         if source.kind == "name" and mapped in domain_sorts:
             target = _mapping_target_name(mapping.target)
             if target is None or target not in codomain_sorts:
@@ -245,7 +256,11 @@ def elaborate_view(
         if sort in sort_map:
             continue
         member = domain.member("sort", sort)
-        if member is not None and codomain.reaches(member.origin) and sort in codomain_sorts:
+        if (
+            member is not None
+            and codomain.reaches(member.origin)
+            and sort in codomain_sorts
+        ):
             sort_map[sort] = sort
             continue
         raise TheoryError(
@@ -260,7 +275,11 @@ def elaborate_view(
         if op in op_renames or op in written:
             continue
         member = domain.member("op", op)
-        if member is not None and codomain.reaches(member.origin) and op in codomain_ops:
+        if (
+            member is not None
+            and codomain.reaches(member.origin)
+            and op in codomain_ops
+        ):
             op_renames[op] = op
             continue
         raise TheoryError(
@@ -299,7 +318,11 @@ def elaborate_view(
                 m_col,
             )
         derived[op] = _render(
-            pattern, dict(zip(variables, input_names, strict=True)), where, m_line, m_col
+            pattern,
+            dict(zip(variables, input_names, strict=True)),
+            where,
+            m_line,
+            m_col,
         )
     morphism = MorphismRecord(
         name=decl.name,
@@ -363,7 +386,9 @@ def elaborate_view(
     )
 
 
-def inclusion_view(name: str, included: TheoryValue, value: TheoryValue) -> MorphismRecord:
+def inclusion_view(
+    name: str, included: TheoryValue, value: TheoryValue
+) -> MorphismRecord:
     """The inclusion of a theory into one that includes it, as a morphism.
 
     Parameters
