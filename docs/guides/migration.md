@@ -323,6 +323,41 @@ A hop that may change meaning says so: an entry in `SEMANTIC_HOPS` in
 not hold such a hop to the invariant, and still checks every other feature of the release hop.
 CI runs the gate over the whole corpus.
 
+## Migrating dependents of a package {#migrating-dependents-of-a-package}
+
+A grammar hop moves source from one revision of the language to the next. A dependency's interface
+change is the same problem one level up: when a [package](../reference/qvr/packages.md) renames a
+family, an export, or a sample site, every module of a dependent package that names it, and every
+run record of a program that draws it, must follow. `qvr migrate --dependency` does that with the
+same machinery:
+
+1. **Update the manifest.** Point the dependency at its new version (a new `rev`, `version`, or
+   `path`) and leave `qvr.lock` as it is: the lockfile records the version migrated from.
+2. **Migrate.** From inside the package:
+
+   ```bash
+   qvr migrate --dependency worlds@1.0.0..2.0.0 --dry-run runs/*.json
+   qvr migrate --dependency worlds@1.0.0..2.0.0 runs/*.json
+   ```
+
+   The lens is the one the new version emitted with `qvr bump` (`lenses/` in its source), or is
+   computed from the two versions' interfaces when it emitted none. Every module of the package is
+   resolved against the old build, every name of a renamed symbol is respelled by a token-local
+   edit, and the edits go through the same gates as a grammar hop: no two may overlap, none may
+   leave trailing whitespace, and the result must parse. The migrated module is then resolved
+   against the new build, and a module in which a new name would resolve to anything but the
+   renamed symbol (another declaration in scope captures it) is refused. Run records given as
+   paths get the migrated program's site table and site values, matched by
+   [site identity](../reference/qvr/linking-and-sites.md#site-addresses-identities-and-run-records).
+3. **Review what has no lens.** A place that names a symbol the new version removed is listed
+   with its file, line, and column, its file is left unchanged, and the command exits 1. Rewrite
+   those places by hand against the new interface.
+4. **Lock.** `qvr lock` pins the new version; `qvr build` then checks everything against it.
+
+A dependency lens only respells names, so it preserves meaning in the sense of the hash gate: each
+migrated module's declarations have the content hashes against the new dependency that they had
+against the old one, and a migrated run record replays to the same values.
+
 ## VCS blame on migration failure
 
 When a hop has no converter for a declaration's kind, the migrator looks up the rule in

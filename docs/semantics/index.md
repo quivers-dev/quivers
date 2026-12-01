@@ -70,6 +70,10 @@ quivers, which has indexed families, effect rows, and effect handlers.
 19. **[Typed holes](typed-holes.md):** the core hole term and its typing rule, bidirectional
     goals, rigid type holes, evaluation around holes with hole closures, fill and resume, and why
     every export path refuses a module with holes.
+20. **[Packages and dependency lenses](packages.md):** builds by minimal version selection and
+    their explanations, what a lockfile pins, the interface of a package version and the version a
+    change requires, and the dependency lens that migrates dependents without changing what they
+    mean.
 
 ## Declaration syntax
 

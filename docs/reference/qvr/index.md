@@ -33,6 +33,7 @@ and diagnostic codes.
 | declare a language of terms with binding, its equations and normal forms, or a typing judgment over it | [Object languages: syntax, equations, and judgments](object-languages.md) |
 | split a program across files, import, open, export, or name a generated declaration | [Modules](modules.md) |
 | declare an algebraic theory, compose theories, map one into another with a view, or check a model of one | [Theories, views, and models](theories.md) |
+| depend on other packages, lock and build a package, compute its next version, publish it to an index, or migrate dependents across a dependency change | [Packages, lockfiles, and versions](packages.md) |
 | list and run entry points, attach providers, inspect [execution traces](../../guides/inference-foundations.md#trace-and-sample-sites), use the language server, or check a target | [Execution and tooling](execution-and-tooling.md) |
 | state tests, properties, and examples beside the code, check values exactly, or find the mutants a suite misses | [Tests, properties, and examples](testing.md) |
 | leave part of a module unwritten, see each hole's goal, run around holes, and fill them | [Typed holes](typed-holes.md) |

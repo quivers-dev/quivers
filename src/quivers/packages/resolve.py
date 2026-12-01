@@ -15,7 +15,7 @@ that same source, and every indexed requirement on it must be satisfied by
 that version. Two requirements on one package that no single version
 satisfies (two compatibility lines, a pinned version older than a requirement,
 two different sources) are refused with an explanation in the style of
-PubGrub [@weizenbaum2018pubgrub]: a chain of "because" steps from the two
+PubGrub [@pubgrub2018solver]: a chain of "because" steps from the two
 conflicting requirements up to the root.
 """
 

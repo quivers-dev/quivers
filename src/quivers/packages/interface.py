@@ -50,7 +50,7 @@ from quivers.qiec.content_hash import (
 from quivers.qiec.module import QiecModule
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.terms import PlateAxis
-from quivers.qiec.types import render_static
+from quivers.qiec.types import TypeExpr, render_static
 
 DATA_ROLES: frozenset[str] = frozenset({"data", "observation", "index_map"})
 """Program parameter roles a dependent binds to data rather than passes."""
@@ -403,6 +403,12 @@ class _ModuleSymbols:
             display=entry.signature,
         )
         table = site_table(self.qiec, flat, root=module_display(self.root))
+        data = {
+            parameter.name: parameter
+            for parameter in program.parameters
+            if parameter.role in DATA_ROLES
+        }
+        observed: set[str] = set()
         for site, record in zip(program.sites, table.sites, strict=False):
             support = json.dumps(
                 {
@@ -412,32 +418,40 @@ class _ModuleSymbols:
                 },
                 sort_keys=True,
             )
+            # An observed site is read from the data parameter of its name,
+            # so the site carries that parameter's index type too.
+            observation = data.get(site.name) if site.kind == "observe" else None
+            if observation is not None:
+                observed.add(site.name)
             yield InterfaceSymbol(
                 path=f"{path}.{site.name}",
                 kind=f"site:{site.kind}",
                 module=self.built.path,
                 identity=record.identity,
                 support=support,
+                index=""
+                if observation is None
+                else self._index(observation.type, observation.axes),
                 body=record.identity,
                 display=f"{site.kind} {site.name} ~ {site.family}",
             )
         for ordinal, parameter in enumerate(program.parameters):
-            if parameter.role not in DATA_ROLES:
+            if parameter.role not in DATA_ROLES or parameter.name in observed:
                 continue
-            index = self.content.value_hash(
-                "interface-data-index", (parameter.type, parameter.axes)
-            )
             identity = tagged_digest("interface-data", [digest, ordinal])
             yield InterfaceSymbol(
                 path=f"{path}.{parameter.name}",
                 kind=f"data:{parameter.role}",
                 module=self.built.path,
                 identity=identity,
-                index=index,
+                index=self._index(parameter.type, parameter.axes),
                 body=identity,
                 display=f"{parameter.role} {parameter.name} over "
                 + (", ".join(parameter.axes) or "no axes"),
             )
+
+    def _index(self, type_: TypeExpr, axes: tuple[str, ...]) -> str:
+        return self.content.value_hash("interface-data-index", (type_, axes))
 
     def _body(self, name: str) -> str:
         for declaration in self.hashes.declarations:

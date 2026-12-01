@@ -73,6 +73,12 @@ Flags:
   of overwriting the originals.
 - `--check`: compare each adjacent grammar pair with its migrator and
   fail if a removed rule has no converter. This mode does not migrate files.
+- `--dependency PKG@OLD..NEW`: migrate the modules of the package containing the working
+  directory (or `--package DIR`), and the run records given as paths, from the locked version of
+  a dependency to the version its manifest now resolves to, along the dependency's interface lens
+  ([migrating dependents of a package](../guides/migration.md#migrating-dependents-of-a-package)).
+  Every place that names a removed symbol is listed with its location and its file is left
+  unchanged; the exit status is then 1.
 
 Directory arguments are walked recursively, and individual `.qvr`
 files may also be given. Markdown files, including literate `.qvr.md`
@@ -82,6 +88,29 @@ in place according to its `<!-- compile: ... -->` marker, and every
 check. The migration tooling is built on the
 in-tree panproto VCS at `grammars/qvr/vcs/`. A new release adds a
 migration without changing the earlier migration steps.
+
+## `qvr lock`, `qvr build`, `qvr bump`, `qvr publish`
+
+The package commands ([packages, lockfiles, and versions](../reference/qvr/packages.md)) work on
+the package containing the working directory, or the one `--package DIR` names.
+
+- `qvr lock`: resolve `qvr.toml` by minimal version selection, check every module of every
+  package, and write `qvr.lock` with each module's content hashes. A resolution failure prints its
+  derivation.
+- `qvr build`: resolve against `qvr.lock` (offline once its commits are cached), refuse a stale
+  lockfile (`package-lock-stale`) or a module whose hashes differ from their pins
+  (`package-pin-mismatch`), and check every module of the package.
+- `qvr bump --against REF`: compare the package's interface with the version at `REF` (a
+  directory or a git revision of its repository) and print every change with the version it
+  requires. `--to VERSION` checks a version, `--write` writes the required one into `qvr.toml`,
+  and `--json` prints the changes as data. A version that understates the change exits 1; a major
+  change writes its dependency lens into `lenses/`.
+- `qvr publish INDEX --git URL [--rev REV]`: check and pin the package at a commit of its
+  repository and commit its entry into `INDEX`, a working tree of a package index, refusing a
+  version that is already listed or that understates its change from the newest listed one.
+  `--cache DIR` names the git cache.
+
+Each exits with 0 on success and 1 on a refusal, printing `qvr: <message>`.
 
 ## `qvr repl [FILE] [--plain] [--target TARGET]`
 

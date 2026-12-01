@@ -231,6 +231,7 @@ nav:
         - Signatures, functors, and module parameters: reference/qvr/signatures-and-functors.md
         - Holes, linking, and sites: reference/qvr/linking-and-sites.md
         - Theories, views, and models: reference/qvr/theories.md
+        - Packages, lockfiles, and versions: reference/qvr/packages.md
       - Execution and targets:
         - Execution and tooling: reference/qvr/execution-and-tooling.md
         - Tests, properties, and examples: reference/qvr/testing.md
@@ -258,6 +259,7 @@ nav:
     - Modules and static interpretation: semantics/modules.md
     - Signatures, functors, and their static interpretation: semantics/functors.md
     - Linking and sites: semantics/linking.md
+    - Packages and dependency lenses: semantics/packages.md
     - Theories, views, and models: semantics/theories.md
     - The meta phase and deriving: semantics/meta.md
     - Notation and quotation: semantics/notation.md
@@ -534,6 +536,14 @@ nav:
       - Engine identity: api/incremental/engine.md
       - Source identity: api/incremental/identity.md
       - Migration hash gate: api/incremental/migration_gate.md
+    - Packages:
+      - Overview: api/packages/index.md
+      - Manifests and versions: api/packages/manifest.md
+      - Resolution: api/packages/resolve.md
+      - Lockfiles and indexes: api/packages/lockfile.md
+      - Workspaces: api/packages/workspace.md
+      - Interfaces and versions: api/packages/bump.md
+      - Dependency lenses: api/packages/lenses.md
     - Custom Distribution Catalogs: api/family-catalog.md
     - Formulas:
       - Overview: api/formulas/index.md
