@@ -160,7 +160,7 @@ each with its goal and position:
 | [`loads`][quivers.dsl.loads], [`load`][quivers.dsl.load], `Compiler.compile` | `CompileError` |
 | [`transpile`][quivers.transpile.transpile], every target | `UnsupportedConstruct` with one `hole:<name>` kind per hole |
 | [`dumps`][quivers.qiec.serialization.dumps] and the stable wire form | `SerializationError` |
-| [`Model.fit`][quivers.modeling.Model.fit] | [`HoleError`][quivers.qiec.holes.HoleError] |
+| [`Model.fit`][quivers.modeling.model.Model.fit] | [`HoleError`][quivers.qiec.holes.HoleError] |
 | a program run ([`invoke_entry`][quivers.qiec.entries.invoke_entry], `qvr run`) | `ExecutionFailure` with code `qiec-hole` |
 | `qvr run` without `--holes` | code `qiec-hole` |
 
