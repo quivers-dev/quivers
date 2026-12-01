@@ -61,7 +61,7 @@ from quivers.qiec.kinds import (
     validate_telescope,
 )
 from quivers.qiec.rows import RowPredicate, RowTheory, row_of
-from quivers.qiec.linearity import require_control_flow_linearity
+from quivers.qiec.linearity import LinearityViolation, control_flow_violations
 from quivers.qiec.tunneling import check_tunneling
 from quivers.qiec.terms import (
     ApplyPure,
@@ -959,6 +959,48 @@ def validate_module(module: QiecModule) -> KernelRegistry:
     return registry
 
 
+def module_linearity(module: QiecModule) -> tuple[LinearityViolation, ...]:
+    """Every multi-shot installation whose shots can each resume one token.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+
+    Returns
+    -------
+    tuple[LinearityViolation, ...]
+        The violations `control_flow_violations` finds.
+    """
+    return control_flow_violations(
+        {item.id: (item.name, item.body) for item in module.computations},
+        {item.id: item for item in module.handlers},
+        {
+            operation.id: operation.name
+            for effect in module.effects
+            for operation in effect.operations
+        },
+    )
+
+
+def require_control_flow_linearity(module: QiecModule) -> None:
+    """Refuse a module in which a multi-shot handler can copy a one-shot token.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+
+    Raises
+    ------
+    KernelError
+        With code ``qiec-linearity``, naming the first violation.
+    """
+    violations = module_linearity(module)
+    if violations:
+        raise KernelError(violations[0].message(), "qiec-linearity")
+
+
 def _recheck_bodies(module: QiecModule, registry: KernelRegistry) -> None:
     """Recheck every handler row and computation body of a module.
 
@@ -1523,8 +1565,10 @@ __all__ = [
     "called_computations",
     "computation_type_conforms",
     "inferred_computation_type",
+    "module_linearity",
     "program_computations",
     "reachable_computations",
     "render_computation_type",
+    "require_control_flow_linearity",
     "validate_module",
 ]

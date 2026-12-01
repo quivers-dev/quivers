@@ -8,10 +8,10 @@ two), that handler may resume the rest of the clause more than once, and
 every copy of the rest holds the same token. The reference machine then
 refuses the second invocation at run time. Following the control-flow
 linearity of Tang, Hillerström, Lindley, and Morris [@tang2024soundly],
-`module_linearity` tracks which requests each one-shot clause makes
-before it resumes and reports every installation of a multi-shot handler
-that such a clause can reach, before anything runs;
-`require_control_flow_linearity` refuses a module that has one.
+`control_flow_violations` finds every installation of a multi-shot
+handler whose shots can each reach the resumption of one one-shot clause,
+and the kernel (`quivers.qiec.module.require_control_flow_linearity`)
+refuses a module that has one.
 
 The analysis is sound and incomplete, so it is a report and an opt-in
 requirement rather than a rule of the kernel. A request counts as reaching
@@ -26,13 +26,12 @@ analysis reports it.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
-from quivers.qiec.checking import KernelError
 from quivers.qiec.effects import (
     EffectRow,
     HandlerClauseDef,
@@ -67,9 +66,6 @@ from quivers.qiec.terms import (
     Var,
     WithTraceAddresses,
 )
-
-if TYPE_CHECKING:
-    from quivers.qiec.module import QiecModule
 
 
 class LinearityViolation(QiecModel):
@@ -845,52 +841,8 @@ def control_flow_violations(
     return tuple(violations)
 
 
-def module_linearity(module: QiecModule) -> tuple[LinearityViolation, ...]:
-    """Every multi-shot installation of a module that can copy a one-shot token.
-
-    Parameters
-    ----------
-    module : QiecModule
-        The checked module.
-
-    Returns
-    -------
-    tuple[LinearityViolation, ...]
-        The violations, as `control_flow_violations` finds them.
-    """
-    return control_flow_violations(
-        {item.id: (item.name, item.body) for item in module.computations},
-        {item.id: item for item in module.handlers},
-        {
-            operation.id: operation.name
-            for effect in module.effects
-            for operation in effect.operations
-        },
-    )
-
-
-def require_control_flow_linearity(module: QiecModule) -> None:
-    """Refuse a module in which a multi-shot handler can copy a one-shot token.
-
-    Parameters
-    ----------
-    module : QiecModule
-        The checked module.
-
-    Raises
-    ------
-    KernelError
-        With code ``qiec-linearity``, naming the first violation.
-    """
-    violations = module_linearity(module)
-    if violations:
-        raise KernelError(violations[0].message(), "qiec-linearity")
-
-
 __all__ = [
     "LinearityViolation",
-    "module_linearity",
-    "require_control_flow_linearity",
     "control_flow_violations",
     "is_multi_shot",
     "is_one_shot",

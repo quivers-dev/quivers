@@ -929,17 +929,53 @@ the checker.
 
 A clause of grade $1$ or $\mathsf{aff}$ holds a one-shot resumption from the request it answers
 until it resumes. If, in that interval, it makes a request that a clause of grade $\omega$ (or an
-interval with upper bound at least two) answers, that clause may resume the rest of the one-shot
-clause more than once, and each copy holds the same resumption. Following Tang et al.
-[@tang2024soundly], the analysis computes for each one-shot clause the requests it can make before
-it resumes, and reports every installation of a multi-shot handler of such a request whose extent,
-lexically or through calls, installs the one-shot handler. The analysis is sound: if no
-installation is reported, no one-shot resumption is copied. It is incomplete in two ways: an
-intervening handler of the same instance may answer the request first, and a copy that aborts
-before it resumes spends nothing. It is therefore a report and an opt-in requirement; the
-reference machine enforces the grade of each resumption at run time.
+interval with upper bound at least two) answers, each shot of that clause runs the rest of the
+one-shot clause, and every copy holds the same resumption [@tang2024soundly]. The kernel refuses a
+module in which two shots on one path of a multi-shot clause can each reach the one-shot clause's
+resumption.
 
-### 8.15 Open proof obligations
+The check follows the one-shot clause from each such request once per value the multi-shot clause
+resumes with. Values are evaluated where their operands are known constants; a branch whose
+condition is decided is followed alone, and an undecided branch is followed both ways. A request the
+continuation makes is followed into the clause that answers it, when that clause is known from the
+handlers installed around the one-shot handler (lexically or around the call that reaches it): a
+clause of grade $0$ abandons the continuation, and any other clause continues it once per value it
+resumes with. A request whose answering clause is not known continues with an unknown value.
+
+**Proposition (soundness).** If the kernel accepts a module, no run of it resumes a one-shot
+resumption more than once through a multi-shot handler.
+
+*Proof sketch.* A one-shot resumption is resumed twice only if two copies of the rest of its clause
+reach the resumption, and copies arise only from the shots of a multi-shot clause answering a
+request made before the resumption. The analysis over-approximates the set of paths from that
+request: it follows every branch it cannot decide, treats every unknown value as possibly
+resuming, and drops a path only at a clause of grade $0$, which never resumes, or at a branch decided
+by constants the run computes identically. So if two shots can reach the resumption in a run, the
+analysis counts both. $\square$
+
+The check is incomplete: a value the analysis cannot evaluate may in fact send one shot away from
+the resumption, and such a module is refused.
+
+### 8.15 Hefty elaboration
+
+A higher-order operation takes computations as arguments, as `local` takes a function that changes
+an environment and a computation to run under the changed one. If such an operation were handled
+algebraically, its clause would run those computations where the handler is installed, outside the
+handlers between the request and the handler. Following Bach Poulsen and van der Rest
+[@poulsen2023hefty], a higher-order operation is instead elaborated before anything is handled: an
+elaborator is an authored handler whose clauses each compute the result of one operation, may
+perform the effects they introduce and apply the function arguments, and end by resuming once with
+the result. Elaboration replaces every request $\mathsf{perform}\ i.\mathsf{op}(\bar w)$ by the
+clause's code with $\bar w$ for its parameters and $\mathsf{return}$ for its final
+$\mathsf{resume}$, at the request; in every row, $i$ is replaced by the row the elaborator
+introduces. The kernel types a request to an elaborated instance by that row, so handlers that a
+computation installs for the introduced effects check before elaboration.
+
+Elaborations are modular: each instance has its own elaborator, an elaborator's code may request
+another elaborated instance, whose request is elaborated in turn, and elaborations that introduce
+each other without end are refused. An elaborated instance is not handled.
+
+### 8.16 Open proof obligations
 
 The following claims remain open for the implemented system.
 
@@ -949,7 +985,7 @@ The following claims remain open for the implemented system.
   data-dependent loops, and domination conditions for arbitrary registered
   families.
 - First-class resumptions stored in values, scoped operations forwarded without
-  elaboration, scoped operations whose computation arguments are function values, and differentiation of transdimensional kernels or of
+  elaboration, and differentiation of transdimensional kernels or of
   superpositions with different site sets.
 - General rounding bounds for reverse logarithmic elimination and optimal
   interval ordering for noncommutative answers.

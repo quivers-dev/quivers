@@ -475,13 +475,30 @@ def _walk_scoped_operation(
                 f"at line {entry.line}, col {entry.col}"
             )
         options[entry.key] = entry
-    if set(options) != set(keys):
+    if not {"instance", "elaborator"} <= set(options):
         raise ParseError(
-            f"scoped operation needs instance, elaborator, and body_effects "
-            f"at line {line}, col {col}"
+            f"scoped operation needs instance and elaborator at line {line}, col {col}"
         )
     instance = options["instance"].value
     elaborator = options["elaborator"].value
+    if "body_effects" not in options:
+        # Without a static body row, the declaration elaborates every
+        # request to the instance: its operations are higher-order.
+        if not isinstance(instance, OptionName) or not isinstance(
+            elaborator, OptionName
+        ):
+            raise ParseError(
+                f"scoped operation instance and elaborator need names at line {line}, col {col}"
+            )
+        return QiecScopedOperationDecl(
+            name=_field_text(t, vid, "name"),
+            instance=instance.value,
+            elaborator=elaborator.value,
+            body_effects=(),
+            docs=docs,
+            line=line,
+            col=col,
+        )
     body = options["body_effects"].value
     if not isinstance(instance, OptionName) or not isinstance(elaborator, OptionName):
         raise ParseError(
@@ -1116,17 +1133,9 @@ _QIEC_TYPE_WALKERS: dict[str, Callable[[_Tree, str], QiecTypeExpr]] = {}
 such as the tensor axis forms of `quivers.dsl.parser.axes`."""
 
 
-_QIEC_TYPE_WALKERS: dict[str, Callable[[_Tree, str], QiecTypeExpr]] = {}
-"""Walkers for type forms whose parser modules register them on import,
-such as the tensor axis forms of `quivers.dsl.parser.axes`."""
-
-
 def _walk_type(t: _Tree, vid: str) -> QiecTypeExpr:
     line, col = t.line_col(vid)
     kind = t.kind(vid)
-    registered = _QIEC_TYPE_WALKERS.get(kind)
-    if registered is not None:
-        return registered(t, vid)
     registered = _QIEC_TYPE_WALKERS.get(kind)
     if registered is not None:
         return registered(t, vid)

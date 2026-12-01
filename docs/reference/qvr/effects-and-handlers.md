@@ -50,7 +50,7 @@ These interfaces need no source declaration:
 | `Score` | `add(LogWeight) -> Unit` | add a log density or a log factor to the run's weight |
 | `State[S]` | `get`, `put` | mutable state under a handler |
 | `Abort[E]` | `abort[A](E) -> A` | typed early exit |
-| `Choose` | `choose[A](Tensor[A]) -> A` | nondeterministic choice among alternatives |
+| `Choose` | `choose[A](A[Fin n]) -> A` | nondeterministic choice among alternatives |
 | `Weight[K]` | `add(K) -> Unit` | accumulate a weight in the semiring `K` |
 | `Compute[X, A]` | `apply(X) -> A` | call a Python value held by the running process |
 | `Param` | `get[A](String) -> A` | look up a learned parameter by name |
@@ -280,6 +280,65 @@ values to the handler. The result row retains the other declared instances.
 The [Reader example](../../api/qiec/effects.md#static-scoped-operations)
 runs the same body with two nominal instances of one effect.
 
+### Higher-order operations
+
+An operation whose arguments are computations is *higher-order*. Declared with an elaborator and
+no `body_effects`, every request to its instance is replaced by the elaborator's clause at the
+request, so the computation arguments run under the handlers in scope there
+[@poulsen2023hefty]:
+
+<!-- compile: qiec -->
+```qvr
+effect Env
+    ask : Unit -> Real
+
+instance env : Env
+
+effect Local
+    local : (Real -> Real) * (Unit -> Real !{env}) -> Real
+
+instance scoping : Local
+
+handler reading for Env : Real -> Real with (r : Real) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    ask resumes 1 =>
+        resume(r)
+
+define under(value : Real, body : Unit -> Real !{env}) : Real !{} =
+    handle env with reading(value) in
+        body(unit)
+
+handler local_elaboration for Local : Real -> Real [coverage=total, forwards=none, introduces=!{env}, implementation=authored]
+    return x =>
+        return x
+    local(change : Real -> Real, body : Unit -> Real !{env}) resumes 1 =>
+        let current <- perform env.ask()
+        let changed <- change(current)
+        let result <- under(changed, body)
+        resume(result)
+
+scoped_operation local_binding [instance=scoping, elaborator=local_elaboration]
+
+define double(x : Real) : Real !{} =
+    return 2.0 * x
+
+define read_env(u : Unit) : Real !{env} =
+    perform env.ask()
+
+define inside() : Real !{scoping} =
+    handle env with reading(100.0) in
+        let x <- perform scoping.local(double, read_env)
+        let y <- perform env.ask()
+        return x + 0.0 * y
+```
+
+`inside()` returns `200.0`: the elaboration reads the environment the request sees (`100.0`).
+Handled algebraically by an outer handler, the same clause would read the outer environment. The
+elaborator's clauses each resume once, in tail position; a request to an elaborated instance
+performs what its elaborator introduces, and an elaborated instance is not handled
+(`qiec-elaboration`). An elaboration may request another elaborated operation.
+
 ## Generic code and open rows
 
 A computation whose row ends in a row variable does not know which instances the variable stands
@@ -440,8 +499,9 @@ A computation keeps its handlers, and the diagnostic names the handler and the c
   a clause resumes depends on the values of the run;
 - it analyzes a family value known only at run time with `case`, and the branches do not continue
   alike;
-- it keeps a mask over a handler that evidence passing does not compile; no target routes a request
-  past a handler, so the targets refuse it with `qiec:capability:tunnel`;
+- it keeps a mask over a handler that evidence passing does not compile; the targets that render
+  handler frames render the mask, and Stan, BUGS, and JAGS, which render none, refuse it with
+  `qiec:capability:tunnel`;
 - the rewritten computation would have more than 2048 statements. A clause that resumes $m$ times
   copies the rest of the computation $m$ times, so $n$ such requests in sequence make $m^n$ copies,
   and a conditional whose branches differ in $k$ values is stated $k$ times.
@@ -453,12 +513,58 @@ the value of the computation.
 
 A clause of grade `1` or `aff` holds a one-shot resumption until it resumes. If it makes a request
 before then that a multi-shot handler answers, each shot runs the rest of the clause with the same
-resumption, and the reference machine refuses the second use. The
-[control-flow linearity](../../api/qiec/effects.md) analysis, `module_linearity`, reports every
-multi-shot installation such a clause can reach, before anything runs, and
-`require_control_flow_linearity` refuses a module that has one [@tang2024soundly]. The analysis is
-sound and incomplete: a shot that aborts before it resumes spends nothing, so a module it reports
-can still run.
+resumption. The checker refuses a module in which two shots can each reach that resumption
+(`qiec-linearity`) [@tang2024soundly]. It follows the clause from the request once per value the
+multi-shot clause resumes with, decides branches whose conditions are known constants, and counts a
+shot that reaches a clause of grade `0` before resuming as spent nothing, so a shot that aborts is
+admitted:
+
+<!-- compile: qiec -->
+```qvr
+effect Fork
+    split : Real -> Real
+effect Relay
+    pass : Real -> Real
+effect Escape
+    stop : Real -> Real
+
+instance branch : Fork
+instance relay : Relay
+instance escape : Escape
+
+handler cut for Escape : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    stop(v : Real) resumes 0 =>
+        return 10.0
+
+handler twice for Fork : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    split(v : Real) resumes omega =>
+        let first <- resume(0.0 - 1.0)
+        let second <- resume(v + 1.0)
+        return first + second
+
+handler early for Relay : Real -> Real [coverage=total, forwards=none, introduces=!{branch, escape}, implementation=authored]
+    return x =>
+        return x
+    pass(v : Real) resumes 1 =>
+        let w <- perform branch.split(v)
+        if w < 0.0 then
+            let gone <- perform escape.stop(w)
+            resume(gone)
+        else
+            resume(w)
+
+define run(x : Real) : Real !{} =
+    handle escape with cut in
+        handle branch with twice in
+            handle relay with early in
+                perform relay.pass(x)
+```
+
+The first shot of `twice` resumes with `-1.0`, which `early` sends to `cut`, so only the second
+shot resumes `early`'s resumption. With `resume(v)` as the first shot, both could, and the module
+is refused.
 
 ## Foreign handlers and providers
 
@@ -495,6 +601,11 @@ modules.
   handler.
 - **Interception through an open row (`qiec-tunnel`).** Declare the row variable `lacks` the
   instance, or pass the instance explicitly instead of through the variable.
+- **One-shot resumption copied (`qiec-linearity`).** Resume before making the request a multi-shot
+  handler answers, or make the shots that should not resume abort through a clause of grade `0`.
+- **Elaboration refused (`qiec-elaboration`).** End each elaborator clause in one tail resumption,
+  give it no parameters and an identity return, and do not install a handler for the elaborated
+  instance.
 - **Law refuted by an installed handler (`qiec-effect-law`).** Change the handler so the law holds
   at the reported counterexample, or remove the law if the code does not rely on it.
 

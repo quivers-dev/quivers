@@ -72,7 +72,7 @@ class _LocalNames:
 
     Parameters
     ----------
-    owner : NamedComputation
+    owner : NamedComputation or HandlerDef
         The declaration whose lexical names to reserve.
     collect_reads
         Whether to also record the local variables read by the body.
@@ -82,7 +82,7 @@ class _LocalNames:
 
     def __init__(
         self,
-        owner: NamedComputation,
+        owner: NamedComputation | HandlerDef,
         *,
         collect_reads: bool = False,
         prefix: str = "__state",
@@ -90,7 +90,11 @@ class _LocalNames:
         self.prefix = prefix
         self.occupied: set[str] = set()
         self.reads: dict[Local, None] = {}
-        pending: list[object] = [owner.parameters, owner.body]
+        pending: list[object] = (
+            [owner.parameters, owner.body]
+            if isinstance(owner, NamedComputation)
+            else [owner]
+        )
         visited: set[int] = set()
         while pending:
             item = pending.pop()

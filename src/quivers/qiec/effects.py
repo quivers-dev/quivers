@@ -1208,6 +1208,40 @@ def restore_tunneled(row: EffectRow, instance: EffectInstanceId) -> EffectRow:
     return restored.add(RowEntry(instance=instance, effect=entry.effect))
 
 
+def elaborated_row(
+    row: EffectRow, introduced: Mapping[EffectInstanceId, EffectRow]
+) -> EffectRow:
+    """Replace every elaborated instance of a row by what its elaborator introduces.
+
+    Parameters
+    ----------
+    row : EffectRow
+        The row.
+    introduced : Mapping[EffectInstanceId, EffectRow]
+        Each elaborated instance and its elaborator's introduced row.
+
+    Returns
+    -------
+    EffectRow
+        The row with each elaborated instance removed and the introduced
+        rows added, repeatedly, since an elaboration may introduce another
+        elaborated instance.
+
+    Raises
+    ------
+    ValueError
+        If elaborations introduce each other without end.
+    """
+    result = row
+    for _ in range(len(introduced) + 1):
+        pending = [instance for instance in introduced if result.contains(instance)]
+        if not pending:
+            return result
+        for instance in pending:
+            result = result.without(instance).union(introduced[instance])
+    raise ValueError("elaborations introduce each other without end")
+
+
 def render_instance(
     identity: EffectInstanceId, names: Mapping[EffectInstanceId, str] | None = None
 ) -> str:
@@ -1302,6 +1336,7 @@ __all__ = [
     "RowUnification",
     "RowVariable",
     "instantiate_effect",
+    "elaborated_row",
     "render_instance",
     "render_row",
     "restore_tunneled",

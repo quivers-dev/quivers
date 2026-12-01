@@ -836,8 +836,8 @@ plan = compiler.effect_plan("example", obligations=(obligation,))
 assert plan.carriers[0].kind == "tail-state"
 assert plan.laws[0].status == "checked"
 stage = next(item for item in plan.stages if item.computation == roots["example"])
-assert stage.stage == "handler-discharge"
-assert stage.rewrite is not None and stage.rewrite.companions == ()
+assert stage.stage == "evidence-passing"
+assert stage.rewrite is not None and len(stage.rewrite.companions) == 1
 ```
 
 #### Authored finite laws
@@ -988,7 +988,7 @@ plan = Compiler(parse(source), module_name="echo-square").effect_plan("square")
 pyro = plan.check_target("pyro", arguments=(2,), direction=(1,))
 stan = plan.check_target("stan", arguments=(2,), direction=(1,))
 assert pyro.stages[0].stage == "source-handler"
-assert stan.stages[0].stage == "handler-discharge"
+assert stan.stages[0].stage == "evidence-passing"
 assert stan.native_jvp.status == "checked" and stan.native_jvp.staged.tangent == 4
 assert stan.external_derivative.missing == ("external derivative unverified",)
 receipt = loads(dumps(plan.target_evidence("stan")))
@@ -3972,6 +3972,10 @@ which a handler could intercept such a request.
 ## Control-flow linearity
 
 ::: quivers.qiec.linearity
+
+## Hefty elaboration
+
+::: quivers.qiec.hefty
 
 ## Local effect theories
 

@@ -1,18 +1,25 @@
 """Effects as module boundaries: tunneling, evidence passing, local theories.
 
-The release changes what effect code means in four places and adds no
+The release changes what effect code means in five places and adds no
 syntax. (1) A request that reaches generic code only through an open row
 tunnels past the handlers that code installs for the same instance; the
 elaborator inserts the masks. (2) Tail-resumptive handlers are compiled by
 evidence passing, which changes the compiled form and not the value or the
 addresses of outward requests. (3) An ``effect_law`` may omit ``handlers``;
 it is then a local theory of its instance, checked against every handler
-installed for it. (4) Control-flow linearity is a report and an opt-in
-requirement, not a rule every module must pass.
+installed for it. (4) A ``scoped_operation`` may omit ``body_effects``; its
+instance's operations are then higher-order and every request to it is
+elaborated by the named elaborator. (5) The kernel refuses a module in
+which two shots of a multi-shot clause can each resume one one-shot clause
+(control-flow linearity).
 
-Hop kind: identity. No grammar rule changed. ``effect_law``'s option block
-already parsed any option set; a law without ``handlers`` was a parse-time
-refusal at v0.72.0, so no v0.72.0 file contains one. Tunneling changes the
+Hop kind: identity. No grammar rule changed. ``effect_law``'s and
+``scoped_operation``'s option blocks already parsed any option set; a law
+without ``handlers`` and a scoped operation without ``body_effects`` were
+parse-time refusals at v0.72.0, so no v0.72.0 file contains one. The
+linearity rule refuses only modules that could resume a one-shot
+resumption twice, which the reference machine already refused when that
+happened; compiling every tracked ``.qvr`` file finds no such module. Tunneling changes the
 meaning only of a handler installed around a call or application whose row
 reaches its instance through an open tail that is not stated to lack it,
 which needs a function-typed value parameter; v0.72.0 had none, so every

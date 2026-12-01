@@ -21,7 +21,11 @@ from quivers.qiec.checkpointing import _checkpoint_chain_length
 from quivers.qiec.differentiation import JvpUnsupported
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.effect_law_schema import EffectEquation, EffectLawObligation
-from quivers.qiec.effect_theories import TheoryDecision, decide, installed_handlers_of
+from quivers.qiec.effect_theories import (
+    TheoryDecision,
+    decide_local_theory,
+    installed_handlers_of,
+)
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
 from quivers.qiec.identifiers import ComputationId, EffectId, SiteId
 from quivers.qiec.module import NamedComputation, QiecModule
@@ -163,7 +167,7 @@ def _check_local_effect_theories(
         declaration = local.get(obligation.equation.name)
         if declaration is None:
             continue
-        decision = decide(module, obligation)
+        decision = decide_local_theory(module, obligation)
         if decision.status == "refuted":
             raise QiecDiagnosticError(
                 f"effect law `{declaration.name}` of instance "

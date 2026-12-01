@@ -14,12 +14,8 @@ import pytest
 
 from quivers.dsl import Compiler, parse
 from quivers.qiec import KernelError, QiecModule, run_named
-from quivers.qiec.linearity import (
-    is_multi_shot,
-    is_one_shot,
-    module_linearity,
-    unspent_requests,
-)
+from quivers.qiec.linearity import is_multi_shot, is_one_shot, unspent_requests
+from quivers.qiec.module import module_linearity
 
 _HEADER = """
 effect Fork

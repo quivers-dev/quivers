@@ -183,7 +183,9 @@ def _at_side_type(
     )
 
 
-def decide(module: QiecModule, obligation: EffectLawObligation) -> TheoryDecision:
+def decide_local_theory(
+    module: QiecModule, obligation: EffectLawObligation
+) -> TheoryDecision:
     """Check one handler against one equation, recording undecided as assumed.
 
     Parameters
@@ -238,4 +240,4 @@ def decide(module: QiecModule, obligation: EffectLawObligation) -> TheoryDecisio
     )
 
 
-__all__ = ["TheoryDecision", "decide", "installed_handlers_of"]
+__all__ = ["TheoryDecision", "decide_local_theory", "installed_handlers_of"]

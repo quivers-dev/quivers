@@ -1588,7 +1588,12 @@ class QiecEffectInstanceDecl(Statement):
 
 
 class QiecScopedOperationDecl(Statement):
-    """A named static computation argument and its ordinary elaborator."""
+    """A named static computation argument and its ordinary elaborator.
+
+    With empty ``body_effects`` the declaration instead elaborates every
+    request to ``instance``: the instance's operations are higher-order,
+    and each request is replaced by the elaborator's clause for it.
+    """
 
     name: str
     instance: str
