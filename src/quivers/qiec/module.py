@@ -42,6 +42,7 @@ from quivers.qiec.effects import (
     render_row,
 )
 from quivers.qiec.programs import ProgramEntry
+from quivers.qiec.structures import StructureDecl, validate_structures
 from quivers.qiec.identifiers import (
     ComputationId,
     EffectInstanceId,
@@ -279,6 +280,11 @@ class QiecModule(QiecModel):
         The named computations.
     entries
         The program entry points, each naming one of the computations.
+    structures
+        The structure declarations: objects, the headers and bodies of
+        programs and deductions, relations, losses, encoders, decoders,
+        and every other declaration the compiled runtime reads beside the
+        computations, in source order.
     gap
         The diagnostic of a program the module lowered without, because
         it uses a construct whose elaboration is not yet defined; empty
@@ -317,6 +323,9 @@ class QiecModule(QiecModel):
     entries: tuple[ProgramEntry, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    structures: tuple[StructureDecl, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     gap: str = ""
     abi: str = QIEC_ABI
 
@@ -330,7 +339,10 @@ class QiecModule(QiecModel):
             If the module name or source protocol is empty, or the ABI is
             not the one this kernel speaks. The ABI is checked here as
             well as at the wire envelope so a module built in process
-            cannot claim a version it was not built for.
+            cannot claim a version it was not built for. Also if a
+            structure declaration's identity is not derived from the
+            module or repeats, or a structure term refers to a
+            declaration the module does not have.
         """
         if not isinstance(self.module, str) or not self.module:
             raise ValueError("a QIEC module name cannot be empty")
@@ -402,6 +414,17 @@ class QiecModule(QiecModel):
                 raise ValueError("source origin belongs to another QIEC module")
             if item.origin.source_protocol != self.source_protocol:
                 raise ValueError("source origin uses another source protocol")
+        validate_structures(
+            self.module,
+            self.structures,
+            frozenset(
+                (
+                    *(computation.id for computation in self.computations),
+                    *family_ids,
+                    *declared_constructors,
+                )
+            ),
+        )
 
 
 def _children(node: object) -> tuple[object, ...]:

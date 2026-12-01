@@ -117,6 +117,12 @@ from quivers.qiec.module import row_theory
 from quivers.qiec.tunneling import tunnel_body
 from quivers.qiec.types import RecordType, VariantType
 from quivers.dsl.latent_weights import LatentWeightsError, expand_latent_weights
+from quivers.dsl.structure_terms import (
+    StructureEncodingError,
+    StructureLayer,
+    structure_layer,
+)
+from quivers.qiec.structures import StructureDecl
 from quivers.dsl.program_elaboration import (
     LATENT_WEIGHT_HEADS,
     ObjectInfo,
@@ -336,6 +342,9 @@ class QvrQiecSource(ValueModel):
         lowered again: that computation is reused, with the families its
         lowering generated. The module's independent recheck still checks
         it.
+    structures
+        The module's structure declarations, which the checked module
+        records beside its computations.
     """
 
     syntax: surface.Module
@@ -347,6 +356,9 @@ class QvrQiecSource(ValueModel):
     )
     prechecked: QiecModule | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    structures: tuple[StructureDecl, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
 
@@ -1229,6 +1241,7 @@ def _lower_qvr_with_companions(
     """Run the checked lowering route once, retaining its source companions."""
     if module_name is None:
         module_name = _module_name(file_path)
+    structures = _checked_structure_layer(module, module_name, file_path)
     expansion = expand_meta(module, module_name=module_name, file_path=file_path)
     module = expansion.module
     try:
@@ -1247,6 +1260,7 @@ def _lower_qvr_with_companions(
         file_path=file_path,
         elaborate_programs=elaborate_programs,
         distribution_families=families.definitions if families is not None else (),
+        structures=structures.structures,
     )
     lowerer = _QvrQiecCompanionLowerer()
     try:
@@ -1262,6 +1276,54 @@ def _lower_qvr_with_companions(
             raise
         raise located from error
     return lowerer.result
+
+
+def _checked_structure_layer(
+    module: surface.Module, module_name: str, file_path: str
+) -> StructureLayer:
+    """Encode a module's structure statements for its checked core.
+
+    The layer is read from the module as written, before the meta phase,
+    with its latent-weight heads expanded, which is the module the
+    ordinary compiler builds the runtime from.
+
+    Parameters
+    ----------
+    module : surface.Module
+        The parsed module.
+    module_name : str
+        The name identities derive from.
+    file_path : str
+        The path recorded on diagnostics.
+
+    Returns
+    -------
+    StructureLayer
+        The module's structure declarations.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        With code ``qiec-structure`` if a statement holds a value no
+        structure term represents, or code ``qiec-program`` if a latent
+        weight head does not expand.
+    """
+    try:
+        expanded = expand_latent_weights(module, LATENT_WEIGHT_HEADS)
+    except LatentWeightsError as error:
+        raise QiecDiagnosticError(
+            str(error),
+            code="qiec-program",
+            file=file_path,
+            line=error.line,
+            column=error.col,
+        ) from error
+    try:
+        return structure_layer(expanded, module_name=module_name)
+    except StructureEncodingError as error:
+        raise QiecDiagnosticError(
+            str(error), code="qiec-structure", file=file_path, line=1, column=1
+        ) from error
 
 
 def _check_named_law_calls(
@@ -2001,6 +2063,7 @@ class _Elaborator(
             handlers=tuple(self.handlers.values()),
             computations=bodies,
             entries=tuple(self.entries),
+            structures=self.source.structures,
         )
 
     def _validate_indexed_language(self) -> None:

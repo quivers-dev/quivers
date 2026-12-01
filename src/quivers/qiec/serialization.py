@@ -419,9 +419,27 @@ from quivers.qiec.terms import (
     VariantSplit,
 )
 from quivers.qiec.types import RecordType, RowField, TypeRow, VariantType
+from quivers.qiec.structures import (
+    StructureDecl,
+    StructureId,
+    TermBinder,
+    TermBool,
+    TermEntry,
+    TermField,
+    TermInt,
+    TermMapping,
+    TermName,
+    TermNode,
+    TermNone,
+    TermReal,
+    TermRef,
+    TermSelf,
+    TermSequence,
+    TermText,
+)
 
 
-QIEC_WIRE_FORMAT = "qiec-json/v2"
+QIEC_WIRE_FORMAT = "qiec-json/v3"
 """The format tag every encoded document carries, checked on decoding."""
 
 type JsonValue = (
@@ -473,6 +491,7 @@ _ID_CLASSES = (
     InterpretationId,
     OccurrenceId,
     ParameterId,
+    StructureId,
 )
 
 _ENUM_CLASSES = (
@@ -627,6 +646,22 @@ _NODE_CLASSES = (
     ProgramParameter,
     ProgramSite,
     StaticSubstitution,
+    # structure declarations
+    TermText,
+    TermInt,
+    TermReal,
+    TermBool,
+    TermNone,
+    TermBinder,
+    TermName,
+    TermRef,
+    TermSelf,
+    TermSequence,
+    TermEntry,
+    TermMapping,
+    TermField,
+    TermNode,
+    StructureDecl,
     # equality and coverage results
     Reflexivity,
     BranchGiven,

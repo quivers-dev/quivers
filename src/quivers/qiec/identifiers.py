@@ -21,7 +21,7 @@ import didactic.api as dx
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
-QIEC_ABI = "qiec-core/v1alpha1"
+QIEC_ABI = "qiec-core/v1alpha2"
 """The kernel ABI tag a module records, so a reader can reject a module built against another kernel."""
 
 

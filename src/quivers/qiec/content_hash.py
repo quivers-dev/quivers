@@ -91,6 +91,7 @@ from quivers.qiec.kinds import EffectBinder, IndexBinder, TypeBinder, UserIndexS
 from quivers.qiec.module import NamedComputation, NamedEffectInstance, QiecModule
 from quivers.qiec.programs import ProgramEntry, ProgramParameter, ProgramSite
 from quivers.qiec.serialization import _ENUMS, _IDS, _NODES, _class_tag
+from quivers.qiec.structures import StructureDecl, TermBinder, TermName, TermNode
 from quivers.qiec.substitution import StaticSubstitution
 from quivers.qiec.terms import (
     Bind,
@@ -151,8 +152,31 @@ type DeclarationKind = Literal[
     "distribution",
     "instance",
     "index-sort",
+    "object",
+    "morphism",
+    "define",
+    "export",
+    "program",
+    "deduction",
+    "syntax",
+    "encoder",
+    "decoder",
+    "loss",
+    "category",
+    "rule",
+    "schema",
+    "bundle",
+    "contraction",
+    "composition",
+    "judgment",
+    "relation",
+    "relation-composition",
+    "relation-transform",
+    "string-graph",
 ]
-"""What a hashed declaration is."""
+"""What a hashed declaration is: a kernel declaration, or a structure
+declaration of one of the kinds in
+[`STRUCTURE_KINDS`][quivers.qiec.structures.STRUCTURE_KINDS]."""
 
 
 class ContentHashError(ValueError):
@@ -398,6 +422,12 @@ _FIELD_ROLES: dict[type[dx.Model], dict[str, _FieldRole]] = {
     EffectRow: {"entries": "set"},
     DynamicAddressFrame: {"key": "name"},
     StaticSubstitution: {"types": "name", "indices": "name", "effects": "name"},
+    # Structure declarations: a name bound in the declaration, or a free data
+    # name, resolves by spelling; positions and documentation are metadata.
+    StructureDecl: {"name": "metadata"},
+    TermBinder: {"spelling": "name"},
+    TermName: {"spelling": "name"},
+    TermNode: {"metadata": "metadata"},
 }
 """The fields of each record class that are not plain content. A field not
 listed is content and enters the core form as itself, which is always sound:
@@ -611,15 +641,19 @@ def _static_binder_names(root: QiecDatum) -> frozenset[str]:
     Returns
     -------
     frozenset[str]
-        The names of its type, index, and effect binders. The kernel rejects
-        a shadowed static binder within a declaration, so a static name that
-        equals one of these denotes that binder.
+        The names of its type, index, and effect binders, and the names a
+        structure term binds. The kernel rejects a shadowed static binder
+        within a declaration, so a static name that equals one of these
+        denotes that binder; a structure term's binders scope over the whole
+        declaration.
     """
-    return frozenset(
-        value.name
-        for value in _walk(root)
-        if isinstance(value, TypeBinder | IndexBinder | EffectBinder)
-    )
+    found: set[str] = set()
+    for value in _walk(root):
+        if isinstance(value, TypeBinder | IndexBinder | EffectBinder):
+            found.add(value.name)
+        elif isinstance(value, TermBinder):
+            found.add(value.spelling)
+    return frozenset(found)
 
 
 # ---------------------------------------------------------------------------
@@ -692,7 +726,7 @@ def _declarations(module: QiecModule) -> tuple[_Declaration, ...]:
     tuple[_Declaration, ...]
         One declaration per family (with its constructors, in the family's
         order), effect, handler, computation, entry, custom distribution
-        family, effect instance, and index sort.
+        family, effect instance, index sort, and structure declaration.
 
     Raises
     ------
@@ -742,6 +776,10 @@ def _declarations(module: QiecModule) -> tuple[_Declaration, ...]:
         _Declaration(kind="index-sort", name=sort.name, parts=(sort,))
         for sort in module.index_sorts
     )
+    declarations.extend(
+        _Declaration(kind=structure.kind, name=structure.name, parts=(structure,))
+        for structure in module.structures
+    )
     return tuple(declarations)
 
 
@@ -777,6 +815,8 @@ def _targets(declarations: tuple[_Declaration, ...]) -> dict[StableId, _Target]:
         elif isinstance(head, NamedComputation):
             targets[head.id] = _Target(declaration=index)
         elif isinstance(head, DistributionFamily):
+            targets[head.id] = _Target(declaration=index)
+        elif isinstance(head, StructureDecl):
             targets[head.id] = _Target(declaration=index)
     return targets
 
