@@ -244,16 +244,19 @@ def _resumes(term: Computation) -> bool:
     return any(isinstance(node, Resume) for node in _descendants(term))
 
 
-def _tail_reply(body: Computation, parameters: tuple[Local, ...]) -> Computation | None:
+def _tail_reply(
+    body: Computation, parameters: tuple[Local, ...] | None
+) -> Computation | None:
     """A clause body with its tail resumptions replaced by returns.
 
     Parameters
     ----------
     body : Computation
         The authored clause body.
-    parameters : tuple[Local, ...]
+    parameters : tuple[Local, ...] | None
         The handler's parameters. A resumption must give them their own
-        values, so the evidence the clause reads never changes.
+        values, so the evidence the clause reads never changes. ``None``
+        admits a resumption that gives them new values.
 
     Returns
     -------
@@ -263,9 +266,10 @@ def _tail_reply(body: Computation, parameters: tuple[Local, ...]) -> Computation
         resumption occurs before the tail.
     """
     if isinstance(body, Resume):
-        kept = tuple(Var(local=parameter) for parameter in parameters)
-        if body.arguments and body.arguments != kept:
-            return None
+        if parameters is not None:
+            kept = tuple(Var(local=parameter) for parameter in parameters)
+            if body.arguments and body.arguments != kept:
+                return None
         return Return(value=body.value)
     if isinstance(body, Bind):
         if _resumes(body.first):
@@ -323,6 +327,35 @@ def evidence_obstacle(handler: HandlerDef) -> str | None:
                 f"in one tail resumption that keeps its parameters"
             )
     return None
+
+
+def resumes_in_tail(handler: HandlerDef) -> bool:
+    """Whether every clause resumes once, in tail position, without effects.
+
+    Unlike `is_tail_resumptive`, a resumption may give the handler's
+    parameters new values, as a state handler's does.
+
+    Parameters
+    ----------
+    handler : HandlerDef
+        A checked handler declaration.
+
+    Returns
+    -------
+    bool
+        True when the handler is authored, introduces no effect, and every
+        clause has grade 1 and ends every path in one tail resumption.
+    """
+    return (
+        handler.implementation == "authored"
+        and handler.introduced == EMPTY_ROW
+        and all(
+            clause.grade is ResumptionGrade.LINEAR
+            and clause.body is not None
+            and _tail_reply(clause.body, None) is not None
+            for clause in handler.clauses
+        )
+    )
 
 
 def is_tail_resumptive(handler: HandlerDef) -> bool:
@@ -1345,4 +1378,5 @@ __all__ = [
     "evidence_obstacle",
     "is_tail_resumptive",
     "pass_evidence",
+    "resumes_in_tail",
 ]

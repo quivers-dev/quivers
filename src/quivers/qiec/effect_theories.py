@@ -28,7 +28,9 @@ from quivers.qiec.laws import FiniteLawLimit, FiniteLawUnsupported
 from quivers.qiec.module import QiecModule, _children
 from quivers.qiec.polynomial_laws import PolynomialLawLimit, PolynomialLawUnsupported
 from quivers.qiec.rational_laws import RationalLawLimit, RationalLawUnsupported
-from quivers.qiec.terms import Handle
+from quivers.qiec.effects import HandlerDef
+from quivers.qiec.evidence_passing import resumes_in_tail
+from quivers.qiec.terms import Handle, Return, Var
 
 _UNDECIDED = (
     FiniteLawUnsupported,
@@ -105,6 +107,82 @@ def installed_handlers_of(
     return tuple(found)
 
 
+def _answer_parametric(handler: HandlerDef) -> bool:
+    """Whether a handler's behavior does not depend on its answer type.
+
+    Parameters
+    ----------
+    handler : HandlerDef
+        The handler.
+
+    Returns
+    -------
+    bool
+        True for a handler whose clauses resume once in tail position
+        without effects, whose input and answer types agree, and whose
+        return clause, if any, returns its binder: every clause resumes
+        with a reply and nothing reads the answer, so the handler acts the
+        same at every answer type.
+    """
+    if not resumes_in_tail(handler) or handler.input_type != handler.output_type:
+        return False
+    clause = handler.return_clause
+    return clause is None or clause.body == Return(value=Var(local=clause.binder))
+
+
+def _at_side_type(
+    module: QiecModule, obligation: EffectLawObligation, handler: HandlerDef
+) -> tuple[QiecModule, EffectLawObligation]:
+    """Instantiate an answer-parametric handler at the equation's result type.
+
+    A handler installed around code of one answer type is checked against
+    an equation whose sides return another. When the handler does not
+    depend on its answer type, checking it at the sides' type checks it at
+    every type it is installed at.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    obligation : EffectLawObligation
+        The obligation.
+    handler : HandlerDef
+        The installed handler.
+
+    Returns
+    -------
+    tuple[QiecModule, EffectLawObligation]
+        The module with the instantiated handler added and the obligation
+        naming it, or both unchanged when the types already agree or the
+        handler depends on its answer type.
+    """
+    side = next(
+        item for item in module.computations if item.id == obligation.equation.left
+    )
+    answer = side.type.result
+    if handler.input_type == answer or not _answer_parametric(handler):
+        return module, obligation
+    clause = handler.return_clause
+    instantiated = handler.with_(
+        id=HandlerId.derive("local-theory", str(handler.id), repr(answer)),
+        name=f"{handler.name}.at_law",
+        input_type=answer,
+        output_type=answer,
+        return_clause=(
+            None
+            if clause is None
+            else clause.with_(
+                binder=clause.binder.with_(type=answer),
+                body=Return(value=Var(local=clause.binder.with_(type=answer))),
+            )
+        ),
+    )
+    return (
+        module.with_(handlers=(*module.handlers, instantiated)),
+        obligation.with_(handler=instantiated.id),
+    )
+
+
 def decide(module: QiecModule, obligation: EffectLawObligation) -> TheoryDecision:
     """Check one handler against one equation, recording undecided as assumed.
 
@@ -121,6 +199,7 @@ def decide(module: QiecModule, obligation: EffectLawObligation) -> TheoryDecisio
         The decision.
     """
     handler = next(item for item in module.handlers if item.id == obligation.handler)
+    module, obligation = _at_side_type(module, obligation, handler)
     try:
         if obligation.method == "finite":
             finite = check_finite_effect_law(

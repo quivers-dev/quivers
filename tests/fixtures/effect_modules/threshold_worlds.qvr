@@ -1,0 +1,9 @@
+# An experiment whose world model makes a fact hold above a threshold.
+
+import discourse as D
+
+export handler above for D.World : Real -> Real with (cut : Int) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    holds(n : Int) resumes 1 =>
+        resume(n > cut)
