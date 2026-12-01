@@ -44,7 +44,7 @@ deduction's atoms binds as a schematic variable of the deduction.
 from __future__ import annotations
 
 import typing
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from functools import cache
 from typing import Literal, cast
 
@@ -840,7 +840,8 @@ class _Decoder:
         Raises
         ------
         StructureEncodingError
-            If a record form or field is unknown, or a reference has no name.
+            If a record form or field is unknown, a record refuses its fields,
+            or a reference has no name.
         """
         if isinstance(term, TermNone):
             return None
@@ -871,7 +872,13 @@ class _Decoder:
                     f"record form {term.head!r} has no field {field.label!r}"
                 )
             arguments[field.label] = self._value(field.value)
-        return record(**arguments)
+        factory = cast(Callable[..., dx.Model], record)
+        try:
+            return factory(**arguments)
+        except (dx.ValidationError, TypeError, ValueError) as error:
+            raise StructureEncodingError(
+                f"record form {term.head!r} does not accept its fields: {error}"
+            ) from error
 
 
 def decode_structures(layer: StructureLayer) -> tuple[Statement, ...]:

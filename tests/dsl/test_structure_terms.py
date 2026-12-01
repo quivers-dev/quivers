@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 
 from quivers.dsl import parse
-from quivers.dsl.ast_nodes import ObjectDecl, ProgramDecl
+from quivers.dsl.ast_nodes import ObjectDecl, ProgramDecl, TypeFromExpr
+from quivers.dsl.ast_nodes.objects import DiscreteConstructor
 from quivers.dsl.compiler import Compiler
 from quivers.dsl import CompileError
 from quivers.dsl.structure_terms import (
@@ -205,8 +206,14 @@ def test_a_plan_reads_its_structures_from_the_checked_core() -> None:
         file_path="m.qvr",
     )
     read = _core_source(core, source)
-    objects = [item for item in read.statements if isinstance(item, ObjectDecl)]
-    assert {item.init.expr.args for item in objects} == {("7",)}
+    sizes = {
+        item.init.expr.args
+        for item in read.statements
+        if isinstance(item, ObjectDecl)
+        and isinstance(item.init, TypeFromExpr)
+        and isinstance(item.init.expr, DiscreteConstructor)
+    }
+    assert sizes == {("7",)}
     program = next(item for item in read.statements if isinstance(item, ProgramDecl))
     assert program == next(
         item
