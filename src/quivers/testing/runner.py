@@ -34,6 +34,7 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers.dsl.notation.rendering import shown_value
 from quivers.dsl import Compiler, ParseError, parse
 from quivers.dsl.ast_nodes import Module
 from quivers.dsl.ast_nodes._shared import OptionName, OptionNumber, OptionString
@@ -575,8 +576,13 @@ class _Body:
         Returns
         -------
         str
-            Its surface spelling.
+            Its surface spelling: the text of its family's ``show`` when
+            the module declares one, so a signature term prints through the
+            program's open notations.
         """
+        shown = shown_value(self.evaluator.module, value)
+        if shown is not None:
+            return shown
         return render(canonical(value, self.names))
 
     def run(self, assignment: Mapping[str, TestValue]) -> tuple[ExpectationResult, ...]:

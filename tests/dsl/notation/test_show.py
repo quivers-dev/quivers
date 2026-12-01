@@ -10,6 +10,7 @@ constructor; the generated text also reads back to the term it printed.
 from __future__ import annotations
 
 import random
+from pathlib import Path
 
 import pytest
 
@@ -21,6 +22,7 @@ from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.qiec.execution import run_named
 from quivers.qiec.module import QiecModule
 from quivers.structural.families import signature_families
+from quivers.testing.runner import run_module
 from tests.dsl.notation._support import ACTIVE, LAMBDA_SOURCE, T, V, random_term
 
 SEED = 4822
@@ -89,3 +91,17 @@ def test_the_root_modules_open_notations_decide_the_programs_show() -> None:
             assert isinstance(value, str) and "λ" not in value
         else:
             assert value == expected
+
+
+def test_a_failing_test_reports_terms_in_the_open_notation(tmp_path: Path) -> None:
+    source = SOURCE + (
+        "\ndefine left() : Lambda.Term !{} =\n    return [| λx. x x |]\n\n"
+        "define right() : Lambda.Term !{} =\n    return [| λx. x |]\n\n"
+        'test "terms" =\n    expect left() == right()\n'
+    )
+    path = tmp_path / "terms.qvr"
+    path.write_text(source, encoding="utf-8")
+    report = run_module(path)
+    (result,) = report.results
+    assert result.status == "failed"
+    assert "λx0. x0 x0" in result.message and "λx0. x0" in result.message
