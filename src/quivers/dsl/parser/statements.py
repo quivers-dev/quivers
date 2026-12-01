@@ -75,12 +75,15 @@ from quivers.dsl.parser._helpers import (
 )
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_expr, _walk_let_arith, _walk_type
+from quivers.dsl.parser.module_language import (
+    MODULE_LANGUAGE_KINDS,
+    walk_module_language_statement,
+)
 from quivers.dsl.parser.object_terms import (
     walk_judgment_decl,
     walk_syntax_equations,
 )
 from quivers.dsl.parser.options import _walk_option_block, _walk_option_value
-from quivers.dsl.parser.theories import THEORY_WALKERS
 from quivers.dsl.parser.program_steps import (
     _walk_program_param,
     _walk_program_step,
@@ -136,6 +139,8 @@ def _walk_statement(t: _Tree, vid: str) -> Statement | list[Statement]:
         return walk_meta_statement(t, vid)
     if k in NOTATION_STATEMENT_KINDS:
         return walk_notation_statement(t, vid)
+    if k in MODULE_LANGUAGE_KINDS:
+        return walk_module_language_statement(t, vid, _walk_statement)
     if k == "composition_decl":
         return _walk_composition_decl(t, vid, line, col)
     if k == "category_decl":
@@ -178,8 +183,6 @@ def _walk_statement(t: _Tree, vid: str) -> Statement | list[Statement]:
             docs=_decl_docs(t, vid),
             pragma=_walk_lexicon_pragma,
         )
-    if k in THEORY_WALKERS:
-        return THEORY_WALKERS[k](t, vid, docs=_decl_docs(t, vid))
     if k == "encoder_decl":
         return _walk_encoder_decl(t, vid, line, col)
     if k == "decoder_decl":

@@ -3201,94 +3201,135 @@ class _Elaborator(
                 self._adopt_generated_families(prechecked, declaration)
                 computations.append(prechecked)
                 continue
-            telescope = self._lower_telescope(declaration.binders)
-            parameter_names: set[str] = set()
-            static_names = {binder.name for binder in telescope}
-            for parameter in declaration.parameters:
-                if parameter.name in parameter_names:
-                    self._fail(
-                        parameter,
-                        f"duplicate parameter {parameter.name!r} in computation "
-                        f"{declaration.name!r}",
-                    )
-                if parameter.name in static_names:
-                    self._fail(
-                        parameter,
-                        f"computation {declaration.name!r} reuses static name "
-                        f"{parameter.name!r} as a parameter",
-                    )
-                parameter_names.add(parameter.name)
-            self._arrow_row_path = ("computations", declaration.name, "effects")
-            parameters = tuple(
-                Local(
-                    name=parameter.name,
-                    type=self._lower_type(parameter.type_expr, telescope),
-                )
-                for parameter in declaration.parameters
-            )
-            predicates = self._lower_row_predicates(declaration.binders, telescope)
-            result_type = self._lower_type(declaration.result_type, telescope)
-            context = CheckContext(locals=parameters).with_rows(
-                row_theory(
-                    (*(parameter.type for parameter in parameters), result_type),
-                    predicates,
-                )
-            )
-            path = ("computations", declaration.name, "body")
-            self._expected_result = result_type
-            body = self._lower_computation_body(declaration, telescope, context, path)
-            self._expected_result = None
-            computation = NamedComputation(
-                id=ComputationId.derive(
-                    self.source.module_name,
-                    "computation",
+            if self._is_generic(declaration):
+                continue
+            computations.append(
+                self._lower_declared_computation(
+                    declaration,
                     declaration.name,
-                ),
-                name=declaration.name,
-                telescope=telescope,
-                parameters=parameters,
-                body=body,
-                type=ComputationType(
-                    effects=self._lower_row(
-                        declaration.effects,
-                        ("computations", declaration.name, "effects"),
-                    ),
-                    result=self._lower_type(declaration.result_type, telescope),
-                ),
-                origin=self._origin(
-                    declaration,
-                    ("computations", declaration.name),
-                    "computation",
-                ),
-                predicates=predicates,
+                    self._lower_telescope(declaration.binders),
+                )
             )
-            try:
-                body = tunnel_body(computation.type, parameters, body)
-            except KernelError as error:
-                self._fail_kernel(declaration.body, error, fallback="qiec-tunnel")
-            computation = computation.with_(body=body)
-            try:
-                actual = infer_computation(body, self.registry, context)
-            except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
-                self._fail_kernel(declaration.body, error, fallback="qiec-kind")
-            if actual.result != computation.type.result:
+        return (*computations, *self._generic_computations())
+
+    def _lower_declared_computation(
+        self,
+        declaration: surface.QiecComputationDecl,
+        name: str,
+        telescope: Telescope,
+    ) -> NamedComputation:
+        """Lower one declared computation against its signature.
+
+        Parameters
+        ----------
+        declaration : surface.QiecComputationDecl
+            The declaration.
+        name : str
+            The computation's name: the declared one, or the name of an
+            instance of a computation generic over the labels of its rows.
+        telescope : Telescope
+            The static binders the computation keeps.
+
+        Returns
+        -------
+        NamedComputation
+            The checked computation.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the body fails to check, or its inferred type does not
+            conform to the declared one.
+        """
+        parameter_names: set[str] = set()
+        static_names = {binder.name for binder in telescope}
+        for parameter in declaration.parameters:
+            if parameter.name in parameter_names:
                 self._fail(
-                    declaration,
-                    f"computation body returns {render_static(actual.result)}, "
-                    f"expected {render_static(computation.type.result)}",
-                    code="qiec-kind",
+                    parameter,
+                    f"duplicate parameter {parameter.name!r} in computation "
+                    f"{declaration.name!r}",
                 )
-            if not computation_type_conforms(actual, computation.type):
+            if parameter.name in static_names:
                 self._fail(
-                    declaration,
-                    f"computation body has effect row "
-                    f"{render_row(actual.effects, self.registry.instance_names)}, "
-                    f"not declared row "
-                    f"{render_row(computation.type.effects, self.registry.instance_names)}",
-                    code="qiec-row",
+                    parameter,
+                    f"computation {declaration.name!r} reuses static name "
+                    f"{parameter.name!r} as a parameter",
                 )
-            computations.append(computation)
-        return tuple(computations)
+            parameter_names.add(parameter.name)
+        self._arrow_row_path = ("computations", name, "effects")
+        parameters = tuple(
+            Local(
+                name=parameter.name,
+                type=self._lower_type(parameter.type_expr, telescope),
+            )
+            for parameter in declaration.parameters
+        )
+        predicates = self._lower_row_predicates(declaration.binders, telescope)
+        result_type = self._lower_type(declaration.result_type, telescope)
+        context = CheckContext(locals=parameters).with_rows(
+            row_theory(
+                (*(parameter.type for parameter in parameters), result_type),
+                predicates,
+            )
+        )
+        path = ("computations", name, "body")
+        enclosing = self._expected_result
+        self._expected_result = result_type
+        try:
+            body = self._lower_computation_body(declaration, telescope, context, path)
+        finally:
+            self._expected_result = enclosing
+        computation = NamedComputation(
+            id=ComputationId.derive(
+                self.source.module_name,
+                "computation",
+                name,
+            ),
+            name=name,
+            telescope=telescope,
+            parameters=parameters,
+            body=body,
+            type=ComputationType(
+                effects=self._lower_row(
+                    declaration.effects,
+                    ("computations", name, "effects"),
+                ),
+                result=self._lower_type(declaration.result_type, telescope),
+            ),
+            origin=self._origin(
+                declaration,
+                ("computations", name),
+                "computation",
+            ),
+            predicates=predicates,
+        )
+        try:
+            body = tunnel_body(computation.type, parameters, body)
+        except KernelError as error:
+            self._fail_kernel(declaration.body, error, fallback="qiec-tunnel")
+        computation = computation.with_(body=body)
+        try:
+            actual = infer_computation(body, self.registry, context)
+        except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
+            self._fail_kernel(declaration.body, error, fallback="qiec-kind")
+        if actual.result != computation.type.result:
+            self._fail(
+                declaration,
+                f"computation body returns {render_static(actual.result)}, "
+                f"expected {render_static(computation.type.result)}",
+                code="qiec-kind",
+            )
+        if not computation_type_conforms(actual, computation.type):
+            self._fail(
+                declaration,
+                f"computation body has effect row "
+                f"{render_row(actual.effects, self.registry.instance_names)}, "
+                f"not declared row "
+                f"{render_row(computation.type.effects, self.registry.instance_names)}",
+                code="qiec-row",
+            )
+        return computation
 
     def _lower_telescope(
         self,
@@ -3407,6 +3448,7 @@ class _Elaborator(
         QiecDiagnosticError
             If the type is malformed, or names an unknown constructor or an unbound variable.
         """
+        static_bindings = self._with_instance(static_bindings)
         rows = self._lower_row_type(authored, scope, static_bindings)
         if rows is not None:
             return rows
@@ -3653,6 +3695,7 @@ class _Elaborator(
         QiecDiagnosticError
             If the argument is of the wrong namespace for the binder, or is itself malformed.
         """
+        static_bindings = self._with_instance(static_bindings)
         if isinstance(authored, surface.QiecIndexLiteral):
             if not isinstance(binder, IndexBinder):
                 self._fail(
@@ -4168,6 +4211,10 @@ class _Elaborator(
             element, shape = self._broadcast_element(
                 authored, authored.op, (left_type, right_type)
             )
+            if authored.op in ("==", "!=") and left_type == right_type == UNIT:
+                # Unit has one value, so its two operands, which are pure,
+                # are always equal.
+                return LiteralValue(value=authored.op == "==", type=BOOL)
             table = _BINARY_PRIMITIVES.get(authored.op)
             if table is None:
                 self._fail(
