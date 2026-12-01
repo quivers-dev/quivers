@@ -1,0 +1,151 @@
+"""The public interface of a module.
+
+A module is a triple of its identity, its interface, and its body. The
+interface lists the names an importer sees: each exported declaration and
+each re-exported name, with the identity of the module that defines it.
+Importing is an inclusion of interfaces that keeps that identity, so a
+declaration reached along two import paths is one declaration.
+
+An interface depends on its module's body only through what the module
+exports, so it is the artifact incremental builds key on: an edit to a
+private body leaves every importer's view unchanged.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+
+import didactic.api as dx
+
+from quivers.dsl.modules.identity import ModuleIdentity, module_display
+
+
+class InterfaceEntry(dx.Model):
+    """One public name of a module.
+
+    Attributes
+    ----------
+    name : str
+        The name importers use.
+    origin : ModuleIdentity
+        The module that declares it.
+    origin_name : str
+        Its name in that module.
+    kinds : tuple[str, ...]
+        The declaration kinds of the name (``family``, ``computation``...).
+    signature : str
+        The declaring source line of each declaration, for documentation.
+    docs : tuple[str, ...]
+        The declaration's doc-comment lines.
+    """
+
+    name: str
+    origin: ModuleIdentity
+    origin_name: str
+    kinds: tuple[str, ...] = ()
+    signature: str = ""
+    docs: tuple[str, ...] = ()
+
+
+class ModuleInterface(dx.Model):
+    """What importers of a module see.
+
+    Attributes
+    ----------
+    identity : ModuleIdentity
+        The module.
+    entries : tuple[InterfaceEntry, ...]
+        The public names, sorted by name.
+    dependencies : tuple[ModuleIdentity, ...]
+        The modules it imports directly, in import order.
+    """
+
+    identity: ModuleIdentity
+    entries: tuple[InterfaceEntry, ...] = ()
+    dependencies: tuple[ModuleIdentity, ...] = ()
+
+    def get(self, name: str) -> InterfaceEntry | None:
+        """The entry for a public name.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+
+        Returns
+        -------
+        InterfaceEntry | None
+            The entry, or ``None`` when the name is not public.
+        """
+        for entry in self.entries:
+            if entry.name == name:
+                return entry
+        return None
+
+    def names(self) -> tuple[str, ...]:
+        """The public names.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The names, sorted.
+        """
+        return tuple(entry.name for entry in self.entries)
+
+    def is_reexport(self, entry: InterfaceEntry) -> bool:
+        """Whether an entry is defined by another module.
+
+        Parameters
+        ----------
+        entry : InterfaceEntry
+            One of this interface's entries.
+
+        Returns
+        -------
+        bool
+            Whether its origin differs from this module.
+        """
+        return entry.origin != self.identity
+
+    def to_artifact(self) -> bytes:
+        """The interface as a canonical JSON document.
+
+        Returns
+        -------
+        bytes
+            UTF-8 JSON with sorted keys and no insignificant whitespace,
+            identical for equal interfaces.
+        """
+        payload = {
+            "module": module_display(self.identity),
+            "identity": json.loads(self.identity.model_dump_json()),
+            "dependencies": [module_display(item) for item in self.dependencies],
+            "entries": [
+                {
+                    "name": entry.name,
+                    "origin": module_display(entry.origin),
+                    "origin_name": entry.origin_name,
+                    "kinds": list(entry.kinds),
+                    "signature": entry.signature,
+                    "docs": list(entry.docs),
+                }
+                for entry in self.entries
+            ],
+        }
+        return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
+
+    def digest(self) -> str:
+        """The SHA-256 digest of `to_artifact`.
+
+        Returns
+        -------
+        str
+            The hex digest.
+        """
+        return hashlib.sha256(self.to_artifact()).hexdigest()
+
+
+__all__ = ["InterfaceEntry", "ModuleInterface"]

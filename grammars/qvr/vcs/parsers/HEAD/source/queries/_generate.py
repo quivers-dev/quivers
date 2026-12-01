@@ -80,6 +80,12 @@ NODE_PATTERNS = """\
 (composition_rule_entry key: (identifier) @function)
 (composition_rule_entry params: (identifier) @variable.parameter)
 (enum_set_literal elements: (identifier) @constant)
+
+; Modules: imports, opens, and qualified paths.
+(import_decl path: (identifier) @module)
+(import_decl alias: (identifier) @module)
+(open_decl module: (identifier) @module)
+(import_list names: (identifier) @variable)
 (free_residuated_expr generators: (identifier) @type)
 (free_monoid_expr generators: (identifier) @type)
 
@@ -157,8 +163,7 @@ NODE_PATTERNS = """\
 (qiec_effect_row_literal lacks: (identifier) @variable)
 (qiec_value_parameter name: (identifier) @variable.parameter)
 (qiec_local_binding name: (identifier) @variable)
-(qiec_effect_request instance: (identifier) @variable)
-(qiec_effect_request operation: (identifier) @function.method)
+(qiec_effect_request target: (identifier) @function.method)
 (qiec_handler_application name: (identifier) @function)
 (qiec_case_branch constructor: (identifier) @constructor)
 (qiec_case_static_binder name: (identifier) @variable.parameter)

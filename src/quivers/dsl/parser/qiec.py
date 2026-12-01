@@ -112,6 +112,7 @@ from quivers.dsl.parser._helpers import _field_text, _required_field
 from quivers.dsl.parser.expressions import _QIEC_VALUE_WALKERS, _walk_let_arith
 from quivers.dsl.parser.options import _walk_option_block
 from quivers.dsl.parser._registry import ParseError, _Tree
+from quivers.dsl.parser.names import split_request_target
 
 
 _QIEC_STATEMENT_KINDS = frozenset(
@@ -1409,9 +1410,15 @@ def _walk_pattern(t: _Tree, vid: str) -> QiecPattern:
 
 def _walk_request(t: _Tree, vid: str) -> QiecEffectRequest:
     line, col = t.line_col(vid)
+    try:
+        instance, operation = split_request_target(
+            t, _required_field(t, vid, "target")
+        )
+    except ValueError as error:
+        raise ParseError(f"line {line}, col {col}: {error}") from error
     return QiecEffectRequest(
-        instance=_field_text(t, vid, "instance"),
-        operation=_field_text(t, vid, "operation"),
+        instance=instance,
+        operation=operation,
         static_arguments=_walk_static_arguments(t, vid, "static_arguments"),
         arguments=tuple(_walk_value(t, child) for child in t.fields(vid, "arguments")),
         line=line,

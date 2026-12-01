@@ -117,6 +117,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetFactorCase,
 )
 from quivers.dsl.ast_nodes.module import Module
+from quivers.dsl.ast_nodes.modules import MODULE_STATEMENT_TYPES, ImportDecl, OpenDecl
 from quivers.dsl.ast_nodes.program_steps import (
     BindStep,
     CallStep,
@@ -304,6 +305,9 @@ __all__ = [
     "EncoderUpdateRule",
     "EncoderVarInit",
     "ExportDecl",
+    "ImportDecl",
+    "MODULE_STATEMENT_TYPES",
+    "OpenDecl",
     "Expr",
     "ExprCap",
     "ExprChangeBase",

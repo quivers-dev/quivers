@@ -1,47 +1,11 @@
 [
   {
-    "type": "binder_arg_decl",
+    "type": "argument_variable",
     "named": true,
     "fields": {
-      "arg": {
+      "annotation": {
         "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      },
-      "sort": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      }
-    }
-  },
-  {
-    "type": "binder_decl",
-    "named": true,
-    "fields": {
-      "binds": {
-        "multiple": true,
-        "required": true,
-        "types": [
-          {
-            "type": "binder_var_decl",
-            "named": true
-          }
-        ]
-      },
-      "codomain": {
-        "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "identifier",
@@ -59,53 +23,7 @@
           }
         ]
       },
-      "scoped": {
-        "multiple": true,
-        "required": true,
-        "types": [
-          {
-            "type": "binder_arg_decl",
-            "named": true
-          }
-        ]
-      }
-    }
-  },
-  {
-    "type": "binder_var_decl",
-    "named": true,
-    "fields": {
-      "annot": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      },
-      "annot_sort": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      },
       "sort": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      },
-      "var": {
         "multiple": false,
         "required": true,
         "types": [
@@ -694,11 +612,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -714,11 +640,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -739,6 +665,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -839,6 +773,16 @@
           }
         ]
       },
+      "locals": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "computation_decl",
+            "named": true
+          }
+        ]
+      },
       "name": {
         "multiple": false,
         "required": true,
@@ -864,11 +808,19 @@
         "required": true,
         "types": [
           {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
             "type": "qiec_function_type",
             "named": true
           },
           {
             "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
             "named": true
           },
           {
@@ -881,6 +833,10 @@
           },
           {
             "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
             "named": true
           }
         ]
@@ -898,27 +854,49 @@
     }
   },
   {
-    "type": "constructor_decl",
+    "type": "constructor_argument",
     "named": true,
     "fields": {
-      "codomain": {
+      "binds": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "argument_variable",
+            "named": true
+          }
+        ]
+      },
+      "sort": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "identifier",
             "named": true
           }
         ]
-      },
-      "domain": {
+      }
+    }
+  },
+  {
+    "type": "constructor_decl",
+    "named": true,
+    "fields": {
+      "arguments": {
         "multiple": true,
         "required": false,
         "types": [
           {
-            "type": ",",
-            "named": false
-          },
+            "type": "constructor_argument",
+            "named": true
+          }
+        ]
+      },
+      "codomain": {
+        "multiple": false,
+        "required": true,
+        "types": [
           {
             "type": "identifier",
             "named": true
@@ -980,6 +958,90 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "context_entry",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "object_term_application",
+            "named": true
+          },
+          {
+            "type": "object_term_instantiation",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "context_extension",
+    "named": true,
+    "fields": {
+      "context": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "object_term_application",
+            "named": true
+          },
+          {
+            "type": "object_term_instantiation",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "entries": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "context_entry",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -1327,11 +1389,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -1347,11 +1417,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -1372,6 +1442,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -1537,11 +1615,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -1557,11 +1643,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -1582,6 +1668,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -1619,11 +1713,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -1639,11 +1741,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -1664,6 +1766,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -1701,11 +1811,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -1721,11 +1839,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -1746,6 +1864,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -1830,6 +1956,16 @@
           },
           {
             "type": "object_slash",
+            "named": true
+          }
+        ]
+      },
+      "deriving": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "deriving_clause",
             "named": true
           }
         ]
@@ -2185,6 +2321,94 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "deriving_class",
+    "named": true,
+    "fields": {
+      "arguments": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_static_argument",
+            "named": true
+          }
+        ]
+      },
+      "morphisms": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "deriving_clause",
+    "named": true,
+    "fields": {
+      "classes": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "deriving_class",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "deriving_decl",
+    "named": true,
+    "fields": {
+      "clause": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "deriving_clause",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "family": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -2624,11 +2848,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -2644,11 +2876,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -2669,6 +2901,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -2722,11 +2962,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -2742,11 +2990,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -2767,6 +3015,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -2834,11 +3090,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -2854,11 +3118,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -2879,6 +3143,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -2936,11 +3208,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -2956,11 +3236,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -2981,6 +3261,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -3008,11 +3296,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -3028,11 +3324,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -3053,6 +3349,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -3120,11 +3424,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -3140,11 +3452,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -3165,6 +3477,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -3201,6 +3521,138 @@
         "types": [
           {
             "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "equation_decl",
+    "named": true,
+    "fields": {
+      "left": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "object_term_application",
+            "named": true
+          },
+          {
+            "type": "object_term_instantiation",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "relation": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "=",
+            "named": false
+          },
+          {
+            "type": "~>",
+            "named": false
+          }
+        ]
+      },
+      "right": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "object_term_application",
+            "named": true
+          },
+          {
+            "type": "object_term_instantiation",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "example_decl",
+    "named": true,
+    "fields": {
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "options": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "option_block",
+            "named": true
+          }
+        ]
+      },
+      "steps": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "test_expect",
+            "named": true
+          },
+          {
+            "type": "test_let",
             "named": true
           }
         ]
@@ -3291,6 +3743,212 @@
           },
           {
             "type": "trans_compose",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "exported_decl",
+    "named": true,
+    "fields": {
+      "declaration": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "bundle_decl",
+            "named": true
+          },
+          {
+            "type": "category_decl",
+            "named": true
+          },
+          {
+            "type": "composition_decl",
+            "named": true
+          },
+          {
+            "type": "computation_decl",
+            "named": true
+          },
+          {
+            "type": "contraction_decl",
+            "named": true
+          },
+          {
+            "type": "decoder_decl",
+            "named": true
+          },
+          {
+            "type": "deduction_decl",
+            "named": true
+          },
+          {
+            "type": "define_decl",
+            "named": true
+          },
+          {
+            "type": "deriving_decl",
+            "named": true
+          },
+          {
+            "type": "effect_decl",
+            "named": true
+          },
+          {
+            "type": "effect_instance_decl",
+            "named": true
+          },
+          {
+            "type": "effect_law_decl",
+            "named": true
+          },
+          {
+            "type": "effect_law_owner_decl",
+            "named": true
+          },
+          {
+            "type": "encoder_decl",
+            "named": true
+          },
+          {
+            "type": "example_decl",
+            "named": true
+          },
+          {
+            "type": "export_decl",
+            "named": true
+          },
+          {
+            "type": "exported_decl",
+            "named": true
+          },
+          {
+            "type": "handler_decl",
+            "named": true
+          },
+          {
+            "type": "import_decl",
+            "named": true
+          },
+          {
+            "type": "index_decl",
+            "named": true
+          },
+          {
+            "type": "indexed_family_decl",
+            "named": true
+          },
+          {
+            "type": "interpretation_decl",
+            "named": true
+          },
+          {
+            "type": "judgment_decl",
+            "named": true
+          },
+          {
+            "type": "loss_decl",
+            "named": true
+          },
+          {
+            "type": "meta_decl",
+            "named": true
+          },
+          {
+            "type": "morphism_decl",
+            "named": true
+          },
+          {
+            "type": "object_decl",
+            "named": true
+          },
+          {
+            "type": "open_decl",
+            "named": true
+          },
+          {
+            "type": "pattern_synonym_decl",
+            "named": true
+          },
+          {
+            "type": "pragma_inner",
+            "named": true
+          },
+          {
+            "type": "pragma_outer",
+            "named": true
+          },
+          {
+            "type": "program_decl",
+            "named": true
+          },
+          {
+            "type": "property_decl",
+            "named": true
+          },
+          {
+            "type": "record_decl",
+            "named": true
+          },
+          {
+            "type": "relation_compose_decl",
+            "named": true
+          },
+          {
+            "type": "relation_decl",
+            "named": true
+          },
+          {
+            "type": "relation_transform_decl",
+            "named": true
+          },
+          {
+            "type": "rule_decl",
+            "named": true
+          },
+          {
+            "type": "schema_decl",
+            "named": true
+          },
+          {
+            "type": "scoped_operation_decl",
+            "named": true
+          },
+          {
+            "type": "score_binding_decl",
+            "named": true
+          },
+          {
+            "type": "signature_decl",
+            "named": true
+          },
+          {
+            "type": "splice_decl",
+            "named": true
+          },
+          {
+            "type": "static_assert_decl",
+            "named": true
+          },
+          {
+            "type": "string_graph_decl",
+            "named": true
+          },
+          {
+            "type": "test_decl",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
             "named": true
           }
         ]
@@ -3672,6 +4330,10 @@
         "required": true,
         "types": [
           {
+            "type": "qiec_record_type",
+            "named": true
+          },
+          {
             "type": "qiec_type_application",
             "named": true
           },
@@ -3681,6 +4343,10 @@
           },
           {
             "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
             "named": true
           }
         ]
@@ -3710,11 +4376,19 @@
         "required": true,
         "types": [
           {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
             "type": "qiec_function_type",
             "named": true
           },
           {
             "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
             "named": true
           },
           {
@@ -3727,6 +4401,10 @@
           },
           {
             "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
             "named": true
           }
         ]
@@ -3764,6 +4442,78 @@
     "fields": {
       "object": {
         "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "import_decl",
+    "named": true,
+    "fields": {
+      "alias": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "hidden": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "import_list",
+            "named": true
+          }
+        ]
+      },
+      "items": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "import_list",
+            "named": true
+          }
+        ]
+      },
+      "path": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "import_list",
+    "named": true,
+    "fields": {
+      "names": {
+        "multiple": true,
         "required": true,
         "types": [
           {
@@ -3820,6 +4570,16 @@
         "types": [
           {
             "type": "qiec_constructor_decl",
+            "named": true
+          }
+        ]
+      },
+      "deriving": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "deriving_clause",
             "named": true
           }
         ]
@@ -3926,11 +4686,19 @@
         "required": true,
         "types": [
           {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
             "type": "qiec_function_type",
             "named": true
           },
           {
             "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
             "named": true
           },
           {
@@ -3943,6 +4711,10 @@
           },
           {
             "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
             "named": true
           }
         ]
@@ -4000,6 +4772,216 @@
     }
   },
   {
+    "type": "judgment_argument",
+    "named": true,
+    "fields": {
+      "mode": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "in",
+            "named": false
+          },
+          {
+            "type": "out",
+            "named": false
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "sort": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "judgment_sort",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "judgment_decl",
+    "named": true,
+    "fields": {
+      "arguments": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "judgment_argument",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "options": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "option_block",
+            "named": true
+          }
+        ]
+      },
+      "rules": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "judgment_rule",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "judgment_rule",
+    "named": true,
+    "fields": {
+      "conclusion": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "object_term_application",
+            "named": true
+          },
+          {
+            "type": "object_term_instantiation",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "pragma": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "lexicon_pragma",
+            "named": true
+          }
+        ]
+      },
+      "premises": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "object_term_application",
+            "named": true
+          },
+          {
+            "type": "object_term_instantiation",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "schematic": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "judgment_sort",
+    "named": true,
+    "fields": {
+      "argument": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "let_binop",
     "named": true,
     "fields": {
@@ -4020,11 +5002,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -4040,11 +5030,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -4065,6 +5055,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -4091,6 +5089,10 @@
           },
           {
             "type": "+",
+            "named": false
+          },
+          {
+            "type": "++",
             "named": false
           },
           {
@@ -4122,6 +5124,10 @@
             "named": false
           },
           {
+            "type": "\\",
+            "named": false
+          },
+          {
             "type": "||",
             "named": false
           }
@@ -4144,11 +5150,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -4164,11 +5178,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -4189,6 +5203,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -4221,11 +5243,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -4241,15 +5271,15 @@
             "named": true
           },
           {
-            "type": "let_method_call",
-            "named": true
-          },
-          {
             "type": "let_named_argument",
             "named": true
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_record",
             "named": true
           },
           {
@@ -4271,6 +5301,14 @@
           {
             "type": "let_var",
             "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
           }
         ]
       },
@@ -4280,6 +5318,130 @@
         "types": [
           {
             "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "let_case_branch",
+    "named": true,
+    "fields": {
+      "binder": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "let_binop",
+            "named": true
+          },
+          {
+            "type": "let_bool",
+            "named": true
+          },
+          {
+            "type": "let_call",
+            "named": true
+          },
+          {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
+            "type": "let_factor",
+            "named": true
+          },
+          {
+            "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          }
+        ]
+      },
+      "label": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "let_case_value",
+    "named": true,
+    "fields": {
+      "branches": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "let_case_branch",
             "named": true
           }
         ]
@@ -4317,11 +5479,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -4337,11 +5507,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -4362,6 +5532,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -4463,11 +5641,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -4483,11 +5669,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -4508,6 +5694,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -4545,11 +5739,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -4565,11 +5767,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -4582,6 +5784,68 @@
           },
           {
             "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "let_injection",
+    "named": true,
+    "fields": {
+      "label": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "payload": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "let_bool",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
             "named": true
           },
           {
@@ -4617,11 +5881,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -4637,11 +5909,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -4662,6 +5934,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -4699,11 +5979,19 @@
           "named": true
         },
         {
+          "type": "let_case_value",
+          "named": true
+        },
+        {
           "type": "let_factor",
           "named": true
         },
         {
           "type": "let_index",
+          "named": true
+        },
+        {
+          "type": "let_injection",
           "named": true
         },
         {
@@ -4719,11 +6007,11 @@
           "named": true
         },
         {
-          "type": "let_method_call",
+          "type": "let_paren",
           "named": true
         },
         {
-          "type": "let_paren",
+          "type": "let_record",
           "named": true
         },
         {
@@ -4744,6 +6032,14 @@
         },
         {
           "type": "let_var",
+          "named": true
+        },
+        {
+          "type": "qiec_annotated_value",
+          "named": true
+        },
+        {
+          "type": "qiec_constructor_value",
           "named": true
         }
       ]
@@ -4766,98 +6062,6 @@
           "named": true
         }
       ]
-    }
-  },
-  {
-    "type": "let_method_call",
-    "named": true,
-    "fields": {
-      "args": {
-        "multiple": true,
-        "required": false,
-        "types": [
-          {
-            "type": "let_binop",
-            "named": true
-          },
-          {
-            "type": "let_bool",
-            "named": true
-          },
-          {
-            "type": "let_call",
-            "named": true
-          },
-          {
-            "type": "let_factor",
-            "named": true
-          },
-          {
-            "type": "let_index",
-            "named": true
-          },
-          {
-            "type": "let_lambda",
-            "named": true
-          },
-          {
-            "type": "let_list",
-            "named": true
-          },
-          {
-            "type": "let_literal",
-            "named": true
-          },
-          {
-            "type": "let_method_call",
-            "named": true
-          },
-          {
-            "type": "let_paren",
-            "named": true
-          },
-          {
-            "type": "let_string",
-            "named": true
-          },
-          {
-            "type": "let_tuple",
-            "named": true
-          },
-          {
-            "type": "let_unary",
-            "named": true
-          },
-          {
-            "type": "let_unit",
-            "named": true
-          },
-          {
-            "type": "let_var",
-            "named": true
-          }
-        ]
-      },
-      "method": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      },
-      "receiver": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "let_var",
-            "named": true
-          }
-        ]
-      }
     }
   },
   {
@@ -4891,11 +6095,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -4911,11 +6123,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -4936,6 +6148,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -4963,11 +6183,19 @@
           "named": true
         },
         {
+          "type": "let_case_value",
+          "named": true
+        },
+        {
           "type": "let_factor",
           "named": true
         },
         {
           "type": "let_index",
+          "named": true
+        },
+        {
+          "type": "let_injection",
           "named": true
         },
         {
@@ -4983,11 +6211,11 @@
           "named": true
         },
         {
-          "type": "let_method_call",
+          "type": "let_paren",
           "named": true
         },
         {
-          "type": "let_paren",
+          "type": "let_record",
           "named": true
         },
         {
@@ -5009,8 +6237,212 @@
         {
           "type": "let_var",
           "named": true
+        },
+        {
+          "type": "qiec_annotated_value",
+          "named": true
+        },
+        {
+          "type": "qiec_constructor_value",
+          "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "let_record",
+    "named": true,
+    "fields": {
+      "base": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "let_binop",
+            "named": true
+          },
+          {
+            "type": "let_bool",
+            "named": true
+          },
+          {
+            "type": "let_call",
+            "named": true
+          },
+          {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
+            "type": "let_factor",
+            "named": true
+          },
+          {
+            "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          }
+        ]
+      },
+      "fields": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "let_record_field",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "let_record_field",
+    "named": true,
+    "fields": {
+      "label": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "let_binop",
+            "named": true
+          },
+          {
+            "type": "let_bool",
+            "named": true
+          },
+          {
+            "type": "let_call",
+            "named": true
+          },
+          {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
+            "type": "let_factor",
+            "named": true
+          },
+          {
+            "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -5044,11 +6476,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -5064,11 +6504,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -5089,6 +6529,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -5131,11 +6579,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -5151,11 +6607,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -5176,6 +6632,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -5213,11 +6677,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -5233,11 +6705,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -5254,6 +6726,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -5342,11 +6822,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -5362,11 +6850,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -5387,6 +6875,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -5493,11 +6989,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -5513,11 +7017,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -5538,6 +7042,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -5723,6 +7235,40 @@
     }
   },
   {
+    "type": "meta_decl",
+    "named": true,
+    "fields": {
+      "declaration": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "computation_decl",
+            "named": true
+          },
+          {
+            "type": "index_decl",
+            "named": true
+          },
+          {
+            "type": "indexed_family_decl",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "method_call",
     "named": true,
     "fields": {
@@ -5855,7 +7401,71 @@
         "required": false,
         "types": [
           {
+            "type": "cap_expr",
+            "named": true
+          },
+          {
+            "type": "chart_fold_expr",
+            "named": true
+          },
+          {
+            "type": "compose_expr",
+            "named": true
+          },
+          {
+            "type": "cup_expr",
+            "named": true
+          },
+          {
+            "type": "expr_paren",
+            "named": true
+          },
+          {
+            "type": "fan_expr",
+            "named": true
+          },
+          {
+            "type": "from_data_expr",
+            "named": true
+          },
+          {
             "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "identity_expr",
+            "named": true
+          },
+          {
+            "type": "morphism_call",
+            "named": true
+          },
+          {
+            "type": "parser_expr",
+            "named": true
+          },
+          {
+            "type": "postfix_expr",
+            "named": true
+          },
+          {
+            "type": "repeat_expr",
+            "named": true
+          },
+          {
+            "type": "scan_expr",
+            "named": true
+          },
+          {
+            "type": "stack_expr",
+            "named": true
+          },
+          {
+            "type": "tensor_expr",
+            "named": true
+          },
+          {
+            "type": "trans_compose",
             "named": true
           }
         ]
@@ -6716,6 +8326,140 @@
     }
   },
   {
+    "type": "object_term_abstraction",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "object_term_application",
+            "named": true
+          },
+          {
+            "type": "object_term_instantiation",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "names": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "object_term_application",
+    "named": true,
+    "fields": {
+      "arguments": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "context_extension",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "object_term_abstraction",
+            "named": true
+          },
+          {
+            "type": "object_term_application",
+            "named": true
+          },
+          {
+            "type": "object_term_instantiation",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "head": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "object_term_instantiation",
+    "named": true,
+    "fields": {
+      "arguments": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "object_term_application",
+            "named": true
+          },
+          {
+            "type": "object_term_instantiation",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "head": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "observe_step",
     "named": true,
     "fields": {
@@ -6831,6 +8575,42 @@
           },
           {
             "type": "var_tuple",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "open_decl",
+    "named": true,
+    "fields": {
+      "hidden": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "import_list",
+            "named": true
+          }
+        ]
+      },
+      "items": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "import_list",
+            "named": true
+          }
+        ]
+      },
+      "module": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]
@@ -7049,6 +8829,94 @@
     }
   },
   {
+    "type": "pattern_synonym_decl",
+    "named": true,
+    "fields": {
+      "binders": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_case_static_binder",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "pattern": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_as_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_literal_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_name_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_or_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_paren_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_record_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_tuple_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_wildcard_pattern",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "postfix_expr",
     "named": true,
     "fields": {
@@ -7237,6 +9105,10 @@
             "named": true
           },
           {
+            "type": "qiec_row_predicate",
+            "named": true
+          },
+          {
             "type": "qiec_type_binder",
             "named": true
           },
@@ -7415,6 +9287,242 @@
     }
   },
   {
+    "type": "property_decl",
+    "named": true,
+    "fields": {
+      "binders": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "test_binder",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "options": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "option_block",
+            "named": true
+          }
+        ]
+      },
+      "steps": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "test_expect",
+            "named": true
+          },
+          {
+            "type": "test_let",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "qiec_annotated_value",
+    "named": true,
+    "fields": {
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_type_application",
+            "named": true
+          },
+          {
+            "type": "qiec_type_name",
+            "named": true
+          },
+          {
+            "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "let_binop",
+            "named": true
+          },
+          {
+            "type": "let_bool",
+            "named": true
+          },
+          {
+            "type": "let_call",
+            "named": true
+          },
+          {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
+            "type": "let_factor",
+            "named": true
+          },
+          {
+            "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "qiec_as_pattern",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "pattern": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_constructor_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_literal_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_name_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_paren_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_record_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_tuple_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_wildcard_pattern",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "qiec_bind_computation",
     "named": true,
     "fields": {
@@ -7423,7 +9531,27 @@
         "required": true,
         "types": [
           {
+            "type": "qiec_constructor_pattern",
+            "named": true
+          },
+          {
             "type": "qiec_local_binding",
+            "named": true
+          },
+          {
+            "type": "qiec_paren_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_record_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_tuple_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_wildcard_pattern",
             "named": true
           }
         ]
@@ -7499,6 +9627,64 @@
     }
   },
   {
+    "type": "qiec_binder_pattern",
+    "named": true,
+    "fields": {
+      "binders": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_as_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_literal_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_name_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_or_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_paren_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_record_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_tuple_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_wildcard_pattern",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "qiec_call_computation",
     "named": true,
     "fields": {
@@ -7519,11 +9705,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -7539,11 +9733,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -7564,6 +9758,10 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
             "named": true
           },
           {
@@ -7598,16 +9796,6 @@
     "type": "qiec_case_branch",
     "named": true,
     "fields": {
-      "binders": {
-        "multiple": true,
-        "required": false,
-        "types": [
-          {
-            "type": "qiec_case_static_binder",
-            "named": true
-          }
-        ]
-      },
       "body": {
         "multiple": false,
         "required": true,
@@ -7658,22 +9846,126 @@
           }
         ]
       },
-      "constructor": {
+      "guard": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
-            "type": "identifier",
+            "type": "let_binop",
+            "named": true
+          },
+          {
+            "type": "let_bool",
+            "named": true
+          },
+          {
+            "type": "let_call",
+            "named": true
+          },
+          {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
+            "type": "let_factor",
+            "named": true
+          },
+          {
+            "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
       },
-      "fields": {
-        "multiple": true,
-        "required": false,
+      "pattern": {
+        "multiple": false,
+        "required": true,
         "types": [
           {
-            "type": "qiec_local_binding",
+            "type": "qiec_as_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_literal_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_name_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_or_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_paren_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_record_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_tuple_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_wildcard_pattern",
             "named": true
           }
         ]
@@ -7696,7 +9988,7 @@
       },
       "motive": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "qiec_case_motive",
@@ -7721,11 +10013,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -7741,11 +10041,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -7766,6 +10066,10 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
             "named": true
           },
           {
@@ -7795,11 +10099,19 @@
         "required": true,
         "types": [
           {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
             "type": "qiec_function_type",
             "named": true
           },
           {
             "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
             "named": true
           },
           {
@@ -7812,6 +10124,10 @@
           },
           {
             "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
             "named": true
           }
         ]
@@ -7843,6 +10159,10 @@
         "required": false,
         "types": [
           {
+            "type": "qiec_record_type",
+            "named": true
+          },
+          {
             "type": "qiec_type_application",
             "named": true
           },
@@ -7852,6 +10172,10 @@
           },
           {
             "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
             "named": true
           }
         ]
@@ -7881,11 +10205,19 @@
         "required": true,
         "types": [
           {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
             "type": "qiec_function_type",
             "named": true
           },
           {
             "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
             "named": true
           },
           {
@@ -7898,6 +10230,82 @@
           },
           {
             "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "qiec_constructor_pattern",
+    "named": true,
+    "fields": {
+      "arguments": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_as_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_binder_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_literal_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_name_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_or_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_paren_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_record_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_tuple_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_wildcard_pattern",
+            "named": true
+          }
+        ]
+      },
+      "binders": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_case_static_binder",
+            "named": true
+          }
+        ]
+      },
+      "constructor": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]
@@ -7935,11 +10343,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -7955,11 +10371,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -7983,40 +10399,18 @@
             "named": true
           },
           {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
             "type": "qiec_constructor_value",
-            "named": true
-          }
-        ]
-      },
-      "result": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "qiec_function_type",
-            "named": true
-          },
-          {
-            "type": "qiec_product_type",
-            "named": true
-          },
-          {
-            "type": "qiec_type_application",
-            "named": true
-          },
-          {
-            "type": "qiec_type_name",
-            "named": true
-          },
-          {
-            "type": "qiec_type_paren",
             "named": true
           }
         ]
       },
       "static_arguments": {
         "multiple": true,
-        "required": false,
+        "required": true,
         "types": [
           {
             "type": "qiec_static_argument",
@@ -8099,11 +10493,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -8119,11 +10521,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -8147,27 +10549,11 @@
             "named": true
           },
           {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
             "type": "qiec_constructor_value",
-            "named": true
-          }
-        ]
-      },
-      "instance": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      },
-      "operation": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
             "named": true
           }
         ]
@@ -8178,6 +10564,16 @@
         "types": [
           {
             "type": "qiec_static_argument",
+            "named": true
+          }
+        ]
+      },
+      "target": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]
@@ -8237,6 +10633,32 @@
     }
   },
   {
+    "type": "qiec_effectful_function_type",
+    "named": true,
+    "fields": {
+      "function": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_function_type",
+            "named": true
+          }
+        ]
+      },
+      "row": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_effect_row",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "qiec_function_type",
     "named": true,
     "fields": {
@@ -8245,11 +10667,19 @@
         "required": true,
         "types": [
           {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
             "type": "qiec_function_type",
             "named": true
           },
           {
             "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
             "named": true
           },
           {
@@ -8262,6 +10692,10 @@
           },
           {
             "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
             "named": true
           }
         ]
@@ -8271,11 +10705,19 @@
         "required": true,
         "types": [
           {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
             "type": "qiec_function_type",
             "named": true
           },
           {
             "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
             "named": true
           },
           {
@@ -8288,6 +10730,10 @@
           },
           {
             "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
             "named": true
           }
         ]
@@ -8411,11 +10857,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -8431,11 +10885,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -8456,6 +10910,10 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
             "named": true
           },
           {
@@ -8815,11 +11273,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -8835,11 +11301,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -8860,6 +11326,14 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
             "named": true
           }
         ]
@@ -9229,6 +11703,34 @@
     }
   },
   {
+    "type": "qiec_literal_pattern",
+    "named": true,
+    "fields": {
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "let_bool",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "signed_number",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "qiec_local_binding",
     "named": true,
     "fields": {
@@ -9247,11 +11749,19 @@
         "required": false,
         "types": [
           {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
             "type": "qiec_function_type",
             "named": true
           },
           {
             "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
             "named": true
           },
           {
@@ -9264,6 +11774,64 @@
           },
           {
             "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "qiec_name_pattern",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_type_application",
+            "named": true
+          },
+          {
+            "type": "qiec_type_name",
+            "named": true
+          },
+          {
+            "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
             "named": true
           }
         ]
@@ -9279,6 +11847,10 @@
         "required": false,
         "types": [
           {
+            "type": "qiec_record_type",
+            "named": true
+          },
+          {
             "type": "qiec_type_application",
             "named": true
           },
@@ -9288,6 +11860,10 @@
           },
           {
             "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
             "named": true
           }
         ]
@@ -9317,11 +11893,19 @@
         "required": true,
         "types": [
           {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
             "type": "qiec_function_type",
             "named": true
           },
           {
             "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
             "named": true
           },
           {
@@ -9334,6 +11918,102 @@
           },
           {
             "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "qiec_or_pattern",
+    "named": true,
+    "fields": {
+      "alternatives": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_as_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_literal_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_name_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_paren_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_record_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_tuple_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_wildcard_pattern",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "qiec_paren_pattern",
+    "named": true,
+    "fields": {
+      "pattern": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_as_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_literal_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_name_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_or_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_paren_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_record_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_tuple_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_wildcard_pattern",
             "named": true
           }
         ]
@@ -9365,11 +12045,19 @@
         "required": true,
         "types": [
           {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
             "type": "qiec_function_type",
             "named": true
           },
           {
             "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
             "named": true
           },
           {
@@ -9382,6 +12070,10 @@
           },
           {
             "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
             "named": true
           }
         ]
@@ -9391,11 +12083,19 @@
         "required": true,
         "types": [
           {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
             "type": "qiec_function_type",
             "named": true
           },
           {
             "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
             "named": true
           },
           {
@@ -9408,6 +12108,10 @@
           },
           {
             "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
             "named": true
           }
         ]
@@ -9423,7 +12127,27 @@
         "required": true,
         "types": [
           {
+            "type": "qiec_constructor_pattern",
+            "named": true
+          },
+          {
             "type": "qiec_local_binding",
+            "named": true
+          },
+          {
+            "type": "qiec_paren_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_record_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_tuple_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_wildcard_pattern",
             "named": true
           }
         ]
@@ -9495,11 +12219,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -9515,11 +12247,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -9543,7 +12275,121 @@
             "named": true
           },
           {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
             "type": "qiec_constructor_value",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "qiec_record_field_pattern",
+    "named": true,
+    "fields": {
+      "label": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "pattern": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_as_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_literal_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_name_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_or_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_paren_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_record_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_tuple_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_wildcard_pattern",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "qiec_record_pattern",
+    "named": true,
+    "fields": {
+      "fields": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_record_field_pattern",
+            "named": true
+          }
+        ]
+      },
+      "rest": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_record_rest",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "qiec_record_type",
+    "named": true,
+    "fields": {
+      "fields": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_row_field",
+            "named": true
+          }
+        ]
+      },
+      "tail": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]
@@ -9571,11 +12417,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -9591,11 +12445,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -9616,6 +12470,10 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
             "named": true
           },
           {
@@ -9641,11 +12499,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -9661,11 +12527,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -9686,6 +12552,10 @@
           },
           {
             "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
             "named": true
           },
           {
@@ -9748,11 +12618,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -9768,11 +12646,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -9796,6 +12674,10 @@
             "named": true
           },
           {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
             "type": "qiec_constructor_value",
             "named": true
           }
@@ -9813,6 +12695,122 @@
         "types": [
           {
             "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "qiec_row_field",
+    "named": true,
+    "fields": {
+      "label": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_type_application",
+            "named": true
+          },
+          {
+            "type": "qiec_type_name",
+            "named": true
+          },
+          {
+            "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "qiec_row_predicate",
+    "named": true,
+    "fields": {
+      "larger": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
+            "named": true
+          }
+        ]
+      },
+      "left": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
+            "named": true
+          }
+        ]
+      },
+      "result": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
+            "named": true
+          }
+        ]
+      },
+      "right": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
             "named": true
           }
         ]
@@ -9930,6 +12928,10 @@
         "required": true,
         "types": [
           {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
             "type": "qiec_function_type",
             "named": true
           },
@@ -9942,6 +12944,10 @@
             "named": true
           },
           {
+            "type": "qiec_record_type",
+            "named": true
+          },
+          {
             "type": "qiec_type_application",
             "named": true
           },
@@ -9951,6 +12957,10 @@
           },
           {
             "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
             "named": true
           }
         ]
@@ -9974,7 +12984,59 @@
             "named": true
           },
           {
+            "type": "qiec_row_predicate",
+            "named": true
+          },
+          {
             "type": "qiec_type_binder",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "qiec_tuple_pattern",
+    "named": true,
+    "fields": {
+      "items": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_as_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_literal_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_name_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_or_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_paren_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_record_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_tuple_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_wildcard_pattern",
             "named": true
           }
         ]
@@ -10038,6 +13100,10 @@
         "required": true,
         "types": [
           {
+            "type": "qiec_row_kind",
+            "named": true
+          },
+          {
             "type": "qiec_type_kind",
             "named": true
           }
@@ -10080,11 +13146,19 @@
         "required": true,
         "types": [
           {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
             "type": "qiec_function_type",
             "named": true
           },
           {
             "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
             "named": true
           },
           {
@@ -10097,6 +13171,10 @@
           },
           {
             "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
             "named": true
           }
         ]
@@ -10138,11 +13216,19 @@
         "required": true,
         "types": [
           {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
             "type": "qiec_function_type",
             "named": true
           },
           {
             "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
             "named": true
           },
           {
@@ -10155,6 +13241,36 @@
           },
           {
             "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "qiec_variant_type",
+    "named": true,
+    "fields": {
+      "fields": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_row_field",
+            "named": true
+          }
+        ]
+      },
+      "tail": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]
@@ -10202,11 +13318,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -10222,11 +13346,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -10250,7 +13374,57 @@
             "named": true
           },
           {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
             "type": "qiec_constructor_value",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "record_decl",
+    "named": true,
+    "fields": {
+      "binders": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_static_telescope",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_record_type",
             "named": true
           }
         ]
@@ -11629,11 +14803,19 @@
             "named": true
           },
           {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
             "type": "let_factor",
             "named": true
           },
           {
             "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
             "named": true
           },
           {
@@ -11649,11 +14831,11 @@
             "named": true
           },
           {
-            "type": "let_method_call",
+            "type": "let_paren",
             "named": true
           },
           {
-            "type": "let_paren",
+            "type": "let_record",
             "named": true
           },
           {
@@ -11675,24 +14857,17 @@
           {
             "type": "let_var",
             "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
           }
         ]
       }
-    }
-  },
-  {
-    "type": "signature_binders",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "binder_decl",
-          "named": true
-        }
-      ]
     }
   },
   {
@@ -11750,15 +14925,15 @@
       "required": false,
       "types": [
         {
-          "type": "signature_binders",
-          "named": true
-        },
-        {
           "type": "signature_constructors",
           "named": true
         },
         {
           "type": "signature_edge_kinds",
+          "named": true
+        },
+        {
+          "type": "signature_equations",
           "named": true
         },
         {
@@ -11785,6 +14960,42 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "signature_equations",
+    "named": true,
+    "fields": {
+      "assumptions": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "termination_assumption",
+            "named": true
+          }
+        ]
+      },
+      "equations": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "equation_decl",
+            "named": true
+          }
+        ]
+      },
+      "options": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "option_block",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -11919,6 +15130,10 @@
           "named": true
         },
         {
+          "type": "deriving_decl",
+          "named": true
+        },
+        {
           "type": "effect_decl",
           "named": true
         },
@@ -11939,11 +15154,23 @@
           "named": true
         },
         {
+          "type": "example_decl",
+          "named": true
+        },
+        {
           "type": "export_decl",
           "named": true
         },
         {
+          "type": "exported_decl",
+          "named": true
+        },
+        {
           "type": "handler_decl",
+          "named": true
+        },
+        {
+          "type": "import_decl",
           "named": true
         },
         {
@@ -11959,7 +15186,15 @@
           "named": true
         },
         {
+          "type": "judgment_decl",
+          "named": true
+        },
+        {
           "type": "loss_decl",
+          "named": true
+        },
+        {
+          "type": "meta_decl",
           "named": true
         },
         {
@@ -11968,6 +15203,14 @@
         },
         {
           "type": "object_decl",
+          "named": true
+        },
+        {
+          "type": "open_decl",
+          "named": true
+        },
+        {
+          "type": "pattern_synonym_decl",
           "named": true
         },
         {
@@ -11980,6 +15223,14 @@
         },
         {
           "type": "program_decl",
+          "named": true
+        },
+        {
+          "type": "property_decl",
+          "named": true
+        },
+        {
+          "type": "record_decl",
           "named": true
         },
         {
@@ -12015,10 +15266,130 @@
           "named": true
         },
         {
+          "type": "splice_decl",
+          "named": true
+        },
+        {
+          "type": "static_assert_decl",
+          "named": true
+        },
+        {
           "type": "string_graph_decl",
+          "named": true
+        },
+        {
+          "type": "test_decl",
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "splice_decl",
+    "named": true,
+    "fields": {
+      "arguments": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "let_binop",
+            "named": true
+          },
+          {
+            "type": "let_bool",
+            "named": true
+          },
+          {
+            "type": "let_call",
+            "named": true
+          },
+          {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
+            "type": "let_factor",
+            "named": true
+          },
+          {
+            "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          }
+        ]
+      },
+      "generator": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "static_arguments": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_static_argument",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -12105,6 +15476,104 @@
           },
           {
             "type": "trans_compose",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "static_assert_decl",
+    "named": true,
+    "fields": {
+      "condition": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "let_binop",
+            "named": true
+          },
+          {
+            "type": "let_bool",
+            "named": true
+          },
+          {
+            "type": "let_call",
+            "named": true
+          },
+          {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
+            "type": "let_factor",
+            "named": true
+          },
+          {
+            "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
             "named": true
           }
         ]
@@ -12395,6 +15864,403 @@
     }
   },
   {
+    "type": "termination_assumption",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "test_binder",
+    "named": true,
+    "fields": {
+      "domain": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "let_list",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_type_application",
+            "named": true
+          },
+          {
+            "type": "qiec_type_name",
+            "named": true
+          },
+          {
+            "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "test_decl",
+    "named": true,
+    "fields": {
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "options": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "option_block",
+            "named": true
+          }
+        ]
+      },
+      "steps": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "test_expect",
+            "named": true
+          },
+          {
+            "type": "test_let",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "test_expect",
+    "named": true,
+    "fields": {
+      "exact": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "test_exact",
+            "named": true
+          }
+        ]
+      },
+      "subject": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "let_binop",
+            "named": true
+          },
+          {
+            "type": "let_bool",
+            "named": true
+          },
+          {
+            "type": "let_call",
+            "named": true
+          },
+          {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
+            "type": "let_factor",
+            "named": true
+          },
+          {
+            "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          }
+        ]
+      },
+      "tolerance": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "let_binop",
+            "named": true
+          },
+          {
+            "type": "let_bool",
+            "named": true
+          },
+          {
+            "type": "let_call",
+            "named": true
+          },
+          {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
+            "type": "let_factor",
+            "named": true
+          },
+          {
+            "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "test_let",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "let_binop",
+            "named": true
+          },
+          {
+            "type": "let_bool",
+            "named": true
+          },
+          {
+            "type": "let_call",
+            "named": true
+          },
+          {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
+            "type": "let_factor",
+            "named": true
+          },
+          {
+            "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "trans_compose",
     "named": true,
     "fields": {
@@ -12646,6 +16512,10 @@
     "named": false
   },
   {
+    "type": "$",
+    "named": false
+  },
+  {
     "type": "%",
     "named": false
   },
@@ -12667,6 +16537,10 @@
   },
   {
     "type": "+",
+    "named": false
+  },
+  {
+    "type": "++",
     "named": false
   },
   {
@@ -12850,6 +16724,14 @@
     "named": false
   },
   {
+    "type": "assert",
+    "named": false
+  },
+  {
+    "type": "assume",
+    "named": false
+  },
+  {
     "type": "at",
     "named": false
   },
@@ -12883,10 +16765,6 @@
   },
   {
     "type": "binders",
-    "named": false
-  },
-  {
-    "type": "binds",
     "named": false
   },
   {
@@ -12955,10 +16833,6 @@
     "named": false
   },
   {
-    "type": "construct",
-    "named": false
-  },
-  {
     "type": "constructor",
     "named": false
   },
@@ -13011,6 +16885,10 @@
     "named": false
   },
   {
+    "type": "deriving",
+    "named": false
+  },
+  {
     "type": "dim",
     "named": false
   },
@@ -13047,7 +16925,19 @@
     "named": false
   },
   {
+    "type": "equations",
+    "named": false
+  },
+  {
     "type": "estimator",
+    "named": false
+  },
+  {
+    "type": "example",
+    "named": false
+  },
+  {
+    "type": "expect",
     "named": false
   },
   {
@@ -13087,6 +16977,10 @@
     "named": false
   },
   {
+    "type": "forall",
+    "named": false
+  },
+  {
     "type": "foreign",
     "named": false
   },
@@ -13115,6 +17009,10 @@
     "named": false
   },
   {
+    "type": "hiding",
+    "named": false
+  },
+  {
     "type": "identifier",
     "named": true
   },
@@ -13128,6 +17026,10 @@
   },
   {
     "type": "implementation",
+    "named": false
+  },
+  {
+    "type": "import",
     "named": false
   },
   {
@@ -13180,6 +17082,10 @@
   },
   {
     "type": "join",
+    "named": false
+  },
+  {
+    "type": "judgment",
     "named": false
   },
   {
@@ -13244,6 +17150,10 @@
     "named": false
   },
   {
+    "type": "meta",
+    "named": false
+  },
+  {
     "type": "morphism",
     "named": false
   },
@@ -13280,7 +17190,15 @@
     "named": false
   },
   {
+    "type": "open",
+    "named": false
+  },
+  {
     "type": "ops",
+    "named": false
+  },
+  {
+    "type": "out",
     "named": false
   },
   {
@@ -13308,6 +17226,10 @@
     "named": false
   },
   {
+    "type": "pattern",
+    "named": false
+  },
+  {
     "type": "perform",
     "named": false
   },
@@ -13321,6 +17243,10 @@
   },
   {
     "type": "project",
+    "named": false
+  },
+  {
+    "type": "property",
     "named": false
   },
   {
@@ -13352,6 +17278,14 @@
     "named": true
   },
   {
+    "type": "qiec_record_rest",
+    "named": true
+  },
+  {
+    "type": "qiec_row_kind",
+    "named": true
+  },
+  {
     "type": "qiec_shape_sort",
     "named": true
   },
@@ -13360,7 +17294,15 @@
     "named": true
   },
   {
+    "type": "qiec_wildcard_pattern",
+    "named": true
+  },
+  {
     "type": "readout",
+    "named": false
+  },
+  {
+    "type": "record",
     "named": false
   },
   {
@@ -13440,6 +17382,10 @@
     "named": false
   },
   {
+    "type": "static",
+    "named": false
+  },
+  {
     "type": "string",
     "named": true
   },
@@ -13454,6 +17400,18 @@
   {
     "type": "terminal",
     "named": false
+  },
+  {
+    "type": "terminating",
+    "named": false
+  },
+  {
+    "type": "test",
+    "named": false
+  },
+  {
+    "type": "test_exact",
+    "named": true
   },
   {
     "type": "then",
@@ -13516,6 +17474,10 @@
     "named": false
   },
   {
+    "type": "via",
+    "named": false
+  },
+  {
     "type": "weight",
     "named": false
   },
@@ -13525,6 +17487,10 @@
   },
   {
     "type": "with",
+    "named": false
+  },
+  {
+    "type": "within",
     "named": false
   },
   {
@@ -13553,6 +17519,10 @@
   },
   {
     "type": "~",
+    "named": false
+  },
+  {
+    "type": "~>",
     "named": false
   },
   {

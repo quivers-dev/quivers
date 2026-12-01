@@ -32,6 +32,7 @@ Quick start
     optimizer = torch.optim.Adam(program.parameters())
 """
 
+from collections.abc import Mapping
 from pathlib import Path
 
 from quivers.dsl.ast_nodes import Module
@@ -53,6 +54,13 @@ from quivers.dsl.let_expr_traversal import (
     map_let_expr,
     substitute_let_expr,
     walk_let_expr,
+)
+from quivers.dsl.modules import (
+    FlatProgram,
+    MappingLoader,
+    ModuleError,
+    interpret_file,
+    interpret_source,
 )
 from quivers.dsl.parser import ParseError, parse, parse_file
 from quivers.dsl.program_theory import (
@@ -77,12 +85,64 @@ from quivers.dsl.qiec_lowering import (
 from quivers.program import Program
 
 
+def _compile_flat(
+    flat: FlatProgram,
+    *,
+    module_name: str,
+    file_path: str,
+    data: dict | None,
+) -> Program:
+    """Compile a flat program, locating errors in imported modules.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
+    module_name : str
+        The compiled module's name.
+    file_path : str
+        The root module's file.
+    data : dict | None
+        Bindings for ``from_data("KEY")`` initializers.
+
+    Returns
+    -------
+    Program
+        The compiled program.
+
+    Raises
+    ------
+    CompileError
+        If the flat program does not compile; an error in an imported
+        module names that module's file and line.
+    """
+    compiler = Compiler(flat.module, module_name=module_name, file_path=file_path)
+    if data is not None:
+        compiler.bind_data(data)
+    try:
+        return compiler.compile()
+    except CompileError as error:
+        located = flat.source_map.locate(error.line, error.col)
+        if located is None or flat.source_map.module_at(error.line) == flat.root:
+            raise
+        message = str(error).removeprefix(f"line {error.line}, col {error.col}: ")
+        raise CompileError(
+            f"{located.file}: {message}", located.line, located.column
+        ) from error
+
+
 def loads(
     source: str,
     *,
     data: dict | None = None,
+    modules: Mapping[str, str] | None = None,
+    roots: tuple[str | Path, ...] = (),
 ) -> Program:
     """Compile .qvr source text into a trainable Program.
+
+    The source is the root module. Its imports are found in ``modules``
+    first and then below ``roots``; the module graph is interpreted into
+    one flat program, which is compiled.
 
     Parameters
     ----------
@@ -93,6 +153,10 @@ def loads(
         any ``from_data("KEY")`` initializers in the source. The
         compiler looks each key up at compile time; an unknown key
         raises `CompileError`.
+    modules : Mapping[str, str], optional
+        Module sources by dotted module path, for imports.
+    roots : tuple[str | Path, ...]
+        Directories imported module paths are relative to.
 
     Returns
     -------
@@ -102,23 +166,32 @@ def loads(
     Raises
     ------
     ParseError
-        If ``source`` does not parse.
+        If ``source`` or a module it imports does not parse.
+    ModuleError
+        If an import names no module, the imports form a cycle, or a name
+        does not resolve.
     CompileError
-        If the parsed module does not compile.
+        If the flat program does not compile.
     """
-    ast = parse(source)
-    compiler = Compiler(ast, module_name="source", file_path="<source>")
-    if data is not None:
-        compiler.bind_data(data)
-    return compiler.compile()
+    flat = interpret_source(
+        source,
+        loader=MappingLoader(modules) if modules else None,
+        roots=roots,
+    )
+    return _compile_flat(flat, module_name="source", file_path="<source>", data=data)
 
 
 def load(
     path: str | Path,
     *,
     data: dict | None = None,
+    roots: tuple[str | Path, ...] | None = None,
 ) -> Program:
     """Load and compile a .qvr file into a trainable Program.
+
+    The file is the root module. Its imports are found below ``roots``
+    (the file's own directory by default); the module graph is
+    interpreted into one flat program, which is compiled.
 
     Parameters
     ----------
@@ -127,6 +200,8 @@ def load(
     data : dict, optional
         Maps string keys to tensors for any ``from_data("KEY")``
         initializers in the file, as in `loads`.
+    roots : tuple[str | Path, ...], optional
+        Directories module paths are relative to.
 
     Returns
     -------
@@ -138,15 +213,17 @@ def load(
     OSError
         If the file cannot be read.
     ParseError
-        If the file does not parse.
+        If the file or a module it imports does not parse.
+    ModuleError
+        If an import names no module, the imports form a cycle, or a name
+        does not resolve.
     CompileError
-        If the parsed module does not compile.
+        If the flat program does not compile.
     """
-    ast = parse_file(path)
-    compiler = Compiler(ast, module_name=Path(path).stem, file_path=str(path))
-    if data is not None:
-        compiler.bind_data(data)
-    return compiler.compile()
+    flat = interpret_file(path, roots=roots)
+    return _compile_flat(
+        flat, module_name=Path(path).stem, file_path=str(path), data=data
+    )
 
 
 __all__ = [
@@ -163,6 +240,7 @@ __all__ = [
     "Compiler",
     "EmitError",
     "Module",
+    "ModuleError",
     "ParseError",
     "QiecDiagnosticError",
     "QvrLexer",

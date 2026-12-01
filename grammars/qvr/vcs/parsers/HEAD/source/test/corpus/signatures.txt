@@ -10,9 +10,8 @@ signature Lam (E, T)
     constructors
         app : term, term -> term
         unit : -> term
-    binders
-        lam : binds (x : term) in (body : term) -> term
-        anno : binds (x : term : a : emb) in (body : term) -> term
+        lam : (x : term).term -> term
+        anno : (a : emb), (x : term : a).term -> term
     vertex_kinds
         node : object
         feat : data [dim=8]
@@ -113,3 +112,53 @@ signature Sig
       (sort_decl
         (identifier)
         (sort_kind)))))
+
+==================
+signature with per-argument binding arities
+==================
+
+signature Lambda
+    sorts
+        Term : object
+        Type : object
+    constructors
+        Lam : (x : Term).Term -> Term
+        Let : Term, (x : Term).Term -> Term
+        Split : Term, (x : Term, y : Term).Term -> Term
+        Forall : (a : Type).Type -> Type
+
+---
+
+==================
+signature equations and oriented rules
+==================
+
+signature Lambda
+    sorts
+        Term : object
+    constructors
+        Lam : (x : Term).Term -> Term
+        App : Term, Term -> Term
+        Pair : Term, Term -> Term
+        Fst : Term -> Term
+        Split : Term, (x : Term, y : Term).Term -> Term
+    equations [strategy=innermost]
+        beta : App(Lam(x. M[x]), N) ~> M[N]
+        fst : Fst(Pair(A, B)) ~> A
+        split : Split(Pair(A, B), x y. K[x, y]) ~> K[A, B]
+        eta : Lam(x. App(F, x)) = F
+        assume terminating
+
+---
+
+==================
+judgment with modes and rules
+==================
+
+judgment Ty(ctx : Context[Type] in, t : Term in, ty : Type out)
+    rule var : lookup(ctx, i, A) |- Ty(ctx, Var(i), A)
+    rule lam : Ty((ctx, x : A), M, B) |- Ty(ctx, Lam(x. M), Arr(A, B))
+    rule app : Ty(ctx, F, Arr(A, B)), Ty(ctx, N, A) |- Ty(ctx, App(F, N), B)
+    rule id[a] : |- Ty(ctx, Const("id"), Arr(a, a)) #[weight=0.5]
+
+---

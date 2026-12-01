@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import bisect
 import ctypes
 import subprocess
 import warnings
 
+import didactic.api as dx
 import panproto
 from panproto._native import AstParserRegistry
 
@@ -66,6 +68,48 @@ def _registry() -> AstParserRegistry:
 # ---------------------------------------------------------------------------
 
 
+class NameUse(dx.Model):
+    """How the walkers read one name token.
+
+    Attributes
+    ----------
+    start, end : int
+        The token's byte span.
+    reference : str
+        The text the token's reference part reads as: the flat name name
+        resolution assigned, or the token's own spelling of that part.
+    members : int
+        How many trailing segments of the token select members of the
+        referenced value (methods, postfix forms) rather than naming it.
+    """
+
+    start: int
+    end: int
+    reference: str
+    members: int = 0
+
+
+class NameView(dx.Model):
+    """How the parse walkers read the names of one file.
+
+    Name resolution decides, per token, which flat name a reference reads
+    as and which trailing segments of a dotted token are member accesses.
+    The walkers read every token through this view, so an ordinary walk
+    produces a program whose references are already resolved.
+
+    Attributes
+    ----------
+    uses : tuple[NameUse, ...]
+        The tokens resolution decided something about, by start offset.
+    line_offset : int
+        Added to every line the walkers record, so the lines of the
+        modules of one flat program do not overlap.
+    """
+
+    uses: tuple[NameUse, ...] = ()
+    line_offset: int = 0
+
+
 class _Tree:
     """Indexed view of a parsed panproto schema."""
 
@@ -77,6 +121,46 @@ class _Tree:
         for e in schema.edges:
             self.children.setdefault(e.src, []).append(e)
         self._consts: dict[str, dict[str, str]] = {}
+        self._uses: dict[tuple[int, int], NameUse] = {}
+        self._use_starts: list[int] = []
+        self._use_list: list[NameUse] = []
+        self.line_offset = 0
+        self._parents: dict[str, str] | None = None
+
+    def set_view(self, view: NameView) -> None:
+        """Read every later walk through ``view``.
+
+        Parameters
+        ----------
+        view : NameView
+            The resolved names and the line offset.
+        """
+        ordered = sorted(view.uses, key=lambda use: use.start)
+        self._uses = {(use.start, use.end): use for use in ordered}
+        self._use_list = ordered
+        self._use_starts = [use.start for use in ordered]
+        self.line_offset = view.line_offset
+
+    def name_use(self, vid: str) -> NameUse | None:
+        """The resolution of the name token spanning ``vid``, if any.
+
+        Parameters
+        ----------
+        vid : str
+            A vertex whose span is exactly one name token.
+
+        Returns
+        -------
+        NameUse | None
+            What resolution decided for the token, or ``None`` when it
+            decided nothing (the token reads as written).
+        """
+        c = self.consts(vid)
+        sb = c.get("start-byte")
+        eb = c.get("end-byte")
+        if sb is None or eb is None:
+            return None
+        return self._uses.get((int(sb), int(eb)))
 
     def consts(self, vid: str) -> dict[str, str]:
         c = self._consts.get(vid)
@@ -90,14 +174,36 @@ class _Tree:
 
     def text(self, vid: str) -> str:
         c = self.consts(vid)
+        sb = c.get("start-byte")
+        eb = c.get("end-byte")
+        if self._use_list and sb is not None and eb is not None:
+            return self._resolved_text(int(sb), int(eb))
         lit = c.get("literal-value")
         if lit is not None:
             return lit
-        sb = c.get("start-byte")
-        eb = c.get("end-byte")
         if sb is not None and eb is not None:
             return self.source[int(sb) : int(eb)].decode("utf-8")
         return ""
+
+    def _resolved_text(self, start: int, end: int) -> str:
+        """The source text of a span with every resolved name substituted."""
+        first = bisect.bisect_left(self._use_starts, start)
+        pieces: list[str] = []
+        cursor = start
+        for use in self._use_list[first:]:
+            if use.start >= end:
+                break
+            if use.end > end:
+                continue
+            original = self.source[use.start : use.end].decode("utf-8")
+            members = original.split(".")[len(original.split(".")) - use.members :]
+            pieces.append(self.source[cursor : use.start].decode("utf-8"))
+            pieces.append(
+                ".".join((use.reference, *members)) if use.members else use.reference
+            )
+            cursor = use.end
+        pieces.append(self.source[cursor:end].decode("utf-8"))
+        return "".join(pieces)
 
     def line_col(self, vid: str) -> tuple[int, int]:
         c = self.consts(vid)
@@ -109,7 +215,7 @@ class _Tree:
     def line_col_at(self, byte: int) -> tuple[int, int]:
         """1-based line and 0-based column of a byte offset in the source."""
         prefix = self.source[:byte]
-        line = prefix.count(b"\n") + 1
+        line = prefix.count(b"\n") + 1 + self.line_offset
         last_nl = prefix.rfind(b"\n")
         col = (byte - last_nl - 1) if last_nl >= 0 else byte
         return line, col
@@ -127,7 +233,26 @@ class _Tree:
         for e in self.children.get(parent_id, []):
             if e.kind == name:
                 return e.tgt
+        if name == "docs":
+            return self._wrapper_docs(parent_id)
         return None
+
+    def _wrapper_docs(self, vid: str) -> str | None:
+        """The doc comment written before ``export`` or ``meta``.
+
+        A declaration's doc comment precedes the whole statement, so for a
+        wrapped declaration it rides the wrapper.
+        """
+        if self._parents is None:
+            self._parents = {
+                edge.tgt: source
+                for source, edges in self.children.items()
+                for edge in edges
+            }
+        parent = self._parents.get(vid)
+        if parent is None or self.kind(parent) not in ("exported_decl", "meta_decl"):
+            return None
+        return self.field(parent, "docs")
 
     def fields(self, parent_id: str, name: str) -> list[str]:
         kids = [e.tgt for e in self.children.get(parent_id, []) if e.kind == name]

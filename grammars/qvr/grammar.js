@@ -79,6 +79,7 @@ module.exports = grammar({
 
   conflicts: $ => [
     [$._program_static_arguments, $.option_entry],
+    [$._program_static_arguments, $.object_atom],
     [$.qiec_constructor_value, $.let_var],
   ],
 
@@ -124,6 +125,9 @@ module.exports = grammar({
       $.contraction_decl,
       $.define_decl,
       $.export_decl,
+      $.exported_decl,
+      $.import_decl,
+      $.open_decl,
       $.deduction_decl,
       $.signature_decl,
       $.encoder_decl,
@@ -903,10 +907,10 @@ module.exports = grammar({
       $._newline,
     ),
 
+    /* ``perform I.op(...)``: the dotted target names the instance and,
+     * in its last segment, the operation. */
     qiec_effect_request: $ => seq(
-      field('instance', $.identifier),
-      '.',
-      field('operation', $.identifier),
+      field('target', $.identifier),
       optional(bracketedList(
         $, '[', field('static_arguments', $.qiec_static_argument), ']',
       )),
@@ -1451,6 +1455,49 @@ module.exports = grammar({
       optional(field('docs', $.doc_comment_group)),
       'export',
       field('value', $._expr),
+      $._newline,
+    ),
+
+    /* ``export`` before a declaration makes it part of the module's public
+     * interface; ``export import M`` re-exports what the import brings in.
+     * Every other declaration is private to its module. */
+    exported_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'export',
+      field('declaration', $._statement),
+    ),
+
+    // -----------------------------------------------------------------
+    // modules: import / open
+    // -----------------------------------------------------------------
+
+    /* ``import syntax.lambda`` makes the module's public names reachable
+     * through its path; ``as L`` names it ``L`` instead. A parenthesized
+     * list selects names, ``hiding (...)`` excludes them, and either form
+     * also brings the selected names into unqualified scope. */
+    import_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'import',
+      field('path', $.identifier),
+      optional(seq('as', field('alias', $.identifier))),
+      optional(choice(
+        field('items', $.import_list),
+        seq('hiding', field('hidden', $.import_list)),
+      )),
+      $._newline,
+    ),
+
+    import_list: $ => bracketedList($, '(', field('names', $.identifier), ')'),
+
+    /* ``open L`` brings an imported module's public names into unqualified
+     * scope for the rest of the module. */
+    open_decl: $ => seq(
+      'open',
+      field('module', $.identifier),
+      optional(choice(
+        field('items', $.import_list),
+        seq('hiding', field('hidden', $.import_list)),
+      )),
       $._newline,
     ),
 
@@ -2348,7 +2395,29 @@ module.exports = grammar({
       $.expr_ident,
     ),
 
-    _morphism_value_arguments: $ => prec(20, bracketedList($, '(', field('args', $.identifier), ')')),
+    /* A call argument is a name or a compound morphism expression. A
+     * postfix form written on a bare name, ``f.change_base(softmax(C))``,
+     * parses as a call on the dotted name, so its argument may be any
+     * expression; a name stays a bare identifier. */
+    _morphism_value_arguments: $ => prec(20, bracketedList($, '(', field('args', choice(
+      $.identifier,
+      $.trans_compose,
+      $.compose_expr,
+      $.tensor_expr,
+      $.postfix_expr,
+      $.expr_paren,
+      $.identity_expr,
+      $.cup_expr,
+      $.cap_expr,
+      $.from_data_expr,
+      $.fan_expr,
+      $.repeat_expr,
+      $.stack_expr,
+      $.scan_expr,
+      $.parser_expr,
+      $.chart_fold_expr,
+      $.morphism_call,
+    )), ')')),
 
     morphism_call: $ => prec(20, seq(
       field('callee', $.identifier),
@@ -2447,7 +2516,6 @@ module.exports = grammar({
       $.qiec_constructor_value,
       $.let_paren,
       $.let_tuple,
-      $.let_method_call,
       $.let_call,
       $.let_index,
       $.let_list,
@@ -2508,13 +2576,6 @@ module.exports = grammar({
       field('param', $.identifier),
       '->',
       field('body', $._let_arith),
-    )),
-
-    let_method_call: $ => prec.left(2, seq(
-      field('receiver', $.let_var),
-      '.',
-      field('method', $.identifier),
-      parenthesizedList($, field('args', $._let_arith)),
     )),
 
     let_index: $ => prec.left(seq(
@@ -2621,7 +2682,12 @@ module.exports = grammar({
       choice('', seq(/[^!\[{\n]/, /[^\n]*/)),
     )),
 
-    identifier: _ => /[A-Za-z_][A-Za-z0-9_]*/,
+    /* A name is one or more segments joined by ``.``: ``x``, ``G.Item``,
+     * ``syntax.lambda.normalize``. A qualified path is a single token, so
+     * every name position accepts one; name resolution decides which
+     * prefix names a module or a declaration and which trailing segments
+     * select members of a value (methods, projections, postfix forms). */
+    identifier: _ => /[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*/,
     integer: _ => /[0-9]+/,
     /* Floats admit trailing-dot (``1.``), leading-dot (``.5``), and
      * exponent-only (``1e-3``) forms alongside ``1.0`` and

@@ -1,0 +1,1046 @@
+"""Name occurrences of a parsed QVR file and the scopes that bind them.
+
+Every identifier token of a parse tree sits in one grammar position, a
+pair of its parent's node kind and the field holding it. The position
+decides what the token is:
+
+* a **declaration** of a module-level name (``define f``, the constructors
+  of a family, the sorts of a signature);
+* a **binder** of a local name (a program step's variable, a computation's
+  parameter, a pattern variable);
+* a **reference** to a name in scope;
+* a **label**, which names nothing in any scope (an option key, a named
+  argument, an effect operation in a handler clause);
+* a **module** position of an ``import`` or ``open``.
+
+A reference resolves to the innermost binder of its first segment in
+scope, and otherwise to the module scope: the module's own declarations
+and what its imports bring in. `analyze_names` walks a tree once and
+records every occurrence with whether a local binder covers it, the
+declarations, the imports and opens, and the names exported by name.
+Name resolution of the module graph (`quivers.dsl.modules`) and the parse
+walkers both read this record; nothing in it depends on other files.
+
+A deduction's body (its atoms, rules, and lexicon) is its own language of
+categories and pattern variables, so every token inside it is a label of
+the deduction.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import Literal
+
+import didactic.api as dx
+
+from quivers.dsl.parser._registry import ParseError, _Tree
+
+type Role = Literal["declaration", "binder", "reference", "label", "module"]
+"""What an identifier token is, by its grammar position."""
+
+type Position = Literal["morphism", "value", "request", "other"]
+"""How trailing segments of a dotted reference are read.
+
+In a ``morphism`` position (a morphism expression) segments after a value
+are postfix forms; in a ``value`` position (a pure expression) they are
+method calls or projections; in a ``request`` position (``perform``) the
+last segment is the operation; anywhere else a dotted name is a qualified
+reference.
+"""
+
+# ---------------------------------------------------------------------------
+# grammar positions
+# ---------------------------------------------------------------------------
+
+#: Positions declaring a module-level name, mapped to the declaration kind.
+DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
+    ("category_decl", "names"): "category",
+    ("object_decl", "names"): "object",
+    ("morphism_decl", "names"): "morphism",
+    ("define_decl", "name"): "define",
+    ("computation_decl", "name"): "computation",
+    ("score_binding_decl", "name"): "computation",
+    ("program_decl", "name"): "program",
+    ("deduction_decl", "name"): "deduction",
+    ("signature_decl", "name"): "signature",
+    ("sort_decl", "name"): "sort",
+    ("constructor_decl", "name"): "constructor",
+    ("vertex_kind_decl", "name"): "sort",
+    ("edge_kind_decl", "name"): "sort",
+    ("encoder_decl", "name"): "encoder",
+    ("decoder_decl", "name"): "decoder",
+    ("loss_decl", "name"): "loss",
+    ("contraction_decl", "name"): "contraction",
+    ("bundle_decl", "name"): "bundle",
+    ("rule_decl", "name"): "rule",
+    ("schema_decl", "name"): "schema",
+    ("composition_decl", "name"): "composition",
+    ("index_decl", "name"): "index",
+    ("qiec_index_constructor", "name"): "constructor",
+    ("indexed_family_decl", "name"): "family",
+    ("qiec_constructor_decl", "name"): "constructor",
+    ("effect_decl", "name"): "effect",
+    ("effect_instance_decl", "name"): "instance",
+    ("handler_decl", "name"): "handler",
+    ("interpretation_decl", "name"): "computation",
+    ("relation_decl", "name"): "relation",
+    ("relation_compose_decl", "name"): "relation",
+    ("relation_transform_decl", "name"): "relation",
+    ("string_graph_decl", "name"): "string_graph",
+    ("scoped_operation_decl", "name"): "scoped_operation",
+    ("effect_law_decl", "name"): "effect_law",
+    ("judgment_decl", "name"): "judgment",
+    ("pattern_synonym_decl", "name"): "pattern",
+}
+
+#: Declaration kinds whose values support member access: a morphism takes
+#: postfix forms, so ``f.dagger`` is the dagger of ``f``. Every other
+#: declaration's dotted continuation names something it generates or
+#: contains (``G.Item``, ``Vec.Cons``).
+VALUE_DECLARATION_KINDS: frozenset[str] = frozenset(
+    {"morphism", "define", "contraction", "program", "object", "category"}
+)
+
+#: Positions binding a local name.
+BINDER_POSITIONS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("qiec_value_parameter", "name"),
+        ("qiec_type_binder", "name"),
+        ("qiec_index_binder", "name"),
+        ("qiec_effect_binder", "name"),
+        ("qiec_local_binding", "name"),
+        ("qiec_case_static_binder", "name"),
+        ("qiec_instance_computation", "name"),
+        ("qiec_as_pattern", "name"),
+        ("qiec_binder_pattern", "binders"),
+        ("let_lambda", "param"),
+        ("let_factor_binder", "var"),
+        ("program_decl", "params"),
+        ("typed_program_param", "name"),
+        ("sample_step", "vars"),
+        ("observe_step", "vars"),
+        ("call_step", "vars"),
+        ("let_step", "name"),
+        ("score_step", "name"),
+        ("marginalize_step", "var"),
+        ("var_tuple", "<child>"),
+        ("rule_decl", "variables"),
+        ("schema_parameter", "names"),
+        ("contraction_input", "name"),
+        ("composition_rule_entry", "params"),
+        ("signature_decl", "params"),
+        ("binder_var_decl", "var"),
+        ("binder_arg_decl", "arg"),
+        ("argument_variable", "name"),
+        ("encoder_op_rule", "args"),
+        ("encoder_op_rule", "state"),
+        ("encoder_op_rule", "prefix"),
+        ("encoder_init_rule", "arg"),
+        ("encoder_message_rule", "src"),
+        ("encoder_message_rule", "tgt"),
+        ("encoder_update_rule", "self"),
+        ("encoder_update_rule", "msgs"),
+        ("decoder_structure", "arg"),
+        ("decoder_primitive", "arg"),
+        ("decoder_factor", "arg"),
+        ("decoder_binder_select", "arg"),
+        ("string_graph_variable", "name"),
+        ("object_term_abstraction", "names"),
+        ("context_entry", "name"),
+        ("judgment_argument", "name"),
+        ("judgment_rule", "schematic"),
+        ("pattern_synonym_decl", "parameters"),
+        ("test_binder", "name"),
+        ("test_let", "name"),
+    }
+)
+
+#: Positions whose token names nothing in a scope.
+LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("option_entry", "key"),
+        ("pragma_entry", "key"),
+        ("pragma_entry", "value"),
+        ("constructor_kwarg", "key"),
+        ("named_draw_arg", "parameter"),
+        ("let_named_argument", "name"),
+        ("test_named_argument", "name"),
+        ("return_label_entry", "label"),
+        ("qiec_record_field_pattern", "label"),
+        ("scan_expr", "outputs"),
+        ("sample_step", "operation"),
+        ("interpretation_clause", "constructor"),
+        ("qiec_handler_operation_clause", "operation"),
+        ("qiec_operation_decl", "name"),
+        ("effect_site_estimator", "name"),
+        ("effect_site_estimator", "method"),
+        ("enum_set_literal", "elements"),
+        ("free_residuated_arg", "op"),
+        ("equation_decl", "name"),
+        ("judgment_rule", "name"),
+        ("deriving_class", "name"),
+        ("deduction_rule", "name"),
+        ("deduction_atoms", "atoms"),
+        ("deduction_binders", "binders"),
+    }
+)
+
+#: Positions of the module system's own statements.
+MODULE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("import_decl", "path"),
+        ("import_decl", "alias"),
+        ("import_list", "names"),
+        ("open_decl", "module"),
+    }
+)
+
+#: Reference positions whose trailing segments are read as members of a
+#: value. Every reference position not listed is ``other``.
+REFERENCE_POSITIONS: dict[tuple[str, str], Position] = {
+    ("expr_ident", "<child>"): "morphism",
+    ("morphism_call", "callee"): "morphism",
+    ("let_var", "<child>"): "value",
+    ("let_call", "func"): "value",
+    ("qiec_effect_request", "target"): "request",
+}
+
+#: Node kinds whose whole subtree is the private language of a deduction.
+CLOSED_KINDS: frozenset[str] = frozenset(
+    {
+        "deduction_atoms",
+        "deduction_binders",
+        "deduction_rule",
+        "deduction_lexicon",
+        "deduction_lexicon_from_file",
+    }
+)
+
+#: Fields of a deduction header that belong to its private language.
+_CLOSED_FIELDS: dict[str, frozenset[str]] = {
+    "deduction_decl": frozenset({"options"}),
+}
+
+#: Nodes whose binders (found in the first fields) are visible in the
+#: subtrees of the second fields only.
+TREE_SCOPES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    "qiec_pure_binding": (frozenset({"binder"}), frozenset({"then"})),
+    "qiec_bind_computation": (frozenset({"binder"}), frozenset({"then"})),
+    "qiec_case_branch": (
+        frozenset({"pattern", "constructor", "binders", "fields"}),
+        frozenset({"body", "guard"}),
+    ),
+    "qiec_handler_return_clause": (frozenset({"binder"}), frozenset({"body"})),
+    "qiec_handler_operation_clause": (
+        frozenset({"binders", "parameters"}),
+        frozenset({"body"}),
+    ),
+    "qiec_instance_computation": (frozenset({"name"}), frozenset({"body"})),
+    "qiec_case_motive": (frozenset({"indices"}), frozenset({"result"})),
+    "let_lambda": (frozenset({"param"}), frozenset({"body"})),
+    "let_factor": (frozenset({"binders"}), frozenset({"body", "cases"})),
+    "object_term_abstraction": (frozenset({"names"}), frozenset({"body"})),
+    "qiec_binder_pattern": (frozenset({"binders"}), frozenset({"body"})),
+    "marginalize_step": (frozenset({"var"}), frozenset({"scope"})),
+}
+
+#: Nodes whose binders (found anywhere in the listed fields) are visible in
+#: the whole node.
+WHOLE_SCOPES: dict[str, frozenset[str]] = {
+    "computation_decl": frozenset({"binders", "parameters"}),
+    "handler_decl": frozenset({"binders", "parameters"}),
+    "indexed_family_decl": frozenset({"parameters", "indices"}),
+    "qiec_constructor_decl": frozenset({"binders"}),
+    "effect_decl": frozenset({"binders"}),
+    "qiec_operation_decl": frozenset({"binders"}),
+    "program_decl": frozenset({"binders", "parameters", "params"}),
+    "rule_decl": frozenset({"variables"}),
+    "schema_decl": frozenset({"parameters"}),
+    "contraction_decl": frozenset({"inputs"}),
+    "composition_rule_entry": frozenset({"params"}),
+    "signature_decl": frozenset({"params"}),
+    "binder_decl": frozenset({"binds", "scoped"}),
+    "constructor_argument": frozenset({"binds"}),
+    "encoder_op_rule": frozenset({"args", "state", "prefix"}),
+    "encoder_init_rule": frozenset({"arg"}),
+    "encoder_message_rule": frozenset({"src", "tgt"}),
+    "encoder_update_rule": frozenset({"self", "msgs"}),
+    "decoder_structure": frozenset({"arg"}),
+    "decoder_primitive": frozenset({"arg"}),
+    "decoder_factor": frozenset({"arg"}),
+    "decoder_binder_select": frozenset({"arg"}),
+    "string_graph_decl": frozenset({"variables"}),
+    "judgment_decl": frozenset({"arguments"}),
+    "judgment_rule": frozenset({"schematic"}),
+    "context_extension": frozenset({"entries"}),
+    "pattern_synonym_decl": frozenset({"binders", "parameters"}),
+    "property_decl": frozenset({"binders"}),
+}
+
+#: Nodes whose list field binds sequentially: a step's binders are visible
+#: in the steps after it.
+SEQUENTIAL_SCOPES: dict[str, str] = {
+    "program_decl": "steps",
+    "marginalize_step": "scope",
+    "test_decl": "steps",
+    "example_decl": "steps",
+    "property_decl": "steps",
+}
+
+#: Wrappers around a top-level declaration.
+WRAPPER_KINDS: frozenset[str] = frozenset({"exported_decl", "meta_decl"})
+
+_COMMENT_KINDS = frozenset({"line_comment", "block_comment"})
+
+# ---------------------------------------------------------------------------
+# records
+# ---------------------------------------------------------------------------
+
+
+class Occurrence(dx.Model):
+    """One identifier token and what its position makes it.
+
+    Attributes
+    ----------
+    start, end : int
+        The token's byte span.
+    text : str
+        The token as written, possibly a dotted path.
+    role : Role
+        What the token is.
+    parent_kind, field : str
+        The grammar position: the parent's node kind and the field (or
+        ``<child>`` for an unnamed child).
+    statement : int
+        The index of the enclosing top-level statement.
+    local : bool
+        Whether a local binder in scope binds the first segment.
+    position : Position
+        How trailing segments of a dotted reference are read.
+    declaration_kind : str
+        For a declaration, its kind.
+    line, column : int
+        The token's 1-based line and 0-based column.
+    """
+
+    start: int
+    end: int
+    text: str
+    role: Role
+    parent_kind: str
+    field: str
+    statement: int
+    local: bool = False
+    position: Position = "other"
+    declaration_kind: str = ""
+    line: int = 0
+    column: int = 0
+
+    @property
+    def segments(self) -> tuple[str, ...]:
+        """The dotted segments of the token.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The segments, outermost first.
+        """
+        return tuple(self.text.split("."))
+
+
+class Declared(dx.Model):
+    """A module-level name and one declaration of it.
+
+    Attributes
+    ----------
+    name : str
+        The declared name.
+    kind : str
+        The declaration kind (``define``, ``family``, ``constructor``...).
+    statement : int
+        The index of the declaring top-level statement.
+    exported : bool
+        Whether ``export`` precedes the declaration.
+    start, end : int
+        The byte span of the declaring token.
+    line, column : int
+        Its 1-based line and 0-based column.
+    docs : tuple[str, ...]
+        The declaration's doc-comment lines.
+    """
+
+    name: str
+    kind: str
+    statement: int
+    exported: bool = False
+    start: int = 0
+    end: int = 0
+    line: int = 0
+    column: int = 0
+    docs: tuple[str, ...] = ()
+
+
+class ImportedName(dx.Model):
+    """One name in an import or open list.
+
+    Attributes
+    ----------
+    name : str
+        The name as written.
+    start, end : int
+        Its byte span.
+    line, column : int
+        Its location.
+    """
+
+    name: str
+    start: int
+    end: int
+    line: int = 0
+    column: int = 0
+
+
+class ModuleImport(dx.Model):
+    """An ``import`` statement.
+
+    Attributes
+    ----------
+    path : str
+        The dotted module path.
+    alias : str | None
+        The ``as`` name, when given.
+    items : tuple[ImportedName, ...] | None
+        The selected names, or ``None`` when there is no selection list.
+    hidden : tuple[ImportedName, ...]
+        The names after ``hiding``.
+    reexport : bool
+        Whether ``export`` precedes the import.
+    statement : int
+        The statement index.
+    path_start, path_end : int
+        The byte span of the path token.
+    alias_start, alias_end : int
+        The byte span of the alias token (0 when absent).
+    line, column : int
+        The location of the path token.
+    """
+
+    path: str
+    alias: str | None = None
+    items: tuple[ImportedName, ...] | None = None
+    hidden: tuple[ImportedName, ...] = ()
+    reexport: bool = False
+    statement: int = 0
+    path_start: int = 0
+    path_end: int = 0
+    alias_start: int = 0
+    alias_end: int = 0
+    line: int = 0
+    column: int = 0
+
+
+class ModuleOpen(dx.Model):
+    """An ``open`` statement.
+
+    Attributes
+    ----------
+    module : str
+        The opened alias or module path.
+    items : tuple[ImportedName, ...] | None
+        The selected names, or ``None`` when there is no selection list.
+    hidden : tuple[ImportedName, ...]
+        The names after ``hiding``.
+    statement : int
+        The statement index.
+    start, end : int
+        The byte span of the module token.
+    line, column : int
+        Its location.
+    """
+
+    module: str
+    items: tuple[ImportedName, ...] | None = None
+    hidden: tuple[ImportedName, ...] = ()
+    statement: int = 0
+    start: int = 0
+    end: int = 0
+    line: int = 0
+    column: int = 0
+
+
+class ExportedName(dx.Model):
+    """A name made public by an ``export NAME`` statement.
+
+    Attributes
+    ----------
+    name : str
+        The exported name as written.
+    statement : int
+        The statement index.
+    start, end : int
+        The byte span of the name.
+    line, column : int
+        Its location.
+    is_name : bool
+        Whether the export names a declaration; ``False`` for an export of
+        a compound expression, which `name` then spells.
+    """
+
+    name: str
+    statement: int
+    start: int
+    end: int
+    line: int = 0
+    column: int = 0
+    is_name: bool = True
+
+
+class FileNames(dx.Model):
+    """Everything a file says about names, read from its parse tree.
+
+    Attributes
+    ----------
+    occurrences : tuple[Occurrence, ...]
+        Every identifier token, in source order.
+    declarations : tuple[Declared, ...]
+        Every module-level declaration, in source order.
+    imports : tuple[ModuleImport, ...]
+        The ``import`` statements.
+    opens : tuple[ModuleOpen, ...]
+        The ``open`` statements.
+    exported_names : tuple[ExportedName, ...]
+        The names of ``export NAME`` statements.
+    statement_count : int
+        The number of top-level statements.
+    first_declaration : int
+        The index of the first statement that is neither an import nor an
+        open (the statement count when there is none).
+    """
+
+    occurrences: tuple[Occurrence, ...] = ()
+    declarations: tuple[Declared, ...] = ()
+    imports: tuple[ModuleImport, ...] = ()
+    opens: tuple[ModuleOpen, ...] = ()
+    exported_names: tuple[ExportedName, ...] = ()
+    statement_count: int = 0
+    first_declaration: int = 0
+
+    def declared_names(self) -> frozenset[str]:
+        """The module-level names the file declares.
+
+        Returns
+        -------
+        frozenset[str]
+            Each declared name once.
+        """
+        return frozenset(item.name for item in self.declarations)
+
+    def kinds_of(self, name: str) -> frozenset[str]:
+        """The declaration kinds of a module-level name.
+
+        Parameters
+        ----------
+        name : str
+            A declared name.
+
+        Returns
+        -------
+        frozenset[str]
+            Every kind the name is declared with (empty when undeclared).
+        """
+        return frozenset(item.kind for item in self.declarations if item.name == name)
+
+
+# ---------------------------------------------------------------------------
+# the walk
+# ---------------------------------------------------------------------------
+
+
+class _Walk:
+    """One pass over a tree, collecting `FileNames`."""
+
+    def __init__(self, tree: _Tree, constructors: frozenset[str]) -> None:
+        self.tree = tree
+        self.constructors = constructors
+        self.parents: dict[str, tuple[str, str]] = {}
+        for source, edges in tree.children.items():
+            for edge in edges:
+                previous = self.parents.get(edge.tgt)
+                if previous is None or previous[1] == "child_of":
+                    self.parents[edge.tgt] = (source, edge.kind)
+        self.occurrences: list[Occurrence] = []
+        self.declarations: list[Declared] = []
+        self.imports: list[ModuleImport] = []
+        self.opens: list[ModuleOpen] = []
+        self.exported_names: list[ExportedName] = []
+        self.statement = 0
+        self.closed_depth = 0
+
+    # -- helpers ----------------------------------------------------------
+
+    def span(self, vid: str) -> tuple[int, int]:
+        consts = self.tree.consts(vid)
+        return int(consts.get("start-byte", "0")), int(consts.get("end-byte", "0"))
+
+    def position_of(self, vid: str) -> tuple[str, str]:
+        parent, edge = self.parents.get(vid, ("", "child_of"))
+        if not parent:
+            return "", "<child>"
+        field = "<child>" if edge == "child_of" else edge
+        return self.tree.kind(parent), field
+
+    def children(self, vid: str) -> list[tuple[str, str]]:
+        edges = sorted(
+            self.tree.children.get(vid, []),
+            key=lambda edge: self.span(edge.tgt)[0],
+        )
+        return [(edge.kind, edge.tgt) for edge in edges]
+
+    def binder_names(self, vid: str) -> set[str]:
+        """Names bound by binder tokens anywhere below ``vid``."""
+        names: set[str] = set()
+        stack = [vid]
+        while stack:
+            current = stack.pop()
+            if self.tree.kind(current) == "identifier":
+                kind, field = self.position_of(current)
+                if (kind, field) in BINDER_POSITIONS or self.is_pattern_binder(
+                    current, kind, field
+                ):
+                    names.add(self.tree.text(current).split(".")[0])
+                continue
+            stack.extend(child for _, child in self.children(current))
+        return names
+
+    def is_pattern_binder(self, vid: str, kind: str, field: str) -> bool:
+        """Whether a name pattern binds a variable rather than naming a constructor.
+
+        A bare name in a pattern names a constructor when one of that name
+        is in scope and binds a fresh variable otherwise.
+        """
+        if (kind, field) != ("qiec_name_pattern", "name"):
+            return False
+        return self.tree.text(vid) not in self.constructors
+
+    def field_binders(self, vid: str, fields: frozenset[str]) -> set[str]:
+        names: set[str] = set()
+        for edge, child in self.children(vid):
+            if edge in fields:
+                names |= self.binder_names(child)
+        return names
+
+    def record(self, vid: str, env: frozenset[str], *, wrapper_exported: bool) -> None:
+        kind, field = self.position_of(vid)
+        start, end = self.span(vid)
+        text = self.tree.text(vid)
+        line, column = self.tree.line_col_at(start)
+        common = {
+            "start": start,
+            "end": end,
+            "text": text,
+            "parent_kind": kind,
+            "field": field,
+            "statement": self.statement,
+            "line": line,
+            "column": column,
+        }
+        if self.closed_depth or (kind, field) in LABEL_POSITIONS:
+            self.occurrences.append(Occurrence(role="label", **common))
+            return
+        if (kind, field) in MODULE_POSITIONS:
+            self.occurrences.append(Occurrence(role="module", **common))
+            return
+        declaration_kind = DECLARATION_POSITIONS.get((kind, field))
+        if declaration_kind is not None and self.is_top_level_declaration(vid):
+            if "." in text:
+                raise ParseError(
+                    f"qualified name {text!r} at line {line}, col {column}: a "
+                    "declaration's name is a single identifier"
+                )
+            self.occurrences.append(
+                Occurrence(
+                    role="declaration", declaration_kind=declaration_kind, **common
+                )
+            )
+            self.declarations.append(
+                Declared(
+                    name=text,
+                    kind=declaration_kind,
+                    statement=self.statement,
+                    exported=wrapper_exported,
+                    start=start,
+                    end=end,
+                    line=line,
+                    column=column,
+                )
+            )
+            return
+        if (
+            (kind, field) in BINDER_POSITIONS
+            or declaration_kind is not None
+            or self.is_pattern_binder(vid, kind, field)
+        ):
+            if "." in text:
+                raise ParseError(
+                    f"qualified name {text!r} at line {line}, col {column}: a "
+                    "bound name is a single identifier"
+                )
+            self.occurrences.append(Occurrence(role="binder", **common))
+            return
+        position = REFERENCE_POSITIONS.get((kind, field), "other")
+        head = text.split(".")[0]
+        self.occurrences.append(
+            Occurrence(role="reference", local=head in env, position=position, **common)
+        )
+
+    def is_top_level_declaration(self, vid: str) -> bool:
+        """Whether the declaration owning ``vid`` is a top-level statement."""
+        parent, _ = self.parents.get(vid, ("", ""))
+        current = parent
+        while current:
+            above, _ = self.parents.get(current, ("", ""))
+            if not above:
+                return False
+            above_kind = self.tree.kind(above)
+            if above_kind == "source_file" or above_kind in WRAPPER_KINDS:
+                return True
+            if (
+                self.tree.kind(current) in ("define_decl",)
+                and self.tree.kind(above) == "define_decl"
+            ):
+                return False
+            current = above
+        return False
+
+    # -- visiting ---------------------------------------------------------
+
+    def visit(self, vid: str, env: frozenset[str], *, exported: bool) -> None:
+        kind = self.tree.kind(vid)
+        if kind == "identifier":
+            self.record(vid, env, wrapper_exported=exported)
+            return
+        if kind in _COMMENT_KINDS:
+            return
+        if kind in CLOSED_KINDS:
+            self.closed_depth += 1
+            for _, child in self.children(vid):
+                self.visit(child, env, exported=exported)
+            self.closed_depth -= 1
+            return
+        closed_fields = _CLOSED_FIELDS.get(kind, frozenset())
+        if kind in WHOLE_SCOPES:
+            env = env | self.field_binders(vid, WHOLE_SCOPES[kind])
+        if kind == "define_decl":
+            env = env | {
+                self.tree.text(name)
+                for _, child in self.children(vid)
+                if self.tree.kind(child) == "define_decl"
+                for name in [self.tree.field(child, "name")]
+                if name is not None
+            }
+        sequential = SEQUENTIAL_SCOPES.get(kind)
+        tree_scope = TREE_SCOPES.get(kind)
+        scoped = (
+            env | self.field_binders(vid, tree_scope[0])
+            if tree_scope is not None
+            else env
+        )
+        running = (
+            scoped if tree_scope is not None and sequential in tree_scope[1] else env
+        )
+        for edge, child in self.children(vid):
+            if edge in closed_fields:
+                self.closed_depth += 1
+                self.visit(child, env, exported=exported)
+                self.closed_depth -= 1
+                continue
+            if sequential is not None and (
+                edge == sequential or self.tree.kind(child) == "return_step"
+            ):
+                self.visit(child, running, exported=exported)
+                running = running | self.step_binders(child)
+                continue
+            if tree_scope is not None and edge in tree_scope[1]:
+                self.visit(child, scoped, exported=exported)
+                continue
+            self.visit(child, env, exported=exported)
+
+    def step_binders(self, step: str) -> set[str]:
+        """The names a program or test step binds for the steps after it."""
+        names: set[str] = set()
+        for edge, child in self.children(step):
+            if edge in ("vars", "name", "var") and self.tree.kind(step) != (
+                "marginalize_step"
+            ):
+                names |= self.binder_names(child)
+        return names
+
+    # -- statements ---------------------------------------------------------
+
+    def statement_node(self, vid: str, *, exported: bool) -> None:
+        kind = self.tree.kind(vid)
+        if kind in WRAPPER_KINDS:
+            inner = self.tree.field(vid, "declaration")
+            if inner is None:
+                raise ParseError(f"{kind} without a declaration at {vid}")
+            self.statement_node(inner, exported=exported or kind == "exported_decl")
+            return
+        if kind == "import_decl":
+            self.imports.append(self.import_record(vid, reexport=exported))
+        elif kind == "open_decl":
+            if exported:
+                line, column = self.tree.line_col(vid)
+                raise ParseError(
+                    f"line {line}, col {column}: `export open` is not a "
+                    "declaration; re-export a module with `export import`"
+                )
+            self.opens.append(self.open_record(vid))
+        elif kind == "export_decl":
+            value = self.tree.field(vid, "value")
+            if value is not None:
+                is_name = self.tree.kind(value) == "expr_ident"
+                name_vid = self.tree.positional(value)[0] if is_name else value
+                start, end = self.span(name_vid)
+                line, column = self.tree.line_col_at(start)
+                self.exported_names.append(
+                    ExportedName(
+                        name=self.tree.text(name_vid),
+                        statement=self.statement,
+                        start=start,
+                        end=end,
+                        line=line,
+                        column=column,
+                        is_name=is_name,
+                    )
+                )
+        self.visit(vid, frozenset(), exported=exported)
+
+    def import_list(self, vid: str | None) -> tuple[ImportedName, ...]:
+        if vid is None:
+            return ()
+        names: list[ImportedName] = []
+        for name_vid in self.tree.fields(vid, "names"):
+            start, end = self.span(name_vid)
+            line, column = self.tree.line_col_at(start)
+            names.append(
+                ImportedName(
+                    name=self.tree.text(name_vid),
+                    start=start,
+                    end=end,
+                    line=line,
+                    column=column,
+                )
+            )
+        return tuple(names)
+
+    def import_record(self, vid: str, *, reexport: bool) -> ModuleImport:
+        path_vid = self.tree.field(vid, "path")
+        if path_vid is None:
+            raise ParseError(f"import without a module path at {vid}")
+        alias_vid = self.tree.field(vid, "alias")
+        items_vid = self.tree.field(vid, "items")
+        start, end = self.span(path_vid)
+        line, column = self.tree.line_col_at(start)
+        alias_span = self.span(alias_vid) if alias_vid is not None else (0, 0)
+        alias = self.tree.text(alias_vid) if alias_vid is not None else None
+        if alias is not None and "." in alias:
+            alias_line, alias_column = self.tree.line_col_at(alias_span[0])
+            raise ParseError(
+                f"line {alias_line}, col {alias_column}: an import alias is a "
+                f"single identifier, not {alias!r}"
+            )
+        return ModuleImport(
+            path=self.tree.text(path_vid),
+            alias=alias,
+            items=self.import_list(items_vid) if items_vid is not None else None,
+            hidden=self.import_list(self.tree.field(vid, "hidden")),
+            reexport=reexport,
+            statement=self.statement,
+            path_start=start,
+            path_end=end,
+            alias_start=alias_span[0],
+            alias_end=alias_span[1],
+            line=line,
+            column=column,
+        )
+
+    def open_record(self, vid: str) -> ModuleOpen:
+        module_vid = self.tree.field(vid, "module")
+        if module_vid is None:
+            raise ParseError(f"open without a module at {vid}")
+        items_vid = self.tree.field(vid, "items")
+        start, end = self.span(module_vid)
+        line, column = self.tree.line_col_at(start)
+        return ModuleOpen(
+            module=self.tree.text(module_vid),
+            items=self.import_list(items_vid) if items_vid is not None else None,
+            hidden=self.import_list(self.tree.field(vid, "hidden")),
+            statement=self.statement,
+            start=start,
+            end=end,
+            line=line,
+            column=column,
+        )
+
+
+def top_level_statements(tree: _Tree) -> list[str]:
+    """The top-level statement vertices of a tree, in source order.
+
+    Parameters
+    ----------
+    tree : _Tree
+        The parsed tree.
+
+    Returns
+    -------
+    list[str]
+        The vertex ids, comments excluded.
+
+    Raises
+    ------
+    ParseError
+        If the tree has no ``source_file`` root.
+    """
+    root = next(
+        (vid for vid in tree.vertices if tree.kind(vid) == "source_file"),
+        None,
+    )
+    if root is None:
+        raise ParseError("the tree has no source_file root")
+    return [
+        child
+        for child in tree.positional(root)
+        if tree.kind(child) not in _COMMENT_KINDS
+    ]
+
+
+def _attach_docs(
+    tree: _Tree, statements: list[str], declarations: Iterable[Declared]
+) -> tuple[Declared, ...]:
+    docs_by_statement: dict[int, tuple[str, ...]] = {}
+    for index, vid in enumerate(statements):
+        lines: list[str] = []
+        current: str | None = vid
+        while current is not None:
+            group = tree.field(current, "docs")
+            if group is not None:
+                for line_vid in tree.positional(group):
+                    if tree.kind(line_vid) != "doc_comment":
+                        continue
+                    text = tree.text(line_vid)
+                    lines.append(text[2:].strip() if text.startswith("#!") else text)
+            current = (
+                tree.field(current, "declaration")
+                if tree.kind(current) in WRAPPER_KINDS
+                else None
+            )
+        docs_by_statement[index] = tuple(lines)
+    return tuple(
+        item.with_(docs=docs_by_statement.get(item.statement, ()))
+        for item in declarations
+    )
+
+
+def declared_constructors(tree: _Tree) -> frozenset[str]:
+    """The constructor names a file declares at module level.
+
+    Parameters
+    ----------
+    tree : _Tree
+        The parsed tree.
+
+    Returns
+    -------
+    frozenset[str]
+        The names of every family, index, and signature constructor.
+    """
+    walk = _Walk(tree, frozenset())
+    names: set[str] = set()
+    for vid in tree.vertices:
+        if tree.kind(vid) != "identifier":
+            continue
+        kind, field = walk.position_of(vid)
+        if DECLARATION_POSITIONS.get((kind, field)) == "constructor":
+            names.add(tree.text(vid))
+    return frozenset(names)
+
+
+def analyze_names(
+    tree: _Tree, *, constructors: frozenset[str] | None = None
+) -> FileNames:
+    """Collect every name occurrence of a parsed file.
+
+    Parameters
+    ----------
+    tree : _Tree
+        The parsed tree.
+    constructors : frozenset[str] | None
+        The constructor names in unqualified scope, which a bare name in a
+        pattern refers to instead of binding. Defaults to the file's own.
+
+    Returns
+    -------
+    FileNames
+        The occurrences, declarations, imports, opens, and exported names.
+
+    Raises
+    ------
+    ParseError
+        If a declaration or binder is spelled as a qualified path, an
+        import alias is qualified, or an ``open`` is exported.
+    """
+    walk = _Walk(
+        tree,
+        declared_constructors(tree) if constructors is None else constructors,
+    )
+    statements = top_level_statements(tree)
+    first_declaration = len(statements)
+    for index, vid in enumerate(statements):
+        walk.statement = index
+        kind = tree.kind(vid)
+        inner_kind = kind
+        if kind == "exported_decl":
+            inner = tree.field(vid, "declaration")
+            inner_kind = tree.kind(inner) if inner is not None else kind
+        if inner_kind not in ("import_decl", "open_decl") and first_declaration == len(
+            statements
+        ):
+            first_declaration = index
+        walk.statement_node(vid, exported=False)
+    occurrences = sorted(walk.occurrences, key=lambda item: item.start)
+    return FileNames(
+        occurrences=tuple(occurrences),
+        declarations=_attach_docs(tree, statements, walk.declarations),
+        imports=tuple(walk.imports),
+        opens=tuple(walk.opens),
+        exported_names=tuple(walk.exported_names),
+        statement_count=len(statements),
+        first_declaration=first_declaration,
+    )
+
+
+__all__ = [
+    "BINDER_POSITIONS",
+    "CLOSED_KINDS",
+    "DECLARATION_POSITIONS",
+    "Declared",
+    "ExportedName",
+    "FileNames",
+    "ImportedName",
+    "LABEL_POSITIONS",
+    "MODULE_POSITIONS",
+    "ModuleImport",
+    "ModuleOpen",
+    "Occurrence",
+    "Position",
+    "REFERENCE_POSITIONS",
+    "Role",
+    "SEQUENTIAL_SCOPES",
+    "TREE_SCOPES",
+    "VALUE_DECLARATION_KINDS",
+    "WHOLE_SCOPES",
+    "WRAPPER_KINDS",
+    "analyze_names",
+    "declared_constructors",
+    "top_level_statements",
+]

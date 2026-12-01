@@ -21,6 +21,8 @@
   "algebra"
   "arc"
   "as"
+  "assert"
+  "assume"
   "at"
   "atoms"
   "attention"
@@ -30,7 +32,6 @@
   "binary"
   "binder_select"
   "binders"
-  "binds"
   "body"
   "bundle"
   "case"
@@ -44,7 +45,6 @@
   "concatenate"
   "condition"
   "conditional_log_prob"
-  "construct"
   "constructor"
   "constructors"
   "contraction"
@@ -56,6 +56,7 @@
   "deduction"
   "define"
   "depth"
+  "deriving"
   "dim"
   "edge_kinds"
   "effect"
@@ -64,7 +65,10 @@
   "else"
   "encoder"
   "eps"
+  "equations"
   "estimator"
+  "example"
+  "expect"
   "expected_path_cost"
   "export"
   "factor"
@@ -72,14 +76,17 @@
   "family"
   "final"
   "for"
+  "forall"
   "foreign"
   "forwards"
   "freeze"
   "from"
   "handle"
   "handler"
+  "hiding"
   "if"
   "implementation"
+  "import"
   "in"
   "init"
   "initial"
@@ -91,6 +98,7 @@
   "invert"
   "iterations"
   "join"
+  "judgment"
   "keep_shared"
   "labels"
   "lacks"
@@ -104,6 +112,7 @@
   "markov"
   "max_length"
   "message"
+  "meta"
   "morphism"
   "motive"
   "none"
@@ -112,17 +121,22 @@
   "observed"
   "omega"
   "op"
+  "open"
   "ops"
+  "out"
   "output"
   "outputs"
   "pair_weight"
   "partial"
   "path_entropy"
+  "pattern"
   "perform"
   "primitive"
   "program"
   "project"
+  "property"
   "readout"
+  "record"
   "recurrent"
   "recursive"
   "relation"
@@ -139,9 +153,12 @@
   "sorts"
   "start"
   "states"
+  "static"
   "string_graph"
   "structure"
   "terminal"
+  "terminating"
+  "test"
   "then"
   "total"
   "trace"
@@ -157,9 +174,11 @@
   "var_init"
   "variable"
   "vertex_kinds"
+  "via"
   "weight"
   "where"
   "with"
+  "within"
 ] @keyword
 
 ; Sort kinds in structural-compression signatures.
@@ -400,6 +419,7 @@
   "&&"
   "*"
   "+"
+  "++"
   "-"
   "--"
   "->"
@@ -424,6 +444,7 @@
   "|->"
   "||"
   "~"
+  "~>"
   "⊢"
 ] @operator
 
@@ -451,6 +472,12 @@
 (composition_rule_entry key: (identifier) @function)
 (composition_rule_entry params: (identifier) @variable.parameter)
 (enum_set_literal elements: (identifier) @constant)
+
+; Modules: imports, opens, and qualified paths.
+(import_decl path: (identifier) @module)
+(import_decl alias: (identifier) @module)
+(open_decl module: (identifier) @module)
+(import_list names: (identifier) @variable)
 (free_residuated_expr generators: (identifier) @type)
 (free_monoid_expr generators: (identifier) @type)
 
@@ -528,8 +555,7 @@
 (qiec_effect_row_literal lacks: (identifier) @variable)
 (qiec_value_parameter name: (identifier) @variable.parameter)
 (qiec_local_binding name: (identifier) @variable)
-(qiec_effect_request instance: (identifier) @variable)
-(qiec_effect_request operation: (identifier) @function.method)
+(qiec_effect_request target: (identifier) @function.method)
 (qiec_handler_application name: (identifier) @function)
 (qiec_case_branch constructor: (identifier) @constructor)
 (qiec_case_static_binder name: (identifier) @variable.parameter)

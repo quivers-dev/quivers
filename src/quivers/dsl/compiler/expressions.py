@@ -86,22 +86,45 @@ class _ExpressionsMixin:
     _bundles: dict
 
     def _compile_export(self, decl: ExportDecl) -> None:
-        """Record an exported expression.
+        """Record an exported declaration.
 
-        A module may declare any number of ``export`` statements,
-        each selecting a top-level binding for the module's public
-        surface. The compiled output runner picks the first export;
-        further exports become additional accessible morphisms on
-        the compiled object.
+        ``export`` makes a declaration public. Among the exports, those
+        that denote a morphism or a program are the compiled module's
+        runtime surface: the first is the primary output, and each later
+        one an additional accessible morphism on the compiled object. An
+        export of another kind of declaration (a family, a deduction, a
+        computation) only widens the module's interface.
         """
         if not hasattr(self, "_exports"):
             self._exports = []
+        if not self._denotes_runtime_value(decl.expr):
+            return
         self._exports.append(decl.expr)
-        # The first export wins for the single-output entry point
+        # The first runtime export wins for the single-output entry point
         # that downstream helpers (``compile_env``,
         # ``Program(root_morphism)``) consult.
         if self._output_expr is None:
             self._output_expr = decl.expr
+
+    def _denotes_runtime_value(self, expr: Expr) -> bool:
+        """Whether an exported expression is a morphism or a program.
+
+        Parameters
+        ----------
+        expr : Expr
+            The exported expression.
+
+        Returns
+        -------
+        bool
+            True for a composite morphism expression and for a name the
+            module has compiled to a morphism or a program template.
+        """
+        if not isinstance(expr, ExprIdent):
+            return True
+        return expr.name in self._morphisms or expr.name in getattr(
+            self, "_program_templates", {}
+        )
 
     def bind_data(self, data: dict) -> None:
         """Bind a runtime data dictionary for ``from_data("KEY")``

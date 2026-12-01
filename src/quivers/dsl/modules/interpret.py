@@ -1,0 +1,311 @@
+"""Static interpretation of a module graph into one flat program.
+
+Compilation never sees modules. Every module of the graph is walked into
+statements whose names are already resolved, and the statements are
+concatenated, dependencies first, into one flat `Module`, so the compiler,
+the reference machine, and every transpile target see a single, fully
+qualified program.
+
+A declaration of the root module keeps its name; a declaration of any
+other module is named by the module and its name, ``syntax.lambda:Term``
+(`quivers.qiec.names.module_qualified`). A module reached along two
+import paths is walked once, so its declarations appear once. The
+imported modules' lines are numbered after the root's, and the
+`SourceMap` maps a line of the flat program back to its file.
+"""
+
+from __future__ import annotations
+
+import didactic.api as dx
+
+from quivers.dsl.ast_nodes import (
+    MODULE_STATEMENT_TYPES,
+    ExportDecl,
+    Module,
+    Statement,
+)
+from quivers.dsl.modules.errors import SourceLocation
+from quivers.dsl.modules.graph import ModuleGraph
+from quivers.dsl.modules.identity import ModuleIdentity, flat_name
+from quivers.dsl.modules.interface import ModuleInterface
+from quivers.dsl.modules.resolve import CheckedModule, Symbol
+from quivers.dsl.parser._registry import NameUse, NameView
+from quivers.dsl.parser.core import walk_tree
+from quivers.qiec.names import member_name
+
+
+class SourceSpan(dx.Model):
+    """The lines one module occupies in a flat program.
+
+    Attributes
+    ----------
+    module : ModuleIdentity
+        The module.
+    label : str
+        Its file (or label).
+    first_line : int
+        The first flat line of the module.
+    line_count : int
+        How many lines it has.
+    """
+
+    module: ModuleIdentity
+    label: str
+    first_line: int
+    line_count: int
+
+
+class SourceMap(dx.Model):
+    """Maps a line of a flat program to its module's file and line.
+
+    Attributes
+    ----------
+    spans : tuple[SourceSpan, ...]
+        Each module's lines; the root's start at line 1.
+    """
+
+    spans: tuple[SourceSpan, ...] = ()
+
+    def locate(self, line: int, column: int = 0) -> SourceLocation | None:
+        """The source location of a flat line.
+
+        Parameters
+        ----------
+        line : int
+            A 1-based line of the flat program.
+        column : int
+            The column, passed through.
+
+        Returns
+        -------
+        SourceLocation | None
+            The file and the line in it, or ``None`` for line 0 (no
+            location) or a line outside every module.
+        """
+        for span in self.spans:
+            if span.first_line <= line < span.first_line + span.line_count:
+                return SourceLocation(
+                    file=span.label,
+                    line=line - span.first_line + 1,
+                    column=column,
+                )
+        return None
+
+    def module_at(self, line: int) -> ModuleIdentity | None:
+        """The module a flat line belongs to.
+
+        Parameters
+        ----------
+        line : int
+            A 1-based flat line.
+
+        Returns
+        -------
+        ModuleIdentity | None
+            The module, or ``None`` outside every module.
+        """
+        for span in self.spans:
+            if span.first_line <= line < span.first_line + span.line_count:
+                return span.module
+        return None
+
+
+class FlatProgram(dx.Model):
+    """The module graph interpreted as one program.
+
+    Attributes
+    ----------
+    module : Module
+        The flat program: every module's statements, dependencies first,
+        with every name resolved.
+    root : ModuleIdentity
+        The root module.
+    source_map : SourceMap
+        Where each flat line comes from.
+    interfaces : tuple[ModuleInterface, ...]
+        Every module's interface, in dependency order.
+    """
+
+    module: Module
+    root: ModuleIdentity
+    source_map: SourceMap
+    interfaces: tuple[ModuleInterface, ...] = ()
+
+    def interface(self, identity: ModuleIdentity) -> ModuleInterface:
+        """One module's interface.
+
+        Parameters
+        ----------
+        identity : ModuleIdentity
+            The module.
+
+        Returns
+        -------
+        ModuleInterface
+            Its interface.
+
+        Raises
+        ------
+        KeyError
+            If the module is not part of the program.
+        """
+        for interface in self.interfaces:
+            if interface.identity == identity:
+                return interface
+        raise KeyError(identity)
+
+    @property
+    def root_interface(self) -> ModuleInterface:
+        """The root module's interface.
+
+        Returns
+        -------
+        ModuleInterface
+            What an importer of the root would see.
+        """
+        return self.interface(self.root)
+
+
+def symbol_flat_name(symbol: Symbol, root: ModuleIdentity) -> str:
+    """The flat-program name of a module-level name.
+
+    Parameters
+    ----------
+    symbol : Symbol
+        The name and its declaring module.
+    root : ModuleIdentity
+        The root of the program.
+
+    Returns
+    -------
+    str
+        The bare name for a root declaration; ``module:name`` otherwise.
+    """
+    if symbol.module == root:
+        return symbol.name
+    return flat_name(symbol.module, symbol.name)
+
+
+def name_view(
+    checked: CheckedModule, root: ModuleIdentity, line_offset: int
+) -> NameView:
+    """The view one module's walk reads its names through.
+
+    Parameters
+    ----------
+    checked : CheckedModule
+        The resolved module.
+    root : ModuleIdentity
+        The program's root.
+    line_offset : int
+        Added to the module's lines.
+
+    Returns
+    -------
+    NameView
+        Each resolved token's flat reference and member split.
+    """
+    uses: list[NameUse] = []
+    for resolution in checked.resolutions:
+        if resolution.symbol is None:
+            original = checked.source.text.encode("utf-8")[
+                resolution.start : resolution.end
+            ].decode("utf-8")
+            segments = original.split(".")
+            uses.append(
+                NameUse(
+                    start=resolution.start,
+                    end=resolution.end,
+                    reference=".".join(segments[: len(segments) - resolution.members]),
+                    members=resolution.members,
+                )
+            )
+            continue
+        reference = symbol_flat_name(resolution.symbol, root)
+        if resolution.path:
+            reference = member_name(reference, *resolution.path)
+        uses.append(
+            NameUse(
+                start=resolution.start,
+                end=resolution.end,
+                reference=reference,
+                members=resolution.members,
+            )
+        )
+    return NameView(uses=tuple(uses), line_offset=line_offset)
+
+
+def _line_count(text: str) -> int:
+    return text.count("\n") + 1
+
+
+def interpret(graph: ModuleGraph) -> FlatProgram:
+    """Interpret a checked module graph as one flat program.
+
+    Parameters
+    ----------
+    graph : ModuleGraph
+        The loaded, checked graph.
+
+    Returns
+    -------
+    FlatProgram
+        The flat program and its source map.
+    """
+    root_source = graph.loaded[graph.root].source
+    spans = [
+        SourceSpan(
+            module=graph.root,
+            label=root_source.label,
+            first_line=1,
+            line_count=_line_count(root_source.text),
+        )
+    ]
+    next_line = 1 + _line_count(root_source.text)
+    offsets: dict[ModuleIdentity, int] = {graph.root: 0}
+    for identity in graph.order:
+        if identity == graph.root:
+            continue
+        source = graph.loaded[identity].source
+        offsets[identity] = next_line - 1
+        spans.append(
+            SourceSpan(
+                module=identity,
+                label=source.label,
+                first_line=next_line,
+                line_count=_line_count(source.text),
+            )
+        )
+        next_line += _line_count(source.text)
+    statements: list[Statement] = []
+    tests = ()
+    for identity in graph.order:
+        loaded = graph.loaded[identity]
+        checked = graph.checked[identity]
+        loaded.tree.set_view(name_view(checked, graph.root, offsets[identity]))
+        walked = walk_tree(loaded.tree, checked.names, loaded.source.label)
+        is_root = identity == graph.root
+        for statement in walked.statements:
+            if isinstance(statement, MODULE_STATEMENT_TYPES):
+                continue
+            if not is_root and isinstance(statement, ExportDecl):
+                continue
+            statements.append(statement)
+        if is_root:
+            tests = walked.tests
+    return FlatProgram(
+        module=Module(statements=tuple(statements), tests=tests),
+        root=graph.root,
+        source_map=SourceMap(spans=tuple(spans)),
+        interfaces=tuple(graph.checked[identity].interface for identity in graph.order),
+    )
+
+
+__all__ = [
+    "FlatProgram",
+    "SourceMap",
+    "SourceSpan",
+    "interpret",
+    "name_view",
+    "symbol_flat_name",
+]

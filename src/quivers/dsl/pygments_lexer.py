@@ -133,11 +133,14 @@ def _node_kind_to_pygments_token(
             and text in MODEL_BIND_OPERATIONS
         ):
             return Keyword
-        if parent_kind == "qiec_effect_request":
-            if field_name == "operation":
-                return Name.Function
-            if field_name == "instance":
-                return Name.Variable
+        if parent_kind == "qiec_effect_request" and field_name == "target":
+            return Name.Function
+        if parent_kind in ("import_decl", "open_decl") and field_name in (
+            "path",
+            "alias",
+            "module",
+        ):
+            return Name.Namespace
         if parent_kind == "qiec_handler_operation_clause" and field_name == "operation":
             return Name.Function
         if parent_kind == "qiec_call_computation" and field_name == "callee":

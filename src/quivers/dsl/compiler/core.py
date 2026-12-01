@@ -26,6 +26,8 @@ from quivers.dsl.ast_nodes import (
     DefineDecl,
     EncoderDecl,
     ExportDecl,
+    ImportDecl,
+    OpenDecl,
     Expr,
     ExprIdent,
     LossDecl,
@@ -207,6 +209,15 @@ class Compiler(
         self._qiec_source: Module | None = None
         self._qiec_module_name = module_name
         self._qiec_file_path = file_path
+        for statement in module.statements:
+            if isinstance(statement, ImportDecl | OpenDecl):
+                raise CompileError(
+                    "this source imports other modules; interpret its module "
+                    "graph with quivers.dsl.modules (quivers.dsl.load and "
+                    "quivers.dsl.loads do) and compile the flat program",
+                    statement.line,
+                    statement.col,
+                )
         try:
             module = expand_latent_weights(module, LATENT_WEIGHT_HEADS)
         except LatentWeightsError as error:

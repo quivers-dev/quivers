@@ -294,7 +294,7 @@
         {
           "comment": "Sequent arrow used in deduction rules.",
           "name": "keyword.operator.sequent.qvr",
-          "match": "\\|-|⊢"
+          "match": "\\|-|\u22a2"
         },
         {
           "comment": "Compose arrows (longest-first; trans-compose first).",

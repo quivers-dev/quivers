@@ -78,7 +78,10 @@ module.exports = grammar({
   word: $ => $.identifier,
 
   conflicts: $ => [
+    [$._qiec_type_expr, $.qiec_effectful_function_type],
     [$._program_static_arguments, $.option_entry],
+    [$._program_static_arguments, $.object_atom],
+    [$.qiec_constructor_value, $.let_var],
   ],
 
 
@@ -105,6 +108,8 @@ module.exports = grammar({
       $.scoped_operation_decl,
       $.handler_decl,
       $.computation_decl,
+      $.record_decl,
+      $.pattern_synonym_decl,
       $.interpretation_decl,
       $.relation_decl,
       $.relation_compose_decl,
@@ -122,13 +127,116 @@ module.exports = grammar({
       $.contraction_decl,
       $.define_decl,
       $.export_decl,
+      $.exported_decl,
+      $.import_decl,
+      $.open_decl,
       $.deduction_decl,
+      $.judgment_decl,
       $.signature_decl,
       $.encoder_decl,
       $.decoder_decl,
       $.loss_decl,
+      $.test_decl,
+      $.property_decl,
+      $.example_decl,
+      $.meta_decl,
+      $.static_assert_decl,
+      $.splice_decl,
+      $.deriving_decl,
       $.pragma_outer,
       $.pragma_inner,
+    ),
+
+    // -----------------------------------------------------------------
+    // meta phase and deriving
+    // -----------------------------------------------------------------
+
+    /* ``meta`` places one declaration in the meta phase: it is checked
+     * and evaluated at check time and is absent from the run-time module.
+     * The words ``meta``, ``static``, ``assert``, ``deriving``, and ``via``
+     * are contextual: each is a keyword only where its rule can start. */
+    meta_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'meta',
+      field('declaration', choice(
+        $.computation_decl,
+        $.indexed_family_decl,
+        $.index_decl,
+      )),
+    ),
+
+    /* A Boolean value evaluated at check time; ``false`` fails the check. */
+    static_assert_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'static',
+      'assert',
+      field('condition', $._qiec_value),
+      $._newline,
+    ),
+
+    /* A top-level splice: the call runs at check time and the declarations
+     * it returns are checked in place, like hand-written ones. */
+    splice_decl: $ => seq(
+      '$',
+      field('generator', $.identifier),
+      optional(seq(
+        '[',
+        field('static_arguments', $.qiec_static_argument),
+        repeat(seq(',', field('static_arguments', $.qiec_static_argument))),
+        ']',
+      )),
+      '(',
+      optional(seq(
+        field('arguments', $._qiec_value),
+        repeat(seq(',', field('arguments', $._qiec_value))),
+      )),
+      ')',
+      $._newline,
+    ),
+
+    deriving_clause: $ => seq(
+      'deriving',
+      '(',
+      field('classes', $.deriving_class),
+      repeat(seq(',', field('classes', $.deriving_class))),
+      optional(','),
+      ')',
+    ),
+
+    /* ``Eq``, ``Quote[Term via q]``: a class with its static arguments and
+     * the meta computations after ``via`` that its handler receives. */
+    deriving_class: $ => seq(
+      field('name', $.identifier),
+      optional(seq(
+        '[',
+        choice(
+          seq(
+            field('arguments', $.qiec_static_argument),
+            repeat(seq(',', field('arguments', $.qiec_static_argument))),
+            optional(seq(
+              'via',
+              field('morphisms', $.identifier),
+              repeat(seq(',', field('morphisms', $.identifier))),
+            )),
+          ),
+          seq(
+            'via',
+            field('morphisms', $.identifier),
+            repeat(seq(',', field('morphisms', $.identifier))),
+          ),
+        ),
+        ']',
+      )),
+    ),
+
+    /* Deriving for a family declared elsewhere, including the families a
+     * declaration generates, such as a deduction's item family. */
+    deriving_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      field('clause', $.deriving_clause),
+      'for',
+      field('family', $.identifier),
+      $._newline,
     ),
 
     // -----------------------------------------------------------------
@@ -168,6 +276,7 @@ module.exports = grammar({
       optional(field('indices', $.qiec_index_telescope)),
       ':',
       field('kind', $.qiec_type_kind),
+      optional(field('deriving', $.deriving_clause)),
       $._newline,
       $._indent,
       repeat1(choice(field('constructors', $.qiec_constructor_decl), $._newline)),
@@ -418,6 +527,24 @@ module.exports = grammar({
       $._indent,
       field('body', $._qiec_computation),
       $._dedent,
+      optional(seq(
+        'where',
+        $._newline,
+        $._indent,
+        repeat1(choice(field('locals', $.computation_decl), $._newline)),
+        $._dedent,
+      )),
+    ),
+
+    /* ``record WorldModel {facts : Facts, prior : Real}`` names a record
+     * type; the brackets bind the row and type variables it is over. */
+    record_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'record',
+      field('name', $.identifier),
+      optional(field('binders', $.qiec_static_telescope)),
+      field('type', $.qiec_record_type),
+      $._newline,
     ),
 
     // A closed interpretation names existing computations for the
@@ -632,12 +759,25 @@ module.exports = grammar({
       $.qiec_type_binder,
       $.qiec_index_binder,
       $.qiec_effect_binder,
+      $.qiec_row_predicate,
     ),
+
+    /* ``r ++ s ~ t`` states that the disjoint rows ``r`` and ``s`` make up
+     * ``t``; ``{l : T} <= r`` that every entry of the left row is in ``r``. */
+    qiec_row_predicate: $ => seq(
+      field('left', $._qiec_row_operand),
+      choice(
+        seq('++', field('right', $._qiec_row_operand), '~', field('result', $._qiec_row_operand)),
+        seq('<=', field('larger', $._qiec_row_operand)),
+      ),
+    ),
+
+    _qiec_row_operand: $ => choice($.identifier, $.qiec_record_type),
 
     qiec_type_binder: $ => seq(
       field('name', $.identifier),
       ':',
-      field('kind', $.qiec_type_kind),
+      field('kind', choice($.qiec_type_kind, $.qiec_row_kind)),
     ),
 
     qiec_effect_binder: $ => seq(
@@ -655,6 +795,7 @@ module.exports = grammar({
     qiec_index_telescope: $ => bracketedList($, '(', field('binders', $.qiec_index_binder), ')'),
 
     qiec_type_kind: _ => 'Type',
+    qiec_row_kind: _ => 'Row',
     qiec_effect_kind: _ => 'Effect',
 
     qiec_index_sort: $ => choice(
@@ -676,10 +817,32 @@ module.exports = grammar({
 
     _qiec_type_expr: $ => choice(
       $.qiec_function_type,
+      $.qiec_effectful_function_type,
       $.qiec_product_type,
       $.qiec_type_application,
       $.qiec_type_name,
       $.qiec_type_paren,
+      $.qiec_record_type,
+      $.qiec_variant_type,
+    ),
+
+    /* Records and variants share one row syntax: entries ``label : T``,
+     * where a bare label carries ``Unit``, and an optional tail ``| r``. */
+    qiec_record_type: $ => seq('{', optional($._qiec_row), '}'),
+    qiec_variant_type: $ => seq('<', optional($._qiec_row), '>'),
+
+    _qiec_row: $ => choice(
+      seq(
+        field('fields', $.qiec_row_field),
+        repeat(seq(',', field('fields', $.qiec_row_field))),
+        optional(seq('|', field('tail', $.identifier))),
+      ),
+      seq('|', field('tail', $.identifier)),
+    ),
+
+    qiec_row_field: $ => seq(
+      field('label', $.identifier),
+      optional(seq(':', field('type', $._qiec_type_expr))),
     ),
 
     /* A non-arrow, non-product type factor. Declaration signatures use this
@@ -691,6 +854,8 @@ module.exports = grammar({
       $.qiec_type_application,
       $.qiec_type_name,
       $.qiec_type_paren,
+      $.qiec_record_type,
+      $.qiec_variant_type,
     ),
 
     qiec_function_type: $ => prec.right(1, seq(
@@ -698,6 +863,15 @@ module.exports = grammar({
       '->',
       field('result', $._qiec_type_expr),
     )),
+
+    /* ``A -> B !{e}``: the row is what applying the function performs. In a
+     * computation's result position the row after an arrow may instead be
+     * the computation's own; the parser keeps both readings until one
+     * fails, so ``: A -> B !{} =`` is a pure function result. */
+    qiec_effectful_function_type: $ => seq(
+      field('function', $.qiec_function_type),
+      field('row', $.qiec_effect_row),
+    ),
 
     qiec_product_type: $ => prec.left(2, seq(
       field('left', $._qiec_type_expr),
@@ -832,7 +1006,7 @@ module.exports = grammar({
      * they have separate typing rules, and one spelling each. */
     qiec_pure_binding: $ => seq(
       'let',
-      field('binder', $.qiec_local_binding),
+      field('binder', choice($.qiec_local_binding, $._qiec_destructuring_pattern)),
       '=',
       field('value', $._qiec_value),
       $._newline,
@@ -841,7 +1015,7 @@ module.exports = grammar({
 
     qiec_bind_computation: $ => seq(
       'let',
-      field('binder', $.qiec_local_binding),
+      field('binder', choice($.qiec_local_binding, $._qiec_destructuring_pattern)),
       '<-',
       field('first', $._qiec_inline_computation),
       field('then', $._qiec_computation),
@@ -865,10 +1039,10 @@ module.exports = grammar({
     ),
 
     /* Ordinary application is the one call syntax. It is disjoint from an
-     * effect request, which is qualified by an instance, and from a
-     * constructor value, which is introduced by ``construct``. The value
-     * parentheses are required even when empty, so a nullary call is not
-     * read as a bare variable. */
+     * effect request, which is qualified by an instance, and it sits in
+     * computation position, where a constructor application (a value)
+     * cannot. The value parentheses are required even when empty, so a
+     * nullary call is not read as a bare variable. */
     qiec_call_computation: $ => seq(
       field('callee', $.identifier),
       optional(bracketedList(
@@ -901,10 +1075,10 @@ module.exports = grammar({
       $._newline,
     ),
 
+    /* ``perform I.op(...)``: the dotted target names the instance and,
+     * in its last segment, the operation. */
     qiec_effect_request: $ => seq(
-      field('instance', $.identifier),
-      '.',
-      field('operation', $.identifier),
+      field('target', $.identifier),
       optional(bracketedList(
         $, '[', field('static_arguments', $.qiec_static_argument), ']',
       )),
@@ -971,10 +1145,12 @@ module.exports = grammar({
       $._dedent,
     ),
 
+    /* The motive is optional: without it the case is checked against the
+     * type its position expects, at every index. */
     qiec_case_computation: $ => seq(
       'case',
       field('scrutinee', $._qiec_value),
-      field('motive', $.qiec_case_motive),
+      optional(field('motive', $.qiec_case_motive)),
       $._newline,
       $._indent,
       repeat1(choice(field('branches', $.qiec_case_branch), $._newline)),
@@ -988,30 +1164,151 @@ module.exports = grammar({
       field('result', $._qiec_type_expr),
     ),
 
+    /* A branch is a pattern, an optional pure guard, and a body. */
     qiec_case_branch: $ => seq(
-      field('constructor', $.identifier),
-      optional(seq(
-        '[',
-        field('binders', $.qiec_case_static_binder),
-        repeat(seq(',', field('binders', $.qiec_case_static_binder))),
-        optional(','),
-        ']',
-      )),
-      optional(seq(
-        '(',
-        optional(seq(
-          field('fields', $.qiec_local_binding),
-          repeat(seq(',', field('fields', $.qiec_local_binding))),
-          optional(','),
-        )),
-        ')',
-      )),
+      field('pattern', $._qiec_pattern),
+      optional(seq('if', field('guard', $._let_arith))),
       '=>',
       $._newline,
       $._indent,
       field('body', $._qiec_computation),
       $._dedent,
     ),
+
+    // -----------------------------------------------------------------
+    // QIEC patterns
+    // -----------------------------------------------------------------
+
+    /* ``p | q`` binds the same names at the same types in both
+     * alternatives. It is the loosest pattern form; parenthesize an
+     * or-pattern to name the whole with ``as``. */
+    _qiec_pattern: $ => choice(
+      $.qiec_or_pattern,
+      $._qiec_single_pattern,
+    ),
+
+    _qiec_single_pattern: $ => choice(
+      $.qiec_as_pattern,
+      $._qiec_pattern_atom,
+    ),
+
+    qiec_or_pattern: $ => prec.left(seq(
+      field('alternatives', $._qiec_single_pattern),
+      repeat1(seq('|', field('alternatives', $._qiec_single_pattern))),
+    )),
+
+    qiec_as_pattern: $ => seq(
+      field('pattern', $._qiec_pattern_atom),
+      'as',
+      field('name', $.identifier),
+    ),
+
+    _qiec_pattern_atom: $ => choice(
+      $.qiec_wildcard_pattern,
+      $.qiec_name_pattern,
+      $.qiec_constructor_pattern,
+      $.qiec_literal_pattern,
+      $.qiec_tuple_pattern,
+      $.qiec_record_pattern,
+      $.qiec_paren_pattern,
+    ),
+
+    /* The heads a ``let`` may destructure with. A bare name is the
+     * ordinary local binding, so it is not repeated here. */
+    _qiec_destructuring_pattern: $ => choice(
+      $.qiec_wildcard_pattern,
+      $.qiec_constructor_pattern,
+      $.qiec_tuple_pattern,
+      $.qiec_record_pattern,
+      $.qiec_paren_pattern,
+    ),
+
+    qiec_wildcard_pattern: _ => '_',
+
+    /* A bare name is a nullary constructor when the scrutinee's type
+     * declares one of that name, and a variable otherwise. */
+    qiec_name_pattern: $ => seq(
+      field('name', $.identifier),
+      optional(seq(':', field('type', $._qiec_type_expr))),
+    ),
+
+    qiec_constructor_pattern: $ => seq(
+      field('constructor', $.identifier),
+      choice(
+        seq(
+          '[',
+          field('binders', $.qiec_case_static_binder),
+          repeat(seq(',', field('binders', $.qiec_case_static_binder))),
+          optional(','),
+          ']',
+          optional($._qiec_pattern_arguments),
+        ),
+        $._qiec_pattern_arguments,
+      ),
+    ),
+
+    _qiec_pattern_arguments: $ => seq(
+      '(',
+      optional(seq(
+        field('arguments', $._qiec_pattern_argument),
+        repeat(seq(',', field('arguments', $._qiec_pattern_argument))),
+        optional(','),
+      )),
+      ')',
+    ),
+
+    _qiec_pattern_argument: $ => choice($._qiec_pattern, $.qiec_binder_pattern),
+
+    /* ``x. body`` opens an argument that binds variables: the names are
+     * the bound variables, in binding order, and ``body`` matches the
+     * argument under them. */
+    qiec_binder_pattern: $ => seq(
+      repeat1(field('binders', $.identifier)),
+      '.',
+      field('body', $._qiec_pattern),
+    ),
+
+    qiec_literal_pattern: $ => field('value', choice(
+      $.signed_number,
+      $.string,
+      $.let_bool,
+      $.let_unit,
+    )),
+
+    qiec_tuple_pattern: $ => seq(
+      '(',
+      field('items', $._qiec_pattern),
+      ',',
+      field('items', $._qiec_pattern),
+      repeat(seq(',', field('items', $._qiec_pattern))),
+      optional(','),
+      ')',
+    ),
+
+    qiec_paren_pattern: $ => seq('(', field('pattern', $._qiec_pattern), ')'),
+
+    /* ``{l = p, m}`` matches labelled components; ``m`` alone binds the
+     * component to its own label, and a trailing ``..`` leaves the other
+     * labels unmatched. */
+    qiec_record_pattern: $ => seq(
+      '{',
+      optional(choice(
+        seq(
+          field('fields', $.qiec_record_field_pattern),
+          repeat(seq(',', field('fields', $.qiec_record_field_pattern))),
+          optional(seq(',', field('rest', $.qiec_record_rest))),
+        ),
+        field('rest', $.qiec_record_rest),
+      )),
+      '}',
+    ),
+
+    qiec_record_field_pattern: $ => seq(
+      field('label', $.identifier),
+      optional(seq('=', field('pattern', $._qiec_pattern))),
+    ),
+
+    qiec_record_rest: _ => '..',
 
     /* Constructor-local variables are patterns, not static applications.
      * The lowerer resolves these authored names to canonical branch skolems. */
@@ -1022,25 +1319,137 @@ module.exports = grammar({
       optional(seq(':', field('type', $._qiec_type_expr))),
     ),
 
-    /* A QIEC value is the shared pure-expression sublanguage plus
-     * constructor application. Variables, literals, operators, tuples,
-     * and builtin applications are the same nodes a ``program`` let step
-     * uses, so there is one expression tree for both surfaces. */
-    _qiec_value: $ => choice(
-      $.qiec_constructor_value,
-      $._let_arith,
+    /* A QIEC value is the shared pure-expression sublanguage. Variables,
+     * literals, operators, tuples, builtin and constructor applications,
+     * and annotations are the same nodes a ``program`` let step uses, so
+     * there is one expression tree for both surfaces. */
+    _qiec_value: $ => $._let_arith,
+
+    /* A constructor applied to explicit static arguments. Without them a
+     * constructor application is an ordinary call, ``Cons(x, xs)``. A
+     * dotted name ``Vec.Cons`` qualifies the constructor by its family. */
+    qiec_constructor_value: $ => seq(
+      field('constructor', $.identifier),
+      '[', commaSep1(field('static_arguments', $.qiec_static_argument)), ']',
+      '(', commaSep(field('fields', $._let_arith)), ')',
     ),
 
-    qiec_constructor_value: $ => seq(
-      'construct',
-      field('constructor', $.identifier),
-      optional(bracketedList(
-        $, '[', field('static_arguments', $.qiec_static_argument), ']',
-      )),
-      parenthesizedList($, field('fields', $._qiec_value)),
-      'as',
-      field('result', $._qiec_type_expr),
+    /* ``(e : T)`` checks ``e`` against ``T``. */
+    qiec_annotated_value: $ => seq(
+      '(',
+      field('value', $._let_arith),
+      ':',
+      field('type', $._qiec_type_expr),
+      ')',
     ),
+
+    /* ``pattern P(x, y) = p`` names a pattern. A use ``P(a, b)`` matches
+     * ``p`` with the parameters replaced, and builds the corresponding
+     * value when ``p`` is also an expression. */
+    pattern_synonym_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'pattern',
+      field('name', $.identifier),
+      optional(seq(
+        '[',
+        field('binders', $.qiec_case_static_binder),
+        repeat(seq(',', field('binders', $.qiec_case_static_binder))),
+        optional(','),
+        ']',
+      )),
+      optional(seq(
+        '(',
+        optional(seq(
+          field('parameters', $.identifier),
+          repeat(seq(',', field('parameters', $.identifier))),
+          optional(','),
+        )),
+        ')',
+      )),
+      '=',
+      field('pattern', $._qiec_pattern),
+      $._newline,
+    ),
+
+    // -----------------------------------------------------------------
+    // in-language tests: ``test``, ``property``, ``example``
+    // -----------------------------------------------------------------
+
+    /* A test is a body of steps that ``qvr test`` evaluates against the
+     * module; it is not part of the module's code. A step's terms are let
+     * expressions, in which a call to a computation or program of the
+     * module runs it. ``test``, ``property``, ``example``, ``expect``,
+     * ``exactly``, ``within`` and ``forall`` are keywords only where these
+     * rules expect them, so each word stays an ordinary name elsewhere. */
+    test_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'test',
+      field('name', $.string),
+      optional(field('options', $.option_block)),
+      '=',
+      $._test_body,
+    ),
+
+    example_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'example',
+      field('name', $.string),
+      optional(field('options', $.option_block)),
+      '=',
+      $._test_body,
+    ),
+
+    property_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'property',
+      field('name', $.string),
+      optional(field('options', $.option_block)),
+      'forall',
+      '(',
+      field('binders', $.test_binder),
+      repeat(seq(',', field('binders', $.test_binder))),
+      ')',
+      '=',
+      $._test_body,
+    ),
+
+    _test_body: $ => seq(
+      $._newline,
+      $._indent,
+      repeat1(choice(field('steps', $.test_let), field('steps', $.test_expect), $._newline)),
+      $._dedent,
+    ),
+
+    /* A quantified variable ranges over its whole type, or over the
+     * listed values when ``in [...]`` follows the type. */
+    test_binder: $ => seq(
+      field('name', $.identifier),
+      ':',
+      field('type', $._qiec_type_expr),
+      optional(seq('in', field('domain', $.let_list))),
+    ),
+
+    test_let: $ => seq(
+      'let',
+      field('name', $.identifier),
+      '=',
+      field('value', $._let_arith),
+      $._newline,
+    ),
+
+    /* ``exactly`` states that an equality of reals holds with no
+     * rounding; ``within`` pins the tolerance of one in the source. */
+    test_expect: $ => seq(
+      'expect',
+      field('subject', $._let_arith),
+      optional(choice(
+        field('exact', $.test_exact),
+        seq('within', field('tolerance', $._let_arith)),
+      )),
+      $._newline,
+    ),
+
+    test_exact: _ => 'exactly',
 
     // -----------------------------------------------------------------
     // pragmas: ``#[ k = v, ... ]`` outer, ``#![ k = v, ... ]`` inner.
@@ -1297,6 +1706,49 @@ module.exports = grammar({
       $._newline,
     ),
 
+    /* ``export`` before a declaration makes it part of the module's public
+     * interface; ``export import M`` re-exports what the import brings in.
+     * Every other declaration is private to its module. */
+    exported_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'export',
+      field('declaration', $._statement),
+    ),
+
+    // -----------------------------------------------------------------
+    // modules: import / open
+    // -----------------------------------------------------------------
+
+    /* ``import syntax.lambda`` makes the module's public names reachable
+     * through its path; ``as L`` names it ``L`` instead. A parenthesized
+     * list selects names, ``hiding (...)`` excludes them, and either form
+     * also brings the selected names into unqualified scope. */
+    import_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'import',
+      field('path', $.identifier),
+      optional(seq('as', field('alias', $.identifier))),
+      optional(choice(
+        field('items', $.import_list),
+        seq('hiding', field('hidden', $.import_list)),
+      )),
+      $._newline,
+    ),
+
+    import_list: $ => bracketedList($, '(', field('names', $.identifier), ')'),
+
+    /* ``open L`` brings an imported module's public names into unqualified
+     * scope for the rest of the module. */
+    open_decl: $ => seq(
+      'open',
+      field('module', $.identifier),
+      optional(choice(
+        field('items', $.import_list),
+        seq('hiding', field('hidden', $.import_list)),
+      )),
+      $._newline,
+    ),
+
     // -----------------------------------------------------------------
     // deduction
     // -----------------------------------------------------------------
@@ -1309,7 +1761,9 @@ module.exports = grammar({
       field('domain', $._object_expr),
       '->',
       field('codomain', $._object_expr),
-      optional(field('options', $.option_block)),      $._newline,
+      optional(field('options', $.option_block)),
+      optional(field('deriving', $.deriving_clause)),
+      $._newline,
       $._indent,
       repeat1(choice($._deduction_body_entry, $._newline)),
       $._dedent,
@@ -1399,6 +1853,49 @@ module.exports = grammar({
     ),
 
     // -----------------------------------------------------------------
+    // judgment
+    // -----------------------------------------------------------------
+
+    /* ``judgment Ty(ctx : Context[Type] in, t : Term in, ty : Type out)``
+     * declares a moded judgment over signature terms; its rules use the
+     * deduction rule form over second-order terms. */
+    judgment_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'judgment',
+      field('name', $.identifier),
+      bracketedList($, '(', field('arguments', $.judgment_argument), ')'),
+      optional(field('options', $.option_block)),
+      $._newline,
+      $._indent,
+      repeat1(choice(field('rules', $.judgment_rule), $._newline)),
+      $._dedent,
+    ),
+
+    judgment_argument: $ => seq(
+      field('name', $.identifier),
+      ':',
+      field('sort', $.judgment_sort),
+      field('mode', choice('in', 'out')),
+    ),
+
+    judgment_sort: $ => seq(
+      field('name', $.identifier),
+      optional(seq('[', field('argument', $.identifier), ']')),
+    ),
+
+    judgment_rule: $ => seq(
+      'rule',
+      field('name', $.identifier),
+      optional(bracketedList($, '[', field('schematic', $.identifier), ']')),
+      ':',
+      optional(commaSep1(field('premises', $._object_term))),
+      choice('|-', '⊢'),
+      field('conclusion', $._object_term),
+      optional(field('pragma', $.lexicon_pragma)),
+      $._newline,
+    ),
+
+    // -----------------------------------------------------------------
     // signature
     // -----------------------------------------------------------------
 
@@ -1415,7 +1912,7 @@ module.exports = grammar({
     _signature_body_entry: $ => choice(
       $.signature_sorts,
       $.signature_constructors,
-      $.signature_binders,
+      $.signature_equations,
       $.signature_vertex_kinds,
       $.signature_edge_kinds,
     ),
@@ -1444,52 +1941,117 @@ module.exports = grammar({
       $._dedent,
     ),
 
+    /* ``Let : Term, (x : Term).Term -> Term``: each argument has a
+     * binding arity. ``S`` is an unbound argument, ``(ty : S)`` an
+     * unbound argument labeled ``ty``, and ``(x : S, y : S).S`` an
+     * argument of sort ``S`` in the scope of ``x`` and ``y``. A bound
+     * variable ``x : S : ty`` is annotated by the argument labeled
+     * ``ty``. */
     constructor_decl: $ => seq(
       field('name', $.identifier),
       ':',
-      optional(field('domain', commaSep1($._sig_sort))),
+      optional(commaSep1(field('arguments', $.constructor_argument))),
       '->',
       field('codomain', $._sig_sort),
       $._newline,
+    ),
+
+    constructor_argument: $ => choice(
+      field('sort', $._sig_sort),
+      seq(
+        bracketedList($, '(', field('binds', $.argument_variable), ')'),
+        optional(seq('.', field('sort', $._sig_sort))),
+      ),
+    ),
+
+    argument_variable: $ => seq(
+      field('name', $.identifier),
+      ':',
+      field('sort', $.identifier),
+      optional(seq(':', field('annotation', $.identifier))),
     ),
 
     _sig_sort: $ => prec(1, $.identifier),
 
-    signature_binders: $ => seq(
-      'binders',      $._newline,
+    /* ``equations [strategy=innermost]``: second-order equations
+     * ``name : lhs = rhs`` and oriented rules ``name : lhs ~> rhs``
+     * over the signature's terms, with ``assume terminating`` to
+     * record termination as an assumed law. */
+    signature_equations: $ => seq(
+      'equations',
+      optional(field('options', $.option_block)),
+      $._newline,
       $._indent,
-      repeat1(choice($.binder_decl, $._newline)),
+      repeat1(choice(
+        field('equations', $.equation_decl),
+        field('assumptions', $.termination_assumption),
+        $._newline,
+      )),
       $._dedent,
     ),
 
-    binder_decl: $ => seq(
+    equation_decl: $ => seq(
       field('name', $.identifier),
       ':',
-      'binds',
-      bracketedList($, '(', field('binds', $.binder_var_decl), ')'),
-      'in',
-      bracketedList($, '(', field('scoped', $.binder_arg_decl), ')'),
-      '->',
-      field('codomain', $._sig_sort),
+      field('left', $._object_term),
+      field('relation', choice('=', '~>')),
+      field('right', $._object_term),
       $._newline,
     ),
 
-    binder_var_decl: $ => seq(
-      field('var', $.identifier),
-      ':',
-      field('sort', $.identifier),
-      optional(seq(
-        ':',
-        field('annot', $.identifier),
-        ':',
-        field('annot_sort', $.identifier),
-      )),
+    termination_assumption: $ => seq('assume', 'terminating', $._newline),
+
+    /* Second-order terms: ``Op(a, x y. body)`` applies a constructor,
+     * ``M[a, b]`` instantiates a metavariable of context arity two,
+     * and a bare name is a nullary constructor, a metavariable, or a
+     * bound variable, resolved against the signature. */
+    _object_term: $ => choice(
+      $.identifier,
+      $.object_term_application,
+      $.object_term_instantiation,
+      $.string,
+      $.integer,
     ),
 
-    binder_arg_decl: $ => seq(
-      field('arg', $.identifier),
+    _object_term_argument: $ => choice(
+      $._object_term,
+      $.object_term_abstraction,
+      $.context_extension,
+    ),
+
+    object_term_application: $ => seq(
+      field('head', $.identifier),
+      '(',
+      commaSep(field('arguments', $._object_term_argument)),
+      ')',
+    ),
+
+    object_term_instantiation: $ => seq(
+      field('head', $.identifier),
+      '[',
+      commaSep1(field('arguments', $._object_term)),
+      ']',
+    ),
+
+    object_term_abstraction: $ => seq(
+      repeat1(field('names', $.identifier)),
+      '.',
+      field('body', $._object_term),
+    ),
+
+    /* ``(ctx, x : A)`` extends a typing context by named entries. */
+    context_extension: $ => seq(
+      '(',
+      field('context', $._object_term),
+      ',',
+      commaSep1(field('entries', $.context_entry)),
+      ')',
+    ),
+
+    context_entry: $ => seq(
+      field('name', $.identifier),
       ':',
-      field('sort', $.identifier),
+      field('type', $._object_term),
     ),
 
     signature_vertex_kinds: $ => seq(
@@ -2191,7 +2753,29 @@ module.exports = grammar({
       $.expr_ident,
     ),
 
-    _morphism_value_arguments: $ => prec(20, bracketedList($, '(', field('args', $.identifier), ')')),
+    /* A call argument is a name or a compound morphism expression. A
+     * postfix form written on a bare name, ``f.change_base(softmax(C))``,
+     * parses as a call on the dotted name, so its argument may be any
+     * expression; a name stays a bare identifier. */
+    _morphism_value_arguments: $ => prec(20, bracketedList($, '(', field('args', choice(
+      $.identifier,
+      $.trans_compose,
+      $.compose_expr,
+      $.tensor_expr,
+      $.postfix_expr,
+      $.expr_paren,
+      $.identity_expr,
+      $.cup_expr,
+      $.cap_expr,
+      $.from_data_expr,
+      $.fan_expr,
+      $.repeat_expr,
+      $.stack_expr,
+      $.scan_expr,
+      $.parser_expr,
+      $.chart_fold_expr,
+      $.morphism_call,
+    )), ')')),
 
     morphism_call: $ => prec(20, seq(
       field('callee', $.identifier),
@@ -2286,14 +2870,18 @@ module.exports = grammar({
     _let_arith: $ => choice($.let_binop, $.let_unary, $._let_atom),
 
     _let_atom: $ => choice(
+      $.qiec_annotated_value,
+      $.qiec_constructor_value,
       $.let_paren,
       $.let_tuple,
-      $.let_method_call,
       $.let_call,
       $.let_index,
       $.let_list,
       $.let_factor,
       $.let_lambda,
+      $.let_record,
+      $.let_injection,
+      $.let_case_value,
       $.let_string,
       $.let_bool,
       $.let_unit,
@@ -2311,6 +2899,59 @@ module.exports = grammar({
       commaSep1(field('items', $._let_arith)),
       optional(','),
       ')',
+    ),
+
+    /* ``{l = v, m = w}`` builds a record; ``{x with l = v}`` extends ``x``
+     * by fields it lacks. */
+    let_record: $ => seq(
+      '{',
+      optional(choice(
+        commaSep1(field('fields', $.let_record_field)),
+        seq(field('base', $._let_arith), 'with', commaSep1(field('fields', $.let_record_field))),
+      )),
+      '}',
+    ),
+
+    let_record_field: $ => seq(
+      field('label', $.identifier),
+      '=',
+      field('value', $._let_arith),
+    ),
+
+    /* ``<l = v>`` injects ``v`` into the alternative ``l``; ``<l>`` injects
+     * ``unit``. The payload is a name, a literal, a record, or a
+     * parenthesized expression, so ``>`` closes the injection. */
+    let_injection: $ => seq(
+      '<',
+      field('label', $.identifier),
+      optional(seq('=', field('payload', choice(
+        $.let_var,
+        $.let_literal,
+        $.let_paren,
+        $.let_tuple,
+        $.let_string,
+        $.let_bool,
+        $.let_unit,
+        $.let_record,
+      )))),
+      '>',
+    ),
+
+    /* ``case { l(x) => e, m => f }`` is a function on a variant, one branch
+     * per alternative; two such functions on disjoint rows combine with
+     * ``++``. */
+    let_case_value: $ => seq(
+      'case',
+      '{',
+      commaSep1(field('branches', $.let_case_branch)),
+      '}',
+    ),
+
+    let_case_branch: $ => seq(
+      field('label', $.identifier),
+      optional(seq('(', field('binder', $.identifier), ')')),
+      '=>',
+      field('body', $._let_arith),
     ),
 
     let_bool: _ => choice('true', 'false'),
@@ -2349,13 +2990,6 @@ module.exports = grammar({
       field('param', $.identifier),
       '->',
       field('body', $._let_arith),
-    )),
-
-    let_method_call: $ => prec.left(2, seq(
-      field('receiver', $.let_var),
-      '.',
-      field('method', $.identifier),
-      parenthesizedList($, field('args', $._let_arith)),
     )),
 
     let_index: $ => prec.left(seq(
@@ -2401,12 +3035,12 @@ module.exports = grammar({
       )),
       prec.left(PREC.let_add, seq(
         field('left', $._let_arith),
-        field('op', choice('+', '-')),
+        field('op', choice('+', '-', '++')),
         field('right', $._let_arith),
       )),
       prec.left(PREC.let_mul, seq(
         field('left', $._let_arith),
-        field('op', choice('*', '/', '%')),
+        field('op', choice('*', '/', '%', '\\')),
         field('right', $._let_arith),
       )),
     ),
@@ -2462,7 +3096,12 @@ module.exports = grammar({
       choice('', seq(/[^!\[{\n]/, /[^\n]*/)),
     )),
 
-    identifier: _ => /[A-Za-z_][A-Za-z0-9_]*/,
+    /* A name is one or more segments joined by ``.``: ``x``, ``G.Item``,
+     * ``syntax.lambda.normalize``. A qualified path is a single token, so
+     * every name position accepts one; name resolution decides which
+     * prefix names a module or a declaration and which trailing segments
+     * select members of a value (methods, projections, postfix forms). */
+    identifier: _ => /[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*/,
     integer: _ => /[0-9]+/,
     /* Floats admit trailing-dot (``1.``), leading-dot (``.5``), and
      * exponent-only (``1e-3``) forms alongside ``1.0`` and

@@ -59,14 +59,12 @@ define layer(inner : Real, captured : Real) : Real !{other} =
           (identifier))
         (qiec_perform_computation
           (qiec_effect_request
-            (identifier)
             (identifier)))
         (qiec_bind_computation
           (qiec_local_binding
             (identifier))
           (qiec_perform_computation
             (qiec_effect_request
-              (identifier)
               (identifier)))
           (qiec_return_computation
             (let_binop
@@ -131,7 +129,6 @@ effect_law existing [instance=scoped_operation, operations=[scoped_operation], l
         (identifier))
       (qiec_perform_computation
         (qiec_effect_request
-          (identifier)
           (identifier)))
       (qiec_return_computation
         (let_binop

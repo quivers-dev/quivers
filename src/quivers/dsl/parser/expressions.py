@@ -62,6 +62,7 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.parser._helpers import _required_field, _required_text
 from quivers.dsl.parser._registry import ParseError, _Tree
+from quivers.dsl.parser.names import split_member_path
 
 # ---------------------------------------------------------------------------
 # type expressions
@@ -274,7 +275,11 @@ def _walk_expr(t: _Tree, vid: str) -> Expr:
         kids = t.positional(vid)
         if not kids:
             raise ParseError(f"expr_ident has no child at {vid}")
-        return ExprIdent(name=t.text(kids[0]), line=line, col=col)
+        reference, members = split_member_path(t, kids[0])
+        inner: Expr = ExprIdent(name=reference, line=line, col=col)
+        for member in members:
+            inner = _postfix(inner, member, (), line, col)
+        return inner
     if k == "identity_expr":
         obj_vid = t.field(vid, "object")
         return ExprIdentity(
@@ -340,10 +345,36 @@ def _walk_expr(t: _Tree, vid: str) -> Expr:
         callee_vid = t.field(vid, "callee")
         if callee_vid is None:
             raise ParseError(f"morphism_call missing callee at {vid}")
+        reference, members = split_member_path(t, callee_vid)
+        arg_vids = tuple(t.fields(vid, "args"))
+        static_args = tuple(t.text(av) for av in t.fields(vid, "static_args"))
+        if members:
+            if static_args:
+                raise ParseError(
+                    f"`{reference}.{'.'.join(members)}[...]` at line {line}, col "
+                    f"{col}: a postfix form takes no static arguments"
+                )
+            inner: Expr = ExprIdent(name=reference, line=line, col=col)
+            for member in members[:-1]:
+                inner = _postfix(inner, member, (), line, col)
+            return _postfix(
+                inner,
+                members[-1],
+                tuple((t, av) for av in arg_vids),
+                line,
+                col,
+            )
+        for av in arg_vids:
+            if t.kind(av) != "identifier":
+                arg_line, arg_col = t.line_col(av)
+                raise ParseError(
+                    f"argument of `{reference}(...)` at line {arg_line}, col "
+                    f"{arg_col}: a morphism call's arguments are names"
+                )
         return ExprMorphismCall(
-            callee=t.text(callee_vid),
-            args=tuple(t.text(av) for av in t.fields(vid, "args")),
-            static_args=tuple(t.text(av) for av in t.fields(vid, "static_args")),
+            callee=reference,
+            args=tuple(t.text(av) for av in arg_vids),
+            static_args=static_args,
             line=line,
             col=col,
         )
@@ -437,6 +468,104 @@ def _walk_expr(t: _Tree, vid: str) -> Expr:
             )
         raise ParseError(f"unknown postfix method {method_name!r} at {vid}")
     raise ParseError(f"unexpected expression kind: {k}")
+
+
+_POSTFIX_FORMS = (
+    "dagger",
+    "freeze",
+    "curry_right",
+    "curry_left",
+    "marginalize",
+    "trace",
+    "change_base",
+)
+"""The postfix forms of a morphism, in the order the grammar lists them."""
+
+
+def _postfix(
+    inner: Expr,
+    member: str,
+    arguments: tuple[tuple[_Tree, str], ...],
+    line: int,
+    col: int,
+) -> Expr:
+    """Apply one postfix form written after a dotted morphism name.
+
+    ``f.dagger`` and ``f.change_base(phi)`` lex as one dotted name; the
+    trailing segment that resolution marks as a member of the morphism is
+    the postfix form, and a following argument list belongs to it.
+
+    Parameters
+    ----------
+    inner : Expr
+        The morphism the form applies to.
+    member : str
+        The postfix form's name.
+    arguments : tuple[tuple[_Tree, str], ...]
+        The argument vertices, each with its tree, when the form was
+        written with an argument list.
+    line, col : int
+        The location of the dotted name.
+
+    Returns
+    -------
+    Expr
+        The postfix expression.
+
+    Raises
+    ------
+    ParseError
+        If ``member`` is not a postfix form, or the form's arguments do not
+        match what it takes.
+    """
+    if member in ("dagger", "freeze", "curry_right", "curry_left"):
+        if arguments:
+            raise ParseError(
+                f"`.{member}` at line {line}, col {col} takes no arguments"
+            )
+        if member == "dagger":
+            return ExprDagger(inner=inner, line=line, col=col)
+        if member == "freeze":
+            return ExprFreeze(inner=inner, line=line, col=col)
+        return ExprCurry(
+            inner=inner,
+            direction="right" if member == "curry_right" else "left",
+            line=line,
+            col=col,
+        )
+    if member in ("marginalize", "trace", "change_base"):
+        if not arguments:
+            raise ParseError(
+                f"`.{member}` at line {line}, col {col} needs an argument list"
+            )
+        if member == "change_base":
+            if len(arguments) != 1:
+                raise ParseError(
+                    f"`.change_base` at line {line}, col {col} takes one argument"
+                )
+            tree, vid = arguments[0]
+            phi = (
+                ExprIdent(name=tree.text(vid), line=line, col=col)
+                if tree.kind(vid) == "identifier"
+                else _walk_expr(tree, vid)
+            )
+            return ExprChangeBase(inner=inner, phi=phi, line=line, col=col)
+        names: list[str] = []
+        for tree, vid in arguments:
+            if tree.kind(vid) != "identifier":
+                raise ParseError(
+                    f"`.{member}` at line {line}, col {col} takes object names"
+                )
+            names.append(tree.text(vid))
+        if member == "marginalize":
+            return ExprMarginalize(inner=inner, names=tuple(names), line=line, col=col)
+        if len(names) != 1:
+            raise ParseError(f"`.trace` at line {line}, col {col} takes one object")
+        return ExprTrace(inner=inner, object_name=names[0], line=line, col=col)
+    raise ParseError(
+        f"`.{member}` at line {line}, col {col}: a morphism has no member "
+        f"{member!r}; its postfix forms are " + ", ".join(_POSTFIX_FORMS)
+    )
 
 
 def _err_expr(t: _Tree, vid: str, field: str) -> Expr:
@@ -719,8 +848,28 @@ def _walk_let_arith(t: _Tree, vid: str) -> LetExprNode:
             else:
                 names.append("")
                 args.append(_walk_let_arith(t, argument))
+        reference, members = split_member_path(t, func_vid)
+        if members:
+            receiver: LetExprNode = LetExprVar(name=reference, line=line, col=col)
+            if len(members) > 1:
+                raise ParseError(
+                    f"`{reference}.{'.'.join(members)}(...)` at line {line}, col "
+                    f"{col}: a value's method is one name after the value"
+                )
+            if any(names):
+                raise ParseError(
+                    f"`{reference}.{members[0]}(...)` at line {line}, col {col}: "
+                    "a method call takes positional arguments"
+                )
+            return LetExprMethodCall(
+                receiver=receiver,
+                method=members[0],
+                args=tuple(args),
+                line=line,
+                col=col,
+            )
         return LetExprCall(
-            func=t.text(func_vid),
+            func=reference,
             args=tuple(args),
             arg_names=tuple(names) if any(names) else (),
             line=line,
@@ -749,18 +898,6 @@ def _walk_let_arith(t: _Tree, vid: str) -> LetExprNode:
         return LetExprLambda(
             param=t.text(param_vid),
             body=_walk_let_arith(t, body_vid),
-            line=line,
-            col=col,
-        )
-    if k == "let_method_call":
-        receiver_vid = t.field(vid, "receiver")
-        method_vid = t.field(vid, "method")
-        if receiver_vid is None or method_vid is None:
-            raise ParseError(f"let_method_call missing field at {vid}")
-        return LetExprMethodCall(
-            receiver=_walk_let_arith(t, receiver_vid),
-            method=t.text(method_vid),
-            args=tuple(_walk_let_arith(t, av) for av in t.fields(vid, "args")),
             line=line,
             col=col,
         )
