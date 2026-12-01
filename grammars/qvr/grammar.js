@@ -104,6 +104,9 @@ module.exports = grammar({
       $.exported_decl,
       $.import_decl,
       $.open_decl,
+      $.test_decl,
+      $.property_decl,
+      $.example_decl,
       $.static_assert_decl,
       $.splice_decl,
       $.deriving_decl,
@@ -1374,6 +1377,86 @@ module.exports = grammar({
     ),
 
     // -----------------------------------------------------------------
+    // -----------------------------------------------------------------
+    // in-language tests: ``test``, ``property``, ``example``
+    // -----------------------------------------------------------------
+
+    /* A test is a body of steps that ``qvr test`` evaluates against the
+     * module; it is not part of the module's code. A step's terms are let
+     * expressions, in which a call to a computation or program of the
+     * module runs it. ``test``, ``property``, ``example``, ``expect``,
+     * ``exactly``, ``within`` and ``forall`` are keywords only where these
+     * rules expect them, so each word stays an ordinary name elsewhere. */
+    test_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'test',
+      field('name', $.string),
+      optional(field('options', $.option_block)),
+      '=',
+      $._test_body,
+    ),
+
+    example_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'example',
+      field('name', $.string),
+      optional(field('options', $.option_block)),
+      '=',
+      $._test_body,
+    ),
+
+    property_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'property',
+      field('name', $.string),
+      optional(field('options', $.option_block)),
+      'forall',
+      '(',
+      field('binders', $.test_binder),
+      repeat(seq(',', field('binders', $.test_binder))),
+      ')',
+      '=',
+      $._test_body,
+    ),
+
+    _test_body: $ => seq(
+      $._newline,
+      $._indent,
+      repeat1(choice(field('steps', $.test_let), field('steps', $.test_expect), $._newline)),
+      $._dedent,
+    ),
+
+    /* A quantified variable ranges over its whole type, or over the
+     * listed values when ``in [...]`` follows the type. */
+    test_binder: $ => seq(
+      field('name', $.identifier),
+      ':',
+      field('type', $._qiec_type_expr),
+      optional(seq('in', field('domain', $.let_list))),
+    ),
+
+    test_let: $ => seq(
+      'let',
+      field('name', $.identifier),
+      '=',
+      field('value', $._let_arith),
+      $._newline,
+    ),
+
+    /* ``exactly`` states that an equality of reals holds with no
+     * rounding; ``within`` pins the tolerance of one in the source. */
+    test_expect: $ => seq(
+      'expect',
+      field('subject', $._let_arith),
+      optional(choice(
+        field('exact', $.test_exact),
+        seq('within', field('tolerance', $._let_arith)),
+      )),
+      $._newline,
+    ),
+
+    test_exact: _ => 'exactly',
+
     // pragmas: ``#[ k = v, ... ]`` outer, ``#![ k = v, ... ]`` inner.
     // Top-level statements; the compiler decides attachment (next
     // decl vs. module-level).
