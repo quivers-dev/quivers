@@ -116,10 +116,10 @@ var _qvr_qiec_instance = function(thunk) {
 var _qvr_qiec_masked = function(instance, comp0) {
   var comp = _qvr_qiec_force(comp0);
   if (comp.tag === "pure") { return comp; }
-  var request = comp.request;
-  if (request.instance === instance) {
-    request = Object.assign({}, request, { skip: (request.skip || 0) + 1 });
-  }
+  // WebPPL admits no reassignment, so the marked request is built once.
+  var request = comp.request.instance === instance
+    ? Object.assign({}, comp.request, { skip: (comp.request.skip || 0) + 1 })
+    : comp.request;
   var resumeEffect = comp.continuation;
   return {
     tag: "effect",

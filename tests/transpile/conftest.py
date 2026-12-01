@@ -126,6 +126,7 @@ PROBE_MODULES = frozenset(
         "test_reduction_numeric",
         "test_row_gather_numeric",
         "test_tensor_parameter_numeric",
+        "test_tunnel_probe",
         "test_vector_location_numeric",
         "test_vector_parameter_numeric",
         "test_via_index_map_numeric",
