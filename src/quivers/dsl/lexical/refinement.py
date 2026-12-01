@@ -1,0 +1,450 @@
+"""Refinements: deductions that add features to the atoms of a base.
+
+``refines Base`` makes a deduction an ornament of ``Base``'s item family
+[@dagand2014transporting]: it declares features on some of the base's
+atoms (``atoms NP[num : Num]``), so each refined category is a base
+category with feature values, and the refined deduction's rules and
+lexicon are those of the base written over refined categories. The
+erasure of the ornament, the *forgetful map*, sends ``NP.sg`` to ``NP``
+and every other symbol to itself.
+
+A refinement inherits every part of the base it does not restate: rules,
+entries, templates, lexical rules, category sets, and semantics. A base
+rule or entry that mentions an atom the refinement gives features is
+inherited only when restated, since its features are not determined; a
+rule is restated by declaring one of the same name. The compiler checks
+the restriction: the forgetful image of every rule of the refined
+deduction is an instance of a rule of the base, and the image of every
+lexical entry is an entry of the base, so the image of every refined
+derivation is a base derivation and the refined grammar's language is a
+subset of the base's.
+
+The forgetful map is generated on items, as the derived instance
+``R.Item.forget`` (class ``Forget`` of the meta library), and on host
+derivations, as `Refinement.forget_derivation`. Functions over the base's
+items transport along it: every class the base derives for its item family
+is derived for the refinement's, a signature morphism (``Quote``,
+``Include``) by Dagand and McBride's transport, which keeps the base's
+algebra and recurs over the refined family, and a module test states that
+the transported reification agrees with the base's after forgetting.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Hashable, Mapping, Sequence
+
+import didactic.api as dx
+
+from quivers.dsl.ast_nodes import DeductionDecl, LexiconEntry, ObjectExpr, SequentRule
+from quivers.dsl.lexical.errors import LexicalError
+from quivers.dsl.lexical.terms import (
+    Node,
+    Term,
+    Variable,
+    from_meaning,
+    from_object,
+    match,
+    render,
+)
+
+
+class Derivation(dx.Model):
+    """A derivation read off a chart: an item, its rule, its premises.
+
+    Parameters
+    ----------
+    item
+        The item derived, in the chart's representation.
+    rule
+        The rule applied, or empty for a lexical axiom.
+    premises
+        The derivations of its premises, in order.
+    """
+
+    item: Hashable = dx.field(opaque=True)
+    rule: str = ""
+    premises: tuple[Derivation, ...] = dx.field(default=(), opaque=True)
+
+
+class Refinement(dx.Model):
+    """The forgetful map of one refinement.
+
+    Parameters
+    ----------
+    name
+        The refined deduction.
+    base
+        The deduction it refines.
+    atom_images
+        Each atom of the refinement that is not one of the base's, with the
+        base atom it forgets to.
+    rule_images
+        Each rule of the refinement with the base rule it maps to.
+    """
+
+    name: str
+    base: str
+    atom_images: Mapping[str, str] = dx.field(opaque=True)
+    rule_images: Mapping[str, str] = dx.field(opaque=True)
+
+    def forget(self, term: Term) -> Term:
+        """The forgetful image of a category, item, or rule pattern.
+
+        Parameters
+        ----------
+        term : Term
+            A term of the refinement.
+
+        Returns
+        -------
+        Term
+            The base term.
+        """
+        if isinstance(term, Variable):
+            return term
+        assert isinstance(term, Node)
+        head = self.atom_images.get(term.head, term.head)
+        if not term.args:
+            return term if head == term.head else Node(head=head)
+        return term.with_(head=head, args=tuple(self.forget(a) for a in term.args))
+
+    def forget_item(self, item: Hashable) -> Hashable:
+        """The forgetful image of a chart item, as the agenda engine holds it.
+
+        Parameters
+        ----------
+        item : Hashable
+            A refined item: a tuple whose atoms are ``("atom", name)``.
+
+        Returns
+        -------
+        Hashable
+            The base item.
+        """
+        if not isinstance(item, tuple) or not item:
+            return item
+        if len(item) == 2 and item[0] == "atom" and isinstance(item[1], str):
+            return ("atom", self.atom_images.get(item[1], item[1]))
+        head = item[0]
+        if isinstance(head, str):
+            head = self.atom_images.get(head, head)
+        return (head, *(self.forget_item(part) for part in item[1:]))
+
+    def forget_derivation(self, derivation: Derivation) -> Derivation:
+        """The forgetful image of a derivation.
+
+        Parameters
+        ----------
+        derivation : Derivation
+            A derivation in the refined deduction's chart.
+
+        Returns
+        -------
+        Derivation
+            Its image: every item forgotten, every rule its base rule.
+
+        Raises
+        ------
+        LexicalError
+            If the derivation applies a rule the refinement does not have.
+        """
+        rule = derivation.rule
+        if rule:
+            if rule not in self.rule_images:
+                raise LexicalError(
+                    f"deduction {self.name!r} has no rule {rule!r} to forget"
+                )
+            rule = self.rule_images[rule]
+        return Derivation(
+            item=self.forget_item(derivation.item),
+            rule=rule,
+            premises=tuple(self.forget_derivation(p) for p in derivation.premises),
+        )
+
+
+def inherit(
+    refined: DeductionDecl,
+    base: DeductionDecl,
+    featured: frozenset[str],
+    is_base_atom: Callable[[str], bool],
+) -> DeductionDecl:
+    """A refinement with the parts of its base it does not restate.
+
+    Parameters
+    ----------
+    refined : DeductionDecl
+        The refinement as written.
+    base : DeductionDecl
+        The base as written.
+    featured : frozenset[str]
+        The atoms the refinement gives features.
+    is_base_atom : Callable[[str], bool]
+        Whether a name is an atom of the base.
+
+    Returns
+    -------
+    DeductionDecl
+        The refinement with the base's atoms, binders, rules, entries,
+        templates, lexical rules, category sets, and semantics it does not
+        restate, keeping the refinement's own first.
+
+    Raises
+    ------
+    LexicalError
+        If the base has a part the refinement cannot read: a lexicon file.
+    """
+    if base.lexicon_from_file is not None:
+        raise LexicalError(
+            f"deduction {refined.name!r} refines {base.name!r}, whose lexicon is "
+            "read from a file; a refinement reads its base's entries",
+            refined.line,
+            refined.col,
+        )
+    restated_rules = {rule.name for rule in refined.rules}
+    rules = [
+        *refined.rules,
+        *(
+            rule
+            for rule in base.rules
+            if rule.name not in restated_rules
+            and not _mentions(
+                rule.premises + (rule.conclusion,), featured, is_base_atom
+            )
+        ),
+    ]
+    entries = [*refined.lexicon]
+    for entry in base.lexicon:
+        category = getattr(entry.category, "category", None)
+        if category is not None and _mentions((category,), featured, is_base_atom):
+            continue
+        entries.append(entry)
+    templates = {t.name for t in refined.templates}
+    lexical_rules = {r.name for r in refined.lexical_rules}
+    sets = {s.name for s in refined.category_sets}
+    atoms = [*refined.atoms]
+    for atom in base.atoms:
+        if atom not in atoms:
+            atoms.append(atom)
+    binders = [*refined.binders]
+    for binder in base.binders:
+        if binder not in binders:
+            binders.append(binder)
+    return refined.with_(
+        atoms=tuple(atoms),
+        binders=tuple(binders),
+        rules=tuple(rules),
+        lexicon=tuple(entries),
+        templates=(
+            *refined.templates,
+            *(t for t in base.templates if t.name not in templates),
+        ),
+        lexical_rules=(
+            *refined.lexical_rules,
+            *(r for r in base.lexical_rules if r.name not in lexical_rules),
+        ),
+        category_sets=(
+            *refined.category_sets,
+            *(s for s in base.category_sets if s.name not in sets),
+        ),
+        semantics=refined.semantics
+        if refined.semantics is not None
+        else base.semantics,
+    )
+
+
+def _mentions(
+    exprs: Sequence[ObjectExpr],
+    featured: frozenset[str],
+    is_base_atom: Callable[[str], bool],
+) -> bool:
+    """Whether expressions mention a featured atom bare.
+
+    Parameters
+    ----------
+    exprs : Sequence[ObjectExpr]
+        Object expressions.
+    featured : frozenset[str]
+        The featured atoms.
+    is_base_atom : Callable[[str], bool]
+        Whether a name is an atom of the base.
+
+    Returns
+    -------
+    bool
+        Whether one names a featured atom.
+    """
+
+    def visit(term: Term) -> bool:
+        if isinstance(term, Variable):
+            return False
+        assert isinstance(term, Node)
+        if term.head in featured and term.form != "features":
+            return True
+        return any(visit(a) for a in term.args)
+
+    for expr in exprs:
+        term = from_object(expr, is_base_atom, owner="base")
+        if visit(term):
+            return True
+    return False
+
+
+def check_restriction(
+    refinement: Refinement,
+    rules: Sequence[SequentRule],
+    entries: Sequence[LexiconEntry],
+    base: DeductionDecl,
+    is_atom: Callable[[str], bool],
+    is_base_atom: Callable[[str], bool],
+    sources: Mapping[str, str],
+) -> dict[str, str]:
+    """Check that a refinement only restricts its base; map its rules.
+
+    Parameters
+    ----------
+    refinement : Refinement
+        The refinement's forgetful map on atoms.
+    rules : Sequence[SequentRule]
+        The refinement's expanded rules.
+    entries : Sequence[LexiconEntry]
+        Its expanded lexicon.
+    base : DeductionDecl
+        The expanded base.
+    is_atom : Callable[[str], bool]
+        Whether a name is an atom of the refinement.
+    is_base_atom : Callable[[str], bool]
+        Whether a name is an atom of the base.
+    sources : Mapping[str, str]
+        Each expanded rule's written rule, for preferring a base rule of
+        the same name.
+
+    Returns
+    -------
+    dict[str, str]
+        Each refined rule's base rule.
+
+    Raises
+    ------
+    LexicalError
+        If a rule's image is an instance of no base rule, naming the rule
+        and its image, or an entry's image is no base entry.
+    """
+    owner = f"deduction {refinement.name!r}"
+    base_rules = [
+        (
+            rule.name,
+            tuple(from_object(p, is_base_atom, owner=owner) for p in rule.premises),
+            from_object(rule.conclusion, is_base_atom, owner=owner),
+        )
+        for rule in base.rules
+    ]
+    images: dict[str, str] = {}
+    for rule in rules:
+        premises = tuple(
+            refinement.forget(from_object(p, is_atom, owner=owner))
+            for p in rule.premises
+        )
+        conclusion = refinement.forget(
+            from_object(rule.conclusion, is_atom, owner=owner)
+        )
+        source = sources.get(rule.name, rule.name)
+        candidates = sorted(base_rules, key=lambda item: item[0] != source)
+        for name, base_premises, base_conclusion in candidates:
+            if _instance_of((*premises, conclusion), (*base_premises, base_conclusion)):
+                images[rule.name] = name
+                break
+        else:
+            shown = ", ".join(render(p) for p in premises)
+            raise LexicalError(
+                f"{owner}: rule {rule.name!r} has no counterpart in {base.name!r}: "
+                f"its image {shown} |- {render(conclusion)} is an instance of no "
+                f"rule of {base.name!r}, so the refinement would not restrict it",
+                rule.line,
+                rule.col,
+            )
+    base_entries: set[tuple[str, Term, Term]] = set()
+    for entry in base.lexicon:
+        category = getattr(entry.category, "category", None)
+        if category is None:
+            continue
+        for word in entry.words:
+            base_entries.add(
+                (
+                    word,
+                    from_object(category, is_base_atom, owner=owner),
+                    from_meaning(entry.lf, owner=owner),
+                )
+            )
+    for entry in entries:
+        category = getattr(entry.category, "category", None)
+        if category is None:
+            raise LexicalError(
+                f"{owner}: a latent category is not refined", entry.line, entry.col
+            )
+        image = refinement.forget(from_object(category, is_atom, owner=owner))
+        meaning = from_meaning(entry.lf, owner=owner)
+        for word in entry.words:
+            if (word, image, meaning) not in base_entries:
+                raise LexicalError(
+                    f"{owner}: lexicon entry {word!r} : {render(image)} (forgotten) "
+                    f"is no entry of {base.name!r}, so the refinement would add to "
+                    "its lexicon",
+                    entry.line,
+                    entry.col,
+                )
+    return images
+
+
+def _instance_of(terms: Sequence[Term], patterns: Sequence[Term]) -> bool:
+    """Whether terms are jointly an instance of patterns.
+
+    The terms' own variables are renamed apart and read as constants, so
+    a rule is an instance of another when one substitution of the other's
+    variables gives it.
+
+    Parameters
+    ----------
+    terms : Sequence[Term]
+        The rule's premises and conclusion.
+    patterns : Sequence[Term]
+        The base rule's premises and conclusion.
+
+    Returns
+    -------
+    bool
+        Whether one substitution of the patterns' variables gives the terms.
+    """
+    if len(terms) != len(patterns):
+        return False
+    frozen = tuple(_freeze(t) for t in terms)
+    bindings: dict[str, Term] | None = {}
+    for pattern, term in zip(patterns, frozen, strict=True):
+        assert bindings is not None
+        bindings = match(pattern, term, bindings)
+        if bindings is None:
+            return False
+    return True
+
+
+def _freeze(term: Term) -> Term:
+    """Read a term's variables as constants no atom spells.
+
+    Parameters
+    ----------
+    term : Term
+        The term.
+
+    Returns
+    -------
+    Term
+        The term with each variable ``X`` the atom ``?X``.
+    """
+    if isinstance(term, Variable):
+        return Node(head=f"?{term.name}")
+    assert isinstance(term, Node)
+    if not term.args:
+        return term
+    return term.with_(args=tuple(_freeze(a) for a in term.args))
+
+
+__all__ = ["Derivation", "Refinement", "check_restriction", "inherit"]

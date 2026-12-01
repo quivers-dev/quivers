@@ -26,7 +26,7 @@ from quivers.qiec.content_hash import CoreJson, tagged_digest
 LIBRARY_DIRECTORY = Path(__file__).resolve().parent
 """The directory the library's source files live in."""
 
-LIBRARY_FILES: tuple[str, ...] = ("prelude.qvr", "deriving.qvr")
+LIBRARY_FILES: tuple[str, ...] = ("prelude.qvr", "deriving.qvr", "ornaments.qvr")
 """The library sources, in the order their declarations enter the meta phase."""
 
 
