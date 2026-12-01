@@ -261,7 +261,18 @@ def main() -> int:
         metavar="NAME=JSON",
         help=(
             "Condition a program's sample site on a value; every other site "
-            "is drawn. Repeatable."
+            "is drawn. NAME is a site of the program or a path pattern over "
+            "site addresses, such as 'Discourse(*).fit.prior'. Repeatable."
+        ),
+    )
+    run.add_argument(
+        "--replay",
+        default=None,
+        metavar="RECORD",
+        help=(
+            "Condition a program on the site values of a run record written "
+            "by `qvr run --json`, matched to the program's sites by identity, "
+            "so a record survives renamed modules, declarations, and sites."
         ),
     )
     run.add_argument(

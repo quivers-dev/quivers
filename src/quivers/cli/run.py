@@ -16,11 +16,13 @@ from typing import cast
 
 from quivers.cli._targets import interpret_target, parse_target, search_roots
 from quivers.dsl import Compiler, ParseError
-from quivers.dsl.modules import ModuleError
+from quivers.dsl.modules import ModuleError, module_display
+from quivers.dsl.modules.sites import SiteError, SiteTable, site_table
 from quivers.qiec import (
     ExecutionDiagnostic,
     ExecutionFailure,
     RuntimeConfiguration,
+    entry_point,
     entry_points,
     invoke_entry,
     load_runtime_configuration,
@@ -30,6 +32,7 @@ from quivers.qiec import (
 from quivers.incremental.fits import FitCache
 from quivers.incremental.store import StoreError
 from quivers.qiec.entries import HostValue, json_value
+from quivers.qiec.module import QiecModule
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.serialization import JsonValue
 from quivers.qiec.numbers import NumberDomain
@@ -100,6 +103,117 @@ def _emit_failure(
             f"{diagnostic.message}\n"
         )
     return 1
+
+
+def _site_values(items: list[str]) -> dict[str, JsonValue]:
+    """Read ``NAME=JSON`` site bindings as JSON values, keyed as written.
+
+    Parameters
+    ----------
+    items : list[str]
+        The bindings as typed.
+
+    Returns
+    -------
+    dict[str, JsonValue]
+        Each site key or path pattern with its JSON value.
+
+    Raises
+    ------
+    ValueError
+        If a binding is malformed (`parse_bindings` names it).
+    """
+    parse_bindings(tuple(items))
+    values: dict[str, JsonValue] = {}
+    for item in items:
+        key, _, text = item.partition("=")
+        values[key.strip()] = cast(JsonValue, json.loads(text))
+    return values
+
+
+def _replayed(path: str, table: SiteTable) -> dict[str, JsonValue]:
+    """The site values of a stored run record, keyed by the current sites.
+
+    The record's site table maps each value to a site identity, so a record
+    stored before a module, a declaration, or a site was renamed still
+    reads back onto the same sites.
+
+    Parameters
+    ----------
+    path : str
+        The run record, as ``qvr run --json`` writes it.
+    table : SiteTable
+        The current program's sites.
+
+    Returns
+    -------
+    dict[str, JsonValue]
+        The stored values by current site key.
+
+    Raises
+    ------
+    OSError
+        If the record cannot be read.
+    ValueError
+        If it is not JSON or carries no site table and values.
+    SiteError
+        If a stored site has no counterpart in the current program.
+    """
+    record = json.loads(Path(path).read_text(encoding="utf-8"))
+    stored = record.get("sites") if isinstance(record, dict) else None
+    values = record.get("site_values") if isinstance(record, dict) else None
+    if not isinstance(stored, dict) or not isinstance(values, dict):
+        raise ValueError(f"{path} is not a run record with sites and site values")
+    mapping = table.readdress(SiteTable.from_data(stored))
+    return {mapping[key]: cast(JsonValue, value) for key, value in values.items()}
+
+
+def _program_sites(
+    module: QiecModule,
+    name: str,
+    root: str,
+    written: list[str],
+    replay: str | None,
+) -> tuple[SiteTable | None, dict[str, JsonValue]]:
+    """The site table of the entry run and the site values it is given.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    name : str
+        The entry.
+    root : str
+        The root module's path, which addresses the root's declarations.
+    written : list[str]
+        The ``--site`` bindings, by site key or path pattern.
+    replay : str | None
+        A run record whose site values to replay.
+
+    Returns
+    -------
+    tuple[SiteTable | None, dict[str, JsonValue]]
+        The table (``None`` for a computation) and the values by site key;
+        a ``--site`` value wins over a replayed one.
+
+    Raises
+    ------
+    ValueError
+        If a binding is malformed, or a computation is given a record.
+    SiteError
+        If a key names no site or a stored site has no counterpart.
+    """
+    values = _site_values(written)
+    if entry_point(module, name).kind != "program":
+        if replay is not None:
+            raise ValueError(f"{name!r} is not a program; only a program replays")
+        return None, values
+    table = site_table(module, name, root=root)
+    resolved = table.resolve(values)
+    if replay is not None:
+        for key, value in _replayed(replay, table).items():
+            resolved.setdefault(key, value)
+    return table, resolved
 
 
 def main(args: object) -> int:
@@ -193,7 +307,14 @@ def main(args: object) -> int:
             tuple[HostValue, ...], tuple(_argument(item) for item in positional)
         )
         data = parse_bindings(tuple(getattr(args, "data", ()) or ()))
-        sites = parse_bindings(tuple(getattr(args, "site", ()) or ()))
+        table, site_json = _program_sites(
+            module,
+            name,
+            module_display(flat.root),
+            list(getattr(args, "site", ()) or ()),
+            getattr(args, "replay", None),
+        )
+        sites = {key: json_value(value) for key, value in site_json.items()}
         fuel = getattr(args, "fuel", None)
         if fuel is not None and fuel <= 0:
             raise ValueError("--fuel must be a positive number of steps")
@@ -230,6 +351,9 @@ def main(args: object) -> int:
                 numbers=numbers,
             )
             payload = cast(dict[str, JsonValue], json.loads(json.dumps(run.to_data())))
+        if table is not None:
+            payload["sites"] = cast(JsonValue, table.to_data())
+            payload["site_values"] = cast(JsonValue, site_json)
     except ExecutionFailure as error:
         return _emit_failure(error.diagnostic, json_output=json_output)
     except ParseError as error:
@@ -240,6 +364,13 @@ def main(args: object) -> int:
     except ModuleError as error:
         return _emit_failure(
             ExecutionDiagnostic(code=error.code, message=str(error), computation=name),
+            json_output=json_output,
+        )
+    except SiteError as error:
+        return _emit_failure(
+            ExecutionDiagnostic(
+                code="qiec-run-site", message=str(error), computation=name
+            ),
             json_output=json_output,
         )
     except StoreError as error:
