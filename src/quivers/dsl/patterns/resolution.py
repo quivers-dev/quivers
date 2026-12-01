@@ -45,6 +45,7 @@ from quivers.dsl.patterns.structures import (
     MatchStructure,
 )
 from quivers.qiec.identifiers import StaticScopeId
+from quivers.qiec.names import module_qualified, split_module
 from quivers.qiec.types import (
     BOOL,
     INT,
@@ -480,14 +481,22 @@ class PatternResolver(dx.Model):
             The matching alternatives (at most one in a well-formed
             structure).
         """
-        bare = name.rsplit(".", 1)[-1] if "." in name else name
-        qualifier = name.rsplit(".", 1)[0] if "." in name else None
-        if qualifier is not None and qualifier != _type_name(structure.type):
+        named = tuple(
+            alternative
+            for alternative in structure.alternatives()
+            if alternative.name == name and alternative.form in ("constructor", "name")
+        )
+        if named or "." not in name:
+            return named
+        qualifier, bare = name.rsplit(".", 1)
+        if qualifier != _type_name(structure.type):
             return ()
+        module, _ = split_module(qualifier)
+        target = bare if module is None else module_qualified(module, bare)
         return tuple(
             alternative
             for alternative in structure.alternatives()
-            if alternative.name == bare and alternative.form in ("constructor", "name")
+            if alternative.name == target and alternative.form in ("constructor", "name")
         )
 
     def _resolve_name(
@@ -558,6 +567,14 @@ class PatternResolver(dx.Model):
         if synonym is not None:
             return self._expand(
                 synonym, (), (), pattern, type_, frame, expanding
+            )
+        if "." in pattern.name:
+            raise PatternError(
+                pattern,
+                f"constructor {pattern.name!r} does not belong to "
+                f"{_type_name(type_)!r}; a dotted name in a pattern names a "
+                "constructor and never binds",
+                code="qiec-coverage",
             )
         if frame is not None:
             raise PatternError(

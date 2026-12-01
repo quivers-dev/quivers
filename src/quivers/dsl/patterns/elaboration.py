@@ -70,6 +70,7 @@ from quivers.qiec.coverage import constructor_skolems
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.identifiers import ConstructorId, FamilyId, StaticScopeId
 from quivers.qiec.kinds import IndexBinder, Telescope, TelescopeBinder
+from quivers.qiec.names import module_qualified, split_module
 from quivers.qiec.substitution import (
     StaticSubstitution,
     instantiate_telescope,
@@ -386,26 +387,28 @@ class _PatternElaboration:
         Returns
         -------
         tuple[ConstructorDecl, ...]
-            Every constructor of that name, in declaration order; for a
-            qualified name, only the named family's.
+            Every constructor whose name is the whole name, in declaration
+            order. Only when there is none is a dotted name read as a
+            family-qualified ``F.c``: the constructor of family ``F`` named
+            ``c`` in ``F``'s module.
         """
-        family_name: str | None = None
-        bare = name
-        if "." in name:
-            family_name, bare = name.rsplit(".", 1)
-            if family_name not in self.families:
-                return ()
         found: list[ConstructorDecl] = []
         for constructor in self.constructors.values():
-            if constructor.name != bare:
-                continue
-            if family_name is not None and (
-                self.families[family_name].id != constructor.family
-            ):
-                continue
-            if constructor not in found:
+            if constructor.name == name and constructor not in found:
                 found.append(constructor)
-        return tuple(found)
+        if found or "." not in name:
+            return tuple(found)
+        family_name, bare = name.rsplit(".", 1)
+        family = self.families.get(family_name)
+        if family is None:
+            return ()
+        module, _ = split_module(family_name)
+        target = bare if module is None else module_qualified(module, bare)
+        return tuple(
+            constructor
+            for constructor in self.constructors.values()
+            if constructor.name == target and constructor.family == family.id
+        )
 
     def _family_by_id(self: _Elaborator, family: FamilyId) -> FamilyDecl:
         """A registered family by identity.
