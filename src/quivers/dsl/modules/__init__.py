@@ -21,6 +21,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from quivers.dsl.literate.tangle import read_module_text
 from quivers.dsl.modules.errors import (
     ModuleDiagnostic,
     ModuleError,
@@ -152,7 +153,7 @@ def load_file_graph(
     root = ModuleSource(
         identity=SourceModule(path=module_path),
         label=str(path),
-        text=file.read_text(encoding="utf-8"),
+        text=read_module_text(file),
         file=str(file),
     )
     return load_graph(root, _loader(search, loader), links=links)

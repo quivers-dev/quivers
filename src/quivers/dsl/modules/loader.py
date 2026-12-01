@@ -1,7 +1,9 @@
 """Finding the source of a module from its path.
 
 A module path names a file below a search root: ``syntax.lambda`` is
-``<root>/syntax/lambda.qvr``. A `ModuleLoader` answers which sources a
+``<root>/syntax/lambda.qvr``, or the literate module
+``<root>/syntax/lambda.qvr.md``, whose source is the QVR it tangles to
+(`quivers.dsl.literate.tangle`). A `ModuleLoader` answers which sources a
 path names. `FileSystemLoader` searches directories, `MappingLoader` holds
 sources in memory (for tests, notebooks, and source given as text), and
 `ChainLoader` consults several loaders, so an editor can lay its unsaved
@@ -16,10 +18,30 @@ from typing import Protocol
 
 import didactic.api as dx
 
+from quivers.dsl.literate.tangle import LITERATE_SUFFIX, module_stem, read_module_text
 from quivers.dsl.modules.identity import SourceModule, parse_module_path
 
 MODULE_SUFFIX = ".qvr"
 """The file suffix of a module."""
+
+MODULE_SUFFIXES = (MODULE_SUFFIX, LITERATE_SUFFIX)
+"""The file suffixes of a module: QVR source and literate Markdown."""
+
+
+def _relative_module_parts(relative: Path) -> tuple[str, ...]:
+    """The path segments of a module file relative to its root.
+
+    Parameters
+    ----------
+    relative : Path
+        The file's path relative to a search root.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The directories and the file name without its module suffix.
+    """
+    return (*relative.parts[:-1], module_stem(relative))
 
 
 class ModuleSource(dx.Model):
@@ -74,7 +96,7 @@ class ModuleLoader(Protocol):
 
 
 class FileSystemLoader:
-    """Find modules as ``.qvr`` files below search roots.
+    """Find modules as ``.qvr`` and ``.qvr.md`` files below search roots.
 
     Parameters
     ----------
@@ -96,20 +118,23 @@ class FileSystemLoader:
         Returns
         -------
         tuple[ModuleSource, ...]
-            One source per root that has ``<root>/<path>.qvr``.
+            One source per file ``<root>/<path>.qvr`` or
+            ``<root>/<path>.qvr.md``; a root with both provides the module
+            twice, which loading refuses as ambiguous.
         """
         found: list[ModuleSource] = []
         for root in self.roots:
-            candidate = root.joinpath(*path[:-1], path[-1] + MODULE_SUFFIX)
-            if candidate.is_file():
-                found.append(
-                    ModuleSource(
-                        identity=SourceModule(path=path),
-                        label=str(candidate),
-                        text=candidate.read_text(encoding="utf-8"),
-                        file=str(candidate),
+            for suffix in MODULE_SUFFIXES:
+                candidate = root.joinpath(*path[:-1], path[-1] + suffix)
+                if candidate.is_file():
+                    found.append(
+                        ModuleSource(
+                            identity=SourceModule(path=path),
+                            label=str(candidate),
+                            text=read_module_text(candidate),
+                            file=str(candidate),
+                        )
                     )
-                )
         return tuple(found)
 
     def available(self) -> tuple[str, ...]:
@@ -118,19 +143,19 @@ class FileSystemLoader:
         Returns
         -------
         tuple[str, ...]
-            The dotted paths of every ``.qvr`` file whose relative path is
-            a module path.
+            The dotted paths of every ``.qvr`` and ``.qvr.md`` file whose
+            relative path is a module path.
         """
         paths: set[str] = set()
         for root in self.roots:
-            for file in root.rglob("*" + MODULE_SUFFIX):
-                relative = file.relative_to(root).with_suffix("")
-                dotted = ".".join(relative.parts)
-                try:
-                    parse_module_path(dotted)
-                except ValueError:
-                    continue
-                paths.add(dotted)
+            for suffix in MODULE_SUFFIXES:
+                for file in root.rglob("*" + suffix):
+                    dotted = ".".join(_relative_module_parts(file.relative_to(root)))
+                    try:
+                        parse_module_path(dotted)
+                    except ValueError:
+                        continue
+                    paths.add(dotted)
         return tuple(sorted(paths))
 
     def module_path_of(self, file: str | Path) -> tuple[str, ...]:
@@ -155,8 +180,8 @@ class FileSystemLoader:
         resolved = Path(file).resolve()
         for root in self.roots:
             if resolved.is_relative_to(root):
-                relative = resolved.relative_to(root).with_suffix("")
-                return parse_module_path(".".join(relative.parts))
+                relative = resolved.relative_to(root)
+                return parse_module_path(".".join(_relative_module_parts(relative)))
         raise ValueError(
             f"{file} lies below none of the module roots "
             + ", ".join(str(root) for root in self.roots)
@@ -188,7 +213,7 @@ class FileSystemLoader:
         resolved = Path(file).resolve()
         for root in self.roots:
             if resolved.is_relative_to(root):
-                return resolved.relative_to(root).with_suffix("").parts
+                return _relative_module_parts(resolved.relative_to(root))
         raise ValueError(
             f"{file} lies below none of the module roots "
             + ", ".join(str(root) for root in self.roots)
@@ -294,6 +319,7 @@ __all__ = [
     "ChainLoader",
     "FileSystemLoader",
     "MODULE_SUFFIX",
+    "MODULE_SUFFIXES",
     "MappingLoader",
     "ModuleLoader",
     "ModuleSource",

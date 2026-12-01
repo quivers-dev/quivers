@@ -22,6 +22,7 @@ from quivers.dsl.modules import (
     module_display,
 )
 from quivers.dsl.modules.errors import SourceLocation
+from quivers.dsl.modules.loader import MODULE_SUFFIXES
 
 MODULE_PATH_HINT = "a .qvr file or a dotted module path below --root"
 """How a program argument is described in help text."""
@@ -48,8 +49,8 @@ class ProgramTarget(dx.Model):
 def parse_target(text: str) -> ProgramTarget:
     """Split a program argument into its module part and entry point.
 
-    A file path is one that ends in ``.qvr`` or names an existing file; any
-    other text is a module path. A ``:`` that follows the module part
+    A file path is one that ends in ``.qvr`` or ``.qvr.md`` or names an
+    existing file; any other text is a module path. A ``:`` that follows the module part
     separates an entry point.
 
     Parameters
@@ -63,9 +64,9 @@ def parse_target(text: str) -> ProgramTarget:
         The module part, whether it is a file, and the entry point.
     """
     module, separator, entry = text.rpartition(":")
-    if not separator or not module or "/" in entry or entry.endswith(".qvr"):
+    if not separator or not module or "/" in entry or entry.endswith(MODULE_SUFFIXES):
         module, entry = text, ""
-    is_file = module.endswith(".qvr") or Path(module).is_file()
+    is_file = module.endswith(MODULE_SUFFIXES) or Path(module).is_file()
     return ProgramTarget(text=module, is_file=is_file, entry=entry or None)
 
 
