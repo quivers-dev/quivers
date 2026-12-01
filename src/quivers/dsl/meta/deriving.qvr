@@ -825,3 +825,137 @@ define fold_fields(fold : String, carrier : String, algebras : Seq[SynValue], fi
                     return CompLet(r, ValueVar(x), rest)
         _ =>
             return body
+
+# ----------------------------------------------------------------------
+# Arbitrary: seeded random values, `F.arbitrary(size, seed)`
+# ----------------------------------------------------------------------
+
+#! Derive a generator of values: `F.arbitrary(size : Int, seed : Int) : F * Int`
+#! draws a value at most `size` constructors deep from a Lehmer generator
+#! seeded by `seed` and answers it with the generator's next state, so the
+#! same size and seed give the same value on every target and a caller can
+#! thread the state into its next draw. Each field is drawn by its type's own
+#! `arbitrary`; a type parameter's values come from the function
+#! `arbitrary_A : Int * Int -> A * Int` the instance receives. An indexed
+#! family has no derived generator, since which constructors build a value
+#! depends on its indices.
+define Arbitrary(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
+    case d
+        Desc(family, parameters, SeqNil, constructors) =>
+            let names <- type_parameter_names(parameters)
+            let t <- family_type(family, parameters, (SeqNil : Seq[SynIndex]))
+            let drawn_type = TypeProduct(SeqCons(t, SeqCons(TypeName("Int"), SeqNil)))
+            let name <- instance_name(family, "arbitrary")
+            let functions <- arbitrary_parameters(parameters)
+            let operands = SeqCons(Param("size", TypeName("Int")), SeqCons(Param("seed", TypeName("Int")), SeqNil))
+            let params <- seq_append[SynParam](functions, operands)
+            let leaves <- leaf_constructors(constructors)
+            let leaf_count <- seq_length[CtorDesc](leaves)
+            if leaf_count == 0 then
+                let refused <- refuse[Seq[SynDecl]]("every constructor of " + family + " has a recursive field, so the family has no finite value to draw")
+                return refused
+            else
+                let all_count <- seq_length[CtorDesc](constructors)
+                let all_branches <- arbitrary_branches(instances, names, family, parameters, constructors, 0)
+                let leaf_branches <- arbitrary_branches(instances, names, family, parameters, leaves, 0)
+                let next <- lehmer_step(ValueVar("seed"))
+                let choose_all = CompMatch(ValueBinary("%", ValueVar("state"), ValueInt(all_count)), all_branches)
+                let choose_leaf = CompMatch(ValueBinary("%", ValueVar("state"), ValueInt(leaf_count)), leaf_branches)
+                let body = CompLet("state", next, CompIf(ValueBinary("<=", ValueVar("size"), ValueInt(0)), choose_leaf, choose_all))
+                let main : SynDecl = DeclComputation(name, parameters, params, drawn_type, RowClosed(SeqNil), body)
+                let builtins <- builtin_instances("arbitrary", d)
+                return SeqCons(main, builtins)
+        Desc(family, _, _, _) =>
+            let refused <- refuse[Seq[SynDecl]]("family " + family + " is indexed, so which constructors build a value depends on its indices")
+            return refused
+
+define parameter_names_of(params : Seq[SynParam]) : Seq[String] !{} =
+    case params
+        SeqNil =>
+            return SeqNil
+        SeqCons(Param(name, _), tail) =>
+            let rest <- parameter_names_of(tail)
+            return SeqCons(name, rest)
+
+#! The generator functions an instance receives, one per type parameter.
+define arbitrary_parameters(parameters : Seq[SynBinder]) : Seq[SynParam] !{} =
+    case parameters
+        SeqNil =>
+            return SeqNil
+        SeqCons(BindType(name), tail) =>
+            let local <- parameter_instance("arbitrary", name)
+            let state = TypeProduct(SeqCons(TypeName("Int"), SeqCons(TypeName("Int"), SeqNil)))
+            let drawn = TypeProduct(SeqCons(TypeName(name), SeqCons(TypeName("Int"), SeqNil)))
+            let rest <- arbitrary_parameters(tail)
+            return SeqCons(Param(local, TypeFunction(state, drawn)), rest)
+        SeqCons(_, tail) =>
+            let rest <- arbitrary_parameters(tail)
+            return rest
+
+#! The constructors without a recursive field.
+define leaf_constructors(constructors : Seq[CtorDesc]) : Seq[CtorDesc] !{} =
+    case constructors
+        SeqNil =>
+            return SeqNil
+        SeqCons(CtorDesc(name, telescope, fields, results), tail) =>
+            let rest <- leaf_constructors(tail)
+            let recursive <- has_recursive_field(fields)
+            if recursive then
+                return rest
+            else
+                return SeqCons(CtorDesc(name, telescope, fields, results), rest)
+
+define has_recursive_field(fields : Seq[FieldDesc]) : Bool !{} =
+    case fields
+        SeqNil =>
+            return false
+        SeqCons(FieldDesc(_, _, RoleRecursive), _) =>
+            return true
+        SeqCons(_, tail) =>
+            let rest <- has_recursive_field(tail)
+            return rest
+
+#! One branch per constructor, selected by its position among those
+#! drawn from; the last one is the wildcard.
+define arbitrary_branches(instances : Seq[String], names : Seq[String], family : String, parameters : Seq[SynBinder], constructors : Seq[CtorDesc], position : Int) : Seq[SynBranch] !{refusal} =
+    case constructors
+        SeqNil =>
+            return SeqNil
+        SeqCons(CtorDesc(name, SeqNil, fields, _), tail) =>
+            let locals <- field_locals("v", fields)
+            let t <- family_type(family, parameters, (SeqNil : Seq[SynIndex]))
+            let statics <- binder_statics(parameters)
+            let values <- vars(locals)
+            let built = ValueConstruct(name, statics, values, t)
+            let body <- arbitrary_fields(instances, names, name, fields, locals, "state", built)
+            let rest <- arbitrary_branches(instances, names, family, parameters, tail, position + 1)
+            case rest
+                SeqNil =>
+                    return SeqCons(Branch(PatternWildcard, body), SeqNil)
+                _ =>
+                    return SeqCons(Branch(PatternLiteral(ValueInt(position)), body), rest)
+        SeqCons(CtorDesc(name, _, _, _), _) =>
+            let refused <- refuse[Seq[SynBranch]]("constructor " + name + " has static binders of its own, which no generator can choose")
+            return refused
+
+#! Draw the fields in order, threading the generator's state, then answer
+#! the built value with the final state.
+define arbitrary_fields(instances : Seq[String], names : Seq[String], owner : String, fields : Seq[FieldDesc], locals : Seq[String], state : String, built : SynValue) : SynComp !{refusal} =
+    case (fields, locals)
+        (SeqCons(FieldDesc(field, t, _), ftail), SeqCons(v, vtail)) =>
+            let next = "state_" + v
+            let drawn = "drawn_" + v
+            let rest <- arbitrary_fields(instances, names, owner, ftail, vtail, next, built)
+            let then = CompLet(v, ValueProject(ValueVar(drawn), 0), CompLet(next, ValueProject(ValueVar(drawn), 1), rest))
+            let smaller = ValueBinary("-", ValueVar("size"), ValueInt(1))
+            let operands = SeqCons(ValueTuple(SeqCons(smaller, SeqCons(ValueVar(state), SeqNil))), SeqNil)
+            let head <- type_head(t)
+            let is_param <- seq_contains(names, head)
+            if is_param then
+                let local <- parameter_instance("arbitrary", head)
+                return CompBind(drawn, CompCall(local, SeqNil, operands), then)
+            else
+                let draw <- apply_instance(instances, "arbitrary", 2, names, owner, field, SeqCons(t, SeqNil), SeqCons(smaller, SeqCons(ValueVar(state), SeqNil)), drawn, then)
+                return draw
+        _ =>
+            return CompReturn(ValueTuple(SeqCons(built, SeqCons(ValueVar(state), SeqNil))))

@@ -72,6 +72,7 @@ family SynPattern : Type
     constructor PatternConstructor : String * Seq[String] * Seq[SynPattern] -> SynPattern
     constructor PatternName : String -> SynPattern
     constructor PatternWildcard : SynPattern
+    constructor PatternLiteral : SynValue -> SynPattern
 
 #! A computation.
 family SynComp : Type
@@ -788,8 +789,48 @@ define builtin_method_decl(head : String, method : String) : SynDecl !{refusal} 
                     let d <- unary_instance(head, method, "String", body)
                     return d
                 else
-                    let refused <- refuse[SynDecl]("no builtin " + method + " instance exists")
-                    return refused
+                    if method == "arbitrary" then
+                        let d <- builtin_arbitrary(head)
+                        return d
+                    else
+                        let refused <- refuse[SynDecl]("no builtin " + method + " instance exists")
+                        return refused
+
+#! One step of the Lehmer generator from any integer seed: the seed is first
+#! brought into [1, 2147483646], then multiplied by 48271 modulo 2147483647.
+define lehmer_step(seed : SynValue) : SynValue !{} =
+    let start = ValueBinary("+", ValueBinary("%", ValueCall("abs", SeqCons(seed, SeqNil)), ValueInt(2147483646)), ValueInt(1))
+    return ValueBinary("%", ValueBinary("*", start, ValueInt(48271)), ValueInt(2147483647))
+
+#! The builtin generator of a builtin type: one step of the Lehmer generator,
+#! read as an integer in [-size, size], a real
+#! of that integer's value, a truth value, the string `w` and a number up to
+#! `size`, or the unit value.
+define builtin_arbitrary(head : String) : SynDecl !{} =
+    let size = ValueCall("max", SeqCons(ValueVar("size"), SeqCons(ValueInt(0), SeqNil)))
+    let next <- lehmer_step(ValueVar("seed"))
+    let integer = ValueBinary("-", ValueBinary("%", ValueVar("next"), ValueBinary("+", ValueBinary("*", ValueInt(2), ValueVar("bound")), ValueInt(1))), ValueVar("bound"))
+    let value <- builtin_draw(head, integer)
+    let name <- instance_name(head, "arbitrary")
+    let params = SeqCons(Param("size", TypeName("Int")), SeqCons(Param("seed", TypeName("Int")), SeqNil))
+    let result = TypeProduct(SeqCons(TypeName(head), SeqCons(TypeName("Int"), SeqNil)))
+    let body = CompLet("bound", size, CompLet("next", next, CompReturn(ValueTuple(SeqCons(value, SeqCons(ValueVar("next"), SeqNil))))))
+    return DeclComputation(name, SeqNil, params, result, RowClosed(SeqNil), body)
+
+define builtin_draw(head : String, integer : SynValue) : SynValue !{} =
+    if head == "Int" then
+        return integer
+    else
+        if head == "Real" then
+            return ValueCall("real", SeqCons(integer, SeqNil))
+        else
+            if head == "Bool" then
+                return ValueBinary("==", ValueBinary("%", ValueVar("next"), ValueInt(2)), ValueInt(0))
+            else
+                if head == "String" then
+                    return ValueBinary("+", ValueString("w"), ValueCall("string", SeqCons(ValueBinary("%", ValueVar("next"), ValueBinary("+", ValueVar("bound"), ValueInt(1))), SeqNil)))
+                else
+                    return ValueUnit
 
 define builtin_order(head : String) : SynComp !{} =
     let a = ValueVar("a")

@@ -78,6 +78,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecUserIndexSort,
     QiecValueParameter,
     QiecWildcardPattern,
+    QiecLiteralPattern,
     QiecLocalBinding,
 )
 from quivers.dsl.meta.universe import (
@@ -1209,6 +1210,10 @@ class _Reader:
             )
         if name == "PatternWildcard":
             return QiecWildcardPattern(line=self.line, col=self.col)
+        if name == "PatternLiteral":
+            return QiecLiteralPattern(
+                value=self.value(fields[0]), line=self.line, col=self.col
+            )
         raise ReflectionError(f"{name} is not a pattern")
 
     def computation(self, value: object) -> QiecComputation:

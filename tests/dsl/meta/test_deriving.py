@@ -536,3 +536,62 @@ def test_a_deriving_handler_written_in_qvr_derives() -> None:
     module = compile_source(SIZE)
     assert int(run(module, "five")) == 5
     assert all(item.name not in ("Size", "size_fields") for item in module.computations)
+
+
+ARBITRARY = """family Shape : Type deriving (Arbitrary, Eq)
+    constructor Dot : Real -> Shape
+    constructor Label : String * Bool -> Shape
+    constructor Join : Shape * Shape -> Shape
+
+family Box[A : Type] : Type deriving (Arbitrary)
+    constructor Box1 : A -> Box[A]
+
+define draw(size : Int, seed : Int) : Shape !{} =
+    let drawn <- Shape.arbitrary(size, seed)
+    return drawn[0]
+
+define depth(s : Shape) : Int !{} =
+    case s
+        Join(a, b) =>
+            let da <- depth(a)
+            let db <- depth(b)
+            return 1 + max(da, db)
+        _ =>
+            return 1
+
+define drawn_depth(size : Int, seed : Int) : Int !{} =
+    let s <- draw(size, seed)
+    let d <- depth(s)
+    return d
+
+define boxed(seed : Int) : Shape !{} =
+    let drawn <- Box.arbitrary[Shape](state -> Shape.arbitrary(state[0], state[1]), 2, seed)
+    case drawn[0]
+        Box1(inner) =>
+            return inner
+"""
+
+
+def test_a_derived_generator_is_deterministic_bounded_and_varied() -> None:
+    module = compile_source(ARBITRARY)
+    drawn = [plain(run(module, "draw", 3, seed)) for seed in range(40)]
+    assert drawn == [plain(run(module, "draw", 3, seed)) for seed in range(40)]
+    assert len(set(map(repr, drawn))) > 10
+    depths = {int(run(module, "drawn_depth", 3, seed)) for seed in range(40)}
+    assert depths <= {1, 2, 3, 4} and len(depths) > 1
+    assert {int(run(module, "drawn_depth", 0, seed)) for seed in range(20)} == {1}
+    assert plain(run(module, "boxed", 5)) == plain(run(module, "boxed", 5))
+
+
+def test_a_generator_is_refused_where_no_value_can_be_chosen() -> None:
+    with pytest.raises(
+        QiecDiagnosticError, match="has a recursive field, so the family"
+    ):
+        compile_source(
+            "family Stream : Type deriving (Arbitrary)\n"
+            "    constructor More : Int * Stream -> Stream\n"
+        )
+    with pytest.raises(QiecDiagnosticError, match="family Vec is indexed"):
+        compile_source(
+            VECTORS.replace("deriving (Eq, Ord, Hash, Show)", "deriving (Arbitrary)")
+        )
