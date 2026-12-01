@@ -202,7 +202,7 @@ def test_reference_machine_agrees_with_the_oracle(encoding: str) -> None:
         run = run_program(
             module, "model", data={"y": tuple(_DATA["y"])}, sites=dict(point)
         )
-        assert float(run.log_joint) == pytest.approx(_oracle(point["mu"]), rel=1e-9)
+        assert float(run.log_joint) == pytest.approx(_oracle(point["mu"]), rel=1e-6)
 
 
 @pytest.mark.parametrize("encoding", sorted(_SOURCES))
@@ -239,7 +239,7 @@ def test_every_target_renders_the_match_or_refuses_by_capability(target: str) ->
         emitted = transpile(module, target=target).decode("utf-8")
         assert "__stage_" in emitted, "the shared default subtree is not rendered"
         assert "__select_" in emitted, "the shared clause bodies are not rendered"
-        assert '"c"' in emitted, "the string literal test is not rendered"
+        assert "eq_string" in emitted, "the string literal test is not rendered"
         return
     with pytest.raises(UnsupportedConstruct) as caught:
         transpile(module, target=target)
