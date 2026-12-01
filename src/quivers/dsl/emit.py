@@ -52,6 +52,20 @@ from quivers.dsl.ast_nodes.theories import (
     ViewDecl,
 )
 from quivers.dsl.ast_nodes.modules import ImportDecl
+from quivers.dsl.ast_nodes.module_language import (
+    MODULE_LANGUAGE_STATEMENT_TYPES,
+    DeductionSpec,
+    ImplicitDecl,
+    ModuleApplication,
+    ModuleDecl,
+    ModuleExpr,
+    ModulePath,
+    ModuleSeal,
+    QiecComputationSpec,
+    QiecFamilySpec,
+    SignatureDecl,
+    SignatureExpr,
+)
 from quivers.dsl.ast_nodes.qiec import DerivingClass
 from quivers.dsl.ast_nodes.declarations import (
     BundleDecl,
@@ -1141,6 +1155,8 @@ def _emit_bind_step(step: BindStep, indent: int) -> list[str]:
 def _emit_statement(stmt: Statement, indent: int) -> str:
     if isinstance(stmt, MetaDecl | StaticAssertDecl | SpliceDecl | DerivingDecl):
         return _emit_meta_statement(stmt, indent)
+    if isinstance(stmt, (*MODULE_LANGUAGE_STATEMENT_TYPES, QiecFamilySpec)):
+        return _emit_module_language(stmt, indent)
     if isinstance(stmt, QiecIndexDecl):
         return _emit_qiec_index_decl(stmt, indent)
     if isinstance(stmt, QiecFamilyDecl):
@@ -1198,12 +1214,16 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         )
         return "\n".join(lines)
     if isinstance(stmt, QiecScopedOperationDecl):
-        effects = ", ".join(stmt.body_effects)
+        effects = (
+            f", body_effects=[{', '.join(stmt.body_effects)}]"
+            if stmt.body_effects
+            else ""
+        )
         return _with_docs(
             stmt.docs,
             indent,
             f"scoped_operation {stmt.name} [instance={stmt.instance}, "
-            f"elaborator={stmt.elaborator}, body_effects=[{effects}]]",
+            f"elaborator={stmt.elaborator}{effects}]",
         )
     if isinstance(stmt, QiecEffectLawDecl):
         lines = _doc_lines(stmt.docs, indent)
@@ -2041,10 +2061,17 @@ def _emit_qiec_pattern_synonym(decl: QiecPatternSynonymDecl, indent: int) -> str
 
 
 def _emit_qiec_computation_decl(decl: QiecComputationDecl, indent: int) -> str:
-    parameters = ", ".join(
+    rendered = [
         f"{parameter.name} : {_emit_qiec_type(parameter.type_expr)}"
         for parameter in decl.parameters
-    )
+    ]
+    for binder in sorted(decl.module_parameters, key=lambda item: item.position):
+        text = f"module {binder.name} : {binder.signature}" + "".join(
+            f" with family {item.name} = {_emit_qiec_type(item.type_expr)}"
+            for item in binder.constraints
+        )
+        rendered.insert(binder.position, "{" + text + "}" if binder.implicit else text)
+    parameters = ", ".join(rendered)
     head = f"define {decl.name}{_emit_qiec_telescope(decl.binders)}"
     head += f"({parameters}) : {_emit_qiec_type(decl.result_type)}"
     head += f" {_emit_qiec_row(decl.effects)} ="
@@ -2052,6 +2079,93 @@ def _emit_qiec_computation_decl(decl: QiecComputationDecl, indent: int) -> str:
     lines.append(f"{_pad(indent)}{head}")
     lines.extend(_emit_qiec_computation(decl.body, indent + 1))
     return "\n".join(lines)
+
+
+def _emit_signature_expr(signature: SignatureExpr) -> str:
+    return signature.base + "".join(
+        f" with family {item.name} = {_emit_qiec_type(item.type_expr)}"
+        for item in signature.constraints
+    )
+
+
+def _emit_module_expr(expr: ModuleExpr) -> str:
+    if isinstance(expr, ModulePath):
+        return expr.name
+    if isinstance(expr, ModuleApplication):
+        arguments = ", ".join(_emit_module_expr(item) for item in expr.arguments)
+        return f"{expr.functor}({arguments})"
+    if isinstance(expr, ModuleSeal):
+        inner = _emit_module_expr(expr.module)
+        if isinstance(expr.module, ModuleSeal):
+            inner = f"({inner})"
+        return f"{inner} :> {_emit_signature_expr(expr.signature)}"
+    raise EmitError(f"emit: unknown module expression {type(expr).__name__!r}")
+
+
+def _emit_module_decl(decl: ModuleDecl, indent: int, prefix: str = "") -> str:
+    head = f"{prefix}module {decl.name}"
+    if decl.parameters:
+        head += "(" + ", ".join(
+            f"{item.name} : {_emit_signature_expr(item.signature)}"
+            for item in decl.parameters
+        ) + ")"
+    if decl.signature is not None:
+        head += (" :> " if decl.sealed else " : ") + _emit_signature_expr(decl.signature)
+    lines = _doc_lines(decl.docs, indent)
+    if decl.definition is not None:
+        lines.append(f"{_pad(indent)}{head} = {_emit_module_expr(decl.definition)}")
+        return "\n".join(lines)
+    if not decl.body:
+        raise EmitError(f"emit: module {decl.name!r} has neither a body nor a definition")
+    lines.append(f"{_pad(indent)}{head}")
+    lines.extend(_emit_statement(item, indent + 1) for item in decl.body)
+    return "\n".join(lines)
+
+
+def _emit_module_language(stmt: Statement, indent: int) -> str:
+    if isinstance(stmt, SignatureDecl):
+        lines = _doc_lines(stmt.docs, indent)
+        if stmt.definition is not None:
+            lines.append(
+                f"{_pad(indent)}signature {stmt.name} = "
+                f"{_emit_signature_expr(stmt.definition)}"
+            )
+            return "\n".join(lines)
+        if not stmt.items:
+            raise EmitError(f"emit: signature {stmt.name!r} has no items")
+        lines.append(f"{_pad(indent)}signature {stmt.name}")
+        lines.extend(_emit_statement(item, indent + 1) for item in stmt.items)
+        return "\n".join(lines)
+    if isinstance(stmt, ModuleDecl):
+        return _emit_module_decl(stmt, indent)
+    if isinstance(stmt, ImplicitDecl):
+        return _emit_module_decl(stmt.declaration, indent, "implicit ")
+    if isinstance(stmt, QiecFamilySpec):
+        head = f"family {stmt.name}{_emit_qiec_telescope(stmt.parameters)}"
+        head += _emit_qiec_index_telescope(stmt.indices)
+        head += f" : {_emit_qiec_kind(stmt.result_kind)}"
+        if stmt.definition is not None:
+            head += f" = {_emit_qiec_type(stmt.definition)}"
+        return _with_docs(stmt.docs, indent, head)
+    if isinstance(stmt, QiecComputationSpec):
+        parameters = ", ".join(
+            f"{parameter.name} : {_emit_qiec_type(parameter.type_expr)}"
+            for parameter in stmt.parameters
+        )
+        return _with_docs(
+            stmt.docs,
+            indent,
+            f"define {stmt.name}{_emit_qiec_telescope(stmt.binders)}({parameters}) : "
+            f"{_emit_qiec_type(stmt.result_type)} {_emit_qiec_row(stmt.effects)}",
+        )
+    if isinstance(stmt, DeductionSpec):
+        return _with_docs(
+            stmt.docs,
+            indent,
+            f"deduction {stmt.name} : {_emit_object_expr(stmt.domain)} -> "
+            f"{_emit_object_expr(stmt.codomain)}",
+        )
+    raise EmitError(f"emit: unknown module-language statement {type(stmt).__name__!r}")
 
 
 def _with_docs(docs: tuple[str, ...], indent: int, text: str) -> str:
@@ -2519,7 +2633,9 @@ def _emit_theory_expr(expression: TheoryExpr, nested: bool = False) -> str:
         if expression.shared:
             text += " over " + ", ".join(expression.shared)
     else:
-        raise EmitError(f"emit: unknown theory expression {type(expression).__name__!r}")
+        raise EmitError(
+            f"emit: unknown theory expression {type(expression).__name__!r}"
+        )
     return f"({text})" if nested else text
 
 
@@ -2598,9 +2714,7 @@ def _emit_view(decl: ViewDecl, indent: int) -> str:
             f"{_emit_object_term(mapping.target)}"
         )
     if decl.assumptions:
-        lines.append(
-            f"{pad1}assume " + ", ".join(a.equation for a in decl.assumptions)
-        )
+        lines.append(f"{pad1}assume " + ", ".join(a.equation for a in decl.assumptions))
     return "\n".join(lines)
 
 
@@ -2632,7 +2746,9 @@ def _emit_model(decl: ModelDecl, indent: int) -> str:
         )
         return "\n".join(lines)
     if decl.theory is None:
-        raise EmitError(f"emit: model {decl.name!r} has neither a theory nor a construction")
+        raise EmitError(
+            f"emit: model {decl.name!r} has neither a theory nor a construction"
+        )
     lines.append(f"{_pad(indent)}model {decl.name} of {decl.theory}")
     pad1 = _pad(indent + 1)
     for interpretation in decl.interpretations:

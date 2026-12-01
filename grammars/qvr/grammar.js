@@ -812,8 +812,10 @@ module.exports = grammar({
       $.qiec_implicit_module_parameter,
     ))),
 
+    /* ``module`` starts a module parameter, so a value parameter named
+     * ``module`` is read as a name when a colon follows it. */
     qiec_value_parameter: $ => seq(
-      field('name', $.identifier),
+      field('name', choice($.identifier, alias('module', $.identifier))),
       ':',
       field('type', $._qiec_type_expr),
     ),
@@ -1832,7 +1834,7 @@ module.exports = grammar({
       $._newline,
     ),
 
-    _declaration_word: $ => alias(choice('judgment', 'notation', 'syntax', 'theory', 'view', 'model'), $.identifier),
+    _declaration_word: $ => alias(choice('judgment', 'notation', 'syntax', 'theory', 'view', 'model', 'signature', 'module', 'implicit'), $.identifier),
 
     /* ``export`` before a declaration makes it part of the module's public
      * interface; ``export import M`` re-exports what the import brings in.

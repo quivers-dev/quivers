@@ -2757,6 +2757,11 @@ class ModuleSystem:
             return
         if kind == "computation_decl":
             if mode == "checking":
+                template = self.info(self.context(identity).region)
+                for parameter in template.parameters if template is not None else ():
+                    self.parameter_signature(
+                        ParameterModule(functor=identity, name=parameter.name)
+                    )
                 self.emit(self.context(identity), mode, out, emitted)
             return
         if kind != "module_decl":
@@ -2765,6 +2770,10 @@ class ModuleSystem:
         region_info = self.info(region) if region is not None else None
         if region_info is not None and region_info.parameters:
             if mode == "checking":
+                for parameter in region_info.parameters:
+                    self.parameter_signature(
+                        ParameterModule(functor=identity, name=parameter.name)
+                    )
                 self.emit(self.context(identity), mode, out, emitted)
             return
         value = self.value(identity)
@@ -3926,3 +3935,27 @@ def _solve_binders(
     if not isinstance(specialized, QiecComputationDecl):
         raise TypeError("a specialized computation stays a computation")
     return specialized.with_(binders=kept)
+
+
+def uses_module_language(graph: ModuleGraph) -> bool:
+    """Whether a graph needs elaboration of the module language.
+
+    Parameters
+    ----------
+    graph : ModuleGraph
+        The loaded graph.
+
+    Returns
+    -------
+    bool
+        Whether some file declares a module, a signature, a computation
+        with module parameters, or a specification.
+    """
+    for identity in graph.order:
+        loaded = graph.loaded[identity]
+        if loaded.names.regions:
+            return True
+        for vid in top_level(loaded.tree):
+            if loaded.tree.kind(_unwrap(loaded.tree, vid)) in MODULE_LANGUAGE_KINDS:
+                return True
+    return False

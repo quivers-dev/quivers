@@ -1,0 +1,343 @@
+================================================================================
+Signature with abstract and manifest items
+================================================================================
+
+signature WorldModel
+    family World : Type
+    family Truth : Type = Bool
+    define holds(n : Int, w : World) : Truth !{}
+    effect Reading
+        read : Int -> Bool
+    instance reader : Reading
+    deduction G : S -> S
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (signature_decl
+    (identifier)
+    (family_spec
+      (identifier)
+      (qiec_type_kind))
+    (family_spec
+      (identifier)
+      (qiec_type_kind)
+      (qiec_type_name
+        (identifier)))
+    (computation_spec
+      (identifier)
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_type_name
+        (identifier))
+      (qiec_effect_row
+        (qiec_effect_row_literal)))
+    (effect_decl
+      (identifier)
+      (qiec_operation_decl
+        (identifier)
+        (qiec_type_name
+          (identifier))
+        (qiec_type_name
+          (identifier))))
+    (effect_instance_decl
+      (identifier)
+      (qiec_effect_ref
+        (identifier)))
+    (deduction_spec
+      (identifier)
+      (object_atom
+        (identifier))
+      (object_atom
+        (identifier)))))
+
+================================================================================
+Signature refined by sharing
+================================================================================
+
+signature BooleanWorlds = WorldModel with family Truth = Bool with family World = W.World
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (signature_decl
+    (identifier)
+    (signature_expr
+      (identifier)
+      (sharing_constraint
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (sharing_constraint
+        (identifier)
+        (qiec_type_name
+          (identifier))))))
+
+================================================================================
+Structure with ascription and sealing
+================================================================================
+
+module Boolean : WorldModel
+    export family World : Type
+        constructor Here : World
+    export define holds(n : Int, w : World) : Bool !{} =
+        return true
+
+module Hidden :> WorldModel
+    export family Truth : Type = Bool
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (module_decl
+    (identifier)
+    (signature_expr
+      (identifier))
+    (exported_decl
+      (indexed_family_decl
+        (identifier)
+        (qiec_type_kind)
+        (qiec_constructor_decl
+          (identifier)
+          (qiec_type_name
+            (identifier)))))
+    (exported_decl
+      (computation_decl
+        (identifier)
+        (qiec_value_parameter
+          (identifier)
+          (qiec_type_name
+            (identifier)))
+        (qiec_value_parameter
+          (identifier)
+          (qiec_type_name
+            (identifier)))
+        (qiec_type_name
+          (identifier))
+        (qiec_effect_row
+          (qiec_effect_row_literal))
+        (qiec_return_computation
+          (let_bool)))))
+  (module_decl
+    (identifier)
+    (signature_expr
+      (identifier))
+    (exported_decl
+      (family_spec
+        (identifier)
+        (qiec_type_kind)
+        (qiec_type_name
+          (identifier))))))
+
+================================================================================
+Functor, application, and sealing expression
+================================================================================
+
+module Discourse(G : Grammar, W : WorldModel with family Entity = G.Entity) : Out
+    export define truth(n : Int) : Bool !{} =
+        W.holds(n)
+
+module A = Discourse(lexicon.Core, Boolean)
+module B : WorldModel = (worlds.threshold :> WorldModel)
+module C = Discourse(lexicon.Core, Boolean :> WorldModel)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (module_decl
+    (identifier)
+    (module_parameter
+      (identifier)
+      (signature_expr
+        (identifier)))
+    (module_parameter
+      (identifier)
+      (signature_expr
+        (identifier)
+        (sharing_constraint
+          (identifier)
+          (qiec_type_name
+            (identifier)))))
+    (signature_expr
+      (identifier))
+    (exported_decl
+      (computation_decl
+        (identifier)
+        (qiec_value_parameter
+          (identifier)
+          (qiec_type_name
+            (identifier)))
+        (qiec_type_name
+          (identifier))
+        (qiec_effect_row
+          (qiec_effect_row_literal))
+        (qiec_call_computation
+          (identifier)
+          (let_var
+            (identifier))))))
+  (module_decl
+    (identifier)
+    (module_application
+      (identifier)
+      (module_path
+        (identifier))
+      (module_path
+        (identifier))))
+  (module_decl
+    (identifier)
+    (signature_expr
+      (identifier))
+    (module_paren
+      (module_seal
+        (module_path
+          (identifier))
+        (signature_expr
+          (identifier)))))
+  (module_decl
+    (identifier)
+    (module_application
+      (identifier)
+      (module_path
+        (identifier))
+      (module_seal
+        (module_path
+          (identifier))
+        (signature_expr
+          (identifier))))))
+
+================================================================================
+Implicit module instance
+================================================================================
+
+implicit module LogProb : Semiring with family T = Real = semirings.log_prob
+
+export implicit module Pairs(A : Semiring, B : Semiring) : Semiring
+    export family T : Type = Real
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (implicit_decl
+    (module_decl
+      (identifier)
+      (signature_expr
+        (identifier)
+        (sharing_constraint
+          (identifier)
+          (qiec_type_name
+            (identifier))))
+      (module_path
+        (identifier))))
+  (exported_decl
+    (implicit_decl
+      (module_decl
+        (identifier)
+        (module_parameter
+          (identifier)
+          (signature_expr
+            (identifier)))
+        (module_parameter
+          (identifier)
+          (signature_expr
+            (identifier)))
+        (signature_expr
+          (identifier))
+        (exported_decl
+          (family_spec
+            (identifier)
+            (qiec_type_kind)
+            (qiec_type_name
+              (identifier))))))))
+
+================================================================================
+Module parameters of computations
+================================================================================
+
+define quote(module D : Reader, item : D.Item) : String !{} =
+    D.label(item)
+
+define total({module S : Semiring}, x : S.T, y : S.T) : S.T !{} =
+    S.plus(x, y)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_module_parameter
+      (identifier)
+      (signature_expr
+        (identifier)))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_call_computation
+      (identifier)
+      (let_var
+        (identifier))))
+  (computation_decl
+    (identifier)
+    (qiec_implicit_module_parameter
+      (identifier)
+      (signature_expr
+        (identifier)))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_call_computation
+      (identifier)
+      (let_var
+        (identifier))
+      (let_var
+        (identifier)))))
+
+================================================================================
+Words of the module language as names
+================================================================================
+
+define module(signature : Int, implicit : Int) : Int !{} =
+    return signature + implicit
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_binop
+        (let_var
+          (identifier))
+        (let_var
+          (identifier))))))
