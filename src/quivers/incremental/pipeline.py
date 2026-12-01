@@ -26,11 +26,15 @@ to a module's private body re-runs that module's ``check`` and stops at its
 ``interface`` (early cutoff): no dependent is checked again. Elaboration
 needs every body and runs on the flat program; its result is persisted in
 the store, so a later process reuses the checked module (and the deductions
-compiled into it) for an unchanged program without elaborating again.
+compiled into it) for an unchanged program without elaborating again. The
+checked meta-phase library persists in the same store
+([`persisting_meta_library`][quivers.dsl.meta.phase.persisting_meta_library]),
+so a later process elaborating a changed program does not check it again.
 """
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
 
 import didactic.api as dx
@@ -63,6 +67,7 @@ from quivers.dsl.parser.scopes import FileNames
 from quivers.dsl.qiec_tooling import analyze_module
 from quivers.incremental.identity import IdentityError
 from quivers.incremental.queries import Input, Query, QueryCodec, QueryEngine
+from quivers.dsl.meta import persisting_meta_library
 from quivers.incremental.store import ArtifactStore
 from quivers.qiec.content_hash import ModuleHashes, content_digest, module_hashes
 from quivers.qiec.effects import ComputationType
@@ -609,12 +614,14 @@ class ModuleBuild:
             QIEC module.
         """
         flat = self.program.get(key)
-        analysis = analyze_module(
-            flat.module,
-            module_name=key,
-            file_path=self.sources.get(key).label,
-            compile_categorical=False,
-        )
+        store = self.engine.store
+        with nullcontext() if store is None else persisting_meta_library(store):
+            analysis = analyze_module(
+                flat.module,
+                module_name=key,
+                file_path=self.sources.get(key).label,
+                compile_categorical=False,
+            )
         if analysis.qiec_diagnostics:
             diagnostic = analysis.qiec_diagnostics[0]
             raise IdentityError(f"{key}: [{diagnostic.code}] {diagnostic.message}")

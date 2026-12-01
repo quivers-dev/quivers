@@ -101,7 +101,8 @@ A meta computation may refuse with a message through the prelude's `refusal` ins
 
 Every generated declaration records its provenance: the generator, its location, the splice site,
 and a [content digest](../../semantics/content-identity.md) of kind `meta-provenance` (a
-BLAKE3 digest in the release's content-hash domain) of the meta inputs it depends on, namely the meta-phase library, the source of every
+BLAKE3 digest in the content-hash domain) of the meta inputs it depends on, namely the
+meta-phase library, the source of every
 module meta declaration the generator reached, the generator's arguments (or a family's
 description), and the declaration itself. Positions and comments enter none of these, so moving
 code leaves the digest unchanged and changing any meta input changes it.
@@ -187,7 +188,9 @@ $quote_naturality("Core.Item", "Ext.Item", "Category")
 splices the property `reification of Core.Item is natural along its inclusion into Ext.Item`,
 `forall (x : Core.Item)`, expecting `Category.eq(Core.Item.quote(x), Ext.Item.quote(Core.Item.include(x)))`.
 `qvr test` checks it like any [property](testing.md#properties); an inclusion that sends a core
-constructor elsewhere than its image fails it.
+constructor elsewhere than its image fails it. `qvr test` runs a module's meta phase before it
+collects the tests, so every property a splice generates is run and reported with the
+hand-written ones, and a meta phase that fails is reported as the module's error.
 
 ## Descriptions
 
@@ -237,6 +240,14 @@ ordinary QVR in the same library, so they read as examples of the protocol
 
 These names are in scope in the meta phase of every module, so a module declaration may not reuse
 one there (`qiec-meta-name`).
+
+The prelude and the deriving handlers are checked once per process. Inside a
+[`persisting_meta_library`][quivers.dsl.meta.persisting_meta_library] block, the checked library is
+also kept in an [artifact store](../../guide/incremental.md), under the namespace `meta-library`
+and a key that digests the library's sources and the
+[engine identity][quivers.incremental.engine.engine_identity], so a later process with the same
+store reads it instead of checking it again, and an edited library or a different engine misses.
+A [`ModuleBuild`][quivers.incremental.pipeline.ModuleBuild] with a store persists it in that store.
 
 ## Meta imports
 

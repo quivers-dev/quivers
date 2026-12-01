@@ -7,6 +7,8 @@ declarations it generates are spliced into the run-time module and checked
 like hand-written ones.
 
 * `expand_meta` runs the meta phase of a parsed module.
+* `persisting_meta_library` keeps the checked library in an artifact store,
+  so a later process reuses it.
 * `quivers.dsl.meta.reflect` relates checked families, quoted syntax, and
   source syntax.
 * `quivers.dsl.meta.universe` builds and reads meta-phase values.
@@ -24,12 +26,16 @@ from quivers.dsl.meta.library import (
     meta_library,
 )
 from quivers.dsl.meta.phase import (
+    LIBRARY_NAMESPACE,
     META_FUEL,
     GeneratedDeclaration,
     MetaExpansion,
     StaticAssertion,
+    checked_library,
     expand_meta,
     has_meta_surface,
+    library_key,
+    persisting_meta_library,
 )
 from quivers.dsl.meta.provenance import (
     MetaProvenance,
@@ -59,6 +65,7 @@ from quivers.dsl.meta.universe import (
 __all__ = [
     "LIBRARY_DIRECTORY",
     "LIBRARY_FILES",
+    "LIBRARY_NAMESPACE",
     "META_FUEL",
     "SCALAR_TYPES",
     "GeneratedDeclaration",
@@ -72,11 +79,14 @@ __all__ = [
     "StaticAssertion",
     "SyntaxValue",
     "canonical_syntax",
+    "checked_library",
     "declared_names",
     "describe_family",
     "expand_meta",
     "has_meta_surface",
+    "library_key",
     "meta_library",
+    "persisting_meta_library",
     "provenance_digest",
     "read_bool",
     "read_declarations",

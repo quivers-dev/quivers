@@ -10,9 +10,9 @@ from quivers.dsl.emit import module_to_source
 from quivers.dsl.meta import expand_meta, meta_library, provenance_digest
 from quivers.dsl.meta.library import LIBRARY_DIRECTORY, LIBRARY_FILES
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.qiec.content_hash import tagged_digest
+from quivers.qiec.content_hash import CoreJson, tagged_digest
 
-from tests.dsl.meta._support import compile_source, run
+from tests.dsl.meta._support import as_int, compile_source, run
 
 SQUARE = """meta define square(x : Int) : Int !{} =
     return x * x
@@ -113,7 +113,7 @@ define uses : Int !{} =
 
 def test_a_splice_generates_a_checked_declaration() -> None:
     module = compile_source(SQUARE + "\n" + GENERATOR)
-    assert int(run(module, "uses")) == 42
+    assert as_int(run(module, "uses")) == 42
     assert all(item.name != "square" for item in module.computations)
 
 
@@ -239,5 +239,7 @@ def test_provenance_digests_are_tagged_content_digests() -> None:
         != expected
     )
     library = meta_library()
-    sources = {name: (LIBRARY_DIRECTORY / name).read_text() for name in LIBRARY_FILES}
+    sources: dict[str, CoreJson] = {
+        name: (LIBRARY_DIRECTORY / name).read_text() for name in LIBRARY_FILES
+    }
     assert library.digest == tagged_digest("meta-library", sources)

@@ -9,11 +9,19 @@ import torch
 
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.evaluator import RuntimeConstructor
+from quivers._values import HeldValue
 from quivers.qiec.execution import run_named
+from quivers.qiec.module import QiecModule
 from quivers.qiec.kinds import UserIndexSort
-from quivers.qiec.types import INT, IndexConstructor, IndexLiteral, TypeApplication
+from quivers.qiec.types import (
+    INT,
+    IndexConstructor,
+    IndexLiteral,
+    StaticArgument,
+    TypeApplication,
+)
 
-from tests.dsl.meta._support import ValueSampler, compile_source, plain, run
+from tests.dsl.meta._support import ValueSampler, as_int, compile_source, plain, run
 
 SAMPLES = 120
 """Random pairs each property is checked on."""
@@ -169,9 +177,9 @@ def test_derived_eq_agrees_with_the_hand_written_one(terms) -> None:
 def test_derived_ord_agrees_with_the_hand_written_one(terms) -> None:
     signs = set()
     for x, y in _term_pairs(terms):
-        derived = int(run(terms, "Term.ord", x, y))
-        assert derived == int(run(terms, "term_ord", x, y))
-        assert -derived == int(run(terms, "Term.ord", y, x))
+        derived = as_int(run(terms, "Term.ord", x, y))
+        assert derived == as_int(run(terms, "term_ord", x, y))
+        assert -derived == as_int(run(terms, "Term.ord", y, x))
         assert (derived == 0) == bool(run(terms, "Term.eq", x, y))
         signs.add(derived)
     assert signs == {-1, 0, 1}
@@ -179,10 +187,10 @@ def test_derived_ord_agrees_with_the_hand_written_one(terms) -> None:
 
 def test_derived_hash_agrees_with_the_hand_written_one(terms) -> None:
     for x, y in _term_pairs(terms):
-        derived = int(run(terms, "Term.hash", x))
-        assert derived == int(run(terms, "term_hash", x))
+        derived = as_int(run(terms, "Term.hash", x))
+        assert derived == as_int(run(terms, "term_hash", x))
         if bool(run(terms, "Term.eq", x, y)):
-            assert derived == int(run(terms, "Term.hash", y))
+            assert derived == as_int(run(terms, "Term.hash", y))
 
 
 def test_derived_show_agrees_with_the_hand_written_one(terms) -> None:
@@ -192,7 +200,9 @@ def test_derived_show_agrees_with_the_hand_written_one(terms) -> None:
 
 def test_derived_fold_agrees_with_hand_written_recursion(terms) -> None:
     for x, _ in _term_pairs(terms):
-        assert int(run(terms, "size_by_fold", x)) == int(run(terms, "term_size", x))
+        assert as_int(run(terms, "size_by_fold", x)) == as_int(
+            run(terms, "term_size", x)
+        )
 
 
 VECTORS = """index Nat = Z | S(Nat)
@@ -295,7 +305,12 @@ def _vector(module, values: list[int]):
     return value, length(len(values))
 
 
-def _call(module, name, statics, *arguments):
+def _call(
+    module: QiecModule,
+    name: str,
+    statics: tuple[StaticArgument, ...],
+    *arguments: HeldValue,
+) -> HeldValue:
     return run_named(module, name, tuple(arguments), static_arguments=statics).value
 
 
@@ -316,10 +331,10 @@ def test_derived_operations_on_an_indexed_family_agree(vectors) -> None:
         y, k = _vector(vectors, right)
         same = bool(_call(vectors, "Vec.eq", (n, k), x, y))
         assert same == bool(_call(vectors, "vec_eq", (n, k), x, y)) == (left == right)
-        order = int(_call(vectors, "Vec.ord", (n, k), x, y))
-        assert order == int(_call(vectors, "vec_ord", (n, k), x, y))
+        order = as_int(_call(vectors, "Vec.ord", (n, k), x, y))
+        assert order == as_int(_call(vectors, "vec_ord", (n, k), x, y))
         assert order == (left > right) - (left < right)
-        assert int(_call(vectors, "Vec.hash", (n,), x)) == int(
+        assert as_int(_call(vectors, "Vec.hash", (n,), x)) == as_int(
             _call(vectors, "vec_hash", (n,), x)
         )
         assert _call(vectors, "Vec.show", (n,), x) == _call(
@@ -441,10 +456,14 @@ def test_derived_operations_on_a_parametric_family_agree(pairs) -> None:
         )
         x, y = _pair(pairs, left), _pair(pairs, right)
         assert bool(run(pairs, "derived_eq", x, y)) == bool(run(pairs, "pair_eq", x, y))
-        assert int(run(pairs, "derived_ord", x, y)) == int(run(pairs, "pair_ord", x, y))
-        assert int(run(pairs, "derived_hash", x)) == int(run(pairs, "pair_hash", x))
+        assert as_int(run(pairs, "derived_ord", x, y)) == as_int(
+            run(pairs, "pair_ord", x, y)
+        )
+        assert as_int(run(pairs, "derived_hash", x)) == as_int(
+            run(pairs, "pair_hash", x)
+        )
         assert run(pairs, "derived_show", x) == run(pairs, "pair_show", x)
-        assert int(run(pairs, "derived_sum", x)) == int(run(pairs, "pair_sum", x))
+        assert as_int(run(pairs, "derived_sum", x)) == as_int(run(pairs, "pair_sum", x))
 
 
 def test_an_instance_at_a_parametric_field_type_is_passed_along(pairs) -> None:
@@ -534,7 +553,7 @@ define five : Int !{} =
 
 def test_a_deriving_handler_written_in_qvr_derives() -> None:
     module = compile_source(SIZE)
-    assert int(run(module, "five")) == 5
+    assert as_int(run(module, "five")) == 5
     assert all(item.name not in ("Size", "size_fields") for item in module.computations)
 
 
@@ -577,9 +596,9 @@ def test_a_derived_generator_is_deterministic_bounded_and_varied() -> None:
     drawn = [plain(run(module, "draw", 3, seed)) for seed in range(40)]
     assert drawn == [plain(run(module, "draw", 3, seed)) for seed in range(40)]
     assert len(set(map(repr, drawn))) > 10
-    depths = {int(run(module, "drawn_depth", 3, seed)) for seed in range(40)}
+    depths = {as_int(run(module, "drawn_depth", 3, seed)) for seed in range(40)}
     assert depths <= {1, 2, 3, 4} and len(depths) > 1
-    assert {int(run(module, "drawn_depth", 0, seed)) for seed in range(20)} == {1}
+    assert {as_int(run(module, "drawn_depth", 0, seed)) for seed in range(20)} == {1}
     assert plain(run(module, "boxed", 5)) == plain(run(module, "boxed", 5))
 
 

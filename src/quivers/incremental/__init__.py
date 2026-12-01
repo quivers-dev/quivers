@@ -10,8 +10,12 @@ Three layers share one project cache directory:
 - [`FitCache`][quivers.incremental.fits.FitCache]: fits and runs keyed by
   content hashes, so a refactor that leaves the checked core unchanged
   reuses an earlier fit.
+
+Every key that depends on the engine includes
+[`engine_identity`][quivers.incremental.engine.engine_identity].
 """
 
+from quivers.incremental.engine import engine_identity
 from quivers.incremental.queries import (
     Input,
     Query,
@@ -49,5 +53,6 @@ __all__ = [
     "StoreUsage",
     "bytes_fingerprint",
     "default_cache_directory",
+    "engine_identity",
     "find_project_root",
 ]

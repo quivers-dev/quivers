@@ -35,13 +35,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import json
 from pathlib import Path
-import platform
 from typing import Literal, Protocol, cast
 
 import didactic.api as dx
 import torch
 
-from quivers import __version__
+from quivers.incremental.engine import engine_identity
 from quivers.incremental.identity import statements_digest
 from quivers.incremental.store import ArtifactStore
 from quivers.modeling._artifact_codec import ArtifactFactory, _Codec
@@ -50,7 +49,6 @@ from quivers.modeling.model import InferenceMethod, Model, ModelFit
 from quivers.inference import PriorMode
 from quivers.modeling.refit import SnapshotPolicy
 from quivers.qiec.content_hash import (
-    CONTENT_HASH_FORMAT,
     CoreJson,
     ModuleContent,
     content_digest,
@@ -58,7 +56,6 @@ from quivers.qiec.content_hash import (
 )
 from quivers.qiec.entries import HostValue, invoke_entry
 from quivers.qiec.execution import RuntimeConfiguration
-from quivers.qiec.identifiers import QIEC_ABI
 from quivers.qiec.module import QiecModule
 from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.serialization import JsonValue
@@ -219,31 +216,6 @@ class CachedRun(dx.Model):
     key: str
     hit: bool
     payload: JsonValue = dx.field(opaque=True)
-
-
-def engine_identity() -> str:
-    """The digest of the engine that computes fits and runs.
-
-    Returns
-    -------
-    str
-        The digest of the quivers version, the kernel ABI, the content-hash
-        format, the torch version, the Python implementation and version, and
-        the operating system and machine. A result computed under any other
-        engine is not reused, since floating-point results may differ.
-    """
-    return tagged_digest(
-        "engine",
-        {
-            "quivers": __version__,
-            "qiec_abi": QIEC_ABI,
-            "content_hash": CONTENT_HASH_FORMAT,
-            "torch": torch.__version__,
-            "python": f"{platform.python_implementation()} {platform.python_version()}",
-            "system": platform.system(),
-            "machine": platform.machine(),
-        },
-    )
 
 
 def _encoded_digest(codec: _Codec, encoded: JsonValue) -> str:
@@ -818,6 +790,5 @@ __all__ = [
     "ExternalValue",
     "FitKind",
     "KeyedDigest",
-    "engine_identity",
     "value_digest",
 ]

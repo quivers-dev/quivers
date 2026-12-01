@@ -22,11 +22,12 @@ refused with the code ``qiec-phase``.
 
 from __future__ import annotations
 
-import hashlib
 import re
 from collections import OrderedDict
-from functools import cache
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
 
 import didactic.api as dx
 import torch
@@ -96,12 +97,16 @@ from quivers.dsl.meta.reflect import (
 )
 from quivers.dsl.meta.universe import MetaUniverse, MetaValueError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.incremental.engine import engine_identity
+from quivers.incremental.store import ArtifactStore
 from quivers.qiec.canonical import BUILTIN_TYPE_CONSTRUCTORS
+from quivers.qiec.content_hash import tagged_digest
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import EvaluationError, Evaluator, RuntimeConstructor
 from quivers.qiec.execution import run_named
 from quivers.qiec.module import QiecModule
 from quivers.qiec.names import MODULE_SEPARATOR, member_name
+from quivers.qiec.serialization import dumps, loads
 from quivers.qiec.terms import Bind, PrimitiveApplication, Return
 from quivers.qiec.identifiers import FamilyId
 
@@ -1791,9 +1796,129 @@ meta module.
 """
 
 
-@cache
-def _checked_library() -> QiecModule:
-    """The meta-phase library, checked once per process.
+LIBRARY_NAMESPACE = "meta-library"
+"""The store namespace of checked meta-phase libraries."""
+
+_LIBRARY_STORE: ContextVar[ArtifactStore | None] = ContextVar(
+    "meta_library_store", default=None
+)
+_LIBRARY_CHECKS: dict[str, QiecModule] = {}
+_LIBRARY_PERSISTED: set[tuple[Path, str]] = set()
+
+
+@contextmanager
+def persisting_meta_library(store: ArtifactStore) -> Iterator[ArtifactStore]:
+    """Persist the checked meta-phase library in a store while in the block.
+
+    Every meta phase run inside the block reads the checked library from the
+    store, or checks it and writes it there, so a later process with the same
+    store reuses it instead of checking it again.
+
+    Parameters
+    ----------
+    store : ArtifactStore
+        The store, usually the project's (`ArtifactStore.for_project`).
+
+    Yields
+    ------
+    ArtifactStore
+        The store.
+    """
+    token = _LIBRARY_STORE.set(store)
+    try:
+        yield store
+    finally:
+        _LIBRARY_STORE.reset(token)
+
+
+def library_key() -> str:
+    """The store key of the checked meta-phase library.
+
+    Returns
+    -------
+    str
+        The content-hash-domain digest, of kind ``meta-library-check``, of the
+        library's source digest and the engine identity
+        (`quivers.incremental.engine.engine_identity`), so an edit to the
+        library or a different engine misses every earlier entry.
+    """
+    return tagged_digest(
+        "meta-library-check",
+        {"library": meta_library().digest, "engine": engine_identity()},
+    )
+
+
+def checked_library(store: ArtifactStore | None = None) -> QiecModule:
+    """The meta-phase library, checked once per process and per store.
+
+    Parameters
+    ----------
+    store : ArtifactStore | None
+        Where the checked library persists across processes; the store of
+        the enclosing `persisting_meta_library` block when ``None``, and the
+        process alone outside any block.
+
+    Returns
+    -------
+    QiecModule
+        The library alone, checked under `META_MODULE`.
+
+    Raises
+    ------
+    StoreError
+        If the store's entry does not match its recorded digest.
+    TypeError
+        If the store's entry holds something other than a QIEC module.
+    """
+    store = store if store is not None else _LIBRARY_STORE.get()
+    key = library_key()
+    checked = _LIBRARY_CHECKS.get(key)
+    if checked is None and store is not None:
+        payload = store.get(LIBRARY_NAMESPACE, key)
+        if payload is not None:
+            checked = _decode_library(payload)
+            _LIBRARY_PERSISTED.add((store.root, key))
+    if checked is None:
+        checked = _check_library()
+    _LIBRARY_CHECKS[key] = checked
+    if store is not None and (store.root, key) not in _LIBRARY_PERSISTED:
+        if store.get(LIBRARY_NAMESPACE, key) is None:
+            store.put(
+                LIBRARY_NAMESPACE,
+                key,
+                dumps(checked).encode("utf-8"),
+                label="checked meta-phase library",
+            )
+        _LIBRARY_PERSISTED.add((store.root, key))
+    return checked
+
+
+def _decode_library(payload: bytes) -> QiecModule:
+    """Read a persisted checked library.
+
+    Parameters
+    ----------
+    payload : bytes
+        Its qiec-json text.
+
+    Returns
+    -------
+    QiecModule
+        The checked library.
+
+    Raises
+    ------
+    TypeError
+        If the payload holds something other than a QIEC module.
+    """
+    module = loads(payload)
+    if not isinstance(module, QiecModule):
+        raise TypeError("a persisted meta-phase library is not a QIEC module")
+    return module
+
+
+def _check_library() -> QiecModule:
+    """Check the meta-phase library.
 
     Returns
     -------
@@ -1801,7 +1926,7 @@ def _checked_library() -> QiecModule:
         The library alone, checked under `META_MODULE`.
     """
     library = meta_library()
-    checked = (
+    return (
         lowering.QvrQiecLowerer()
         .check(
             lowering.QvrQiecSource(
@@ -1812,7 +1937,6 @@ def _checked_library() -> QiecModule:
         )
         .module
     )
-    return checked
 
 
 def _check_meta_module(module: Module, *, file_path: str) -> QiecModule:
@@ -1837,9 +1961,15 @@ def _check_meta_module(module: Module, *, file_path: str) -> QiecModule:
     QiecModule
         The checked meta module.
     """
-    key = hashlib.sha256(
-        "\0".join((file_path, canonical_syntax(module))).encode("utf-8")
-    ).hexdigest()
+    library = checked_library()
+    key = tagged_digest(
+        "meta-module-check",
+        {
+            "library": library_key(),
+            "file": file_path,
+            "module": canonical_syntax(module),
+        },
+    )
     cached = _CHECKED_META.get(key)
     if cached is not None:
         _CHECKED_META.move_to_end(key)
@@ -1851,7 +1981,7 @@ def _check_meta_module(module: Module, *, file_path: str) -> QiecModule:
                 syntax=lowering.qiec_projection(module),
                 module_name=META_MODULE,
                 file_path=file_path,
-                prechecked=_checked_library(),
+                prechecked=library,
             )
         )
         .module
@@ -2156,10 +2286,14 @@ def _explain(checked: QiecModule, universe: MetaUniverse, wrapper: str) -> str:
 
 
 __all__ = [
+    "LIBRARY_NAMESPACE",
     "META_FUEL",
     "GeneratedDeclaration",
     "MetaExpansion",
     "StaticAssertion",
+    "checked_library",
     "expand_meta",
     "has_meta_surface",
+    "library_key",
+    "persisting_meta_library",
 ]

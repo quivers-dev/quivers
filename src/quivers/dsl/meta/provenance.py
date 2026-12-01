@@ -86,9 +86,7 @@ def provenance_digest(
     )
 
 
-type SyntaxValue = (
-    dx.Model | tuple[SyntaxValue, ...] | str | int | float | bool | None
-)
+type SyntaxValue = dx.Model | tuple[SyntaxValue, ...] | str | int | float | bool | None
 """A syntax node, a tuple of them, or a leaf of a syntax tree."""
 
 _POSITION_FIELDS = frozenset({"line", "col", "docs"})

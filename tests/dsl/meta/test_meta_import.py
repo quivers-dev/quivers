@@ -7,6 +7,8 @@ import pytest
 from quivers.dsl import loads
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
+from tests.dsl.meta._support import as_int
+
 HELPERS = {
     "tools.arith": """export define double(x : Int) : Int !{} =
     let y <- tools.base.twice(x)
@@ -35,6 +37,7 @@ define uses(x : Int) : Int !{} =
 
 def test_meta_imported_code_runs_in_the_meta_phase_only() -> None:
     program = loads(META_USE, modules=HELPERS)
+    assert program.qiec is not None
     names = {item.name for item in program.qiec.computations}
     assert "uses" in names
     assert not any(
@@ -74,4 +77,4 @@ define uses(x : Int) : Int !{} =
     return y
 """
     program = loads(source, modules=HELPERS)
-    assert int(program.run("uses", 5).value) == 10
+    assert as_int(program.run("uses", 5).value) == 10

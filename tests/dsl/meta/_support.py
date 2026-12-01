@@ -6,6 +6,7 @@ import random
 
 import torch
 
+from quivers._values import HeldValue
 from quivers.dsl import parse
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
@@ -33,7 +34,7 @@ def compile_source(source: str, *, file_path: str = "test.qvr") -> QiecModule:
     return lower_qvr_to_qiec(parse(source, file_path=file_path), file_path=file_path)
 
 
-def run(module: QiecModule, name: str, *arguments: object) -> object:
+def run(module: QiecModule, name: str, *arguments: HeldValue) -> HeldValue:
     """Run a computation on the reference machine.
 
     Parameters
@@ -42,28 +43,28 @@ def run(module: QiecModule, name: str, *arguments: object) -> object:
         The checked module.
     name : str
         The computation.
-    *arguments : object
+    *arguments : HeldValue
         Its arguments.
 
     Returns
     -------
-    object
+    HeldValue
         Its value.
     """
     return run_named(module, name, tuple(arguments)).value
 
 
-def plain(value: object) -> object:
+def plain(value: HeldValue) -> HeldValue:
     """A value of the reference machine as nested host data, for comparison.
 
     Parameters
     ----------
-    value : object
+    value : HeldValue
         A constructor value, string, or scalar tensor.
 
     Returns
     -------
-    object
+    HeldValue
         ``(constructor id, fields...)`` tuples, strings, and Python scalars.
     """
     if isinstance(value, RuntimeConstructor):
@@ -72,6 +73,30 @@ def plain(value: object) -> object:
         return value.item()
     if isinstance(value, tuple):
         return tuple(plain(item) for item in value)
+    return value
+
+
+def as_int(value: HeldValue) -> int:
+    """An integer result of the reference machine as a Python integer.
+
+    Parameters
+    ----------
+    value : HeldValue
+        A scalar integer tensor or a Python integer.
+
+    Returns
+    -------
+    int
+        The integer.
+
+    Raises
+    ------
+    AssertionError
+        If the value is not an integer.
+    """
+    if isinstance(value, torch.Tensor):
+        value = value.item()
+    assert isinstance(value, int) and not isinstance(value, bool), value
     return value
 
 
@@ -145,7 +170,7 @@ class ValueSampler:
             for field in constructor.fields
         )
 
-    def _field(self, type_: TypeExpr, depth: int) -> object:
+    def _field(self, type_: TypeExpr, depth: int) -> HeldValue:
         if type_ == INT:
             return torch.tensor(self.random.randint(-3, 3), dtype=torch.int64)
         if type_ == BOOL:
