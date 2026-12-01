@@ -223,6 +223,7 @@ nav:
         - Generated computation graphs: reference/qvr/generated-computations.md
       - Execution and targets:
         - Execution and tooling: reference/qvr/execution-and-tooling.md
+        - Tests, properties, and examples: reference/qvr/testing.md
         - Transpilation support: transpile-support.md
   - Semantics:
     - Overview: semantics/index.md
@@ -239,6 +240,7 @@ nav:
     - Effects and type classes: semantics/effects.md
     - The program-shape protocol: semantics/program-theory.md
     - Typing and checking: semantics/typing.md
+    - Tests and exact evaluation: semantics/testing.md
     - Implementation correspondence and limits: semantics/adequacy.md
     - Transpilation architecture: semantics/transpile-architecture.md
     - Transpilation correctness:
@@ -331,6 +333,7 @@ nav:
     - Core:
       - Overview: api/core/objects.md
       - Algebras: api/core/algebras.md
+      - Rational algebra: api/core/rational.md
       - Laws: api/core/laws.md
       - Spanning trees: api/core/spanning.md
       - Carriers: api/core/carriers.md
@@ -504,6 +507,12 @@ nav:
       - Plate diagram renderers: api/analysis/plate_render.md
       - Scope Inspection: api/analysis/scope.md
     - Program: api/program.md
+    - Testing:
+      - Runner: api/testing/index.md
+      - Terms and values: api/testing/terms.md
+      - Generators and shrinking: api/testing/generators.md
+      - Mutation testing: api/testing/mutation.md
+      - Content hashes and caching: api/testing/cache.md
     - Effects:
       - Overview: api/effects/index.md
       - Handler base: api/effects/base.md
@@ -550,6 +559,7 @@ nav:
       - Families: api/qiec/families.md
       - Primitives: api/qiec/primitives.md
       - Numbers: api/qiec/numbers.md
+      - Exact numbers: api/qiec/exact.md
       - Scopes: api/qiec/scope.md
       - Distributions: api/qiec/distributions.md
       - Reference families: api/qiec/reference_families.md

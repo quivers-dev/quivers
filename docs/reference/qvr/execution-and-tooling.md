@@ -120,6 +120,17 @@ It returns an [`EntryRun`][quivers.qiec.entries.EntryRun]. Numeric values and th
 remain tensors. The trace holds the events that `qvr run --trace` prints. The `to_data()` method
 converts the tensors to plain data for the payload that `qvr run --json` prints.
 
+## Test a module
+
+`qvr test` runs the [`test`, `property` and `example` declarations](testing.md) a module states
+beside its code, by default exactly over the rationals:
+
+```bash
+qvr test model.qvr
+qvr test --json models/
+qvr test --mutate grammar.qvr
+```
+
 ## Execution controls
 
 | Option | Meaning |

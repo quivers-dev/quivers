@@ -351,7 +351,13 @@ class RealGenerator:
         )
 
     def shrink(self, value: TestValue) -> Iterator[TestValue]:
-        """``0``, the absolute value, the integer part, simpler fractions, halves.
+        """Simpler rationals: smaller denominators, then smaller numerators.
+
+        Every candidate ``p'/q'`` of ``p/q`` is smaller in the well-founded
+        order of ``(q, |p|, p < 0)``: ``0``, the absolute value of a
+        negative, the integer part and the nearest fractions of smaller
+        denominator, then numerators moved toward zero over the same
+        denominator.
 
         Parameters
         ----------
@@ -361,26 +367,24 @@ class RealGenerator:
         Returns
         -------
         Iterator[TestValue]
-            The candidates, each simpler or closer to zero.
+            The candidates, each smaller.
         """
         if not isinstance(value, Fraction) or value == 0:
             return
         yield Fraction(0)
         if value < 0:
             yield -value
-        whole = Fraction(math.trunc(value))
-        if whole != value:
-            yield whole
+        if value.denominator > 1:
+            yield Fraction(math.trunc(value))
             denominator = value.denominator // 2
-            while denominator >= 1:
+            while denominator > 1:
                 simpler = value.limit_denominator(denominator)
-                if simpler != value:
+                if simpler.denominator < value.denominator:
                     yield simpler
                 denominator //= 2
-        half = value / 2
-        while abs(half) >= Fraction(1, 64) and half != value:
-            yield value - half
-            half /= 2
+        for numerator in IntGenerator().shrink(value.numerator):
+            if isinstance(numerator, int) and numerator != 0:
+                yield Fraction(numerator, value.denominator)
 
 
 class StringGenerator:

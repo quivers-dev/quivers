@@ -195,6 +195,27 @@ Execution failures use stable codes including `qiec-run-computation`,
 `qiec-run-validator`, `qiec-run-argument`, `qiec-run-evaluation`,
 `qiec-run-fuel`, and `qiec-run-result`.
 
+## `qvr test PATHS...`
+
+Run the [`test`, `property` and `example` declarations](../reference/qvr/testing.md) of every
+module named: a `.qvr` file is one module, and a directory is a package of every module under it.
+Tests run on the reference machine, exactly over the rationals unless a test declares floating
+numbers. The command exits with 0 when every module loads and every test passes, and 1 otherwise.
+
+Flags:
+
+- `--json`: print the machine-readable report of
+  [`TestReport.to_data`][quivers.testing.runner.TestReport.to_data] on stdout.
+- `--match TEXT`: run only the tests whose title contains `TEXT`.
+- `--no-cache`: run every test; by default a test whose content, code, and options are unchanged
+  since it passed is reported from the cache.
+- `--mutate`: run each module's tests against every mutant of its rules, lexical entries, and
+  constants ([`mutate_module`][quivers.testing.mutation.mutate_module]), and report the mutants
+  that survive; the exit status is 1 when any does.
+
+No flag changes a test's tolerance, seed, case count, or number domain: those are pinned in the
+declaration.
+
 ## `qvr lsp`
 
 Run the Language Server over stdio, or pass `--tcp PORT` to bind a
