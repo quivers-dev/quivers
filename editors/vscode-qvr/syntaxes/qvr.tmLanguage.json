@@ -49,6 +49,9 @@
       "include": "#meta-phase"
     },
     {
+      "include": "#notation-declaration"
+    },
+    {
       "include": "#theory-declaration"
     },
     {
@@ -578,6 +581,53 @@
           "captures": {
             "1": {
               "name": "keyword.other.qvr"
+            }
+          }
+        }
+      ]
+    },
+    "notation-declaration": {
+      "patterns": [
+        {
+          "match": "^\\s*(?:(export)\\s+)?(notation)\\s+([A-Za-z_][A-Za-z0-9_.]*)\\s+(for)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            },
+            "2": {
+              "name": "keyword.declaration.qvr"
+            },
+            "3": {
+              "name": "entity.name.type.qvr"
+            },
+            "4": {
+              "name": "keyword.other.qvr"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(open)\\s+(notation)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.control.import.qvr"
+            },
+            "2": {
+              "name": "keyword.control.import.qvr"
+            }
+          }
+        },
+        {
+          "match": "\\[\\||\\|\\]",
+          "name": "punctuation.section.quotation.qvr"
+        },
+        {
+          "match": "(\\$)([A-Za-z_][A-Za-z0-9_]*)?(?=[\\s(A-Za-z_])",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.antiquote.qvr"
+            },
+            "2": {
+              "name": "variable.other.qvr"
             }
           }
         }
