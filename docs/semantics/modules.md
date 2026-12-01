@@ -93,3 +93,7 @@ Two properties follow from the construction.
 Generated declarations are named by their parent's flat name and a member path, so a generated
 declaration of an imported deduction is $\iota\!:\!G.\mathit{Item}$ and no generated name can
 equal an authored one.
+
+Modules declared inside modules, signatures, functors, sealing, and module parameters of
+computations extend this construction with identities for applications and sealings; they are
+described in [signatures, functors, and their static interpretation](functors.md).

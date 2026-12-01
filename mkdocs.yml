@@ -226,6 +226,7 @@ nav:
         - The meta phase and deriving: reference/qvr/meta-and-deriving.md
       - Modules:
         - Modules, imports, and visibility: reference/qvr/modules.md
+        - Signatures, functors, and module parameters: reference/qvr/signatures-and-functors.md
         - Theories, views, and models: reference/qvr/theories.md
       - Execution and targets:
         - Execution and tooling: reference/qvr/execution-and-tooling.md
@@ -251,6 +252,7 @@ nav:
     - The program-shape protocol: semantics/program-theory.md
     - Typing and checking: semantics/typing.md
     - Modules and static interpretation: semantics/modules.md
+    - Signatures, functors, and their static interpretation: semantics/functors.md
     - Theories, views, and models: semantics/theories.md
     - The meta phase and deriving: semantics/meta.md
     - Tests and exact evaluation: semantics/testing.md

@@ -1,7 +1,9 @@
 # Modules
 
 Every `.qvr` file is a *module*. A module declares names, keeps them private unless it exports
-them, and reaches other modules' public names through `import`. The module graph is interpreted
+them, and reaches other modules' public names through `import`. A module can also declare modules,
+signatures, and functors inside it, and computations can take modules as parameters; those are
+described in [signatures, functors, and module parameters](signatures-and-functors.md). The module graph is interpreted
 statically into one flat program before anything is compiled, so the
 [reference machine](../../developer/qiec.md#reference-evaluator) and every transpile target see a
 single program in which each declaration has one fully qualified name
