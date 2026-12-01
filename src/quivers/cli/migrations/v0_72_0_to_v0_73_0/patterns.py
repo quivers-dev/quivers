@@ -23,6 +23,12 @@ Hop kind: identity. Every v0.72.0 form keeps its spelling and its meaning:
 - ``motive => T`` and ``motive (i : S) => T`` parse as before.
 - ``let x = v``, ``let x : T = v``, ``let x <- c`` keep the
   ``qiec_local_binding`` binder; only a non-name head destructures.
+- A v0.72.0 branch whose constructor the scrutinee's indices rule out was
+  accepted and skipped by the checker; it is now refused as unreachable
+  (``qiec-unreachable``). Finding one needs the scrutinee's type, which a
+  syntactic hop does not have, so the hop leaves such a file unchanged and
+  the checker reports the branch with its line. No file in the corpus or
+  the documentation has one.
 - ``|`` and ``if`` gain meanings only after a branch's pattern, where no
   v0.72.0 branch head could contain them; ``as`` and ``_`` gain meanings
   only inside patterns.
