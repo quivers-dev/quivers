@@ -47,8 +47,10 @@ from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, FamilyId
 from quivers.qiec.module import QiecModule
+from quivers.qiec.kinds import NAT
 from quivers.qiec.types import (
     AxisExtent,
+    IndexLiteral,
     IndexTerm,
     RecordType,
     TypeExpr,
@@ -590,6 +592,45 @@ def align_value(
         raise AxisDataError(
             f"{name}: labeled data needs every axis's extent fixed by the type"
         )
+    return align_axes(value, axes, name=name, dimensions=dimensions)
+
+
+def align_axes(
+    value: object,
+    axes: tuple[TensorAxis, ...],
+    *,
+    name: str,
+    dimensions: tuple[IndexTerm, ...] | None = None,
+) -> Entries:
+    """Align labeled data to axes given by name and coordinates.
+
+    Parameters
+    ----------
+    value : object
+        A labeled array or table, or their dictionary forms.
+    axes : tuple[TensorAxis, ...]
+        The axes in layout order, each with its name and coordinates.
+    name : str
+        The datum's name, for the diagnostics.
+    dimensions : tuple[IndexTerm, ...] or None
+        The axes' dimensions, which let a record axis be read from one
+        column per field; None when the axes are not named by types.
+
+    Returns
+    -------
+    Entries
+        The entries in the axes' order, nested as tuples.
+
+    Raises
+    ------
+    AxisDataError
+        If the data's dimensions are not the axes, or an axis's
+        coordinates do not match.
+    """
+    if dimensions is None:
+        dimensions = tuple(
+            IndexLiteral(value=axis.extent or 0, sort=NAT) for axis in axes
+        )
     if isinstance(value, Mapping) and set(value) == {"columns"}:
         raw = cast(Mapping[str, object], value["columns"])
         return _align_columns(
@@ -652,6 +693,7 @@ __all__ = [
     "LabeledArray",
     "ModuleDeclarations",
     "Scalar",
+    "align_axes",
     "align_value",
     "axis_coordinates",
     "coordinate_label",

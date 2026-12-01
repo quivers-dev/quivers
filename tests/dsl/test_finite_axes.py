@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 import torch
 
-from quivers.dsl import Compiler, parse
+from quivers.dsl import Compiler, loads, parse
+from quivers.dsl.compiler import CompileError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import AxisExtent, render_static, run_named
 from quivers.qiec.canonical import tensor_shape
@@ -42,16 +43,12 @@ def test_axis_order_is_irrelevant_to_the_type() -> None:
 
 def test_a_named_axis_is_not_a_positional_axis_of_its_size() -> None:
     with pytest.raises(QiecDiagnosticError, match="Real\\[Fin 4\\]"):
-        _module(
-            WORLD
-            + "define a(t : Real[World]) : Real[Fin 4] !{} =\n    return t\n"
-        )
+        _module(WORLD + "define a(t : Real[World]) : Real[Fin 4] !{} =\n    return t\n")
 
 
 def test_tabulation_lays_entries_out_in_the_canonical_order() -> None:
     module = _module(
-        WORLD
-        + "define table() : Real[World] !{} =\n"
+        WORLD + "define table() : Real[World] !{} =\n"
         "    return for w : World. select(w.knows, 1.0, 0.0) + select(w.linguist, 10.0, 0.0)\n"
     )
     assert _run(module, "table").tolist() == [0.0, 10.0, 1.0, 11.0]
@@ -59,8 +56,7 @@ def test_tabulation_lays_entries_out_in_the_canonical_order() -> None:
 
 def test_selection_by_value_and_by_binder() -> None:
     module = _module(
-        WORLD
-        + "define pick(t : Real[World]) : Real !{} =\n"
+        WORLD + "define pick(t : Real[World]) : Real !{} =\n"
         "    return t[{knows = true, linguist = false}]\n\n"
         "define shifted(t : Real[World]) : Real[World] !{} =\n"
         "    return for w : World. t[w] + 1.0\n\n"
@@ -77,8 +73,7 @@ def test_selection_by_value_and_by_binder() -> None:
 
 def test_a_tabulation_with_a_tensor_body_is_permuted_into_canonical_order() -> None:
     module = _module(
-        WORLD
-        + "define outer(t : Real[World]) : Real[Bool, World] !{} =\n"
+        WORLD + "define outer(t : Real[World]) : Real[Bool, World] !{} =\n"
         "    return for w : World. for b : Bool. select(b, t[w], 0.0 - t[w])\n"
     )
     t = torch.tensor([0.0, 1.0, 2.0, 3.0], dtype=torch.float64)
@@ -90,8 +85,7 @@ def test_a_tabulation_with_a_tensor_body_is_permuted_into_canonical_order() -> N
 
 def test_typed_reductions_reduce_their_binders_and_keep_other_axes() -> None:
     module = _module(
-        WORLD
-        + "define total(t : Real[World]) : Real !{} =\n"
+        WORLD + "define total(t : Real[World]) : Real !{} =\n"
         "    return logsumexp over w : World. t[w]\n\n"
         "define by_bool(t : Real[World, Bool]) : Real[Bool] !{} =\n"
         "    return for b : Bool. sum over w : World. t[b, w]\n\n"
@@ -179,8 +173,7 @@ def test_family_values_decode_from_their_positions() -> None:
             "selects none of this tensor's axes",
         ),
         (
-            WORLD
-            + "define f(t : Real[World]) : Real !{} =\n"
+            WORLD + "define f(t : Real[World]) : Real !{} =\n"
             "    return median over w : World. t[w]\n",
             "'median' is not a reduction",
         ),
@@ -199,10 +192,14 @@ def test_refusals_name_the_property_that_fails(source: str, message: str) -> Non
 
 
 def test_positional_tensors_lower_exactly_as_before() -> None:
-    module = _module("define f(x : Real[Fin 3, Fin 2]) : Real !{} =\n    return x[2, 1]\n")
+    module = _module(
+        "define f(x : Real[Fin 3, Fin 2]) : Real !{} =\n    return x[2, 1]\n"
+    )
     x = torch.arange(6.0, dtype=torch.float64).reshape(3, 2)
     assert _run(module, "f", x).item() == 5.0
-    assert render_static(module.computations[0].parameters[0].type) == "Real[Fin 3, Fin 2]"
+    assert (
+        render_static(module.computations[0].parameters[0].type) == "Real[Fin 3, Fin 2]"
+    )
 
 
 def test_the_finite_world_rsa_model_computes_what_the_positional_one_does() -> None:
@@ -211,7 +208,9 @@ def test_the_finite_world_rsa_model_computes_what_the_positional_one_does() -> N
     for alpha in (0.25, 0.5, 1.0, 2.0, 4.0):
         rate = torch.tensor(alpha, dtype=torch.float64)
         speakers = _run(named, "lexical_speakers", rate, EPSILON)
-        assert torch.equal(speakers, _run(positional, "lexical_speakers", rate, EPSILON))
+        assert torch.equal(
+            speakers, _run(positional, "lexical_speakers", rate, EPSILON)
+        )
         listener = _run(named, "lexical_listener", rate, EPSILON)
         reference = _run(positional, "lexical_listener", rate, EPSILON)
         # The listener's sums run as one reduction rather than a left fold,
@@ -219,3 +218,35 @@ def test_the_finite_world_rsa_model_computes_what_the_positional_one_does() -> N
         torch.testing.assert_close(listener, reference, rtol=4.5e-16, atol=0.0)
     source = (FIXTURES / "axes" / "rsa_worlds.qvr").read_text()
     assert "ordered as" not in source and "0 =" not in source
+
+
+FROM_DATA = """composition product_fuzzy [level=algebra]
+object Color : {red, green, blue}
+object Size : FinSet 2
+
+morphism h : Color -> Size [role=observed] ~ from_data("H")
+export h
+"""
+
+
+def test_from_data_aligns_labeled_data_by_object_and_element() -> None:
+    expected = torch.tensor([[0.1, 0.2], [0.3, 0.4], [0.5, 0.6]])
+    permuted = {
+        "dims": ["Size", "Color"],
+        "coords": {"Color": ["blue", "red", "green"], "Size": [1, 0]},
+        "data": [[0.6, 0.2, 0.4], [0.5, 0.1, 0.3]],
+    }
+    program = loads(FROM_DATA, data={"H": permuted})
+    torch.testing.assert_close(
+        program.morphism.tensor, expected, rtol=0.0, atol=0.0, check_dtype=False
+    )
+
+
+def test_from_data_refuses_a_missing_element() -> None:
+    missing = {
+        "dims": ["Color", "Size"],
+        "coords": {"Color": ["red", "green"], "Size": [0, 1]},
+        "data": [[0.1, 0.2], [0.3, 0.4]],
+    }
+    with pytest.raises(CompileError, match="axis Color is missing coordinate 'blue'"):
+        loads(FROM_DATA, data={"H": missing})

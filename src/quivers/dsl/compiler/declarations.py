@@ -60,10 +60,14 @@ from quivers.core.objects import (
     FinSet,
     FreeMonoid,
     FreeResiduated,
+    ProductSet,
     SetObject,
 )
+from quivers.qiec.axes import TensorAxis
+from quivers.qiec.axis_data import AxisDataError, align_axes, labeled
 from quivers.dsl.ast_nodes import (
     AxisSpec,
+    ExprFromData,
     BundleDecl,
     DiscreteConstructor,
     CategoryDecl,
@@ -1243,9 +1247,80 @@ class _DeclarationsMixin:
         domain = self._resolve_type(decl.domain)
         codomain = self._resolve_type(decl.codomain)
         for member in names:
+            labeled_data = self._labeled_observation(decl, domain, codomain)
+            if labeled_data is not None:
+                self._morphisms[member] = labeled_data
+                continue
             morph = self._compile_expr(decl.init_expr)
             morph = self._coerce_observed_shape(morph, domain, codomain, decl, name)
             self._morphisms[member] = morph
+
+    def _labeled_observation(
+        self, decl: MorphismDecl, domain: SetObject, codomain: SetObject
+    ) -> ObservedMorphism | None:
+        """The tensor of ``~ from_data("KEY")`` bound to labeled data.
+
+        Each factor of the domain and then the codomain is an axis named
+        by its object, whose coordinates are its element names for an
+        enumerated object and its positions otherwise. Labeled data (an
+        xarray array, a table, or their dictionary forms) is aligned to
+        those axes by name and coordinate, never by position.
+
+        Parameters
+        ----------
+        decl : MorphismDecl
+            The observed declaration.
+        domain : SetObject
+            Its domain.
+        codomain : SetObject
+            Its codomain.
+
+        Returns
+        -------
+        ObservedMorphism or None
+            The observed morphism, or None when the initializer is not
+            ``from_data`` bound to labeled data.
+
+        Raises
+        ------
+        CompileError
+            If the data's dimensions are not the objects, or an axis's
+            coordinates do not match its object's elements.
+        """
+        if not isinstance(decl.init_expr, ExprFromData):
+            return None
+        bound = (getattr(self, "_data_bindings", None) or {}).get(decl.init_expr.key)
+        if bound is None or not labeled(bound):
+            return None
+        factors = [
+            factor
+            for side in (domain, codomain)
+            for factor in (
+                side.components if isinstance(side, ProductSet) else (side,)
+            )
+        ]
+        axes = tuple(
+            TensorAxis(
+                name=getattr(factor, "name", str(factor)),
+                extent=factor.size,
+                coordinates=tuple(factor.elements)
+                if isinstance(factor, EnumSet)
+                else tuple(str(position) for position in range(factor.size)),
+                named=isinstance(factor, EnumSet),
+            )
+            for factor in factors
+        )
+        try:
+            entries = align_axes(bound, axes, name=decl.init_expr.key)
+        except AxisDataError as error:
+            raise CompileError(str(error), decl.line, decl.col) from error
+        tensor = torch.as_tensor(entries, dtype=torch.get_default_dtype())
+        return ObservedMorphism(
+            domain,
+            codomain,
+            tensor.reshape(tuple(domain.shape) + tuple(codomain.shape)),
+            algebra=self._algebra,
+        )
 
     def _coerce_observed_shape(
         self,

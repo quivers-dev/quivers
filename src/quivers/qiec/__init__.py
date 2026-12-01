@@ -1115,6 +1115,7 @@ from quivers.qiec.elimination import (
 )
 from quivers.qiec.types import AxisExtent, AxisType, render_axis
 from quivers.qiec.axis_data import (
+    align_axes,
     AxisDataError,
     ColumnarTable,
     Entries,
@@ -2131,6 +2132,7 @@ __all__ += [
 __all__ += [
     "aligned_arguments",
     "aligned_data",
+    "align_axes",
     "AxisDataError",
     "ColumnarTable",
     "Entries",

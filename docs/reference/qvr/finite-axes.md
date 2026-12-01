@@ -161,6 +161,12 @@ type fixes, so the order of a table's rows changes neither the run nor the key a
 stored under ([`FitCache`][quivers.incremental.fits.FitCache]).
 [`align_value`][quivers.qiec.axis_data.align_value] performs the alignment for a Python caller.
 
+An observed morphism `morphism h : Color -> Size [role=observed] ~ from_data("H")` reads labeled data
+the same way: each factor of its domain and codomain is an axis named by its object, whose
+coordinates are its element names for an enumerated object (`object Color : {red, green, blue}`)
+and its positions otherwise. Data bound to `"H"` as a labeled array or table is aligned to those
+axes, and a missing or unknown coordinate is a compile error naming it.
+
 ## Transpilation
 
 Every transpile target receives positional arrays: axis names stop at the first-order boundary
