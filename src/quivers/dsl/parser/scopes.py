@@ -258,6 +258,9 @@ MODULE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("module_parameter", "name"),
         ("qiec_module_parameter", "name"),
         ("qiec_implicit_module_parameter", "name"),
+        ("hole_decl", "path"),
+        ("link_decl", "hole"),
+        ("link_decl", "module"),
     }
 )
 
@@ -285,6 +288,9 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         # An antiquotation refers to a local; in a quotation pattern it
         # binds one (`is_pattern_binder`).
         ("antiquotation", "name"),
+        ("hole_decl", "signature"),
+        ("share_decl", "site"),
+        ("share_decl", "target"),
         ("bracket_index_arg", "name"),
         ("signature_expr", "base"),
         ("bundle_decl", "rules"),
@@ -517,6 +523,9 @@ MODULE_PARAMETER_KINDS: frozenset[str] = frozenset(
 
 _COMMENT_KINDS = frozenset({"line_comment", "block_comment"})
 
+_PREAMBLE_KINDS = frozenset({"import_decl", "open_decl", "hole_decl", "link_decl"})
+"""Statements that come before a module's declarations."""
+
 # ---------------------------------------------------------------------------
 # records
 # ---------------------------------------------------------------------------
@@ -706,6 +715,92 @@ class ModuleOpen(dx.Model):
     region: str = ""
 
 
+class ModuleHole(dx.Model):
+    """A ``hole`` statement.
+
+    Attributes
+    ----------
+    path : str
+        The dotted module path the hole occupies.
+    signature : str
+        The signature reference as written.
+    statement : int
+        The statement index.
+    path_start, path_end : int
+        The byte span of the path token.
+    signature_start, signature_end : int
+        The byte span of the signature token.
+    line, column : int
+        The location of the path token.
+    """
+
+    path: str
+    signature: str
+    statement: int = 0
+    path_start: int = 0
+    path_end: int = 0
+    signature_start: int = 0
+    signature_end: int = 0
+    line: int = 0
+    column: int = 0
+
+
+class ModuleLink(dx.Model):
+    """A ``link`` statement.
+
+    Attributes
+    ----------
+    hole : str
+        The dotted path of the hole it fills.
+    module : str
+        The dotted path of the filling module.
+    statement : int
+        The statement index.
+    hole_start, hole_end : int
+        The byte span of the hole token.
+    module_start, module_end : int
+        The byte span of the module token.
+    line, column : int
+        The location of the hole token.
+    """
+
+    hole: str
+    module: str
+    statement: int = 0
+    hole_start: int = 0
+    hole_end: int = 0
+    module_start: int = 0
+    module_end: int = 0
+    line: int = 0
+    column: int = 0
+
+
+class SiteShare(dx.Model):
+    """A ``share`` statement.
+
+    Attributes
+    ----------
+    site, target : str
+        The two paths as written.
+    statement : int
+        The statement index.
+    site_start, site_end, target_start, target_end : int
+        The byte spans of the two path tokens.
+    line, column : int
+        The location of the statement's first path.
+    """
+
+    site: str
+    target: str
+    statement: int = 0
+    site_start: int = 0
+    site_end: int = 0
+    target_start: int = 0
+    target_end: int = 0
+    line: int = 0
+    column: int = 0
+
+
 class ExportedName(dx.Model):
     """A name made public by an ``export NAME`` statement.
 
@@ -828,6 +923,12 @@ class FileNames(dx.Model):
         The ``open`` statements.
     exported_names : tuple[ExportedName, ...]
         The names of ``export NAME`` statements.
+    holes : tuple[ModuleHole, ...]
+        The ``hole`` statements.
+    links : tuple[ModuleLink, ...]
+        The ``link`` statements.
+    shares : tuple[SiteShare, ...]
+        The ``share`` statements.
     regions : tuple[Region, ...]
         Every module, signature, and module-parameterized computation of
         the file, outermost first; the other fields hold the file's own
@@ -843,8 +944,8 @@ class FileNames(dx.Model):
     statement_count : int
         The number of top-level statements.
     first_declaration : int
-        The index of the first statement that is neither an import nor an
-        open (the statement count when there is none).
+        The index of the first statement that is not an import, an open, a
+        hole, or a link (the statement count when there is none).
     """
 
     occurrences: tuple[Occurrence, ...] = ()
@@ -852,6 +953,9 @@ class FileNames(dx.Model):
     imports: tuple[ModuleImport, ...] = ()
     opens: tuple[ModuleOpen, ...] = ()
     exported_names: tuple[ExportedName, ...] = ()
+    holes: tuple[ModuleHole, ...] = ()
+    links: tuple[ModuleLink, ...] = ()
+    shares: tuple[SiteShare, ...] = ()
     regions: tuple[Region, ...] = ()
     nested: tuple[Occurrence, ...] = ()
     nested_declarations: tuple[Declared, ...] = ()
@@ -980,6 +1084,9 @@ class _Walk:
         self.imports: list[ModuleImport] = []
         self.opens: list[ModuleOpen] = []
         self.exported_names: list[ExportedName] = []
+        self.holes: list[ModuleHole] = []
+        self.links: list[ModuleLink] = []
+        self.shares: list[SiteShare] = []
         self.statement = 0
         self.closed_depth = 0
         self.region = ""
@@ -1344,6 +1451,14 @@ class _Walk:
                     "declaration; re-export a module with `export import`"
                 )
             self.opens.append(self.open_record(vid).with_(region=self.region))
+        elif kind in ("hole_decl", "link_decl", "share_decl"):
+            if exported:
+                line, column = self.tree.line_col(vid)
+                raise ParseError(
+                    f"line {line}, col {column}: `export` precedes "
+                    f"`{kind.removesuffix('_decl')}`, which declares no name"
+                )
+            self.linking_record(vid, kind)
         elif kind == "export_decl":
             value = self.tree.field(vid, "value")
             # ``export (name)`` exports a name spelled like a declaration
@@ -1424,6 +1539,69 @@ class _Walk:
             line=line,
             column=column,
         )
+
+    def token(self, vid: str, field: str) -> tuple[str, int, int]:
+        child = self.tree.field(vid, field)
+        if child is None:
+            line, column = self.tree.line_col(vid)
+            raise ParseError(
+                f"line {line}, col {column}: {self.tree.kind(vid)} without its {field}"
+            )
+        start, end = self.span(child)
+        return self.tree.source[start:end].decode("utf-8"), start, end
+
+    def linking_record(self, vid: str, kind: str) -> None:
+        if kind == "hole_decl":
+            path, start, end = self.token(vid, "path")
+            signature, signature_start, signature_end = self.token(vid, "signature")
+            line, column = self.tree.line_col_at(start)
+            self.holes.append(
+                ModuleHole(
+                    path=path,
+                    signature=signature,
+                    statement=self.statement,
+                    path_start=start,
+                    path_end=end,
+                    signature_start=signature_start,
+                    signature_end=signature_end,
+                    line=line,
+                    column=column,
+                )
+            )
+        elif kind == "link_decl":
+            hole, start, end = self.token(vid, "hole")
+            module, module_start, module_end = self.token(vid, "module")
+            line, column = self.tree.line_col_at(start)
+            self.links.append(
+                ModuleLink(
+                    hole=hole,
+                    module=module,
+                    statement=self.statement,
+                    hole_start=start,
+                    hole_end=end,
+                    module_start=module_start,
+                    module_end=module_end,
+                    line=line,
+                    column=column,
+                )
+            )
+        else:
+            site, start, end = self.token(vid, "site")
+            target, target_start, target_end = self.token(vid, "target")
+            line, column = self.tree.line_col_at(start)
+            self.shares.append(
+                SiteShare(
+                    site=site,
+                    target=target,
+                    statement=self.statement,
+                    site_start=start,
+                    site_end=end,
+                    target_start=target_start,
+                    target_end=target_end,
+                    line=line,
+                    column=column,
+                )
+            )
 
     def open_record(self, vid: str) -> ModuleOpen:
         module_vid = self.tree.field(vid, "module")
@@ -1565,9 +1743,7 @@ def analyze_names(
         if kind == "exported_decl":
             inner = tree.field(vid, "declaration")
             inner_kind = tree.kind(inner) if inner is not None else kind
-        if inner_kind not in ("import_decl", "open_decl") and first_declaration == len(
-            statements
-        ):
+        if inner_kind not in _PREAMBLE_KINDS and first_declaration == len(statements):
             first_declaration = index
         walk.statement_node(vid, exported=False)
     occurrences = sorted(walk.occurrences, key=lambda item: item.start)
@@ -1597,6 +1773,9 @@ def analyze_names(
         ),
         nested_opens=tuple(item for item in walk.opens if item.region),
         nested_exports=tuple(item for item in walk.exported_names if item.region),
+        holes=tuple(walk.holes),
+        links=tuple(walk.links),
+        shares=tuple(walk.shares),
         statement_count=len(statements),
         first_declaration=first_declaration,
     )
@@ -1618,13 +1797,16 @@ __all__ = [
     "REGION_KINDS",
     "Region",
     "RegionParameter",
+    "ModuleHole",
     "ModuleImport",
+    "ModuleLink",
     "ModuleOpen",
     "Occurrence",
     "Position",
     "REFERENCE_POSITIONS",
     "Role",
     "SEQUENTIAL_SCOPES",
+    "SiteShare",
     "TREE_SCOPES",
     "VALUE_DECLARATION_KINDS",
     "WHOLE_SCOPES",

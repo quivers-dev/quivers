@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Literal
 
 from quivers.dsl.ast_nodes._shared import Statement
+from quivers.dsl.ast_nodes.linking import LINKING_STATEMENT_TYPES
 
 
 class ImportDecl(Statement):
@@ -69,7 +70,11 @@ class OpenDecl(Statement):
     kind: Literal["open_decl"] = "open_decl"
 
 
-MODULE_STATEMENT_TYPES: tuple[type[Statement], ...] = (ImportDecl, OpenDecl)
+MODULE_STATEMENT_TYPES: tuple[type[Statement], ...] = (
+    ImportDecl,
+    OpenDecl,
+    *LINKING_STATEMENT_TYPES,
+)
 """The statements that belong to the module system rather than the program."""
 
 

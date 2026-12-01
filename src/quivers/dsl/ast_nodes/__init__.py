@@ -118,6 +118,12 @@ from quivers.dsl.ast_nodes.let_expressions import (
 )
 from quivers.dsl.ast_nodes.module import Module
 from quivers.dsl.ast_nodes.modules import MODULE_STATEMENT_TYPES, ImportDecl, OpenDecl
+from quivers.dsl.ast_nodes.linking import (
+    LINKING_STATEMENT_TYPES,
+    HoleDecl,
+    LinkDecl,
+    ShareDecl,
+)
 from quivers.dsl.ast_nodes.module_language import (
     MODULE_LANGUAGE_STATEMENT_TYPES,
     DeductionSpec,
@@ -439,7 +445,11 @@ __all__ = [
     "EncoderUpdateRule",
     "EncoderVarInit",
     "ExportDecl",
+    "HoleDecl",
     "ImportDecl",
+    "LINKING_STATEMENT_TYPES",
+    "LinkDecl",
+    "ShareDecl",
     "MODULE_STATEMENT_TYPES",
     "MODULE_LANGUAGE_STATEMENT_TYPES",
     "DeductionSpec",
