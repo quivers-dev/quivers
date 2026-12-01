@@ -1,0 +1,115 @@
+"""The meta-phase library: the prelude and the built-in deriving handlers.
+
+Both are ordinary QVR source shipped with quivers. Their declarations are in
+scope in the meta phase of every module, so a module's own declarations may
+not reuse their names there.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from functools import cache
+from pathlib import Path
+
+import didactic.api as dx
+
+from quivers.dsl.ast_nodes import Module, Statement
+from quivers.dsl.ast_nodes.qiec import (
+    QiecComputationDecl,
+    QiecEffectInstanceDecl,
+    QiecFamilyDecl,
+    QiecHandlerDecl,
+    QiecIndexDecl,
+)
+from quivers.dsl.parser import parse
+
+_HERE = Path(__file__).resolve().parent
+
+LIBRARY_FILES: tuple[str, ...] = ("prelude.qvr", "deriving.qvr")
+"""The library sources, in the order their declarations enter the meta phase."""
+
+
+class MetaLibrary(dx.Model):
+    """The parsed meta-phase library.
+
+    Parameters
+    ----------
+    statements
+        Every library declaration, in file order.
+    names
+        Every name the library declares in any namespace: families,
+        constructors, computations, effect instances, and handlers.
+    computations
+        The names of the library's computations.
+    digest
+        The SHA-256 digest of the library's source text, which enters the
+        provenance of every declaration the meta phase generates.
+    """
+
+    statements: tuple[Statement, ...] = dx.field(opaque=True)
+    names: frozenset[str] = dx.field(opaque=True)
+    computations: frozenset[str] = dx.field(opaque=True)
+    digest: str
+
+
+def declared_names(statement: Statement) -> tuple[str, ...]:
+    """The names a declaration introduces in any namespace.
+
+    Parameters
+    ----------
+    statement : Statement
+        The declaration.
+
+    Returns
+    -------
+    tuple[str, ...]
+        A family's name and its constructors' names, an index sort's name and
+        its constructors' names, or the name of a computation, effect
+        instance, or handler; nothing for other statements.
+    """
+    if isinstance(statement, QiecFamilyDecl):
+        return (statement.name, *(c.name for c in statement.constructors))
+    if isinstance(statement, QiecIndexDecl):
+        return (statement.name, *(c.name for c in statement.constructors))
+    if isinstance(
+        statement, QiecComputationDecl | QiecEffectInstanceDecl | QiecHandlerDecl
+    ):
+        return (statement.name,)
+    return ()
+
+
+@cache
+def meta_library() -> MetaLibrary:
+    """Parse the meta-phase library once per process.
+
+    Returns
+    -------
+    MetaLibrary
+        The library's declarations, names, and digest.
+    """
+    statements: list[Statement] = []
+    digest = hashlib.sha256()
+    for name in LIBRARY_FILES:
+        path = _HERE / name
+        source = path.read_bytes()
+        digest.update(name.encode())
+        digest.update(source)
+        module: Module = parse(source, file_path=str(path))
+        statements.extend(module.statements)
+    names = frozenset(
+        name for statement in statements for name in declared_names(statement)
+    )
+    computations = frozenset(
+        statement.name
+        for statement in statements
+        if isinstance(statement, QiecComputationDecl)
+    )
+    return MetaLibrary(
+        statements=tuple(statements),
+        names=names,
+        computations=computations,
+        digest=digest.hexdigest(),
+    )
+
+
+__all__ = ["LIBRARY_FILES", "MetaLibrary", "declared_names", "meta_library"]

@@ -1,0 +1,637 @@
+# The meta-phase prelude: finite sequences, quoted syntax, family
+# descriptions, signature morphisms, and refusal. Every declaration here
+# exists in the meta phase only.
+
+#! A finite sequence of meta-phase data.
+family Seq[A : Type] : Type
+    constructor SeqNil : Seq[A]
+    constructor SeqCons : A * Seq[A] -> Seq[A]
+
+#! The result of a meta computation that may refuse with a message.
+family Outcome[A : Type] : Type
+    constructor Produced : A -> Outcome[A]
+    constructor Refused : String -> Outcome[A]
+
+#! An index sort, as written in a binder.
+family SynSort : Type
+    constructor SortNat : SynSort
+    constructor SortShape : SynSort
+    constructor SortShapeOf : Int -> SynSort
+    constructor SortContext : String -> SynSort
+    constructor SortNamed : String -> SynSort
+
+#! A binder of a static telescope.
+family SynBinder : Type
+    constructor BindType : String -> SynBinder
+    constructor BindEffect : String -> SynBinder
+    constructor BindIndex : String * SynSort -> SynBinder
+
+#! An index term.
+family SynIndex : Type
+    constructor IndexName : String -> SynIndex
+    constructor IndexLiteral : Int -> SynIndex
+    constructor IndexApply : String * Seq[SynIndex] -> SynIndex
+    constructor IndexShape : Seq[SynIndex] -> SynIndex
+
+#! A value type.
+family SynType : Type
+    constructor TypeName : String -> SynType
+    constructor TypeApply : String * Seq[SynStatic] * Seq[SynIndex] -> SynType
+    constructor TypeProduct : Seq[SynType] -> SynType
+    constructor TypeFunction : SynType * SynType -> SynType
+
+#! A static argument: a type, or an index term.
+family SynStatic : Type
+    constructor StaticType : SynType -> SynStatic
+    constructor StaticIndex : SynIndex -> SynStatic
+
+#! A pure value.
+family SynValue : Type
+    constructor ValueVar : String -> SynValue
+    constructor ValueInt : Int -> SynValue
+    constructor ValueReal : Real -> SynValue
+    constructor ValueBool : Bool -> SynValue
+    constructor ValueString : String -> SynValue
+    constructor ValueUnit : SynValue
+    constructor ValueBinary : String * SynValue * SynValue -> SynValue
+    constructor ValueUnary : String * SynValue -> SynValue
+    constructor ValueCall : String * Seq[SynValue] -> SynValue
+    constructor ValueTuple : Seq[SynValue] -> SynValue
+    constructor ValueProject : SynValue * Int -> SynValue
+    constructor ValueConstruct : String * Seq[SynStatic] * Seq[SynValue] * SynType -> SynValue
+
+#! A pattern of a case branch.
+family SynPattern : Type
+    constructor PatternConstructor : String * Seq[String] * Seq[SynPattern] -> SynPattern
+    constructor PatternName : String -> SynPattern
+    constructor PatternWildcard : SynPattern
+
+#! A computation.
+family SynComp : Type
+    constructor CompReturn : SynValue -> SynComp
+    constructor CompLet : String * SynValue * SynComp -> SynComp
+    constructor CompBind : String * SynComp * SynComp -> SynComp
+    constructor CompCall : String * Seq[SynStatic] * Seq[SynValue] -> SynComp
+    constructor CompPerform : String * String * Seq[SynStatic] * Seq[SynValue] -> SynComp
+    constructor CompIf : SynValue * SynComp * SynComp -> SynComp
+    constructor CompCase : SynValue * SynMotive * Seq[SynBranch] -> SynComp
+    constructor CompMatch : SynValue * Seq[SynBranch] -> SynComp
+
+#! The motive of a case: the scrutinee's index binders and the result type.
+family SynMotive : Type
+    constructor Motive : Seq[SynBinder] * SynType -> SynMotive
+
+#! One branch of a case.
+family SynBranch : Type
+    constructor Branch : SynPattern * SynComp -> SynBranch
+
+#! One value parameter of a computation.
+family SynParam : Type
+    constructor Param : String * SynType -> SynParam
+
+#! One constructor of a family: its telescope, field types, and result.
+family SynConstructor : Type
+    constructor ConstructorSig : String * Seq[SynBinder] * Seq[SynType] * SynType -> SynConstructor
+
+#! A quoted declaration, spliced and then checked like a hand-written one.
+family SynDecl : Type
+    constructor DeclComputation : String * Seq[SynBinder] * Seq[SynParam] * SynType * Seq[String] * SynComp -> SynDecl
+    constructor DeclFamily : String * Seq[SynBinder] * Seq[SynBinder] * Seq[SynConstructor] -> SynDecl
+
+#! How a constructor field relates to its family: a recursive occurrence,
+#! an occurrence of the named type parameter, or any other type.
+family FieldRole : Type
+    constructor RoleRecursive : FieldRole
+    constructor RoleParameter : String -> FieldRole
+    constructor RoleOther : FieldRole
+
+#! One field of a constructor: its name, type, and role.
+family FieldDesc : Type
+    constructor FieldDesc : String * SynType * FieldRole -> FieldDesc
+
+#! One constructor: its name, local telescope, fields, and result indices.
+family CtorDesc : Type
+    constructor CtorDesc : String * Seq[SynBinder] * Seq[FieldDesc] * Seq[SynIndex] -> CtorDesc
+
+#! A family description, the code of a sum of products over a telescope:
+#! the family's name, parameters, indices, and constructors.
+family Desc : Type
+    constructor Desc : String * Seq[SynBinder] * Seq[SynBinder] * Seq[CtorDesc] -> Desc
+
+#! One clause of a signature morphism: a source constructor and the target
+#! term its image is, over the source constructor's field names.
+family MorphClause : Type
+    constructor MorphClause : String * SynValue -> MorphClause
+
+#! A signature morphism, one clause per source constructor.
+family Morph : Type
+    constructor Morph : Seq[MorphClause] -> Morph
+
+#! The instance meta computations refuse through.
+instance refusal : Abort[String]
+
+#! Answer a computation's value, or the message it refused with.
+handler outcome_of[A : Type] for Abort[String] : A -> Outcome[A] [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return Produced(x)
+    abort[B : Type](message : String) resumes 0 =>
+        return Refused(message)
+
+#! Refuse with a message.
+define refuse[A : Type](message : String) : A !{refusal} =
+    perform refusal.abort[A](message)
+
+# ----------------------------------------------------------------------
+# sequences
+# ----------------------------------------------------------------------
+
+#! A one-element sequence.
+define seq_one[A : Type](x : A) : Seq[A] !{} =
+    return SeqCons(x, SeqNil)
+
+#! The number of elements.
+define seq_length[A : Type](xs : Seq[A]) : Int !{} =
+    case xs
+        SeqNil =>
+            return 0
+        SeqCons(_, tail) =>
+            let rest <- seq_length[A](tail)
+            return rest + 1
+
+#! The elements of the first sequence followed by those of the second.
+define seq_append[A : Type](xs : Seq[A], ys : Seq[A]) : Seq[A] !{} =
+    case xs
+        SeqNil =>
+            return ys
+        SeqCons(head, tail) =>
+            let rest <- seq_append[A](tail, ys)
+            return SeqCons(head, rest)
+
+#! Whether a string occurs in a sequence of strings.
+define seq_contains(xs : Seq[String], name : String) : Bool !{} =
+    case xs
+        SeqNil =>
+            return false
+        SeqCons(head, tail) =>
+            if head == name then
+                return true
+            else
+                let rest <- seq_contains(tail, name)
+                return rest
+
+#! The declarations of the first sequence followed by those of the second
+#! whose names the first does not declare.
+define decls_union(xs : Seq[SynDecl], ys : Seq[SynDecl]) : Seq[SynDecl] !{} =
+    case ys
+        SeqNil =>
+            return xs
+        SeqCons(head, tail) =>
+            let name <- decl_name(head)
+            let names <- decl_names(xs)
+            let present <- seq_contains(names, name)
+            if present then
+                let rest <- decls_union(xs, tail)
+                return rest
+            else
+                let extended <- seq_append[SynDecl](xs, (SeqCons(head, SeqNil) : Seq[SynDecl]))
+                let rest <- decls_union(extended, tail)
+                return rest
+
+#! The name a declaration declares.
+define decl_name(d : SynDecl) : String !{} =
+    case d
+        DeclComputation(name, _, _, _, _, _) =>
+            return name
+        DeclFamily(name, _, _, _) =>
+            return name
+
+#! The names a sequence of declarations declares.
+define decl_names(ds : Seq[SynDecl]) : Seq[String] !{} =
+    case ds
+        SeqNil =>
+            return SeqNil
+        SeqCons(head, tail) =>
+            let name <- decl_name(head)
+            let rest <- decl_names(tail)
+            return SeqCons(name, rest)
+
+# ----------------------------------------------------------------------
+# names
+# ----------------------------------------------------------------------
+
+#! The name of an instance: the type's head, a dot, and the method.
+define instance_name(head : String, method : String) : String !{} =
+    return head + "." + method
+
+#! Fresh local names for a constructor's fields: the prefix followed by
+#! each field's position.
+define field_locals(prefix : String, fields : Seq[FieldDesc]) : Seq[String] !{} =
+    let names <- field_locals_from(prefix, fields, 0)
+    return names
+
+define field_locals_from(prefix : String, fields : Seq[FieldDesc], position : Int) : Seq[String] !{} =
+    case fields
+        SeqNil =>
+            return SeqNil
+        SeqCons(_, tail) =>
+            let rest <- field_locals_from(prefix, tail, position + 1)
+            return SeqCons(prefix + string(position), rest)
+
+#! Each binder's name followed by a suffix.
+define binder_names(binders : Seq[SynBinder], suffix : String) : Seq[String] !{} =
+    case binders
+        SeqNil =>
+            return SeqNil
+        SeqCons(binder, tail) =>
+            let name <- binder_name(binder)
+            let rest <- binder_names(tail, suffix)
+            return SeqCons(name + suffix, rest)
+
+#! A binder's name.
+define binder_name(binder : SynBinder) : String !{} =
+    case binder
+        BindType(name) =>
+            return name
+        BindEffect(name) =>
+            return name
+        BindIndex(name, _) =>
+            return name
+
+#! The binders renamed: each name followed by a suffix.
+define renamed_binders(binders : Seq[SynBinder], suffix : String) : Seq[SynBinder] !{} =
+    case binders
+        SeqNil =>
+            return SeqNil
+        SeqCons(binder, tail) =>
+            let rest <- renamed_binders(tail, suffix)
+            case binder
+                BindType(name) =>
+                    return SeqCons(BindType(name + suffix), rest)
+                BindEffect(name) =>
+                    return SeqCons(BindEffect(name + suffix), rest)
+                BindIndex(name, sort) =>
+                    return SeqCons(BindIndex(name + suffix, sort), rest)
+
+#! The names as variables.
+define vars(names : Seq[String]) : Seq[SynValue] !{} =
+    case names
+        SeqNil =>
+            return SeqNil
+        SeqCons(name, tail) =>
+            let rest <- vars(tail)
+            return SeqCons(ValueVar(name), rest)
+
+#! Each binder as a static argument naming it.
+define binder_statics(binders : Seq[SynBinder]) : Seq[SynStatic] !{} =
+    case binders
+        SeqNil =>
+            return SeqNil
+        SeqCons(binder, tail) =>
+            let rest <- binder_statics(tail)
+            case binder
+                BindIndex(name, _) =>
+                    return SeqCons(StaticIndex(IndexName(name)), rest)
+                BindType(name) =>
+                    return SeqCons(StaticType(TypeName(name)), rest)
+                BindEffect(name) =>
+                    return SeqCons(StaticType(TypeName(name)), rest)
+
+#! Each binder as an index term naming it.
+define binder_indices(binders : Seq[SynBinder]) : Seq[SynIndex] !{} =
+    case binders
+        SeqNil =>
+            return SeqNil
+        SeqCons(binder, tail) =>
+            let name <- binder_name(binder)
+            let rest <- binder_indices(tail)
+            return SeqCons(IndexName(name), rest)
+
+# ----------------------------------------------------------------------
+# types
+# ----------------------------------------------------------------------
+
+#! A family's type at its parameters and the given index terms.
+define family_type(name : String, parameters : Seq[SynBinder], indices : Seq[SynIndex]) : SynType !{} =
+    let statics <- binder_statics(parameters)
+    let empty <- seq_length[SynIndex](indices)
+    let bare <- seq_length[SynStatic](statics)
+    if empty + bare == 0 then
+        return TypeName(name)
+    else
+        return TypeApply(name, statics, indices)
+
+#! The name a type is headed by: a type name, or the applied constructor.
+define type_head(t : SynType) : String !{refusal} =
+    case t
+        TypeName(name) =>
+            return name
+        TypeApply(name, _, _) =>
+            return name
+        TypeProduct(_) =>
+            let refused <- refuse[String]("a product type has no instances")
+            return refused
+        TypeFunction(_, _) =>
+            let refused <- refuse[String]("a function type has no instances")
+            return refused
+
+#! The bracketed static arguments of a type.
+define type_statics(t : SynType) : Seq[SynStatic] !{} =
+    case t
+        TypeApply(_, statics, _) =>
+            return statics
+        _ =>
+            return SeqNil
+
+#! The parenthesized index terms of a type.
+define type_indices(t : SynType) : Seq[SynIndex] !{} =
+    case t
+        TypeApply(_, _, indices) =>
+            return indices
+        _ =>
+            return SeqNil
+
+#! A name renamed by parallel sequences of old and new names.
+define rename(name : String, olds : Seq[String], news : Seq[String]) : String !{} =
+    case olds
+        SeqNil =>
+            return name
+        SeqCons(old, old_tail) =>
+            case news
+                SeqNil =>
+                    return name
+                SeqCons(new, new_tail) =>
+                    if old == name then
+                        return new
+                    else
+                        let rest <- rename(name, old_tail, new_tail)
+                        return rest
+
+#! A type with its index and type variables renamed.
+define rename_type(t : SynType, olds : Seq[String], news : Seq[String]) : SynType !{} =
+    case t
+        TypeName(name) =>
+            let renamed <- rename(name, olds, news)
+            return TypeName(renamed)
+        TypeApply(name, statics, indices) =>
+            let statics2 <- rename_statics(statics, olds, news)
+            let indices2 <- rename_indices(indices, olds, news)
+            return TypeApply(name, statics2, indices2)
+        TypeProduct(components) =>
+            let components2 <- rename_types(components, olds, news)
+            return TypeProduct(components2)
+        TypeFunction(parameter, result) =>
+            let parameter2 <- rename_type(parameter, olds, news)
+            let result2 <- rename_type(result, olds, news)
+            return TypeFunction(parameter2, result2)
+
+define rename_types(ts : Seq[SynType], olds : Seq[String], news : Seq[String]) : Seq[SynType] !{} =
+    case ts
+        SeqNil =>
+            return SeqNil
+        SeqCons(t, tail) =>
+            let head <- rename_type(t, olds, news)
+            let rest <- rename_types(tail, olds, news)
+            return SeqCons(head, rest)
+
+define rename_statics(ss : Seq[SynStatic], olds : Seq[String], news : Seq[String]) : Seq[SynStatic] !{} =
+    case ss
+        SeqNil =>
+            return SeqNil
+        SeqCons(s, tail) =>
+            let rest <- rename_statics(tail, olds, news)
+            case s
+                StaticType(t) =>
+                    let t2 <- rename_type(t, olds, news)
+                    return SeqCons(StaticType(t2), rest)
+                StaticIndex(i) =>
+                    let i2 <- rename_index(i, olds, news)
+                    return SeqCons(StaticIndex(i2), rest)
+
+define rename_index(i : SynIndex, olds : Seq[String], news : Seq[String]) : SynIndex !{} =
+    case i
+        IndexName(name) =>
+            let renamed <- rename(name, olds, news)
+            return IndexName(renamed)
+        IndexLiteral(n) =>
+            return IndexLiteral(n)
+        IndexApply(name, arguments) =>
+            let arguments2 <- rename_indices(arguments, olds, news)
+            return IndexApply(name, arguments2)
+        IndexShape(dimensions) =>
+            let dimensions2 <- rename_indices(dimensions, olds, news)
+            return IndexShape(dimensions2)
+
+define rename_indices(is : Seq[SynIndex], olds : Seq[String], news : Seq[String]) : Seq[SynIndex] !{} =
+    case is
+        SeqNil =>
+            return SeqNil
+        SeqCons(i, tail) =>
+            let head <- rename_index(i, olds, news)
+            let rest <- rename_indices(tail, olds, news)
+            return SeqCons(head, rest)
+
+#! The static arguments an instance method takes at operands of the given
+#! types: the first type's bracketed static arguments followed by each
+#! type's index terms, in operand order.
+define instance_statics(types : Seq[SynType]) : Seq[SynStatic] !{} =
+    case types
+        SeqNil =>
+            return SeqNil
+        SeqCons(first, _) =>
+            let statics <- type_statics(first)
+            let indices <- all_indices(types)
+            let both <- seq_append[SynStatic](statics, indices)
+            return both
+
+define all_indices(types : Seq[SynType]) : Seq[SynStatic] !{} =
+    case types
+        SeqNil =>
+            return SeqNil
+        SeqCons(t, tail) =>
+            let indices <- type_indices(t)
+            let here <- index_statics(indices)
+            let rest <- all_indices(tail)
+            let both <- seq_append[SynStatic](here, rest)
+            return both
+
+define index_statics(is : Seq[SynIndex]) : Seq[SynStatic] !{} =
+    case is
+        SeqNil =>
+            return SeqNil
+        SeqCons(i, tail) =>
+            let rest <- index_statics(tail)
+            return SeqCons(StaticIndex(i), rest)
+
+# ----------------------------------------------------------------------
+# instances
+# ----------------------------------------------------------------------
+
+#! Bind `result` to the class method applied to the operands at their
+#! types, then continue. The instance is the method's member of the first
+#! type's head; it must be among the available instances or be a builtin
+#! type's, otherwise this refuses, naming the field and the missing instance.
+define apply_instance(instances : Seq[String], method : String, owner : String, field : String, types : Seq[SynType], operands : Seq[SynValue], result : String, then : SynComp) : SynComp !{refusal} =
+    case types
+        SeqNil =>
+            let refused <- refuse[SynComp]("an instance needs an operand")
+            return refused
+        SeqCons(first, _) =>
+            let head <- type_head(first)
+            let instance <- instance_name(head, method)
+            let available <- seq_contains(instances, instance)
+            let builtin <- builtin_instance(head, method)
+            if available || builtin then
+                let statics <- instance_statics(types)
+                return CompBind(result, CompCall(instance, statics, operands), then)
+            else
+                let refused <- refuse[SynComp]("field " + field + " of constructor " + owner + " has type " + head + ", which has no " + method + " instance (no computation " + instance + ")")
+                return refused
+
+#! Whether the method has a builtin instance at a builtin type.
+define builtin_instance(head : String, method : String) : Bool !{} =
+    let attempt <- try_builtin_instance(head, method)
+    case attempt
+        Produced(_) =>
+            return true
+        Refused(_) =>
+            return false
+
+#! The builtin instance's declaration, or the reason there is none.
+define try_builtin_instance(head : String, method : String) : Outcome[SynDecl] !{} =
+    handle refusal with outcome_of[SynDecl] in
+        let declaration <- builtin_instance_decl(head, method)
+        return declaration
+
+#! The builtin instances a description's fields need, each declared once.
+#! A field of a builtin type whose method has no builtin instance is
+#! refused, naming the field and the missing instance.
+define builtin_instances(method : String, d : Desc) : Seq[SynDecl] !{refusal} =
+    case d
+        Desc(_, _, _, constructors) =>
+            let found <- constructor_builtin_instances(method, constructors, (SeqNil : Seq[SynDecl]))
+            return found
+
+define constructor_builtin_instances(method : String, constructors : Seq[CtorDesc], found : Seq[SynDecl]) : Seq[SynDecl] !{refusal} =
+    case constructors
+        SeqNil =>
+            return found
+        SeqCons(CtorDesc(name, _, fields, _), tail) =>
+            let here <- field_builtin_instances(method, name, fields, found)
+            let rest <- constructor_builtin_instances(method, tail, here)
+            return rest
+
+define field_builtin_instances(method : String, owner : String, fields : Seq[FieldDesc], found : Seq[SynDecl]) : Seq[SynDecl] !{refusal} =
+    case fields
+        SeqNil =>
+            return found
+        SeqCons(FieldDesc(field, t, role), tail) =>
+            let head <- type_head(t)
+            let primitive <- is_builtin_type(head)
+            if primitive then
+                let attempt <- try_builtin_instance(head, method)
+                case attempt
+                    Produced(declaration) =>
+                        let more <- decls_union(found, (SeqCons(declaration, SeqNil) : Seq[SynDecl]))
+                        let rest <- field_builtin_instances(method, owner, tail, more)
+                        return rest
+                    Refused(reason) =>
+                        let refused <- refuse[Seq[SynDecl]]("field " + field + " of constructor " + owner + " has type " + head + ", which has no " + method + " instance (" + reason + ")")
+                        return refused
+            else
+                let rest <- field_builtin_instances(method, owner, tail, found)
+                return rest
+
+#! Whether a type name is one of the builtin scalar types.
+define is_builtin_type(head : String) : Bool !{} =
+    return head == "Int" || head == "Real" || head == "Bool" || head == "String" || head == "Unit"
+
+#! A one-parameter computation declaration of a builtin type.
+define unary_instance(head : String, method : String, result : String, body : SynComp) : SynDecl !{} =
+    let name <- instance_name(head, method)
+    return DeclComputation(name, SeqNil, SeqCons(Param("a", TypeName(head)), SeqNil), TypeName(result), SeqNil, body)
+
+#! A two-parameter computation declaration of a builtin type.
+define binary_instance(head : String, method : String, result : String, body : SynComp) : SynDecl !{} =
+    let name <- instance_name(head, method)
+    return DeclComputation(name, SeqNil, SeqCons(Param("a", TypeName(head)), SeqCons(Param("b", TypeName(head)), SeqNil)), TypeName(result), SeqNil, body)
+
+#! The builtin instance of a method at a builtin type: equality `eq`, the
+#! three-way comparison `ord`, the hash `hash`, and the rendering `show`.
+#! Real numbers have no hash and no rendering, since no primitive hashes or
+#! renders a real number identically on every target.
+define builtin_instance_decl(head : String, method : String) : SynDecl !{refusal} =
+    let a = ValueVar("a")
+    let b = ValueVar("b")
+    if method == "eq" then
+        if head == "Unit" then
+            let d <- binary_instance(head, method, "Bool", CompReturn(ValueBool(true)))
+            return d
+        else
+            let d <- binary_instance(head, method, "Bool", CompReturn(ValueBinary("==", a, b)))
+            return d
+    else
+        if method == "ord" then
+            let body <- builtin_order(head)
+            let d <- binary_instance(head, method, "Int", body)
+            return d
+        else
+            if method == "hash" then
+                let body <- builtin_hash(head)
+                let d <- unary_instance(head, method, "Int", body)
+                return d
+            else
+                if method == "show" then
+                    let body <- builtin_show(head)
+                    let d <- unary_instance(head, method, "String", body)
+                    return d
+                else
+                    let refused <- refuse[SynDecl]("no builtin " + method + " instance exists")
+                    return refused
+
+define builtin_order(head : String) : SynComp !{} =
+    let a = ValueVar("a")
+    let b = ValueVar("b")
+    if head == "Int" || head == "Real" then
+        return CompReturn(ValueCall("select", SeqCons(ValueBinary("<", a, b), SeqCons(ValueInt(-1), SeqCons(ValueCall("select", SeqCons(ValueBinary(">", a, b), SeqCons(ValueInt(1), SeqCons(ValueInt(0), SeqNil)))), SeqNil)))))
+    else
+        if head == "String" then
+            return CompReturn(ValueCall("string_compare", SeqCons(a, SeqCons(b, SeqNil))))
+        else
+            if head == "Bool" then
+                return CompReturn(ValueBinary("-", ValueCall("int", SeqCons(a, SeqNil)), ValueCall("int", SeqCons(b, SeqNil))))
+            else
+                return CompReturn(ValueInt(0))
+
+define builtin_hash(head : String) : SynComp !{refusal} =
+    let a = ValueVar("a")
+    if head == "Int" then
+        return CompReturn(a)
+    else
+        if head == "Bool" then
+            return CompReturn(ValueCall("int", SeqCons(a, SeqNil)))
+        else
+            if head == "String" then
+                return CompReturn(ValueCall("string_hash", SeqCons(a, SeqNil)))
+            else
+                if head == "Unit" then
+                    return CompReturn(ValueInt(0))
+                else
+                    let refused <- refuse[SynComp]("no primitive hashes a " + head + " value")
+                    return refused
+
+define builtin_show(head : String) : SynComp !{refusal} =
+    let a = ValueVar("a")
+    if head == "Int" then
+        return CompReturn(ValueCall("string", SeqCons(a, SeqNil)))
+    else
+        if head == "Bool" then
+            return CompIf(a, CompReturn(ValueString("true")), CompReturn(ValueString("false")))
+        else
+            if head == "String" then
+                return CompReturn(ValueBinary("+", ValueString("'"), ValueBinary("+", a, ValueString("'"))))
+            else
+                if head == "Unit" then
+                    return CompReturn(ValueString("unit"))
+                else
+                    let refused <- refuse[SynComp]("no primitive renders a " + head + " value")
+                    return refused

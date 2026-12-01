@@ -1,0 +1,1846 @@
+"""The meta phase: check-time evaluation, static assertions, splices, deriving.
+
+A module has two phases. The run-time phase is what the checked QIEC module
+contains. The meta phase holds the ``meta`` declarations, the static
+assertions, the splices, and the deriving requests; it is checked as a
+module of its own and evaluated by the reference machine while the module is
+checked, and nothing of it reaches run time.
+
+`expand_meta` runs the meta phase over a parsed module and returns the
+run-time module that results: the meta declarations removed, and the
+declarations that splices and deriving handlers generated inserted where they
+were requested. The generated declarations are then checked like
+hand-written ones; a diagnostic in one names both the generator and the site
+it was spliced at (`MetaExpansion.locate`).
+
+Phase separation follows a fixed rule. The meta phase sees the meta
+declarations, the meta-phase library, and every index sort and family of the
+module whose declaration depends only on phase-one data. The run-time phase
+never sees a meta declaration: a run-time declaration that names one is
+refused with the code ``qiec-phase``.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping, Sequence
+
+import didactic.api as dx
+import torch
+
+import quivers.dsl.qiec_lowering as lowering
+from quivers._values import HeldValue
+from quivers.dsl.ast_nodes import Module, Statement
+from quivers.dsl.ast_nodes.declarations import DeductionDecl
+from quivers.dsl.ast_nodes.let_expressions import (
+    LetExprCall,
+    LetExprLambda,
+    LetExprNode,
+    LetExprVar,
+)
+from quivers.dsl.ast_nodes.meta import (
+    META_STATEMENT_TYPES,
+    DerivingDecl,
+    MetaDecl,
+    SpliceDecl,
+    StaticAssertDecl,
+)
+from quivers.dsl.ast_nodes.qiec import (
+    DerivingClass,
+    QiecBindComputation,
+    QiecCallComputation,
+    QiecComputation,
+    QiecComputationDecl,
+    QiecConstructorPattern,
+    QiecConstructorValue,
+    QiecEffectRow,
+    QiecFamilyDecl,
+    QiecHandleComputation,
+    QiecHandlerApplication,
+    QiecIndexDecl,
+    QiecIndexLiteral,
+    QiecLocalBinding,
+    QiecReturnComputation,
+    QiecStaticArgument,
+    QiecTypeApplication,
+    QiecTypeExpr,
+    QiecTypeName,
+    QiecValueParameter,
+)
+from quivers.dsl.emit import static_argument_to_source
+from quivers.dsl.let_expr_traversal import map_let_expr
+from quivers.dsl.meta.library import MetaLibrary, declared_names, meta_library
+from quivers.dsl.meta.provenance import (
+    MetaProvenance,
+    canonical_syntax,
+    provenance_digest,
+)
+from quivers.dsl.meta.reflect import (
+    ReflectionError,
+    describe_family,
+    read_declarations,
+    syn_type,
+)
+from quivers.dsl.meta.universe import MetaUniverse, MetaValueError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.qiec.canonical import BUILTIN_TYPE_CONSTRUCTORS
+from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
+from quivers.qiec.evaluator import EvaluationError, Evaluator, RuntimeConstructor
+from quivers.qiec.execution import run_named
+from quivers.qiec.module import QiecModule
+from quivers.qiec.names import member_name
+from quivers.qiec.terms import Bind, PrimitiveApplication, Return
+from quivers.qiec.identifiers import FamilyId
+
+
+META_FUEL = 20_000_000
+"""The reference-machine steps one meta evaluation may take."""
+
+PRIMITIVE_TYPE_NAMES = frozenset({"Unit", "Bool", "Int", "Real", "String", "LogWeight"})
+"""The type names every phase knows without a declaration."""
+
+_DECLARATION_RESULT = "SynDecl"
+_SEQUENCE = "Seq"
+
+
+class GeneratedDeclaration(dx.Model):
+    """One declaration the meta phase generated and spliced.
+
+    Parameters
+    ----------
+    name
+        The declaration's name.
+    statement
+        The declaration, as source syntax.
+    provenance
+        Where it came from and the digest of everything it depends on.
+    """
+
+    name: str
+    statement: Statement = dx.field(opaque=True)
+    provenance: MetaProvenance
+
+
+class StaticAssertion(dx.Model):
+    """The outcome of one ``static assert``.
+
+    Parameters
+    ----------
+    source
+        The asserted condition as written.
+    line
+        The assertion's 1-based source line.
+    col
+        The assertion's 0-based source column.
+    holds
+        Whether the condition evaluated to ``true``.
+    """
+
+    source: str
+    line: int
+    col: int
+    holds: bool
+
+
+class MetaExpansion(dx.Model):
+    """The run-time module that remains once the meta phase has run.
+
+    Parameters
+    ----------
+    module
+        The run-time module: the source's run-time declarations with the
+        generated declarations spliced in where they were requested.
+    generated
+        Every generated declaration, in splice order.
+    assertions
+        Every static assertion, each of which held.
+    """
+
+    module: Module = dx.field(opaque=True)
+    generated: tuple[GeneratedDeclaration, ...] = ()
+    assertions: tuple[StaticAssertion, ...] = ()
+
+    def locate(self, error: QiecDiagnosticError) -> QiecDiagnosticError:
+        """Name the generator of a generated declaration a diagnostic is in.
+
+        Parameters
+        ----------
+        error : QiecDiagnosticError
+            A diagnostic from checking the run-time module.
+
+        Returns
+        -------
+        QiecDiagnosticError
+            The same diagnostic when it is not located at a splice site;
+            otherwise a diagnostic at the site whose message also names the
+            generator and its location, and the generated declarations.
+        """
+        sites = [
+            item
+            for item in self.generated
+            if (item.provenance.site_line, item.provenance.site_col)
+            == (error.line, error.column)
+        ]
+        if not sites:
+            return error
+        origin = sites[0].provenance
+        names = ", ".join(item.name for item in sites)
+        return QiecDiagnosticError(
+            f"{error.message} (in the declaration{'s' if len(sites) > 1 else ''} "
+            f"{names} generated by {origin.generator} at line "
+            f"{origin.generator_line}, col {origin.generator_col}, "
+            f"spliced at line {origin.site_line}, col {origin.site_col})",
+            code=error.code,
+            file=error.file,
+            line=error.line,
+            column=error.column,
+            program=error.program,
+        )
+
+
+class _DerivingRequest(dx.Model):
+    """One class to derive for one family, with the site that asked for it.
+
+    Parameters
+    ----------
+    item
+        The class, its static arguments, and its ``via`` computations.
+    family
+        The family's name, or ``None`` for a deduction's item family.
+    deduction
+        The deduction whose item family is meant, or ``None``.
+    line
+        The source line of the class in its clause.
+    col
+        The source column of the class in its clause.
+    anchor
+        The position, among the module's statements, of the statement after
+        which the derived declarations are placed.
+    """
+
+    item: DerivingClass
+    family: str | None = None
+    deduction: str | None = None
+    line: int
+    col: int
+    anchor: int
+
+
+class _Families(dx.Model):
+    """The families of the run-time declarations, for describing them.
+
+    Parameters
+    ----------
+    families
+        Each family by name, with its constructors.
+    deduction_items
+        Each deduction's name mapped to its item family's name.
+    """
+
+    families: Mapping[str, tuple[FamilyDecl, tuple[ConstructorDecl, ...]]] = dx.field(
+        opaque=True
+    )
+    deduction_items: Mapping[str, str] = dx.field(opaque=True)
+
+
+def has_meta_surface(module: Module) -> bool:
+    """Whether a module has anything for the meta phase to do.
+
+    Parameters
+    ----------
+    module : Module
+        The parsed module.
+
+    Returns
+    -------
+    bool
+        True when it has a meta declaration, a static assertion, a splice,
+        or a deriving clause.
+    """
+    return any(
+        isinstance(statement, META_STATEMENT_TYPES)
+        or (
+            isinstance(statement, QiecFamilyDecl | DeductionDecl) and statement.deriving
+        )
+        for statement in module.statements
+    )
+
+
+def expand_meta(module: Module, *, module_name: str, file_path: str) -> MetaExpansion:
+    """Run the meta phase of a parsed module.
+
+    Parameters
+    ----------
+    module : Module
+        The parsed module.
+    module_name : str
+        The module's name, from which the meta module's identities derive.
+    file_path : str
+        The path recorded on diagnostics.
+
+    Returns
+    -------
+    MetaExpansion
+        The run-time module, the generated declarations, and the
+        assertions' outcomes.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a meta declaration does not check, a run-time declaration names
+        a meta declaration (``qiec-phase``), a name collides with the
+        meta-phase library (``qiec-meta-name``), a static assertion is
+        false (``qiec-static-assert``), a splice or deriving handler
+        refuses or returns something other than declarations
+        (``qiec-splice``, ``qiec-deriving``), or a meta evaluation fails.
+    """
+    if not has_meta_surface(module):
+        return MetaExpansion(module=module)
+    return _MetaPhase(module, module_name=module_name, file_path=file_path).run()
+
+
+class _MetaPhase:
+    """One run of the meta phase over one module.
+
+    Parameters
+    ----------
+    module : Module
+        The parsed module.
+    module_name : str
+        The module's name.
+    file_path : str
+        The path recorded on diagnostics.
+    """
+
+    def __init__(self, module: Module, *, module_name: str, file_path: str) -> None:
+        self.source = module
+        self.module_name = module_name
+        self.file_path = file_path
+        self.library: MetaLibrary = meta_library()
+        self.meta_declarations = tuple(
+            statement.declaration
+            for statement in module.statements
+            if isinstance(statement, MetaDecl)
+        )
+        self.assertions = tuple(
+            statement
+            for statement in module.statements
+            if isinstance(statement, StaticAssertDecl)
+        )
+        self.splices = tuple(
+            statement
+            for statement in module.statements
+            if isinstance(statement, SpliceDecl)
+        )
+        self.requests = _deriving_requests(module.statements)
+        self.runtime = tuple(
+            statement
+            for statement in module.statements
+            if not isinstance(statement, META_STATEMENT_TYPES)
+        )
+        self.meta_computations = {
+            declaration.name: declaration
+            for declaration in (*self.meta_declarations, *self.library.statements)
+            if isinstance(declaration, QiecComputationDecl)
+        }
+        self._taken = _authored_names(module) | self.library.names
+        self._serial = 0
+
+    # ------------------------------------------------------------------
+    # driver
+    # ------------------------------------------------------------------
+
+    def run(self) -> MetaExpansion:
+        """Check and evaluate the meta phase and splice what it generates.
+
+        Returns
+        -------
+        MetaExpansion
+            The expansion.
+        """
+        self._check_names()
+        self._check_phase()
+        phase_one = self._phase_one_data()
+        families = (
+            self._requested_families()
+            if self.requests
+            else _Families(families={}, deduction_items={})
+        )
+        wrappers: list[QiecComputationDecl] = []
+        assertion_wrappers = [self._assertion_wrapper(item) for item in self.assertions]
+        splice_wrappers = [self._splice_wrapper(item) for item in self.splices]
+        deriving_wrappers = [self._deriving_wrapper(item) for item in self.requests]
+        wrappers.extend(assertion_wrappers)
+        wrappers.extend(splice_wrappers)
+        wrappers.extend(deriving_wrappers)
+        meta_module = Module(
+            statements=(
+                *self.library.statements,
+                *phase_one,
+                *self.meta_declarations,
+                *wrappers,
+            )
+        )
+        checked = lowering.lower_qvr_to_qiec(
+            meta_module,
+            module_name=member_name(self.module_name, "meta"),
+            file_path=self.file_path,
+        )
+        universe = MetaUniverse(checked)
+        outcomes = tuple(
+            self._assert(checked, universe, item, wrapper)
+            for item, wrapper in zip(self.assertions, assertion_wrappers, strict=True)
+        )
+        generated: list[GeneratedDeclaration] = []
+        placed: dict[int, list[GeneratedDeclaration]] = {}
+        splice_positions = [
+            position
+            for position, statement in enumerate(self.source.statements)
+            if isinstance(statement, SpliceDecl)
+        ]
+        for position, item, wrapper in zip(
+            splice_positions, self.splices, splice_wrappers, strict=True
+        ):
+            produced = self._splice(checked, universe, item, wrapper)
+            placed.setdefault(position, []).extend(produced)
+        for request, wrapper in zip(self.requests, deriving_wrappers, strict=True):
+            produced = self._derive(checked, universe, request, wrapper, families)
+            placed.setdefault(request.anchor, []).extend(produced)
+        statements: list[Statement] = []
+        seen: dict[str, GeneratedDeclaration] = {}
+        for position, statement in enumerate(self.source.statements):
+            if not isinstance(statement, META_STATEMENT_TYPES):
+                statements.append(statement)
+            for item in placed.get(position, ()):
+                earlier = seen.get(item.name)
+                if earlier is not None:
+                    if canonical_syntax(earlier.statement) == canonical_syntax(
+                        item.statement
+                    ):
+                        continue
+                    raise self._fail(
+                        f"{item.provenance.generator} generated {item.name!r}, which "
+                        f"differs from the {item.name!r} that "
+                        f"{earlier.provenance.generator} generated at line "
+                        f"{earlier.provenance.site_line}, col "
+                        f"{earlier.provenance.site_col}",
+                        code="qiec-meta-name",
+                        line=item.provenance.site_line,
+                        col=item.provenance.site_col,
+                    )
+                seen[item.name] = item
+                generated.append(item)
+                statements.append(item.statement)
+        return MetaExpansion(
+            module=Module(statements=tuple(statements)),
+            generated=tuple(generated),
+            assertions=outcomes,
+        )
+
+    # ------------------------------------------------------------------
+    # diagnostics
+    # ------------------------------------------------------------------
+
+    def _fail(
+        self, message: str, *, code: str, line: int, col: int
+    ) -> QiecDiagnosticError:
+        """Build a meta-phase diagnostic.
+
+        Parameters
+        ----------
+        message : str
+            The description.
+        code : str
+            The stable code.
+        line : int
+            The 1-based source line.
+        col : int
+            The 0-based source column.
+
+        Returns
+        -------
+        QiecDiagnosticError
+            The diagnostic, for the caller to raise.
+        """
+        return QiecDiagnosticError(
+            message, code=code, file=self.file_path, line=line, column=col
+        )
+
+    def _fresh(self, base: str) -> str:
+        """A computation name no source or library declaration uses.
+
+        Parameters
+        ----------
+        base : str
+            The name's stem.
+
+        Returns
+        -------
+        str
+            ``__meta_<base>_<n>`` for the first unused ``n``.
+        """
+        while True:
+            name = f"__meta_{base}_{self._serial}"
+            self._serial += 1
+            if name not in self._taken:
+                self._taken = self._taken | {name}
+                return name
+
+    # ------------------------------------------------------------------
+    # names and phases
+    # ------------------------------------------------------------------
+
+    def _check_names(self) -> None:
+        """Refuse a module declaration that reuses a meta-library name.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-meta-name`` naming the declaration.
+        """
+        candidates = (
+            *self.meta_declarations,
+            *(
+                statement
+                for statement in self.runtime
+                if isinstance(statement, QiecFamilyDecl | QiecIndexDecl)
+            ),
+        )
+        for declaration in candidates:
+            clash = sorted(set(declared_names(declaration)) & self.library.names)
+            if clash:
+                raise self._fail(
+                    f"{clash[0]!r} is declared by the meta-phase library, which "
+                    "every module with meta declarations has in scope; rename it",
+                    code="qiec-meta-name",
+                    line=declaration.line,
+                    col=declaration.col,
+                )
+
+    def _check_phase(self) -> None:
+        """Refuse a run-time declaration that names a meta declaration.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-phase``, at the first reference.
+        """
+        meta_only = {
+            name: declaration
+            for declaration in self.meta_declarations
+            for name in declared_names(declaration)
+        }
+        if not meta_only:
+            return
+        for statement in self.runtime:
+            for node in _nodes(statement):
+                name = _referenced_name(node)
+                if name is None or name not in meta_only:
+                    continue
+                declaration = meta_only[name]
+                raise self._fail(
+                    f"{name!r} is a meta declaration (line {declaration.line}) and "
+                    "exists only while the module is checked; run-time code cannot "
+                    "depend on meta code",
+                    code="qiec-phase",
+                    line=getattr(node, "line", statement.line),
+                    col=getattr(node, "col", statement.col),
+                )
+
+    def _phase_one_data(self) -> tuple[Statement, ...]:
+        """The module's index sorts and families that exist in the meta phase.
+
+        A family belongs to the meta phase when every type its constructors
+        mention is a primitive, a builtin type constructor, one of its own
+        binders, an index sort, or another family of the meta phase. A
+        family that mentions a generated family, which exists only once
+        its generating declaration is checked, stays at run time.
+
+        Returns
+        -------
+        tuple[Statement, ...]
+            The index declarations and the families of the meta phase, in
+            source order.
+        """
+        indices = tuple(s for s in self.runtime if isinstance(s, QiecIndexDecl))
+        families = {s.name: s for s in self.runtime if isinstance(s, QiecFamilyDecl)}
+        known = (
+            PRIMITIVE_TYPE_NAMES
+            | frozenset(BUILTIN_TYPE_CONSTRUCTORS)
+            | frozenset(declaration.name for declaration in indices)
+            | frozenset(
+                statement.name
+                for statement in (*self.meta_declarations, *self.library.statements)
+                if isinstance(statement, QiecFamilyDecl | QiecIndexDecl)
+            )
+        )
+        admitted: set[str] = set()
+        changed = True
+        while changed:
+            changed = False
+            for name, family in families.items():
+                if name in admitted:
+                    continue
+                binders = {b.name for b in (*family.parameters, *family.indices)}
+                needed = _type_names(family) - binders - {name}
+                for constructor in family.constructors:
+                    needed -= {binder.name for binder in constructor.binders}
+                if needed <= (known | admitted):
+                    admitted.add(name)
+                    changed = True
+        return (
+            *indices,
+            *(
+                family.with_(deriving=())
+                for family in families.values()
+                if family.name in admitted
+            ),
+        )
+
+    # ------------------------------------------------------------------
+    # descriptions
+    # ------------------------------------------------------------------
+
+    def _requested_families(self) -> _Families:
+        """Declare the run-time declarations far enough to describe families.
+
+        Returns
+        -------
+        _Families
+            Every family the run-time declarations declare or generate, by
+            name, with its constructors, and each deduction's item family.
+        """
+        statements = tuple(
+            statement.with_(deriving=())
+            if isinstance(statement, QiecFamilyDecl | DeductionDecl)
+            else statement
+            for statement in self.runtime
+        )
+        declared = lowering.declared_families(
+            Module(statements=statements),
+            module_name=self.module_name,
+            file_path=self.file_path,
+        )
+        by_family: dict[FamilyId, list[ConstructorDecl]] = {}
+        for constructor in declared.constructors:
+            by_family.setdefault(constructor.family, []).append(constructor)
+        return _Families(
+            families={
+                family.name: (family, tuple(by_family.get(family.id, ())))
+                for family in declared.families
+            },
+            deduction_items=dict(declared.deduction_items),
+        )
+
+    # ------------------------------------------------------------------
+    # wrappers
+    # ------------------------------------------------------------------
+
+    def _lift(
+        self, value: LetExprNode, line: int, col: int
+    ) -> tuple[list[tuple[str, LetExprCall]], LetExprNode]:
+        """Lift the meta-computation calls out of a value.
+
+        Parameters
+        ----------
+        value : LetExprNode
+            The value, which may call meta computations.
+        line : int
+            The line the lifted binders carry.
+        col : int
+            The column the lifted binders carry.
+
+        Returns
+        -------
+        tuple[list[tuple[str, LetExprCall]], LetExprNode]
+            The calls in evaluation order, each with the fresh local it
+            binds, and the value with every lifted call replaced by its
+            local.
+        """
+        lifted: list[tuple[str, LetExprCall]] = []
+
+        def transform(node: LetExprNode) -> LetExprNode:
+            if isinstance(node, LetExprCall) and node.func in self.meta_computations:
+                local = self._fresh("value")
+                lifted.append((local, node))
+                return LetExprVar(name=local, line=node.line, col=node.col)
+            return node
+
+        rewritten = map_let_expr(
+            value,
+            transform,
+            descend=lambda node: not isinstance(node, LetExprLambda),
+        )
+        return lifted, rewritten
+
+    def _with_lifted(
+        self,
+        lifted: Sequence[tuple[str, LetExprCall]],
+        body: QiecComputation,
+        line: int,
+        col: int,
+    ) -> QiecComputation:
+        """Bind lifted calls in order ahead of a body.
+
+        Parameters
+        ----------
+        lifted : Sequence[tuple[str, LetExprCall]]
+            The calls and their locals.
+        body : QiecComputation
+            What runs once they are bound.
+        line : int
+            The line the binds carry.
+        col : int
+            The column the binds carry.
+
+        Returns
+        -------
+        QiecComputation
+            The body under the binds.
+        """
+        for local, call in reversed(lifted):
+            body = QiecBindComputation(
+                binder=QiecLocalBinding(name=local, line=line, col=col),
+                first=QiecCallComputation(
+                    callee=call.func, arguments=call.args, line=call.line, col=call.col
+                ),
+                then=body,
+                line=line,
+                col=col,
+            )
+        return body
+
+    def _outcome_body(
+        self, result: QiecTypeExpr, body: QiecComputation, line: int, col: int
+    ) -> QiecComputation:
+        """Answer a body's value, or the message it refused with.
+
+        Parameters
+        ----------
+        result : QiecTypeExpr
+            The body's result type.
+        body : QiecComputation
+            The body, which may perform the library's ``refusal`` instance.
+        line : int
+            The line the handler carries.
+        col : int
+            The column the handler carries.
+
+        Returns
+        -------
+        QiecComputation
+            The body handled by the library's ``outcome_of`` handler.
+        """
+        return QiecHandleComputation(
+            instance="refusal",
+            handler=QiecHandlerApplication(
+                name="outcome_of", static_arguments=(result,), line=line, col=col
+            ),
+            body=body,
+            line=line,
+            col=col,
+        )
+
+    def _assertion_wrapper(self, item: StaticAssertDecl) -> QiecComputationDecl:
+        """The computation a static assertion evaluates.
+
+        Parameters
+        ----------
+        item : StaticAssertDecl
+            The assertion.
+
+        Returns
+        -------
+        QiecComputationDecl
+            ``define __meta_assert_n : Bool !{} = <condition>``.
+        """
+        lifted, condition = self._lift(item.condition, item.line, item.col)
+        body = self._with_lifted(
+            lifted,
+            QiecReturnComputation(value=condition, line=item.line, col=item.col),
+            item.line,
+            item.col,
+        )
+        return QiecComputationDecl(
+            name=self._fresh("assert"),
+            result_type=QiecTypeName(name="Bool", line=item.line, col=item.col),
+            effects=QiecEffectRow(line=item.line, col=item.col),
+            body=body,
+            line=item.line,
+            col=item.col,
+        )
+
+    def _generator(self, name: str, line: int, col: int) -> QiecComputationDecl:
+        """The meta computation a splice or deriving class names.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+        line : int
+            The site's line.
+        col : int
+            The site's column.
+
+        Returns
+        -------
+        QiecComputationDecl
+            Its declaration.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If no meta computation has that name; a run-time computation of
+            that name is named as such.
+        """
+        declaration = self.meta_computations.get(name)
+        if declaration is not None:
+            return declaration
+        runtime = any(
+            isinstance(statement, QiecComputationDecl) and statement.name == name
+            for statement in self.runtime
+        )
+        detail = (
+            f"{name!r} is a run-time computation; only meta computations run "
+            "while the module is checked"
+            if runtime
+            else f"no meta computation is named {name!r}"
+        )
+        raise self._fail(detail, code="qiec-meta", line=line, col=col)
+
+    def _splice_wrapper(self, item: SpliceDecl) -> QiecComputationDecl:
+        """The computation a splice evaluates.
+
+        Parameters
+        ----------
+        item : SpliceDecl
+            The splice.
+
+        Returns
+        -------
+        QiecComputationDecl
+            A computation answering ``Outcome[R]`` for the generator's
+            declared result ``R``.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-splice`` if the generator does not return
+            quoted declarations.
+        """
+        generator = self._generator(item.generator, item.line, item.col)
+        result = generator.result_type
+        if not _is_declarations_type(result):
+            raise self._fail(
+                f"splice calls {item.generator!r}, which returns "
+                f"{_render_type(result)}; a splice needs SynDecl or Seq[SynDecl]",
+                code="qiec-splice",
+                line=item.line,
+                col=item.col,
+            )
+        lifted: list[tuple[str, LetExprCall]] = []
+        arguments: list[LetExprNode] = []
+        for argument in item.arguments:
+            calls, rewritten = self._lift(argument, item.line, item.col)
+            lifted.extend(calls)
+            arguments.append(rewritten)
+        local = self._fresh("result")
+        body = self._with_lifted(
+            lifted,
+            QiecBindComputation(
+                binder=QiecLocalBinding(name=local, line=item.line, col=item.col),
+                first=QiecCallComputation(
+                    callee=item.generator,
+                    static_arguments=item.static_arguments,
+                    arguments=tuple(arguments),
+                    line=item.line,
+                    col=item.col,
+                ),
+                then=QiecReturnComputation(
+                    value=LetExprVar(name=local, line=item.line, col=item.col),
+                    line=item.line,
+                    col=item.col,
+                ),
+                line=item.line,
+                col=item.col,
+            ),
+            item.line,
+            item.col,
+        )
+        return QiecComputationDecl(
+            name=self._fresh("splice"),
+            result_type=_outcome_type(result, item.line, item.col),
+            effects=QiecEffectRow(line=item.line, col=item.col),
+            body=self._outcome_body(result, body, item.line, item.col),
+            line=item.line,
+            col=item.col,
+        )
+
+    def _deriving_wrapper(self, request: _DerivingRequest) -> QiecComputationDecl:
+        """The computation one deriving request evaluates.
+
+        The wrapper takes the description, the available instances, and the
+        class's quoted static arguments as parameters, evaluates the class's
+        ``via`` computations, and calls the handler named by the class.
+
+        Parameters
+        ----------
+        request : _DerivingRequest
+            The request.
+
+        Returns
+        -------
+        QiecComputationDecl
+            ``define __meta_derive_n(desc : Desc, instances : Seq[String],
+            t0 : SynType, ...) : Outcome[Seq[SynDecl]] !{}``.
+        """
+        line, col = request.line, request.col
+        handler = self._generator(request.item.name, line, col)
+        for morphism in request.item.morphisms:
+            self._generator(morphism, line, col)
+        declarations = QiecTypeApplication(
+            constructor=_SEQUENCE,
+            static_arguments=(
+                QiecTypeName(name=_DECLARATION_RESULT, line=line, col=col),
+            ),
+            line=line,
+            col=col,
+        )
+        if not _is_declarations_type(handler.result_type) or isinstance(
+            handler.result_type, QiecTypeName
+        ):
+            raise self._fail(
+                f"deriving handler {request.item.name!r} returns "
+                f"{_render_type(handler.result_type)}; a deriving handler returns "
+                "Seq[SynDecl]",
+                code="qiec-deriving",
+                line=line,
+                col=col,
+            )
+        description = self._fresh("description")
+        instances = self._fresh("instances")
+        statics = [self._fresh("static") for _ in request.item.static_arguments]
+        morphisms = [self._fresh("morphism") for _ in request.item.morphisms]
+        local = self._fresh("result")
+        call = QiecCallComputation(
+            callee=request.item.name,
+            arguments=tuple(
+                LetExprVar(name=name, line=line, col=col)
+                for name in (description, instances, *statics, *morphisms)
+            ),
+            line=line,
+            col=col,
+        )
+        body: QiecComputation = QiecBindComputation(
+            binder=QiecLocalBinding(name=local, line=line, col=col),
+            first=call,
+            then=QiecReturnComputation(
+                value=LetExprVar(name=local, line=line, col=col), line=line, col=col
+            ),
+            line=line,
+            col=col,
+        )
+        for name, morphism in reversed(tuple(zip(morphisms, request.item.morphisms))):
+            body = QiecBindComputation(
+                binder=QiecLocalBinding(name=name, line=line, col=col),
+                first=QiecCallComputation(callee=morphism, line=line, col=col),
+                then=body,
+                line=line,
+                col=col,
+            )
+        parameters = (
+            QiecValueParameter(
+                name=description,
+                type_expr=QiecTypeName(name="Desc", line=line, col=col),
+                line=line,
+                col=col,
+            ),
+            QiecValueParameter(
+                name=instances,
+                type_expr=QiecTypeApplication(
+                    constructor=_SEQUENCE,
+                    static_arguments=(QiecTypeName(name="String", line=line, col=col),),
+                    line=line,
+                    col=col,
+                ),
+                line=line,
+                col=col,
+            ),
+            *(
+                QiecValueParameter(
+                    name=name,
+                    type_expr=QiecTypeName(name="SynType", line=line, col=col),
+                    line=line,
+                    col=col,
+                )
+                for name in statics
+            ),
+        )
+        return QiecComputationDecl(
+            name=self._fresh("derive"),
+            parameters=parameters,
+            result_type=_outcome_type(declarations, line, col),
+            effects=QiecEffectRow(line=line, col=col),
+            body=self._outcome_body(declarations, body, line, col),
+            line=line,
+            col=col,
+        )
+
+    # ------------------------------------------------------------------
+    # evaluation
+    # ------------------------------------------------------------------
+
+    def _evaluate(
+        self,
+        checked: QiecModule,
+        name: str,
+        arguments: tuple[HeldValue, ...],
+        *,
+        code: str,
+        line: int,
+        col: int,
+    ) -> HeldValue:
+        """Run one meta computation on the reference machine.
+
+        Parameters
+        ----------
+        checked : QiecModule
+            The checked meta module.
+        name : str
+            The computation.
+        arguments : tuple[HeldValue, ...]
+            Its arguments.
+        code : str
+            The diagnostic code a failure carries.
+        line : int
+            The site's line.
+        col : int
+            The site's column.
+
+        Returns
+        -------
+        HeldValue
+            Its value.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the evaluation fails or exceeds `META_FUEL` steps.
+        """
+        try:
+            return run_named(checked, name, arguments, fuel=META_FUEL).value
+        except EvaluationError as error:
+            raise self._fail(
+                f"meta evaluation failed: {error}", code=code, line=line, col=col
+            ) from error
+
+    def _assert(
+        self,
+        checked: QiecModule,
+        universe: MetaUniverse,
+        item: StaticAssertDecl,
+        wrapper: QiecComputationDecl,
+    ) -> StaticAssertion:
+        """Evaluate one static assertion.
+
+        Parameters
+        ----------
+        checked : QiecModule
+            The checked meta module.
+        universe : MetaUniverse
+            Its universe, for rendering values.
+        item : StaticAssertDecl
+            The assertion.
+        wrapper : QiecComputationDecl
+            Its computation.
+
+        Returns
+        -------
+        StaticAssertion
+            The outcome, which holds.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-static-assert`` when the condition is false,
+            naming the condition, its value, and the values it was computed
+            from.
+        """
+        value = self._evaluate(
+            checked,
+            wrapper.name,
+            (),
+            code="qiec-static-assert",
+            line=item.line,
+            col=item.col,
+        )
+        holds = _truth(value)
+        if not holds:
+            detail = _explain(checked, universe, wrapper.name)
+            raise self._fail(
+                f"static assertion failed: {item.source} evaluated to false"
+                + (f" ({detail})" if detail else ""),
+                code="qiec-static-assert",
+                line=item.line,
+                col=item.col,
+            )
+        return StaticAssertion(
+            source=item.source, line=item.line, col=item.col, holds=True
+        )
+
+    def _outcome(
+        self,
+        universe: MetaUniverse,
+        value: HeldValue,
+        *,
+        code: str,
+        line: int,
+        col: int,
+        subject: str,
+    ) -> HeldValue:
+        """Unwrap an ``Outcome`` value.
+
+        Parameters
+        ----------
+        universe : MetaUniverse
+            The meta universe.
+        value : HeldValue
+            The outcome.
+        code : str
+            The diagnostic code a refusal carries.
+        line : int
+            The site's line.
+        col : int
+            The site's column.
+        subject : str
+            What produced the outcome, for the diagnostic.
+
+        Returns
+        -------
+        HeldValue
+            The produced value.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the computation refused, carrying its message.
+        """
+        name = universe.name_of(value)
+        (payload,) = universe.fields_of(value, name, 1)
+        if name == "Refused":
+            raise self._fail(
+                f"{subject} refused: {payload}", code=code, line=line, col=col
+            )
+        return payload
+
+    def _splice(
+        self,
+        checked: QiecModule,
+        universe: MetaUniverse,
+        item: SpliceDecl,
+        wrapper: QiecComputationDecl,
+    ) -> list[GeneratedDeclaration]:
+        """Evaluate one splice and read the declarations it returns.
+
+        Parameters
+        ----------
+        checked : QiecModule
+            The checked meta module.
+        universe : MetaUniverse
+            Its universe.
+        item : SpliceDecl
+            The splice.
+        wrapper : QiecComputationDecl
+            Its computation.
+
+        Returns
+        -------
+        list[GeneratedDeclaration]
+            The generated declarations.
+        """
+        outcome = self._evaluate(
+            checked, wrapper.name, (), code="qiec-splice", line=item.line, col=item.col
+        )
+        value = self._outcome(
+            universe,
+            outcome,
+            code="qiec-splice",
+            line=item.line,
+            col=item.col,
+            subject=f"splice of {item.generator!r}",
+        )
+        generator = self.meta_computations[item.generator]
+        callees = (
+            item.generator,
+            *(
+                node.func
+                for argument in item.arguments
+                for node in _nodes(argument)
+                if isinstance(node, LetExprCall)
+            ),
+        )
+        return self._generated(
+            universe,
+            value,
+            generator=item.generator,
+            generator_line=generator.line,
+            generator_col=generator.col,
+            site_line=item.line,
+            site_col=item.col,
+            closure=self._closure(callees),
+            inputs=(canonical_syntax(item),),
+            code="qiec-splice",
+        )
+
+    def _derive(
+        self,
+        checked: QiecModule,
+        universe: MetaUniverse,
+        request: _DerivingRequest,
+        wrapper: QiecComputationDecl,
+        families: _Families,
+    ) -> list[GeneratedDeclaration]:
+        """Run one deriving handler and read the declarations it returns.
+
+        Parameters
+        ----------
+        checked : QiecModule
+            The checked meta module.
+        universe : MetaUniverse
+            Its universe.
+        request : _DerivingRequest
+            The request.
+        wrapper : QiecComputationDecl
+            Its computation.
+        families : _Families
+            Every family the run-time declarations declare or generate.
+
+        Returns
+        -------
+        list[GeneratedDeclaration]
+            The derived declarations.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-deriving`` if the family is unknown or the
+            handler refuses.
+        """
+        line, col = request.line, request.col
+        target = self._target_family(request, families)
+        family, constructors = families.families[target]
+        try:
+            description = describe_family(universe, family, constructors)
+            statics = tuple(
+                syn_type(universe, _as_type(argument, line, col, self))
+                for argument in request.item.static_arguments
+            )
+        except (ReflectionError, MetaValueError) as error:
+            raise self._fail(
+                f"cannot describe family {target!r}: {error}",
+                code="qiec-deriving",
+                line=line,
+                col=col,
+            ) from error
+        instances = universe.strings(sorted(self._instances(families)))
+        outcome = self._evaluate(
+            checked,
+            wrapper.name,
+            (description, instances, *statics),
+            code="qiec-deriving",
+            line=line,
+            col=col,
+        )
+        value = self._outcome(
+            universe,
+            outcome,
+            code="qiec-deriving",
+            line=line,
+            col=col,
+            subject=f"deriving {request.item.name} for {target}",
+        )
+        handler = self.meta_computations[request.item.name]
+        return self._generated(
+            universe,
+            value,
+            generator=request.item.name,
+            generator_line=handler.line,
+            generator_col=handler.col,
+            site_line=line,
+            site_col=col,
+            closure=self._closure((request.item.name, *request.item.morphisms)),
+            inputs=(
+                _render_value(universe, description),
+                *(_render_value(universe, static) for static in statics),
+            ),
+            code="qiec-deriving",
+        )
+
+    def _target_family(self, request: _DerivingRequest, families: _Families) -> str:
+        """The name of the family a request derives for.
+
+        Parameters
+        ----------
+        request : _DerivingRequest
+            The request.
+        families : _Families
+            Every family of the run-time declarations.
+
+        Returns
+        -------
+        str
+            The family's name.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If no family or deduction of the requested name exists.
+        """
+        if request.deduction is not None:
+            item = families.deduction_items.get(request.deduction)
+            if item is None:
+                raise self._fail(
+                    f"deduction {request.deduction!r} generates no item family",
+                    code="qiec-deriving",
+                    line=request.line,
+                    col=request.col,
+                )
+            return item
+        if request.family is None or request.family not in families.families:
+            raise self._fail(
+                f"no family is named {request.family!r}",
+                code="qiec-deriving",
+                line=request.line,
+                col=request.col,
+            )
+        return request.family
+
+    def _instances(self, families: _Families) -> frozenset[str]:
+        """The class instances deriving handlers may call.
+
+        An instance of a class at a family is the family's member named by
+        the class in snake case, as ``Term.eq`` for ``Eq`` at ``Term``. The
+        available instances are those the module's deriving requests will
+        generate and those its run-time computations already define.
+
+        Parameters
+        ----------
+        families : _Families
+            Every family of the run-time declarations.
+
+        Returns
+        -------
+        frozenset[str]
+            The instance names.
+        """
+        derived = {
+            member_name(
+                self._target_family(request, families), _method(request.item.name)
+            )
+            for request in self.requests
+        }
+        defined = {
+            statement.name
+            for statement in self.runtime
+            if isinstance(statement, QiecComputationDecl)
+        }
+        return frozenset(derived | defined)
+
+    def _closure(self, roots: Iterable[str]) -> tuple[str, ...]:
+        """The source of every meta computation the roots reach.
+
+        Parameters
+        ----------
+        roots : Iterable[str]
+            The meta computations evaluated.
+
+        Returns
+        -------
+        tuple[str, ...]
+            Each reached module meta declaration's canonical source, sorted
+            by name; library code enters through the library digest.
+        """
+        reached: dict[str, QiecComputationDecl] = {}
+        pending = list(roots)
+        while pending:
+            name = pending.pop()
+            if name in reached or name not in self.meta_computations:
+                continue
+            declaration = self.meta_computations[name]
+            reached[name] = declaration
+            pending.extend(
+                node.callee
+                for node in _nodes(declaration)
+                if isinstance(node, QiecCallComputation)
+            )
+            pending.extend(
+                node.func
+                for node in _nodes(declaration)
+                if isinstance(node, LetExprCall)
+            )
+        module_declarations = {
+            declaration.name
+            for declaration in self.meta_declarations
+            if isinstance(declaration, QiecComputationDecl)
+        }
+        return tuple(
+            canonical_syntax(reached[name])
+            for name in sorted(reached)
+            if name in module_declarations
+        )
+
+    def _generated(
+        self,
+        universe: MetaUniverse,
+        value: HeldValue,
+        *,
+        generator: str,
+        generator_line: int,
+        generator_col: int,
+        site_line: int,
+        site_col: int,
+        closure: tuple[str, ...],
+        inputs: tuple[str, ...],
+        code: str,
+    ) -> list[GeneratedDeclaration]:
+        """Read generated declarations and record their provenance.
+
+        Parameters
+        ----------
+        universe : MetaUniverse
+            The meta universe.
+        value : HeldValue
+            The quoted declarations.
+        generator : str
+            The meta computation that produced them.
+        generator_line : int
+            Its declaration's line.
+        generator_col : int
+            Its declaration's column.
+        site_line : int
+            The line of the splice or deriving site.
+        site_col : int
+            The column of the site.
+        closure : tuple[str, ...]
+            The canonical source of the meta code that ran.
+        inputs : tuple[str, ...]
+            The rendered inputs it ran on.
+        code : str
+            The code of a diagnostic about the value.
+
+        Returns
+        -------
+        list[GeneratedDeclaration]
+            The declarations, each with its provenance.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the value is not quoted declarations.
+        """
+        try:
+            statements = read_declarations(
+                universe, value, line=site_line, col=site_col
+            )
+        except ReflectionError as error:
+            raise self._fail(
+                f"{generator!r} returned something other than declarations: {error}",
+                code=code,
+                line=site_line,
+                col=site_col,
+            ) from error
+        produced: list[GeneratedDeclaration] = []
+        for statement in statements:
+            text = canonical_syntax(statement)
+            name = declared_names(statement)[0]
+            produced.append(
+                GeneratedDeclaration(
+                    name=name,
+                    statement=statement,
+                    provenance=MetaProvenance(
+                        generator=generator,
+                        generator_line=generator_line,
+                        generator_col=generator_col,
+                        site_line=site_line,
+                        site_col=site_col,
+                        digest=provenance_digest(
+                            library=self.library.digest,
+                            closure=closure,
+                            inputs=inputs,
+                            declaration=text,
+                        ),
+                    ),
+                )
+            )
+        return produced
+
+
+# ----------------------------------------------------------------------
+# helpers
+# ----------------------------------------------------------------------
+
+
+def _deriving_requests(statements: Sequence[Statement]) -> tuple[_DerivingRequest, ...]:
+    """Every deriving request of a module, in source order.
+
+    Parameters
+    ----------
+    statements : Sequence[Statement]
+        The module's statements.
+
+    Returns
+    -------
+    tuple[_DerivingRequest, ...]
+        One request per class of every header clause and standalone
+        deriving declaration.
+    """
+    requests: list[_DerivingRequest] = []
+    for position, statement in enumerate(statements):
+        if isinstance(statement, QiecFamilyDecl):
+            requests.extend(
+                _DerivingRequest(
+                    item=item,
+                    family=statement.name,
+                    line=item.line,
+                    col=item.col,
+                    anchor=position,
+                )
+                for item in statement.deriving
+            )
+        elif isinstance(statement, DeductionDecl):
+            requests.extend(
+                _DerivingRequest(
+                    item=item,
+                    deduction=statement.name,
+                    line=item.line,
+                    col=item.col,
+                    anchor=position,
+                )
+                for item in statement.deriving
+            )
+        elif isinstance(statement, DerivingDecl):
+            requests.extend(
+                _DerivingRequest(
+                    item=item,
+                    family=statement.family,
+                    line=item.line,
+                    col=item.col,
+                    anchor=position,
+                )
+                for item in statement.classes
+            )
+    return tuple(requests)
+
+
+_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+
+
+def _method(class_name: str) -> str:
+    """The member name of a class's instances: the class in snake case.
+
+    Parameters
+    ----------
+    class_name : str
+        The class, as ``Eq`` or ``PrettyPrint``.
+
+    Returns
+    -------
+    str
+        ``eq``, ``pretty_print``.
+    """
+    return _CAMEL.sub("_", class_name).lower()
+
+
+def _nodes(root: HeldValue) -> Iterable[HeldValue]:
+    """Every syntax node below a root, depth first.
+
+    Parameters
+    ----------
+    root : HeldValue
+        A syntax node or a tuple of them.
+
+    Yields
+    ------
+    HeldValue
+        The root and every node and tuple below it.
+    """
+    pending: list[HeldValue] = [root]
+    while pending:
+        node = pending.pop()
+        yield node
+        if isinstance(node, tuple):
+            pending.extend(node)
+        elif isinstance(node, dx.Model):
+            pending.extend(getattr(node, name) for name in type(node).__field_specs__)
+
+
+def _referenced_name(node: HeldValue) -> str | None:
+    """The declaration a syntax node refers to by name, if it refers to one.
+
+    Parameters
+    ----------
+    node : HeldValue
+        A syntax node.
+
+    Returns
+    -------
+    str | None
+        A call's callee, a type's name, or a constructor's name; ``None``
+        for a node that refers to no declaration.
+    """
+    if isinstance(node, QiecCallComputation):
+        return node.callee
+    if isinstance(node, LetExprCall):
+        return node.func
+    if isinstance(node, QiecTypeName):
+        return node.name
+    if isinstance(node, QiecTypeApplication):
+        return node.constructor
+    if isinstance(node, QiecConstructorValue | QiecConstructorPattern):
+        return node.constructor
+    return None
+
+
+def _type_names(family: QiecFamilyDecl) -> frozenset[str]:
+    """The type names a family's declaration mentions.
+
+    Parameters
+    ----------
+    family : QiecFamilyDecl
+        The family.
+
+    Returns
+    -------
+    frozenset[str]
+        Every name that a type in it refers to.
+    """
+    names: set[str] = set()
+    for node in _nodes(family.constructors):
+        if isinstance(node, QiecTypeName):
+            names.add(node.name)
+        elif isinstance(node, QiecTypeApplication):
+            names.add(node.constructor)
+    return frozenset(names)
+
+
+def _authored_names(module: Module) -> frozenset[str]:
+    """Every string in a module, so generated names avoid authored ones.
+
+    Parameters
+    ----------
+    module : Module
+        The module.
+
+    Returns
+    -------
+    frozenset[str]
+        The strings.
+    """
+    return frozenset(node for node in _nodes(module) if isinstance(node, str))
+
+
+def _is_declarations_type(type_: QiecTypeExpr) -> bool:
+    """Whether a declared type is ``SynDecl`` or ``Seq[SynDecl]``.
+
+    Parameters
+    ----------
+    type_ : QiecTypeExpr
+        The type as written.
+
+    Returns
+    -------
+    bool
+        Whether it is one of the two types a splice accepts.
+    """
+    if isinstance(type_, QiecTypeName):
+        return type_.name == _DECLARATION_RESULT
+    if isinstance(type_, QiecTypeApplication):
+        return (
+            type_.constructor == _SEQUENCE
+            and not type_.indices
+            and len(type_.static_arguments) == 1
+            and isinstance(type_.static_arguments[0], QiecTypeName)
+            and type_.static_arguments[0].name == _DECLARATION_RESULT
+        )
+    return False
+
+
+def _outcome_type(result: QiecTypeExpr, line: int, col: int) -> QiecTypeApplication:
+    """``Outcome[result]``.
+
+    Parameters
+    ----------
+    result : QiecTypeExpr
+        The produced type.
+    line : int
+        The line the type carries.
+    col : int
+        The column the type carries.
+
+    Returns
+    -------
+    QiecTypeApplication
+        The outcome type.
+    """
+    return QiecTypeApplication(
+        constructor="Outcome", static_arguments=(result,), line=line, col=col
+    )
+
+
+def _render_type(type_: QiecTypeExpr) -> str:
+    """Render a source type for a diagnostic.
+
+    Parameters
+    ----------
+    type_ : QiecTypeExpr
+        The type.
+
+    Returns
+    -------
+    str
+        Its source spelling.
+    """
+    return static_argument_to_source(type_)
+
+
+def _as_type(
+    argument: QiecStaticArgument, line: int, col: int, phase: _MetaPhase
+) -> QiecTypeExpr:
+    """Narrow a deriving class's static argument to a type.
+
+    Parameters
+    ----------
+    argument : QiecStaticArgument
+        The argument.
+    line : int
+        The class's line.
+    col : int
+        The class's column.
+    phase : _MetaPhase
+        The running phase, for its diagnostics.
+
+    Returns
+    -------
+    QiecTypeExpr
+        The argument.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If the argument is an index literal; a deriving class takes types.
+    """
+    if isinstance(argument, QiecIndexLiteral):
+        raise phase._fail(
+            "a deriving class takes types as static arguments",
+            code="qiec-deriving",
+            line=line,
+            col=col,
+        )
+    return argument
+
+
+def _truth(value: HeldValue) -> bool:
+    """Read a Boolean value of the reference machine.
+
+    Parameters
+    ----------
+    value : HeldValue
+        The value.
+
+    Returns
+    -------
+    bool
+        The truth value.
+    """
+    if isinstance(value, torch.Tensor):
+        return bool(value.item())
+    return bool(value)
+
+
+def _render_value(universe: MetaUniverse, value: HeldValue) -> str:
+    """Render a value of the reference machine in source-like spelling.
+
+    Parameters
+    ----------
+    universe : MetaUniverse
+        The universe, for constructor names.
+    value : HeldValue
+        The value.
+
+    Returns
+    -------
+    str
+        ``Name(field, ...)`` for a constructor value, a string's quoted
+        text, a number, or a tuple's components.
+    """
+    if isinstance(value, RuntimeConstructor):
+        name = universe.name_of(value)
+        if not value.fields:
+            return name
+        inner = ", ".join(_render_value(universe, field) for field in value.fields)
+        return f"{name}({inner})"
+    if isinstance(value, str):
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    if isinstance(value, torch.Tensor):
+        if value.numel() == 1:
+            item = value.item()
+            if isinstance(item, bool):
+                return "true" if item else "false"
+            return repr(item)
+        return repr(value.tolist())
+    if isinstance(value, tuple):
+        return "(" + ", ".join(_render_value(universe, item) for item in value) + ")"
+    return repr(value)
+
+
+def _explain(checked: QiecModule, universe: MetaUniverse, wrapper: str) -> str:
+    """The values a false assertion was computed from.
+
+    The assertion's computation binds each lifted meta call in turn and
+    returns its condition. Each bound value is reported, and, when the
+    condition is a binary primitive, the values of its two operands.
+
+    Parameters
+    ----------
+    checked : QiecModule
+        The checked meta module.
+    universe : MetaUniverse
+        Its universe, for rendering.
+    wrapper : str
+        The assertion's computation.
+
+    Returns
+    -------
+    str
+        A comma-separated report, empty when nothing more than the
+        condition's value can be said.
+    """
+    computation = next(c for c in checked.computations if c.name == wrapper)
+    evaluator = Evaluator(module=checked, fuel=META_FUEL)
+    environment: dict = {}
+    parts: list[str] = []
+    term = computation.body
+    while isinstance(term, Bind):
+        value = evaluator.evaluate(term.first, environment)
+        environment[term.binder] = value
+        term = term.then
+    if isinstance(term, Return) and isinstance(term.value, PrimitiveApplication):
+        operands = term.value.arguments
+        if len(operands) == 2:
+            left, right = (
+                evaluator.evaluate(Return(value=operand), environment)
+                for operand in operands
+            )
+            parts.append(f"left side {_render_value(universe, left)}")
+            parts.append(f"right side {_render_value(universe, right)}")
+    return ", ".join(parts)
+
+
+__all__ = [
+    "META_FUEL",
+    "GeneratedDeclaration",
+    "MetaExpansion",
+    "StaticAssertion",
+    "expand_meta",
+    "has_meta_surface",
+]

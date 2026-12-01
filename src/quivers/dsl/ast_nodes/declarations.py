@@ -46,7 +46,7 @@ from quivers.dsl.ast_nodes._shared import (
     OptionValue,
 )
 from quivers.dsl.ast_nodes.expressions import Expr
-from quivers.dsl.ast_nodes.qiec import QiecBinder, QiecValueParameter
+from quivers.dsl.ast_nodes.qiec import DerivingClass, QiecBinder, QiecValueParameter
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.program_steps import DrawArg, ProgramStep
 from quivers.dsl.ast_nodes.structural import (
@@ -496,6 +496,8 @@ class DeductionDecl(Statement):
     Body is an indented block of ``atoms``, ``rule``, ``lexicon``
     entries. The option block carries ``semiring=...``, ``start=...``,
     ``depth=...``, ``axioms=...``, ``signature=...``, ``encoder=...``.
+    ``deriving`` holds the classes of the header's ``deriving (...)``
+    clause, derived for the deduction's generated item family.
     """
 
     name: str
@@ -511,6 +513,7 @@ class DeductionDecl(Statement):
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
+    deriving: tuple[DerivingClass, ...] = ()
     kind: Literal["deduction_decl"] = "deduction_decl"
 
 

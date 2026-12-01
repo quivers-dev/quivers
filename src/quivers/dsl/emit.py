@@ -32,6 +32,13 @@ from __future__ import annotations
 
 import math
 
+from quivers.dsl.ast_nodes.meta import (
+    DerivingDecl,
+    MetaDecl,
+    SpliceDecl,
+    StaticAssertDecl,
+)
+from quivers.dsl.ast_nodes.qiec import DerivingClass
 from quivers.dsl.ast_nodes.declarations import (
     BundleDecl,
     CategoryDecl,
@@ -1032,6 +1039,8 @@ def _emit_bind_step(step: BindStep, indent: int) -> list[str]:
 
 
 def _emit_statement(stmt: Statement, indent: int) -> str:
+    if isinstance(stmt, MetaDecl | StaticAssertDecl | SpliceDecl | DerivingDecl):
+        return _emit_meta_statement(stmt, indent)
     if isinstance(stmt, QiecIndexDecl):
         return _emit_qiec_index_decl(stmt, indent)
     if isinstance(stmt, QiecFamilyDecl):
@@ -1452,6 +1461,7 @@ def _emit_qiec_family_decl(decl: QiecFamilyDecl, indent: int) -> str:
     head = f"family {decl.name}{_emit_qiec_telescope(decl.parameters)}"
     head += _emit_qiec_index_telescope(decl.indices)
     head += f" : {_emit_qiec_kind(decl.result_kind)}"
+    head += _emit_deriving_clause(decl.deriving)
     lines.append(f"{_pad(indent)}{head}")
     lines.extend(
         _emit_qiec_family_constructor(constructor, indent + 1)
@@ -1790,6 +1800,48 @@ def _with_docs(docs: tuple[str, ...], indent: int, text: str) -> str:
     return "\n".join(lines)
 
 
+def _emit_deriving_class(item: DerivingClass) -> str:
+    arguments = ", ".join(
+        _emit_qiec_static_argument(argument) for argument in item.static_arguments
+    )
+    morphisms = ", ".join(item.morphisms)
+    if not arguments and not morphisms:
+        return item.name
+    inside = arguments
+    if morphisms:
+        inside = f"{inside} via {morphisms}" if inside else f"via {morphisms}"
+    return f"{item.name}[{inside}]"
+
+
+def _emit_deriving_clause(classes: tuple[DerivingClass, ...]) -> str:
+    if not classes:
+        return ""
+    return " deriving (" + ", ".join(_emit_deriving_class(c) for c in classes) + ")"
+
+
+def _emit_meta_statement(
+    stmt: MetaDecl | StaticAssertDecl | SpliceDecl | DerivingDecl, indent: int
+) -> str:
+    if isinstance(stmt, MetaDecl):
+        inner = _emit_statement(stmt.declaration, indent)
+        docs = len(stmt.declaration.docs)
+        lines = inner.split("\n")
+        lines[docs] = f"{_pad(indent)}meta {lines[docs].lstrip()}"
+        return "\n".join(lines)
+    if isinstance(stmt, StaticAssertDecl):
+        return _with_docs(
+            stmt.docs, indent, f"static assert {_emit_qiec_value(stmt.condition)}"
+        )
+    if isinstance(stmt, SpliceDecl):
+        arguments = ", ".join(_emit_qiec_value(value) for value in stmt.arguments)
+        return (
+            f"{_pad(indent)}${stmt.generator}"
+            f"{_emit_qiec_static_arguments(stmt.static_arguments)}({arguments})"
+        )
+    clause = _emit_deriving_clause(stmt.classes).lstrip()
+    return _with_docs(stmt.docs, indent, f"{clause} for {stmt.family}")
+
+
 def _emit_composition(decl: CompositionDecl, indent: int) -> str:
     head = f"composition {decl.name}"
     if decl.level is not None:
@@ -1894,7 +1946,7 @@ def _emit_deduction(decl: DeductionDecl, indent: int) -> str:
     lines.append(
         f"{_pad(indent)}deduction {decl.name} : "
         f"{_emit_object_expr(decl.domain)} -> {_emit_object_expr(decl.codomain)}"
-        f"{_emit_options(decl.options)}"
+        f"{_emit_options(decl.options)}{_emit_deriving_clause(decl.deriving)}"
     )
     body_start = len(lines)
     pad1 = _pad(indent + 1)

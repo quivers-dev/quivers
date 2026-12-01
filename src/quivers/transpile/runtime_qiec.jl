@@ -81,6 +81,16 @@ function _qvr_qiec_if(condition, then, otherwise)
 end
 # The closed primitive table. Names and semantics mirror the kernel registry;
 # integer division and remainder truncate toward zero on every host.
+function _qvr_qiec_string_hash(text)
+    value = UInt32(0x811c9dc5)
+    for byte in codeunits(String(text))
+        value = (value ⊻ UInt32(byte)) * UInt32(0x01000193)
+    end
+    return Int(value & UInt32(0x7fffffff))
+end
+
+_qvr_qiec_string_compare(left, right) = Int(cmp(codeunits(String(left)), codeunits(String(right))))
+
 const _qvr_qiec_primitives = Dict{String, Any}(
     "add_int" => (a, b) -> a + b,
     "sub_int" => (a, b) -> a - b,
@@ -123,6 +133,8 @@ const _qvr_qiec_primitives = Dict{String, Any}(
     "or" => (a, b) -> a || b,
     "not" => a -> !a,
     "concat" => (a, b) -> a * b,
+    "string_hash" => _qvr_qiec_string_hash,
+    "string_compare" => _qvr_qiec_string_compare,
     "int_to_real" => a -> Float64(a),
     "int_to_string" => a -> string(a),
     "real_to_int" => a -> Int(trunc(a)),

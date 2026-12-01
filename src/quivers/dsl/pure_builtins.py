@@ -40,6 +40,7 @@ from quivers.qiec.primitives import (
     observation_status,
     observation_weight,
     positive_parameter,
+    string_hash_value,
 )
 from quivers.qiec.terms import ReductionOperator, RowwiseOperator
 from quivers.qiec.types import BOOL, INT, REAL, STRING, TypeExpr
@@ -459,6 +460,10 @@ EAGER_BUILTINS: Mapping[str, Callable] = {
     "scale_weight": _eager_scale_weight,
     "concat": lambda *parts: torch.cat(parts, dim=-1),
     "slice": lambda a, start, length: a[..., int(start) : int(start) + int(length)],
+    "string": lambda a: str(int(a)),
+    "string_hash": string_hash_value,
+    "string_compare": lambda a, b: (a.encode("utf-8") > b.encode("utf-8"))
+    - (a.encode("utf-8") < b.encode("utf-8")),
 }
 
 #: Operator and operand type to the primitive that implements it.
@@ -482,6 +487,9 @@ _BINARY_PRIMITIVES: Mapping[LetBinaryOperator, Mapping[TypeExpr, str]] = {
 _BUILTIN_PRIMITIVES: Mapping[str, Mapping[tuple[TypeExpr, ...], str]] = {
     "real": {(INT,): "int_to_real", (BOOL,): "bool_to_real"},
     "int": {(REAL,): "real_to_int", (BOOL,): "bool_to_int"},
+    "string": {(INT,): "int_to_string"},
+    "string_hash": {(STRING,): "string_hash"},
+    "string_compare": {(STRING, STRING): "string_compare"},
     "select": {
         (BOOL, REAL, REAL): "select_real",
         (BOOL, INT, INT): "select_int",

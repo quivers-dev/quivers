@@ -144,7 +144,15 @@ from quivers.dsl.ast_nodes.program_steps import (
     VectorisedObserveStep,
     atom_to_draw_arg,
 )
+from quivers.dsl.ast_nodes.meta import (
+    META_STATEMENT_TYPES,
+    DerivingDecl,
+    MetaDecl,
+    SpliceDecl,
+    StaticAssertDecl,
+)
 from quivers.dsl.ast_nodes.qiec import (
+    DerivingClass,
     QiecBindComputation,
     QiecBinder,
     QiecCaseBranch,
@@ -271,6 +279,12 @@ from quivers.dsl.ast_nodes.objects import (
 )
 
 __all__ = [
+    "META_STATEMENT_TYPES",
+    "DerivingClass",
+    "DerivingDecl",
+    "MetaDecl",
+    "SpliceDecl",
+    "StaticAssertDecl",
     "AxisSpec",
     "ArgumentDecl",
     "BoundVariableDecl",

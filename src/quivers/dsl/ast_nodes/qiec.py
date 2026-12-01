@@ -430,6 +430,31 @@ class QiecFunctionType(QiecTypeExpr):
     kind: Literal["qiec_function_type"] = "qiec_function_type"
 
 
+class DerivingClass(dx.Model):
+    """One class of a ``deriving (...)`` clause, as in ``Quote[Term via q]``.
+
+    Parameters
+    ----------
+    name
+        The class, which names the meta computation that handles it.
+    static_arguments
+        The static arguments written in brackets before ``via``, in order.
+    morphisms
+        The meta computations named after ``via``, in order; each is
+        evaluated at check time and its value passed to the handler.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    """
+
+    name: str
+    static_arguments: tuple[QiecStaticArgument, ...] = ()
+    morphisms: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+
+
 class QiecEffectRef(dx.Model):
     """An applied effect interface such as ``State[Int]``."""
 
@@ -1432,6 +1457,8 @@ class QiecFamilyDecl(Statement):
         The 1-based source line, or 0 when unknown.
     col
         The 0-based source column, or 0 when unknown.
+    deriving
+        The classes of the header's ``deriving (...)`` clause, in order.
     kind
         The discriminator; always ``"indexed_family_decl"``.
     """
@@ -1444,6 +1471,7 @@ class QiecFamilyDecl(Statement):
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
+    deriving: tuple[DerivingClass, ...] = ()
     kind: Literal["indexed_family_decl"] = "indexed_family_decl"
 
 

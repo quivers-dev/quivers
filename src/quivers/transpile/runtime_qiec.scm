@@ -79,6 +79,17 @@
     (if flag (then) (otherwise))))
 ;; The closed primitive table. Names and semantics mirror the kernel registry;
 ;; integer division and remainder truncate toward zero on every host.
+;; The 32-bit FNV-1a hash of a string's UTF-8 bytes, top bit cleared.
+(define (_qvr-qiec-string-hash text)
+  (let ((bytes (string->utf8 text)))
+    (let loop ((position 0) (value #x811c9dc5))
+      (if (= position (bytevector-length bytes))
+          (bitwise-and value #x7fffffff)
+          (loop (+ position 1)
+                (modulo (* (bitwise-xor value (bytevector-u8-ref bytes position)) #x01000193)
+                        4294967296))))))
+(define (_qvr-qiec-string-compare left right)
+  (cond ((string<? left right) -1) ((string<? right left) 1) (else 0)))
 (define _qvr-qiec-primitives
   (list
     (cons "add_int" +)
@@ -122,6 +133,8 @@
     (cons "or" (lambda (a b) (or a b)))
     (cons "not" not)
     (cons "concat" string-append)
+    (cons "string_hash" _qvr-qiec-string-hash)
+    (cons "string_compare" _qvr-qiec-string-compare)
     (cons "int_to_real" exact->inexact)
     (cons "int_to_string" number->string)
     (cons "real_to_int" (lambda (a) (exact (truncate a))))

@@ -2747,6 +2747,22 @@ class _DeductionElaboration:
                 if positional:
                     sorts[index] = "int"
 
+    def deduction_item_families(self: _Elaborator) -> dict[str, str]:
+        """Each declared deduction's name mapped to its item family's name.
+
+        Returns
+        -------
+        dict[str, str]
+            One entry per deduction whose item family is declared, in
+            declaration order; empty before the deduction pass runs.
+        """
+        systems: Mapping[str, _System] = getattr(self, "_deductions", {})
+        return {
+            name: family.name
+            for name, system in systems.items()
+            if (family := system.family_cell[0]) is not None
+        }
+
     def _declare_item_family(self: _Elaborator, system: _System) -> None:
         """Declare the deduction's item family and register it.
 

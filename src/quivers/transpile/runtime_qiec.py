@@ -270,6 +270,20 @@ def _qvr_qiec_mod_int(a, b):
 # The closed primitive table. Names and semantics mirror the kernel
 # registry; integer division and remainder truncate toward zero on every
 # host, which is why they are spelled out rather than borrowed.
+def _qvr_qiec_string_hash(text):
+    """The 32-bit FNV-1a hash of a string's UTF-8 bytes, top bit cleared."""
+    value = 0x811C9DC5
+    for byte in text.encode("utf-8"):
+        value = ((value ^ byte) * 0x01000193) & 0xFFFFFFFF
+    return value & 0x7FFFFFFF
+
+
+def _qvr_qiec_string_compare(left, right):
+    """-1, 0, or 1 as ``left`` precedes, equals, or follows ``right``."""
+    a, b = left.encode("utf-8"), right.encode("utf-8")
+    return (a > b) - (a < b)
+
+
 _qvr_qiec_primitives = {
     "positive_parameter": _qvr_qiec_positive_parameter,
     "observation_status": _qvr_qiec_observation_status,
@@ -318,6 +332,8 @@ _qvr_qiec_primitives = {
     "or": lambda a, b: a or b,
     "not": lambda a: not a,
     "concat": lambda a, b: a + b,
+    "string_hash": _qvr_qiec_string_hash,
+    "string_compare": _qvr_qiec_string_compare,
     "int_to_real": float,
     "int_to_string": str,
     "real_to_int": _qvr_qiec_math.trunc,

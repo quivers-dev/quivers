@@ -80,11 +80,13 @@ from quivers.dsl.parser.program_steps import (
     _walk_program_step,
     _walk_return_pattern,
 )
+from quivers.dsl.parser.meta import META_STATEMENT_KINDS, walk_meta_statement
 from quivers.dsl.parser.qiec import (
     _QIEC_STATEMENT_KINDS,
     _walk_qiec_statement,
     _walk_binder,
     _walk_type as _walk_qiec_type,
+    walk_deriving_field,
 )
 
 # ---------------------------------------------------------------------------
@@ -119,6 +121,8 @@ def _walk_statement(t: _Tree, vid: str) -> Statement | list[Statement]:
     line, col = t.line_col(vid)
     if k in _QIEC_STATEMENT_KINDS:
         return _walk_qiec_statement(t, vid)
+    if k in META_STATEMENT_KINDS:
+        return walk_meta_statement(t, vid)
     if k == "composition_decl":
         return _walk_composition_decl(t, vid, line, col)
     if k == "category_decl":
@@ -574,6 +578,7 @@ def _walk_deduction_decl(t: _Tree, vid: str, line: int, col: int) -> DeductionDe
         docs=_decl_docs(t, vid),
         line=line,
         col=col,
+        deriving=walk_deriving_field(t, vid),
     )
 
 

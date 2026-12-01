@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Literal, cast
 
 from quivers.dsl.ast_nodes.qiec import (
+    DerivingClass,
     QiecBindComputation,
     QiecBinder,
     QiecCaseBranch,
@@ -170,6 +171,7 @@ def _walk_qiec_statement(t: _Tree, vid: str):
             docs=docs,
             line=line,
             col=col,
+            deriving=walk_deriving_field(t, vid),
         )
     if kind == "effect_decl":
         return QiecEffectDecl(
@@ -746,6 +748,56 @@ def _walk_relation_decl(
         line=line,
         col=col,
     )
+
+
+def walk_deriving_clause(t: _Tree, vid: str) -> tuple[DerivingClass, ...]:
+    """Walk a ``deriving (...)`` clause into its classes.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The ``deriving_clause`` vertex.
+
+    Returns
+    -------
+    tuple[DerivingClass, ...]
+        The classes in source order, each with its static arguments and the
+        names after ``via``.
+    """
+    classes: list[DerivingClass] = []
+    for item in t.fields(vid, "classes"):
+        line, col = t.line_col(item)
+        classes.append(
+            DerivingClass(
+                name=_field_text(t, item, "name"),
+                static_arguments=_walk_static_arguments(t, item, "arguments"),
+                morphisms=tuple(t.text(name) for name in t.fields(item, "morphisms")),
+                line=line,
+                col=col,
+            )
+        )
+    return tuple(classes)
+
+
+def walk_deriving_field(t: _Tree, vid: str) -> tuple[DerivingClass, ...]:
+    """Walk the optional ``deriving`` field of a declaration header.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The declaration vertex.
+
+    Returns
+    -------
+    tuple[DerivingClass, ...]
+        The header clause's classes, or an empty tuple without a clause.
+    """
+    clause = t.field(vid, "deriving")
+    return () if clause is None else walk_deriving_clause(t, clause)
 
 
 def _docs(t: _Tree, vid: str) -> tuple[str, ...]:

@@ -133,8 +133,104 @@ module.exports = grammar({
       $.encoder_decl,
       $.decoder_decl,
       $.loss_decl,
+      $.meta_decl,
+      $.static_assert_decl,
+      $.splice_decl,
+      $.deriving_decl,
       $.pragma_outer,
       $.pragma_inner,
+    ),
+
+    // -----------------------------------------------------------------
+    // meta phase and deriving
+    // -----------------------------------------------------------------
+
+    /* ``meta`` places one declaration in the meta phase: it is checked
+     * and evaluated at check time and is absent from the run-time module.
+     * The words ``meta``, ``static``, ``assert``, ``deriving``, and ``via``
+     * are contextual: each is a keyword only where its rule can start. */
+    meta_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'meta',
+      field('declaration', choice(
+        $.computation_decl,
+        $.indexed_family_decl,
+        $.index_decl,
+      )),
+    ),
+
+    /* A Boolean value evaluated at check time; ``false`` fails the check. */
+    static_assert_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'static',
+      'assert',
+      field('condition', $._qiec_value),
+      $._newline,
+    ),
+
+    /* A top-level splice: the call runs at check time and the declarations
+     * it returns are checked in place, like hand-written ones. */
+    splice_decl: $ => seq(
+      '$',
+      field('generator', $.identifier),
+      optional(seq(
+        '[',
+        field('static_arguments', $.qiec_static_argument),
+        repeat(seq(',', field('static_arguments', $.qiec_static_argument))),
+        ']',
+      )),
+      '(',
+      optional(seq(
+        field('arguments', $._qiec_value),
+        repeat(seq(',', field('arguments', $._qiec_value))),
+      )),
+      ')',
+      $._newline,
+    ),
+
+    deriving_clause: $ => seq(
+      'deriving',
+      '(',
+      field('classes', $.deriving_class),
+      repeat(seq(',', field('classes', $.deriving_class))),
+      optional(','),
+      ')',
+    ),
+
+    /* ``Eq``, ``Quote[Term via q]``: a class with its static arguments and
+     * the meta computations after ``via`` that its handler receives. */
+    deriving_class: $ => seq(
+      field('name', $.identifier),
+      optional(seq(
+        '[',
+        choice(
+          seq(
+            field('arguments', $.qiec_static_argument),
+            repeat(seq(',', field('arguments', $.qiec_static_argument))),
+            optional(seq(
+              'via',
+              field('morphisms', $.identifier),
+              repeat(seq(',', field('morphisms', $.identifier))),
+            )),
+          ),
+          seq(
+            'via',
+            field('morphisms', $.identifier),
+            repeat(seq(',', field('morphisms', $.identifier))),
+          ),
+        ),
+        ']',
+      )),
+    ),
+
+    /* Deriving for a family declared elsewhere, including the families a
+     * declaration generates, such as a deduction's item family. */
+    deriving_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      field('clause', $.deriving_clause),
+      'for',
+      field('family', $.identifier),
+      $._newline,
     ),
 
     // -----------------------------------------------------------------
@@ -174,6 +270,7 @@ module.exports = grammar({
       optional(field('indices', $.qiec_index_telescope)),
       ':',
       field('kind', $.qiec_type_kind),
+      optional(field('deriving', $.deriving_clause)),
       $._newline,
       $._indent,
       repeat1(choice(field('constructors', $.qiec_constructor_decl), $._newline)),
@@ -1513,7 +1610,9 @@ module.exports = grammar({
       field('domain', $._object_expr),
       '->',
       field('codomain', $._object_expr),
-      optional(field('options', $.option_block)),      $._newline,
+      optional(field('options', $.option_block)),
+      optional(field('deriving', $.deriving_clause)),
+      $._newline,
       $._indent,
       repeat1(choice($._deduction_body_entry, $._newline)),
       $._dedent,
