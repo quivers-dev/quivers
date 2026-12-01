@@ -6,8 +6,8 @@ mode (the default) closes the lexicon when the deduction is expanded: each
 entry the premise matches yields a new entry, and entries derived this way
 are closed again, up to the rule's ``bound`` (one application by default).
 A rule in ``chart`` mode is a weighted unary rule of the chart instead: the
-lexicon's items are wrapped as ``lexical.item(C)``, the generated rule
-``lexical.lift`` unwraps them, and the lexical rule takes a wrapped item to
+lexicon's items are wrapped as ``__lexical_item(C)``, the generated rule
+``__lexical_lift`` unwraps them, and the lexical rule takes a wrapped item to
 an ordinary one, so it applies to lexical items and to nothing a rule
 derives. Either way a ``learnable`` lexical rule has one learned weight, the
 family ``__lexical_rule_<r>``: a compiled entry multiplies it into its own weight,
@@ -43,10 +43,10 @@ RULE_OPTIONS = frozenset({"learnable", "mode", "bound"})
 MODES = ("compile", "chart")
 """Where a lexical rule is applied."""
 
-WRAPPER = "lexical.item"
+WRAPPER = "__lexical_item"
 """The atom wrapping a lexical item's category when lexical rules run in the chart."""
 
-LIFT = "lexical.lift"
+LIFT = "__lexical_lift"
 """The generated rule that unwraps a lexical item."""
 
 
@@ -292,7 +292,7 @@ def chart_rules(rules: Sequence[ReadRule]) -> tuple[SequentRule, ...]:
     Returns
     -------
     tuple[SequentRule, ...]
-        ``lexical.lift`` and one rule per lexical rule, its premise wrapped.
+        ``__lexical_lift`` and one rule per lexical rule, its premise wrapped.
     """
     forms = any(rule.forms for rule in rules)
     variables: list[Term] = [
@@ -364,7 +364,7 @@ def wrap(instance: Instance) -> Instance:
     Returns
     -------
     Instance
-        The entry with its category wrapped as ``lexical.item(C)``.
+        The entry with its category wrapped as ``__lexical_item(C)``.
     """
     return instance.with_(
         category=Node(head=WRAPPER, args=(instance.category,), form="apply")

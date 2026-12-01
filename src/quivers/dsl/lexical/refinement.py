@@ -5,7 +5,7 @@
 atoms (``atoms NP[num : Num]``), so each refined category is a base
 category with feature values, and the refined deduction's rules and
 lexicon are those of the base written over refined categories. The
-erasure of the ornament, the *forgetful map*, sends ``NP.sg`` to ``NP``
+erasure of the ornament, the *forgetful map*, sends ``NP__sg`` (``NP[sg]``) to ``NP``
 and every other symbol to itself.
 
 A refinement inherits every part of the base it does not restate: rules,

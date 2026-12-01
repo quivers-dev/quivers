@@ -2,9 +2,9 @@
 
 A featured atom is a family of atoms, one per assignment of members of its
 feature sets, which must be finite sets of atoms: ``NP[sg]`` is the atom
-``NP.sg``, and the item family of the deduction has one constructor per
+``NP__sg``, and the item family of the deduction has one constructor per
 such atom. A rule over feature variables (``NP[n]``) is one rule per
-assignment of the variables, named ``r.<value>...``; each variable takes
+assignment of the variables, named ``r__<value>...``; each variable takes
 the members of every feature set it fills. Every occurrence of a featured
 atom carries its features, so a featured atom written bare is refused.
 """
@@ -44,9 +44,9 @@ def featured_name(atom: str, values: Sequence[str]) -> str:
     Returns
     -------
     str
-        ``atom.value1.value2...``, a dotted name no written atom can spell.
+        ``atom__value1__value2...``, a hidden name.
     """
-    return ".".join((atom, *values))
+    return "__".join((atom, *values))
 
 
 class Features(dx.Model):
@@ -80,7 +80,7 @@ class Features(dx.Model):
         Returns
         -------
         dict[str, str]
-            ``NP.sg`` to ``NP``, for each assignment.
+            ``NP__sg`` to ``NP``, for each assignment.
         """
         found: dict[str, str] = {}
         for atom, choices in self.values.items():
@@ -308,7 +308,7 @@ def instantiate_rules(
             mapping: dict[str, Term] = {
                 n: Node(head=v) for n, v in zip(names, assignment, strict=True)
             }
-            name = ".".join((rule.name, *assignment)) if names else rule.name
+            name = "__".join((rule.name, *assignment)) if names else rule.name
             written = [
                 features.ground(substitute(t, mapping), where, rule.line, rule.col)
                 for t in premises

@@ -1,7 +1,7 @@
 """Lazy instantiation: a polymorphic entry instantiated where a rule uses it.
 
 A lazily instantiated entry contributes one item per token, whose category
-``lazy.<k>`` stands for the entry with its category variables unbound. No
+``__lazy_<k>`` stands for the entry with its category variables unbound. No
 instance of the entry is an axiom of the chart. Instead each rule premise
 that unifies with an instance's item is specialized: the specialized rule
 takes the entry's item in that position, and its other premises and its
@@ -55,9 +55,9 @@ def placeholder(source: int) -> str:
     Returns
     -------
     str
-        ``lazy.<source>``.
+        ``__lazy_<source>``, a hidden name.
     """
-    return f"lazy.{source}"
+    return f"__lazy_{source}"
 
 
 def specialize(
@@ -149,7 +149,10 @@ def specialize(
                     rule, premises, conclusion, positions, unifier, number
                 )
             )
-    _check_isolated((*rules, *specialized), is_atom, owner)
+    names = frozenset(placeholder(i.source) for i in lazy)
+    _check_isolated(
+        (*rules, *specialized), lambda name: name in names or is_atom(name), owner
+    )
     return tuple(placeholders.values()), tuple(specialized)
 
 
@@ -321,7 +324,7 @@ def _specialized_rule(
         for v in sorted(source_variables - kept)
     )
     return SequentRule(
-        name=f"{rule.name}.lazy{number}",
+        name=f"{rule.name}__lazy{number}",
         premises=tuple(to_object(p, line, col) for p in written),
         conclusion=to_object(result, line, col),
         options=tuple(o for o in rule.options if o.key not in _WEIGHT_OPTIONS),

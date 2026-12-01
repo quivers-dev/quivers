@@ -39,6 +39,8 @@ from quivers.dsl.ast_nodes import (
     QiecFamilyDecl,
     SequentRule,
     Statement,
+    TypeName,
+    ObjectExpr,
 )
 from quivers.dsl.ast_nodes.declarations import LexiconCategoryPolymorphic
 from quivers.dsl.ast_nodes.testing import TestDecl
@@ -516,6 +518,14 @@ class _Expander:
                 declaration.line,
                 declaration.col,
             )
+        clashes = sorted(atoms & frozenset(generated_atoms))
+        if clashes:
+            raise LexicalError(
+                f"{owner}: declares the atom {clashes[0]!r}, which is the name of "
+                "an atom at feature values; rename it",
+                declaration.line,
+                declaration.col,
+            )
         all_atoms = atoms | frozenset(generated_atoms)
         placeholders, specialized = specialize(
             lazy,
@@ -552,8 +562,25 @@ class _Expander:
                 declaration.line,
                 declaration.col,
             )
-        plain_atoms = list(dict.fromkeys((*declaration.atoms, *generated_atoms)))
         entries = tuple(i.entry() for i in lexicon)
+        # A feature value names a feature of an atom and nothing else, so it
+        # is no atom of the expanded deduction unless a rule or a meaning
+        # still mentions it.
+        mentioned: dict[str, None] = {}
+        for rule in rules:
+            for expr in (*rule.premises, rule.conclusion):
+                _symbols(expr, mentioned)
+        for entry in entries:
+            _symbols(entry.category.category, mentioned)
+            _meaning_symbols(entry.lf, mentioned)
+        values = {
+            v for choices in features.values.values() for vs in choices for v in vs
+        }
+        plain_atoms = [
+            atom
+            for atom in dict.fromkeys((*declaration.atoms, *generated_atoms))
+            if atom not in values or atom in mentioned
+        ]
         plain = declaration.with_(
             atoms=tuple(plain_atoms),
             rules=tuple(rules),
@@ -1121,6 +1148,27 @@ def _constructor_images(
     )
 
 
+def _pattern_symbol(expr: object) -> str | None:
+    """The symbol an object expression applies, or the name it spells.
+
+    Parameters
+    ----------
+    expr : object
+        An object expression.
+
+    Returns
+    -------
+    str | None
+        The applied symbol (``fwd_slash`` for ``/``), the name of a bare
+        name, or None.
+    """
+    if isinstance(expr, TypeName):
+        return expr.name
+    if isinstance(expr, ObjectExpr):
+        return pattern_symbol(expr)
+    return None
+
+
 def _symbols(expr: object, found: dict[str, None]) -> None:
     """Collect the applied symbols of an object expression.
 
@@ -1131,7 +1179,7 @@ def _symbols(expr: object, found: dict[str, None]) -> None:
     found : dict[str, None]
         The symbols so far, extended in place.
     """
-    symbol = pattern_symbol(expr)  # type: ignore[arg-type]
+    symbol = _pattern_symbol(expr)
     if symbol is not None:
         found.setdefault(symbol, None)
     for child in (
