@@ -166,6 +166,10 @@ BINDER_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("test_binder", "name"),
         ("test_let", "name"),
         ("let_case_branch", "binder"),
+        # A polymorphic lexicon entry's category variables, and a lexicon
+        # template's meaning parameter.
+        ("category_binder", "name"),
+        ("deduction_template", "parameter"),
     }
 )
 
@@ -178,6 +182,7 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("quotation", "<child>"),
         ("quotation_pattern", "<child>"),
         ("notation_group", "<child>"),
+        ("notation_block", "<child>"),
         ("notation_production", "name"),
         ("notation_relation", "tighter"),
         ("notation_relation", "looser"),
@@ -190,6 +195,8 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("experiment_decl", "name"),
         ("experiment_data", "name"),
         ("experiment_fix", "name"),
+        # A fixed value is a literal; `true` and `false` lex as identifiers.
+        ("experiment_fix", "value"),
         ("experiment_sweep", "name"),
         ("experiment_infer", "method"),
         # A typed hole's name names the hole, not anything in scope.
@@ -233,6 +240,15 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("qiec_row_field", "label"),
         ("deduction_atoms", "atoms"),
         ("deduction_binders", "binders"),
+        # A deduction's category sets, templates, and featured atoms are
+        # its private language, as its atoms are.
+        ("atom_features", "name"),
+        ("atom_feature", "name"),
+        ("atom_feature", "set"),
+        ("category_binder", "set"),
+        ("deduction_category_set", "name"),
+        ("deduction_template", "name"),
+        ("object_features", "atom"),
         # A signature's sorts and graph kinds are members of the signature
         # (its sort ``S`` is the family ``Sig.S``), named bare inside the
         # signature and inside an encoder or decoder of it.
@@ -458,6 +474,10 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("semiring_decl", "carrier"),
         ("deduction_semiring", "instance"),
         ("deduction_semiring", "theory"),
+        # The deduction a refinement refines, and the judgment its
+        # semantics are checked by.
+        ("deduction_refines", "base"),
+        ("deduction_semantics", "judgment"),
     }
 )
 
@@ -471,6 +491,10 @@ CLOSED_KINDS: frozenset[str] = frozenset(
         "deduction_lexicon_from_file",
         "rule_instantiations",
         "schema_constraint",
+        "deduction_category_set",
+        "semantic_clause",
+        "deduction_template",
+        "deduction_lexical_rule",
     }
 )
 
@@ -504,6 +528,7 @@ TREE_SCOPES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "let_tabulation": (frozenset({"binders"}), frozenset({"body"})),
     "let_reduction": (frozenset({"binders"}), frozenset({"body"})),
     "let_case_branch": (frozenset({"binder"}), frozenset({"body"})),
+    "lexicon_polymorphic_category": (frozenset({"binders"}), frozenset({"category"})),
     "object_term_abstraction": (frozenset({"names"}), frozenset({"body"})),
     "qiec_binder_pattern": (frozenset({"binders"}), frozenset({"body"})),
     "marginalize_step": (frozenset({"var"}), frozenset({"scope"})),
@@ -541,6 +566,7 @@ WHOLE_SCOPES: dict[str, frozenset[str]] = {
     "context_extension": frozenset({"entries"}),
     "pattern_synonym_decl": frozenset({"binders", "parameters"}),
     "property_decl": frozenset({"binders"}),
+    "deduction_template": frozenset({"parameter"}),
 }
 
 #: Nodes whose list field binds sequentially: a step's binders are visible
