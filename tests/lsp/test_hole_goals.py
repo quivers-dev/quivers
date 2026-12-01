@@ -36,7 +36,7 @@ def _doc() -> DocumentState:
 def _server_with(doc_source: str = SOURCE):
     server = build_server()
     published: list[lsp.PublishDiagnosticsParams] = []
-    server.text_document_publish_diagnostics = published.append
+    setattr(server, "text_document_publish_diagnostics", published.append)
     handlers = server.protocol.fm.features
     handlers[lsp.TEXT_DOCUMENT_DID_OPEN](
         lsp.DidOpenTextDocumentParams(

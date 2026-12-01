@@ -3532,7 +3532,7 @@ class Evaluator:
         )
 
     def _closure(
-        self, hole: HoleValue, environment: Mapping[Local, object]
+        self, hole: HoleValue, environment: Mapping[Local, HeldValue]
     ) -> HoleClosure:
         """Close a hole over the bindings in scope where it is reached.
 
@@ -3540,7 +3540,7 @@ class Evaluator:
         ----------
         hole : HoleValue
             The hole.
-        environment : Mapping[Local, object]
+        environment : Mapping[Local, HeldValue]
             The bindings in scope.
 
         Returns
@@ -3681,17 +3681,17 @@ class Evaluator:
             return held.with_(payload=self._settle(held.payload, open_holes))
         return held
 
-    def _finish(self, result: object) -> object:
+    def _finish(self, result: HeldValue) -> HeldValue:
         """The outcome of a top-level run: a value or an indeterminate result.
 
         Parameters
         ----------
-        result : object
+        result : HeldValue
             What the machine returned.
 
         Returns
         -------
-        object
+        HeldValue
             The value itself when it holds no open hole; otherwise an
             `Indeterminate` carrying the partial value and every open
             closure, or the suspension the machine returned.
@@ -3704,7 +3704,7 @@ class Evaluator:
             return settled
         return Indeterminate(value=settled, closures=tuple(open_holes))
 
-    def _held(self, value: Value, environment: Mapping[Local, object]) -> HeldValue:
+    def _held(self, value: Value, environment: Mapping[Local, HeldValue]) -> HeldValue:
         """Evaluate a value for a position that binds it without inspecting it.
 
         A binding, a field, an argument, and a result hold whatever they are
@@ -3715,7 +3715,7 @@ class Evaluator:
         ----------
         value : Value
             The core value.
-        environment : Mapping[Local, object]
+        environment : Mapping[Local, HeldValue]
             Values for its free locals.
 
         Returns
@@ -3761,7 +3761,7 @@ class Evaluator:
     def _inspected(
         self,
         current: Computation | _Returned,
-        env: Mapping[Local, object],
+        env: Mapping[Local, HeldValue],
         stack: Sequence[_Frame],
     ) -> None:
         """Force every operand the next step inspects, and nothing else.
@@ -3776,7 +3776,7 @@ class Evaluator:
         ----------
         current : Computation or _Returned
             The step about to run.
-        env : Mapping[Local, object]
+        env : Mapping[Local, HeldValue]
             The bindings in scope.
         stack : Sequence[_Frame]
             The frame stack; a value returning into a frame that validates
@@ -3881,7 +3881,7 @@ class Evaluator:
 
     def resume(
         self, indeterminate: Indeterminate, fills: Mapping[str, Value]
-    ) -> object:
+    ) -> HeldValue:
         """Fill holes and continue an indeterminate run where it stopped.
 
         A suspended run continues from the step that needed a hole, so
@@ -3902,7 +3902,7 @@ class Evaluator:
 
         Returns
         -------
-        object
+        HeldValue
             The run's value, or a further `Indeterminate` when it needs a
             hole that is still open.
 

@@ -417,7 +417,9 @@ def main(args: object) -> int:
                 f"indeterminate, stopped where {needed} is needed"
                 if needed is not None
                 else "indeterminate, holding "
-                + ", ".join(str(hole) for hole in holes or ())
+                + ", ".join(
+                    str(hole) for hole in (holes if isinstance(holes, list) else [])
+                )
             )
         line = f"{name} = {shown} : {payload['result_type']}"
         if "log_joint" in payload:

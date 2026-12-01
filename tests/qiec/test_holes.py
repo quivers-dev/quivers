@@ -13,6 +13,9 @@ from __future__ import annotations
 import json
 
 import pytest
+import torch
+
+from quivers._values import HeldValue
 
 from quivers.dsl import parse
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
@@ -51,6 +54,16 @@ from quivers.transpile import UnsupportedConstruct, transpile
 _ORIGIN = SourceOrigin(
     module="m", structural_path=("body",), role="hole", source_protocol="qvr"
 )
+
+
+def _as_int(value: HeldValue) -> int:
+    assert isinstance(value, torch.Tensor)
+    return int(value)
+
+
+def _float(value: HeldValue) -> float:
+    assert isinstance(value, torch.Tensor | float | int)
+    return float(value)
 
 
 def _hole(name: str = "x", type_: TypeApplication = INT) -> HoleValue:
@@ -113,13 +126,13 @@ def test_a_branch_not_taken_never_needs_its_hole() -> None:
         then=Return(value=_int(1)),
         otherwise=Return(value=_hole()),
     )
-    assert int(Evaluator().evaluate(term)) == 1
+    assert _as_int(Evaluator().evaluate(term)) == 1
 
 
 def test_a_bound_hole_that_is_never_inspected_does_not_stop_the_run() -> None:
     bound = Local(name="unused", type=INT)
     term = Bind(first=Return(value=_hole()), binder=bound, then=Return(value=_int(2)))
-    assert int(Evaluator().evaluate(term)) == 2
+    assert _as_int(Evaluator().evaluate(term)) == 2
 
 
 def test_a_hole_in_a_result_is_an_indeterminate_partial_value() -> None:
@@ -128,7 +141,7 @@ def test_a_hole_in_a_result_is_an_indeterminate_partial_value() -> None:
     assert isinstance(result, Indeterminate)
     assert result.suspension is None and result.needed is None
     assert isinstance(result.value, tuple)
-    assert int(result.value[0]) == 1
+    assert _as_int(result.value[0]) == 1
     assert isinstance(result.value[1], HoleClosure)
     assert result.holes() == ("x",)
 
@@ -149,7 +162,7 @@ def test_an_inspected_hole_suspends_and_a_fill_resumes_from_the_step() -> None:
     assert isinstance(result, Indeterminate)
     assert result.needed is not None and result.needed.hole.name == "b"
     assert result.suspension is not None
-    assert int(evaluator.resume(result, {"b": _bool(False)})) == 3
+    assert _as_int(evaluator.resume(result, {"b": _bool(False)})) == 3
 
 
 def test_a_fill_is_evaluated_under_the_bindings_the_hole_saw() -> None:
@@ -158,7 +171,7 @@ def test_a_fill_is_evaluated_under_the_bindings_the_hole_saw() -> None:
     evaluator = Evaluator()
     result = evaluator.evaluate(term)
     assert isinstance(result, Indeterminate)
-    assert int(evaluator.resume(result, {"x": Var(local=seen)})) == 41
+    assert _as_int(evaluator.resume(result, {"x": Var(local=seen)})) == 41
 
 
 def test_a_suspension_belongs_to_its_evaluator() -> None:
@@ -275,7 +288,7 @@ def test_running_around_an_unused_hole_agrees_with_the_written_module(p: float) 
     compiled = namespace["model"]
     assert callable(compiled)
     assert not around.indeterminate
-    assert float(around.value) == float(reference.value) == 2.0 * p
-    assert float(compiled(p)) == pytest.approx(2.0 * p, abs=0.0)
+    assert _float(around.value) == _float(reference.value) == 2.0 * p
+    assert _float(compiled(p)) == pytest.approx(2.0 * p, abs=0.0)
     with pytest.raises(UnsupportedConstruct):
         transpile(parse(holed), target="pyro")

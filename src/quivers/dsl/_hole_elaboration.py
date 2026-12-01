@@ -20,8 +20,10 @@ from typing import TYPE_CHECKING
 
 import didactic.api as dx
 
+from quivers._values import HeldValue
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.ast_nodes.holes import LetExprHole, QiecTypeHole
+from quivers.dsl.ast_nodes.qiec import QiecTypeExpr
 from quivers.qiec.checking import CheckContext
 from quivers.qiec.declarations import FamilyDecl
 from quivers.qiec.holes import type_hole_name
@@ -39,12 +41,12 @@ type _HoleNode = LetExprHole | QiecTypeHole
 """A typed hole of the surface syntax."""
 
 
-def surface_holes(node: object) -> Iterator[_HoleNode]:
+def surface_holes(node: HeldValue) -> Iterator[_HoleNode]:
     """Every typed hole of a surface node, in source order.
 
     Parameters
     ----------
-    node : object
+    node : HeldValue
         A surface node, a tuple of them, or a leaf.
 
     Yields
@@ -52,7 +54,7 @@ def surface_holes(node: object) -> Iterator[_HoleNode]:
     LetExprHole or QiecTypeHole
         Each hole, outermost first.
     """
-    pending: list[object] = [node]
+    pending: list[HeldValue] = [node]
     while pending:
         item = pending.pop()
         if isinstance(item, LetExprHole | QiecTypeHole):
@@ -65,19 +67,19 @@ def surface_holes(node: object) -> Iterator[_HoleNode]:
             )
 
 
-def _qualified(node: object, prefix: str) -> object:
+def _qualified(node: HeldValue, prefix: str) -> HeldValue:
     """Name every hole of a node by the module it belongs to.
 
     Parameters
     ----------
-    node : object
+    node : HeldValue
         A surface node of an imported module's declaration.
     prefix : str
         The module path its declarations are qualified by.
 
     Returns
     -------
-    object
+    HeldValue
         The node, rebuilt where a hole was renamed and otherwise itself.
     """
     if isinstance(node, LetExprHole | QiecTypeHole):
@@ -87,9 +89,9 @@ def _qualified(node: object, prefix: str) -> object:
             else module_qualified(prefix, node.name)
         )
         if isinstance(node, LetExprHole) and node.type_expr is not None:
-            return node.with_(
-                name=renamed, type_expr=_qualified(node.type_expr, prefix)
-            )
+            qualified = _qualified(node.type_expr, prefix)
+            assert isinstance(qualified, QiecTypeExpr)
+            return node.with_(name=renamed, type_expr=qualified)
         return node.with_(name=renamed)
     if isinstance(node, tuple):
         items = tuple(_qualified(item, prefix) for item in node)

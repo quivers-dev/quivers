@@ -16,9 +16,11 @@ from pathlib import Path
 import pytest
 import torch
 
+from quivers._values import HeldValue
+
 from quivers.cli.check import check_file
 from quivers.cli.run import main as run_main
-from quivers.dsl import CompileError, ParseError, loads, parse
+from quivers.dsl import CompileError, ParseError, load, loads, parse
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import _lower_qvr_with_companions, lower_qvr_to_qiec
@@ -82,6 +84,16 @@ define pick(b : Bool, x : Int) : Int !{} =
 
 def _module(source: str = HOLED):
     return lower_qvr_to_qiec(parse(source), module_name="holed", file_path="holed.qvr")
+
+
+def _int(value: HeldValue) -> int:
+    assert isinstance(value, torch.Tensor)
+    return int(value)
+
+
+def _open(value: HeldValue) -> Indeterminate:
+    assert isinstance(value, Indeterminate)
+    return value
 
 
 def _goal(name: str):
@@ -176,14 +188,14 @@ def test_an_unused_branch_holding_a_hole_runs_to_the_correct_value() -> None:
     holed = run_named(_module(), "pick", (True, 3))
     written = run_named(_module(COMPLETE), "pick", (True, 3))
     assert not holed.indeterminate
-    assert int(holed.value) == int(written.value) == 3
+    assert _int(holed.value) == _int(written.value) == 3
 
 
 def test_a_run_that_returns_a_hole_is_indeterminate_and_fills_settle_it() -> None:
     result = run_named(_module(), "pick", (False, 3))
     assert result.indeterminate
     assert isinstance(result.value, Indeterminate)
-    assert result.value.holes() == ("fallback",)
+    assert _open(result.value).holes() == ("fallback",)
     assert result.to_data()["value"] == {
         "indeterminate": {
             "holes": ["?fallback"],
@@ -193,17 +205,17 @@ def test_a_run_that_returns_a_hole_is_indeterminate_and_fills_settle_it() -> Non
     }
     filled = resume_run(result, {"fallback": Var(local=Local(name="x", type=INT))})
     assert not filled.indeterminate
-    assert int(filled.value) == 3
+    assert _int(filled.value) == 3
 
 
 def test_a_needed_hole_suspends_the_run_and_a_fill_resumes_it() -> None:
     result = run_named(_module(), "use", (4,))
     assert result.indeterminate
-    assert result.value.needed is not None
-    assert result.value.needed.hole.name == "helper"
-    assert result.value.suspension is not None
+    assert _open(result.value).needed is not None
+    assert _open(result.value).needed.hole.name == "helper"
+    assert _open(result.value).suspension is not None
     resumed = resume_run(result, {"helper": LiteralValue(value=10, type=INT)})
-    assert int(resumed.value) == 11
+    assert _int(resumed.value) == 11
 
 
 def test_resuming_replays_only_the_suspended_step() -> None:
@@ -220,7 +232,7 @@ def test_resuming_replays_only_the_suspended_step() -> None:
     calls_before = [event for event in result.trace if event.event == "call.entered"]
     resumed = resume_run(result, {"later": LiteralValue(value=5, type=INT)})
     calls_after = [event for event in resumed.trace if event.event == "call.entered"]
-    assert int(resumed.value) == 7
+    assert _int(resumed.value) == 7
     assert len(calls_after) == len(calls_before)
 
 
@@ -232,15 +244,15 @@ def test_a_fill_may_hold_holes_of_its_own() -> None:
     )
     module = _module(source)
     result = run_named(module, "twice", (1,))
-    assert result.value.holes() == ("first",)
-    needed = result.value.needed
+    assert _open(result.value).holes() == ("first",)
+    needed = _open(result.value).needed
     assert needed is not None
     inner = HoleValue(name="second", type=INT, origin=needed.hole.origin)
     partial = resume_run(result, {"first": inner})
     assert partial.indeterminate
-    assert partial.value.holes() == ("second",)
+    assert _open(partial.value).holes() == ("second",)
     done = resume_run(partial, {"second": Var(local=Local(name="n", type=INT))})
-    assert int(done.value) == 2
+    assert _int(done.value) == 2
 
 
 def test_a_suspension_resumes_once() -> None:
@@ -300,7 +312,7 @@ def test_a_filled_declaration_hole_agrees_with_its_written_definition() -> None:
     assert isinstance(product, PrimitiveApplication)
     holed = run_named(_module(), "use", (5,))
     filled = resume_run(holed, {"helper": product})
-    assert int(filled.value) == int(expected.value) == 16
+    assert _int(filled.value) == _int(expected.value) == 16
 
 
 # -- export paths -------------------------------------------------------------
@@ -385,7 +397,7 @@ def test_fitting_refuses_a_model_with_holes() -> None:
 def test_a_program_run_refuses_a_module_with_holes() -> None:
     module = _module(HOLED_PROGRAM)
     with pytest.raises(ExecutionFailure) as raised:
-        invoke_entry(module, "regression", data={"x": [0.5], "y": [0.25]})
+        invoke_entry(module, "regression", data={"x": 0.5, "y": 0.25})
     assert raised.value.diagnostic.code == "qiec-hole"
     assert "?offset : Real" in raised.value.diagnostic.message
 
@@ -479,3 +491,54 @@ def test_qvr_run_will_not_cache_a_run_around_holes(
     payload = json.loads(capsys.readouterr().out)
     assert status == 1
     assert payload["diagnostics"][0]["code"] == "qiec-run-config"
+
+
+GENERIC = """\
+signature WorldModel
+    family World : Type
+    define pick(n : Int) : World !{}
+    define holds(n : Int, w : World) : Bool !{}
+
+module Discourse(W : WorldModel)
+    export define truth(n : Int) : Bool !{} =
+        let w <- W.pick(n)
+        let h <- W.holds(n, w)
+        if h then
+            return true
+        else
+            return ?otherwise
+
+    export define world(n : Int) : W.World !{} =
+        return ?chosen
+"""
+"""A functor never applied, whose body has holes at a concrete and at an
+abstract goal."""
+
+
+def test_a_functor_with_an_unfilled_parameter_checks_around_its_holes(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "generic.qvr"
+    path.write_text(GENERIC)
+    diagnostics = check_file(path)
+    assert all(d.severity == "note" and d.code == "qiec-hole" for d in diagnostics)
+    messages = [d.message for d in diagnostics]
+    assert messages == [
+        "goal ?generic.Discourse:otherwise : Bool  "
+        "[n : Int, w : generic.Discourse#W:World, h : Bool] "
+        "in generic.Discourse:truth",
+        "goal ?generic.Discourse:chosen : generic.Discourse#W:World  [n : Int] "
+        "in generic.Discourse:world",
+    ]
+    assert [(d.line, d.col) for d in diagnostics] == [(13, 19), (16, 15)]
+
+
+def test_a_functor_body_with_holes_is_refused_at_compilation(tmp_path: Path) -> None:
+    path = tmp_path / "generic.qvr"
+    path.write_text(GENERIC)
+    with pytest.raises(CompileError) as raised:
+        load(path)
+    message = str(raised.value)
+    assert message.startswith("compilation to PyTorch needs a complete module")
+    assert "?generic.Discourse:otherwise : Bool" in message
+    assert "?generic.Discourse:chosen : generic.Discourse#W:World" in message

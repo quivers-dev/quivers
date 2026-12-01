@@ -44,13 +44,16 @@ import didactic.api as dx
 
 from quivers.cli._targets import interpret_target, parse_target
 from quivers.dsl import (
+    CompileError,
     ParseError,
+    check_module_language,
     non_qiec_projection,
 )
 from quivers.dsl._hole_elaboration import surface_holes
 from quivers.dsl.ast_nodes import Module
 from quivers.dsl.ast_nodes.holes import QiecTypeHole
 from quivers.dsl.modules import FlatProgram, ModuleError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.compiler._validate import validate_family_arg_shapes
 from quivers.dsl.constraints import check_constraints
 from quivers.dsl.qiec_tooling import (
@@ -190,6 +193,80 @@ def hole_notes(
     return notes
 
 
+def _generic_hole_notes(
+    flat: FlatProgram, path: Path | str, reported: list[CheckDiagnostic]
+) -> list[CheckDiagnostic]:
+    """Report the holes of generic code that no application instantiates.
+
+    A functor's body is in the checking program, checked once at its
+    parameters' signatures, whether or not the run-time program applies
+    it; its holes are reported from there.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
+    path : Path | str
+        The checked file.
+    reported : list[CheckDiagnostic]
+        The diagnostics already reported, whose hole notes are not repeated.
+
+    Returns
+    -------
+    list[CheckDiagnostic]
+        One ``qiec-hole`` note per hole of the checking program not already
+        reported, or one error when the checking program does not check.
+    """
+    if flat.checking is None:
+        return []
+    try:
+        checking = check_module_language(
+            flat, module_name=qiec_module_name(path), file_path=str(path)
+        )
+    except ModuleError as error:
+        location = error.diagnostic.location
+        return [
+            CheckDiagnostic(
+                file=location.file,
+                line=location.line,
+                col=location.column,
+                severity="error",
+                code=error.code,
+                message=error.diagnostic.message,
+            )
+        ]
+    except QiecDiagnosticError as error:
+        return [
+            CheckDiagnostic(
+                file=str(path),
+                line=error.line or 0,
+                col=error.column or 0,
+                severity="error",
+                code=error.code,
+                message=error.message,
+            )
+        ]
+    except CompileError as error:
+        return [
+            CheckDiagnostic(
+                file=str(path),
+                line=error.line,
+                col=error.col,
+                severity="error",
+                code="compile",
+                message=str(error),
+            )
+        ]
+    if checking is None:
+        return []
+    seen = {(note.line, note.col) for note in reported if note.code == "qiec-hole"}
+    return [
+        note
+        for note in hole_notes(checking, flat.checking, str(path))
+        if note.message.startswith("goal ") and (note.line, note.col) not in seen
+    ]
+
+
 def check_file(
     path: Path | str,
     *,
@@ -269,6 +346,38 @@ def check_file(
                 message=e.diagnostic.message + hint,
             )
         ]
+    try:
+        check_module_language(
+            flat, module_name=qiec_module_name(path), file_path=str(path)
+        )
+    except ModuleError as e:
+        location = e.diagnostic.location
+        return [
+            CheckDiagnostic(
+                file=location.file,
+                line=location.line,
+                col=location.column,
+                severity="error",
+                code=e.code,
+                message=e.diagnostic.message,
+            )
+        ]
+    except (CompileError, QiecDiagnosticError) as e:
+        line = e.line
+        col = e.column if isinstance(e, QiecDiagnosticError) else e.col
+        return [
+            _located(
+                flat,
+                CheckDiagnostic(
+                    file=str(path),
+                    line=line,
+                    col=col,
+                    severity="error",
+                    code="compile" if isinstance(e, CompileError) else e.code,
+                    message=str(e),
+                ),
+            )
+        ]
     module = flat.module
 
     compiler_module = non_qiec_projection(module)
@@ -342,6 +451,7 @@ def check_file(
 
     if analysis.qiec_module is not None:
         diags.extend(hole_notes(analysis.qiec_module, module, str(path)))
+    diags.extend(_generic_hole_notes(flat, path, diags))
 
     if target is not None and analysis.qiec_module is not None:
         diags.extend(

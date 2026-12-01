@@ -21,6 +21,7 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import HeldValue
 from quivers.qiec._models import QiecModel
 from quivers.qiec.declarations import FamilyDecl
 from quivers.qiec.identifiers import SourceOrigin
@@ -103,17 +104,17 @@ class HoleSite(dx.Model):
         return text
 
 
-def _children(value: object) -> tuple[object, ...]:
+def _children(value: HeldValue) -> tuple[HeldValue, ...]:
     """The immediate parts of a QIEC datum.
 
     Parameters
     ----------
-    value : object
+    value : HeldValue
         A record, a tuple, or a leaf.
 
     Returns
     -------
-    tuple[object, ...]
+    tuple[HeldValue, ...]
         A record's field values in declaration order, a tuple's items, or
         nothing for a leaf.
     """
@@ -124,12 +125,12 @@ def _children(value: object) -> tuple[object, ...]:
     return ()
 
 
-def holes_in(datum: object) -> tuple[HoleValue, ...]:
+def holes_in(datum: HeldValue) -> tuple[HoleValue, ...]:
     """Every value hole a QIEC datum contains, in traversal order.
 
     Parameters
     ----------
-    datum : object
+    datum : HeldValue
         A module, declaration, computation, value, or tuple of them.
 
     Returns
@@ -138,7 +139,7 @@ def holes_in(datum: object) -> tuple[HoleValue, ...]:
         Each occurrence once, outermost and leftmost first.
     """
     found: list[HoleValue] = []
-    pending: list[object] = [datum]
+    pending: list[HeldValue] = [datum]
     seen: set[int] = set()
     while pending:
         item = pending.pop()
@@ -153,12 +154,12 @@ def holes_in(datum: object) -> tuple[HoleValue, ...]:
     return tuple(found)
 
 
-def type_holes_in(datum: object) -> tuple[FamilyDecl, ...]:
+def type_holes_in(datum: HeldValue) -> tuple[FamilyDecl, ...]:
     """Every type-hole family a QIEC datum declares.
 
     Parameters
     ----------
-    datum : object
+    datum : HeldValue
         A module or any datum holding family declarations.
 
     Returns
@@ -167,7 +168,7 @@ def type_holes_in(datum: object) -> tuple[FamilyDecl, ...]:
         The opaque families of type holes, in traversal order.
     """
     found: list[FamilyDecl] = []
-    pending: list[object] = [datum]
+    pending: list[HeldValue] = [datum]
     seen: set[int] = set()
     while pending:
         item = pending.pop()
@@ -183,12 +184,12 @@ def type_holes_in(datum: object) -> tuple[FamilyDecl, ...]:
     return tuple(found)
 
 
-def hole_sites(datum: object) -> tuple[HoleSite, ...]:
+def hole_sites(datum: HeldValue) -> tuple[HoleSite, ...]:
     """Every typed hole of a QIEC datum, as refusals list them.
 
     Parameters
     ----------
-    datum : object
+    datum : HeldValue
         A module or any part of one.
 
     Returns
@@ -222,12 +223,12 @@ def hole_sites(datum: object) -> tuple[HoleSite, ...]:
     return tuple(sites)
 
 
-def has_holes(datum: object) -> bool:
+def has_holes(datum: HeldValue) -> bool:
     """Whether a QIEC datum contains a typed hole of either kind.
 
     Parameters
     ----------
-    datum : object
+    datum : HeldValue
         A module or any part of one.
 
     Returns
@@ -268,7 +269,7 @@ class HoleError(ValueError):
         )
 
 
-def refuse_holes(datum: object, *, action: str) -> None:
+def refuse_holes(datum: HeldValue, *, action: str) -> None:
     """Refuse a module, or any part of one, that contains a typed hole.
 
     Every path that leaves the reference machine calls this first: a hole
@@ -277,7 +278,7 @@ def refuse_holes(datum: object, *, action: str) -> None:
 
     Parameters
     ----------
-    datum : object
+    datum : HeldValue
         The module, or the declaration or term about to be exported.
     action : str
         What is being refused, as a noun phrase that names the path.
