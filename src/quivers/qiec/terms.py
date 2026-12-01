@@ -1516,15 +1516,15 @@ class VariantBranch(QiecModel):
 
 
 class VariantRest(QiecModel):
-    """The branch of a variant case that receives a remaining variant.
+    """A branch of a variant split, which receives the variant at a part's type.
 
     Parameters
     ----------
     binder
-        The local the remaining variant is bound to, at the variant type
-        of the alternatives the other branches do not name.
+        The local the variant is bound to, at the variant type of the
+        part.
     body
-        The computation run when such an alternative is selected.
+        The computation run when the alternative is in the part.
     """
 
     binder: Local = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -1537,21 +1537,18 @@ class VariantCase(QiecModel):
     Parameters
     ----------
     scrutinee
-        The variant analyzed.
+        The variant analyzed, whose row is closed.
     branches
-        One branch per named alternative.
-    rest
-        The branch for every other alternative, or ``None`` when the
-        branches cover a closed row.
+        One branch per alternative of its row.
+    result_type
+        The type every branch returns.
     tag
         The serialization discriminator; always ``"variant_case"``.
     """
 
     scrutinee: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     branches: tuple[VariantBranch, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    rest: VariantRest | None = dx.field(
-        default=None, opaque=True, extras=OPAQUE_BY_VALUE
-    )
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     tag: Literal["variant_case"] = "variant_case"
 
 
@@ -1567,6 +1564,8 @@ class VariantSplit(QiecModel):
         variant at the left part's variant type.
     right
         The same for the right part.
+    result_type
+        The type both branches return.
     tag
         The serialization discriminator; always ``"variant_split"``.
     """
@@ -1574,6 +1573,7 @@ class VariantSplit(QiecModel):
     scrutinee: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     left: VariantRest = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     right: VariantRest = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     tag: Literal["variant_split"] = "variant_split"
 
 

@@ -514,9 +514,7 @@ def _structural_children(term: Computation) -> tuple[Computation, ...]:
     elif isinstance(term, NewInstance | WithTraceAddresses):
         nested = (term.body,)
     elif isinstance(term, VariantCase):
-        nested = tuple(branch.body for branch in term.branches) + (
-            () if term.rest is None else (term.rest.body,)
-        )
+        nested = tuple(branch.body for branch in term.branches)
     elif isinstance(term, VariantSplit):
         nested = (term.left.body, term.right.body)
     elif isinstance(term, LetRec):
@@ -758,6 +756,68 @@ _RECHECKED = "_quivers_rechecked"
 """The instance entry that marks a module whose bodies passed the recheck."""
 
 
+def declaration_registry(module: QiecModule) -> KernelRegistry:
+    """Resolve a module's declarations and signatures without its bodies.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module.
+
+    Returns
+    -------
+    KernelRegistry
+        Its families, constructors, effects, instance names, computation
+        signatures, and handlers, against which a body can be checked.
+
+    Raises
+    ------
+    KernelError
+        If a declaration is ill-formed or an instance's interface is
+        unknown.
+    """
+    registry = KernelRegistry(
+        distribution_families=module.distribution_families,
+        computation_bodies={item.id: item.body for item in module.computations},
+    )
+    for family in module.families:
+        registry.register_family(family)
+    for constructor in module.constructors:
+        registry.register_constructor(constructor)
+    for effect in module.effects:
+        registry.register_effect(effect)
+    for instance in module.instances:
+        _validate_closed_effect_instance(instance)
+        registry.validate_static(instance.entry.effect)
+        declared = registry.effects.get(instance.entry.effect.id)
+        if declared is None or not declared.matches(instance.entry.effect):
+            raise KernelError(
+                f"unknown effect interface for instance {instance.name!r}"
+            )
+        registry.instance_names[instance.entry.instance] = instance.name
+    # Every computation signature is registered before any body is
+    # rechecked, for the same reason the lowerer collects them first: a
+    # body may call a computation declared after it, and two may call
+    # each other.
+    for computation in module.computations:
+        registry.register_computation(
+            ComputationSignature(
+                id=computation.id,
+                name=computation.name,
+                telescope=computation.telescope,
+                parameters=tuple(
+                    parameter.type for parameter in computation.parameters
+                ),
+                result=computation.type.result,
+                effects=computation.type.effects,
+                predicates=computation.predicates,
+            )
+        )
+    for handler in module.handlers:
+        registry.register_handler(handler)
+    return registry
+
+
 def validate_module(module: QiecModule) -> KernelRegistry:
     """Recheck a whole lowered module and return its resolved registry.
 
@@ -799,45 +859,7 @@ def validate_module(module: QiecModule) -> KernelRegistry:
         raise KernelError(
             "custom distribution contracts must have distinct nonbuiltin names"
         )
-    registry = KernelRegistry(
-        distribution_families=module.distribution_families,
-        computation_bodies={item.id: item.body for item in module.computations},
-    )
-    for family in module.families:
-        registry.register_family(family)
-    for constructor in module.constructors:
-        registry.register_constructor(constructor)
-    for effect in module.effects:
-        registry.register_effect(effect)
-    for instance in module.instances:
-        _validate_closed_effect_instance(instance)
-        registry.validate_static(instance.entry.effect)
-        declared = registry.effects.get(instance.entry.effect.id)
-        if declared is None or not declared.matches(instance.entry.effect):
-            raise KernelError(
-                f"unknown effect interface for instance {instance.name!r}"
-            )
-        registry.instance_names[instance.entry.instance] = instance.name
-    # Every computation signature is registered before any body is
-    # rechecked, for the same reason the lowerer collects them first: a
-    # body may call a computation declared after it, and two may call
-    # each other.
-    for computation in module.computations:
-        registry.register_computation(
-            ComputationSignature(
-                id=computation.id,
-                name=computation.name,
-                telescope=computation.telescope,
-                parameters=tuple(
-                    parameter.type for parameter in computation.parameters
-                ),
-                result=computation.type.result,
-                effects=computation.type.effects,
-                predicates=computation.predicates,
-            )
-        )
-    for handler in module.handlers:
-        registry.register_handler(handler)
+    registry = declaration_registry(module)
     if not rechecked:
         guard_bodies: dict[ComputationId, NamedComputation] | None = None
         for handler in module.handlers:

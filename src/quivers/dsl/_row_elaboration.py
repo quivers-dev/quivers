@@ -581,7 +581,12 @@ class VariantStructure(dx.Model):
             )
         if result is None:
             raise TypeError("a variant test needs an arm")
-        return VariantCase(scrutinee=scrutinee, branches=tuple(lowered)), result
+        return (
+            VariantCase(
+                scrutinee=scrutinee, branches=tuple(lowered), result_type=result
+            ),
+            result,
+        )
 
 
 def _row_structure(
@@ -2519,7 +2524,16 @@ class _RowElaboration:
                 )
         finally:
             self._expected_result = saved
-        body = VariantCase(scrutinee=Var(local=parameter), branches=tuple(branches))
+        result_type = (
+            expected.result
+            if isinstance(expected, FunctionType)
+            else self._branch_result(branches, inner, authored)
+        )
+        body = VariantCase(
+            scrutinee=Var(local=parameter),
+            branches=tuple(branches),
+            result_type=result_type,
+        )
         function = Lambda(
             code=ComputationId.derive(self.source.module_name, "function", *path),
             name=f"__case_{authored.line}_{authored.col}",
@@ -2532,6 +2546,37 @@ class _RowElaboration:
         )
         self._value_type(function, context, authored)
         return function
+
+    def _branch_result(
+        self: _Elaborator,
+        branches: list[VariantBranch],
+        context: CheckContext,
+        authored: object,
+    ) -> TypeExpr:
+        """The type the first branch of a variant case returns.
+
+        Parameters
+        ----------
+        branches : list[VariantBranch]
+            The lowered branches.
+        context : CheckContext
+            The bindings in scope around the case.
+        authored : object
+            The source node to blame.
+
+        Returns
+        -------
+        TypeExpr
+            The first branch's result type, which the checker requires of
+            every branch.
+        """
+        first = branches[0]
+        try:
+            return infer_computation(
+                first.body, self.registry, context.extend(first.binder)
+            ).result
+        except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
+            self._fail_kernel(authored, error, fallback="qiec-function")
 
     def _lower_row_operator(
         self: _Elaborator,
@@ -2823,6 +2868,7 @@ class _RowElaboration:
                     binder=right_part,
                     body=apply(right, right_type, right_part, "right"),
                 ),
+                result_type=left_type.result,
             ),
             result_type=result_type,
             origin=self._origin(authored, path, "function"),

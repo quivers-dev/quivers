@@ -17,6 +17,7 @@ from typing import Literal, cast
 
 import didactic.api as dx
 
+from quivers.qiec.elimination import first_order_module
 from quivers.qiec import QiecModule
 from quivers.qiec.discharge import (
     DischargedModule,
@@ -2763,10 +2764,15 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
     model = model_map.get(record)
     if model is None:
         raise TypeError(f"unsupported QIEC kernel record {type(value).__qualname__}")
+    if isinstance(value, m.NamedComputation) and value.predicates:
+        raise TypeError(
+            f"computation {value.name!r} states row predicates; a target reads "
+            "the first-order module, which has none"
+        )
     values = {
         name: _convert(getattr(value, name))
         for name in record.__field_specs__
-        if name != "tag"
+        if name not in ("tag", "predicates")
     }
     if weakened:
         values["type"] = _convert(value.type.with_(effects=value.body_effects))
@@ -2865,6 +2871,7 @@ def project_for_target(
         representation, or an unsupported outcome operation.
     """
     supported = capabilities or capabilities_for_target(target)
+    module = first_order_module(module)
     _refuse_outcome_projection(module, target)
     selected = _target_discharge(module, discharged, target, supported)
     projected = module if selected is None else selected.module
@@ -3658,6 +3665,7 @@ def analyze_qiec_capabilities(
     if module_or_ir is None:
         return ()
     if isinstance(module_or_ir, QiecModule):
+        module_or_ir = first_order_module(module_or_ir)
         if native := outcome_capability_diagnostics(module_or_ir, target):
             return native
     module = (
@@ -4185,6 +4193,7 @@ def host_runtime_capability_diagnostics(
 
     supported = capabilities or capabilities_for_target(target)
     if isinstance(module_or_ir, QiecModule):
+        module_or_ir = first_order_module(module_or_ir)
         diagnostics = list(outcome_capability_diagnostics(module_or_ir, target))
         candidates = tuple(
             computation

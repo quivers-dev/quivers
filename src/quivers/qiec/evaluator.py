@@ -4079,16 +4079,12 @@ class Evaluator:
                     ),
                     None,
                 )
-                if chosen is not None:
-                    env = env.bind(chosen.binder, variant.payload)
-                    current = chosen.body
-                    continue
-                if current.rest is None:
+                if chosen is None:
                     raise EvaluationError(
                         f"no variant case branch for alternative {variant.label!r}"
                     )
-                env = env.bind(current.rest.binder, variant)
-                current = current.rest.body
+                env = env.bind(chosen.binder, variant.payload)
+                current = chosen.body
                 continue
             if isinstance(current, VariantSplit):
                 variant = self._variant(current.scrutinee, env)

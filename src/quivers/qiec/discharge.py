@@ -37,6 +37,7 @@ from typing import Literal, cast
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, HeldValue
+from quivers.qiec.elimination import first_order_module
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import sampled_element, tensor_shape, tensor_type
 from quivers.qiec.checking import KernelRegistry
@@ -3515,6 +3516,7 @@ def _discharge_module(
     DischargedModule
         The actual projection with its completed rewrites and refusals.
     """
+    module = first_order_module(module)
     computations: list[NamedComputation] = []
     companions: list[NamedComputation] = []
     obstacles: list[DischargeObstacle] = []

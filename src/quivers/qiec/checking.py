@@ -96,7 +96,6 @@ from quivers.qiec.rows import (
     entails,
     render_predicate,
     render_row as render_type_row,
-    without_labels,
 )
 from quivers.qiec.terms import (
     Apply,
@@ -1934,8 +1933,6 @@ def _computation_static_scopes(computation: Computation) -> tuple[StaticScopeId,
                 scopes.append(branch.scope)
         elif isinstance(term, VariantCase):
             pending.extend(branch.body for branch in term.branches)
-            if term.rest is not None:
-                pending.append(term.rest.body)
         elif isinstance(term, VariantSplit):
             pending.extend((term.left.body, term.right.body))
         elif isinstance(term, LetRec):
@@ -4559,14 +4556,18 @@ def _infer_row_or_function_computation(
         second = _infer_computation(
             computation.right.body, registry, context.extend(computation.right.binder)
         )
-        if first.result != second.result:
-            raise KernelError(
-                f"split branches return {render_static(first.result)} and "
-                f"{render_static(second.result)}; both must agree",
-                "qiec-row",
-            )
+        for side in (first, second):
+            if side.result != computation.result_type:
+                raise KernelError(
+                    f"split branch returns {render_static(side.result)}, not "
+                    f"{render_static(computation.result_type)}",
+                    "qiec-row",
+                )
         return _checked_computation_type(
-            first.effects.union(second.effects), first.result, registry, context
+            first.effects.union(second.effects),
+            computation.result_type,
+            registry,
+            context,
         )
     row = _variant_row(
         infer_value(computation.scrutinee, registry, context), "a case scrutinee"
@@ -4578,7 +4579,20 @@ def _infer_row_or_function_computation(
             f"variant case repeats the alternative(s) {', '.join(repeated)}",
             "qiec-coverage",
         )
-    results: list[ComputationType] = []
+    if row.tail is not None:
+        raise KernelError(
+            f"variant case on {render_static(VariantType(row=row))} cannot name "
+            f"the alternatives of {row.tail.name}; split the row instead",
+            "qiec-coverage",
+        )
+    missing = [label for label in row.labels if label not in labels]
+    if missing:
+        raise KernelError(
+            f"variant case is not exhaustive: missing {', '.join(missing)}",
+            "qiec-coverage",
+        )
+    registry.validate_type(computation.result_type)
+    effects = EMPTY_ROW
     for branch in computation.branches:
         payload = row.lookup(branch.label)
         if payload is None:
@@ -4593,50 +4607,18 @@ def _infer_row_or_function_computation(
                 f"not {render_static(branch.binder.type)}",
                 "qiec-row",
             )
-        results.append(
-            _infer_computation(branch.body, registry, context.extend(branch.binder))
-        )
-    remaining = without_labels(row, labels)
-    if computation.rest is None:
-        if remaining.fields or remaining.tail is not None:
-            missing = ", ".join(remaining.labels) or (
-                f"the alternatives of {cast(TypeVariable, remaining.tail).name}"
-            )
+        body = _infer_computation(branch.body, registry, context.extend(branch.binder))
+        if body.result != computation.result_type:
             raise KernelError(
-                f"variant case is not exhaustive: missing {missing}",
-                "qiec-coverage",
-            )
-    else:
-        if computation.rest.binder.type != VariantType(row=remaining):
-            raise KernelError(
-                f"the rest of a variant case has type "
-                f"{render_static(VariantType(row=remaining))}, not "
-                f"{render_static(computation.rest.binder.type)}",
+                f"variant case branch {branch.label!r} returns "
+                f"{render_static(body.result)}, not "
+                f"{render_static(computation.result_type)}",
                 "qiec-row",
             )
-        if not remaining.fields and remaining.tail is None:
-            raise KernelError(
-                "variant case has a branch for the rest, but no alternative is left",
-                "qiec-coverage",
-            )
-        results.append(
-            _infer_computation(
-                computation.rest.body, registry, context.extend(computation.rest.binder)
-            )
-        )
-    if not results:
-        raise KernelError("a variant case needs a branch", "qiec-coverage")
-    result = results[0].result
-    effects = EMPTY_ROW
-    for branch_type in results:
-        if branch_type.result != result:
-            raise KernelError(
-                f"variant case branches return {render_static(result)} and "
-                f"{render_static(branch_type.result)}; all must agree",
-                "qiec-row",
-            )
-        effects = effects.union(branch_type.effects)
-    return _checked_computation_type(effects, result, registry, context)
+        effects = effects.union(body.effects)
+    return _checked_computation_type(
+        effects, computation.result_type, registry, context
+    )
 
 
 class ResumptionUse(dx.Model):
@@ -4776,7 +4758,6 @@ def resumption_use(computation: Computation) -> ResumptionUse:
     if isinstance(computation, VariantCase | VariantSplit):
         bodies = (
             [branch.body for branch in computation.branches]
-            + ([] if computation.rest is None else [computation.rest.body])
             if isinstance(computation, VariantCase)
             else [computation.left.body, computation.right.body]
         )

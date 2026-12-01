@@ -1280,17 +1280,14 @@ def substitute_computation(
                 )
                 for branch in computation.branches
             ),
-            rest=(
-                None
-                if computation.rest is None
-                else _substitute_rest(computation.rest, substitution)
-            ),
+            result_type=substitute_type(computation.result_type, substitution),
         )
     if isinstance(computation, VariantSplit):
         return VariantSplit(
             scrutinee=substitute_value(computation.scrutinee, substitution),
             left=_substitute_rest(computation.left, substitution),
             right=_substitute_rest(computation.right, substitution),
+            result_type=substitute_type(computation.result_type, substitution),
         )
     if isinstance(computation, LetRec):
         return LetRec(

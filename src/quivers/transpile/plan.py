@@ -99,6 +99,7 @@ from quivers.qiec.terms import (
     WeightSum,
 )
 from quivers.dsl.program_elaboration import GAP_CODE
+from quivers.qiec.elimination import EliminationError, first_order_module
 from quivers.dsl.qiec_lowering import (
     QiecDiagnosticError,
     has_qiec_surface,
@@ -228,7 +229,9 @@ class _TargetPreparation:
         *,
         selected: str | None = None,
     ) -> None:
-        self.module = _select_outcome_scope(module, source, selected)
+        self.module = first_order_module(
+            _select_outcome_scope(module, source, selected)
+        )
         self.source = source
         self.target = target
         self.discharged: DischargedModule = discharge_module(self.module)
@@ -3061,7 +3064,9 @@ def checked_module(
             # elaboration yet. The module's other declarations still
             # lower; the program itself reaches the renderer through its
             # plan alone, and the gap is recorded on the plan.
-            qiec_module = lower_qvr_to_qiec(module, elaborate_programs=False)
+            qiec_module = _first_order(
+                lower_qvr_to_qiec(module, elaborate_programs=False), target
+            )
             validate_module(qiec_module)
             return qiec_module.with_(gap=error.message)
         if error.code != "qiec-program" and error.program is None:
@@ -3069,10 +3074,39 @@ def checked_module(
         raise UnsupportedConstruct(
             f"qvr-{target}", [_elaboration_kind(error.code, error.message)]
         ) from error
+    qiec_module = _first_order(qiec_module, target)
     validate_module(qiec_module)
     if require_target_runtime:
         _refuse_host_runtime_calls(_select_outcome_scope(qiec_module, module), target)
     return qiec_module
+
+
+def _first_order(module: QiecModule, target: str) -> QiecModule:
+    """The first-order module a target reads.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    target : str
+        The target, named in a refusal.
+
+    Returns
+    -------
+    QiecModule
+        The module with its rows and functions eliminated.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the module has no first-order form, naming the computation.
+    """
+    try:
+        return first_order_module(module)
+    except EliminationError as error:
+        raise UnsupportedConstruct(
+            f"qvr-{target}", [f"first-order:{error.computation}"]
+        ) from error
 
 
 def _select_outcome_scope(
