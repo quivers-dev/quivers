@@ -25,7 +25,7 @@ define scale_by(b : Real, k : Real) : Real !{} =
 
 object Row : FinSet _
 object Out : Real 1
-program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let c <- scale_by(b, 2.0)
     let mu = c * x

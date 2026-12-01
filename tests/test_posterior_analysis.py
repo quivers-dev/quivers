@@ -21,7 +21,7 @@ from quivers.modeling import Model, ModelFit, VariationalMethod
 
 SOURCE = """object Row : FinSet _
 object Out : Real 1
-program p(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program p(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
     let intercept <- sample Normal(loc=0.0, scale=1.0)
     let beta_x <- sample Normal(loc=0.0, scale=1.0)
     let mu = intercept + beta_x * x

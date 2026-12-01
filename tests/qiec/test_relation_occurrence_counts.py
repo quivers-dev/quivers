@@ -27,7 +27,7 @@ from tests.qiec.test_relation_runtime import _module, _request
 
 def _run(request, parameters, module=None):
     module = (
-        _module(f"Tensor[Real]([{len(request.arc_ids)}])") if module is None else module
+        _module(f"Real[Fin {len(request.arc_ids)}]") if module is None else module
     )
     runtime = RuntimeConfiguration(
         selections=(),
@@ -107,11 +107,11 @@ def test_ordered_occurrence_counts_keep_shared_owners_distinct_across_offsets(al
     with pytest.raises(dx.ValidationError, match="valid original arc IDs"):
         request.with_(arc_ids=(len(relation.arcs),))
     assert _run(request.with_(arc_ids=()), parameters).shape == (0,)
-    wrong = _module("Tensor[Real]([4])")
+    wrong = _module("Real[Fin 4]")
     with pytest.raises(ExecutionFailure, match="incompatible fixed relation handler"):
         _run(wire, parameters, wrong)
 
-    module = _module("Tensor[Real]([5])")
+    module = _module("Real[Fin 5]")
     discharged = discharge_module(module)
     for target in ("stan", "bugs", "jags"):
         assert any(

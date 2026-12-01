@@ -1,0 +1,221 @@
+"""Tensors indexed by finite types: elaboration, the reference machine, refusals."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import torch
+
+from quivers.dsl import Compiler, parse
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.qiec import AxisExtent, render_static, run_named
+from quivers.qiec.canonical import tensor_shape
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+EPSILON = torch.tensor(1e-6, dtype=torch.float64)
+WORLD = "record World {linguist : Bool, knows : Bool}\n\n"
+
+
+def _module(source: str):
+    return Compiler(parse(source)).qiec_module
+
+
+def _run(module, name: str, *arguments: torch.Tensor) -> torch.Tensor:
+    return run_named(module, name, arguments).value
+
+
+def _result(module, name: str):
+    return next(item for item in module.computations if item.name == name).type.result
+
+
+def test_axis_order_is_irrelevant_to_the_type() -> None:
+    module = _module(
+        WORLD
+        + "define a(t : Real[Bool, World]) : Real[World, Bool] !{} =\n    return t\n"
+    )
+    result = _result(module, "a")
+    assert render_static(result) == "Real[Bool, {knows : Bool, linguist : Bool}]"
+    parameter = next(item for item in module.computations if item.name == "a")
+    assert parameter.parameters[0].type == result
+
+
+def test_a_named_axis_is_not_a_positional_axis_of_its_size() -> None:
+    with pytest.raises(QiecDiagnosticError, match="Real\\[Fin 4\\]"):
+        _module(
+            WORLD
+            + "define a(t : Real[World]) : Real[Fin 4] !{} =\n    return t\n"
+        )
+
+
+def test_tabulation_lays_entries_out_in_the_canonical_order() -> None:
+    module = _module(
+        WORLD
+        + "define table() : Real[World] !{} =\n"
+        "    return for w : World. select(w.knows, 1.0, 0.0) + select(w.linguist, 10.0, 0.0)\n"
+    )
+    assert _run(module, "table").tolist() == [0.0, 10.0, 1.0, 11.0]
+
+
+def test_selection_by_value_and_by_binder() -> None:
+    module = _module(
+        WORLD
+        + "define pick(t : Real[World]) : Real !{} =\n"
+        "    return t[{knows = true, linguist = false}]\n\n"
+        "define shifted(t : Real[World]) : Real[World] !{} =\n"
+        "    return for w : World. t[w] + 1.0\n\n"
+        "define column(t : Real[World, Bool], b : Bool) : Real[World] !{} =\n"
+        "    return t[b]\n"
+    )
+    t = torch.tensor([0.0, 1.0, 2.0, 3.0], dtype=torch.float64)
+    assert _run(module, "pick", t).item() == 2.0
+    assert _run(module, "shifted", t).tolist() == [1.0, 2.0, 3.0, 4.0]
+    table = torch.arange(8.0, dtype=torch.float64).reshape(2, 4)
+    true = torch.tensor(True)
+    assert _run(module, "column", table, true).tolist() == [4.0, 5.0, 6.0, 7.0]
+
+
+def test_a_tabulation_with_a_tensor_body_is_permuted_into_canonical_order() -> None:
+    module = _module(
+        WORLD
+        + "define outer(t : Real[World]) : Real[Bool, World] !{} =\n"
+        "    return for w : World. for b : Bool. select(b, t[w], 0.0 - t[w])\n"
+    )
+    t = torch.tensor([0.0, 1.0, 2.0, 3.0], dtype=torch.float64)
+    assert _run(module, "outer", t).tolist() == [
+        [-0.0, -1.0, -2.0, -3.0],
+        [0.0, 1.0, 2.0, 3.0],
+    ]
+
+
+def test_typed_reductions_reduce_their_binders_and_keep_other_axes() -> None:
+    module = _module(
+        WORLD
+        + "define total(t : Real[World]) : Real !{} =\n"
+        "    return logsumexp over w : World. t[w]\n\n"
+        "define by_bool(t : Real[World, Bool]) : Real[Bool] !{} =\n"
+        "    return for b : Bool. sum over w : World. t[b, w]\n\n"
+        "define keep(t : Real[World, Bool]) : Real[Bool] !{} =\n"
+        "    return max over w : World. t[w]\n"
+    )
+    t = torch.tensor([0.0, 1.0, 2.0, 3.0], dtype=torch.float64)
+    assert _run(module, "total", t).item() == pytest.approx(
+        torch.logsumexp(t, 0).item(), rel=1e-15
+    )
+    table = torch.arange(8.0, dtype=torch.float64).reshape(2, 4)
+    assert _run(module, "by_bool", table).tolist() == [6.0, 22.0]
+    assert _run(module, "keep", table).tolist() == [3.0, 7.0]
+
+
+def test_index_sorts_families_and_products_index_axes() -> None:
+    module = _module(
+        "index Evidence = Answered | Predict\n\n"
+        "family Color : Type\n"
+        "    constructor Red : Color\n"
+        "    constructor Green : Color\n"
+        "    constructor Blue : Color\n\n"
+        "define grid() : Real[Evidence, Color * Bool] !{} =\n"
+        "    return for e : Evidence, c : Color * Bool. select(e == Predict, 1.0, 0.0)\n\n"
+        "define read(t : Real[Evidence, Color * Bool]) : Real !{} =\n"
+        "    return t[Predict, (Blue, true)]\n"
+    )
+    grid = _run(module, "grid")
+    # The product axis renders as (Color * Bool), which sorts before Evidence.
+    assert grid.shape == (6, 2)
+    assert grid.tolist() == [[0.0, 1.0]] * 6
+    table = torch.arange(12.0, dtype=torch.float64).reshape(6, 2)
+    assert _run(module, "read", table).item() == 11.0
+    dimensions = tensor_shape(_result(module, "grid"))[1]
+    assert [item.value for item in dimensions] == [6, 2]
+    assert all(isinstance(item, AxisExtent) for item in dimensions)
+
+
+def test_family_values_decode_from_their_positions() -> None:
+    module = _module(
+        "family Shade : Type\n"
+        "    constructor Light : Bool -> Shade\n"
+        "    constructor Dark : Shade\n\n"
+        "define lit() : Bool[Shade] !{} =\n"
+        "    return for s : Shade. s == Light(true)\n"
+    )
+    assert _run(module, "lit").tolist() == [False, True, False]
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        (
+            "define f(t : Real[Real]) : Real !{} =\n    return 0.0\n",
+            "Real cannot index a tensor axis: its values are not finitely many",
+        ),
+        (
+            "index Nat = Z | S(Nat)\n\n"
+            "define f(t : Real[Nat]) : Real !{} =\n    return 0.0\n",
+            "recursive",
+        ),
+        (
+            "define f(t : Real[3]) : Real !{} =\n    return 0.0\n",
+            "written `Fin 3`",
+        ),
+        (
+            "define f[n : Nat](t : Real[n]) : Real !{} =\n    return 0.0\n",
+            "written `Fin n`",
+        ),
+        (
+            "define f(x : Fin 3) : Real !{} =\n    return 0.0\n",
+            "positional index set",
+        ),
+        (
+            "define f(t : Tensor[Real]([3])) : Real !{} =\n    return 0.0\n",
+            "A\\[Fin n, Fin m\\]",
+        ),
+        (
+            WORLD + "define f(t : Real[World]) : Real !{} =\n    return t[0]\n",
+            "an Int selects a positional axis",
+        ),
+        (
+            WORLD
+            + "define f(t : Real[World], b : Bool) : Real !{} =\n    return t[b]\n",
+            "selects none of this tensor's axes",
+        ),
+        (
+            WORLD
+            + "define f(t : Real[World]) : Real !{} =\n"
+            "    return median over w : World. t[w]\n",
+            "'median' is not a reduction",
+        ),
+        (
+            "family Color : Type\n"
+            "    constructor Red : Color\n"
+            "    constructor Green : Color\n\n"
+            "define f(t : Real[Color], c : Color) : Real !{} =\n    return t[c]\n",
+            "read by a case analysis",
+        ),
+    ],
+)
+def test_refusals_name_the_property_that_fails(source: str, message: str) -> None:
+    with pytest.raises(QiecDiagnosticError, match=message):
+        _module(source)
+
+
+def test_positional_tensors_lower_exactly_as_before() -> None:
+    module = _module("define f(x : Real[Fin 3, Fin 2]) : Real !{} =\n    return x[2, 1]\n")
+    x = torch.arange(6.0, dtype=torch.float64).reshape(3, 2)
+    assert _run(module, "f", x).item() == 5.0
+    assert render_static(module.computations[0].parameters[0].type) == "Real[Fin 3, Fin 2]"
+
+
+def test_the_finite_world_rsa_model_computes_what_the_positional_one_does() -> None:
+    named = _module((FIXTURES / "axes" / "rsa_worlds.qvr").read_text())
+    positional = _module((FIXTURES / "modules" / "rsa" / "single.qvr").read_text())
+    for alpha in (0.25, 0.5, 1.0, 2.0, 4.0):
+        rate = torch.tensor(alpha, dtype=torch.float64)
+        speakers = _run(named, "lexical_speakers", rate, EPSILON)
+        assert torch.equal(speakers, _run(positional, "lexical_speakers", rate, EPSILON))
+        listener = _run(named, "lexical_listener", rate, EPSILON)
+        reference = _run(positional, "lexical_listener", rate, EPSILON)
+        # The listener's sums run as one reduction rather than a left fold,
+        # which may round the last bit differently.
+        torch.testing.assert_close(listener, reference, rtol=4.5e-16, atol=0.0)
+    source = (FIXTURES / "axes" / "rsa_worlds.qvr").read_text()
+    assert "ordered as" not in source and "0 =" not in source

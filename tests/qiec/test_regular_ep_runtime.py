@@ -63,7 +63,7 @@ def _compile_belief_source(source, request):
     size = len(request.words)
     result_type = (
         "(String * String * Int * Bool * Real * Bool * "
-        f"Tensor[LogWeight]([{size}]) * Int)"
+        f"LogWeight[Fin {size}] * Int)"
     )
     name = request.handler_name
     authored = (

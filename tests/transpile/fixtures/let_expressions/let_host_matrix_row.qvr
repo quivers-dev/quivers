@@ -5,7 +5,7 @@ object Design : FinSet 1
 object Resp : FinSet 4
 object Val : Real 1
 
-define row_dot(design : Tensor[Real]([4, 3]), coefs : Tensor[Real]([4, 3])) : Tensor[Real]([4]) !{} =
+define row_dot(design : Real[Fin 4, Fin 3], coefs : Real[Fin 4, Fin 3]) : Real[Fin 4] !{} =
     return sum(design * coefs)
 
 program regression : Resp -> Val

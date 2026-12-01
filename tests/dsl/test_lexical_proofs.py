@@ -60,7 +60,7 @@ deduction Mix : Token -> Token [semiring=LogProb, start=S]
 """
 
 QUERY = """\
-define pack(first : String, last : String) : Tensor[String]([2]) !{} =
+define pack(first : String, last : String) : String[Fin 2] !{} =
     return [first, last]
 
 define rate[i : Nat, j : Nat, c : Mix.Term, f : Mix.Term](proof : Mix.SpanProof(i, j, c, f), a : Real, b : Real, d : Real) : Real !{} =
@@ -601,7 +601,7 @@ deduction Mix : Token -> Token [semiring=LogProb, normalize=lhs]
         .replace("i, j, c, f", "i, j, c")
         .replace("z : Mix.Term, m : Mix.Term", "z : Mix.Term")
         .replace("l, r, category, form", "l, r, category")
-        .replace("limit : Int) : Token", "limit : Int, p : Tensor[Real]([2])) : Token")
+        .replace("limit : Int) : Token", "limit : Int, p : Real[Fin 2]) : Token")
         .replace(
             "parse_normalized_proofs(Mix, sentence, limit)",
             'parse_normalized_proofs(Mix, sentence, limit, ("S", p))',

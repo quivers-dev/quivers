@@ -217,6 +217,7 @@ nav:
         - Types and indexed families: reference/qvr/types-and-indexed-families.md
         - Computations: reference/qvr/computations.md
         - Finite collection expressions: reference/qvr/collection-expressions.md
+        - Tensors indexed by finite types: reference/qvr/finite-axes.md
         - Records, variants, and function values: reference/qvr/records-variants-and-functions.md
       - Probabilistic programs and effects:
         - Probabilistic programs: reference/qvr/probabilistic-programs.md
@@ -251,6 +252,7 @@ nav:
     - Judgments: semantics/judgments.md
     - Effects and type classes: semantics/effects.md
     - Rows and functions: semantics/rows-and-functions.md
+    - Finite axes: semantics/finite-axes.md
     - The program-shape protocol: semantics/program-theory.md
     - Typing and checking: semantics/typing.md
     - Modules and static interpretation: semantics/modules.md

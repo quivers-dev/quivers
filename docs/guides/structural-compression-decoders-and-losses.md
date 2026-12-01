@@ -243,7 +243,7 @@ decoder D : Colors [depth=1, max_candidates=2]
 
 instance random : Random
 
-define draw_color(code : Tensor[Real]([2])) : Colors__TermValue !{random} =
+define draw_color(code : Real[Fin 2]) : Colors__TermValue !{random} =
     let law <- D__law(code)
     perform random.sample[Colors__TermValue](site("color"), law)
 
@@ -257,7 +257,7 @@ define read_color(color : Colors__TermValue) : Real !{} =
 object Input : FinSet 1
 object Out : Real 1
 
-program measure(code : Tensor[Real]([2])) : Input -> Out
+program measure(code : Real[Fin 2]) : Input -> Out
     let color <- draw_color(code)
     let center <- read_color(color)
     observe response <- Normal(loc=center, scale=1.0)

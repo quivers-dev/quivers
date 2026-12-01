@@ -144,7 +144,7 @@ def test_internal_position_bundles_do_not_discard_argument_names():
         ),
         (
             "map",
-            "define f() : Tensor[Real]([1]) !{} =\n"
+            "define f() : Real[Fin 1] !{} =\n"
             "    return map(values=[1.0], transform=x -> x)\n",
         ),
     ],

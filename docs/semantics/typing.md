@@ -81,7 +81,7 @@ A program declaration fixes a domain and a codomain and introduces its body:
 ```qvr
 object Row : FinSet 8
 
-program regression(offset : Real, y : Tensor[Real]([Row])) : Row -> Row
+program regression(offset : Real, y : Real[Fin Row]) : Row -> Row
     let location <- sample Normal(loc=0.0, scale=2.0)
     let scale <- sample HalfNormal(scale=1.0)
     let mean = location + offset
@@ -114,7 +114,7 @@ checked under $\Delta;\Gamma_v$, and specialization substitutes a static
 valuation into both its input types and result type. Thus declarations of
 external values and ordinary computation parameters use the same rule.
 
-A static `[n : Nat]` may index `Tensor[Real]([n])` and act as the finite
+A static `[n : Nat]` may index `Real[Fin n]` and act as the finite
 ordinal in a domain or plate annotation. These occurrences share one binder,
 so specialization at $n=k$ substitutes the same $k$ into every shape and
 finite-object position. A module-level object cannot refer to a binder local
@@ -287,7 +287,7 @@ index map are data inputs and must be valid integer indices when the program run
 #### Observation weight checking
 
 For `observe y : Row <- F(...) [weights=w]`, the weight has type `Real` or
-`Tensor[Real]` over exactly the observation's batch axes. A declared scalar
+`Real` tensor over exactly the observation's batch axes. A declared scalar
 broadcasts across those axes. The observation's event coordinates are excluded
 from the weight shape: one multivariate observation receives one power after its
 joint log density is formed. An otherwise unbound weight name is inferred as
@@ -333,7 +333,7 @@ and index `n` are in scope when `xs` is checked.
 | `Nat` | static natural numbers, used as extents |
 
 The primitive run-time types are `Unit`, `Bool`, `Int`, `Real`, `String`, `LogWeight`,
-`Tensor[A]([d1, ...])`, `Sampleable[A]`, and `Site[A]`, and products are written `A * B`. `LogWeight` is a
+`A[Fin d1, Fin ...]`, `Sampleable[A]`, and `Site[A]`, and products are written `A * B`. `LogWeight` is a
 [nominal type](https://en.wikipedia.org/wiki/Nominal_type_system), distinct from `Real` by its name.
 
 An *indexed family* is a datatype whose type carries extra information, an index, that its constructors

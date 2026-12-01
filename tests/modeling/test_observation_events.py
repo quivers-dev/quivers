@@ -12,7 +12,7 @@ from quivers.modeling import Model
 
 SOURCE = """object Row : FinSet 4
 object Out : Real 1
-program regression(y : Tensor[Real]([Row]), c : Tensor[Int]([Row]), u : Tensor[Real]([Row]), w : Tensor[Real]([Row])) : Row -> Out
+program regression(y : Real[Fin Row], c : Int[Fin Row], u : Real[Fin Row], w : Real[Fin Row]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Normal(loc=b, scale=1.0) [cens=c, cens_upper=u, weights=w]
     return b
@@ -35,7 +35,7 @@ def _normal(value):
 
 def test_source_literal_event_endpoints_keep_double_precision_through_plate_layout():
     source = """object Row : FinSet 2
-program p(y:Tensor[Real]([Row]),c:Tensor[Int]([Row])) : Row -> Row
+program p(y:Real[Fin Row],c:Int[Fin Row]) : Row -> Row
     observe y:Row <- Normal(loc=0.0,scale=1.0) [cens=c,cens_upper=1.3,trunc_lower=-0.7,trunc_upper=1.7]
     return y
 export p

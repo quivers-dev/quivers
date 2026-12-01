@@ -10,7 +10,7 @@ from quivers.modeling import Model, ModelFit, VariationalMethod
 
 SOURCE = """object Row : FinSet _
 object Out : Real 1
-program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
@@ -56,7 +56,7 @@ def test_new_data_prediction_reuses_posterior_and_preserves_original_binding():
     assert prediction["y"].shape == (4, 2)
     expected = prediction["b"].reshape(4, 1) * torch.tensor([4.0, 5.0])
     torch.testing.assert_close(prediction["y"], expected, atol=1e-5, rtol=0)
-    assert fit.model.schema.describe()["x"]["type"] == "Tensor[Real]([3])"
+    assert fit.model.schema.describe()["x"]["type"] == "Real[Fin 3]"
     assert fit.model.data["y"].shape == (3,)
     assert torch.equal(state, torch.get_rng_state())
     repeated = fit.predict({"x": torch.tensor([4.0, 5.0])}, num_samples=4, seed=31)

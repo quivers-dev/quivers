@@ -348,7 +348,7 @@ the specialized types. The relevant forms are:
 | `[n : Nat]` | a static extent |
 | `[A : Type]`, `[E : Effect]` | a static QIEC type or effect interface; executor support is checked separately |
 | `(scale : Real)`, `(count : Nat)` | a runtime scalar, such as a hyperparameter |
-| `(x : Tensor[Real]([G]))` | a runtime tensor over the specialized object `G` |
+| `(x : Real[Fin G])` | a runtime tensor over the specialized object `G` |
 
 The compiler does not build a `MonadicProgram` for a template by itself. It inlines the
 template at each call, `let v <- program template[static_args](value_args)`, substituting the

@@ -111,7 +111,7 @@ export around
 AROUND_BY_ROW = (
     AROUND.replace("[reduction=logsumexp]", "[over=Trial, reduction=logsumexp]")
     .replace("Bernoulli(probs=p)", "Bernoulli(probs=p) [via=tidx]")
-    .replace("program around :", "program around(tidx : Tensor[Int]([Trial])) :")
+    .replace("program around :", "program around(tidx : Int[Fin Trial]) :")
 )
 
 

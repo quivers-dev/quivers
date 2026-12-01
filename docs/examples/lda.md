@@ -112,8 +112,8 @@ source = source.replace("object Token : FinSet 1000", "object Token : FinSet _")
 source = source.replace(
     "program lda(alpha : Real, beta : Real)",
     "program lda(alpha : Real, beta : Real, "
-    "doc_idx : Tensor[Int]([Token]), "
-    "token_idx : Tensor[Int]([Token]), w : Tensor[Int]([Token]))",
+    "doc_idx : Int[Fin Token], "
+    "token_idx : Int[Fin Token], w : Int[Fin Token])",
     1,
 )
 specification = Model(source)

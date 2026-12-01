@@ -38,6 +38,7 @@ and the result is held to the deterministic serialization contract of the Python
 | [Continuation](https://en.wikipedia.org/wiki/Continuation) | The rest of the computation after an operation request. |
 | Resumption grade | How many times a handler clause may resume its continuation: never (`0`), at most once (`aff`), exactly once (`1`), or any number of times (`omega`). These are the zero, affine, linear, and unrestricted multiplicities of [substructural typing](https://en.wikipedia.org/wiki/Substructural_type_system) [@atkey2018syntax]. |
 | Stable identifier | A persistent identity used for dispatch, independent of the name shown to a user. |
+| Typed hole | The value [`HoleValue`][quivers.qiec.terms.HoleValue], well typed at its goal type and at no other. The reference machine holds it as a hole closure and stops a step that inspects it with an indeterminate result; every export path refuses a module that contains one ([Typed holes](../semantics/typed-holes.md)). |
 
 ## Serialized data and runtime attachments {#two-boundaries}
 
@@ -709,7 +710,7 @@ handler:
 Each handler has a grouped counterpart (`enumerate_grouped_marginal`, with the same suffixes)
 that returns one aggregate per group position. A block nested inside a grouped block uses it to add to the enclosing group's weights.
 
-Plates are typed. `xs : N <- Normal(loc=0.0, scale=1.0)` samples a `Tensor[Real]([|N|])` from a
+Plates are typed. `xs : N <- Normal(loc=0.0, scale=1.0)` samples a `Real[Fin |N|]` from a
 construction plated over `N`. In a grouped block, the `via` index map reindexes the latent's
 arguments to the observation rows and sums the weights back into the groups. A product group
 `[over=[G, H]]` is one flat axis of extent `|G| * |H|`, and the product index map `[via=[g, h]]`
@@ -732,7 +733,7 @@ the step's plate or the program's codomain fixes.
 An input whose shape nothing in the program fixes, such as the concentration vector of
 `let probs <- sample Dirichlet(concentration=alpha)` written without a plate, is typed over an index variable that
 the program's computation binds. The computation gains one `Nat` binder per open extent, recorded
-on the entry's `telescope`, and its parameter reads `Tensor[Real]([alpha_extent])`. A run reads
+on the entry's `telescope`, and its parameter reads `Real[Fin alpha_extent]`. A run reads
 each extent from the data. A call step from another program takes the extent as its own, and an
 authored computation names it with an index literal, `prog[3](alpha)`.
 
@@ -753,8 +754,8 @@ parameter map. The learned tensors of that map are typed program inputs with the
   concatenates the centers and log scales that the compiled runtime learns.
 
 Under a plate, the map applies at every row. An unbound conditioning name of
-`observe y : Resp <- net(x)` becomes a `Tensor[Real]([|Resp|, width])` data input, an unbound
-index of an embedding becomes a `Tensor[Int]([|Resp|])`, and each head is a comprehension over the
+`observe y : Resp <- net(x)` becomes a `Real[Fin |Resp|, Fin width]` data input, an unbound
+index of an embedding becomes a `Int[Fin |Resp|]`, and each head is a comprehension over the
 rows.
 
 A composite drawn in one step, `let h <- sample embed >> fan(head) >> out`, expands into one site per
@@ -778,7 +779,7 @@ by family:
 - a probability passes through a sigmoid;
 - the logits of `Categorical` or `Bernoulli` are one row over the codomain's elements.
 
-A scalar family applied to a vector, `Normal(loc=mu, scale=0.5)` with `mu` a `Tensor[Real]([3])`,
+A scalar family applied to a vector, `Normal(loc=mu, scale=0.5)` with `mu` a `Real[Fin 3]`,
 uses the argument's axes as the plate and draws one coordinate per entry when sampled. A program
 that calls a program with its domain arguments alone, `let y <- inner(x)`, passes the callee's remaining inputs
 through. Each becomes an input of the caller under the callee's name and role.
@@ -791,7 +792,7 @@ A [`scan`](../reference/qvr/probabilistic-programs.md#scans) in a chain,
 position's entry and applies the cell to the result and the previous state. The second is
 `let h = scan(<step>, xs)` over the chain's input. The scanned input is a sequence with one entry
 per position of an open extent the program binds, so a scanned domain factor `Token` reads as
-`Tensor[Int]([token_extent])`.
+`Int[Fin token_extent]`.
 
 The `let` elaborates to a helper computation `<program>__<h>_scan(t, xs, h, ...)`. It returns `h`
 once `t` reaches the length of the sequence, and otherwise calls the step at `xs[t]` and recurs at
@@ -801,7 +802,7 @@ once `t` reaches the length of the sequence, and otherwise calls the step at `xs
 A step input that the step reads without binding resolves to the scanning program's binding of
 that name at the scan. Otherwise it becomes an input of the scanning program under the step's name
 and role. An `observation` input is the exception. The cell observes one value per position, so
-the scanning program takes `Tensor[A]([<input>_extent, ...])` and the helper passes the step the
+the scanning program takes `A[Fin <input>_extent, Fin ...]` and the helper passes the step the
 entry `obs[t]`.
 
 The step's sites are reached once per position. `run_program` replays the `n`th occurrence of a
@@ -871,7 +872,7 @@ item.
 
 **Generated instances.** The module gains:
 
-- a `Search` effect with the operation `choose[a : Type, n : Nat] : Tensor[a]([n]) -> a`, and a
+- a `Search` effect with the operation `choose[a : Type, n : Nat] : a[Fin n] -> a`, and a
   `<name>.choice` instance of it;
 - a `<name>.weight` instance of `Weight[K]`, where `K` is the carrier of the declared semiring
   (`LogWeight` for `LogProb` and `Viterbi`, `Bool` for `Boolean`, `Int` for `Counting`);

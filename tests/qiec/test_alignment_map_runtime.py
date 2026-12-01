@@ -112,8 +112,8 @@ def _fixture(source=_GRAPH):
 def _source(request, source=_GRAPH):
     n = len(request.graph.variables)
     report = (
-        f"(String * String * Bool * Tensor[Int]([{n}, {request.word_capacity}]) "
-        f"* Tensor[Int]([{n}]) * Tensor[String]([4, 2]) * Bool * Bool * Tensor[Int]([5]))"
+        f"(String * String * Bool * Int[Fin {n}, Fin {request.word_capacity}] "
+        f"* Int[Fin {n}] * String[Fin 4, Fin 2] * Bool * Bool * Int[Fin 5])"
     )
     handler = request.handler_name
     return (

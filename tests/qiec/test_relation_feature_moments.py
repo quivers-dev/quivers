@@ -66,7 +66,7 @@ def _request(algebra=MARKOV):
 
 def _module(request, extent=4):
     handler = request.handler_name
-    result = f"Tensor[LogWeight]([{extent}])"
+    result = f"LogWeight[Fin {extent}]"
     syntax = parse(f"""object Rows : FinSet 1
 handler {handler} for Compute[Unit, {result}] : {result} -> {result} [coverage=total, forwards=none, implementation=foreign]
     apply(argument : Unit) resumes 1
@@ -77,7 +77,7 @@ define evaluate() : {result} !{{}} =
             let value <- perform relation.apply(unit)
             return value
 
-program prototype(data:Tensor[Real]([Rows])):Rows->Rows
+program prototype(data:Real[Fin Rows]):Rows->Rows
     return data
 """)
     module = lower_qvr_to_qiec(syntax, module_name="fixed_feature_native")

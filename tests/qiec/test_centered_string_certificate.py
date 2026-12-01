@@ -130,7 +130,7 @@ def _fixture(source=_SOURCE, mode="conditional", word=(0,), tolerance=(1, 10**15
 
 
 def _module(request, source=_SOURCE):
-    report = "(String * String * Bool * LogWeight * Tensor[String]([3, 2]) * Bool * Tensor[Int]([3]))"
+    report = "(String * String * Bool * LogWeight * String[Fin 3, Fin 2] * Bool * Int[Fin 3])"
     name = request.handler_name
     program = (
         source

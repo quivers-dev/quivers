@@ -3,14 +3,14 @@
 define point_log_likelihood(theta : Real, observation : Real, sigma : Real) : Real !{} =
     return weight_value(log_prob(Normal(loc=theta, scale=sigma), observation))
 
-define dataset_log_likelihood(theta : Real, observations : Tensor[Real]([4]), sigma : Real) : Real !{} =
+define dataset_log_likelihood(theta : Real, observations : Real[Fin 4], sigma : Real) : Real !{} =
     let contributions <- traverse(
         observations,
         (observation -> point_log_likelihood(theta, observation, sigma)),
     )
     return sum(contributions)
 
-define grid_posterior(observations : Tensor[Real]([4]), sigma : Real) : Tensor[Real]([3]) !{} =
+define grid_posterior(observations : Real[Fin 4], sigma : Real) : Real[Fin 3] !{} =
     let candidates = [-1.0, 0.0, 1.0]
     let log_likelihoods <- traverse(
         candidates,

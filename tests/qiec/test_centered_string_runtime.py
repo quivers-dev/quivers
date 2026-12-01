@@ -96,7 +96,7 @@ def _fixture(mode):
 
 
 def _native(request):
-    report = "(LogWeight * Tensor[Int]([4]))"
+    report = "(LogWeight * Int[Fin 4])"
     handler = request.handler_name
     source = (
         _SOURCE

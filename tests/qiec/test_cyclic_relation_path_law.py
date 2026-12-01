@@ -156,7 +156,7 @@ def test_native_random_draw_and_replay_preserve_parallel_occurrence_ids():
 
 
 def _enumeration_module(capacity):
-    trace = f"(Int * Int * Tensor[Int]([{capacity}]))"
+    trace = f"(Int * Int * Int[Fin {capacity}])"
     source = f"""instance random : Random
 handler exact for Random : LogWeight -> LogWeight [coverage=total, implementation=foreign]
     sample resumes omega

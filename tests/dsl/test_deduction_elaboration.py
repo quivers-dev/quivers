@@ -648,8 +648,8 @@ def test_an_axiom_source_morphism_leaves_the_axioms_to_the_caller() -> None:
     module = _module(source)
     entry = next(item for item in module.computations if item.name == "Prover.run")
     assert [render_static(parameter.type) for parameter in entry.parameters] == [
-        "Tensor[Prover.Item]([n])",
-        "Tensor[LogWeight]([n])",
+        "Prover.Item[Fin n]",
+        "LogWeight[Fin n]",
     ]
 
 

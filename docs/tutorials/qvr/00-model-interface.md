@@ -17,7 +17,7 @@ from quivers.modeling import Model, VariationalMethod
 source = """
 object Row : FinSet _
 object Out : Real 1
-program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
@@ -42,7 +42,7 @@ assert replicated["y"].shape[0] == 10
 assert torch.isfinite(torch.tensor(fit.losses)).all()
 ```
 
-`Row` becomes three at binding. The parameter `y : Tensor[Real]([Row])` declares the response type;
+`Row` becomes three at binding. The parameter `y : Real[Fin Row]` declares the response type;
 `observe y` gives it the observation role. Prediction thus releases `y` and
 retains `x`. A new binding can change the number of rows when the fitted latent
 layout remains the same:
@@ -78,7 +78,7 @@ try:
 except TypeError:
     pass
 else:
-    raise AssertionError("integer values do not inhabit Tensor[Real]")
+    raise AssertionError("integer values do not inhabit a Real tensor")
 ```
 
 Declarations are optional when uses determine the type. A declaration is needed

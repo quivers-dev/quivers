@@ -31,22 +31,22 @@ export model
 
 CASES = {
     "vector": (
-        "d : Tensor[Real]([Row, Basis])",
+        "d : Real[Fin Row, Fin Basis]",
         "    let eta = o + matmul(d, b)",
         lambda: OFFSET + DESIGN @ COEFFICIENTS,
     ),
     "bound": (
-        "d : Tensor[Real]([Row, Basis])",
+        "d : Real[Fin Row, Fin Basis]",
         "    let r = matmul(d, b)\n    let eta = o + r",
         lambda: OFFSET + DESIGN @ COEFFICIENTS,
     ),
     "chained": (
-        "d : Tensor[Real]([Row, Basis]), m : Tensor[Real]([Basis, Basis])",
+        "d : Real[Fin Row, Fin Basis], m : Real[Fin Basis, Fin Basis]",
         "    let eta = o * matmul(matmul(d, m), b)",
         lambda: OFFSET * (DESIGN @ MIXING @ COEFFICIENTS),
     ),
     "reduced": (
-        "d : Tensor[Real]([Row, Basis])",
+        "d : Real[Fin Row, Fin Basis]",
         "    let eta = o + sum(matmul(d, b))",
         lambda: OFFSET + (DESIGN @ COEFFICIENTS).sum(),
     ),

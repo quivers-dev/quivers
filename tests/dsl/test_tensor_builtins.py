@@ -239,14 +239,14 @@ export p
             "of extent 3, against the first axis of its second, of extent 2",
             12,
         ),
-        ("let z = matmul(W, s)", "takes a Tensor[Real] at argument 2, not Real", 22),
+        ("let z = matmul(W, s)", "takes a Real tensor at argument 2, not Real", 22),
         (
             "let z = matmul(x, W)",
             "of extent 3, against the first axis of its second, of extent 2",
             12,
         ),
         ("let z = matmul(W)", "matmul(a, b)", 12),
-        ("let z = layer_norm(s)", "takes a Tensor[Real] at argument 1, not Real", 23),
+        ("let z = layer_norm(s)", "takes a Real tensor at argument 1, not Real", 23),
         ("let z = rms_norm(x, 0)", "eps of rms_norm is a positive real literal", 24),
         (
             "let z = layer_norm(x, s)",

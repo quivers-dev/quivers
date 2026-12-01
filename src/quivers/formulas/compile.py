@@ -65,6 +65,7 @@ import didactic.api as dx
 import numpy as np
 import torch
 
+from quivers.dsl.ast_nodes.axes import fin_tensor
 from quivers.dsl.ast_nodes import (
     AxisSpec,
     LetExprBinOp,
@@ -93,8 +94,6 @@ from quivers.dsl.ast_nodes import (
     TypeFromExpr,
     TypeName,
     QiecIndexName,
-    QiecShapeIndex,
-    QiecTypeApplication,
     QiecTypeName,
     QiecValueParameter,
 )
@@ -3520,11 +3519,7 @@ class FormulaToQVRModule(dx.Lens[Formula, Module, FormulaData]):
             if prefix or not self._nested.reads("mu")
             for group in predictor.group_indices
         )
-        index_type = QiecTypeApplication(
-            constructor="Tensor",
-            static_arguments=(QiecTypeName(name="Int"),),
-            indices=(QiecShapeIndex(dimensions=(QiecIndexName(name="Resp"),)),),
-        )
+        index_type = fin_tensor(QiecTypeName(name="Int"), (QiecIndexName(name="Resp"),))
         parameters = tuple(
             QiecValueParameter(name=f"{_qvr_name(group)}_idx", type_expr=index_type)
             for group in groups
@@ -3547,32 +3542,18 @@ class FormulaToQVRModule(dx.Lens[Formula, Module, FormulaData]):
             parameters += (
                 QiecValueParameter(name="formula_decision", type_expr=decision_type),
             )
-            response_type = QiecTypeApplication(
-                constructor="Tensor",
-                static_arguments=(QiecTypeName(name="Real"),),
-                indices=(QiecShapeIndex(dimensions=(QiecIndexName(name="Resp"),)),),
+            response_type = fin_tensor(
+                QiecTypeName(name="Real"), (QiecIndexName(name="Resp"),)
             )
             parameters += (
                 QiecValueParameter(name="formula_response", type_expr=response_type),
             )
         if formula.response_layout.event_shape:
-            response_type = QiecTypeApplication(
-                constructor="Tensor",
-                static_arguments=(
-                    QiecTypeName(
-                        name="Int"
-                        if self._family.trials_parameter is not None
-                        else "Real"
-                    ),
+            response_type = fin_tensor(
+                QiecTypeName(
+                    name="Int" if self._family.trials_parameter is not None else "Real"
                 ),
-                indices=(
-                    QiecShapeIndex(
-                        dimensions=(
-                            QiecIndexName(name="Resp"),
-                            QiecIndexName(name="FormulaCategory"),
-                        )
-                    ),
-                ),
+                (QiecIndexName(name="Resp"), QiecIndexName(name="FormulaCategory")),
             )
             parameters += (
                 QiecValueParameter(
@@ -3584,10 +3565,8 @@ class FormulaToQVRModule(dx.Lens[Formula, Module, FormulaData]):
                     QiecValueParameter(name="formula_trials", type_expr=index_type),
                 )
         if formula.modifiers.weights is not None:
-            weight_type = QiecTypeApplication(
-                constructor="Tensor",
-                static_arguments=(QiecTypeName(name="Real"),),
-                indices=(QiecShapeIndex(dimensions=(QiecIndexName(name="Resp"),)),),
+            weight_type = fin_tensor(
+                QiecTypeName(name="Real"), (QiecIndexName(name="Resp"),)
             )
             parameters += (
                 QiecValueParameter(name="formula_weights", type_expr=weight_type),
@@ -3595,16 +3574,9 @@ class FormulaToQVRModule(dx.Lens[Formula, Module, FormulaData]):
         parameters += tuple(
             QiecValueParameter(
                 name=column.name,
-                type_expr=QiecTypeApplication(
-                    constructor="Tensor",
-                    static_arguments=(QiecTypeName(name=column.element),),
-                    indices=(
-                        QiecShapeIndex(
-                            dimensions=tuple(
-                                QiecIndexName(name=axis) for axis in column.axes
-                            )
-                        ),
-                    ),
+                type_expr=fin_tensor(
+                    QiecTypeName(name=column.element),
+                    tuple(QiecIndexName(name=axis) for axis in column.axes),
                 )
                 if column.axes
                 else QiecTypeName(name=column.element),

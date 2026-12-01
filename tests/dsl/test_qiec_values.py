@@ -346,7 +346,7 @@ define probe(n : Int) : Int !{} =
 def test_constructors_are_partially_applied_in_collection_lambdas() -> None:
     module = _module(
         """\
-define leaves(xs : Tensor[Int]([3])) : Int !{} =
+define leaves(xs : Int[Fin 3]) : Int !{} =
     let ts = map(xs, Leaf)
     return 0
 """,

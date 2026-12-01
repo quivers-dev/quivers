@@ -48,7 +48,7 @@ def _request(algebra=MARKOV, capacity=1):
 
 
 def _module(capacity):
-    outcome = f"(Bool * Int * Int * Tensor[Int]([{capacity}]))"
+    outcome = f"(Bool * Int * Int * Int[Fin {capacity}])"
     source = f"""
 instance random : Random
 

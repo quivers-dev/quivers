@@ -21,11 +21,11 @@ def test_factory_preserves_observation_names_and_checked_reference(
     axis = "n" if kind == "Nat" else "Row"
     static = "n : Nat" if kind == "Nat" else f"A : {kind}"
     tensor_axis = "A" if kind == "FinSet" else axis
-    header = f"s : Real, x : Tensor[Real]([{tensor_axis}])"
+    header = f"s : Real, x : Real[Fin {tensor_axis}]"
     if kind == "Type":
         header += ", extra : A"
     if declared_observation:
-        header += f", y : Tensor[Real]([{tensor_axis}])"
+        header += f", y : Real[Fin {tensor_axis}]"
     source = f"""object Row : FinSet 3
 object Out : Real 1
 program response[{static}]({header}) : {axis} -> Out

@@ -243,7 +243,7 @@ def test_malformed_scope_and_sorts_are_refused(telescope, shape):
 
 def test_source_affine_signature_checks_both_matrix_axes_without_specialization():
     source = """object Out : Real 1
-program model[d:Nat](loc:Tensor[Real]([d]), factor:Tensor[Real]([d,d])):Out->Out
+program model[d:Nat](loc:Real[Fin d], factor:Real[Fin d, Fin d]):Out->Out
     let y <- sample AdditiveLogRatioNormal(loc=loc,scale_tril=factor)
     return y
 export model

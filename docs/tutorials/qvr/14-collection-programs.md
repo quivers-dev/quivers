@@ -20,7 +20,7 @@ The log likelihood of the data calls `point_log_likelihood` once for each observ
 
 <!-- compile: qiec-cumulative -->
 ```qvr
-define dataset_log_likelihood(theta : Real, observations : Tensor[Real]([4]), sigma : Real) : Real !{} =
+define dataset_log_likelihood(theta : Real, observations : Real[Fin 4], sigma : Real) : Real !{} =
     let contributions <- traverse(
         observations,
         (observation -> point_log_likelihood(theta, observation, sigma)),
@@ -36,7 +36,7 @@ The outer computation traverses the candidate means, adds the uniform log prior,
 
 <!-- compile: qiec-cumulative -->
 ```qvr
-define grid_posterior(observations : Tensor[Real]([4]), sigma : Real) : Tensor[Real]([3]) !{} =
+define grid_posterior(observations : Real[Fin 4], sigma : Real) : Real[Fin 3] !{} =
     let candidates = [-1.0, 0.0, 1.0]
     let log_likelihoods <- traverse(
         candidates,
@@ -92,7 +92,7 @@ The posterior puts almost all its mass on $\theta = 0$.
 
 ## 5. Try two changes
 
-- Add `2.0` to `candidates`. The checker rejects the computation (`computation body returns Tensor[Real]([4]), expected Tensor[Real]([3])`) until the result type of `grid_posterior` and the size of `Posterior` are changed to 4.
+- Add `2.0` to `candidates`. The checker rejects the computation (`computation body returns Real[Fin 4], expected Real[Fin 3]`) until the result type of `grid_posterior` and the size of `Posterior` are changed to 4.
 - Replace the uniform prior with a tensor `prior` of three probabilities and compute the log prior as `map([0, 1, 2], i -> log(prior[i]))`, which separates the prior from the likelihood.
 
 A potential worry is that a grid of three points is too small for a serious analysis of a continuous parameter. That is right: the example isolates exact inference over a finite set. The same structure applies to lexical uncertainty, comparison of finitely many models, and quadrature rules whose nodes and weights are fixed in the source.

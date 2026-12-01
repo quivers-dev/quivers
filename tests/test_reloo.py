@@ -138,7 +138,7 @@ def test_existing_source_and_formula_recipes_feed_the_same_exact_refit_adapter(s
     if source:
         specification = Model("""object Row : FinSet _
 object Out : Real 1
-program regression(y: Tensor[Real]([Row])) : Row -> Out
+program regression(y: Real[Fin Row]) : Row -> Out
     let intercept <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Normal(loc=intercept, scale=1.0)
     return intercept

@@ -17,8 +17,8 @@ from quivers.lsp.server import (
 SOURCE = """object Row : FinSet _
 object Out : Real 1
 program regression(
-    x : Tensor[Real]([Row]),
-    y : Tensor[Real]([Row]),
+    x : Real[Fin Row],
+    y : Real[Fin Row],
 ) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
@@ -42,9 +42,9 @@ def test_repl_inspects_and_runs_before_tensor_specialization() -> None:
     assert session.dispatch(SOURCE).ok
     assert {"Row", "Out", "regression"} <= session.env.keys()
     assert "regression" in session.dispatch(":browse").body
-    assert "Tensor[Real]([Row])" in session.dispatch(":type regression::x").body
+    assert "Real[Fin Row]" in session.dispatch(":type regression::x").body
     assert "data-input" in session.dispatch(":info regression::x").body
-    assert "x : Tensor[Real]([Row])" in session.dispatch(":browse programs").body
+    assert "x : Real[Fin Row]" in session.dispatch(":browse programs").body
     candidates = all_completions(session, "regression::")
     assert "regression::x" in {candidate.text for candidate in candidates}
     assert "program" in {
@@ -66,16 +66,16 @@ def test_lsp_resolves_declared_data_in_its_program_scope() -> None:
     assert declaration is not None and declaration.line == 4
     assert doc.find_decl("x", line=10, col=0) is None
     hover = _render_hover(doc, "x", line=7, col=17)
-    assert hover is not None and "x : Tensor[Real]([Row])" in hover
+    assert hover is not None and "x : Real[Fin Row]" in hover
     candidates = _qiec_local_completion_items(doc, "x", line=7, col=17)
     assert [item.label for item in candidates] == ["x"]
-    assert candidates[0].detail == "x : Tensor[Real]([Row])"
+    assert candidates[0].detail == "x : Real[Fin Row]"
     edits = _format_document(doc)
-    assert edits is not None and "x : Tensor[Real]([Row])" in edits[0].new_text
+    assert edits is not None and "x : Real[Fin Row]" in edits[0].new_text
     tokens = tokenize(SOURCE)
     assert any(token.text == "program" and token.token == "keyword" for token in tokens)
     doc.update(
-        source=SOURCE.replace("y : Tensor[Real]", "y : Tensor[Int]"),
+        source=SOURCE.replace("y : Real[", "y : Int["),
         version=2,
     )
     assert doc.diagnostics
@@ -94,7 +94,7 @@ def test_jupyter_executes_and_inspects_declared_data() -> None:
     assert "regression::x" in kernel.do_complete("regression::", 12)["matches"]
     inspected = kernel.do_inspect("regression::x", 13)
     assert inspected["found"]
-    assert "Tensor[Real]([Row])" in inspected["data"]["text/plain"]
+    assert "Real[Fin Row]" in inspected["data"]["text/plain"]
     assert (
         kernel.do_execute(
             ":run regression --data x=[1.0,2.0] --data y=[0.5,1.0]", silent=True

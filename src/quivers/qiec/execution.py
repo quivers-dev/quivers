@@ -1703,9 +1703,7 @@ class HoleRun(QiecModel):
     providers: tuple[RuntimeProvider, ...] = dx.field(
         opaque=True, extras=OPAQUE_BY_IDENTITY
     )
-    recorder: ExecutionTraceRecorder = dx.field(
-        opaque=True, extras=OPAQUE_BY_IDENTITY
-    )
+    recorder: ExecutionTraceRecorder = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     introduced: tuple[HoleGoal, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
@@ -2054,7 +2052,7 @@ def run_named(
                 recorder=recorder,
             ),
         )
-    _validate_result(value, specialized_result, providers, selected)
+    _validate_result(value, specialized_result, tuple(providers), selected)
     emit("run.completed", {"result_type": _render_type(specialized_result)})
     return ExecutionResult(
         computation=selected.name,
@@ -2066,20 +2064,20 @@ def run_named(
 
 
 def _validate_result(
-    value: object,
+    value: HeldValue,
     result_type: TypeExpr,
-    providers: tuple[RuntimeProvider, ...] | list[RuntimeProvider],
+    providers: tuple[RuntimeProvider, ...],
     selected: NamedComputation,
 ) -> None:
     """Hold a run's determinate value to its specialized result type.
 
     Parameters
     ----------
-    value : object
+    value : HeldValue
         The value the run produced.
     result_type : TypeExpr
         The specialized result type.
-    providers : tuple[RuntimeProvider, ...] or list[RuntimeProvider]
+    providers : tuple[RuntimeProvider, ...]
         The providers whose validators cover the type.
     selected : NamedComputation
         The computation run, named in a failure.
@@ -3129,7 +3127,7 @@ def _json_value(value: object) -> object:
     if isinstance(value, Fraction):
         return str(value)
     if isinstance(value, torch.Tensor):
-        return host_value(value)
+        return _json_value(host_value(value))
     if isinstance(value, bytes):
         return {"bytes": value.hex()}
     if isinstance(value, tuple):

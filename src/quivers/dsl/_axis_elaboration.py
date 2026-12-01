@@ -225,6 +225,18 @@ class _AxisElaboration:
         if not isinstance(authored, surface.QiecTypeApplication):
             return None
         name = authored.constructor
+        if (
+            name == "Tensor"
+            and name not in self.families
+            and name not in self.record_types
+        ):
+            self._fail(
+                authored,
+                "a tensor type is written with its axes, `A[Fin n, Fin m]` for "
+                "`Tensor[A]([n, m])`, or `A[T]` for an axis indexed by the finite "
+                "type `T`",
+                code="qiec-kind",
+            )
         if authored.indices or not self._saturated_type_name(
             name, scope, static_bindings
         ):
@@ -338,6 +350,28 @@ class _AxisElaboration:
             else next(positional, None)
             for dimension in dimensions
         )
+
+    def _names_finite_type(self: _Elaborator, name: str) -> bool:
+        """Whether a name declares a type or index sort an axis may range over.
+
+        Parameters
+        ----------
+        name : str
+            A name in an axis position of a program step.
+
+        Returns
+        -------
+        bool
+            True for an index sort, a family or record declared without
+            binders, and ``Bool`` and ``Unit``; whether it is finite is
+            checked when the axis is formed.
+        """
+        if name in self.index_sorts or name in {"Bool", "Unit"}:
+            return True
+        if name in self.families:
+            family = self.families[name]
+            return not (*family.parameters, *family.indices)
+        return name in self.record_types and not self.record_types[name][0]
 
     def _tensor_over(
         self: _Elaborator,
@@ -468,6 +502,12 @@ class _AxisElaboration:
             return self._lower_reduction(
                 authored, scope, context, static_bindings, path
             )
+        if isinstance(authored, surface.LetExprBinOp) and authored.op in ("==", "!="):
+            compared = self._compare_elements(
+                authored, scope, context, static_bindings, path
+            )
+            if compared is not None:
+                return compared
         if isinstance(authored, surface.LetExprIndex):
             selected = self._lower_axis_selection(
                 authored, scope, context, static_bindings, path
@@ -834,6 +874,141 @@ class _AxisElaboration:
         return self._let(
             (LetBinding(binder=source, value=value),), result, context, authored
         )
+
+    def _compare_elements(
+        self: _Elaborator,
+        authored: surface.LetExprBinOp,
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+    ) -> Value | None:
+        """Compare a binder ranging over a named axis with an element.
+
+        Elements of a finite type are equal exactly when their positions
+        on its axis are, so ``w == AllPassed`` compares the binder's
+        position with the constant's, and two binders over one axis
+        compare their positions.
+
+        Parameters
+        ----------
+        authored : surface.LetExprBinOp
+            An ``==`` or ``!=`` comparison.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Value bindings in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+        path : tuple[str | int, ...]
+            Structural path of the comparison.
+
+        Returns
+        -------
+        Value or None
+            The comparison of positions, or None when neither side is a
+            binder over a named axis.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the other side is not an element of the binder's axis.
+        """
+        sides = (authored.left, authored.right)
+        bindings = [
+            self._axis_binders.get(side.name)
+            if isinstance(side, surface.LetExprVar)
+            else None
+            for side in sides
+        ]
+        if bindings[0] is None and bindings[1] is None:
+            return None
+        primitive = "eq_int" if authored.op == "==" else "ne_int"
+        if bindings[0] is not None and bindings[1] is not None:
+            if bindings[0].dimension != bindings[1].dimension:
+                self._fail(
+                    authored,
+                    f"{render_axis(bindings[0].dimension.axis)} and "
+                    f"{render_axis(bindings[1].dimension.axis)} are different axis "
+                    "types, whose elements never compare",
+                    code="qiec-axis",
+                )
+            return self._primitive(
+                primitive,
+                (Var(local=bindings[0].ordinal), Var(local=bindings[1].ordinal)),
+                authored,
+                path,
+            )
+        binder = bindings[0] if bindings[0] is not None else bindings[1]
+        assert binder is not None
+        other = sides[1] if bindings[0] is not None else sides[0]
+        position = self._element_position(
+            binder.dimension, other, scope, context, static_bindings, path
+        )
+        return self._primitive(
+            primitive, (Var(local=binder.ordinal), position), authored, path
+        )
+
+    def _element_position(
+        self: _Elaborator,
+        dimension: AxisExtent,
+        authored: surface.LetExprNode,
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+    ) -> Value:
+        """The position of an element of an axis's type on that axis.
+
+        Parameters
+        ----------
+        dimension : AxisExtent
+            The axis.
+        authored : surface.LetExprNode
+            An element: an index sort's constructor, or a value of the
+            axis's type.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Value bindings in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+        path : tuple[str | int, ...]
+            Structural path of the element.
+
+        Returns
+        -------
+        Value
+            Its ``Int`` position.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If it is not an element of the axis's type.
+        """
+        if isinstance(dimension.axis, UserIndexSort):
+            if (
+                isinstance(authored, surface.LetExprVar)
+                and context.local_type(authored.name) is None
+                and authored.name in dimension.axis.constructors
+            ):
+                return self._int(dimension.axis.constructors.index(authored.name))
+            self._fail(
+                authored,
+                f"an element of the index sort {dimension.axis.name} is one of its "
+                f"constructors {', '.join(dimension.axis.constructors)}",
+                code="qiec-axis",
+            )
+        value = self._lower_value(authored, scope, context, static_bindings, path)
+        value_type = self._value_type(value, context, authored)
+        if value_type != dimension.axis:
+            self._fail(
+                authored,
+                f"a value of type {self._render(value_type)} is not an element of "
+                f"{render_axis(dimension.axis)}",
+                code="qiec-axis",
+            )
+        return self._position_of(dimension, value, authored, path)
 
     def _lower_axis_selection(
         self: _Elaborator,

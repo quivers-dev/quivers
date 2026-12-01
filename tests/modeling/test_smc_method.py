@@ -12,7 +12,7 @@ from quivers.modeling import Model, SMCMethod
 
 SOURCE = """object Row:FinSet _
 object Out:Real 1
-program regression(y:Tensor[Real]([Row])):Row->Out
+program regression(y:Real[Fin Row]):Row->Out
     let mu <- sample Normal(loc=0.0,scale=1.0)
     observe y:Row <- Normal(loc=mu,scale=1.0)
     return mu

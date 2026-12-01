@@ -23,7 +23,7 @@ def test_joint_signed_source_likelihood_and_all_runtime_parameter_gradients(synt
         else "boundary=a, ndt=delay, bias=bias, drift=drift"
     )
     header = (
-        "(a:Real, delay:Real, bias:Real, drift:Real, y:Tensor[Real]([Row]))"
+        "(a:Real, delay:Real, bias:Real, drift:Real, y:Real[Fin Row])"
         if syntax == "typed"
         else ""
     )

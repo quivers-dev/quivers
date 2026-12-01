@@ -42,7 +42,7 @@ specify when those constraints determine a cardinality.
 
 The object language and QIEC value types serve different purposes. A program's
 `Row -> Out` declares the domain and codomain of its kernel, whereas
-`x : Tensor[Real]([Row])` in its runtime telescope declares an external value
+`x : Real[Fin Row]` in its runtime telescope declares an external value
 with one real entry per row. A static binder `[Row : FinSet]` can abstract over
 the object itself. These inputs do not add factors to the kernel's domain;
 their fixed valuation selects the kernel, as in
@@ -50,7 +50,7 @@ their fixed valuation selects the kernel, as in
 
 A program-local static natural binder `[n : Nat]` may occur in a finite-object
 position. At a valuation $n=k$, it denotes the canonical ordinal
-$\{0,\ldots,k-1\}$. The same binder in `Tensor[Real]([n])` fixes the tensor's
+$\{0,\ldots,k-1\}$. The same binder in `Real[Fin n]` fixes the tensor's
 extent. This interpretation connects an observation plate with its input type
 without placing a program-local binder in the module's object environment.
 

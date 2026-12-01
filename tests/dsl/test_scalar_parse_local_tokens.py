@@ -45,7 +45,7 @@ export fit
 CALL = (
     LOCAL.replace('let words = ["x"]', "let words <- words_for_fit()")
     + """
-define words_for_fit() : Tensor[String]([1]) !{} =
+define words_for_fit() : String[Fin 1] !{} =
     return ["x"]
 """
 )
@@ -87,7 +87,7 @@ def test_scalar_parse_preserves_checked_inference_and_lexical_gradients(source):
 )
 def test_scalar_parse_refuses_locals_outside_the_checked_token_type(value):
     with pytest.raises(
-        QiecDiagnosticError, match=r"must be a rank-one Tensor\[String\]"
+        QiecDiagnosticError, match="must be a rank-one String tensor"
     ) as error:
         load_source(LOCAL.replace('["x"]', value))
     assert error.value.code == "qiec-program"

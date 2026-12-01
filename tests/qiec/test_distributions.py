@@ -405,7 +405,7 @@ def _vector(*entries: float) -> TensorValue:
     Returns
     -------
     TensorValue
-        The vector at ``Tensor[Real]([n])``.
+        The vector at ``Real[Fin n]``.
     """
     return TensorValue(
         items=tuple(LiteralValue(value=entry, type=REAL) for entry in entries),

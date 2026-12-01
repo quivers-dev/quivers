@@ -106,7 +106,7 @@ def test_example_requires_the_explicit_typed_adapter() -> None:
     )
     with pytest.raises(
         QiecDiagnosticError,
-        match=r"expected Tensor\[Prover.Item\].*got Tensor\[Reading.Item\]",
+        match=r"expected Prover\.Item\[.*got Reading\.Item\[",
     ) as error:
         load_source(source)
     assert error.value.code == "qiec-call"

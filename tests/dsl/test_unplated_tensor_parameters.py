@@ -259,7 +259,7 @@ def test_data_of_another_size_is_refused_on_both_paths() -> None:
     with pytest.raises(
         ValueError,
         match=r"host datum 'm0' has shape \(3,\), but the checked program reads "
-        r"it at type Tensor\[Real\]\(\[2\]\)",
+        r"it at type Real\[Fin 2\]",
     ):
         program.morphism.log_joint(
             torch.zeros(1, 1), {**data, "mu": torch.tensor([0.2, 0.1])}

@@ -27,7 +27,7 @@ SOURCE = (
 RAW = """object Vowel : FinSet 1
 object Result : Real 1
 
-program inventory[n : Nat, r : Nat](features : Tensor[Real]([n, r]), membership : Tensor[Bool]([n])) : Vowel -> Result
+program inventory[n : Nat, r : Nat](features : Real[Fin n, Fin r], membership : Bool[Fin n]) : Vowel -> Result
     let mass = dpp_log_prob(features, membership)
     return mass
 
@@ -251,9 +251,9 @@ def test_native_source_serializes_specializes_and_refuses_bad_arguments():
 @pytest.mark.parametrize(
     ("original", "replacement"),
     (
-        ("Tensor[Bool]([n])", "Tensor[Real]([n])"),
-        ("Tensor[Bool]([n])", "Tensor[Bool]([r])"),
-        ("Tensor[Real]([n, r])", "Tensor[Real]([n])"),
+        ("Bool[Fin n]", "Real[Fin n]"),
+        ("Bool[Fin n]", "Bool[Fin r]"),
+        ("Real[Fin n, Fin r]", "Real[Fin n]"),
     ),
 )
 def test_mismatched_tensor_operands_fail_in_checked_source(original, replacement):
@@ -263,15 +263,15 @@ def test_mismatched_tensor_operands_fail_in_checked_source(original, replacement
 
 def test_untyped_operands_cannot_take_the_shape_of_a_consumer():
     source = (
-        RAW.replace("features : Tensor[Real]([n, r]), ", "")
+        RAW.replace("features : Real[Fin n, Fin r], ", "")
         .replace(
             "let mass = dpp_log_prob(features, membership)",
             "let mass = sum(dpp_log_prob(features, membership) + offsets)",
         )
         .replace("[n : Nat, r : Nat]", "[n : Nat]")
         .replace(
-            "membership : Tensor[Bool]([n]))",
-            "membership : Tensor[Bool]([n]), offsets : Tensor[Real]([n]))",
+            "membership : Bool[Fin n])",
+            "membership : Bool[Fin n], offsets : Real[Fin n])",
         )
     )
     with pytest.raises(

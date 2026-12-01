@@ -735,7 +735,7 @@ static_argument   := type | INT
 
 A static argument is type syntax, read as a type or an effect according to the binder it fills, or an
 integer literal, which fills a `Nat` index: `pad[3](xs)` applies a computation declared
-`define pad[n : Nat](xs : Tensor[Real]([n])) ...` at extent three. The `grade` of an operation clause is
+`define pad[n : Nat](xs : Real[Fin n]) ...` at extent three. The `grade` of an operation clause is
 its [resumption grade](typing.md#7-handlers-and-scoped-instances), the number of times the clause may
 resume its continuation: never (`0`), at most once (`aff`), exactly once (`1`), or any number of times
 (`omega`) [@atkey2018syntax].
@@ -778,7 +778,7 @@ concatenation, `%` is integer only, `==` and `!=` compare integers, reals, Boole
 target. The builtins `real`, `int`, `exp`, `log`, `sqrt`, `pow`, `abs`, `min`, and `max` resolve the same
 way. A tuple `(a, b)` builds a finite product, and `t[i]` with an integer literal selects a component. A
 list literal `[a, b, c]` is a `Tensor` whose leading dimension is its number of entries and whose entries
-share one type, so `[[1.0, 2.0], [3.0, 4.0]]` is a `Tensor[Real]([2, 2])`, and a numeric list with any
+share one type, so `[[1.0, 2.0], [3.0, 4.0]]` is a `Real[Fin 2, Fin 2]`, and a numeric list with any
 fractional entry is real. A family application such as `Normal(loc=mu, scale=1.0)` or
 `Dirichlet(concentration=[1.0, 2.0])` selects a complete parameterization by name and evaluates
 the arguments in source order to build a `Sampleable`. `site("x")` is a `Site` at the

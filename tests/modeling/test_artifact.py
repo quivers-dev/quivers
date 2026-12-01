@@ -28,7 +28,7 @@ from quivers.modeling._artifact_codec import _Codec, _module_state, _restore_mod
 
 SOURCE = """object Row : FinSet _
 object Out : Real 1
-program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
@@ -457,7 +457,7 @@ def test_loaded_fit_reuses_existing_cross_validation_callback_with_identical_sco
 
 @pytest.mark.parametrize("count", [1, 3])
 def test_static_extent_specialization_and_parameter_free_guide_survive(tmp_path, count):
-    source = """program fixed[n:Nat](y:Tensor[Real]([n])):n->n
+    source = """program fixed[n:Nat](y:Real[Fin n]):n->n
     observe y:n <- Normal(loc=0.2,scale=0.8)
     return y
 export fixed
@@ -493,7 +493,7 @@ def test_zero_shape_only_extent_preserves_empty_data_without_inventing_an_axis(
     tmp_path,
 ):
     source = """object One:FinSet 1
-program fixed[n:Nat](x:Tensor[Real]([n]),y:Real):One->One
+program fixed[n:Nat](x:Real[Fin n],y:Real):One->One
     observe y <- Normal(loc=0.0,scale=1.0)
     return y
 export fixed

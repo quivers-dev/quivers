@@ -74,7 +74,7 @@ def test_invalid_affine_event_contract_is_rejected(offsets):
 
 def test_telescope_affine_response_dimension_native_bind_and_checked_source():
     source = """object Out : Real 1
-program model[n:Nat,d:Nat](loc:Tensor[Real]([n,d]), factor:Tensor[Real]([n,d,d]), y:Tensor[Real]([n,nat_add(d,1)])):n->Out
+program model[n:Nat,d:Nat](loc:Real[Fin n, Fin d], factor:Real[Fin n, Fin d, Fin d], y:Real[Fin n, Fin nat_add(d,1)]):n->Out
     observe y : n <- AdditiveLogRatioNormal(loc=loc,scale_tril=factor) [iid_over=n]
     return y
 export model
@@ -94,7 +94,7 @@ export model
 def test_wrong_equal_cardinality_axis_is_not_an_affine_coordinate():
     source = """object Row : FinSet 3
 object Component : FinSet 3
-program model(loc:Tensor[Real]([Row,Component]), factor:Tensor[Real]([Row,Component,Component]), y:Tensor[Real]([Row,Component])):Row->Row
+program model(loc:Real[Fin Row, Fin Component], factor:Real[Fin Row, Fin Component, Fin Component], y:Real[Fin Row, Fin Component]):Row->Row
     observe y : Row <- AdditiveLogRatioNormal(loc=loc,scale_tril=factor) [over=Component]
     return y
 export model

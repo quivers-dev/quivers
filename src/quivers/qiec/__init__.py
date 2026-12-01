@@ -500,6 +500,8 @@ from quivers.qiec.effects import (
     unify_effect_rows,
 )
 from quivers.qiec.entries import (
+    aligned_arguments,
+    aligned_data,
     EntryKind,
     EntryParameter,
     EntryPoint,
@@ -1112,6 +1114,18 @@ from quivers.qiec.elimination import (
     substitute_locals,
 )
 from quivers.qiec.types import AxisExtent, AxisType, render_axis
+from quivers.qiec.axis_data import (
+    AxisDataError,
+    ColumnarTable,
+    Entries,
+    LabeledArray,
+    ModuleDeclarations,
+    Scalar,
+    align_value,
+    axis_coordinates,
+    coordinate_label,
+    labeled,
+)
 from quivers.qiec.axes import (
     AxisElement,
     Declarations,
@@ -2113,4 +2127,18 @@ __all__ += [
     "type_hole_name",
     "type_hole_names",
     "type_holes_in",
+]
+__all__ += [
+    "aligned_arguments",
+    "aligned_data",
+    "AxisDataError",
+    "ColumnarTable",
+    "Entries",
+    "LabeledArray",
+    "ModuleDeclarations",
+    "Scalar",
+    "align_value",
+    "axis_coordinates",
+    "coordinate_label",
+    "labeled",
 ]

@@ -12,9 +12,9 @@ from quivers.dsl import parse
 from quivers.transpile import transpile
 from tests.transpile.test_observation_weight_host_bridges import _bridge
 
-SOURCE = """define checked(w : Tensor[Real]([3])) : Tensor[Real]([3]) !{} =
+SOURCE = """define checked(w : Real[Fin 3]) : Real[Fin 3] !{} =
     return observation_weight(w)
-define scaled(w : Tensor[Real]([3]), ell : Tensor[Real]([3])) : Tensor[Real]([3]) !{} =
+define scaled(w : Real[Fin 3], ell : Real[Fin 3]) : Real[Fin 3] !{} =
     return weight_value(scale_weight(observation_weight(w), weight(ell)))
 """
 

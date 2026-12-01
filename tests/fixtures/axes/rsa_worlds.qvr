@@ -1,0 +1,28 @@
+# The lexical-uncertainty RSA model of tests/fixtures/modules/rsa/single.qvr,
+# with its worlds, utterances, and lexica as finite types.
+
+index World = AllPassed | SomeNotAll
+index Utterance = Some | All | Silent
+index Lexicon = Weak | Strict | Strong
+
+define meaning(epsilon : Real) : Real[Lexicon, Utterance, World] !{} =
+    return for l : Lexicon, u : Utterance, w : World. select(u == Silent || (u == All && w == AllPassed) || (u == Some && (l == Weak || (l == Strict && w == SomeNotAll) || (l == Strong && w == AllPassed))), 1.0, epsilon)
+
+define speakers(meanings : Real[Lexicon, Utterance, World], prior : Real[World], cost : Real[Utterance], alpha : Real) : Real[Lexicon, World, Utterance] !{} =
+    let mass = for l : Lexicon, u : Utterance, w : World. meanings[l, u, w] * prior[w]
+    let listener = for l : Lexicon, u : Utterance, w : World. mass[l, u, w] / (sum over v : World. mass[l, u, v])
+    let utility = for l : Lexicon, w : World, u : Utterance. alpha * (log(listener[l, u, w]) - cost[u])
+    return for l : Lexicon, w : World, u : Utterance. exp(utility[l, w, u] - (logsumexp over v : Utterance. utility[l, w, v]))
+
+define lexical_speakers(alpha : Real, epsilon : Real) : Real[Lexicon, World] !{} =
+    let meanings <- meaning(epsilon)
+    let prior = for w : World. 0.5
+    let cost = for u : Utterance. select(u == Silent, 5.0, 1.0)
+    let speaker <- speakers(meanings, prior, cost, alpha)
+    return for l : Lexicon, w : World. speaker[l, w, Some]
+
+define lexical_listener(alpha : Real, epsilon : Real) : Real[World] !{} =
+    let some <- lexical_speakers(alpha, epsilon)
+    let likelihood = for w : World. (sum over l : Lexicon. some[l, w]) / 3.0
+    let mass = for w : World. 0.5 * likelihood[w]
+    return for w : World. mass[w] / (sum over v : World. mass[v])

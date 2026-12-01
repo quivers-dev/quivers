@@ -281,7 +281,7 @@ def test_the_checked_elaboration_observes_a_sequence() -> None:
     roles = {
         item.name: (item.role, render_static(item.type)) for item in entry.parameters
     }
-    assert roles["o"] == ("observation", "Tensor[Real]([driver_extent, 2])")
+    assert roles["o"] == ("observation", "Real[Fin driver_extent, Fin 2]")
 
 
 def test_the_reference_machine_and_the_compiled_runtime_agree() -> None:

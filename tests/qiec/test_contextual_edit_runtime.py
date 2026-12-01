@@ -59,7 +59,7 @@ def _native(request, *, width=None, scored_prefix=0):
         else request
     )
     width = len(observation.inputs) if width is None else width
-    result = f"Tensor[LogWeight]([{width}])"
+    result = f"LogWeight[Fin {width}]"
     handler = request.handler_name
     source = f"""instance batch : Compute[Unit, {result}]
 handler {handler} for Compute[Unit, {result}] : {result} -> {result} [coverage=total, forwards=none, implementation=foreign]

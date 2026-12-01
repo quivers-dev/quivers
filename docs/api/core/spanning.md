@@ -74,7 +74,7 @@ representation is not differentiable there and its derivative is zero.
 
 QVR's `directed_tree_log_partition(scores, root, mask)` returns a
 `LogWeight` for one graph. The scores have type
-`Tensor[Real]([n, n])`, the Boolean mask has the same axes, and the
+`Real[Fin n, Fin n]`, the Boolean mask has the same axes, and the
 `Int` root is a zero-based index in the nonempty node inventory. The
 first axis gives the parent and the second gives the child. Every other
 node has exactly one incoming edge. The root may have several children,

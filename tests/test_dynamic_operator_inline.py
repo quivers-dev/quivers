@@ -102,7 +102,7 @@ def test_nested_dynamic_mixture_retains_component_submeasure_mass():
 def test_dynamic_independent_zero_preserves_declared_component_axis_and_reference():
     source = loads("""object D:FinSet 3
 object Out:Real 3
-program model(location:Tensor[Real]([D]),scale:Tensor[Real]([D,D])):Out->Out
+program model(location:Real[Fin D],scale:Real[Fin D, Fin D]):Out->Out
     let b <- sample Independent(base=MultivariateNormal(loc=location,scale_tril=scale),reinterpreted_batch_ndims=0)
     return b
 export model
@@ -169,7 +169,7 @@ def test_dynamic_independent_zero_preserves_scalar_density_and_gradient():
 def test_indexed_dynamic_restriction_uses_declared_coefficient_axis(rows):
     source = loads(f"""object D:FinSet 2
 object Row:FinSet {rows}
-program model(scales:Tensor[Real]([D])):Row->Row
+program model(scales:Real[Fin D]):Row->Row
     let b:D <- sample Restrict(base=Normal(loc=0.0,scale=scales),low=-0.5,high=0.8)
     let center = sum(b)
     observe y:Row <- Normal(loc=center,scale=1.0)
@@ -213,7 +213,7 @@ def test_symbolic_outer_extent_keeps_one_constructor_comprehension():
     from quivers.dsl.parser import parse
     from quivers.qiec.serialization import to_data
 
-    source = """program model[n:Nat](scales:Tensor[Real]([n])) : n -> n
+    source = """program model[n:Nat](scales:Real[Fin n]) : n -> n
     let b : n <- sample Restrict(base=Normal(loc=0.0,scale=scales),low=-0.5,high=0.8)
     return b
 export model

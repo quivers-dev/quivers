@@ -427,7 +427,7 @@ def _vector(local: Local) -> Var:
 
 
 def _vector_type(size: int) -> TypeExpr:
-    """``Tensor[Real]([size])``.
+    """``Real[Fin size]``.
 
     Parameters
     ----------
@@ -530,7 +530,7 @@ def _structures(xs: Local, index: Local) -> tuple[Value, ...]:
 
 
 def vector_type() -> TypeExpr:
-    """``Tensor[Real]([3])``.
+    """``Real[Fin 3]``.
 
     Returns
     -------

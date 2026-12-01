@@ -77,7 +77,7 @@ COLLECTIONS = """\
 define twice(value : Real) : Real !{} =
     return value * 2.0
 
-define collection_result() : Tensor[Real]([3]) !{} =
+define collection_result() : Real[Fin 3] !{} =
     let incremented = map([1.0, 2.0, 3.0], value -> value + 1.0)
     let doubled <- traverse(incremented, value -> twice(value))
     return doubled

@@ -36,6 +36,7 @@ from quivers.qiec.effects import (
     OperationDef,
     RowEntry,
     render_instance,
+    elaborated_row,
     render_row,
     restore_tunneled,
     tunneled_instance,
@@ -493,6 +494,10 @@ class KernelRegistry(QiecModel):
     instance_names
         The source name of each lexical effect instance, for rendering
         rows in diagnostics.
+    elaborated
+        The instances whose higher-order requests elaboration replaces,
+        each with the row its elaborator introduces: a request to one
+        performs that row, which is what the request becomes.
     """
 
     distribution_families: tuple[DistributionFamily, ...] = dx.field(
@@ -523,6 +528,9 @@ class KernelRegistry(QiecModel):
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     instance_names: dict[EffectInstanceId, str] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    elaborated: dict[EffectInstanceId, EffectRow] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
@@ -2085,6 +2093,10 @@ def _checked_computation_type(
         effect mentions a rigid variable that does not survive out to
         this point.
     """
+    if registry.elaborated:
+        # A request to an elaborated instance, directly or through a call,
+        # becomes its elaboration, so it performs what that introduces.
+        effects = elaborated_row(effects, registry.elaborated)
     type_ = ComputationType(effects=effects, result=result)
     registry.validate_computation_type(type_)
     _check_static_variable_scope(result, context, subject="computation result type")
@@ -2178,7 +2190,7 @@ def _parameter_expectation(
             return None
     if parameter.rank == 0 and not axes:
         return f"a {element.constructor.name}"
-    return f"a Tensor[{element.constructor.name}] of rank {parameter.rank}" + (
+    return f"a {element.constructor.name} tensor of rank {parameter.rank}" + (
         ", or one whose leading dimensions follow the plate" if axes else ""
     )
 
@@ -2298,7 +2310,7 @@ def _plated_sample_type(
                 or len(shape[1]) != len(plate.batch) + family.event_rank
             ):
                 raise ValueError(
-                    f"family event requires a Tensor[{element_name}] of rank {family.event_rank}"
+                    f"family event requires a {element_name} tensor of rank {family.event_rank}"
                 ) from error
             natural = match_family_shapes(
                 signature, actual_shapes, tuple(shape[1][len(plate.batch) :])
@@ -2403,7 +2415,7 @@ def _infer_gather(
     -------
     TypeExpr
         The slice type for an ``Int`` index, or a tensor of slices shaped
-        like a ``Tensor[Int]`` index.
+        like an ``Int`` tensor index.
 
     Raises
     ------
@@ -2423,7 +2435,7 @@ def _infer_gather(
         index_shape = tensor_shape(index)
         if index_shape is None or index_shape[0] != INT:
             raise KernelError(
-                f"gather indexes with an Int or a Tensor[Int], not {index!r}",
+                f"gather indexes with an Int or an Int tensor, not {index!r}",
                 "qiec-primitive",
             )
         expected = tensor_type(element, (*index_shape[1], *rest))
@@ -2454,7 +2466,7 @@ def _infer_segment_sum(
     Returns
     -------
     TypeExpr
-        ``Tensor[LogWeight]([groups])``.
+        ``LogWeight[Fin groups]``.
 
     Raises
     ------
@@ -2474,7 +2486,7 @@ def _infer_segment_sum(
         or weights[1] != index[1]
     ):
         raise KernelError(
-            "a segment sum takes a Tensor[LogWeight] and a Tensor[Int] of one length",
+            "a segment sum takes a LogWeight tensor and an Int tensor of one length",
             "qiec-distribution",
         )
     expected = tensor_type(LOG_WEIGHT, (value.groups,))
@@ -2505,7 +2517,7 @@ def _infer_table_map(
     Returns
     -------
     TypeExpr
-        ``Tensor[Real]([rows])``, or ``Real`` for a one-column head.
+        ``Real[Fin rows]``, or ``Real`` for a one-column head.
 
     Raises
     ------
@@ -2517,7 +2529,7 @@ def _infer_table_map(
     table = tensor_shape(infer_value(value.table, registry, context))
     if table is None or table[0] != REAL or len(table[1]) != 2:
         raise KernelError(
-            "a table map's table is a Tensor[Real] of rank 2", "qiec-primitive"
+            "a table map's table is a Real tensor of rank 2", "qiec-primitive"
         )
     if infer_value(value.index, registry, context) != INT:
         raise KernelError("a table map's index is an Int", "qiec-primitive")
@@ -2563,7 +2575,7 @@ def _infer_affine_map(
     Returns
     -------
     TypeExpr
-        ``Tensor[Real]([rows])``, or ``Real`` for a one-row head.
+        ``Real[Fin rows]``, or ``Real`` for a one-row head.
 
     Raises
     ------
@@ -2577,11 +2589,11 @@ def _infer_affine_map(
     bias = tensor_shape(infer_value(value.bias, registry, context))
     if weight is None or weight[0] != REAL or len(weight[1]) != 2:
         raise KernelError(
-            "an affine map's weight is a Tensor[Real] of rank 2", "qiec-primitive"
+            "an affine map's weight is a Real tensor of rank 2", "qiec-primitive"
         )
     if bias is None or bias[0] != REAL or len(bias[1]) != 1:
         raise KernelError(
-            "an affine map's bias is a Tensor[Real] of rank 1", "qiec-primitive"
+            "an affine map's bias is a Real tensor of rank 1", "qiec-primitive"
         )
     if value.rows <= 0 or value.row_offset < 0:
         raise KernelError(
@@ -2947,7 +2959,7 @@ def infer_value(
         shape = tensor_shape(actual)
         if shape is None or shape[0] != REAL or len(shape[1]) != 1:
             raise KernelError(
-                f"a kernel matrix takes a Tensor[Real] of rank 1, not {actual!r}",
+                f"a kernel matrix takes a Real tensor of rank 1, not {actual!r}",
                 "qiec-distribution",
             )
         if value.kernel != "rbf":
@@ -2988,8 +3000,8 @@ def infer_value(
             or mask != (BOOL, axes)
         ):
             raise KernelError(
-                "directed_tree_log_partition requires nonempty square Tensor[Real] "
-                "scores, an Int root, and an equally shaped Tensor[Bool] mask",
+                "directed_tree_log_partition requires nonempty square Real tensor "
+                "scores, an Int root, and an equally shaped Bool tensor mask",
                 "qiec-primitive",
             )
         return LOG_WEIGHT
@@ -3003,8 +3015,8 @@ def infer_value(
             or membership != (BOOL, features[1][:1])
         ):
             raise KernelError(
-                "dpp_log_prob requires Tensor[Real]([n, r]) features and "
-                "Tensor[Bool]([n]) membership with the same ground-set extent",
+                "dpp_log_prob requires Real[Fin n, Fin r] features and "
+                "Bool[Fin n] membership with the same ground-set extent",
                 "qiec-primitive",
             )
         return REAL
@@ -3018,8 +3030,8 @@ def infer_value(
         integral = value.operator in ("sum", "max", "min", "prod")
         if element != REAL and not (integral and element == INT):
             raise KernelError(
-                f"a {value.operator} reduction takes a Tensor[Real]"
-                + (" or a Tensor[Int]" if integral else "")
+                f"a {value.operator} reduction takes a Real tensor"
+                + (" or an Int tensor" if integral else "")
                 + f", not one of {element!r}",
                 "qiec-primitive",
             )
@@ -3030,7 +3042,7 @@ def infer_value(
             and axes[0].value == 0
         ):
             raise KernelError(
-                "projective_tree_partition requires a nonempty square Tensor[Real]",
+                "projective_tree_partition requires a nonempty square Real tensor",
                 "qiec-primitive",
             )
         if value.result_type != element:
@@ -3045,7 +3057,7 @@ def infer_value(
         shape = tensor_shape(actual)
         if shape is None or shape[0] != REAL:
             raise KernelError(
-                f"a {value.operator} takes a Tensor[Real], not {actual!r}",
+                f"a {value.operator} takes a Real tensor, not {actual!r}",
                 "qiec-primitive",
             )
         if value.result_type != actual:
@@ -3065,7 +3077,7 @@ def infer_value(
             or shape[1][-1] != shape[1][-2]
         ):
             raise KernelError(
-                "cholesky takes a Tensor[Real] whose last two axes have one "
+                "cholesky takes a Real tensor whose last two axes have one "
                 f"extent, not {actual!r}",
                 "qiec-primitive",
             )
@@ -3760,6 +3772,13 @@ def _infer_computation(
             context,
         )
     if isinstance(computation, Handle):
+        if computation.instance in registry.elaborated:
+            raise KernelError(
+                "instance "
+                f"{render_instance(computation.instance, registry.instance_names)} "
+                "is elaborated by its higher-order elaborator, so it is not handled",
+                "qiec-elaboration",
+            )
         handler = registry.handler(computation.handler)
         for argument in computation.static_arguments:
             registry.validate_static(argument)

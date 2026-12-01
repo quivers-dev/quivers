@@ -49,6 +49,9 @@
       "include": "#meta-phase"
     },
     {
+      "include": "#finite-axes"
+    },
+    {
       "include": "#linking-statement"
     },
     {
@@ -571,6 +574,37 @@
             },
             "3": {
               "name": "keyword.declaration.qvr"
+            }
+          }
+        }
+      ]
+    },
+    "finite-axes": {
+      "patterns": [
+        {
+          "match": "\\b(Fin)(?=\\s+[A-Za-z0-9_])",
+          "captures": {
+            "1": {
+              "name": "support.type.qvr"
+            }
+          }
+        },
+        {
+          "match": "\\b(for)(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\s*:)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.qvr"
+            }
+          }
+        },
+        {
+          "match": "\\b(sum|mean|max|min|prod|logsumexp)\\s+(over)(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\s*:)",
+          "captures": {
+            "1": {
+              "name": "support.function.qvr"
+            },
+            "2": {
+              "name": "keyword.control.qvr"
             }
           }
         }

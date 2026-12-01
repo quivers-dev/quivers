@@ -59,7 +59,7 @@ def test_shared_select_preserves_values_and_branch_gradients(checked, integer):
 
 def test_unrolled_comparisons_build_and_score_the_expected_density():
     source = """object Row:FinSet 3
-program p(y:Tensor[Real]([Row])):Row->Row
+program p(y:Real[Fin Row]):Row->Row
     let x <- sample Normal(loc=0.0,scale=1.0)
     let selected = factor j:Row in select(j <= 1, x, -x)
     observe y:Row <- Normal(loc=selected,scale=1.0)

@@ -148,23 +148,23 @@ def test_list_literals_lower_to_tensors_and_fix_event_shapes() -> None:
 define probs() : Sampleable[Int] !{} =
     return Categorical(probs=[0.2, 0.8])
 
-define simplex() : Sampleable[Tensor[Real]([3])] !{} =
+define simplex() : Sampleable[Real[Fin 3]] !{} =
     return Dirichlet(concentration=[1.0, 2.0, 3])
 
-define matrix() : Tensor[Real]([2, 2]) !{} =
+define matrix() : Real[Fin 2, Fin 2] !{} =
     return [[1.0, 2.0], [3.0, 4.0]]
 
-define counts() : Tensor[Int]([3]) !{} =
+define counts() : Int[Fin 3] !{} =
     return [1, 2, 3]
 
-define mixed() : Tensor[Real]([2]) !{} =
+define mixed() : Real[Fin 2] !{} =
     return [1, 2.5]
 
 define scored() : LogWeight !{} =
     let d = Categorical(probs=[0.2, 0.8])
     return log_prob(d, 1)
 
-define correlation() : Sampleable[Tensor[Real]([3, 3])] !{} =
+define correlation() : Sampleable[Real[Fin 3, Fin 3]] !{} =
     return LKJCholesky(concentration=2.0)
 """
     module = lower_qvr_to_qiec(parse(source), file_path="tensors.qvr")
@@ -201,17 +201,17 @@ define correlation() : Sampleable[Tensor[Real]([3, 3])] !{} =
 def test_ill_formed_tensor_literals_are_source_located(
     body: str, fragment: str
 ) -> None:
-    source = "define probe() : Tensor[Real]([2]) !{} =\n" + body
+    source = "define probe() : Real[Fin 2] !{} =\n" + body
     with pytest.raises(QiecDiagnosticError) as captured:
         lower_qvr_to_qiec(parse(source), file_path="probe.qvr")
     assert fragment in str(captured.value), str(captured.value)
 
 
 def test_a_tensor_literal_against_the_wrong_expected_shape_is_rejected() -> None:
-    source = "define probe() : Tensor[Real]([3]) !{} =\n    return [1.0, 2.0]\n"
+    source = "define probe() : Real[Fin 3] !{} =\n    return [1.0, 2.0]\n"
     with pytest.raises(QiecDiagnosticError, match="2 entries"):
         lower_qvr_to_qiec(parse(source), file_path="probe.qvr")
-    source = "define probe() : Sampleable[Tensor[Real]([2, 2])] !{} =\n    return LKJCholesky(concentration=2.0)\n"
+    source = "define probe() : Sampleable[Real[Fin 2, Fin 2]] !{} =\n    return LKJCholesky(concentration=2.0)\n"
     module = lower_qvr_to_qiec(parse(source), file_path="probe.qvr")
     assert module.computations[0].type.result == sampleable_type(
         tensor_type(

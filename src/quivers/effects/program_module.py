@@ -254,7 +254,7 @@ def space_type(space: SetObject | ContinuousSpace) -> TypeExpr:
     Returns
     -------
     TypeExpr
-        ``Int`` for a finite set, ``Tensor[Real]([dim])`` for a
+        ``Int`` for a finite set, ``Real[Fin dim]`` for a
         continuous space of that dimension, and the product of the
         component types for a product space.
     """

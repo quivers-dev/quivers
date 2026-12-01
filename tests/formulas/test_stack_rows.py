@@ -14,7 +14,7 @@ from quivers.inference.trace import trace
 SOURCE = """
 object Resp : FinSet 4
 object K : FinSet 3
-program model(a : Tensor[Real]([Resp]), b : Tensor[Real]([Resp])) : Resp -> Resp
+program model(a : Real[Fin Resp], b : Real[Fin Resp]) : Resp -> Resp
     let s <- sample Normal(loc=0.0, scale=1.0)
     let loc = factor response : Resp in m[response, 0] + 10.0 * m[response, 1] + 100.0 * m[response, 2]
     observe y : Resp <- Normal(loc=loc, scale=1.0)

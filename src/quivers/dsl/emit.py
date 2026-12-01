@@ -33,6 +33,13 @@ from __future__ import annotations
 import json
 import math
 
+from quivers.dsl.ast_nodes.axes import (
+    LetAxisBinder,
+    LetExprReduction,
+    LetExprTabulation,
+    QiecFinType,
+    QiecTensorType,
+)
 from quivers.dsl.ast_nodes.holes import LetExprHole, QiecTypeHole
 from quivers.dsl.ast_nodes.meta import (
     DerivingDecl,
@@ -779,7 +786,30 @@ def _emit_let_expr(e: LetExprNode) -> str:
         return f"{e.param} -> {_emit_let_expr(e.body)}"
     if isinstance(e, LetExprFactor):
         return _emit_let_factor(e)
+    if isinstance(e, LetExprTabulation):
+        return f"for {_emit_axis_binders(e.binders)}. {_emit_let_expr(e.body)}"
+    if isinstance(e, LetExprReduction):
+        return (
+            f"{e.operator} over {_emit_axis_binders(e.binders)}. "
+            f"{_emit_let_expr(e.body)}"
+        )
     raise EmitError(f"emit: unknown LetExprNode kind {type(e).__name__!r}")
+
+
+def _emit_axis_binders(binders: tuple[LetAxisBinder, ...]) -> str:
+    """Emit the ``name : T`` binders of a tabulation or a reduction.
+
+    Parameters
+    ----------
+    binders : tuple[LetAxisBinder, ...]
+        The binders.
+
+    Returns
+    -------
+    str
+        The binders, comma-separated.
+    """
+    return ", ".join(f"{b.name} : {_emit_qiec_type(b.axis)}" for b in binders)
 
 
 #: Binding strength of each binary operator, as the grammar ranks them.
@@ -824,7 +854,9 @@ def _emit_let_operand(e: LetExprNode, precedence: int, *, right_side: bool) -> s
         The operand's source, parenthesized only when the tree requires.
     """
     text = _emit_let_expr(e)
-    if isinstance(e, (LetExprLambda, LetExprFactor)):
+    if isinstance(
+        e, (LetExprLambda, LetExprFactor, LetExprTabulation, LetExprReduction)
+    ):
         return f"({text})"
     if isinstance(e, LetExprBinOp):
         inner = _OPERATOR_PRECEDENCE[e.op]
@@ -836,7 +868,15 @@ def _emit_let_operand(e: LetExprNode, precedence: int, *, right_side: bool) -> s
 def _emit_let_atom(e: LetExprNode) -> str:
     """Emit in an atom-only position (the operand of unary minus)."""
     text = _emit_let_expr(e)
-    if isinstance(e, LetExprUnaryOp | LetExprBinOp | LetExprLambda | LetExprFactor):
+    if isinstance(
+        e,
+        LetExprUnaryOp
+        | LetExprBinOp
+        | LetExprLambda
+        | LetExprFactor
+        | LetExprTabulation
+        | LetExprReduction,
+    ):
         return f"({text})"
     if isinstance(e, LetExprLiteral) and text.startswith("-"):
         return f"({text})"
@@ -1480,6 +1520,14 @@ def _emit_qiec_type(type_expr: QiecTypeExpr) -> str:
         )
         result = _emit_qiec_type_child(type_expr.result, _QIEC_TYPE_PREC_FUNCTION)
         return f"{parameter} -> {result}"
+    if isinstance(type_expr, QiecFinType):
+        return f"Fin {_emit_qiec_index(type_expr.extent)}"
+    if isinstance(type_expr, QiecTensorType):
+        element = _emit_qiec_type(type_expr.element)
+        if not isinstance(type_expr.element, QiecTensorType):
+            element = f"({element})"
+        axes = ", ".join(_emit_qiec_type(axis) for axis in type_expr.axes)
+        return f"{element}[{axes}]"
     raise EmitError(f"emit: unknown QIEC type {type(type_expr).__name__!r}")
 
 
@@ -2142,6 +2190,15 @@ def _emit_module_language(stmt: Statement, indent: int) -> str:
             raise EmitError(f"emit: signature {stmt.name!r} has no items")
         lines.append(f"{_pad(indent)}signature {stmt.name}")
         lines.extend(_emit_statement(item, indent + 1) for item in stmt.items)
+        if stmt.equations:
+            lines.append(f"{_pad(indent + 1)}equations")
+            for equation in stmt.equations:
+                relation = "~>" if equation.oriented else "="
+                lines.append(
+                    f"{_pad(indent + 2)}{equation.name} : "
+                    f"{_emit_object_term(equation.left)} {relation} "
+                    f"{_emit_object_term(equation.right)}"
+                )
         return "\n".join(lines)
     if isinstance(stmt, ModuleDecl):
         return _emit_module_decl(stmt, indent)

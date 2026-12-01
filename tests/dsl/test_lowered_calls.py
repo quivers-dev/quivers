@@ -941,9 +941,9 @@ def test_a_plated_latent_passed_to_a_scalar_parameter_is_refused_when_checked() 
     message = str(raised.value)
     line = source.splitlines().index("    let z <- standardize(x, location, scale)") + 1
     assert f":{line}:13:" in message
-    assert "expected Real, got Tensor[Real]([8])" in message
+    assert "expected Real, got Real[Fin 8]" in message
     assert (
-        "declare the parameter as Tensor[Real]([8]) and `map` over it inside the "
+        "declare the parameter as Real[Fin 8] and `map` over it inside the "
         "computation" in message
     )
 

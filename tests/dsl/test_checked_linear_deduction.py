@@ -232,7 +232,7 @@ def test_ordinary_entry_keeps_existing_bounded_rule_reader() -> None:
     source = SOURCE.replace("#[learnable]", "#[learnable, bounded]", 1)
     source += """\
 
-define tokens() : Tensor[String]([1]) !{} =
+define tokens() : String[Fin 1] !{} =
     return ["seed"]
 """
     source += CALL.replace(
@@ -394,7 +394,7 @@ def test_raw_entry_requires_the_declared_runtime_attachment() -> None:
         (
             SOURCE
             + CALL.replace("    let value", "    let sentence = 1\n    let value"),
-            "rank-one Tensor",
+            "rank-one String tensor",
         ),
         (SOURCE + CALL.replace(", 64)", ")"), "maximum closure size of type Int"),
         (

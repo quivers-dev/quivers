@@ -222,7 +222,7 @@ QVR has no data block: the tensors are passed from Python at the call, and the k
 must match the names the program observes or reads.
 
 To state these inputs explicitly, use typed runtime parameters in the program
-header, as in `program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out`.
+header, as in `program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out`.
 The annotations constrain given values without drawing or scoring them.
 `observe y` assigns the response its likelihood role. Static object, morphism,
 and extent parameters use a preceding bracketed telescope; see the

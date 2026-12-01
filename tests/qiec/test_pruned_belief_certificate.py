@@ -34,12 +34,12 @@ from tests.test_string_belief_accuracy import (
 )
 
 _LEGACY_RESULT = (
-    "(String * String * Int * Real * Bool * Tensor[LogWeight]([2]) * "
-    "Bool * Tensor[LogWeight]([7, 3]))"
+    "(String * String * Int * Real * Bool * LogWeight[Fin 2] * "
+    "Bool * LogWeight[Fin 7, Fin 3])"
 )
 _CERTIFICATE_RESULT = (
     f"(String * String * Bool * {_LEGACY_RESULT[1:-1]} * "
-    "Tensor[String]([2, 2]) * Tensor[Int]([5]))"
+    "String[Fin 2, Fin 2] * Int[Fin 5])"
 )
 
 

@@ -34,12 +34,12 @@ import numpy as np
 import torch
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
+from quivers.dsl.ast_nodes.axes import fin_tensor
 from quivers.dsl.ast_nodes import (
     LetExprLiteral,
     LetExprNode,
     ProgramStep,
     QiecIndexName,
-    QiecShapeIndex,
     QiecTypeApplication,
     QiecTypeName,
     QiecValueParameter,
@@ -913,16 +913,12 @@ def tensor_type(element: str, *axes: str) -> QiecTypeApplication | QiecTypeName:
     Returns
     -------
     QiecTypeApplication or QiecTypeName
-        ``Tensor[element]([axes])``, or the element itself without axes.
+        ``element[Fin axes]``, or the element itself without axes.
     """
     if not axes:
         return QiecTypeName(name=element)
-    return QiecTypeApplication(
-        constructor="Tensor",
-        static_arguments=(QiecTypeName(name=element),),
-        indices=(
-            QiecShapeIndex(dimensions=tuple(QiecIndexName(name=axis) for axis in axes)),
-        ),
+    return fin_tensor(
+        QiecTypeName(name=element), tuple(QiecIndexName(name=axis) for axis in axes)
     )
 
 

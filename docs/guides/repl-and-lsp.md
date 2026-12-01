@@ -1033,7 +1033,9 @@ Notebook features:
 transpile target cannot express. Without a target it reports the parser, constraint,
 compiler, and QIEC diagnostics. In any editor with LSP support it provides hover, go-to-definition, references, document
 symbols, semantic highlighting, completion, formatting, and live
-diagnostics. Hover and go-to-definition also read a
+diagnostics. Hovering a quotation `[| ... |]` shows the term it elaborates to and its printing
+through the open notations, and go-to-definition on one of its operators reaches the notation
+production that read it, in the declaring module. Hover and go-to-definition also read a
 [scope path](#scope-paths) such as `lda::theta` written anywhere in the
 document, a comment included: hover shows the step that binds the site and
 its kind, and go-to-definition jumps to the site's name in that step.
@@ -1113,8 +1115,9 @@ Every capability advertised by `qvr-lsp`:
 
 | LSP method | What it returns |
 | --- | --- |
-| `textDocument/publishDiagnostics` | Parser, constraint-solver, compiler, and QIEC diagnostics, and the selected target's limits, with source ranges |
-| `textDocument/hover` | The declaration and inferred kind or type as fenced `qvr` blocks, with the didactic AST `repr()` beneath a collapsed `<details>`. Nested constructors and operations are addressable symbols. At a call site, a **Call** pane first shows the signature the call instantiates its callee at (`identity[Int](value : Int) : Int !{}` for `identity[Int](7)`), a computation adds an **Inferred row** pane with the row its body performs once every call is expanded to its callee's signature, and the operation of a `perform instance.op(...)` request shows an **Operation** pane with the instance's instantiated signature above the interface's own |
+| `textDocument/publishDiagnostics` | Parser, constraint-solver, compiler, and QIEC diagnostics, and the selected target's limits, with source ranges; each typed hole's goal as an information diagnostic |
+| `textDocument/hover` | On a typed hole, its goal type and the bindings in scope. Elsewhere, the declaration and inferred kind or type as fenced `qvr` blocks, with the didactic AST `repr()` beneath a collapsed `<details>`. Nested constructors and operations are addressable symbols. At a call site, a **Call** pane first shows the signature the call instantiates its callee at (`identity[Int](value : Int) : Int !{}` for `identity[Int](7)`), a computation adds an **Inferred row** pane with the row its body performs once every call is expanded to its callee's signature, and the operation of a `perform instance.op(...)` request shows an **Operation** pane with the instance's instantiated signature above the interface's own |
+| `textDocument/codeAction` | At a [typed hole](../reference/qvr/typed-holes.md), one quick fix per fill from what is in scope: each binding whose type is the goal, each constructor of the goal's family with a fresh hole per field, and a literal of a builtin goal type. Filling a declaration hole writes its `define` |
 | `textDocument/definition` | Jump to the originating declaration |
 | `textDocument/references` | Every occurrence that resolves to the selected declaration: a computation's call sites, an operation's requests and clauses, a binder's uses inside its scope |
 | `textDocument/prepareRename` / `textDocument/rename` | Rename a declaration the document makes (a computation, an operation, a handler, an instance, or a lexical binder) at every reference. A prelude name or a keyword is refused |
@@ -1202,7 +1205,7 @@ available. Save this source as `regression.qvr`:
 ```qvr
 object Row : FinSet _
 object Out : Real 1
-program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
@@ -1245,7 +1248,7 @@ browsers. Scoped inspection exposes the declarations:
 :run regression --data x=[1.0,2.0,3.0] --data y=[0.5,1.0,1.5] --seed 7
 ```
 
-`:type regression::x` reports `x :: Tensor[Real]([Row])`. `:run` lists the checked
+`:type regression::x` reports `x :: Real[Fin Row]`. `:run` lists the checked
 entry with its input roles, while the invocation infers `Row` from the given
 arrays. Conflicting row lengths fail at the data boundary.
 

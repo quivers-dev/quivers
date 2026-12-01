@@ -130,7 +130,7 @@ class FixedContextualEditRequest(QiecModel):
         Returns
         -------
         TypeExpr
-            `Tensor[LogWeight]` with exactly one entry per pair.
+            `LogWeight` tensor with exactly one entry per pair.
         """
         return tensor_type(
             LOG_WEIGHT, (IndexLiteral(value=len(self.inputs), sort=NAT),)

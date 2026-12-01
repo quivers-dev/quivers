@@ -161,7 +161,7 @@ def test_model_schema_binding_and_inference_retain_native_parameter_ownership(
     from quivers.modeling import Model, VariationalMethod
 
     header = (
-        "(base_param_weight:Tensor[Real]([2,2]),base_param_bias:Tensor[Real]([2]))"
+        "(base_param_weight:Real[Fin 2, Fin 2],base_param_bias:Real[Fin 2])"
         if declared
         else ""
     )

@@ -213,7 +213,7 @@ _CORPUS = (
     "define twice(x : Int) : Int !{} =\n"
     "    let y <- twice(x)\n"
     "    return y\n\n"
-    "define mapped(xs : Tensor[Real]([2])) : Tensor[Real]([2]) !{} =\n"
+    "define mapped(xs : Real[Fin 2]) : Real[Fin 2] !{} =\n"
     "    let doubled = map(xs, x -> x * 2.0)\n"
     "    let checked <- traverse(doubled, x -> twice(x))\n"
     "    return checked\n\n"

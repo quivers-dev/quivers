@@ -167,7 +167,7 @@ def _native_global(
     )
     assert isinstance(request, FixedGlobalContextualEditRequest)
     handler = request.handler_name
-    result = f"Tensor[LogWeight]([{len(inputs)}])"
+    result = f"LogWeight[Fin {len(inputs)}]"
     source = f"""instance batch : Compute[Unit, {result}]
 handler {handler} for Compute[Unit, {result}] : {result} -> {result} [coverage=total, forwards=none, implementation=foreign]
     apply resumes 1

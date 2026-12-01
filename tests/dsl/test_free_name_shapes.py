@@ -104,7 +104,7 @@ def test_a_name_a_score_combines_with_a_plated_value_takes_its_plate() -> None:
     program = loads(_WEIGHTED)
     (entry,) = program.entry_points()
     types = {parameter.name: parameter.type for parameter in entry.parameters}
-    assert types["weight"] == "Tensor[Real]([4])"
+    assert types["weight"] == "Real[Fin 4]"
     expected = _base_joint() + sum(w * (v - MU) for w, v in zip(WEIGHT, Y))
     compiled = program.morphism.log_joint(
         torch.zeros(1, 1),
@@ -177,7 +177,7 @@ def test_reading_a_name_entrywise_in_a_factor_states_its_extent() -> None:
     )
     (entry,) = program.entry_points()
     types = {parameter.name: parameter.type for parameter in entry.parameters}
-    assert types["weight"] == "Tensor[Real]([weight_extent])"
+    assert types["weight"] == "Real[Fin weight_extent]"
     joint = program.morphism.log_joint(
         torch.zeros(1, 1),
         {"mu": torch.tensor(MU), "y": torch.tensor(Y), "weight": torch.tensor(WEIGHT)},

@@ -134,7 +134,7 @@ def test_tuples_and_projections_lower_and_run() -> None:
 def test_an_integer_beside_a_real_is_converted() -> None:
     module = lower_qvr_to_qiec(
         parse(
-            "define probe(n : Int, xs : Tensor[Int]([3])) : Real !{} =\n"
+            "define probe(n : Int, xs : Int[Fin 3]) : Real !{} =\n"
             "    let mixed = n * 2.5 + 1\n"
             "    let scaled = xs * 0.5\n"
             "    return mixed + sum(scaled)\n"
@@ -268,22 +268,22 @@ def test_tensor_arithmetic_reductions_rowwise_and_comprehensions_run() -> None:
     source = """\
 object K : FinSet 3
 
-define scaled(v : Tensor[Real]([3])) : Tensor[Real]([3]) !{} =
+define scaled(v : Real[Fin 3]) : Real[Fin 3] !{} =
     return tanh(v) * 2.0 + 1.0
 
-define total(v : Tensor[Real]([3])) : Real !{} =
+define total(v : Real[Fin 3]) : Real !{} =
     return sum(v) + max(v) - logsumexp(v) + mean(v)
 
-define weights(v : Tensor[Real]([3])) : Tensor[Real]([3]) !{} =
+define weights(v : Real[Fin 3]) : Real[Fin 3] !{} =
     return softmax(v)
 
-define squares() : Tensor[Real]([3]) !{} =
+define squares() : Real[Fin 3] !{} =
     return factor k : K in real(k) * real(k)
 
-define pick(v : Tensor[Real]([3]), i : Int) : Real !{} =
+define pick(v : Real[Fin 3], i : Int) : Real !{} =
     return v[i] + sigmoid(0.0)
 
-define table() : Tensor[Real]([3, 2]) !{} =
+define table() : Real[Fin 3, Fin 2] !{} =
     return factor k : K, j : FinSet 2 in real(k) + real(j)
 """
     module = lower_qvr_to_qiec(parse(source), file_path="tensors.qvr")
@@ -312,7 +312,7 @@ def test_factor_cases_bind_their_labels_as_indices() -> None:
     source = """\
 object K : FinSet 3
 
-define table(offset : Real, xs : Tensor[Real]([3])) : Tensor[Real]([3, 2]) !{} =
+define table(offset : Real, xs : Real[Fin 3]) : Real[Fin 3, Fin 2] !{} =
     let rows = factor i : K in { 2 -> [xs[i], real(i)], 0 -> [xs[i], real(i)], 1 -> (factor j : FinSet 2 in xs[i + j]) + real(i) }
     return rows + offset
 """
@@ -325,12 +325,12 @@ def test_tensor_expressions_are_rejected_at_the_wrong_shapes() -> None:
     with pytest.raises(QiecDiagnosticError, match="differing shapes"):
         lower_qvr_to_qiec(
             parse(
-                "define bad(a : Tensor[Real]([2]), b : Tensor[Real]([3])) : "
-                "Tensor[Real]([2]) !{} =\n    return a + b\n"
+                "define bad(a : Real[Fin 2], b : Real[Fin 3]) : "
+                "Real[Fin 2] !{} =\n    return a + b\n"
             ),
             file_path="bad.qvr",
         )
-    with pytest.raises(QiecDiagnosticError, match="one Tensor"):
+    with pytest.raises(QiecDiagnosticError, match="one Real tensor"):
         lower_qvr_to_qiec(
             parse("define bad(a : Real) : Real !{} =\n    return softmax(a)\n"),
             file_path="bad.qvr",

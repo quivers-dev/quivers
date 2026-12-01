@@ -1177,7 +1177,7 @@ def parameter_decl(
     if any(not axis for axis in item.axes):
         raise ValueError(
             f"the program {entry!r} does not declare the axes of {name!r}; declare "
-            f"it among the program's parameters, as '{name} : Tensor[Real]([Res])', "
+            f"it among the program's parameters, as '{name} : Real[Fin Res]', "
             "so the formula knows its coordinates"
         )
     sizes = tuple(

@@ -15,7 +15,7 @@ from quivers.qiec.program_runtime import program_entry, run_program
 from quivers.qiec.types import IndexLiteral
 
 
-OPEN_REGRESSION = """program regression(x : Tensor[Real]([Row])) : Row -> Out
+OPEN_REGRESSION = """program regression(x : Real[Fin Row]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)

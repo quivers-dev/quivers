@@ -34,6 +34,7 @@ and diagnostic codes.
 | declare an algebraic theory, compose theories, map one into another with a view, or check a model of one | [Theories, views, and models](theories.md) |
 | list and run entry points, attach providers, inspect [execution traces](../../guides/inference-foundations.md#trace-and-sample-sites), use the language server, or check a target | [Execution and tooling](execution-and-tooling.md) |
 | state tests, properties, and examples beside the code, check values exactly, or find the mutants a suite misses | [Tests, properties, and examples](testing.md) |
+| leave part of a module unwritten, see each hole's goal, run around holes, and fill them | [Typed holes](typed-holes.md) |
 
 The production rules of the grammar are summarized in the
 [QIEC fragment of the grammar](../../semantics/grammar.md#11-qiec-fragment).
@@ -46,8 +47,8 @@ between an input's type and the indices or objects chosen for a computation.
 The two stages are visible in both computation and program headers:
 
 ```text
-define f[n : Nat](x : Tensor[Real]([n])) : Real !{} = ...
-program p[Row : FinSet](x : Tensor[Real]([Row])) : Row -> Out
+define f[n : Nat](x : Real[Fin n]) : Real !{} = ...
+program p[Row : FinSet](x : Real[Fin Row]) : Row -> Out
     ...
 ```
 
@@ -78,12 +79,12 @@ The table gives the corresponding interpretation for each declaration and applic
 | Construct | Static information | Runtime information |
 | --- | --- | --- |
 | `define f[A : Type](x : A)` and `f[Real](value)` | type, index, or effect arguments in brackets | value parameters and arguments in parentheses |
-| `program p[Row : FinSet](x : Tensor[Real]([Row]))` | shared QIEC static telescope, extended with object and morphism binders | covariates, responses, and scalar hyperparameters |
+| `program p[Row : FinSet](x : Real[Fin Row])` | shared QIEC static telescope, extended with object and morphism binders | covariates, responses, and scalar hyperparameters |
 | `schema app[X, Y : Cat] : ...` and `rule app[X, Y] : ...` | category-pattern variables filled by static substitution | the resulting morphism's arguments, after matching |
 | `C[A, n](field)`, or `C(field)` with the statics inferred | family parameters and constructor indices | constructor fields |
 | parameterized effects and handlers | interfaces, indices, and types selected by their static telescopes | operation arguments, return values, and resumed values |
 | `family Vec[A : Type](n : Nat) : Type` | both the uniform parameter `A` and the refinable index `n` | no value is given by declaring the family |
-| `Tensor[A]([n])` | element type and shape | tensor entries given by a value parameter |
+| `A[Fin n]` | element type and shape | tensor entries given by a value parameter |
 | `contraction f(g : A -> B, ...)` | the declared types of its inputs | the morphisms given, composed under the contraction's wiring |
 
 Parentheses thus do not universally mean runtime application. In a *family type*,

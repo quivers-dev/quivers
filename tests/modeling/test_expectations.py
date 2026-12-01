@@ -100,8 +100,8 @@ def test_same_extent_distinct_nominal_global_axis_is_not_replaced():
     source = (
         SOURCE.replace("object Out", "object Other:FinSet _\nobject Out")
         .replace(
-            "y : Tensor[Real]([Row])",
-            "y : Tensor[Real]([Row]), w:Tensor[Real]([Other])",
+            "y : Real[Fin Row]",
+            "y : Real[Fin Row], w:Real[Fin Other]",
         )
         .replace("let mu = b * x", "let shift = sum(w)\n    let mu = b * x + shift")
     )
@@ -129,7 +129,7 @@ def test_missing_row_condition_or_varying_scalar_fails_before_posterior_draws(
     source = (
         SOURCE.replace("program regression(", "program regression(alpha:Real, ")
         .replace(
-            "y : Tensor[Real]([Row])", "y : Tensor[Real]([Row]), z:Tensor[Real]([Row])"
+            "y : Real[Fin Row]", "y : Real[Fin Row], z:Real[Fin Row]"
         )
         .replace("b * x", "b * x + z + alpha")
     )
@@ -163,7 +163,7 @@ def test_missing_row_condition_or_varying_scalar_fails_before_posterior_draws(
 def test_nominal_and_ordinal_laws_return_probabilities(family, arguments):
     source = f"""object Row:FinSet _
 object Out:Real 1
-program p(y:Tensor[Int]([Row])):Row->Out
+program p(y:Int[Fin Row]):Row->Out
     let b <- sample Normal(loc=0.0,scale=1.0)
     let logits = [0.0,b]
     observe y:Row<-{family}({arguments})
@@ -184,7 +184,7 @@ def test_vector_events_follow_checked_response_shape():
     source = """object Row:FinSet _
 object Coordinate:FinSet 2
 object Out:Real 1
-program p(x:Tensor[Real]([Row,Coordinate]),y:Tensor[Real]([Row,Coordinate])):Row->Out
+program p(x:Real[Fin Row, Fin Coordinate],y:Real[Fin Row, Fin Coordinate]):Row->Out
     let b <- sample Normal(loc=0.0,scale=1.0)
     let mu=b*x
     observe y:Row<-MultivariateNormal(loc=mu,scale_tril=[[1.0,0.0],[0.0,1.0]]) [over=Coordinate]
@@ -204,7 +204,7 @@ def test_upstream_observed_dependency_remains_conditioned_and_raw_scores_unchang
     source = SOURCE.replace(
         "    return b", "    observe z:Row <- Normal(loc=y,scale=1.0)\n    return b"
     ).replace(
-        "y : Tensor[Real]([Row])", "y : Tensor[Real]([Row]),z:Tensor[Real]([Row])"
+        "y : Real[Fin Row]", "y : Real[Fin Row],z:Real[Fin Row]"
     )
     data = {
         "x": torch.tensor([1.0, 2.0, 3.0]),
@@ -272,7 +272,7 @@ def test_scan_expectations_share_occurrence_order_and_exact_selector_precedence(
 
 
 def test_lexically_computed_observation_uses_underlying_conditional_law():
-    source = SOURCE.replace(", y : Tensor[Real]([Row])", "").replace(
+    source = SOURCE.replace(", y : Real[Fin Row]", "").replace(
         "    observe y", "    let y = 2.0 * x\n    observe y"
     )
     x = torch.tensor([1.0, 2.0, 3.0])
@@ -364,7 +364,7 @@ def test_source_group_maps_keep_joint_group_draws_across_every_grid_point():
     source = """object Row : FinSet _
 object Group : FinSet 2
 object Out : Real 1
-program p(x : Tensor[Real]([Row]), group_idx : Tensor[Int]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program p(x : Real[Fin Row], group_idx : Int[Fin Row], y : Real[Fin Row]) : Row -> Out
     let intercept : Group <- sample Normal(loc=0.0, scale=1.0)
     let selected = intercept[group_idx]
     let mu = x + selected
@@ -397,7 +397,7 @@ def test_selected_source_response_accepts_explicit_upstream_observation_conditio
     source = SOURCE.replace(
         "    return b", "    observe z : Row <- Normal(loc=y,scale=1.0)\n    return b"
     ).replace(
-        "y : Tensor[Real]([Row])", "y : Tensor[Real]([Row]),z : Tensor[Real]([Row])"
+        "y : Real[Fin Row]", "y : Real[Fin Row],z : Real[Fin Row]"
     )
     bound = Model(source).bind(
         {"x": torch.ones(3), "y": torch.zeros(3), "z": torch.zeros(3)}

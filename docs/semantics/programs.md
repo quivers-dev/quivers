@@ -154,8 +154,8 @@ at a sampling or scoring boundary divides by the resulting total mass once.
 
 Checked source reserves the trailing base batch axes before consuming the
 explicit enclosing observation axes. Thus a parameter declared
-`Tensor[Real]([Row, Coordinate])` can give one vector per `Row`, while
-`Tensor[Real]([Coordinate])` gives a vector shared across rows. Equal extents
+`Real[Fin Row, Fin Coordinate]` can give one vector per `Row`, while
+`Real[Fin Coordinate]` gives a vector shared across rows. Equal extents
 leave these roles distinct. The runtime `(...)` telescope declares the values
 and their shapes; static `[...]` binders specialize dimensions under the same
 rules as other program parameters. Neither declaration creates a random effect.
@@ -1190,7 +1190,7 @@ score steps retain their original factors. The powered factor need not
 integrate to one as a response density; sampling at fixed parameters continues
 to use the original distribution. Its fitted posterior, and thus posterior
 predictive distribution, may change. An input annotation adds no factor:
-`w : Real` or `w : Tensor[Real]([Row])` provides an admissible value, and the
+`w : Real` or `w : Real[Fin Row]` provides an admissible value, and the
 observation option applies it to a likelihood.
 
 ### 2.3 Deterministic bindings
@@ -1749,7 +1749,7 @@ structure inherited from the integer carrier. Lowering records the carrier as
 enforce both integrality and nonnegativity. The corresponding static `Nat`
 parameter instead ranges over index valuations in $\Delta$.
 Static shape dependencies may also use Nat addition. For instance,
-`Tensor[Real]([nat_add(n, 1)])` denotes vectors whose length is exactly
+`Real[Fin nat_add(n, 1)]` denotes vectors whose length is exactly
 one more than the extent selected by `n`. This relation remains symbolic
 until specialization and can provide exact binding evidence. It does not
 introduce a runtime count, identify independently named axes, or add a

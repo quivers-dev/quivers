@@ -839,7 +839,7 @@ def _per_row(head: Value, width: int, row: Local, rows_axis: PlateAxis) -> Value
     Returns
     -------
     Value
-        A ``Tensor[Real]([rows, width])`` comprehension.
+        A ``Real[Fin rows, Fin width]`` comprehension.
     """
     if width == 1:
         head = TensorValue(items=(head,), result_type=tensor_type(REAL, (_extent(1),)))
@@ -1956,7 +1956,7 @@ def _positions_value(
     -------
     Comprehension
         The sequence whose entry at each position lays the entries
-        of the sequences there end to end, ``Tensor[Real]([E, w])``
+        of the sequences there end to end, ``Real[Fin E, Fin w]``
         for the shared positions ``E`` and the summed width ``w``.
 
     Raises
@@ -4842,7 +4842,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 self._fail(
                     node,
                     f"{label} input {source!r} must be a rank-one "
-                    "Tensor[String] with a checked extent "
+                    "String tensor with a checked extent "
                     f"(found {render_static(tokens.type)})",
                     code=code,
                 )
@@ -6401,7 +6401,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         -------
         tuple[Value, TypeExpr]
             The image and its type: ``Real`` for a one-wide codomain,
-            else ``Tensor[Real]([width])``.
+            else ``Real[Fin width]``.
 
         Raises
         ------
@@ -8510,10 +8510,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             If the name is no object with a static extent.
         """
         info = self._program_objects.get(name)
+        if info is None and self._names_finite_type(name):
+            extent = self._axis_dimension(
+                QiecTypeName(name=name, line=getattr(node, "line", 0)), (), None
+            )
+            return PlateAxis(name=axis_name(extent), size=extent)
         if info is None or info.extent is None:
             self._fail(
                 node,
-                f"axis {name!r} names no object with a static extent",
+                f"axis {name!r} names no object with a static extent and no finite "
+                "type",
                 code="qiec-program",
             )
         return PlateAxis(name=name, size=_extent(info.extent))
@@ -10523,7 +10529,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Returns
         -------
         Value
-            A ``Tensor[Int]`` over the rows.
+            An ``Int`` tensor over the rows.
 
         Raises
         ------
@@ -10548,7 +10554,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 self._fail(
                     node,
                     f"index map {name!r} is bound by a step at "
-                    f"{self._render(bound.type)}, not a Tensor[Int] over the rows",
+                    f"{self._render(bound.type)}, not an Int tensor over the rows",
                     code="qiec-program",
                 )
             if bound is not None:
@@ -11254,7 +11260,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         The morphism's table is a program input with one row per
         element of the domain and one column per head coordinate. The
         step's one argument names the row: a bound ``Int``, a name of
-        the program's domain, or, under a plate, a ``Tensor[Int]`` with
+        the program's domain, or, under a plate, an ``Int`` tensor with
         one element per position, which reads a row per position.
         Without an argument the program's domain input names the row.
 
@@ -12362,7 +12368,7 @@ def _group_projection(factors: tuple[PlateAxis, ...], outer: PlateAxis) -> Value
     Returns
     -------
     Value | None
-        A literal ``Tensor[Int]`` over the product's positions naming
+        A literal ``Int`` tensor over the product's positions naming
         each position's coordinate along the factor that is the outer
         axis; ``None`` when no factor is.
     """

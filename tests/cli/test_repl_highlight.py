@@ -27,7 +27,7 @@ SAMPLE = "object X : FinSet 3\nmorphism f : X -> X [role=parameter]\n# comment\n
 
 def test_static_index_addition_highlights_without_reserving_constructor_names() -> None:
     source = """index Count = zero | nat_add(Count, Count)
-define padded[n : Nat](x : Tensor[Real]([nat_add(n, 1)])) : Tensor[Real]([nat_add(n, 1)]) !{} =
+define padded[n : Nat](x : Real[Fin nat_add(n, 1)]) : Real[Fin nat_add(n, 1)] !{} =
     return x
 """
     pygments = [
@@ -156,7 +156,7 @@ def test_collection_operations_highlight_as_functions() -> None:
     source = """define twice(x : Real) : Real !{} =
     return x * 2.0
 
-define mapped() : Tensor[Real]([2]) !{} =
+define mapped() : Real[Fin 2] !{} =
     let xs = map([1.0, 2.0], x -> x * 2.0)
     let ys <- traverse(xs, x -> twice(x))
     return ys

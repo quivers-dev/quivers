@@ -491,6 +491,13 @@ def main() -> int:
         help="Write the single-target output to this path instead of stdout.",
     )
     transpile_sub.add_argument(
+        "--index-map",
+        default=None,
+        metavar="FILE",
+        help="Also write the layout of every tensor-typed parameter (each "
+        "axis's name, extent, and coordinates in position order) as JSON.",
+    )
+    transpile_sub.add_argument(
         "-d",
         "--out-dir",
         default=None,

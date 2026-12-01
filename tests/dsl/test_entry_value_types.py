@@ -2,7 +2,7 @@
 
 A value clamped at a sample site, or supplied as a host datum, is
 checked against its checked type as the reference machine receives it:
-a float for an `Int` site, a float vector for a one-hot `Tensor[Int]`
+a float for an `Int` site, a float vector for a one-hot `Int` tensor
 site, or an integer for a `Bool` site is refused with a diagnostic that
 names the site or datum, renders the checked type, and shows the value.
 A value of the right element type is scored.
@@ -32,7 +32,7 @@ _SITES: dict[str, tuple[str, HostValue, str, HostValue]] = {
         "OneHotCategorical(probs=[0.2, 0.3, 0.5]) [over=K]",
         (0.0, 1.0, 0.0),
         r"the value given for site 'v', \(0\.0, 1\.0, 0\.0\), does not inhabit "
-        r"the site's checked type Tensor\[Int\]\(\[3\]\)$",
+        r"the site's checked type Int\[Fin 3\]$",
         (0, 1, 0),
     ),
     "Bernoulli": (

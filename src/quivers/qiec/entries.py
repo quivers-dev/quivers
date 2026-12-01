@@ -32,6 +32,7 @@ from quivers.qiec.execution import (
     parse_static_arguments,
     run_named,
 )
+from quivers.qiec.axis_data import AxisDataError, ModuleDeclarations, align_value
 from quivers.qiec.distributions import seed_reference_rng
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.numbers import NumberDomain, host_value
@@ -390,6 +391,7 @@ def invoke_entry(
         if sites:
             _refuse(name, "a computation has no sites to condition on")
         statics = parse_static_arguments(module, name, tuple(static_arguments))
+        arguments = aligned_arguments(module, name, arguments)
         result = run_named(
             module,
             name,
@@ -477,6 +479,7 @@ def invoke_entry(
     ]
     if unknown:
         _refuse(name, f"program {name!r} has no parameter(s) {', '.join(unknown)}")
+    supplied = aligned_data(module, name, supplied)
     supplied = cast(dict[str, HostValue], broadcast_shared_data(program, supplied))
     try:
         run = sample_program(
@@ -518,6 +521,101 @@ def invoke_entry(
         log_joint=run.log_joint,
         result=result,
     )
+
+
+def aligned_arguments(
+    module: QiecModule, name: str, arguments: Sequence[HostValue]
+) -> tuple[HostValue, ...]:
+    """A computation's arguments, labeled data aligned to its parameter types.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    name : str
+        The computation's name.
+    arguments : Sequence[HostValue]
+        Its arguments, in order.
+
+    Returns
+    -------
+    tuple[HostValue, ...]
+        Each argument for a tensor with named axes, given as labeled data,
+        aligned to the canonical order its type fixes; others unchanged.
+
+    Raises
+    ------
+    ExecutionFailure
+        With code ``qiec-run-data`` if labeled data does not match its
+        parameter's axes.
+    """
+    computation = next(
+        (item for item in module.computations if item.name == name), None
+    )
+    if computation is None:
+        return tuple(arguments)
+    declarations = ModuleDeclarations(module)
+    try:
+        return tuple(
+            cast(
+                HostValue,
+                align_value(value, parameter.type, declarations, name=parameter.name),
+            )
+            for parameter, value in zip(computation.parameters, arguments)
+        ) + tuple(arguments[len(computation.parameters) :])
+    except AxisDataError as error:
+        raise ExecutionFailure(
+            ExecutionDiagnostic(
+                code="qiec-run-data", message=str(error), computation=name
+            )
+        ) from error
+
+
+def aligned_data(
+    module: QiecModule, name: str, data: Mapping[str, HostValue]
+) -> dict[str, HostValue]:
+    """A program's data by parameter, labeled data aligned to its types.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    name : str
+        The program's name.
+    data : Mapping[str, HostValue]
+        Its parameters' values by name.
+
+    Returns
+    -------
+    dict[str, HostValue]
+        Each value for a tensor with named axes, given as labeled data,
+        aligned to the canonical order its type fixes; others unchanged.
+
+    Raises
+    ------
+    ExecutionFailure
+        With code ``qiec-run-data`` if labeled data does not match its
+        parameter's axes, naming the axis and the coordinate.
+    """
+    program = program_entry(module, name)
+    types = {parameter.name: parameter.type for parameter in program.parameters}
+    declarations = ModuleDeclarations(module)
+    try:
+        return {
+            key: cast(
+                HostValue,
+                align_value(value, types[key], declarations, name=key),
+            )
+            if key in types
+            else value
+            for key, value in data.items()
+        }
+    except AxisDataError as error:
+        raise ExecutionFailure(
+            ExecutionDiagnostic(
+                code="qiec-run-data", message=str(error), computation=name
+            )
+        ) from error
 
 
 def _refuse(name: str, message: str) -> NoReturn:
@@ -631,6 +729,8 @@ def render_entry(entry: EntryPoint) -> str:
 
 
 __all__ = [
+    "aligned_arguments",
+    "aligned_data",
     "EntryKind",
     "EntryParameter",
     "EntryPoint",

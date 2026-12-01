@@ -20,7 +20,7 @@ from quivers.modeling import MCMCMethod, Model, VariationalMethod
 
 SOURCE = """object Row:FinSet _
 object Out:Real 1
-program regression(y:Tensor[Real]([Row])):Row->Out
+program regression(y:Real[Fin Row]):Row->Out
     let mu <- sample Normal(loc=0.0,scale=1.0)
     observe y:Row <- Normal(loc=mu,scale=1.0)
     return mu
@@ -46,8 +46,8 @@ def _fitted(interface, method, *, weighted=False):
         data = {"y": torch.tensor(values, dtype=torch.float64)}
         if weighted:
             source = source.replace(
-                "(y:Tensor[Real]([Row]))",
-                "(y:Tensor[Real]([Row]),w:Tensor[Real]([Row]))",
+                "(y:Real[Fin Row])",
+                "(y:Real[Fin Row],w:Real[Fin Row])",
             ).replace("scale=1.0)\n    return", "scale=1.0) [weights=w]\n    return")
             data["w"] = torch.tensor(weights, dtype=torch.float64)
         bound = Model(source).bind(data)
@@ -265,7 +265,7 @@ def test_seeded_adapter_is_exactly_the_direct_driver_computation(interface):
 
 def test_bound_data_dependent_prior_keeps_its_original_scale():
     source = SOURCE.replace(
-        "(y:Tensor[Real]([Row]))", "(y:Tensor[Real]([Row]),prior_scale:Real)"
+        "(y:Real[Fin Row])", "(y:Real[Fin Row],prior_scale:Real)"
     ).replace("Normal(loc=0.0,scale=1.0)", "Normal(loc=0.0,scale=prior_scale)")
     y = torch.tensor([-0.2, 0.7, 1.1], dtype=torch.float64)
     bound = Model(source).bind({"y": y, "prior_scale": torch.tensor(2.0)})

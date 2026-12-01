@@ -261,13 +261,13 @@ def test_a_program_row_draw_can_take_a_regression(with_slope: bool) -> None:
 def test_a_program_tensor_parameter_retains_its_nominal_coordinates(
     per_row: bool,
 ) -> None:
-    shape = "[Trial, Dept, Kind]" if per_row else "[Dept, Kind]"
+    shape = "Fin Trial, Fin Dept, Fin Kind" if per_row else "Fin Dept, Fin Kind"
     location = "factor trial : Trial in grid[trial, 1, 0]" if per_row else "grid[1, 0]"
     source = f"""object Trial : FinSet 6
 object Dept : FinSet 2
 object Kind : FinSet 3
 
-program tensor_mean(grid : Tensor[Real]({shape})) : Trial -> Trial
+program tensor_mean(grid : Real[{shape}]) : Trial -> Trial
     let mu = {location}
     observe y : Trial <- Normal(loc=mu, scale=1.0)
     return y

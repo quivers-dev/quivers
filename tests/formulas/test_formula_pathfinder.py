@@ -156,7 +156,7 @@ def test_joint_formulas_fit_with_pathfinder():
 def test_model_interface_runs_pathfinder_and_round_trips(tmp_path):
     source = """object Row : FinSet _
 object Out : Real 1
-program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)

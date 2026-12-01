@@ -3,7 +3,7 @@ object Reading : FinSet 4
 object State : FinSet 2
 object Result : Real 1
 
-program shared(p : Real, device : Tensor[Int]([Reading])) : Reading -> Result
+program shared(p : Real, device : Int[Fin Reading]) : Reading -> Result
     let state = [1.0 - p, p]
     let sensitivity = [0.1, 0.9]
     marginalize faulty : State <- Categorical(probs=state) [over=Device, reduction=logsumexp]

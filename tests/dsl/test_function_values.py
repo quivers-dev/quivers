@@ -54,13 +54,13 @@ def _refused(source: str) -> QiecDiagnosticError:
 
 
 HIGHER_ORDER = """
-define fold_steps(xs : Tensor[Real]([3]), init : Real, step : Real * Real -> Real !{}) : Real !{} =
+define fold_steps(xs : Real[Fin 3], init : Real, step : Real * Real -> Real !{}) : Real !{} =
     let a <- step(init, xs[0])
     let b <- step(a, xs[1])
     let c <- step(b, xs[2])
     return c
 
-define scaled_sum(xs : Tensor[Real]([3]), scale : Real) : Real !{} =
+define scaled_sum(xs : Real[Fin 3], scale : Real) : Real !{} =
     let total <- fold_steps(xs, 0.0, p -> p[0] + scale * p[1])
     return total
 
@@ -265,7 +265,7 @@ def test_a_local_definition_may_not_repeat_a_name_in_scope() -> None:
 
 
 COLLECTIONS = """
-define over(xs : Tensor[Real]([3]), f : Real -> Real !{}) : Real !{} =
+define over(xs : Real[Fin 3], f : Real -> Real !{}) : Real !{} =
     let mapped = map(xs, f)
     let shifted = map(xs, x -> f(x) + 1.0)
     let total = fold(xs, 0.0, acc -> x -> acc + f(x))

@@ -192,7 +192,7 @@ def test_each_program_simplex_in_a_batch_has_its_own_reference() -> None:
 object Group : FinSet 2
 object Class : FinSet 3
 
-program batched_simplex(trial_idx : Tensor[Int]([Trial]), means : Tensor[Real]([Class])) : Trial -> Trial
+program batched_simplex(trial_idx : Int[Fin Trial], means : Real[Fin Class]) : Trial -> Trial
     let weights : Group <- sample Dirichlet(concentration=[1.0, 1.0, 1.0]) [over=Class, iid_over=Group]
     let probabilities = weights[1]
     marginalize c : Class <- Categorical(probs=probabilities) [over=Trial, reduction=logsumexp]

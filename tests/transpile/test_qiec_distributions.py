@@ -230,7 +230,7 @@ CASES: tuple[Case, ...] = (
     Case(
         "dirichlet",
         "Dirichlet",
-        "Tensor[Real]([3])",
+        "Real[Fin 3]",
         "Dirichlet(concentration=[1.0, 2.0, 3.0])",
         {"concentration": [1.0, 2.0, 3.0]},
         ([0.2, 0.3, 0.5], [0.6, 0.1, 0.3]),
@@ -238,7 +238,7 @@ CASES: tuple[Case, ...] = (
     Case(
         "mvn",
         "MultivariateNormal",
-        "Tensor[Real]([2])",
+        "Real[Fin 2]",
         "MultivariateNormal(loc=[0.0, 1.0], covariance_matrix=[[2.0, 0.5], [0.5, 1.0]])",
         {"loc": [0.0, 1.0], "covariance_matrix": [[2.0, 0.5], [0.5, 1.0]]},
         ([0.3, 0.8], [-1.0, 2.0]),

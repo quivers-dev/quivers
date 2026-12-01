@@ -439,7 +439,7 @@ def test_layout_preserves_distinct_raw_sites_and_sums_joint_member_widths(coordi
 
 def test_plated_parameter_layout_keeps_integer_validation_before_float_packing():
     source = """object G:FinSet 2
-program model(n:Tensor[Int]([G]),p:Tensor[Real]([G])):G->G
+program model(n:Int[Fin G],p:Real[Fin G]):G->G
     let y:G <- sample Binomial(total_count=n,probs=p)
     return y
 export model

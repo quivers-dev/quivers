@@ -34,7 +34,7 @@ _STRUCTURAL = """\
 object Vowel : FinSet 1
 object Result : Real 1
 
-program inventory[n : Nat, r : Nat](features : Tensor[Real]([n, r]), membership : Tensor[Bool]([n])) : Vowel -> Result
+program inventory[n : Nat, r : Nat](features : Real[Fin n, Fin r], membership : Bool[Fin n]) : Vowel -> Result
     let mass = dpp_log_prob(features, membership)
     return mass
 

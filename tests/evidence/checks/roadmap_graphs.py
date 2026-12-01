@@ -182,7 +182,7 @@ def _pruned_beliefs() -> None:
     request = _beam()
     module = _wrapped(
         request.handler_name,
-        "(String * String * Int * Real * Bool * Tensor[LogWeight]([2]) * Bool * Tensor[LogWeight]([2, 3]))",
+        "(String * String * Int * Real * Bool * LogWeight[Fin 2] * Bool * LogWeight[Fin 2, Fin 3])",
     )
     weight = torch.nn.Parameter(torch.tensor(-0.75, dtype=torch.float64))
     provider = PrunedStringGraphRuntimeProvider(request, _weights(weight))
@@ -268,7 +268,7 @@ def _regular_ep(*, frontier: bool = False) -> None:
     request = _ep()
     module = _wrapped(
         request.handler_name,
-        "(String * String * Int * Bool * Real * Bool * Tensor[LogWeight]([2]) * Int)",
+        "(String * String * Int * Bool * Real * Bool * LogWeight[Fin 2] * Int)",
     )
     weight = torch.nn.Parameter(torch.tensor(-0.75, dtype=torch.float64))
     if frontier:

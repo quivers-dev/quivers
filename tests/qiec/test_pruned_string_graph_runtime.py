@@ -121,7 +121,7 @@ def test_ordinary_qvr_pruned_handler_preserves_graph_owner_and_live_complements(
         tolerance=None,
     )
     request = PrunedStringGraphRequest(graph=graph, config=config, variable="x")
-    report = "(String * String * Int * Real * Bool * Tensor[LogWeight]([3]) * Bool * Tensor[LogWeight]([6, 3]))"
+    report = "(String * String * Int * Real * Bool * LogWeight[Fin 3] * Bool * LogWeight[Fin 6, Fin 3])"
     name = request.handler_name
     native = (
         _CYCLIC_SOURCE
@@ -387,7 +387,7 @@ string_graph centered
     request = PrunedStringGraphRequest(
         graph=compiler.string_graph_specs["centered"], config=config, variable="x"
     )
-    report = f"(String * String * Int * Real * Bool * Tensor[LogWeight]([{size}]) * Bool * Tensor[LogWeight]([1, 3]))"
+    report = f"(String * String * Int * Real * Bool * LogWeight[Fin {size}] * Bool * LogWeight[Fin 1, Fin 3])"
     name = request.handler_name
     _, parsed = _compile(
         source

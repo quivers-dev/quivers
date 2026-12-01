@@ -33,7 +33,7 @@ def _module(source: str):
 
 def test_map_named_lambda_lowers_and_runs() -> None:
     module = _module(
-        """define mapped() : Tensor[Real]([3]) !{} =
+        """define mapped() : Real[Fin 3] !{} =
     let twice = x -> x * 2.0
     let ys = map([1.0, 2.0, 3.0], twice)
     return ys
@@ -44,7 +44,7 @@ def test_map_named_lambda_lowers_and_runs() -> None:
 
 def test_map_module_round_trips_through_the_qiec_wire_format() -> None:
     module = _module(
-        """define mapped(xs : Tensor[Real]([3])) : Tensor[Real]([3]) !{} =
+        """define mapped(xs : Real[Fin 3]) : Real[Fin 3] !{} =
     return map(xs, x -> x * 2.0)
 """
     )
@@ -55,10 +55,10 @@ def test_map_is_observationally_equivalent_to_factor() -> None:
     module = _module(
         """object K : FinSet 3
 
-define via_map(xs : Tensor[Real]([3])) : Tensor[Real]([3]) !{} =
+define via_map(xs : Real[Fin 3]) : Real[Fin 3] !{} =
     return map(xs, x -> x * 2.0)
 
-define via_factor(xs : Tensor[Real]([3])) : Tensor[Real]([3]) !{} =
+define via_factor(xs : Real[Fin 3]) : Real[Fin 3] !{} =
     return factor i : K in xs[i] * 2.0
 """
     )
@@ -70,11 +70,11 @@ define via_factor(xs : Tensor[Real]([3])) : Tensor[Real]([3]) !{} =
 
 def test_named_map_lambda_captures_and_shadows_lexically() -> None:
     module = _module(
-        """define captured(xs : Tensor[Real]([2]), offset : Real) : Tensor[Real]([2]) !{} =
+        """define captured(xs : Real[Fin 2], offset : Real) : Real[Fin 2] !{} =
     let shift = x -> x + offset
     return map(xs, shift)
 
-define shadowed(xs : Tensor[Real]([2]), x : Real) : Tensor[Real]([2]) !{} =
+define shadowed(xs : Real[Fin 2], x : Real) : Real[Fin 2] !{} =
     let twice = x -> x * 2.0
     return map(xs, twice)
 """
@@ -91,7 +91,7 @@ define shadowed(xs : Tensor[Real]([2]), x : Real) : Tensor[Real]([2]) !{} =
 
 def test_map_preserves_trailing_shape() -> None:
     module = _module(
-        """define rows() : Tensor[Real]([2, 2]) !{} =
+        """define rows() : Real[Fin 2, Fin 2] !{} =
     return map([[1.0, 2.0], [3.0, 4.0]], row -> row * 2.0)
 """
     )
@@ -126,7 +126,7 @@ define normalizer() : Real !{} =
 def test_length_returns_an_int_for_fixed_leading_extents(extent: int) -> None:
     values = tuple(float(position) for position in range(extent))
     module = _module(
-        f"""define count(xs : Tensor[Real]([{extent}])) : Int !{{}} =
+        f"""define count(xs : Real[Fin {extent}]) : Int !{{}} =
     return length(xs)
 """
     )
@@ -172,7 +172,7 @@ def test_traverse_sequences_calls_and_returns_a_tensor() -> None:
         """define twice(x : Real) : Real !{} =
     return x * 2.0
 
-define all_twice() : Tensor[Real]([3]) !{} =
+define all_twice() : Real[Fin 3] !{} =
     let ys <- traverse([1.0, 2.0, 3.0], x -> twice(x))
     return ys
 """
@@ -205,7 +205,7 @@ define account(x : Real) : Real !{score} =
     perform score.add(weight(x))
     return x
 
-define account_all() : Tensor[Real]([2]) !{score} =
+define account_all() : Real[Fin 2] !{score} =
     let xs <- traverse([1.0, 2.0], x -> account(x))
     return xs
 """
@@ -225,7 +225,7 @@ def test_traverse_call_sites_are_stable_and_distinct_by_iteration() -> None:
     source = """define twice(x : Real) : Real !{} =
     return x * 2.0
 
-define all_twice() : Tensor[Real]([3]) !{} =
+define all_twice() : Real[Fin 3] !{} =
     let ys <- traverse([1.0, 2.0, 3.0], x -> twice(x))
     return ys
 """
@@ -255,7 +255,7 @@ def test_filter_reports_the_dynamic_shape_boundary() -> None:
         QiecDiagnosticError, match="data-dependent output length"
     ) as captured:
         _module(
-            """define positives() : Tensor[Real]([2]) !{} =
+            """define positives() : Real[Fin 2] !{} =
     return filter([-1.0, 1.0], x -> x > 0.0)
 """
         )
@@ -264,7 +264,7 @@ def test_filter_reports_the_dynamic_shape_boundary() -> None:
 
 def test_collection_delimiters_accept_hanging_indents() -> None:
     module = _module(
-        """define hanging() : Tensor[Real]([2]) !{} =
+        """define hanging() : Real[Fin 2] !{} =
     return map(
         [
             1.0,

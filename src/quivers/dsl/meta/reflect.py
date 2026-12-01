@@ -342,7 +342,7 @@ def syn_type_of_kernel(universe: MetaUniverse, type_: TypeExpr) -> RuntimeConstr
 
     An argument whose binder is refinable, or which is a shape, is written
     in parentheses after the bracketed static arguments, as source writes
-    ``Vec[A](n)`` and ``Tensor[Real]([3])``.
+    ``Vec[A](n)`` and ``Real[Fin 3]``.
 
     Parameters
     ----------

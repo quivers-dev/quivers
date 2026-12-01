@@ -179,10 +179,10 @@ tensor premise while preserving a string in the result.
 
 <!-- compile: qiec -->
 ```qvr
-define calibrate[n : Nat](values : Tensor[Real]([n]), center : Real) : Real !{} =
+define calibrate[n : Nat](values : Real[Fin n], center : Real) : Real !{} =
     return values[0] - center
 
-define tagged[n : Nat](tag : String, values : Tensor[Real]([n]), center : Real) : String * Real !{} =
+define tagged[n : Nat](tag : String, values : Real[Fin n], center : Real) : String * Real !{} =
     lift_second[n](calibrate, tag, values, center)
 ```
 
@@ -325,7 +325,7 @@ partition. This rule also applies in pure computations:
 
 <!-- compile: qiec -->
 ```qvr
-define product_law() : Sampleable[Tensor[Real]([2])] !{} =
+define product_law() : Sampleable[Real[Fin 2]] !{} =
     return Independent(base=Normal(loc=[0.0, 0.3], scale=0.8), reinterpreted_batch_ndims=1)
 ```
 

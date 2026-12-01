@@ -13,7 +13,7 @@ from quivers.transpile import transpile, UnsupportedConstruct
 
 
 NORMAL = """object Row : FinSet 4
-program p(y:Tensor[Real]([Row]),c:Tensor[Int]([Row]),u:Tensor[Real]([Row])) : Row -> Row
+program p(y:Real[Fin Row],c:Int[Fin Row],u:Real[Fin Row]) : Row -> Row
     let a <- sample Normal(loc=0.0,scale=2.0)
     observe y:Row <- Normal(loc=a,scale=1.0) [cens=c,cens_upper=u]
     return a
@@ -99,9 +99,9 @@ export p
     from quivers.qiec.types import render_static
 
     assert {p.name: render_static(p.type) for p in entry.parameters} == {
-        "y": "Tensor[Int]([2])",
-        "c": "Tensor[Int]([2])",
-        "u": "Tensor[Real]([2])",
+        "y": "Int[Fin 2]",
+        "c": "Int[Fin 2]",
+        "u": "Real[Fin 2]",
     }
 
 

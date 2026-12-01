@@ -139,9 +139,9 @@ def test_literal_weights_are_rejected_before_execution(invalid: float) -> None:
     [
         "Bool",
         "Int",
-        "Tensor[Int]([Row])",
-        "Tensor[Real]([2])",
-        "Tensor[Real]([Row, 1])",
+        "Int[Fin Row]",
+        "Real[Fin 2]",
+        "Real[Fin Row, Fin 1]",
     ],
 )
 def test_declared_weight_types_must_match_observation_batch(type_: str) -> None:
@@ -201,7 +201,7 @@ export main
 def test_template_weight_formal_and_local_are_capture_avoiding() -> None:
     source = (
         HEAD
-        + """program sub[A : FinSet](y : Tensor[Real]([A]), weight : Real) : Row -> Out
+        + """program sub[A : FinSet](y : Real[Fin A], weight : Real) : Row -> Out
     let w = weight + 1.0
     observe y : A <- Normal(loc=0.0, scale=1.0) [weights=w]
     return y
@@ -229,7 +229,7 @@ def test_template_weight_actual_substitutes_literal_and_external_name() -> None:
     ]:
         source = (
             HEAD
-            + f"""program sub[A : FinSet](y : Tensor[Real]([A]), weight : Real) : Row -> Out
+            + f"""program sub[A : FinSet](y : Real[Fin A], weight : Real) : Row -> Out
     observe y : A <- Normal(loc=0.0, scale=1.0) [weights=weight]
     return y
 program main : Row -> Out
@@ -252,7 +252,7 @@ def test_grouped_weights_apply_before_row_segmentation_and_class_sum() -> None:
 object Group : FinSet 2
 object Row : FinSet 3
 object Out : Real 1
-program main(mu : Tensor[Real]([Class])) : Row -> Out
+program main(mu : Real[Fin Class]) : Row -> Out
     marginalize cls : Class <- Categorical(probs=[0.25, 0.75]) [over=Group]
         observe y : Row <- Normal(loc=mu[cls], scale=1.0) [via=group_idx, weights=w]
     return mu
@@ -357,7 +357,7 @@ def test_weights_do_not_invent_data_bindings_for_static_objects() -> None:
 def test_event_axes_cannot_receive_independent_observation_weights() -> None:
     source = (
         HEAD
-        + """program main(w : Tensor[Real]([Row])) : Row -> Out
+        + """program main(w : Real[Fin Row]) : Row -> Out
     observe y <- Normal(loc=0.0, scale=1.0) [over=Row, weights=w]
     return y
 export main

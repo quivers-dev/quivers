@@ -645,8 +645,8 @@ def test_an_input_without_a_plate_gets_a_static_extent() -> None:
     entry = program_entry(module, "prog")
     assert entry.telescope == computation.telescope
     (alpha,) = computation.parameters
-    assert render_static(alpha.type) == "Tensor[Real]([alpha_extent])"
-    assert render_static(computation.type.result) == "Tensor[Real]([alpha_extent])"
+    assert render_static(alpha.type) == "Real[Fin alpha_extent]"
+    assert render_static(computation.type.result) == "Real[Fin alpha_extent]"
     run = run_program(
         module,
         "prog",
@@ -770,8 +770,8 @@ def test_open_extents_reach_marginal_helpers_and_callers() -> None:
         "    let inner <- prog(alpha, mu, y)\n"
         "    return inner\n"
         "export outer\n"
-        "define fixed(alpha : Tensor[Real]([3]), mu : Tensor[Real]([3]), y : Real)"
-        " : Tensor[Real]([3]) !{random, score} =\n"
+        "define fixed(alpha : Real[Fin 3], mu : Real[Fin 3], y : Real)"
+        " : Real[Fin 3] !{random, score} =\n"
         "    let inner <- prog[3](alpha, mu, y)\n"
         "    return inner\n"
     )
@@ -1272,7 +1272,7 @@ def test_a_vector_family_gathers_its_spread_literals(
     )
     module = _module(source)
     sampled = _sampled_types(module, "prog")["pc"]
-    assert sampled == f"Tensor[Real]([{', '.join(map(str, shape))}])"
+    assert sampled == "Real[" + ", ".join(f"Fin {item}" for item in shape) + "]"
 
 
 def test_an_integer_atom_beside_an_integer_family_shares_its_element() -> None:
@@ -1438,8 +1438,8 @@ def test_a_network_kernel_reads_its_layers_at_every_row() -> None:
         ("net_param_bias", "bias"),
         ("y", "observation"),
     ]
-    assert render_static(entry.parameters[-1].type) == "Tensor[Real]([6, 1])"
-    assert render_static(entry.parameters[0].type) == "Tensor[Real]([6, 2])"
+    assert render_static(entry.parameters[-1].type) == "Real[Fin 6, Fin 1]"
+    assert render_static(entry.parameters[0].type) == "Real[Fin 6, Fin 2]"
     data = _network_data(parameters, "_step_y._family.param_source.net.", "net", 2)
     run = run_program(
         module, "prog", data={"x": _nested(x), "y": _nested(y), **data}, sites={}
@@ -1480,7 +1480,7 @@ def test_hidden_widths_follow_the_option_block(
         if parameter.role in {"weight", "bias"}
     )
     assert shapes == tuple(
-        f"Tensor[Real]([{', '.join(str(dimension) for dimension in shape)}])"
+        "Real[" + ", ".join(f"Fin {dimension}" for dimension in shape) + "]"
         for shape in widths
     )
 
@@ -1624,8 +1624,8 @@ export prog
         "h",
     ]
     types = _sampled_types(module, "prog")
-    assert types["h_chain_1_par_0_chain_3"] == "Tensor[Real]([2])"
-    assert types["h"] == "Tensor[Real]([2])"
+    assert types["h_chain_1_par_0_chain_3"] == "Real[Fin 2]"
+    assert types["h"] == "Real[Fin 2]"
 
 
 def test_an_embedding_under_a_plate_reads_a_row_per_position() -> None:
@@ -1645,7 +1645,7 @@ export prog
         ("tokens", "data"),
         ("emb_param_table", "table"),
     ]
-    assert _sampled_types(module, "prog")["e"] == "Tensor[Real]([3, 2])"
+    assert _sampled_types(module, "prog")["e"] == "Real[Fin 3, Fin 2]"
     table = torch.tensor(
         [
             [0.0, 1.0, 0.0, 0.0],
@@ -1753,9 +1753,9 @@ def test_a_scan_recurs_over_a_sequence() -> None:
     assert [
         (item.name, item.role, render_static(item.type)) for item in entry.parameters
     ] == [
-        ("input", "domain", "Tensor[Real]([input_extent, 2])"),
-        ("cell_param_weight", "weight", "Tensor[Real]([6, 5])"),
-        ("cell_param_bias", "bias", "Tensor[Real]([6])"),
+        ("input", "domain", "Real[Fin input_extent, Fin 2]"),
+        ("cell_param_weight", "weight", "Real[Fin 6, Fin 5]"),
+        ("cell_param_bias", "bias", "Real[Fin 6]"),
     ]
     assert [binder.name for binder in entry.telescope] == ["input_extent"]
     inputs = torch.randn(4, 2)
@@ -1829,12 +1829,12 @@ def test_a_scan_step_program_carries_the_cells_inputs() -> None:
     assert [
         (item.name, item.role, render_static(item.type)) for item in entry.parameters
     ] == [
-        ("token", "domain", "Tensor[Int]([token_extent])"),
-        ("tok_embed_param_table", "table", "Tensor[Real]([5, 4])"),
-        ("cell_param_weight", "weight", "Tensor[Real]([6, 5])"),
-        ("cell_param_bias", "bias", "Tensor[Real]([6])"),
-        ("lm_head_param_weight", "weight", "Tensor[Real]([5, 3])"),
-        ("lm_head_param_bias", "bias", "Tensor[Real]([5])"),
+        ("token", "domain", "Int[Fin token_extent]"),
+        ("tok_embed_param_table", "table", "Real[Fin 5, Fin 4]"),
+        ("cell_param_weight", "weight", "Real[Fin 6, Fin 5]"),
+        ("cell_param_bias", "bias", "Real[Fin 6]"),
+        ("lm_head_param_weight", "weight", "Real[Fin 5, Fin 3]"),
+        ("lm_head_param_bias", "bias", "Real[Fin 5]"),
         ("next_token", "observation", "Int"),
     ]
     torch.manual_seed(5)
@@ -1898,7 +1898,7 @@ program prog : Obs -> Obs
 export prog
 """
     module = _module(source)
-    assert _sampled_types(module, "prog")["h"] == "Tensor[Real]([3])"
+    assert _sampled_types(module, "prog")["h"] == "Real[Fin 3]"
     run = run_program(
         module, "prog", data={"obs": (0.0, 0.0, 0.0)}, sites={"h": (0.4, -0.9, 2.5)}
     )

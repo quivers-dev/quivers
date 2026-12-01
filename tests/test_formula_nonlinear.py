@@ -250,7 +250,7 @@ def test_nonlinear_raw_integer_covariates_keep_checked_carrier_on_new_rows():
         method="svi",
         num_steps=1,
     )
-    assert "nlcov_k : Tensor[Int]" in result.qvr_source
+    assert "nlcov_k : Int[" in result.qvr_source
     assert result.posterior_epred(
         new_data=pd.DataFrame({"k": [2, 5]}), num_samples=1
     ).shape == (1, 1, 2)

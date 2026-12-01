@@ -118,12 +118,6 @@ from quivers.dsl.ast_nodes.let_expressions import (
 )
 from quivers.dsl.ast_nodes.module import Module
 from quivers.dsl.ast_nodes.modules import MODULE_STATEMENT_TYPES, ImportDecl, OpenDecl
-from quivers.dsl.ast_nodes.linking import (
-    LINKING_STATEMENT_TYPES,
-    HoleDecl,
-    LinkDecl,
-    ShareDecl,
-)
 from quivers.dsl.ast_nodes.module_language import (
     MODULE_LANGUAGE_STATEMENT_TYPES,
     DeductionSpec,
@@ -139,6 +133,12 @@ from quivers.dsl.ast_nodes.module_language import (
     SharingConstraint,
     SignatureDecl,
     SignatureExpr,
+)
+from quivers.dsl.ast_nodes.linking import (
+    LINKING_STATEMENT_TYPES,
+    HoleDecl,
+    LinkDecl,
+    ShareDecl,
 )
 from quivers.dsl.ast_nodes.program_steps import (
     BindStep,
@@ -335,10 +335,12 @@ from quivers.dsl.ast_nodes.theories import (
     ModelInterpretationDecl,
     THEORY_STATEMENT_TYPES,
     TheoryArgument,
+    TheoryBinderDecl,
     TheoryDecl,
     TheoryExpr,
     TheoryHiding,
     TheoryIncludeDecl,
+    TheoryInputDecl,
     TheoryInstantiation,
     TheoryOperationDecl,
     TheoryParameterDecl,
@@ -353,6 +355,7 @@ from quivers.dsl.ast_nodes.theories import (
 )
 from quivers.dsl.ast_nodes.holes import LetExprHole, QiecTypeHole
 from quivers.dsl.ast_nodes.axes import (
+    fin_tensor,
     LetAxisBinder,
     LetExprReduction,
     LetExprTabulation,
@@ -379,10 +382,12 @@ __all__ = [
     "ModelInterpretationDecl",
     "THEORY_STATEMENT_TYPES",
     "TheoryArgument",
+    "TheoryBinderDecl",
     "TheoryDecl",
     "TheoryExpr",
     "TheoryHiding",
     "TheoryIncludeDecl",
+    "TheoryInputDecl",
     "TheoryInstantiation",
     "TheoryOperationDecl",
     "TheoryParameterDecl",
@@ -679,6 +684,7 @@ __all__ = [
 ]
 __all__ += [
     "LetExprCaseBranch",
+    "fin_tensor",
     "LetAxisBinder",
     "LetExprReduction",
     "LetExprTabulation",

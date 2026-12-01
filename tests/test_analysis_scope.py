@@ -131,7 +131,7 @@ def test_resolve_static_program_parameter_keeps_its_declaration():
 
     session = ReplSession()
     response = session.dispatch(
-        "object R:Real 1\nprogram p[n:Nat](x:Tensor[Real]([n])):R->R\n"
+        "object R:Real 1\nprogram p[n:Nat](x:Real[Fin n]):R->R\n"
         "    let b <- sample Normal(loc=0.0,scale=1.0)\n    return b\nexport p\n"
     )
     assert response.ok, response.diagnostics
@@ -471,7 +471,7 @@ def test_weighted_observation_exposes_declared_weight_and_computed_local_scopes(
 
     module = parse("""object Row : FinSet 3
 object Out : Real 1
-program main(w : Tensor[Real]([Row])) : Row -> Out
+program main(w : Real[Fin Row]) : Row -> Out
     let adjusted = w * 2.0
     observe y : Row <- Normal(loc=0.0, scale=1.0) [weights=adjusted]
     return y

@@ -133,6 +133,12 @@ qvr run model.qvr regression \
   --json
 ```
 
+A parameter whose type has an axis named by a finite type, such as `Real[Subject, Item]`, takes
+labeled data: an array in xarray's dictionary form, `{"dims": [...], "coords": {...}, "data": [...]}`,
+or a table, `{"columns": {...}}`. The labels are checked against the type's axes and coordinates and
+put in the order the type fixes; a missing or unknown coordinate fails the run with `qiec-run-data`
+([Programs and data](finite-axes.md#programs-and-data)).
+
 Each invocation owns its data, observations, sites, generator state, parameter store, score
 accumulator, and [execution trace](../../guides/inference-foundations.md#trace-and-sample-sites),
 the record of every site's value and log density. No handler or mutable provider state is shared
@@ -264,7 +270,9 @@ stdio. [Editor support](../../getting-started/highlighting.md) gives the install
 
 `qvr transpile --list-targets` prints the targets, and `qvr transpile --help` prints the options:
 `--to TARGET` for one target, `--to-all` for every target, `-o FILE` for the output of one target,
-and `-d DIR` for the files of `--to-all`. Check the target first, then transpile:
+`-d DIR` for the files of `--to-all`, and `--index-map FILE` for the layout of every tensor-typed
+parameter as JSON, each axis with its name, extent, and coordinates in position order
+([Transpilation](finite-axes.md#transpilation)). Check the target first, then transpile:
 
 ```bash
 qvr check --target pyro model.qvr

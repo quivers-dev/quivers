@@ -15,7 +15,7 @@ from quivers.modeling import Model
 
 SOURCE = """object Row:FinSet _
 object Out:Real 1
-program p[n:Nat](x:Tensor[Real]([Row]),z:Tensor[Real]([n]),y:Tensor[Real]([Row])):Row->Out
+program p[n:Nat](x:Real[Fin Row],z:Real[Fin n],y:Real[Fin Row]):Row->Out
     let b <- sample Normal(loc=0.0,scale=1.0)
     let mu = b*x
     observe y:Row <- Normal(loc=mu,scale=1.0)
@@ -70,8 +70,8 @@ def test_combined_extents_recheck_rewrites_and_keep_density_and_gradient():
         assert compiled.call_count == 1  # final specialized contract
         assert inferred.call_args.args[0] is not specification.syntax
         assert compiled.call_args.args[0] is not inferred.call_args.args[0]
-        assert bound.schema.describe()["z"]["type"] == f"Tensor[Real]([{width}])"
-        assert bound.schema.describe()["x"]["type"] == f"Tensor[Real]([{rows}])"
+        assert bound.schema.describe()["z"]["type"] == f"Real[Fin {width}]"
+        assert bound.schema.describe()["x"]["type"] == f"Real[Fin {rows}]"
         b = torch.tensor([0.2], dtype=torch.float64, requires_grad=True)
         actual = bound.trace({"b": b}).log_joint.sum()
         expected = (
@@ -107,4 +107,4 @@ def test_replacing_model_syntax_invalidates_original_evidence():
     bound = specification.bind(
         {"x": torch.ones(4), "z": torch.ones(2), "y": torch.zeros(4)}
     )
-    assert bound.schema.describe()["x"]["type"] == "Tensor[Real]([4])"
+    assert bound.schema.describe()["x"]["type"] == "Real[Fin 4]"

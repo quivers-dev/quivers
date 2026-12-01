@@ -249,12 +249,12 @@ def test_server_publishes_and_dynamically_refreshes_target_diagnostics() -> None
 PROGRAM_SOURCE = """\
 object Row : FinSet _
 object Out : Real 1
-program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
     return b
-program second(x : Tensor[Real]([Row])) : Row -> Out
+program second(x : Real[Fin Row]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe z : Row <- Normal(loc=mu, scale=1.0)
@@ -279,13 +279,13 @@ def test_program_runtime_parameters_have_lexical_declaration_identity() -> None:
     assert getattr(response, "line", 0) == 3
     hover = _render_hover(document, "x", line=4, col=17)
     assert hover is not None
-    assert "x : Tensor[Real]([Row])" in hover
+    assert "x : Real[Fin Row]" in hover
     assert "program regression" not in hover
     items = {
         item.label: item
         for item in _qiec_local_completion_items(document, "", line=4, col=17)
     }
-    assert items["x"].detail == "x : Tensor[Real]([Row])"
+    assert items["x"].detail == "x : Real[Fin Row]"
     assert items["y"].kind == lsp.CompletionItemKind.Variable
 
 
@@ -294,7 +294,7 @@ def test_program_parameter_telescope_visibility_follows_source_order() -> None:
     document.update(
         source="""object One : FinSet 1
 object Out : Real 1
-program p[n : Nat](x : Tensor[Real]([n])) : One -> Out
+program p[n : Nat](x : Real[Fin n]) : One -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     return b
@@ -348,7 +348,7 @@ program p[K : FinSet](spread : Real) : K -> Out
 def test_observation_weight_option_uses_its_lexical_header_parameter() -> None:
     source = """object Row : FinSet 3
 object Out : Real 1
-program first(w : Tensor[Real]([Row])) : Row -> Out
+program first(w : Real[Fin Row]) : Row -> Out
     observe y : Row <- Normal(loc=0.0, scale=1.0) [weights=w]
     return y
 program second(w : Real) : Row -> Out
@@ -369,9 +369,9 @@ export first
         (6, second_use),
     }
     hover = _render_hover(document, "w", line=3, col=use)
-    assert hover is not None and "w : Tensor[Real]([Row])" in hover
+    assert hover is not None and "w : Real[Fin Row]" in hover
     items = {
         item.label: item
         for item in _qiec_local_completion_items(document, "", line=3, col=use)
     }
-    assert items["w"].detail == "w : Tensor[Real]([Row])"
+    assert items["w"].detail == "w : Real[Fin Row]"

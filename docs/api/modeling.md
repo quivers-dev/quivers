@@ -4,7 +4,7 @@ The [model interface](../guides/model-data-and-fitting.md) binds external values
 using the types and roles checked from QVR, then applies a reusable inference method.
 
 Declare explicit inputs in the runtime telescope of a program header, as in
-`program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out`.
+`program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out`.
 Static objects, morphisms, and extents use a preceding bracketed telescope.
 Annotations constrain values; `observe` determines which inputs are responses.
 The [parameter reference](../reference/qvr/index.md#parameter-telescopes) explains
@@ -90,7 +90,7 @@ import torch
 from quivers.modeling import Model, VariationalMethod, load_fit, save_fit
 
 artifact_source = """object Row:FinSet _
-program regression(y:Tensor[Real]([Row])):Row->Row
+program regression(y:Real[Fin Row]):Row->Row
     let mu <- sample Normal(loc=0.0,scale=1.0)
     observe y:Row <- Normal(loc=mu,scale=1.0)
     return mu

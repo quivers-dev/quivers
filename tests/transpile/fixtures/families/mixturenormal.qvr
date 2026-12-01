@@ -1,7 +1,7 @@
 # Retain a named component axis and normalized simplex weights.
 object Obs : FinSet 3
 object Comp : FinSet 2
-program mixturenormal_fixture(concentration: Tensor[Real]([Comp])) : Obs -> Obs
+program mixturenormal_fixture(concentration: Real[Fin Comp]) : Obs -> Obs
     let weights <- sample Dirichlet(concentration=concentration) [over=Comp]
     let loc <- sample Normal(loc=0.0, scale=1.0) [over=Comp]
     let scale <- sample HalfNormal(scale=1.0) [over=Comp]

@@ -4,6 +4,11 @@ from __future__ import annotations
 
 from typing import cast
 
+from quivers.dsl.ast_nodes.axes import (
+    LetAxisBinder,
+    LetExprReduction,
+    LetExprTabulation,
+)
 from quivers.dsl.ast_nodes import (
     LetExprBinOp,
     LetExprBool,
@@ -91,6 +96,15 @@ def test_every_surface_variant_has_an_explicit_traversal_case() -> None:
             body=leaf,
         ),
         LetExprMethodCall(receiver=leaf, method="value", args=(leaf,)),
+        LetExprTabulation(
+            binders=(LetAxisBinder(name="w", axis=QiecTypeName(name="World")),),
+            body=leaf,
+        ),
+        LetExprReduction(
+            operator="sum",
+            binders=(LetAxisBinder(name="w", axis=QiecTypeName(name="World")),),
+            body=leaf,
+        ),
         QiecConstructorValue(
             constructor="Box",
             fields=(leaf,),

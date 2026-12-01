@@ -48,7 +48,7 @@ def test_scalar_header_keeps_its_canonical_declaration_in_scope_and_lsp():
 @pytest.mark.parametrize(
     "header",
     [
-        "program p[\n    n:Nat,\n\n](x:Tensor[Real]([n])) : R->R",
+        "program p[\n    n:Nat,\n\n](x:Real[Fin n]) : R->R",
         "program p(\n    x:Real,\n\n) : R->R",
     ],
 )
@@ -83,7 +83,7 @@ def test_cli_and_lsp_do_not_skip_unrelated_errors_for_inferred_objects(tmp_path)
 
 def test_inferred_extent_substitutes_constructor_options_and_dimensions_together():
     source = """object R:Real 1
-program p[n:Nat](x:Tensor[Real]([n])) : R -> Real n {low=0, high=n}
+program p[n:Nat](x:Real[Fin n]) : R -> Real n {low=0, high=n}
     return x
 export p
 """
@@ -163,8 +163,8 @@ def test_cli_and_lsp_validate_exports_through_the_same_compiler(
 @pytest.mark.parametrize(
     "source",
     [
-        "object R:Real 1\nprogram p[n:Nat](x:Tensor[Real]([n])):R->R\n    let b <- sample Normal(loc=0.0,scale=1.0)\n    return b\nexport p\n",
-        "object Row:FinSet _\nobject R:Real 1\nprogram p(x:Tensor[Real]([Row])):Row->R\n    let b <- sample Normal(loc=0.0,scale=1.0)\n    return b\nexport p\n",
+        "object R:Real 1\nprogram p[n:Nat](x:Real[Fin n]):R->R\n    let b <- sample Normal(loc=0.0,scale=1.0)\n    return b\nexport p\n",
+        "object Row:FinSet _\nobject R:Real 1\nprogram p(x:Real[Fin Row]):Row->R\n    let b <- sample Normal(loc=0.0,scale=1.0)\n    return b\nexport p\n",
     ],
 )
 def test_generic_and_deferred_exports_remain_inspectable(source, tmp_path):

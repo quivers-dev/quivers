@@ -455,7 +455,7 @@ goal in the declared semiring, the number that
 reads from the chart for the whole sentence. A program writes
 `let chart = parse(D, sentence)` and scores `chart.goal_weight()`.
 The single-sentence form also accepts a program-local rank-one
-`Tensor[String]`. A parse with a plate reads its corpus from program data.
+`String` tensor. A parse with a plate reads its corpus from program data.
 [`run_deduction`](../api/qiec/program_runtime.md#quivers.qiec.program_runtime.run_deduction)
 runs a deduction alone on the reference machine, and
 [`deduction_item`](../api/qiec/program_runtime.md#quivers.qiec.program_runtime.deduction_item)
@@ -785,7 +785,7 @@ can traverse the normalized entries and sum $P(k\mid\text{sentence}) L(k)$,
 then pass the logarithm of that sum to `score`.
 
 The sentence can come from program data or from an earlier binding of type
-`Tensor[String]([n])`. For instance, `let sentence <- tokenize(input)` can
+`String[Fin n]`. For instance, `let sentence <- tokenize(input)` can
 call a checked computation before the query. The query takes the already bound
 tensor and specializes its own extent argument to `n`. Its input type thus
 matches the local's type exactly. Given the same tokens and weights, this call
@@ -1365,7 +1365,7 @@ deduction Prover : Word -> Word [semiring=Boolean, start=Goal]
     rule license : Accepted |- Licensed
     rule discharge : Licensed |- Goal
 
-define pack_tokens(first : String, last : String) : Tensor[String]([2]) !{} =
+define pack_tokens(first : String, last : String) : String[Fin 2] !{} =
     return [first, last]
 
 define to_claim(form : Reading__Item) : Prover__Item !{} =
@@ -1396,19 +1396,19 @@ program assess(first : String, last : String, yes : Real, no : Real) : Word -> W
     score response = log(likelihood)
     return response
 
-define read_network() : Tensor[Real]([4]) !{params} =
-    perform params.get[Tensor[Real]([4])]("response.network")
+define read_network() : Real[Fin 4] !{params} =
+    perform params.get[Real[Fin 4]]("response.network")
 
-define neural_score(feature : Real, theta : Tensor[Real]([4])) : Real !{} =
+define neural_score(feature : Real, theta : Real[Fin 4]) : Real !{} =
     return sigmoid(theta[0] + theta[1] * tanh(theta[2] + theta[3] * feature))
 
-define neural_response(proved : Bool, theta : Tensor[Real]([4])) : Real !{} =
+define neural_response(proved : Bool, theta : Real[Fin 4]) : Real !{} =
     if proved then
         neural_score(1.0, theta)
     else
         neural_score(-1.0, theta)
 
-define neural_mass(rows : Reading__Outcomes, theta : Tensor[Real]([4])) : Real !{} =
+define neural_mass(rows : Reading__Outcomes, theta : Real[Fin 4]) : Real !{} =
     case rows motive => Real
         Reading__outcome_end =>
             return 0.0
@@ -1556,7 +1556,7 @@ single-sentence execution, so it gives no batched speedup estimate.
 
 ## Arc-factored projective dependency trees
 
-`projective_tree_partition` takes a nonempty square `Tensor[Real]([m, m])`
+`projective_tree_partition` takes a nonempty square `Real[Fin m, Fin m]`
 and returns the log mass of its projective dependency trees. Entry $w_{h,d}$
 scores an arc from head $h$ to dependent $d$. The last position is an artificial
 root with one child. Every other position has one parent. The tree family

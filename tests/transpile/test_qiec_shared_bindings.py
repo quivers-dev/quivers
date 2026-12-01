@@ -31,7 +31,7 @@ SCHEME_EXECUTABLE = require_scheme()
 LENGTH = 24
 
 SHARED = f"""\
-define shared(v : Tensor[Real]([{LENGTH}])) : Real !{{}} =
+define shared(v : Real[Fin {LENGTH}]) : Real !{{}} =
     let total = fold(v, 0.5, acc -> x -> acc * acc * 0.25 + acc * 0.5 + x)
     let lift = y -> y * y + y
     return lift(total + 1.0)

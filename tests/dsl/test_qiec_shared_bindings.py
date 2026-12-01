@@ -52,7 +52,7 @@ def _body_size(module: QiecModule, name: str) -> int:
 
 def _fold_source(length: int, reads: int) -> str:
     body = " + ".join(f"acc * {0.5 / (read + 1)}" for read in range(reads))
-    return f"""define folded(xs : Tensor[Real]([{length}])) : Real !{{}} =
+    return f"""define folded(xs : Real[Fin {length}]) : Real !{{}} =
     return fold(xs, 0.25, acc -> x -> {body} + x)
 """
 
@@ -119,7 +119,7 @@ def _nested_maps(depth: int) -> str:
     expression = "xs"
     for _ in range(depth):
         expression = f"map({expression}, v -> v * 0.5 + v * 0.25)"
-    return f"""define mapped(xs : Tensor[Real]([3])) : Tensor[Real]([3]) !{{}} =
+    return f"""define mapped(xs : Real[Fin 3]) : Real[Fin 3] !{{}} =
     return {expression}
 """
 
@@ -198,7 +198,7 @@ STEPS = 50
 
 def _forward_source() -> str:
     states = ", ".join(str(state) for state in range(STATES))
-    return f"""define forward(start : Tensor[Real]([{STATES}]), transition : Tensor[Real]([{STATES}, {STATES}]), emissions : Tensor[Real]([{STEPS}, {STATES}])) : Real !{{}} =
+    return f"""define forward(start : Real[Fin {STATES}], transition : Real[Fin {STATES}, Fin {STATES}], emissions : Real[Fin {STEPS}, Fin {STATES}]) : Real !{{}} =
     return logsumexp_over(fold(emissions, start, message -> emission -> map([{states}], j -> logsumexp_over([{states}], i -> message[i] + transition[i, j]) + emission[j])), score -> score)
 """
 

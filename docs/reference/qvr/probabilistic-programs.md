@@ -14,7 +14,7 @@ and scalar parameters become value parameters of the computation.
 ```qvr
 object Row : FinSet 100
 
-program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Row [effects=[Sample, Score]]
+program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Row [effects=[Sample, Score]]
     let sigma <- sample HalfNormal(scale=1.0)
     let intercept <- sample Normal(loc=0.0, scale=5.0)
     let slope <- sample Normal(loc=0.0, scale=2.0)
@@ -70,7 +70,7 @@ observation input.
 ## Data inputs {#host-data}
 
 Optional typed parameters in the program header use QIEC types, such as
-`x : Tensor[Real]([Row])` or `index : Tensor[Int]([Row])`. Each parameter is
+`x : Real[Fin Row]` or `index : Int[Fin Row]`. Each parameter is
 in scope throughout the body, and every use must agree with its declared type.
 Declaring a parameter performs no random draw or score. In particular, the
 parameter `y` above becomes an observation because the body uses `observe y`;
@@ -79,7 +79,7 @@ An observation can also score a value bound earlier in the body:
 
 ```qvr
 object Row : FinSet 3
-program centered(raw : Tensor[Real]([Row])) : Row -> Row
+program centered(raw : Real[Fin Row]) : Row -> Row
     let y = raw - 2.0
     observe y : Row <- Normal(loc=0.0, scale=1.0)
     return y
@@ -91,6 +91,12 @@ Guides and MCMC kernels allocate no latent coordinate for `y`. The observation
 uses the same row axes, weights, and density rules as a response given from outside the
 program. It introduces no automatic change-of-variables correction; modeling
 a transformed measurement may require an explicit Jacobian score.
+
+A parameter may also be indexed by finite types, as `y : Real[Subject, Item]`, and a finite type
+names a plate wherever an object does: `let ability : Subject <- sample Normal(loc=0.0, scale=1.0)`
+draws a `Real[Subject]` in a plate named `Subject`, and `[over=T]` and `[iid_over=T]` accept a
+finite type `T`. Such a parameter takes labeled data, checked against its axes
+([Programs and data](finite-axes.md#programs-and-data)).
 
 `object Row : FinSet _` requests specialization from given checked shapes or
 direct index evidence. See [data binding and fitting](../../guides/model-data-and-fitting.md)
@@ -118,7 +124,7 @@ argument such as `Binomial(total_count=n, probs=p)` thus needs
 `n` as a runtime value, for instance `(n : Nat)`. The checker
 does not implicitly convert `[n : Nat]` into a scalar value for that call.
 
-For instance, `program model[Row : FinSet](x : Tensor[Real]([Row])) : Row -> Out`
+For instance, `program model[Row : FinSet](x : Real[Fin Row]) : Row -> Out`
 abstracts over a finite row object and receives a tensor over that object.
 `model[Rows](values)` gives the object separately from its values. A scalar
 hyperparameter, such as `scale : Real`, belongs in the runtime list even when a
@@ -154,8 +160,8 @@ A static natural number can itself index a finite plate:
 object Out : Real 1
 
 program regression[n : Nat](
-    x : Tensor[Real]([n]),
-    y : Tensor[Real]([n]),
+    x : Real[Fin n],
+    y : Real[Fin n],
 ) : n -> Out
     let slope <- sample Normal(loc=0.0, scale=1.0)
     let mean = slope * x
@@ -209,7 +215,7 @@ type is inferred from the name's uses:
 
 | Use of the data input `x` | Checked type of `x` |
 | --- | --- |
-| fills a family parameter of a draw over a plate directly, as in `Normal(loc=theta, scale=x)` or `OrderedLogistic(predictor=eta, cutpoints=x)` | one value per row: the plate's first batch axis, then one open extent per axis of the parameter, as `Tensor[Real]([6, x_extent])` for cutpoints |
+| fills a family parameter of a draw over a plate directly, as in `Normal(loc=theta, scale=x)` or `OrderedLogistic(predictor=eta, cutpoints=x)` | one value per row: the plate's first batch axis, then one open extent per axis of the parameter, as `Real[Fin 6, Fin x_extent]` for cutpoints |
 | subscripted, as in `x[i]` or `x[i, j]`, and read no other way | a table with one open extent per index, plus one per axis of a row when the gathered rows fill a vector parameter (several index vectors in one subscript select one entry per position, `x[i[n], j[n]]`) |
 | combined entry by entry with a value of known shape, as in `x * resid` | that value's shape |
 | read by a `let` that a plated `sample`, `observe`, or `marginalize` step consumes, when the surrounding types determine one batch axis | a vector over that axis |
@@ -223,7 +229,7 @@ independent copies, and its *event axes* belong to one joint value [@pyroTensorS
 The rule applies to `let` and `score` expressions alike. A data input that a reduction or a rowwise
 operation consumes, but whose shape no use fixes, as in `score s = sum(weight)`, is refused at the
 step that reads it, since nothing gives its number of entries. Declare a typed
-header parameter, such as `weight : Tensor[Real]([Item])`, to state the intended
+header parameter, such as `weight : Real[Fin Item]`, to state the intended
 extent. The extent can also be fixed by combining it
 entry by entry with a value over the intended object, or by reading it entrywise in a factor, as in
 `sum(factor i : Item in weight[i] * resid[i])`. A name whose uses fix two different shapes is
@@ -234,7 +240,7 @@ A typed group covariate preserves its group axis through a `let`, and the
 observation's `via` map pulls it back to rows. An undeclared input whose axis
 cannot be determined from its uses requires a header annotation; the compiler
 does not choose an axis because two extents happen to agree. For instance,
-declare `x : Tensor[Real]([Group])` when `let center = mu[c] + x` uses one
+declare `x : Real[Fin Group]` when `let center = mu[c] + x` uses one
 covariate per group ([grouped marginalization](#exact-marginalization)).
 
 A data input that fills a family parameter of a draw over a plate directly may also be given without the
@@ -313,9 +319,9 @@ object Row : FinSet _
 object Out : Real 1
 
 program weighted_regression(
-    x : Tensor[Real]([Row]),
-    y : Tensor[Real]([Row]),
-    w : Tensor[Real]([Row]),
+    x : Real[Fin Row],
+    y : Real[Fin Row],
+    w : Real[Fin Row],
 ) : Row -> Out
     let slope <- sample Normal(loc=0.0, scale=1.0)
     let mean = slope * x
@@ -331,7 +337,7 @@ negative infinity; its likelihood contribution has zero parameter gradient.
 The prior on `slope` retains its original score. Weights remain at the given
 scale, and the number of response rows is unchanged.
 
-An undeclared `w` is inferred as a `Tensor[Real]` over the observation's batch
+An undeclared `w` is inferred as a `Real` tensor over the observation's batch
 axes, or a scalar `Real` when there are no batch axes. An explicitly declared
 `w : Real` broadcasts one scalar over the batch axes. A tensor weight must
 match the batch shape exactly: components of one multivariate event share one
@@ -386,7 +392,7 @@ A program binds the result of a `define` computation with `<-`:
 
 <!-- compile: qiec -->
 ```qvr
-define standardize(x : Tensor[Real]([8]), location : Real, scale : Real) : Tensor[Real]([8]) !{} =
+define standardize(x : Real[Fin 8], location : Real, scale : Real) : Real[Fin 8] !{} =
     let z_score = v -> (v - location) / scale
     return map(x, z_score)
 
@@ -479,7 +485,7 @@ object Item : FinSet 3
 object Row : FinSet 6
 object Component : FinSet 2
 
-program mixture(x : Tensor[Real]([Item])) : Row -> Row
+program mixture(x : Real[Fin Item]) : Row -> Row
     let probs <- sample Dirichlet(concentration=2.0) [over=Component]
     let mean : Component <- sample Normal(loc=0.0, scale=3.0)
     marginalize z : Component <- Categorical(probs=probs) [over=Item, reduction=logsumexp]
@@ -601,8 +607,8 @@ With `init=h0`, a binding of the state's type is read as it is, and a scalar bin
 entry of a state of width one. A name not bound before the scan, or a binding of another type, is
 refused where the scan is written. Gradients reach the binding through the first position.
 
-With `outputs=all`, the checked elaboration types the binding `Tensor[H]([<input>_extent])` for a
-state of type `H`, so a state `Tensor[Real]([d])` gives `Tensor[Real]([<input>_extent, d])`. Like the
+With `outputs=all`, the checked elaboration types the binding `H[Fin <input>_extent]` for a
+state of type `H`, so a state `Real[Fin d]` gives `Real[Fin <input>_extent, Fin d]`. Like the
 final state, the sequence is a value, not a site.
 
 With `reverse=true`, the state after position $t$ is computed from the entry at $t$ and the state
@@ -653,7 +659,7 @@ A cell may also be a program, whose steps run once per position under three rule
    both runtimes with one diagnostic at the scan.
 3. **Observations.** An `observe y` in the cell observes one value per position. The scanning
    program takes the whole sequence as its observation input `y`, with the position axis first: the
-   checked elaboration types it `Tensor[A]([<input>_extent, ...])` when one position's value is
+   checked elaboration types it `A[Fin <input>_extent, Fin ...]` when one position's value is
    `A[...]`. The compiled runtime takes a batch of sequences with the position axis after the batch
    axis, `(batch, seq_len, ...)`. Entry `[:, t]` is the observation at position $t$, scored at site
    `y@t`, or at `y@(T - 1 - t)` in a reversed scan, which reaches position $t$ that many visits
@@ -893,14 +899,14 @@ nor data, and the [support matrix](../../transpile-support.md) reports it as `pa
 
 A morphism declared `[role=function]` is a learned deterministic map between continuous spaces. A
 program calls it in a `let` or `score` expression with one argument per factor of its domain, each
-a `Real` for a factor of width one or a `Tensor[Real]([width])`. A data input passed straight to it
+a `Real` for a factor of width one or a `Real[Fin width]`. A data input passed straight to it
 has the factor's type. The call elaborates to the function's network: for each hidden layer $k$, an
 affine map with weight `f_param_layer<k>_weight` and bias `f_param_layer<k>_bias` under the declared
 activation, then the output layer `f_param_weight` and `f_param_bias` under the declared output
 nonlinearity. The weights and biases are typed program inputs with the roles `weight` and `bias`,
 as a network kernel's are, so the reference machine runs the call with the compiled program's
 weights given as data. The value is `Real` for a codomain of width one and
-`Tensor[Real]([width])` otherwise, and it is bound before the expression that reads it.
+`Real[Fin width]` otherwise, and it is bound before the expression that reads it.
 
 <!-- compile: false -->
 ```qvr
@@ -927,10 +933,10 @@ and every target renders it.
 ## Sequence functions
 
 A learned function declared with `param_source=self_attention` or `param_source=positions(N)` reads
-a whole sequence. A program calls it in a `let` with one argument, a table `Tensor[Real]([T, d])`
+a whole sequence. A program calls it in a `let` with one argument, a table `Real[Fin T, Fin d]`
 whose row width $d$ is the width of its domain and whose length $T$ is any extent, open or fixed. A
-data input passed straight to it is a table `Tensor[Real]([<name>_extent, d])`. The value is the
-table `Tensor[Real]([T, m])` for a codomain of width $m$.
+data input passed straight to it is a table `Real[Fin <name>_extent, Fin d]`. The value is the
+table `Real[Fin T, Fin m]` for a codomain of width $m$.
 
 <!-- compile: false -->
 ```qvr

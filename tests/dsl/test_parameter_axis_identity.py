@@ -13,7 +13,7 @@ from quivers.diagnostics import prediction_grid
 SOURCE = """object Row:FinSet 3
 object Other:FinSet 3
 object Out:Real 1
-program p(x:Tensor[Real]([Row]),w:Tensor[Real]([Other]),y:Tensor[Real]([Row])):Row->Out
+program p(x:Real[Fin Row],w:Real[Fin Other],y:Real[Fin Row]):Row->Out
     let b <- sample Normal(loc=0.0,scale=1.0)
     let shift=sum(w)
     let mu=b*x+shift
@@ -64,14 +64,14 @@ def test_equal_closed_extents_do_not_align_grid_columns_or_replace_globals():
 
 def test_multi_axis_headers_keep_each_named_closed_axis_in_authored_order():
     source = SOURCE.replace(
-        "x:Tensor[Real]([Row])", "x:Tensor[Real]([Other,Row])"
+        "x:Real[Fin Row]", "x:Real[Fin Other, Fin Row]"
     ).replace("let mu=b*x+shift", "let mu=shift")
     entry = lower_qvr_to_qiec(parse(source)).entries[0]
     assert next(p for p in entry.parameters if p.name == "x").axes == ("Other", "Row")
 
 
 def test_unnamed_closed_axes_require_unique_existing_extent_proof():
-    ambiguous = SOURCE.replace("x:Tensor[Real]([Row])", "x:Tensor[Real]([3])")
+    ambiguous = SOURCE.replace("x:Real[Fin Row]", "x:Real[Fin 3]")
     entry = lower_qvr_to_qiec(parse(ambiguous)).entries[0]
     assert next(p for p in entry.parameters if p.name == "x").axes == ("axis0",)
     unique = ambiguous.replace("object Other:FinSet 3", "object Other:FinSet 4")
@@ -93,4 +93,4 @@ def test_lsp_checked_contract_preserves_closed_nominal_axes_and_authored_hover()
         "y": ("Row",),
     }
     hover = _render_hover(document, "w", line=5, col=20)
-    assert hover is not None and "Tensor[Real]([Other])" in hover
+    assert hover is not None and "Real[Fin Other]" in hover

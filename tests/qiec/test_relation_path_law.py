@@ -26,7 +26,7 @@ from tests.qiec.test_relation_runtime import _request
 
 
 def _module(capacity=4):
-    trace = f"(Int * Int * Tensor[Int]([{capacity}]))"
+    trace = f"(Int * Int * Int[Fin {capacity}])"
     source = f"""
 instance random : Random
 

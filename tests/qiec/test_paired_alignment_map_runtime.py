@@ -74,12 +74,12 @@ def _module(request):
     f, a = len(request.graph.factors), request.arc_capacity
     g = len(request.solver.groups)
     common = (
-        f"String * String * Bool * Tensor[Int]([{v}, {k}]) "
-        f"* Tensor[Int]([{v}]) * Tensor[String]([4, 2]) * Bool * Bool * Tensor[Int]([5])"
+        f"String * String * Bool * Int[Fin {v}, Fin {k}] "
+        f"* Int[Fin {v}] * String[Fin 4, Fin 2] * Bool * Bool * Int[Fin 5]"
     )
     report = (
-        f"({common} * Tensor[Int]([{f}, 3]) * Tensor[Int]([{f}, {a}]) "
-        f"* Tensor[String]([{f}, 2]) * Tensor[Int]([{g}, 2]))"
+        f"({common} * Int[Fin {f}, Fin 3] * Int[Fin {f}, Fin {a}] "
+        f"* String[Fin {f}, Fin 2] * Int[Fin {g}, Fin 2])"
     )
     name = request.handler_name
     program = (

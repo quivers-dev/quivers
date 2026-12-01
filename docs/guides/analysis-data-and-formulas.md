@@ -631,7 +631,7 @@ and complex columns are rejected. The evaluated response and weight rows must
 remain aligned; missing model values that would drop weighted rows raise an
 error. Prepare a common set of rows before fitting. The read-only column is
 retained in `Formula.modifiers.weights` and its lens complement. Emitted QVR
-declares a checked `Tensor[Real]([Resp])` input and attaches
+declares a checked `Real[Fin Resp]` input and attaches
 `[weights=formula_weights]` to the response observation, with no weight
 coefficient or prior.
 
@@ -684,7 +684,7 @@ retain the chosen covariance.
 Numeric transforms and categorical slope contrasts retain their
 evaluated design columns, including when the corresponding fixed slope is absent.
 The generated runtime telescope declares each group index array as
-`Tensor[Int]([Resp])`.
+`Int[Fin Resp]`.
 
 ### Known covariance between grouping levels
 
@@ -1162,7 +1162,7 @@ program = """object Trial : FinSet 6
 object Res : FinSet 3
 object Val : Real 1
 
-program around(trial_idx : Tensor[Int]([Trial])) : Trial -> Val
+program around(trial_idx : Int[Fin Trial]) : Trial -> Val
     let res_logits <- sample Normal(loc=0.0, scale=1.0) [over=Res]
     let noise <- sample Beta(concentration1=1.0, concentration0=20.0)
     let res_probs = softmax(res_logits)

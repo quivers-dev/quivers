@@ -299,7 +299,7 @@ read the computation's parameters and may call one another recursively:
 
 <!-- compile: qiec -->
 ```qvr
-define clipped_sum(xs : Tensor[Real]([3]), bound : Real) : Real !{} =
+define clipped_sum(xs : Real[Fin 3], bound : Real) : Real !{} =
     let total = fold(xs, 0.0, acc -> x -> acc + clip(x))
     return total
 where

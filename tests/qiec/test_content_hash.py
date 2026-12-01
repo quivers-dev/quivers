@@ -405,13 +405,13 @@ def test_a_non_finite_float_has_no_core_form() -> None:
 
 
 CLOSURES = """\
-define fold_steps(xs : Tensor[Real]([3]), init : Real, step : Real * Real -> Real !{}) : Real !{} =
+define fold_steps(xs : Real[Fin 3], init : Real, step : Real * Real -> Real !{}) : Real !{} =
     let a <- step(init, xs[0])
     let b <- step(a, xs[1])
     let c <- step(b, xs[2])
     return c
 
-define scaled_sum(xs : Tensor[Real]([3]), scale : Real) : Real !{} =
+define scaled_sum(xs : Real[Fin 3], scale : Real) : Real !{} =
     let total <- fold_steps(xs, 0.0, p -> p[0] + scale * p[1])
     return total
 """

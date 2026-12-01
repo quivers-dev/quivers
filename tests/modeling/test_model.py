@@ -13,7 +13,7 @@ from quivers.modeling import MCMCMethod, Model, VariationalMethod
 
 SOURCE = """object Row : FinSet _
 object Out : Real 1
-program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
@@ -25,8 +25,8 @@ export regression
 def test_schema_is_available_before_binding_and_preserves_types():
     model = Model(SOURCE)
     assert model.schema.describe() == {
-        "x": {"role": "data", "type": "Tensor[Real]([Row])"},
-        "y": {"role": "observation", "type": "Tensor[Real]([Row])"},
+        "x": {"role": "data", "type": "Real[Fin Row]"},
+        "y": {"role": "observation", "type": "Real[Fin Row]"},
     }
     assert copy.copy(model.schema) == model.schema
     assert model.schema.entry.parameters[0].type == model.schema.types["x"]
@@ -35,7 +35,7 @@ def test_schema_is_available_before_binding_and_preserves_types():
 def test_declarations_roundtrip():
     emitted = module_to_source(parse(SOURCE))
     assert module_to_source(parse(emitted)) == emitted
-    assert "x : Tensor[Real]([Row])" in emitted
+    assert "x : Real[Fin Row]" in emitted
 
 
 def test_inferred_size_matches_explicit_program_and_analytic_joint():
@@ -60,8 +60,8 @@ def test_inferred_size_matches_explicit_program_and_analytic_joint():
 def test_model_rebinds_independently(count):
     model = Model(SOURCE)
     bound = model.bind({"x": torch.ones(count), "y": torch.zeros(count)})
-    assert bound.schema.describe()["x"]["type"] == f"Tensor[Real]([{count}])"
-    assert model.schema.describe()["x"]["type"] == "Tensor[Real]([Row])"
+    assert bound.schema.describe()["x"]["type"] == f"Real[Fin {count}]"
+    assert model.schema.describe()["x"]["type"] == "Real[Fin Row]"
 
 
 def test_conflicting_size_evidence_fails_before_fit():
@@ -99,7 +99,7 @@ def test_missing_and_extra_inputs_fail():
 
 def test_implicit_data_uses_same_schema_without_separate_name_list():
     model = Model(
-        SOURCE.replace("(x : Tensor[Real]([Row]), y : Tensor[Real]([Row]))", "")
+        SOURCE.replace("(x : Real[Fin Row], y : Real[Fin Row])", "")
     )
     bound = model.bind({"x": torch.ones(3), "y": torch.zeros(3)})
     assert set(bound.schema.types) == {"x", "y"}
@@ -116,20 +116,20 @@ export m
 """
     with pytest.raises(QiecDiagnosticError, match="nothing fixes its shape"):
         Model(source)
-    typed = source.replace("program m :", "program m(external : Tensor[Real]([3])) :")
+    typed = source.replace("program m :", "program m(external : Real[Fin 3]) :")
     bound = Model(typed).bind({"external": torch.ones(3)})
     torch.testing.assert_close(bound.trace().output, torch.tensor(3.0))
 
 
 def test_declaration_conflicting_with_use_fails_at_compile_time():
     with pytest.raises(QiecDiagnosticError):
-        Model(SOURCE.replace("y : Tensor[Real]", "y : Tensor[Int]"))
+        Model(SOURCE.replace("y : Real[", "y : Int["))
 
 
 def test_duplicate_data_declaration_fails_at_compile_time():
     source = SOURCE.replace(
-        "x : Tensor[Real]([Row])",
-        "x : Tensor[Real]([Row]), x : Tensor[Real]([Row])",
+        "x : Real[Fin Row]",
+        "x : Real[Fin Row], x : Real[Fin Row]",
     )
     with pytest.raises(QiecDiagnosticError, match="duplicate program parameter"):
         Model(source)
@@ -187,12 +187,12 @@ def test_binding_preserves_data_gradients_and_cpu_rng():
 
 def test_observation_alone_infers_rows():
     source = (
-        SOURCE.replace("(x : Tensor[Real]([Row]), y : Tensor[Real]([Row]))", "")
+        SOURCE.replace("(x : Real[Fin Row], y : Real[Fin Row])", "")
         .replace("    let mu = b * x\n", "")
         .replace("loc=mu", "loc=b")
     )
     bound = Model(source).bind({"y": torch.zeros(5)})
-    assert bound.schema.describe()["y"]["type"] == "Tensor[Real]([5])"
+    assert bound.schema.describe()["y"]["type"] == "Real[Fin 5]"
 
 
 def test_ragged_shape_has_named_error():
@@ -217,17 +217,17 @@ def test_group_index_range_infers_smallest_zero_based_space():
         {"group_idx": torch.tensor([0, 0, 2]), "y": torch.zeros(3)}
     )
     assert bound.trace().sites["a"].value.numel() == 3
-    assert bound.schema.describe()["group_idx"]["type"] == "Tensor[Int]([3])"
+    assert bound.schema.describe()["group_idx"]["type"] == "Int[Fin 3]"
 
 
 def test_matrix_shape_infers_two_finite_extents():
     source = (
         SOURCE.replace("object Out", "object Feature : FinSet _\nobject Out")
-        .replace("x : Tensor[Real]([Row])", "x : Tensor[Real]([Row, Feature])")
+        .replace("x : Real[Fin Row]", "x : Real[Fin Row, Fin Feature]")
         .replace("b * x", "b * sum(x)")
     )
     bound = Model(source).bind({"x": torch.ones(3, 2), "y": torch.zeros(3)})
-    assert bound.schema.describe()["x"]["type"] == "Tensor[Real]([3, 2])"
+    assert bound.schema.describe()["x"]["type"] == "Real[Fin 3, Fin 2]"
     point = torch.tensor([0.25])
     expected = torch.distributions.Normal(0.0, 1.0).log_prob(point) + 3 * (
         torch.distributions.Normal(2 * point, 1.0).log_prob(torch.tensor(0.0))
@@ -237,7 +237,7 @@ def test_matrix_shape_infers_two_finite_extents():
 
 def test_exact_group_extent_must_contain_all_external_indices():
     source = GROUPED.replace(
-        "program grouped :", "program grouped(table : Tensor[Real]([Group])) :"
+        "program grouped :", "program grouped(table : Real[Fin Group]) :"
     )
     with pytest.raises(CompileError, match="Group.*indices.*group_idx"):
         Model(source).bind(
@@ -301,7 +301,7 @@ def test_template_object_substitution_preserves_declared_data_types():
     source = """object Row : FinSet 3
 object Group : FinSet 2
 object Out : Real 1
-program grouped[G : FinSet](group_idx : Tensor[Int]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program grouped[G : FinSet](group_idx : Int[Fin Row], y : Real[Fin Row]) : Row -> Out
     let a : G <- sample Normal(loc=0.0, scale=1.0)
     let mu = a[group_idx]
     observe y : Row <- Normal(loc=mu, scale=1.0)
@@ -311,7 +311,7 @@ export grouped
     data = {"group_idx": torch.tensor([0, 1, 0]), "y": torch.zeros(3)}
     model = Model(source)
     bound = model.bind(data, parameters={"G": "Group"})
-    assert bound.schema.describe()["group_idx"]["type"] == "Tensor[Int]([3])"
+    assert bound.schema.describe()["group_idx"]["type"] == "Int[Fin 3]"
     assert bound.trace().sites["a"].value.numel() == 2
     invalid = {**data, "group_idx": torch.tensor([0, 2, 0])}
     with pytest.raises(ValueError, match="index datum.*group_idx"):
@@ -360,7 +360,7 @@ export m
 def test_python_template_boundary_rejects_untyped_scalar_arguments(invalid):
     source = (
         SOURCE.replace("FinSet _", "FinSet 3")
-        .replace("(x : Tensor[Real]([Row]), y : Tensor[Real]([Row]))", "")
+        .replace("(x : Real[Fin Row], y : Real[Fin Row])", "")
         .replace("program regression :", "program regression(scale : Real) :")
     )
     data = {"x": torch.ones(3), "y": torch.zeros(3)}
@@ -377,7 +377,7 @@ def test_python_template_boundary_rejects_untyped_scalar_arguments(invalid):
 def test_python_template_boundary_checks_natural_arguments(invalid):
     source = (
         SOURCE.replace("FinSet _", "FinSet 3")
-        .replace("(x : Tensor[Real]([Row]), y : Tensor[Real]([Row]))", "")
+        .replace("(x : Real[Fin Row], y : Real[Fin Row])", "")
         .replace("program regression :", "program regression(count : Nat) :")
     )
     with pytest.raises(TypeError, match="parameter 'count'"):
@@ -388,7 +388,7 @@ def test_python_template_boundary_accepts_numpy_numbers():
     import numpy as np
 
     source = SOURCE.replace("FinSet _", "FinSet 3").replace(
-        "(x : Tensor[Real]([Row]), y : Tensor[Real]([Row]))", ""
+        "(x : Real[Fin Row], y : Real[Fin Row])", ""
     )
     real = source.replace("program regression :", "program regression(scale : Real) :")
     natural = source.replace(
@@ -424,7 +424,7 @@ def test_scanned_observations_bind_at_checked_shape_and_fit_all_positions():
 
 
 def test_boolean_observations_require_boolean_values_before_inference():
-    source = SOURCE.replace("y : Tensor[Real]", "y : Tensor[Bool]").replace(
+    source = SOURCE.replace("y : Real[", "y : Bool[").replace(
         "observe y : Row <- Normal(loc=mu, scale=1.0)",
         "observe y : Row <- Bernoulli(logits=mu)",
     )

@@ -68,12 +68,12 @@ before writing it. The converter changes the released syntax; it does not
 infer additional model inputs or invent type annotations.
 
 An earlier, unreleased feature-branch draft used body declarations such as
-`data x : Tensor[Real]([Row])`. This form was not part of released 0.64.2.
+`data x : Real[Fin Row]`. This form was not part of released 0.64.2.
 For source written against that draft, move the annotation into the runtime
 header:
 
 ```text
-program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
     ...
     observe y : Row <- Normal(loc=mean, scale=1.0)
     ...

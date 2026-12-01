@@ -54,22 +54,27 @@ from quivers.qiec.content_hash import (
     content_digest,
     tagged_digest,
 )
-from quivers.qiec.entries import HostValue, invoke_entry
+from quivers.qiec.entries import (
+    HostValue,
+    aligned_arguments,
+    aligned_data,
+    invoke_entry,
+)
 from quivers.qiec.execution import RuntimeConfiguration
 from quivers.qiec.module import QiecModule
 from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.serialization import JsonValue
 
 
-class _ArrayLike(Protocol):
+class ArrayLike(Protocol):
     """A value that exposes an array view, such as a NumPy array."""
 
-    def __array__(self) -> _ArrayLike:
+    def __array__(self) -> ArrayLike:
         """The value as an array.
 
         Returns
         -------
-        _ArrayLike
+        ArrayLike
             The array view.
         """
         ...
@@ -83,7 +88,7 @@ type ExternalValue = (
     | str
     | torch.Tensor
     | dx.Model
-    | _ArrayLike
+    | ArrayLike
     | Sequence[ExternalValue]
     | Mapping[str, ExternalValue]
 )
@@ -626,6 +631,9 @@ class FitCache:
             portable contract.
         KeyError
             If the module has no entry or computation of that name.
+        ExecutionFailure
+            With code ``qiec-run-data`` if labeled data does not match the
+            axes of its parameter's type.
         """
         if seed is None:
             raise FitCacheError(
@@ -640,6 +648,12 @@ class FitCache:
             )
         content = ModuleContent(module)
         program = next((entry for entry in module.entries if entry.name == name), None)
+        # Labeled data keys the run by its entries in the canonical order its
+        # type fixes, so the order its rows were given in never changes the key.
+        if program is None:
+            arguments = aligned_arguments(module, name, arguments)
+        elif data:
+            data = aligned_data(module, name, data)
         declaration = content.hashes.declaration(
             "entry" if program is not None else "computation", name
         )
@@ -782,6 +796,7 @@ class FitCache:
 
 
 __all__ = [
+    "ArrayLike",
     "CachedRun",
     "FitCache",
     "FitCacheError",

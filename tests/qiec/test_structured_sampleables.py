@@ -161,10 +161,10 @@ def _module(*, table: bool = False) -> QiecModule:
     if table:
         source = source.replace(
             "-> LogWeight [coverage=total, implementation=foreign]",
-            "-> Tensor[LogWeight]([2]) [coverage=total, implementation=foreign]",
+            "-> LogWeight[Fin 2] [coverage=total, implementation=foreign]",
         ).replace(
             "define integrate(law : Sampleable[Meaning], response : Real) : LogWeight",
-            "define integrate(law : Sampleable[Meaning], response : Real) : Tensor[LogWeight]([2])",
+            "define integrate(law : Sampleable[Meaning], response : Real) : LogWeight[Fin 2]",
         )
     module = load_source(source).qiec
     assert isinstance(module, QiecModule)

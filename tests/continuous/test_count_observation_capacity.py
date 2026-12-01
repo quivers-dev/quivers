@@ -272,7 +272,7 @@ def test_checked_source_preserves_original_count_until_capacity_validation(
     from quivers.modeling import Model
 
     source = f"""object Out : Real 1
-program count[n: Nat](y: Tensor[Int]([n])): n -> Out
+program count[n: Nat](y: Int[Fin n]): n -> Out
     let theta <- sample Normal(loc=0.0, scale=1.0)
     observe y: n <- {family}({arguments})
     return theta

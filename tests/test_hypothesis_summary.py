@@ -265,7 +265,7 @@ def test_complex_inputs_refused_and_empty_probability_axis_supported():
 def test_actual_fits_reuse_retained_draws_without_sampling_or_rng_changes(backend):
     if backend == "source":
         model = Model("""object Out : Real 1
-program p[n:Nat](x:Tensor[Real]([n]),y:Tensor[Real]([n])) : n -> Out
+program p[n:Nat](x:Real[Fin n],y:Real[Fin n]) : n -> Out
     let a <- sample Normal(loc=0.0,scale=1.0)
     observe y : n <- Normal(loc=a,scale=1.0)
     return a

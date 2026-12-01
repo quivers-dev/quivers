@@ -38,7 +38,7 @@ explicitly or inferred is independent of that distinction. The
 program inputs to constructors, effects, handlers, and family indices.
 
 The built-in value types are `Unit`, `Bool`, `Int`, `Real`, `String`, `LogWeight`,
-`Tensor[A]([d1, ...])`, `Sampleable[A]`, and `Site[A]`. A
+`A[Fin d1, Fin ...]`, `Sampleable[A]`, and `Site[A]`. A
 [product type](../../guides/core.md#productset-and-coproductset) is written `A * B`. A tuple value
 is written `(a, b)`, and `pair[0]` and `pair[1]` project its components.
 Record types `{l : A, m : B}`, variant types `<l : A, m>`, and function types `A -> B !{e}` are
@@ -71,8 +71,8 @@ an exact shape relation, rather than adding runtime integer values:
 <!-- compile: qiec -->
 ```qvr
 define keep_padded[n : Nat](
-    x : Tensor[Real]([nat_add(n, 1)]),
-) : Tensor[Real]([nat_add(1, n)]) !{} =
+    x : Real[Fin nat_add(n, 1)],
+) : Real[Fin nat_add(1, n)] !{} =
     return x
 ```
 
@@ -472,8 +472,10 @@ source is refused where the binder is written, as in
 Names that contain or capitalize a reserved word (`units`, `Unit`, `is_true`) are ordinary names,
 and so is `in`, which is a keyword only between a factor's binders and its body.
 
-List literals build tensors. `[1, 2, 3]` has integer elements, `[1.0, 2.0, 3.0]` has real
-elements, and nested lists add dimensions. A distribution family application builds a `Sampleable`
+List literals build tensors over positional axes. `[1, 2, 3]` is an `Int[Fin 3]`,
+`[1.0, 2.0, 3.0]` a `Real[Fin 3]`, and nested lists add axes. A tensor whose axes are finite types,
+such as `Real[World]`, is built by tabulation and read by value
+([Tensors indexed by finite types](finite-axes.md)). A distribution family application builds a `Sampleable`
 value, `site("x")` builds a typed site, and `log_prob(distribution, value)` returns a `LogWeight`.
 `log_mass(distribution)` returns its total log mass without introducing
 a scoring effect; raw restrictions retain their mass until explicitly

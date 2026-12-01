@@ -380,7 +380,7 @@ class Gather(QiecModel):
     value
         The tensor selected from.
     index
-        An ``Int`` selecting one slice, or a ``Tensor[Int]`` selecting a
+        An ``Int`` selecting one slice, or an ``Int`` tensor selecting a
         slice per entry.
     result_type
         The selection's type: the slice type for an integer index, or
@@ -401,7 +401,7 @@ class WeightSum(QiecModel):
     Parameters
     ----------
     value
-        A ``Tensor[LogWeight]`` of any shape, or a ``LogWeight``.
+        A ``LogWeight`` tensor of any shape, or a ``LogWeight``.
     tag
         The serialization discriminator; always ``"weight_sum"``.
     """
@@ -416,13 +416,13 @@ class SegmentSum(QiecModel):
     Parameters
     ----------
     value
-        A ``Tensor[LogWeight]([n])``.
+        A ``LogWeight[Fin n]``.
     index
-        A ``Tensor[Int]([n])`` naming each entry's group.
+        A ``Int[Fin n]`` naming each entry's group.
     groups
         The number of groups, an index term of the nat sort.
     result_type
-        ``Tensor[LogWeight]([groups])``.
+        ``LogWeight[Fin groups]``.
     tag
         The serialization discriminator; always ``"segment_sum"``.
     """
@@ -440,7 +440,7 @@ class KernelMatrix(QiecModel):
     Parameters
     ----------
     inputs
-        A ``Tensor[Real]([n])`` of locations.
+        A ``Real[Fin n]`` of locations.
     kernel
         The kernel's name; ``"rbf"`` is the squared-exponential kernel.
     length_scale
@@ -448,7 +448,7 @@ class KernelMatrix(QiecModel):
     jitter
         The diagonal added for numerical positive definiteness.
     result_type
-        ``Tensor[Real]([n, n])``.
+        ``Real[Fin n, Fin n]``.
     tag
         The serialization discriminator; always ``"kernel_matrix"``.
     """
@@ -593,7 +593,7 @@ class Comprehension(QiecModel):
     body
         The entry at each index.
     result_type
-        ``Tensor[T]([extent])`` for the body's type ``T``, or, when the
+        ``T[Fin extent]`` for the body's type ``T``, or, when the
         body is itself a tensor, the tensor with ``extent`` prepended.
     tag
         The serialization discriminator; always ``"comprehension"``.
@@ -688,12 +688,12 @@ class AffineMap(QiecModel):
     Parameters
     ----------
     weight
-        A ``Tensor[Real]([total_rows, columns])``.
+        A ``Real[Fin total_rows, Fin columns]``.
     bias
-        A ``Tensor[Real]([total_rows])``.
+        A ``Real[Fin total_rows]``.
     sources
         The conditioning row's factors in order, each a ``Real`` or a
-        ``Tensor[Real]([width])``.
+        ``Real[Fin width]``.
     row_offset
         The first row of the head's block.
     rows
@@ -701,7 +701,7 @@ class AffineMap(QiecModel):
     transform
         ``"identity"``, ``"exp"``, or ``"exp_floor"``.
     result_type
-        ``Tensor[Real]([rows])``, or ``Real`` for a one-row head.
+        ``Real[Fin rows]``, or ``Real`` for a one-row head.
     tag
         The serialization discriminator; always ``"affine_map"``.
     """
@@ -728,7 +728,7 @@ class TableMap(QiecModel):
     Parameters
     ----------
     table
-        A ``Tensor[Real]([entries, total_rows])``.
+        A ``Real[Fin entries, Fin total_rows]``.
     index
         An ``Int`` naming the row, the element of the domain.
     row_offset
@@ -738,7 +738,7 @@ class TableMap(QiecModel):
     transform
         ``"identity"``, ``"exp"``, or ``"exp_floor"``.
     result_type
-        ``Tensor[Real]([rows])``, or ``Real`` for a one-column head.
+        ``Real[Fin rows]``, or ``Real`` for a one-column head.
     tag
         The serialization discriminator; always ``"table_map"``.
     """

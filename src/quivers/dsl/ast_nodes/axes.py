@@ -14,7 +14,12 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
-from quivers.dsl.ast_nodes.qiec import QiecIndexExpr, QiecTypeExpr
+from quivers.dsl.ast_nodes.qiec import (
+    QiecIndexExpr,
+    QiecTypeApplication,
+    QiecTypeExpr,
+    QiecTypeName,
+)
 
 
 class QiecFinType(QiecTypeExpr):
@@ -142,7 +147,37 @@ class LetExprReduction(LetExprNode):
     kind: Literal["let_expr_reduction"] = "let_expr_reduction"
 
 
+def fin_tensor(
+    element: QiecTypeExpr, extents: tuple[QiecIndexExpr, ...]
+) -> QiecTypeExpr:
+    """The positional tensor type ``element[Fin e1, ..., Fin ek]``.
+
+    Parameters
+    ----------
+    element : QiecTypeExpr
+        The element type.
+    extents : tuple[QiecIndexExpr, ...]
+        One extent per axis, outermost first.
+
+    Returns
+    -------
+    QiecTypeExpr
+        The application ``E[Fin e1, ...]`` for a named element type, the
+        tensor type ``(E)[Fin e1, ...]`` for any other.
+    """
+    axes = tuple(QiecFinType(extent=extent) for extent in extents)
+    if isinstance(element, QiecTypeName):
+        return QiecTypeApplication(
+            constructor=element.name,
+            static_arguments=axes,
+            line=element.line,
+            col=element.col,
+        )
+    return QiecTensorType(element=element, axes=axes)
+
+
 __all__ = [
+    "fin_tensor",
     "LetAxisBinder",
     "LetExprReduction",
     "LetExprTabulation",

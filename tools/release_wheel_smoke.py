@@ -186,13 +186,13 @@ define entry() : Bool !{} =
         symbolic = (
             path.read_text()
             .replace("FinSet 4", "FinSet _")
-            .replace("program prog :", "program prog(y : Tensor[Real]([Obs])) :")
+            .replace("program prog :", "program prog(y : Real[Fin Obs]) :")
         )
         model = Model(symbolic)
         bound = model.bind({"y": torch.tensor([0.1, 0.2, 0.3, 0.4])})
         if bound.schema.describe()["y"] != {
             "role": "observation",
-            "type": "Tensor[Real]([4])",
+            "type": "Real[Fin 4]",
         }:
             raise SystemExit("installed-wheel model lost its specialized data contract")
         recorded = bound.trace({"a": torch.tensor([0.5])})
@@ -203,7 +203,7 @@ define entry() : Bool !{} =
             raise SystemExit("installed-wheel model trace returned an invalid result")
         dependent = Model(
             "object Out : Real 1\n"
-            "program dependent[n : Nat](count : Nat, y : Tensor[Real]([n])) : n -> Out\n"
+            "program dependent[n : Nat](count : Nat, y : Real[Fin n]) : n -> Out\n"
             "    let a <- sample Normal(loc=0.0, scale=1.0)\n"
             "    let mean = a + count\n"
             "    observe y : n <- Normal(loc=mean, scale=1.0)\n"
@@ -214,7 +214,7 @@ define entry() : Bool !{} =
         bound = dependent.bind(dependent_data)
         if bound.schema.describe()["count"].get("constraint") != "nonnegative":
             raise SystemExit("installed-wheel model lost its runtime Nat constraint")
-        if bound.schema.describe()["y"]["type"] != "Tensor[Real]([3])":
+        if bound.schema.describe()["y"]["type"] != "Real[Fin 3]":
             raise SystemExit("installed-wheel model did not infer its static extent")
         if not torch.isfinite(bound.trace({"a": torch.zeros(1)}).log_joint).all():
             raise SystemExit(
@@ -228,7 +228,7 @@ define entry() : Bool !{} =
             raise SystemExit("installed-wheel runtime accepted a negative Nat input")
 
     count_source = """object Row : FinSet _
-program counts(trials: Tensor[Int]([Row]), p: Real, y: Tensor[Int]([Row])) : Row -> Row
+program counts(trials: Int[Fin Row], p: Real, y: Int[Fin Row]) : Row -> Row
     observe y : Row <- ZeroInflatedBinomial(zero_prob=0.25, total_count=trials, probs=p)
     return y
 export counts

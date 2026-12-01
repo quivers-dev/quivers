@@ -133,7 +133,7 @@ PRODUCTION_QUERY = (
 def test_computed_tokens_feed_a_weighted_response_and_its_gradients() -> None:
     """A checked tokenizer selects the sentence before exactly one outcome query."""
     producer = """\
-define choose_tokens(use_x : Bool) : Tensor[String]([2]) !{} =
+define choose_tokens(use_x : Bool) : String[Fin 2] !{} =
     if use_x then
         return ["x", "y"]
     else
@@ -142,7 +142,7 @@ define choose_tokens(use_x : Bool) : Tensor[String]([2]) !{} =
     query = PRODUCTION_QUERY.replace(
         "program example : Token -> Result\n"
         "    let p <- sample Dirichlet(concentration=[2.0, 3.0])",
-        "program example(p : Tensor[Real]([2]), use_x : Bool) : Token -> Result\n"
+        "program example(p : Real[Fin 2], use_x : Bool) : Token -> Result\n"
         "    let sentence <- choose_tokens(use_x)",
     )
     source = PRODUCTION_GRAMMAR + "\n" + producer + "\n" + query
@@ -204,7 +204,7 @@ def test_computed_tokens_reuse_a_symbolic_sentence_extent() -> None:
         + "\n"
         + QUERY[: QUERY.index("program example")]
         + """
-program generic[n : Nat](given : Tensor[String]([n])) : Token -> Result
+program generic[n : Nat](given : String[Fin n]) : Token -> Result
     let sentence = given
     let outcomes = parse_outcomes(Mix, sentence, "form")
     let answer <- mixture(outcomes, a, b)
@@ -242,12 +242,12 @@ export generic
         (
             '    let sentence = [1, 2]\n    let result = parse_outcomes(Mix, sentence, "form")\n',
             "qiec-deduction-outcomes",
-            "rank-one Tensor",
+            "rank-one String tensor",
         ),
         (
             '    let sentence = [["x", "y"]]\n    let result = parse_outcomes(Mix, sentence, "form")\n',
             "qiec-deduction-outcomes",
-            "rank-one Tensor",
+            "rank-one String tensor",
         ),
         (
             '    let result = parse_outcomes(Mix, ["x", "y"], "form")\n',

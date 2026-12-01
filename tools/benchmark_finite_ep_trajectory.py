@@ -27,7 +27,7 @@ from tests.evidence.counters import measure, memory
 
 _MODULE = "finite_ep_trajectory"
 _DAMPING = 0.5
-_REPORT = "(String * String * Int * Bool * Real * Bool * Tensor[LogWeight]([{width}]) * Tensor[Int]([3]))"
+_REPORT = "(String * String * Int * Bool * Real * Bool * LogWeight[Fin {width}] * Int[Fin 3])"
 type _Word = tuple[int, ...]
 type _Work = tuple[int, int, int]
 type _Forward = Callable[[], tuple[torch.Tensor, _Work]]

@@ -40,7 +40,7 @@ decoder D : Tiny [depth=1, max_candidates=2]
 
 instance random : Random
 
-define draw(code : Tensor[Real]([2])) : Tiny.Term !{random} =
+define draw(code : Real[Fin 2]) : Tiny.Term !{random} =
     let law <- D.law(code)
     perform random.sample[Tiny.Term](site("decoded"), law)
 
@@ -51,14 +51,14 @@ define encode(point : Tiny.Term) : Real !{} =
         Blue =>
             return 4.0
 
-define density(code : Tensor[Real]([2]), point : Tiny.Term) : LogWeight !{} =
+define density(code : Real[Fin 2], point : Tiny.Term) : LogWeight !{} =
     let law <- D.law(code)
     return log_prob(law, point)
 
 object Input : FinSet 1
 object Out : Real 1
 
-program measure(code : Tensor[Real]([2])) : Input -> Out
+program measure(code : Real[Fin 2]) : Input -> Out
     let term <- draw(code)
     let response <- encode(term)
     observe y <- Normal(loc=response, scale=1.0)

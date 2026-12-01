@@ -77,7 +77,7 @@ def _catalog(factory=None):
 SOURCE = """object Row:FinSet _
 object One:FinSet 1
 object Out:Real 1
-program p(y:Tensor[Real]([Row])) : One -> Out
+program p(y:Real[Fin Row]) : One -> Out
     let b <- sample Normal(loc=0.0,scale=1.0)
     let tilt = 0.9 * tanh(b)
     observe y:Row <- UserTilted(tilt=tilt)
@@ -207,7 +207,7 @@ def test_dependent_vector_geometry_checks_exact_event_extents():
 object K:FinSet 3
 object One:FinSet 1
 object Out:Real 1
-program p(loc:Tensor[Real]([Row,K]), chol:Tensor[Real]([K,K]), y:Tensor[Real]([Row,K])) : One -> Out
+program p(loc:Real[Fin Row, Fin K], chol:Real[Fin K, Fin K], y:Real[Fin Row, Fin K]) : One -> Out
     let b <- sample Normal(loc=0.0,scale=1.0)
     observe y:Row <- UserVector(loc=loc,scale_tril=chol)[over=K]
     return b

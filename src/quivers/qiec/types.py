@@ -1142,7 +1142,7 @@ def render_static(term: StaticArgument) -> str:
         and term.constructor.id == _TENSOR_ID
         and len(term.arguments) == 2
         and isinstance(term.arguments[1], ShapeIndex)
-        and any(isinstance(item, AxisExtent) for item in term.arguments[1].dimensions)
+        and term.arguments[1].dimensions
     ):
         element = term.arguments[0]
         rendered = render_static(element)

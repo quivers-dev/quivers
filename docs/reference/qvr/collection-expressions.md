@@ -19,8 +19,8 @@ All five operations run along the leading axis. In the function position of `map
 `logsumexp_over`, and `traverse`, a lambda may be replaced by any
 [function value](records-variants-and-functions.md#function-types-and-values): a parameter or local
 of function type, or the name of a computation with no static arguments
-([Function values](#function-values)). If `xs` has type `Tensor[A]([n, d])` and the lambda
-returns `Tensor[B]([k])`, then `map` and `traverse` return `Tensor[B]([n, k])`.
+([Function values](#function-values)). If `xs` has type `A[Fin n, Fin d]` and the lambda
+returns `B[Fin k]`, then `map` and `traverse` return `B[Fin n, Fin k]`.
 
 ## Pure map
 
@@ -28,7 +28,7 @@ returns `Tensor[B]([k])`, then `map` and `traverse` return `Tensor[B]([n, k])`.
 
 <!-- compile: qiec -->
 ```qvr
-define standardized(xs : Tensor[Real]([3]), center : Real, scale : Real) : Tensor[Real]([3]) !{} =
+define standardized(xs : Real[Fin 3], center : Real, scale : Real) : Real[Fin 3] !{} =
     let z_score = x -> (x - center) / scale
     return map(xs, z_score)
 ```
@@ -48,7 +48,7 @@ is computation syntax and uses `<-`, even when the callee performs no effect:
 define center(x : Real, mean : Real) : Real !{} =
     return x - mean
 
-define center_all(xs : Tensor[Real]([3]), mean : Real) : Tensor[Real]([3]) !{} =
+define center_all(xs : Real[Fin 3], mean : Real) : Real[Fin 3] !{} =
     let centered <- traverse(xs, x -> center(x, mean))
     return centered
 ```
@@ -71,7 +71,7 @@ A function parameter, a function local, or a named computation stands where a la
 define add(total : Real, x : Real) : Real !{} =
     return total + x
 
-define summarize(xs : Tensor[Real]([3]), f : Real -> Real !{}) : Real !{} =
+define summarize(xs : Real[Fin 3], f : Real -> Real !{}) : Real !{} =
     let mapped = map(xs, f)
     let total = fold(xs, 0.0, add)
     let soft = logsumexp_over(xs, f)
@@ -91,7 +91,7 @@ curried, taking the accumulator first and the current item second:
 
 <!-- compile: qiec -->
 ```qvr
-define weighted_total(values : Tensor[Real]([3]), weights : Tensor[Real]([3])) : Real !{} =
+define weighted_total(values : Real[Fin 3], weights : Real[Fin 3]) : Real !{} =
     let products = map([0, 1, 2], i -> values[i] * weights[i])
     return fold(products, 0.0, total -> value -> total + value)
 ```
@@ -106,7 +106,7 @@ new component reads every old one:
 
 <!-- compile: qiec -->
 ```qvr
-define forward(start : Tensor[Real]([2]), transition : Tensor[Real]([2, 2]), emissions : Tensor[Real]([5, 2])) : Real !{} =
+define forward(start : Real[Fin 2], transition : Real[Fin 2, Fin 2], emissions : Real[Fin 5, Fin 2]) : Real !{} =
     let alpha = fold(emissions, start, message -> emission -> map([0, 1], j -> logsumexp_over([0, 1], i -> message[i] + transition[i, j]) + emission[j]))
     return logsumexp_over(alpha, score -> score)
 ```
@@ -122,7 +122,7 @@ normalizes a finite posterior given its log joint, as in
 
 <!-- compile: qiec -->
 ```qvr
-define normalize(log_joint : Tensor[Real]([3])) : Tensor[Real]([3]) !{} =
+define normalize(log_joint : Real[Fin 3]) : Real[Fin 3] !{} =
     let log_evidence = logsumexp_over(log_joint, score -> score)
     return map(log_joint, score -> exp(score - log_evidence))
 ```

@@ -180,11 +180,11 @@ def test_source_reserved_axes_and_actual_data_agree_with_normal_oracle(
     shape = (width,) if rows is None else (rows, width)
     loc = torch.arange(math.prod(shape), dtype=torch.float64).reshape(shape) / 10
     declaration = f"object Row : FinSet {rows or 1}\nobject K : FinSet {width}\n"
-    shape_text = "[K]" if rows is None else "[Row, K]"
+    shape_text = "Fin K" if rows is None else "Fin Row, Fin K"
     axis = "" if rows is None else " : Row"
     source = (
         declaration
-        + f"""program model(x:Tensor[Real]({shape_text})) : Row -> Row
+        + f"""program model(x:Real[{shape_text}]) : Row -> Row
     observe y{axis} <- Independent(base=Normal(loc=x, scale=0.8), reinterpreted_batch_ndims={count})
     return y
 export model
@@ -214,12 +214,12 @@ export model
 def test_source_partial_and_matrix_events_preserve_all_axes(rows, count):
     shape = (2, 3) if rows is None else (rows, 2, 3)
     location = torch.arange(math.prod(shape), dtype=torch.float64).reshape(shape) / 10
-    axes = "[A,B]" if rows is None else "[Row,A,B]"
+    axes = "Fin A, Fin B" if rows is None else "Fin Row, Fin A, Fin B"
     index = "" if rows is None else " : Row"
     source = f"""object Row : FinSet {rows or 1}
 object A : FinSet 2
 object B : FinSet 3
-program p(x:Tensor[Real]({axes})) : Row -> Row
+program p(x:Real[{axes}]) : Row -> Row
     observe y{index} <- Independent(base=Normal(loc=x,scale=1.0),reinterpreted_batch_ndims={count})
     return y
 export p
@@ -250,7 +250,7 @@ def test_pure_constructor_and_program_share_raw_mass_and_reinterpretation(
     base = "Restrict(base=Normal(loc=[0.0,0.3],scale=0.8),low=-0.5,high=1.2)"
     if normalize:
         base = f"Normalize(base={base})"
-    source = f"""define law() : Sampleable[Tensor[Real]([2])] !{{}} =
+    source = f"""define law() : Sampleable[Real[Fin 2]] !{{}} =
     return Independent(base={base},reinterpreted_batch_ndims={count})
 """
     module = lower_qvr_to_qiec(parse(source))
@@ -279,7 +279,7 @@ def test_mixed_parameter_batch_ownership_retains_pointwise_axes_and_gradients():
     source = """object Row : FinSet 2
 object A : FinSet 2
 object B : FinSet 3
-program p(x:Tensor[Real]([Row,A,B]),s:Tensor[Real]([Row,B])) : Row -> Row
+program p(x:Real[Fin Row, Fin A, Fin B],s:Real[Fin Row, Fin B]) : Row -> Row
     observe y : Row <- Independent(base=Normal(loc=x,scale=s),reinterpreted_batch_ndims=1)
     return y
 export p
@@ -335,7 +335,7 @@ def test_source_latent_partial_batch_uses_the_same_parameter_packing():
     source = """object Row : FinSet 2
 object A : FinSet 2
 object B : FinSet 3
-program p(x:Tensor[Real]([Row,A,B]),s:Tensor[Real]([Row,B])) : Row -> Row
+program p(x:Real[Fin Row, Fin A, Fin B],s:Real[Fin Row, Fin B]) : Row -> Row
     let y : Row <- sample Independent(base=Normal(loc=x,scale=s),reinterpreted_batch_ndims=1)
     return y
 export p
@@ -371,7 +371,7 @@ export p
 def test_recorded_event_queries_use_the_effective_scalar_event_partition():
     source = """object Row : FinSet 2
 object Coordinate : FinSet 3
-program p(x:Tensor[Real]([Row,Coordinate]),y:Tensor[Real]([Row,Coordinate])) : Row -> Row
+program p(x:Real[Fin Row, Fin Coordinate],y:Real[Fin Row, Fin Coordinate]) : Row -> Row
     observe y : Row <- Independent(base=Normal(loc=x,scale=0.8),reinterpreted_batch_ndims=0) [trunc_lower=-1.0,trunc_upper=1.0]
     return y
 export p
@@ -412,7 +412,7 @@ def test_model_binding_infers_rows_without_consuming_the_reserved_event_axis():
     from quivers.modeling import Model
 
     source = """object Coordinate : FinSet 3
-program vectors[n:Nat](x:Tensor[Real]([n,Coordinate]),y:Tensor[Real]([n,Coordinate])) : n -> n
+program vectors[n:Nat](x:Real[Fin n, Fin Coordinate],y:Real[Fin n, Fin Coordinate]) : n -> n
     observe y : n <- Independent(base=Normal(loc=x,scale=0.8),reinterpreted_batch_ndims=1)
     return y
 export vectors
