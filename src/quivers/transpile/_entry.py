@@ -37,6 +37,7 @@ from quivers.transpile.renderers import (
     TuringRenderer,
     WebPPLRenderer,
 )
+from quivers.qiec.names import check_target_identifiers
 
 
 _RENDERERS: dict[str, tuple[type[RendererBase], str, frozenset[str]]] = {
@@ -135,7 +136,53 @@ def _prepare_target_with_qiec(
     _check_named_law_calls(module, FAMILIES, "<source>")
     unsupported_for(f"qvr-{target}", module, allow=support_tier)
     expanded = expand_composite_lets(module, target=target)
-    return Lower()._forward_prepared(expanded, target=target, optimize=True)
+    plan, preparation = Lower()._forward_prepared(
+        expanded, target=target, optimize=True
+    )
+    _check_spellings(preparation, target)
+    return plan, preparation
+
+
+def _check_spellings(preparation: _TargetPreparation, target: str) -> None:
+    """Refuse two declarations a target would spell with one identifier.
+
+    A target spells a generated declaration's ``.`` and an imported
+    declaration's ``:`` with underscores, so an authored ``G__Item`` and
+    the generated ``G.Item`` would both be ``G__Item`` there.
+
+    Parameters
+    ----------
+    preparation : _TargetPreparation
+        The checked module the target renders.
+    target : str
+        The public backend key.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        Naming both declarations when two spell one identifier.
+    """
+    checked = preparation.module
+    names = [
+        *(effect.ref.name for effect in checked.effects),
+        *(
+            item.name
+            for group in (
+                checked.families,
+                checked.constructors,
+                checked.instances,
+                checked.handlers,
+                checked.computations,
+            )
+            for item in group
+        ),
+    ]
+    try:
+        check_target_identifiers(names)
+    except ValueError as error:
+        raise UnsupportedConstruct(
+            f"qvr-{target}", [f"name:target-collision:{error}"]
+        ) from error
 
 
 def _emit_target(ir: IRProgram, target: str) -> bytes:

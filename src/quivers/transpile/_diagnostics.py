@@ -2256,7 +2256,30 @@ def _render_head(
         return _render_draw_arg_kind(backend, tail)
     if head == "data":
         return _render_data_kind(backend, tail)
+    if head == "name":
+        return _render_name_kind(backend, tail)
     raise UnregisteredRefusalKind(structured)
+
+
+def _render_name_kind(backend: str, tail: str) -> str:
+    """`name:target-collision:<detail>` -- two declarations share a spelling.
+
+    A target spells a generated declaration's ``.`` and an imported
+    declaration's ``:`` with underscores, so an authored name with the
+    same underscores would denote two declarations at once.
+
+    Raises
+    ------
+    UnregisteredRefusalKind
+        If the tail is not a target-identifier collision.
+    """
+    reason, _, detail = tail.partition(":")
+    if reason != "target-collision" or not detail:
+        raise UnregisteredRefusalKind(f"name:{tail}")
+    return (
+        f"{_language(backend)} identifiers admit only letters, digits, and "
+        f"underscores, and {detail}"
+    )
 
 
 def user_facing_message(
