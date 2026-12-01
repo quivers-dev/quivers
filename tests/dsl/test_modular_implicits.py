@@ -165,3 +165,38 @@ define main(n : Int) : Bool !{} =
 """
     )
     assert _truth(program, "main", 7) is True
+
+
+def test_static_arguments_are_inferred_from_the_arguments() -> None:
+    program = loads(
+        EQ
+        + BOX_EQ
+        + """
+define main(n : Int) : Bool !{} =
+    let a = (Wrap(n) : Box[Int])
+    let b = (Wrap(3) : Box[Int])
+    let flat <- same(n, 3)
+    let boxed <- same(a, b)
+    return flat && boxed
+"""
+    )
+    assert _truth(program, "main", 3) is True
+    assert _truth(program, "main", 4) is False
+
+
+def test_a_static_argument_the_arguments_leave_open_is_named() -> None:
+    with pytest.raises(ModuleError) as caught:
+        loads(
+            EQ
+            + """
+define pick[A : Type]({module E : Eq with family T = A}, n : Int) : Int !{} =
+    return n
+
+define main(n : Int) : Int !{} =
+    pick(n)
+"""
+        )
+    assert caught.value.code == "implicit-missing"
+    message = str(caught.value)
+    assert "static argument(s) A" in message
+    assert "are not determined by the call's arguments" in message

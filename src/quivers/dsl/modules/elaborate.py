@@ -56,6 +56,13 @@ from quivers.dsl.ast_nodes import (
     QiecComputationSpec,
     QiecFamilyDecl,
     QiecFamilySpec,
+    QiecAnnotatedValue,
+    QiecBindComputation,
+    QiecConstructorValue,
+    QiecPureBinding,
+    LetExprBool,
+    LetExprLiteral,
+    LetExprString,
     QiecStaticArgument,
     QiecTypeApplication,
     QiecTypeExpr,
@@ -3187,6 +3194,7 @@ class ModuleSystem:
                     node.line,
                     node.col,
                     context,
+                    statement,
                 )
                 pending.append(instance)
                 return node.with_(
@@ -3199,7 +3207,7 @@ class ModuleSystem:
                 if template is None:
                     return None
                 instance, values, _ = self.template_call(
-                    template, node.args, (), node.line, node.col, context
+                    template, node.args, (), node.line, node.col, context, statement
                 )
                 pending.append(instance)
                 return node.with_(
@@ -3283,6 +3291,7 @@ class ModuleSystem:
         line: int,
         column: int,
         context: Context,
+        enclosing: Statement,
     ) -> tuple[AppliedModule, tuple[LetExprNode, ...], tuple[QiecStaticArgument, ...]]:
         """The instance one call of a computation with module parameters needs.
 
@@ -3298,6 +3307,10 @@ class ModuleSystem:
             The call's location in the flat program.
         context : Context
             The region instance the call is written in.
+        enclosing : Statement
+            The declaration the call is written in, whose parameters and
+            bindings type the call's arguments when its static arguments
+            are left to inference.
 
         Returns
         -------
@@ -3325,22 +3338,15 @@ class ModuleSystem:
         modules: list[ModuleArgument] = []
         remaining = list(arguments)
         display = module_display(template)
-        for node in tree.fields(info.vid, "parameters"):
+        nodes = tree.fields(info.vid, "parameters")
+        implicit_names: list[str] = []
+        explicit: dict[str, LetExprNode] = {}
+        value_arguments: dict[str, LetExprNode] = {}
+        for node in nodes:
             kind = tree.kind(node)
+            name = _raw(tree, tree.field(node, "name") or node)
             if kind == "qiec_implicit_module_parameter":
-                parameter = declared[_raw(tree, tree.field(node, "name") or node)]
-                modules.append(
-                    ModuleArgument(
-                        parameter=parameter.name,
-                        module=self.resolve_implicit(
-                            template,
-                            parameter.name,
-                            static_arguments,
-                            context,
-                            location,
-                        ),
-                    )
-                )
+                implicit_names.append(name)
                 continue
             if not remaining:
                 raise module_error(
@@ -3350,7 +3356,30 @@ class ModuleSystem:
                 )
             argument = remaining.pop(0)
             if kind == "qiec_module_parameter":
-                parameter = declared[_raw(tree, tree.field(node, "name") or node)]
+                explicit[name] = argument
+            else:
+                values.append(argument)
+                value_arguments[name] = argument
+        statics_for_goals = static_arguments
+        if implicit_names and not static_arguments:
+            statics_for_goals = self._infer_statics(
+                template_context, value_arguments, enclosing, implicit_names, location
+            )
+        for node in nodes:
+            kind = tree.kind(node)
+            name = _raw(tree, tree.field(node, "name") or node)
+            if kind == "qiec_implicit_module_parameter":
+                modules.append(
+                    ModuleArgument(
+                        parameter=name,
+                        module=self.resolve_implicit(
+                            template, name, statics_for_goals, context, location
+                        ),
+                    )
+                )
+            elif kind == "qiec_module_parameter":
+                parameter = declared[name]
+                argument = explicit[name]
                 module = (
                     self._marked.get(argument.name)
                     if isinstance(argument, LetExprVar)
@@ -3364,8 +3393,6 @@ class ModuleSystem:
                         location,
                     )
                 modules.append(ModuleArgument(parameter=parameter.name, module=module))
-            else:
-                values.append(argument)
         if remaining:
             raise module_error(
                 "module-application",
@@ -3374,7 +3401,7 @@ class ModuleSystem:
             )
         instance = AppliedModule(functor=template, arguments=tuple(modules))
         instance_context = self.context(instance)
-        binders = self._static_substitution(template_context, static_arguments)
+        binders = self._static_substitution(template_context, statics_for_goals)
         for item in modules:
             parameter = declared[item.parameter]
             signature = self.signature_expr(parameter.signature, instance_context)
@@ -3415,6 +3442,149 @@ class ModuleSystem:
         except TypeError, ModuleError:
             return False
         return info is not None and info.kind == "template"
+
+    def _infer_statics(
+        self,
+        template_context: Context,
+        arguments: Mapping[str, LetExprNode],
+        enclosing: Statement,
+        implicit: list[str],
+        location: SourceLocation,
+    ) -> tuple[QiecStaticArgument, ...]:
+        """Infer a template call's static arguments from its value arguments.
+
+        Each value parameter's declared type is unified, first order, with
+        the type of the argument passed for it, the binders of the
+        template's telescope being the unknowns. An argument's type is
+        read from what the call site states: a literal, an annotation, a
+        parameter or a typed binding of the enclosing declaration, a
+        constructor, or a call of a computation.
+
+        Parameters
+        ----------
+        template_context : Context
+            The template.
+        arguments : Mapping[str, LetExprNode]
+            Its value arguments by parameter name.
+        enclosing : Statement
+            The declaration the call is written in.
+        implicit : list[str]
+            The implicit module parameters whose constraints need the
+            binders.
+        location : SourceLocation
+            The call's location.
+
+        Returns
+        -------
+        tuple[QiecStaticArgument, ...]
+            A static argument per binder, or none when the template has no
+            binders.
+
+        Raises
+        ------
+        ModuleError
+            With code ``implicit-missing`` naming a binder that the
+            arguments leave undetermined.
+        """
+        names = self._binder_order(template_context)
+        if not names:
+            return ()
+        info = self.info(template_context.region)
+        if info is None:
+            return ()
+        tree = self.tree(template_context.region)
+        tree.set_view(self.view(template_context, "checking"))
+        declaration = walk_statements(
+            tree,
+            self.names(template_context.region),
+            ((0, info.vid),),
+            self.graph.loaded[template_context.region.file].source.label,
+        ).statements[0]
+        if not isinstance(declaration, QiecComputationDecl):
+            raise TypeError("a template is a computation")
+        environment = _surface_environment(enclosing)
+        metavariables = {name: (name, name) for name in names}
+        solution: dict[str, QiecTypeExpr] = {}
+        for parameter in declaration.parameters:
+            argument = arguments.get(parameter.name)
+            if argument is None:
+                continue
+            pattern = parameter.type_expr
+            if not (_type_names(_type_realization(pattern, ())) & frozenset(names)):
+                continue
+            found = self._surface_type(argument, environment)
+            if found is None:
+                continue
+            if not _unify(pattern, found, metavariables, solution):
+                raise module_error(
+                    "signature-mismatch",
+                    f"argument {parameter.name} of {module_display(template_context.identity)} "
+                    f"is {_display_type(found)}, which does not fit its declared type "
+                    f"{_display_type(pattern)}",
+                    location,
+                )
+        missing = [name for name in names if name not in solution]
+        if missing:
+            raise module_error(
+                "implicit-missing",
+                f"the static argument(s) {', '.join(missing)} of "
+                f"{module_display(template_context.identity)} are not determined by the "
+                "call's arguments, and the implicit module parameter(s) "
+                f"{', '.join(implicit)} need them; write them in brackets",
+                location,
+            )
+        return tuple(solution[name] for name in names)
+
+    def _surface_type(
+        self, node: LetExprNode, environment: Mapping[str, QiecTypeExpr]
+    ) -> QiecTypeExpr | None:
+        """The type a call site states for an argument, or ``None``."""
+        if isinstance(node, LetExprLiteral):
+            return QiecTypeName(name="Int" if node.integral else "Real")
+        if isinstance(node, LetExprBool):
+            return QiecTypeName(name="Bool")
+        if isinstance(node, LetExprString):
+            return QiecTypeName(name="String")
+        if isinstance(node, QiecAnnotatedValue):
+            return node.type_expr
+        if isinstance(node, LetExprVar):
+            return environment.get(node.name)
+        if isinstance(node, QiecConstructorValue):
+            return self._constructor_type(node.constructor, node.static_arguments)
+        if isinstance(node, LetExprCall):
+            return self._result_type(node.func)
+        return None
+
+    def _declared(self, name: str) -> Statement | None:
+        """The run-time declaration a flat name was realized from."""
+        symbol = self._named.get(name)
+        if symbol is None:
+            return None
+        return self.declaration(symbol, "runtime")
+
+    def _constructor_type(
+        self, constructor: str, static_arguments: tuple[QiecStaticArgument, ...]
+    ) -> QiecTypeExpr | None:
+        """The type of a constructor's value, when its statics are known."""
+        family = self._declared(constructor)
+        if not isinstance(family, QiecFamilyDecl):
+            return None
+        if family.parameters and not static_arguments:
+            return None
+        if family.indices:
+            return None
+        if not family.parameters:
+            return QiecTypeName(name=family.name)
+        return QiecTypeApplication(
+            constructor=family.name, static_arguments=static_arguments
+        )
+
+    def _result_type(self, callee: str) -> QiecTypeExpr | None:
+        """The result type of a computation without static binders."""
+        declared = self._declared(callee)
+        if isinstance(declared, QiecComputationDecl) and not declared.binders:
+            return declared.result_type
+        return None
 
     def _binder_order(self, context: Context) -> tuple[str, ...]:
         """The static binder names of a template, in order."""
@@ -4310,3 +4480,24 @@ def uses_module_language(graph: ModuleGraph) -> bool:
             if loaded.tree.kind(_unwrap(loaded.tree, vid)) in MODULE_LANGUAGE_KINDS:
                 return True
     return False
+
+
+def _surface_environment(statement: Statement) -> dict[str, QiecTypeExpr]:
+    """The types a declaration states for its parameters and typed bindings."""
+    found: dict[str, QiecTypeExpr] = {}
+    if isinstance(statement, QiecComputationDecl):
+        for parameter in statement.parameters:
+            found[parameter.name] = parameter.type_expr
+    stack: list[dx.Model] = [statement]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, QiecBindComputation | QiecPureBinding):
+            binder = node.binder
+            if binder.type_expr is not None:
+                found.setdefault(binder.name, binder.type_expr)
+            elif isinstance(node, QiecPureBinding) and isinstance(
+                node.value, QiecAnnotatedValue
+            ):
+                found.setdefault(binder.name, node.value.type_expr)
+        stack.extend(ast_children(node))
+    return found

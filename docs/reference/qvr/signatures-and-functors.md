@@ -279,8 +279,13 @@ define main(n : Int) : Bool !{} =
   around it, and those exported by the modules it imports directly.
 
 A constraint that mentions a static binder of the computation (`with family T = A`) is read at the
-call's static arguments, and the binder is then determined by the module, so the specialization
-takes it at that type [@white2015modular; @dreyer2007modular].
+call's static arguments. A call may leave them out: they are then inferred by unifying each value
+parameter's declared type with the type the call states for its argument (a literal, an
+annotation, a parameter or typed binding of the enclosing computation, a constructor, or a call),
+so `same(a, b)` with `a : Box[Int]` resolves as `same[Box[Int]](a, b)` does. A binder the
+arguments leave undetermined is refused by name (`implicit-missing`). The binder is then
+determined by the module, so the specialization takes it at that type [@white2015modular;
+@dreyer2007modular].
 
 ## Diagnostics
 
