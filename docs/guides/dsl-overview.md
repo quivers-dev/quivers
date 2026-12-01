@@ -59,7 +59,10 @@ states the assumptions under which the composition laws hold.
 
 The compiler parses the source with a [tree-sitter](https://tree-sitter.github.io/)
 grammar into an abstract syntax tree (AST), resolves names, checks types, and then
-builds executable values along two routes. *Elaboration* translates convenient
+builds executable values along two routes. A file that imports other
+[modules](../reference/qvr/modules.md) is first interpreted with its imports into one
+flat program, in which every name is resolved and every imported declaration is
+qualified by its module, and that program is what the two routes compile. *Elaboration* translates convenient
 source forms into explicit typed core terms. The core is the Quivers Indexed Effect
 Core (QIEC), the typed language with indexed families, effect rows, and handlers to
 which every executable declaration elaborates
@@ -67,13 +70,13 @@ which every executable declaration elaborates
 
 ```mermaid
 flowchart TB
-    SRC[".qvr source"] -->|"packaged grammar"| PARSE["tree-sitter parse"] --> AST["Typed source AST<br/><small>didactic dx.Model</small>"]
+    SRC[".qvr modules"] -->|"packaged grammar"| PARSE["tree-sitter parse"] --> RESOLVE["Module graph<br/><small>names resolved</small>"] --> AST["Flat source AST<br/><small>didactic dx.Model</small>"]
     AST -->|"compiled runtime"| COMPILER["Probabilistic compiler"] --> PROG["Program<br/><small>torch.nn.Module</small>"]
     AST -->|"elaboration"| ELAB["QIEC elaboration"] --> CORE["Checked QiecModule"]
     PROG -->|"execute"| RUN["Inference runtime"]
     CORE -->|"evaluate or lower"| PORTABLE["Reference machine<br/>or target transpiler"]
     class SRC qv-input
-    class PARSE,AST,COMPILER,ELAB,CORE qv-checked
+    class PARSE,RESOLVE,AST,COMPILER,ELAB,CORE qv-checked
     class PROG,RUN,PORTABLE qv-output
 ```
 
