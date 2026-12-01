@@ -633,13 +633,28 @@ class _PatternElaboration:
             type, a field does not check, or a static argument cannot be
             inferred.
         """
+        # Inside a branch, types are read under the index equations the
+        # branch established, as the checker reads them.
         givens = given_equations(context.givens)
-        if expected is not None and givens:
-            # Inside a branch, the expected type is read under the index
-            # equations the branch established, as the checker reads it.
-            unifier = solve_equations(givens)
-            if unifier is not None:
-                expected = cast(TypeExpr, under(expected, unifier))
+        unifier = solve_equations(givens) if givens else None
+
+        def normal(term: StaticArgument) -> StaticArgument:
+            """A term under the branch's index equations.
+
+            Parameters
+            ----------
+            term : StaticArgument
+                The term.
+
+            Returns
+            -------
+            StaticArgument
+                The term with the equations' unifier applied.
+            """
+            return term if unifier is None else under(term, unifier)
+
+        if expected is not None:
+            expected = cast(TypeExpr, normal(expected))
         constructor = self._select_constructor(authored, name, candidates, expected)
         family = self._family_by_id(constructor.family)
         binders = (*family.parameters, *constructor.telescope)
@@ -691,7 +706,9 @@ class _PatternElaboration:
             )
         for meta_name, value in explicit.items():
             inferred = solution.get(meta_name)
-            if inferred is not None and apply(inferred, solution) != value:
+            if inferred is not None and normal(apply(inferred, solution)) != normal(
+                value
+            ):
                 binder = binders[[_name_of(m) for m in metas].index(meta_name)]
                 self._fail(
                     authored,
@@ -727,8 +744,10 @@ class _PatternElaboration:
                 (*path, position),
                 hint,
             )
-            actual = self._value_type(value, context, field_source)
-            if not unify(current, actual, solution):
+            actual = cast(
+                TypeExpr, normal(self._value_type(value, context, field_source))
+            )
+            if not unify(cast(TypeExpr, normal(current)), actual, solution):
                 self._fail(
                     field_source,
                     f"field {position + 1} of {constructor.name!r} has type "
