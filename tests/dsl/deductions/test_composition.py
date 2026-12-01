@@ -56,7 +56,7 @@ def test_the_composed_deduction_is_the_monolithic_deduction() -> None:
     composed = _deduction(PARTS)
     monolithic = _deduction(MONOLITHIC)
     assert monolithic.origins == () and monolithic.cores == ()
-    plain = composed.with_(origins=(), cores=())
+    plain = composed.with_(origins=(), rule_origins=(), cores=())
     assert _located(json.loads(plain.model_dump_json())) == _located(
         json.loads(monolithic.model_dump_json())
     )

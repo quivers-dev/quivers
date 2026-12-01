@@ -630,6 +630,9 @@ def _compose(
         SymbolOrigin(symbol=atom, origin=declared.origin)
         for atom, declared in composition.atoms.items()
     )
+    rule_origins = tuple(
+        SymbolOrigin(symbol=rule.name, origin=origin) for rule, origin in rules
+    )
     cores = tuple(
         DeductionCore(
             name=name,
@@ -639,6 +642,11 @@ def _compose(
                 if declared.origin in composition.closures[name]
             ),
             deriving=signatures[name].deriving,
+            includes=tuple(
+                item
+                for item in composition.included
+                if item in composition.closures[name]
+            ),
         )
         for name in composition.included
     )
@@ -651,6 +659,7 @@ def _compose(
         lexicons=(),
         instantiations=(),
         origins=origins,
+        rule_origins=rule_origins,
         cores=cores,
     )
 

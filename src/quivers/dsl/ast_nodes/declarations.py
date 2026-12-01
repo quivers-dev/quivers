@@ -554,8 +554,8 @@ class DeductionDecl(Statement):
     signatures, lexicon modules, and schema instantiations the body
     names; composition (`quivers.dsl.deduction_composition`) replaces
     them by the rules, atoms, and entries they stand for and records
-    each symbol's declaration in ``origins`` and the signatures
-    extended in ``cores``.
+    each atom's declaration in ``origins``, each rule's in
+    ``rule_origins``, and the signatures extended in ``cores``.
 
     ``category_sets``, ``semantics``, ``templates``, ``lexical_rules``,
     ``features``, and ``refines`` are the body's ``categories``,
@@ -582,6 +582,7 @@ class DeductionDecl(Statement):
     lexicons: tuple[LexiconReference, ...] = ()
     instantiations: tuple[RuleInstantiation, ...] = ()
     origins: tuple[SymbolOrigin, ...] = ()
+    rule_origins: tuple[SymbolOrigin, ...] = ()
     cores: tuple[DeductionCore, ...] = ()
     semiring: DeductionSemiring | None = None
     category_sets: tuple[CategorySetDecl, ...] = ()

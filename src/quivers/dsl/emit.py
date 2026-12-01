@@ -2736,7 +2736,7 @@ def _emit_define(decl: DefineDecl, indent: int) -> str:
 
 
 def _emit_deduction(decl: DeductionDecl, indent: int) -> str:
-    if decl.origins or decl.cores:
+    if decl.origins or decl.rule_origins or decl.cores:
         raise EmitError(
             f"emit: deduction {decl.name!r} is a composed deduction; emit the "
             "declarations it was composed from"

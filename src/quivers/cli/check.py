@@ -43,6 +43,7 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers.cli._targets import interpret_target, parse_target
+from quivers.dsl.deduction_conservativity import extension_notes
 from quivers.dsl import (
     CompileError,
     ParseError,
@@ -452,6 +453,23 @@ def check_file(
     if analysis.qiec_module is not None:
         diags.extend(hole_notes(analysis.qiec_module, module, str(path)))
     diags.extend(_generic_hole_notes(flat, path, diags))
+    if analysis.compile_error is None:
+        diags.extend(
+            CheckDiagnostic(
+                file=str(path),
+                line=verdict.line,
+                col=verdict.col,
+                severity="note",
+                code="deduction-extension",
+                message=(
+                    f"deduction {verdict.deduction} extends {verdict.signature}: "
+                    f"{verdict.classification}, since {verdict.reason}; results of "
+                    f"generic code over {verdict.signature} hold for "
+                    f"{verdict.signature} only"
+                ),
+            )
+            for verdict in extension_notes(module)
+        )
 
     if target is not None and analysis.qiec_module is not None:
         diags.extend(

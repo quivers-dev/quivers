@@ -136,12 +136,12 @@ class RuleInstantiation(dx.Model):
 
 
 class SymbolOrigin(dx.Model):
-    """Where a symbol of a composed deduction was declared.
+    """Where a symbol or a rule of a composed deduction was declared.
 
     Parameters
     ----------
     symbol
-        An atom or applied symbol of the deduction.
+        An atom of the deduction, or the name of one of its rules.
     origin
         The deduction signature, lexicon module, or deduction declaring it.
     """
@@ -164,11 +164,15 @@ class DeductionCore(dx.Model):
         The classes the signature derives for its item family; an
         extension deriving a class into the same target copairs the
         signature's algebra with its own.
+    includes
+        The signatures it includes, itself among them: the declarations
+        whose atoms and rules are its language.
     """
 
     name: str
     symbols: tuple[str, ...] = ()
     deriving: tuple[DerivingClass, ...] = ()
+    includes: tuple[str, ...] = ()
 
 
 __all__ = [
