@@ -164,7 +164,8 @@ modules it imports, never their bodies, and an interface's fingerprint is its di
 private body re-runs that module's check and stops at its interface: no dependent is checked
 again. The flat program's elaboration into checked QIEC, including the deductions compiled into
 it, persists in the project's [cache](../api/incremental/store.md), so a later process reuses it
-for an unchanged program.
+for an unchanged program. A computation's static specialization (its telescope instantiated at closed
+arguments) is a query too, cut off when re-elaboration leaves it unchanged.
 
 ## Limits
 

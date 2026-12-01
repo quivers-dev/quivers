@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 
 from quivers.dsl.modules import ModuleSource, SourceModule, parse_module_path
-from quivers.incremental.pipeline import ModuleBuild
+from quivers.incremental.pipeline import ModuleBuild, specialization_key
+from quivers.qiec.types import render_static
 from quivers.incremental.store import ArtifactStore
 
 MODULES = 10
@@ -146,3 +147,28 @@ def test_a_missing_module_is_refused() -> None:
     build = ModuleBuild(package)
     with pytest.raises(Exception, match="no module pkg.m3"):
         build.load(ROOT)
+
+
+def test_a_specialization_is_memoized_and_cut_off() -> None:
+    package = Package()
+    package.texts[ROOT] += "\ndefine ident[A : Type](x : A) : A !{} =\n    return x\n"
+    build = ModuleBuild(package)
+    build_all(build)
+    key = specialization_key(ROOT, "ident", ("A=Real",))
+    special = build.specialize.get(key)
+    assert special.computation == "ident"
+    assert render_static(special.type.result) == "Real"
+    assert (
+        build.specialize.get(specialization_key(ROOT, "ident", ("A=Real",))) is special
+    )
+    mark = len(build.engine.log)
+    package.texts["pkg.m1"] = module_text(1, "20.0")
+    build.reload("pkg.m1")
+    build_all(build)
+    build.specialize.get(key)
+    steps = [
+        (event.action, event.query, event.key)
+        for event in build.engine.events(since=mark)
+    ]
+    assert ("execute", "elaborate", ROOT) in steps
+    assert ("cutoff", "specialize", key) in steps

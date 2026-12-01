@@ -18,6 +18,7 @@ path:
 | ``program`` | root | every ``parse``, ``names``, ``check`` | the flat program |
 | ``elaborate`` | root | ``program`` | the checked QIEC module (persisted) |
 | ``hashes`` | root | ``elaborate`` | the core hashes |
+| ``specialize`` | root, computation, static arguments | ``elaborate`` | the static arguments and the specialized type |
 
 A module is checked against the *interfaces* of the modules it imports,
 never their bodies, and an interface's fingerprint is its digest, so an edit
@@ -30,7 +31,11 @@ compiled into it) for an unchanged program without elaborating again.
 
 from __future__ import annotations
 
+import json
+
 import didactic.api as dx
+
+from quivers._values import OPAQUE_BY_VALUE
 
 from quivers.dsl.modules import (
     CheckedModule,
@@ -60,8 +65,16 @@ from quivers.incremental.identity import IdentityError
 from quivers.incremental.queries import Input, Query, QueryCodec, QueryEngine
 from quivers.incremental.store import ArtifactStore
 from quivers.qiec.content_hash import ModuleHashes, content_digest, module_hashes
+from quivers.qiec.effects import ComputationType
+from quivers.qiec.execution import parse_static_arguments
 from quivers.qiec.module import QiecModule
 from quivers.qiec.serialization import dumps, loads
+from quivers.qiec.substitution import (
+    instantiate_telescope,
+    substitute_row,
+    substitute_type,
+)
+from quivers.qiec.types import StaticArgument
 
 
 def _json_fingerprint(value: dx.Model) -> str:
@@ -132,6 +145,47 @@ class ImportEdges(dx.Model):
     imports: tuple[ResolvedImport, ...] = ()
 
 
+class Specialization(dx.Model):
+    """A computation instantiated at closed static arguments.
+
+    Parameters
+    ----------
+    computation : str
+        The computation's name.
+    arguments : tuple[StaticArgument, ...]
+        The checked static arguments, in telescope order.
+    type : ComputationType
+        The computation's type with its telescope instantiated.
+    """
+
+    computation: str
+    arguments: tuple[StaticArgument, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    type: ComputationType = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+def specialization_key(root: str, computation: str, statics: tuple[str, ...]) -> str:
+    """The ``specialize`` key of a computation at static arguments.
+
+    Parameters
+    ----------
+    root : str
+        The root module's path.
+    computation : str
+        The computation's name.
+    statics : tuple[str, ...]
+        ``NAME=TERM`` assignments, in any order.
+
+    Returns
+    -------
+    str
+        A key that names the same specialization however the assignments
+        are ordered.
+    """
+    return json.dumps([root, computation, sorted(statics)])
+
+
 class ModuleBuild:
     """Incremental compilation of the module graphs a loader provides.
 
@@ -198,6 +252,13 @@ class ModuleBuild:
             "hashes",
             lambda key: module_hashes(self.elaborate.get(key)),
             _json_fingerprint,
+        )
+        self.specialize: Query[Specialization] = engine.query(
+            "specialize",
+            self._specialize,
+            lambda item: content_digest(
+                dumps((item.computation, item.arguments, item.type)).encode("utf-8")
+            ),
         )
 
     # -- loading ----------------------------------------------------------
@@ -561,6 +622,41 @@ class ModuleBuild:
             raise IdentityError(f"{key}: the program has no checked QIEC module")
         return analysis.qiec_module
 
+    def _specialize(self, key: str) -> Specialization:
+        """Instantiate a computation's telescope at closed static arguments.
+
+        Parameters
+        ----------
+        key : str
+            A `specialization_key`.
+
+        Returns
+        -------
+        Specialization
+            The checked arguments and the instantiated type.
+
+        Raises
+        ------
+        ExecutionFailure
+            If the computation is unknown or an assignment is malformed,
+            repeated, missing, or of the wrong sort.
+        """
+        root, computation, statics = json.loads(key)
+        module = self.elaborate.get(root)
+        arguments = parse_static_arguments(module, computation, tuple(statics))
+        selected = next(
+            item for item in module.computations if item.name == computation
+        )
+        substitution = instantiate_telescope(selected.telescope, arguments)
+        return Specialization(
+            computation=computation,
+            arguments=arguments,
+            type=ComputationType(
+                effects=substitute_row(selected.type.effects, substitution),
+                result=substitute_type(selected.type.result, substitution),
+            ),
+        )
+
     # -- reading the log --------------------------------------------------
 
     def executed(self, query: str, *, since: int = 0) -> tuple[str, ...]:
@@ -586,4 +682,4 @@ class ModuleBuild:
         )
 
 
-__all__ = ["ImportEdges", "ModuleBuild"]
+__all__ = ["ImportEdges", "ModuleBuild", "Specialization", "specialization_key"]
