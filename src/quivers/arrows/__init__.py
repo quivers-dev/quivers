@@ -41,6 +41,8 @@ from quivers.arrows.typeclasses import (
 )
 from quivers.arrows.theories import (
     ThCategory_,
+    ThProducts,
+    ThSums,
     ThArrow,
     ThArrowChoice,
     ThArrowApply,
@@ -65,6 +67,8 @@ __all__ = [
     "ArrowPlus",
     # theories
     "ThCategory_",
+    "ThProducts",
+    "ThSums",
     "ThArrow",
     "ThArrowChoice",
     "ThArrowApply",
