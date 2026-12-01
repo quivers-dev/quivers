@@ -16,6 +16,7 @@ import didactic.api as dx
 import pytest
 
 from quivers.dsl import parse
+from quivers.dsl.ast_nodes.notation import NameSpellingsDecl
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.dsl.notation import print_term, show
 from quivers.dsl.notation.elaborate import expand_notation
@@ -174,3 +175,34 @@ def test_a_diagnostic_inside_a_generated_printer_points_at_the_open_notation(
         caught.value.line
         == SOURCE.splitlines().index("open notation LambdaNotation") + 1
     )
+
+
+FUNCTOR_ROOT = """\
+import lam as L
+
+signature Unit
+    define tag() : Int !{}
+
+module One : Unit
+    export define tag() : Int !{} =
+        return 1
+
+module Terms(U : Unit)
+    open notation L
+    export define selfapply() : L.Lambda.Term !{} =
+        return [| λx. x x |]
+
+module T = Terms(One)
+
+define shown() : String !{} =
+    let t <- T.selfapply()
+    let s <- L.Lambda.Term.show(t)
+    return s
+"""
+
+
+def test_a_functor_body_quotation_prints_with_the_root_spellings() -> None:
+    flat = interpret_source(FUNCTOR_ROOT, loader=MappingLoader({"lam": LAMBDA_SOURCE}))
+    assert any(isinstance(s, NameSpellingsDecl) for s in flat.module.statements)
+    module = lower_qvr_to_qiec(flat.module, module_name="shown", file_path="r.qvr")
+    assert run_named(module, "shown", ()).value == "L.Lam(x0. L.App(x0, x0))"
