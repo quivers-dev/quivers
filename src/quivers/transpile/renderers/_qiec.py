@@ -654,8 +654,8 @@ def python_operations_source(
     """
     sample, add = canonical_operations(module)
     return (
-        f"{operations} = _qvr_qiec_native_operations({node.random_instance!r}, "
-        f"{sample!r}, {node.score_instance!r}, {add!r})\n"
+        f"{operations} = _qvr_qiec_native_operations({node.random_instance.text!r}, "
+        f"{sample!r}, {node.score_instance.text!r}, {add!r})\n"
     )
 
 
@@ -816,8 +816,8 @@ def julia_operations_source(
     draw, score = _JULIA_NATIVE_CLOSURES[target]
     return (
         f"{operations} = _qvr_qiec_native_operations("
-        f"{_julia_string(node.random_instance)}, {_julia_string(sample)}, "
-        f"{_julia_string(node.score_instance)}, {_julia_string(add)}, "
+        f"{_julia_string(node.random_instance.text)}, {_julia_string(sample)}, "
+        f"{_julia_string(node.score_instance.text)}, {_julia_string(add)}, "
         f"{draw}, {score})\n"
     )
 
@@ -954,8 +954,8 @@ def scheme_operations_source(
     sample, add = canonical_operations(module)
     return (
         f"(define {operations} (_qvr-qiec-native-operations "
-        f"{_scheme_string(node.random_instance)} {_scheme_string(sample)} "
-        f"{_scheme_string(node.score_instance)} {_scheme_string(add)}))\n"
+        f"{_scheme_string(node.random_instance.text)} {_scheme_string(sample)} "
+        f"{_scheme_string(node.score_instance.text)} {_scheme_string(add)}))\n"
     )
 
 
@@ -1044,8 +1044,8 @@ def javascript_operations_source(
     sample, add = canonical_operations(module)
     return (
         f"var {operations} = _qvr_qiec_native_operations("
-        f"{json.dumps(node.random_instance)}, {json.dumps(sample)}, "
-        f"{json.dumps(node.score_instance)}, {json.dumps(add)});\n"
+        f"{json.dumps(node.random_instance.text)}, {json.dumps(sample)}, "
+        f"{json.dumps(node.score_instance.text)}, {json.dumps(add)});\n"
     )
 
 

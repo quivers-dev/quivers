@@ -187,6 +187,7 @@ from quivers.transpile.lower import (
     scalar_carrier_constraint,
 )
 from quivers.transpile.qiec_ir import (
+    IRQiecId,
     IRQiecModule,
     IRQiecStatic,
     _convert,
@@ -1026,8 +1027,14 @@ class _ProgramWalk:
                 _lower_static(argument) for argument in call.static_arguments
             ),
             arguments=arguments,
-            random_instance=str(self.entry.random_instance),
-            score_instance=str(self.entry.score_instance),
+            random_instance=IRQiecId(
+                namespace=self.entry.random_instance.namespace,
+                digest=self.entry.random_instance.digest,
+            ),
+            score_instance=IRQiecId(
+                namespace=self.entry.score_instance.namespace,
+                digest=self.entry.score_instance.digest,
+            ),
             plate=plate,
             constraint=scalar_carrier_constraint(binder.type),
         )

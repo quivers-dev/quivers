@@ -408,8 +408,8 @@ def test_a_pure_call_is_inlined_and_an_effectful_call_is_a_call() -> None:
     assert call.callee == "noisy"
     assert call.static_arguments == ()
     assert call.arguments == (LetExprVar(name="b"),)
-    assert call.random_instance.startswith("qiec:effect-instance:")
-    assert call.score_instance.startswith("qiec:effect-instance:")
+    assert call.random_instance.text.startswith("qiec:effect-instance:")
+    assert call.score_instance.text.startswith("qiec:effect-instance:")
     assert call.plate.batch_dims == ()
     assert isinstance(observe, IRObserve)
     assert observe.args[0] == IRArgRef(name="c", indices=())
