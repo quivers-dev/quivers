@@ -1,0 +1,385 @@
+"""Content hashes of checked declarations: what they ignore and what they see.
+
+Every invariance test pairs with a sensitivity test over the same program, so a
+hash that ignored everything would fail the second half and a hash that saw
+names would fail the first.
+"""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+
+from quivers.incremental.identity import check_source
+from quivers.qiec.content_hash import (
+    ContentHashError,
+    ModuleContent,
+    ModuleHashes,
+    canonical_json,
+    module_hashes,
+)
+
+PROGRAM = """\
+object Resp : FinSet 12
+
+program regression : Resp -> Resp
+    let intercept <- sample Normal(loc=0.0, scale=5.0)
+    let slope <- sample Normal(loc=0.0, scale=2.0)
+    let sigma <- sample HalfCauchy(scale=2.0)
+    let eta = intercept + slope * x
+    observe y : Resp <- Normal(loc=eta, scale=sigma)
+    return y
+
+export regression
+"""
+
+SHAPES = """\
+family Shape : Type
+    constructor Circle : Real -> Shape
+    constructor Square : Real -> Shape
+
+define area(s : Shape) : Real !{} =
+    case s
+        Circle(r) =>
+            let squared = r * r
+            return 3.14 * squared
+        Square(w) =>
+            return w * w
+
+define total(a : Shape, b : Shape) : Real !{} =
+    let first <- area(a)
+    let second <- area(b)
+    return first + second
+"""
+
+CONSTRUCTED = """\
+family Shape : Type
+    constructor Circle : Real -> Shape
+    constructor Square : Real -> Shape
+
+define make(r : Real) : Shape !{} =
+    return (Circle(r) : Shape)
+"""
+
+PARITY = """\
+define is_even(n : Int) : Bool !{} =
+    if n == 0 then
+        return true
+    else
+        let r <- is_odd(n - 1)
+        return r
+
+define is_odd(n : Int) : Bool !{} =
+    if n == 0 then
+        return false
+    else
+        let r <- is_even(n - 1)
+        return r
+"""
+
+HANDLER = """\
+effect Robust
+    shrink : Real -> Real
+
+instance robust : Robust
+
+handler half_weight for Robust : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    shrink(x : Real) resumes 1 =>
+        resume(0.5 * x)
+
+define robustify(x : Real) : Real !{} =
+    handle robust with half_weight in
+        let adjusted <- perform robust.shrink(x)
+        return adjusted
+"""
+
+GRAMMAR = """\
+object Term : FinSet 16
+
+deduction PCFG : Term -> Term [semiring=LogProb, start=S, depth=4, normalize=lhs]
+    atoms S, NP, VP, Det, N, V, span, the, a, cat, dog, sleeps, runs
+    rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S) #[learnable]
+    rule np_det_n : span(I, K, Det), span(K, J, N) |- span(I, J, NP) #[learnable]
+    rule vp_v : span(I, J, V) |- span(I, J, VP) #[learnable]
+    lexicon
+        "the"    : Det = the     #[learnable]
+        "a"      : Det = a       #[learnable]
+        "cat"    : N   = cat     #[learnable]
+        "dog"    : N   = dog     #[learnable]
+        "sleeps" : V   = sleeps  #[learnable]
+        "runs"   : V   = runs    #[learnable]
+"""
+
+
+def hashes(source: str, module_name: str = "m") -> ModuleHashes:
+    """Check a source and hash its module.
+
+    Parameters
+    ----------
+    source : str
+        QVR source.
+    module_name : str
+        The module name identities derive from.
+
+    Returns
+    -------
+    ModuleHashes
+        The hashes.
+    """
+    module = check_source(
+        source.encode(), module_name=module_name, file_path=f"{module_name}.qvr"
+    )
+    return module_hashes(module)
+
+
+def rename(source: str, mapping: dict[str, str]) -> str:
+    """Rename whole identifiers outside string literals.
+
+    Parameters
+    ----------
+    source : str
+        QVR source.
+    mapping : dict[str, str]
+        Old name to new name.
+
+    Returns
+    -------
+    str
+        The renamed source.
+    """
+    pieces = re.split(r'("(?:[^"\\]|\\.)*")', source)
+    return "".join(
+        piece
+        if piece.startswith('"')
+        else re.sub(
+            r"\b[A-Za-z_][A-Za-z0-9_]*\b",
+            lambda match: mapping.get(match.group(0), match.group(0)),
+            piece,
+        )
+        for piece in pieces
+    )
+
+
+def multiset(result: ModuleHashes) -> list[tuple[str, str]]:
+    """The kinds and hashes of a module's declarations, sorted.
+
+    Parameters
+    ----------
+    result : ModuleHashes
+        The hashes.
+
+    Returns
+    -------
+    list[tuple[str, str]]
+        Each declaration's kind and hash.
+    """
+    return sorted((item.kind, item.hash) for item in result.declarations)
+
+
+def test_hashes_are_deterministic_blake3_digests() -> None:
+    first = hashes(PROGRAM)
+    second = hashes(PROGRAM)
+    assert first == second
+    for declaration in first.declarations:
+        assert re.fullmatch(r"[0-9a-f]{64}", declaration.hash)
+    assert re.fullmatch(r"[0-9a-f]{64}", first.module)
+
+
+@pytest.mark.parametrize(
+    ("source", "mapping"),
+    [
+        (PROGRAM, {"intercept": "a", "slope": "b", "sigma": "noise", "eta": "mu"}),
+        (PROGRAM, {"regression": "linear_model", "Resp": "Rows"}),
+        (PROGRAM, {"x": "covariate", "y": "response"}),
+        (SHAPES, {"r": "radius", "w": "width", "squared": "sq", "s": "shape"}),
+        (SHAPES, {"area": "measure", "total": "sum_of", "first": "u", "second": "v"}),
+        (SHAPES, {"Shape": "Figure", "Circle": "Round", "Square": "Box"}),
+        (PARITY, {"is_even": "even", "is_odd": "odd", "n": "k", "r": "result"}),
+        (HANDLER, {"Robust": "Shrinker", "shrink": "halve", "robust": "rb"}),
+        (
+            HANDLER,
+            {"half_weight": "hw", "robustify": "run", "adjusted": "out", "x": "v"},
+        ),
+        (
+            GRAMMAR,
+            {
+                "s_np_vp": "r1",
+                "np_det_n": "r2",
+                "vp_v": "r3",
+                "I": "P",
+                "J": "Q",
+                "K": "R",
+            },
+        ),
+        (GRAMMAR, {"Term": "Token"}),
+    ],
+)
+def test_renaming_preserves_every_hash(source: str, mapping: dict[str, str]) -> None:
+    before = hashes(source)
+    after = hashes(rename(source, mapping))
+    assert multiset(after) == multiset(before)
+    assert after.module == before.module
+
+
+def test_renaming_a_local_in_one_branch_only_preserves_hashes() -> None:
+    renamed = SHAPES.replace(
+        "Square(w) =>\n            return w * w",
+        "Square(side) =>\n            return side * side",
+    )
+    assert renamed != SHAPES
+    assert multiset(hashes(renamed)) == multiset(hashes(SHAPES))
+
+
+def test_reordering_declarations_preserves_hashes() -> None:
+    blocks = PARITY.rstrip("\n").split("\n\n")
+    reordered = "\n\n".join(reversed(blocks)) + "\n"
+    assert multiset(hashes(reordered)) == multiset(hashes(PARITY))
+    blocks = SHAPES.rstrip("\n").split("\n\n")
+    reordered = "\n\n".join([blocks[0], blocks[2], blocks[1]]) + "\n"
+    assert multiset(hashes(reordered)) == multiset(hashes(SHAPES))
+
+
+def test_comments_and_formatting_preserve_hashes() -> None:
+    formatted = "# a regression\n\n" + PROGRAM.replace("\n    ", "\n      ").replace(
+        "loc=0.0, scale=5.0", "loc = 0.0 ,   scale = 5.0"
+    ).replace("\n\n", "\n\n# between declarations\n\n").replace(
+        "return y", "return y  # the response"
+    )
+    assert multiset(hashes(formatted)) == multiset(hashes(PROGRAM))
+
+
+def test_the_module_name_is_metadata() -> None:
+    assert hashes(SHAPES, "one").module == hashes(SHAPES, "another").module
+
+
+@pytest.mark.parametrize(
+    ("source", "old", "new"),
+    [
+        (PROGRAM, "scale=5.0", "scale=5.5"),
+        (PROGRAM, "FinSet 12", "FinSet 13"),
+        (PROGRAM, "sample HalfCauchy(scale=2.0)", "sample HalfNormal(scale=2.0)"),
+        (PROGRAM, "loc=eta, scale=sigma", "loc=eta, scale=slope"),
+        (PROGRAM, "intercept + slope * x", "intercept - slope * x"),
+        (SHAPES, "return 3.14 * squared", "return 3.15 * squared"),
+        (CONSTRUCTED, "return (Circle(r) : Shape)", "return (Square(r) : Shape)"),
+        (
+            CONSTRUCTED,
+            "constructor Square : Real -> Shape",
+            "constructor Square : Int -> Shape",
+        ),
+        (SHAPES, "return first + second", "return first * second"),
+        (
+            PARITY,
+            "if n == 0 then\n        return true",
+            "if n == 1 then\n        return true",
+        ),
+        (HANDLER, "resume(0.5 * x)", "resume(0.25 * x)"),
+        (GRAMMAR, "span(K, J, VP) |- span(I, J, S)", "span(K, J, NP) |- span(I, J, S)"),
+        (GRAMMAR, '"cat"    : N   = cat', '"cow"    : N   = cat'),
+        (GRAMMAR, '"cat"    : N   = cat', '"cat"    : V   = cat'),
+        (GRAMMAR, "depth=4", "depth=5"),
+        (GRAMMAR, "semiring=LogProb", "semiring=Viterbi"),
+    ],
+)
+def test_changing_meaning_changes_a_hash(source: str, old: str, new: str) -> None:
+    assert old in source
+    before = hashes(source)
+    after = hashes(source.replace(old, new))
+    assert multiset(after) != multiset(before)
+    assert after.module != before.module
+
+
+def test_a_changed_callee_changes_its_callers_but_a_renamed_one_does_not() -> None:
+    base = hashes(SHAPES)
+    changed = hashes(SHAPES.replace("return w * w", "return w + w"))
+    renamed = hashes(rename(SHAPES, {"area": "measure"}))
+    assert (
+        changed.declaration("computation", "total").hash
+        != base.declaration("computation", "total").hash
+    )
+    assert (
+        renamed.declaration("computation", "total").hash
+        == base.declaration("computation", "total").hash
+    )
+
+
+def test_mutually_recursive_declarations_form_one_component() -> None:
+    result = hashes(PARITY)
+    even = result.declaration("computation", "is_even")
+    odd = result.declaration("computation", "is_odd")
+    assert even.size == odd.size == 2
+    assert even.component == odd.component
+    assert {even.hash, odd.hash} == {f"{even.component}.0", f"{even.component}.1"}
+    swapped = hashes(rename(PARITY, {"is_even": "is_odd", "is_odd": "is_even"}))
+    assert swapped.declaration("computation", "is_odd").hash == even.hash
+    changed = hashes(PARITY.replace("return false", "return true"))
+    assert changed.declaration("computation", "is_even").hash != even.hash
+    assert changed.declaration("computation", "is_odd").hash != odd.hash
+
+
+def test_symmetric_components_are_ordered_canonically() -> None:
+    source = """\
+define ping(n : Int) : Int !{} =
+    if n == 0 then
+        return 0
+    else
+        let r <- pong(n - 1)
+        return r
+
+define pong(n : Int) : Int !{} =
+    if n == 0 then
+        return 0
+    else
+        let r <- ping(n - 1)
+        return r
+"""
+    result = hashes(source)
+    reordered = hashes("\n\n".join(reversed(source.rstrip("\n").split("\n\n"))) + "\n")
+    assert multiset(result) == multiset(reordered)
+    assert (
+        result.declaration("computation", "ping").component
+        == result.declaration("computation", "pong").component
+    )
+
+
+def test_effect_instances_are_generative() -> None:
+    source = """\
+effect Tally
+    tick : Real -> Real
+
+instance left : Tally
+instance right : Tally
+
+define both(x : Real) : Real !{left, right} =
+    let a <- perform left.tick(x)
+    let b <- perform right.tick(a)
+    return b
+"""
+    swapped = source.replace("perform left.tick(x)", "perform RIGHT.tick(x)")
+    swapped = swapped.replace("perform right.tick(a)", "perform left.tick(a)")
+    swapped = swapped.replace("RIGHT", "right")
+    assert swapped != source
+    assert multiset(hashes(swapped)) != multiset(hashes(source))
+
+
+def test_an_entry_reports_its_free_names() -> None:
+    entry = hashes(PROGRAM).declaration("entry", "regression")
+    assert {"intercept", "slope", "sigma", "x", "y", "Resp"} <= set(entry.names)
+    assert "regression" not in entry.names
+
+
+def test_normal_forms_are_name_free() -> None:
+    module = check_source(SHAPES.encode(), module_name="m", file_path="m.qvr")
+    text = ModuleContent(module).normal_form("computation", "area")
+    for name in ("area", "Circle", "Square", "Shape", "squared"):
+        assert f'"{name}"' not in text
+
+
+def test_a_non_finite_float_has_no_core_form() -> None:
+    with pytest.raises(ContentHashError):
+        canonical_json({"value": float("inf")})
+    with pytest.raises(ContentHashError):
+        canonical_json([float("nan")])
