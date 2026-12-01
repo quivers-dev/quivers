@@ -52,7 +52,7 @@ effects.
 - **[Stdlib Effect Instances](monadic/instances.md)**: `Identity`, `Maybe`, `Alternative_`, `Continuation`, `State`, `Reader`, `Writer`
 - **[Algebraic Effects](monadic/algebraic.md)**: `Operation`, `EffectSignature`, `Handler`, `FreeMonad`
 - **[Bridges](monadic/bridges.md)**: `Kleisli` and `ArrowMonad`, which connect the monad and arrow hierarchies
-- **[Typeclass Theories](monadic/theories.md)**: the type classes stated as panproto theories
+- **[Typeclass Theories](monadic/theories.md)**: the type classes as panproto theories, each the colimit of its extension diagram
 - **[Typeclass Laws](monadic/laws.md)**: the laws of each type class as checkable records
 - **[Concrete Monads](monadic/monads.md)**: `KleisliCategory`, `FuzzyPowersetMonad`
 - **[Comonads](monadic/comonads.md)**: [comonads](https://ncatlab.org/nlab/show/comonad) and their co-Kleisli categories
@@ -65,8 +65,18 @@ The `arrows` package contains the hierarchy of [arrows](https://en.wikipedia.org
 [@hughes2000arrows], which parallels the monad hierarchy.
 
 - **[Typeclass Hierarchy](arrows/typeclasses.md)**: `Category_`, `Arrow`, `ArrowChoice`, `ArrowApply`, `ArrowLoop`, `ArrowZero`, `ArrowPlus`
-- **[Arrow Theories](arrows/theories.md)**: the arrow classes stated as panproto theories
+- **[Arrow Theories](arrows/theories.md)**: the arrow classes as panproto theories, each the colimit of its extension diagram
 - **[Arrow Instances](arrows/instances.md)**: arrows of functions, weighted relations, and stochastic transitions
+
+## Theory Engine Package
+
+The `gat` package calls panproto's engine for
+[generalized algebraic theories](https://ncatlab.org/nlab/show/generalized+algebraic+theory) and
+types its answers.
+
+- **[Theory Engine](gat/engine.md)**: [colimits](https://ncatlab.org/nlab/show/colimit) of theory diagrams, views and their proof obligations, rewriting, finite models and their reducts, and theory change classification
+- **[Records](gat/records.md)**: provenance, composition reports and conflicts, witnesses, obligations, models
+- **[Refusals](gat/errors.md)**: `CompositionRefused`, `ViewRefused`, `ModelRefused`
 
 ## Enriched Package
 

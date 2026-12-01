@@ -18,6 +18,8 @@ The arrow typeclass theories of `quivers.arrows`, each a `TypeclassTheory`.
     options:
       members:
         - ThCategory_
+        - ThProducts
+        - ThSums
         - ThArrow
         - ThArrowChoice
         - ThArrowApply

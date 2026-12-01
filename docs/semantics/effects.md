@@ -47,18 +47,31 @@ difference between combining independent draws and choosing the next distributio
 draw.
 
 Each class in [`quivers.monadic.typeclasses`](../api/monadic/typeclasses.md) is an abstract Python
-class. Beside each, [`quivers.monadic.theories`](../api/monadic/theories.md) has a record
-(`TypeclassTheory`) that lists the sorts, operations, and laws of the class as text, with the class
-it extends:
+class. Beside each, [`quivers.monadic.theories`](../api/monadic/theories.md) has a theory
+(`TypeclassTheory`) that declares the operations and laws the class introduces and the classes it
+extends. The class's theory is the [colimit](https://ncatlab.org/nlab/show/colimit) of a diagram with
+one node per class it extends, directly or not, and one theory inclusion per extension, computed by
+panproto through the [theory engine](../api/gat/engine.md). A class shares its ancestors' symbols
+because the inclusions relate them, never because names coincide, and the colimit's provenance names
+the class that declared each law. `ThMonadPlus`, for instance, is `ThMonad` and `ThAlternative` glued
+along `ThApplicative`. The laws are equations in one universe sort, stated with the combinators of
+`ThCombinators` (application `app`, `id`, curried composition `dot`, and the section `applyto`), so
+that a law with a bound variable is stated first-order:
 
-| Record | Extends | Operations | Laws |
+| Theory | Extends | Operations | Laws |
 |---------------------------|-------|------------|-----------|
-| `ThFunctor` | | `fmap` | identity, composition |
-| `ThApplicative` | `ThFunctor` | `pure`, `apply` | identity, homomorphism, interchange, composition |
-| `ThMonad` | `ThApplicative` | `join` | left unit, right unit, associativity |
+| `ThCombinators` | | `app`, `id`, `dot`, `applyto` | their defining equations |
+| `ThFunctor` | `ThCombinators` | `fmap` | identity, composition |
+| `ThApplicative` | `ThFunctor` | `pure`, `apply` | identity, homomorphism, interchange, composition, `fmap` coherence |
+| `ThMonad` | `ThApplicative` | `bind`, `join`, `unit`, `kleisli` | left unit, right unit, associativity |
 | `ThAlternative` | `ThApplicative` | `empty`, `alt` | identity, associativity |
 | `ThMonadPlus` | `ThMonad`, `ThAlternative` | | left zero |
-| `ThTraversable` | `ThFunctor`, `ThFoldable` | `traverse` | naturality, identity, composition |
+| `ThMonadTrans` | `ThCombinators` | `lift` | `lift` of `pure`, `lift` of `bind` |
+| `ThFoldable` | `ThCombinators` | `foldr` | |
+| `ThTraversable` | `ThFunctor`, `ThFoldable` | `traverse` | identity, `fmap` coherence |
+
+The naturality and composition laws of `Traversable` quantify over applicative transformations and
+composite applicatives, which a one-sorted signature cannot range over, and are not stated.
 
 An instance of a class is a Python object that implements its methods, with its carrier a finite set
 and its operations morphisms of [Morphisms](morphisms.md). The library does not check the laws when

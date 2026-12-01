@@ -18,6 +18,8 @@ The typeclass theories of `quivers.monadic`, each a `TypeclassTheory`.
 ::: quivers.monadic
     options:
       members:
+        - UNIVERSE
+        - ThCombinators
         - ThFunctor
         - ThApplicative
         - ThMonad

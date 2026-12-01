@@ -362,6 +362,10 @@ nav:
       - Overview: api/arrows/typeclasses.md
       - Arrow Theories: api/arrows/theories.md
       - Arrow Instances: api/arrows/instances.md
+    - Theory Engine:
+      - Overview: api/gat/engine.md
+      - Records: api/gat/records.md
+      - Refusals: api/gat/errors.md
     - Enriched:
       - Overview: api/enriched/ends_coends.md
       - Kan Extensions: api/enriched/kan_extensions.md
