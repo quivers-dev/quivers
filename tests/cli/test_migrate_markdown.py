@@ -141,7 +141,7 @@ def test_the_scanner_agrees_with_the_documentation_tests() -> None:
     scanned: Counter[tuple[str, str]] = Counter()
     for md in _iter_md_files():
         for block in scan_blocks(md.read_text(), literate=False):
-            if block.mode != "false":
+            if block.mode not in ("false", "example"):
                 scanned[(str(md.relative_to(REPO_ROOT)), block.mode)] += 1
     assert scanned == tested
     assert sum(tested.values()) > 50

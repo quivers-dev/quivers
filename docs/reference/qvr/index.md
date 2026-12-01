@@ -37,6 +37,8 @@ and diagnostic codes.
 | list and run entry points, attach providers, inspect [execution traces](../../guides/inference-foundations.md#trace-and-sample-sites), use the language server, or check a target | [Execution and tooling](execution-and-tooling.md) |
 | state tests, properties, and examples beside the code, check values exactly, or find the mutants a suite misses | [Tests, properties, and examples](testing.md) |
 | leave part of a module unwritten, see each hole's goal, run around holes, and fill them | [Typed holes](typed-holes.md) |
+| bind a program to pinned data, fixed values, an inference method, a seed, and sweeps as one hashable run; cache, check, and export its records | [Experiments](experiments.md) |
+| write a module as a Markdown document, check its examples and references to declarations, and weave experiment results into it | [Literate modules](literate-modules.md) |
 
 The production rules of the grammar are summarized in the
 [QIEC fragment of the grammar](../../semantics/grammar.md#11-qiec-fragment).

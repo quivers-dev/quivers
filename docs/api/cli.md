@@ -307,6 +307,43 @@ Actions:
 Sizes take a `K`, `M`, or `G` suffix (powers of 1024) and ages an `s`, `m`, `h`, or `d` suffix.
 `--json` prints `info` and `list` as JSON.
 
+## `qvr experiment`
+
+Run, hash, check, and export the [experiments](../reference/qvr/experiments.md) a module declares.
+Each action takes `FILE:NAME` (a `.qvr` or `.qvr.md` file, or a dotted module path below
+`--root`), where `:NAME` may be left out when the module declares one experiment. The command exits
+with 0 on success and 1 when anything is refused or a check fails; a refusal names its code and
+its clause's line and column (`error[experiment-data-pin]: model.qvr:13:4: ...`).
+
+Actions:
+
+- `run TARGET [--rerun] [--json] [--export DIR]`: run every point of the experiment and store each
+  record under its hash in the project's cache (namespace `experiment`); a point whose record is
+  stored is read, not run, unless `--rerun` is given. `--export DIR` also writes a Workflow Run
+  RO-Crate of the runs.
+- `hash TARGET [--json]`: print the experiment's hash, its program's content hash, and each point's
+  hash, without running anything
+  ([`plan_experiment`][quivers.experiments.plan.plan_experiment]).
+- `check TARGET [--json] [--write-reference PATH]`: compare the runs with the experiment's pinned
+  reference within its pinned tolerances
+  ([`check_experiment`][quivers.experiments.check.check_experiment]); with `--write-reference`,
+  store the current results as the reference file `PATH` and print the `reference` clause that pins
+  it.
+- `export TARGET --to DIR`: write a Workflow Run RO-Crate with a W3C PROV account of each run
+  ([`write_crate`][quivers.experiments.provenance.write_crate]).
+- `list FILE`: list the experiments a module declares with their entries and methods.
+
+## `qvr weave DOCUMENTS...`
+
+Write the results of the experiments named by the `{experiment}` directives of each
+[literate module](../reference/qvr/literate-modules.md), with their hashes
+([`weave_document`][quivers.literate.weave.weave_document]), running an experiment only when its
+records are not stored. `--check` writes nothing: it refuses a stale or unwoven result, a directive
+naming no experiment, and a prose reference naming no declaration, each as
+`FILE:LINE:COLUMN: error[CODE]: ...` ([`check_document`][quivers.literate.weave.check_document]).
+`--rerun` computes every run. The command exits with 0 when every document is woven or checks,
+and 1 otherwise.
+
 ## `qvr lsp`
 
 Run the Language Server over stdio, or pass `--tcp PORT` to bind a

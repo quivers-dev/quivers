@@ -236,6 +236,8 @@ nav:
         - Execution and tooling: reference/qvr/execution-and-tooling.md
         - Tests, properties, and examples: reference/qvr/testing.md
         - Typed holes: reference/qvr/typed-holes.md
+        - Experiments: reference/qvr/experiments.md
+        - Literate modules: reference/qvr/literate-modules.md
         - Transpilation support: transpile-support.md
   - Semantics:
     - Overview: semantics/index.md
@@ -266,6 +268,8 @@ nav:
     - Tests and exact evaluation: semantics/testing.md
     - Typed holes: semantics/typed-holes.md
     - Content identity: semantics/content-identity.md
+    - Experiments: semantics/experiments.md
+    - Literate modules: semantics/literate-modules.md
     - Implementation correspondence and limits: semantics/adequacy.md
     - Transpilation architecture: semantics/transpile-architecture.md
     - Transpilation correctness:
@@ -544,6 +548,25 @@ nav:
       - Workspaces: api/packages/workspace.md
       - Interfaces and versions: api/packages/bump.md
       - Dependency lenses: api/packages/lenses.md
+    - Experiments:
+      - Overview: api/experiments/index.md
+      - Plans and hashes: api/experiments/plan.md
+      - Runs and records: api/experiments/runner.md
+      - Pinned data: api/experiments/data.md
+      - Inference methods: api/experiments/methods.md
+      - Reference checks: api/experiments/check.md
+      - Provenance: api/experiments/provenance.md
+      - Errors: api/experiments/errors.md
+    - Literate Modules:
+      - Overview: api/literate/index.md
+      - Fenced blocks: api/literate/blocks.md
+      - Tangling: api/literate/tangle.md
+      - Prose references: api/literate/prose.md
+      - Experiment directives: api/literate/directives.md
+      - Examples: api/literate/examples.md
+      - Reference checks: api/literate/references.md
+      - Weaving and document checks: api/literate/weave.md
+      - Documents as modules: api/literate/documents.md
     - Custom Distribution Catalogs: api/family-catalog.md
     - Formulas:
       - Overview: api/formulas/index.md

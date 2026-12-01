@@ -19,7 +19,9 @@ In a literate ``.qvr.md`` module every unmarked block is part of the tangled
 module, so it is migrated cumulatively. A block whose body is a single
 ``--8<-- "docs/examples/....qvr"`` include is left alone; the included file is
 migrated as a ``.qvr`` file. A ```` ```qvr example ```` fence holds an
-example's steps; it is migrated as the ``example`` declaration it spells.
+example's steps; it is migrated as the ``example`` declaration it spells,
+and listed for review when the migration cannot read that declaration (a
+source revision older than examples).
 Blocks are found by [`scan_blocks`][quivers.dsl.literate.blocks.scan_blocks],
 the scanner the literate tangler and the documentation gate share.
 """
@@ -61,7 +63,8 @@ class BlockOutcome(dx.Model):
         The block's compile mode.
     status : str
         ``"migrated"``, ``"unchanged"``, ``"included"``, or ``"review"``
-        for a ``compile: false`` fragment.
+        for a ``compile: false`` fragment or an example the migration
+        cannot read.
     detail : str
         For a fragment, whether it migrated and why not.
     """
@@ -180,7 +183,22 @@ def migrate_markdown(
             continue
         source = _included_source(path, block.include) if block.include else block.body
         if block.mode == "example":
-            migrated = _migrate_example(migrate, source, block.line)
+            try:
+                migrated = _migrate_example(migrate, source, block.line)
+            except MigrationError as error:
+                # An example is a test of the document, not code: one the hop
+                # cannot read (its source revision predates examples, or a
+                # rewrite reaches into the example's header) is listed for
+                # review, never dropped.
+                outcomes.append(
+                    BlockOutcome(
+                        line=block.line,
+                        mode=block.mode,
+                        status="review",
+                        detail=f"example not migrated: {error}",
+                    )
+                )
+                continue
         elif block.mode in _CUMULATIVE:
             combined = accumulated + source
             try:

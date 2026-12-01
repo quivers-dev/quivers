@@ -45,7 +45,7 @@ from quivers.experiments.methods import (
 )
 from quivers.experiments.plan import (
     EXPERIMENT_FORMAT,
-    WRAPPER_PREFIX,
+    WRAPPER_MEMBER,
     ExperimentPlan,
     ExperimentPoint,
     PlannedData,
@@ -116,7 +116,7 @@ __all__ = [
     "RunBuilder",
     "RunSettings",
     "SourceFile",
-    "WRAPPER_PREFIX",
+    "WRAPPER_MEMBER",
     "check_pin",
     "declared_experiments",
     "experiment_hash",

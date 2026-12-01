@@ -424,14 +424,18 @@ exercises the installed native/reference runtimes, dependent input binding,
 exact integer literals, normalized count scores and gradients, and count
 representation limits. It also checks every bundled migration parser.
 
-`tests/test_doc_blocks.py` compiles every `qvr` block under `docs/` and in `README.md`, and runs
-every Python block under `docs/tutorials/`. Outside tutorials, `<!-- python: run -->`
+`tests/test_doc_blocks.py` compiles every Markdown document under `docs/` and `README.md` as the
+modules it contains ([`document_units`][quivers.literate.documents.document_units]), checks the
+prose references and woven results of every literate `.qvr.md` page, and runs every Python block
+under `docs/tutorials/`. Outside tutorials, `<!-- python: run -->`
 opts a Python block into execution, including API pages, guides, and `README.md`.
 Blocks in the same file share an execution namespace in document order. An HTML
 comment on the line before a fence chooses the mode:
 `<!-- compile: false -->` and `<!-- python: skip -->` exclude a block,
-`<!-- compile: cumulative -->` joins it to the earlier cumulative blocks of the file, and
-`<!-- compile: qiec -->` lowers it through QIEC as well. A change to a documented behavior thus
+`<!-- compile: cumulative -->` joins it to the document's module of cumulative blocks (every
+unmarked block of a `.qvr.md` page is part of that module), an unmarked block of an ordinary page
+is a module of its own, and `<!-- compile: qiec -->` lowers a block through QIEC as well. A
+diagnostic names the document's line. A change to a documented behavior thus
 changes its documentation in the same commit.
 
 ## Commits and pull requests

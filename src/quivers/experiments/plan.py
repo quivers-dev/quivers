@@ -80,12 +80,14 @@ from quivers.qiec.content_hash import (
 from quivers.qiec.entries import EntryPoint, entry_point
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.module import QiecModule
+from quivers.qiec.names import member_name
 
 EXPERIMENT_FORMAT = "qvr-experiment/v1"
 """The format of an experiment's hash inputs; part of every hash."""
 
-WRAPPER_PREFIX = "__experiment_"
-"""The prefix of the computation that installs an experiment's handlers."""
+WRAPPER_MEMBER = "entry"
+"""The member name of the computation that installs an experiment's handlers:
+experiment ``E`` runs ``E.entry``."""
 
 
 class PlannedData(dx.Model):
@@ -424,7 +426,7 @@ def _wrapper(
     Returns
     -------
     QiecComputationDecl
-        ``define __experiment_<name>(params) : T !row`` whose body installs
+        ``define <name>.entry(params) : T !row`` whose body installs
         each handler (the first clause outermost) around a call of the
         entry. Its row is the entry's, without the handled instances and
         with the rows the handlers' clauses perform; its result is the
@@ -489,8 +491,18 @@ def _wrapper(
             line=installed.line,
             col=installed.col,
         )
+    name = member_name(experiment.name, WRAPPER_MEMBER)
+    if any(getattr(statement, "name", None) == name for statement in statements):
+        raise ExperimentError(
+            "experiment-handler",
+            f"the program declares {name}, the name of the computation that "
+            f"installs experiment {experiment.name}'s handlers; rename one",
+            file=file,
+            line=experiment.line,
+            column=experiment.col,
+        )
     return QiecComputationDecl(
-        name=WRAPPER_PREFIX + experiment.name.replace(".", "_"),
+        name=name,
         parameters=entry.parameters,
         result_type=result,
         effects=QiecEffectRow(
@@ -774,7 +786,6 @@ def plan_experiment(
     links = {link.hole: link.module for link in declared.links}
     graph = load_file_graph(path, roots=roots, links=links)
     flat = interpret(graph)
-    experiment = _select(flat.module.experiments, declared.name, file)
     if flat.unfilled:
         raise ExperimentError(
             "experiment-link",
@@ -782,9 +793,10 @@ def plan_experiment(
             + ", ".join(".".join(hole.path) for hole in flat.unfilled)
             + "; fill each with a `link <hole> = <module>` clause",
             file=file,
-            line=experiment.line,
-            column=experiment.col,
+            line=declared.line,
+            column=declared.col,
         )
+    experiment = _select(flat.module.experiments, declared.name, file)
     statements = flat.module.statements
     target = _named(statements, experiment.program)
     if target is None:
@@ -1005,7 +1017,7 @@ __all__ = [
     "PlannedData",
     "PointValue",
     "SourceFile",
-    "WRAPPER_PREFIX",
+    "WRAPPER_MEMBER",
     "declared_experiments",
     "experiment_hash",
     "plan_experiment",

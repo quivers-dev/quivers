@@ -163,9 +163,11 @@ the line before a fence selects how the block is migrated:
 | none, `<!-- compile: standalone -->`, `<!-- compile: qiec -->` | the block is a complete file |
 | `<!-- compile: cumulative -->`, `<!-- compile: qiec-cumulative -->` | the block continues the earlier cumulative blocks of the file and is migrated together with them |
 | `<!-- compile: false -->` | the block is a fragment: it is migrated on its own if it parses, and listed for review either way |
+| a ```` ```qvr example ```` fence | the block is an example's steps: it is migrated as the `example` declaration it spells, and listed for review when the source revision cannot read that declaration |
 
 In a `.qvr.md` module every unmarked block is part of one tangled module, so the
-blocks are migrated cumulatively. A block whose body only includes a `.qvr` file is
+blocks are migrated cumulatively; prose, prose references, and `{experiment}`
+directives are left byte for byte. A block whose body only includes a `.qvr` file is
 left alone, since the included file is migrated itself. Every fragment is reported on
 standard output as `review PATH:LINE: ...`, saying whether it migrated, so that no
 fragment is passed over silently.

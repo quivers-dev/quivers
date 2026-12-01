@@ -55,6 +55,9 @@
       "include": "#linking-statement"
     },
     {
+      "include": "#experiment-declaration"
+    },
+    {
       "include": "#notation-declaration"
     },
     {
@@ -704,6 +707,33 @@
               "name": "variable.other.qvr"
             }
           }
+        }
+      ]
+    },
+    "experiment-declaration": {
+      "patterns": [
+        {
+          "match": "^\\s*(experiment)\\s+([A-Za-z_][A-Za-z0-9_.]*)\\s*$",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            },
+            "2": {
+              "name": "entity.name.function.qvr"
+            }
+          }
+        },
+        {
+          "match": "^\\s+(program|data|fix|infer|seed|sweep|reference|tolerance)\\b(?=\\s+\\S)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.experiment.qvr"
+            }
+          }
+        },
+        {
+          "match": "@blake3:[0-9a-f]+",
+          "name": "constant.other.hash.qvr"
         }
       ]
     }
