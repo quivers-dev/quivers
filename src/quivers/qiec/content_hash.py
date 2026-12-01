@@ -105,6 +105,7 @@ from quivers.qiec.terms import (
     CaseBranch,
     Comprehension,
     DistributionValue,
+    HoleValue,
     Lambda,
     LetBinding,
     LetRec,
@@ -409,6 +410,9 @@ _FIELD_ROLES: dict[type[dx.Model], dict[str, _FieldRole]] = {
     EffectRef: {"name": "metadata"},
     Call: {"name": "metadata"},
     Lambda: {"name": "metadata", "code": "token"},
+    # A typed hole's name relates its occurrences and is what a filling is
+    # keyed by, so it is a name: renaming a hole consistently keeps the hash.
+    HoleValue: {"name": "name"},
     DistributionValue: {"name": "metadata"},
     # Names the core resolves by spelling.
     SiteValue: {"label": "name"},

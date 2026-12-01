@@ -1017,6 +1017,36 @@ class Lambda(QiecModel):
     tag: Literal["lambda"] = "lambda"
 
 
+class HoleValue(QiecModel):
+    """A typed hole: a value the author has not written yet.
+
+    A hole is well typed at its type and at no other, so a body that
+    mentions it checks exactly as it would with any value of that type in
+    its place. Nothing reduces it: the reference machine holds it as a
+    hole closure, the hole paired with the values of the locals in scope,
+    and a step that must inspect the value stops there with an
+    indeterminate result. No compiled or exported form exists, so every
+    export path refuses a module that contains one.
+
+    Parameters
+    ----------
+    name
+        The hole's name as written, without the ``?``. Holes are filled by
+        name; two occurrences of one name are two holes filled together.
+    type
+        The hole's goal: the type every filling must have.
+    origin
+        Where the hole was written.
+    tag
+        The serialization discriminator; always ``"hole"``.
+    """
+
+    name: str
+    type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    origin: SourceOrigin = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["hole"] = "hole"
+
+
 type Value = (
     Var
     | LiteralValue
@@ -1053,6 +1083,7 @@ type Value = (
     | VariantInjection
     | VariantEmbed
     | Lambda
+    | HoleValue
 )
 """A value term: every pure, effect-free term a computation may mention."""
 
@@ -1688,6 +1719,7 @@ __all__ = [
     "Handle",
     "HandlerClauseAddress",
     "HandlerReturnAddress",
+    "HoleValue",
     "If",
     "InstanceAddress",
     "KernelMatrix",

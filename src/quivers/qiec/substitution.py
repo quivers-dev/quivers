@@ -20,6 +20,7 @@ from quivers.qiec.evidence import BranchGiven, EqualityEvidence, Reflexivity
 from quivers.qiec.identifiers import RowVariableId, StaticVariableId
 from quivers.qiec.rows import RowCombination, RowContainment, RowPredicate
 from quivers.qiec.terms import (
+    HoleValue,
     Apply,
     FieldProjection,
     Lambda,
@@ -1007,6 +1008,8 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
         )
     if isinstance(value, Lambda):
         return substitute_lambda(value, substitution)
+    if isinstance(value, HoleValue):
+        return value.with_(type=substitute_type(value.type, substitution))
     raise TypeError(f"unknown value term {value!r}")
 
 

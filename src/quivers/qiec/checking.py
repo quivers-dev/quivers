@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator, Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextvars import ContextVar
 from functools import cached_property
 from typing import cast
 
@@ -105,6 +106,7 @@ from quivers.qiec.terms import (
     Apply,
     ApplyPure,
     FieldProjection,
+    HoleValue,
     Lambda,
     LetRec,
     RecordConcat,
@@ -206,6 +208,20 @@ from quivers.qiec.types import (
     render_static,
     static_kind,
 )
+
+
+type HoleObserver = Callable[[HoleValue, CheckContext], None]
+"""Receives each typed hole the checker meets, with the context it is in."""
+
+HOLE_OBSERVER: ContextVar[HoleObserver | None] = ContextVar(
+    "HOLE_OBSERVER", default=None
+)
+"""The observer of typed holes for checks in the current context, if any.
+
+A hole checks at its type without consulting the observer; the observer
+only learns where each hole is and what is in scope there, which is how
+[`hole_goals`][quivers.qiec.holes.hole_goals] reports goals.
+"""
 
 
 class KernelError(TypeError):
@@ -3159,6 +3175,13 @@ def infer_value(
         | Lambda,
     ):
         return _infer_row_or_function_value(value, registry, context)
+    if isinstance(value, HoleValue):
+        registry.validate_type(value.type)
+        _check_static_variable_scope(value.type, context, subject="hole type")
+        observer = HOLE_OBSERVER.get()
+        if observer is not None:
+            observer(value, context)
+        return value.type
     raise KernelError(f"unknown value term {value!r}")
 
 

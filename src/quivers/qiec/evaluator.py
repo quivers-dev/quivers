@@ -61,9 +61,11 @@ from quivers.qiec.identifiers import (
     _RETURN_SCOPE,
     _clause_address,
 )
+from quivers.qiec.holes import holes_in
 from quivers.qiec.terms import (
     Apply,
     FieldProjection,
+    HoleValue,
     Lambda,
     LetRec,
     RecordConcat,
@@ -572,6 +574,92 @@ class RuntimeClosure(QiecModel):
             )
             for binding in self.group
         )
+
+
+class HoleClosure(QiecModel):
+    """A typed hole as the machine holds it: the hole and its bindings.
+
+    Evaluating a hole builds its closure instead of a value. The closure
+    flows wherever a value may flow without being inspected (into a
+    binding, a field, an argument, a result); a step that must inspect it
+    stops the run with an indeterminate result. Filling the hole evaluates
+    the filling under ``environment``, the bindings in scope where the hole
+    was reached, so a filling may mention the locals the hole could see.
+
+    Parameters
+    ----------
+    hole
+        The hole term reached.
+    environment
+        The bindings in scope where it was reached.
+    """
+
+    hole: HoleValue = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    environment: Mapping[Local, HeldValue] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+
+class _HoleNeeded(BaseException):
+    """A step needs the value of a hole that has no filling.
+
+    A ``BaseException`` for the reason `_HostUnwind` is one: host code
+    between the step and the machine must not catch it.
+
+    Parameters
+    ----------
+    closure : HoleClosure
+        The hole whose value is needed, with its bindings.
+    """
+
+    def __init__(self, closure: HoleClosure) -> None:
+        super().__init__(f"hole ?{closure.hole.name} is needed")
+        self.closure = closure
+
+
+class _HoleNeededInHost(BaseException):
+    """A hole was needed inside a run nested in host code.
+
+    A foreign handler clause is Python; its frames cannot be captured, so a
+    hole needed beneath one stops the outermost run without a suspension.
+
+    Parameters
+    ----------
+    closure : HoleClosure
+        The hole whose value is needed.
+    """
+
+    def __init__(self, closure: HoleClosure) -> None:
+        super().__init__(f"hole ?{closure.hole.name} is needed in host code")
+        self.closure = closure
+
+
+_HOLE_PRESENCE: weakref.WeakKeyDictionary[QiecModel, bool] = (
+    weakref.WeakKeyDictionary()
+)
+"""Whether each module or term a run was given contains a typed hole."""
+
+
+def _contains_holes(datum: QiecModel | None) -> bool:
+    """Whether a module or term contains a typed hole, cached per object.
+
+    Parameters
+    ----------
+    datum : QiecModel or None
+        The module or term.
+
+    Returns
+    -------
+    bool
+        True when a hole occurs anywhere in it.
+    """
+    if datum is None:
+        return False
+    known = _HOLE_PRESENCE.get(datum)
+    if known is None:
+        known = bool(holes_in(datum))
+        _HOLE_PRESENCE[datum] = known
+    return known
 
 
 class AttachmentBinding(QiecModel):
@@ -1977,6 +2065,8 @@ class Resumption:
             if unwind.delimiter is not delimiter:
                 raise
             return unwind.value
+        except _HoleNeeded as needed:
+            raise _HoleNeededInHost(needed.closure) from None
         finally:
             # A normally returned shot has already exited every copied frame.
             # Exceptional or delimited exits leave some frames live.  Lifecycle
@@ -2765,6 +2855,10 @@ class Evaluator:
         self._call_serial = 0
         self._instance_serial = 0
         self._return_serials: dict[HandlerId, int] = {}
+        self._fills: dict[str, Value] = {}
+        self._filled: dict[int, tuple[HoleClosure, HeldValue]] = {}
+        self._holes_live = False
+        self._suspension: Suspension | None = None
 
     def _record_layouts(self) -> _RecordLayouts:
         """Resolve exact ordinary record layouts once per evaluator.
@@ -2828,9 +2922,10 @@ class Evaluator:
         if self.handler_manifest is not None:
             self._validate_handler_manifest(self.handler_manifest)
         self._begin_run()
+        self._arm_holes(computation)
         stack: list[_Frame] = []
         try:
-            return self._drive_computation(
+            result = self._drive_computation(
                 computation,
                 Scope(self._machine_environment(environment)),
                 stack,
@@ -2841,9 +2936,13 @@ class Evaluator:
             raise EvaluationError(
                 "a value reached a host delimiter no resumption was waiting on"
             ) from unwind
+        except _HoleNeededInHost as needed:
+            self._drop_stack(tuple(stack))
+            return Indeterminate(needed=needed.closure, closures=(needed.closure,))
         except BaseException:
             self._drop_stack(tuple(stack))
             raise
+        return self._finish(result)
 
     def evaluate_checked(
         self,
@@ -2920,17 +3019,22 @@ class Evaluator:
         manifest = HandlerManifest.from_registry(registry)
         self._validate_handler_manifest(manifest)
         self._begin_run()
+        self._arm_holes(computation)
         stack: list[_Frame] = []
         try:
-            return self._drive_computation(
+            result = self._drive_computation(
                 computation,
                 runtime_environment,
                 stack,
                 (),
             )
+        except _HoleNeededInHost as needed:
+            self._drop_stack(tuple(stack))
+            return Indeterminate(needed=needed.closure, closures=(needed.closure,))
         except BaseException:
             self._drop_stack(tuple(stack))
             raise
+        return self._finish(result)
 
     def evaluate_value(
         self,
@@ -2948,9 +3052,14 @@ class Evaluator:
         Returns
         -------
         object
-            The value as the machine holds it.
+            The value as the machine holds it, or an `Indeterminate` when
+            the value needs a hole with no filling.
         """
-        return self._value(value, self._machine_environment(environment))
+        self._arm_holes(value)
+        try:
+            return self._value(value, self._machine_environment(environment))
+        except _HoleNeeded as needed:
+            return Indeterminate(needed=needed.closure, closures=(needed.closure,))
 
     def _machine_environment(
         self, environment: Mapping[Local, object] | None
@@ -3002,11 +3111,14 @@ class Evaluator:
         """
         if isinstance(value, Var):
             try:
-                return environment[value.local]
+                held = environment[value.local]
             except KeyError as error:
                 raise EvaluationError(
                     f"unbound QIEC local {value.local.name!r}"
                 ) from error
+            return self._determinate(held) if self._holes_live else held
+        if isinstance(value, HoleValue):
+            return self._determinate(self._closure(value, environment))
         if isinstance(value, LiteralValue):
             return self._literal(value)
         if isinstance(value, ConstructorValue):
@@ -3354,7 +3466,11 @@ class Evaluator:
         return reduced
 
     def _constructor_value(
-        self, value: ConstructorValue, environment: Mapping[Local, object]
+        self,
+        value: ConstructorValue,
+        environment: Mapping[Local, object],
+        *,
+        lazy: bool = False,
     ) -> RuntimeConstructor:
         """Materialize a constructor tree in its ordinary field order.
 
@@ -3364,6 +3480,9 @@ class Evaluator:
             The checked constructor occurrence.
         environment
             The local bindings shared by its field values.
+        lazy
+            Whether a field may hold a hole closure rather than a value;
+            only a binding position builds its value lazily.
 
         Returns
         -------
@@ -3391,8 +3510,444 @@ class Evaluator:
                 continue
             if isinstance(field, ConstructorValue):
                 frames.append((field, iter(field.fields), []))
+            elif lazy:
+                fields.append(self._held(field, environment))
             else:
                 fields.append(self._value(field, environment))
+
+    def _arm_holes(self, term: QiecModel) -> None:
+        """Turn on hole tracking when the run can meet a hole.
+
+        Parameters
+        ----------
+        term : QiecModel
+            The computation or value about to run.
+        """
+        self._holes_live = (
+            self._holes_live
+            or bool(self._fills)
+            or _contains_holes(self._module)
+            or _contains_holes(term)
+        )
+
+    def _closure(
+        self, hole: HoleValue, environment: Mapping[Local, object]
+    ) -> HoleClosure:
+        """Close a hole over the bindings in scope where it is reached.
+
+        Parameters
+        ----------
+        hole : HoleValue
+            The hole.
+        environment : Mapping[Local, object]
+            The bindings in scope.
+
+        Returns
+        -------
+        HoleClosure
+            The hole and its bindings.
+        """
+        self._holes_live = True
+        return HoleClosure(
+            hole=hole,
+            environment=cast(Mapping[Local, HeldValue], environment),
+        )
+
+    def _resolve(self, closure: HoleClosure) -> HeldValue:
+        """The value of a filled hole, evaluated once per closure.
+
+        Parameters
+        ----------
+        closure : HoleClosure
+            The hole and its bindings.
+
+        Returns
+        -------
+        HeldValue
+            The filling, evaluated under the closure's bindings; it may
+            itself hold closures of holes the filling contains.
+
+        Raises
+        ------
+        _HoleNeeded
+            If the hole has no filling.
+        """
+        known = self._filled.get(id(closure))
+        if known is not None:
+            return known[1]
+        filling = self._fills.get(closure.hole.name)
+        if filling is None:
+            raise _HoleNeeded(closure)
+        value = self._held(filling, Scope.of(closure.environment))
+        self._filled[id(closure)] = (closure, value)
+        return value
+
+    def _head(self, held: HeldValue) -> HeldValue:
+        """Resolve filled holes at the head of a value.
+
+        Parameters
+        ----------
+        held : HeldValue
+            A value as the machine holds it.
+
+        Returns
+        -------
+        HeldValue
+            The value with its outermost hole closures replaced by their
+            fillings; its parts may still hold closures.
+
+        Raises
+        ------
+        _HoleNeeded
+            If the head is a hole with no filling.
+        """
+        while isinstance(held, HoleClosure):
+            held = self._resolve(held)
+        return held
+
+    def _determinate(self, held: HeldValue) -> HeldValue:
+        """Resolve every hole a value holds, as an inspecting step needs.
+
+        Parameters
+        ----------
+        held : HeldValue
+            A value as the machine holds it.
+
+        Returns
+        -------
+        HeldValue
+            The value with every hole closure in it, at any depth of
+            tuples, constructors, records, and variants, replaced by its
+            filling. A function's captured bindings are not inspected:
+            they are needed only when it is applied.
+
+        Raises
+        ------
+        _HoleNeeded
+            If some hole it holds has no filling.
+        """
+        held = self._head(held)
+        if isinstance(held, tuple):
+            items = tuple(self._determinate(item) for item in held)
+            return held if all(a is b for a, b in zip(items, held)) else items
+        if isinstance(held, RuntimeConstructor):
+            fields = tuple(self._determinate(item) for item in held.fields)
+            if all(a is b for a, b in zip(fields, held.fields)):
+                return held
+            return held.with_(fields=fields)
+        if isinstance(held, RuntimeRecord):
+            values = tuple(self._determinate(item) for item in held.values)
+            if all(a is b for a, b in zip(values, held.values)):
+                return held
+            return held.with_(values=values)
+        if isinstance(held, RuntimeVariant):
+            payload = self._determinate(held.payload)
+            return held if payload is held.payload else held.with_(payload=payload)
+        return held
+
+    def _settle(self, held: HeldValue, open_holes: list[HoleClosure]) -> HeldValue:
+        """Resolve every filled hole of a result, collecting the open ones.
+
+        Parameters
+        ----------
+        held : HeldValue
+            A result as the machine holds it.
+        open_holes : list[HoleClosure]
+            Receives each closure of a hole with no filling.
+
+        Returns
+        -------
+        HeldValue
+            The result with filled holes replaced by their fillings and the
+            closures of open holes left in place.
+        """
+        while isinstance(held, HoleClosure):
+            if held.hole.name not in self._fills and id(held) not in self._filled:
+                open_holes.append(held)
+                return held
+            held = self._resolve(held)
+        if isinstance(held, tuple):
+            return tuple(self._settle(item, open_holes) for item in held)
+        if isinstance(held, RuntimeConstructor):
+            return held.with_(
+                fields=tuple(self._settle(item, open_holes) for item in held.fields)
+            )
+        if isinstance(held, RuntimeRecord):
+            return held.with_(
+                values=tuple(self._settle(item, open_holes) for item in held.values)
+            )
+        if isinstance(held, RuntimeVariant):
+            return held.with_(payload=self._settle(held.payload, open_holes))
+        return held
+
+    def _finish(self, result: object) -> object:
+        """The outcome of a top-level run: a value or an indeterminate result.
+
+        Parameters
+        ----------
+        result : object
+            What the machine returned.
+
+        Returns
+        -------
+        object
+            The value itself when it holds no open hole; otherwise an
+            `Indeterminate` carrying the partial value and every open
+            closure, or the suspension the machine returned.
+        """
+        if isinstance(result, Indeterminate) or not self._holes_live:
+            return result
+        open_holes: list[HoleClosure] = []
+        settled = self._settle(cast(HeldValue, result), open_holes)
+        if not open_holes:
+            return settled
+        return Indeterminate(value=settled, closures=tuple(open_holes))
+
+    def _held(self, value: Value, environment: Mapping[Local, object]) -> HeldValue:
+        """Evaluate a value for a position that binds it without inspecting it.
+
+        A binding, a field, an argument, and a result hold whatever they are
+        given, so a hole there becomes its closure and the run goes on. Any
+        other value form is evaluated as an inspecting step would.
+
+        Parameters
+        ----------
+        value : Value
+            The core value.
+        environment : Mapping[Local, object]
+            Values for its free locals.
+
+        Returns
+        -------
+        HeldValue
+            The value, possibly holding hole closures.
+        """
+        if isinstance(value, HoleValue):
+            return self._closure(value, environment)
+        if isinstance(value, Var):
+            try:
+                return cast(HeldValue, environment[value.local])
+            except KeyError as error:
+                raise EvaluationError(
+                    f"unbound QIEC local {value.local.name!r}"
+                ) from error
+        if not self._holes_live:
+            return cast(HeldValue, self._value(value, environment))
+        if isinstance(value, TupleValue):
+            return tuple(self._held(item, environment) for item in value.items)
+        if isinstance(value, ConstructorValue):
+            return self._constructor_value(value, environment, lazy=True)
+        if isinstance(value, RecordValue):
+            return RuntimeRecord(
+                labels=tuple(field.label for field in value.fields),
+                values=tuple(
+                    self._held(field.value, environment) for field in value.fields
+                ),
+            )
+        if isinstance(value, VariantInjection):
+            return RuntimeVariant(
+                label=value.label, payload=self._held(value.payload, environment)
+            )
+        if isinstance(value, TransportValue):
+            return self._held(value.value, environment)
+        if isinstance(value, LetValue):
+            scope = Scope.of(environment)
+            for binding in value.bindings:
+                scope = scope.bind(binding.binder, self._held(binding.value, scope))
+            return self._held(value.body, scope)
+        return cast(HeldValue, self._value(value, environment))
+
+    def _inspected(
+        self,
+        current: Computation | _Returned,
+        env: Mapping[Local, object],
+        stack: Sequence[_Frame],
+    ) -> None:
+        """Force every operand the next step inspects, and nothing else.
+
+        The machine calls this before a step whenever the run can meet a
+        hole. A step whose operand needs an open hole is where the run
+        suspends; because this runs before the step does anything, the
+        suspended state is exactly the state before the step, and resuming
+        it after a filling replays the step.
+
+        Parameters
+        ----------
+        current : Computation or _Returned
+            The step about to run.
+        env : Mapping[Local, object]
+            The bindings in scope.
+        stack : Sequence[_Frame]
+            The frame stack; a value returning into a frame that validates
+            it or hands it to host code is inspected.
+
+        Raises
+        ------
+        _HoleNeeded
+            If an inspected operand needs a hole with no filling.
+        """
+        if isinstance(current, _Returned):
+            if stack and not isinstance(
+                stack[-1],
+                _BindFrame
+                | _PathFrame
+                | _PureFrame
+                | _CallFrame
+                | _RestoredTraceAddresses
+                | _MaskFrame
+                | _InstanceFrame,
+            ):
+                self._determinate(cast(HeldValue, current.value))
+            return
+        operands: tuple[Value, ...] = ()
+        if isinstance(current, If):
+            operands = (current.condition,)
+        elif isinstance(current, Case):
+            self._head(self._held(current.scrutinee, env))
+        elif isinstance(current, Apply):
+            self._head(self._held(current.function, env))
+        elif isinstance(current, VariantCase | VariantSplit):
+            operands = (current.scrutinee,)
+        elif isinstance(current, Handle):
+            operands = current.arguments
+        elif isinstance(current, Perform):
+            operands = current.request.arguments
+        elif isinstance(current, Resume):
+            operands = (current.value, *current.arguments)
+        elif isinstance(current, CallAddress):
+            operands = () if current.previous is None else (current.previous,)
+        elif isinstance(current, WithTraceAddresses):
+            operands = (
+                *current.addresses,
+                *(() if current.previous is None else (current.previous,)),
+            )
+        for operand in operands:
+            self._value(operand, env)
+
+    def _suspend(
+        self,
+        closure: HoleClosure,
+        current: Computation | _Returned,
+        env: Scope[Local, HeldValue],
+        stack: list[_Frame],
+        resumption_path: tuple[int, ...],
+    ) -> Indeterminate:
+        """Stop a run at a step that needs an open hole.
+
+        Parameters
+        ----------
+        closure : HoleClosure
+            The hole the step needs.
+        current : Computation or _Returned
+            The step, not yet run.
+        env : Scope[Local, HeldValue]
+            The bindings in scope.
+        stack : list[_Frame]
+            The frame stack, kept live for the resumption.
+        resumption_path : tuple[int, ...]
+            The resumption address in force.
+
+        Returns
+        -------
+        Indeterminate
+            The indeterminate result, carrying the suspension that
+            `resume` continues.
+        """
+        if self.trace_hook is not None:
+            self._emit_trace(
+                "hole.needed",
+                {"hole": closure.hole.name, "type": repr(closure.hole.type)},
+            )
+        suspension = Suspension(
+            evaluator=self,
+            current=current,
+            environment=env,
+            stack=tuple(stack),
+            resumption_path=resumption_path,
+        )
+        self._suspension = suspension
+        return Indeterminate(
+            needed=closure, closures=(closure,), suspension=suspension
+        )
+
+    def resume(
+        self, indeterminate: Indeterminate, fills: Mapping[str, Value]
+    ) -> object:
+        """Fill holes and continue an indeterminate run where it stopped.
+
+        A suspended run continues from the step that needed a hole, so
+        nothing before that step runs again; a run that finished with open
+        holes in its value has those holes replaced by their fillings. A
+        filling is a value evaluated under the bindings of the hole it
+        fills, and may contain holes of its own. Fillings accumulate: a
+        hole filled once stays filled for every later resumption of this
+        evaluator.
+
+        Parameters
+        ----------
+        indeterminate : Indeterminate
+            The result of a run of this evaluator.
+        fills : Mapping[str, Value]
+            Fillings by hole name. The caller has checked each against its
+            hole's goal.
+
+        Returns
+        -------
+        object
+            The run's value, or a further `Indeterminate` when it needs a
+            hole that is still open.
+
+        Raises
+        ------
+        EvaluationError
+            If the suspension is not this evaluator's latest one (a
+            suspension is a one-shot continuation), or the hole was needed
+            inside host code, whose frames could not be suspended.
+        """
+        self._fills.update(fills)
+        self._holes_live = True
+        suspension = indeterminate.suspension
+        if suspension is None:
+            if indeterminate.value is None:
+                raise EvaluationError(
+                    f"hole ?{indeterminate.holes()[0]} was needed inside a foreign "
+                    "handler clause, whose host frames cannot be suspended; run "
+                    "the computation again with the filling"
+                )
+            return self._finish(indeterminate.value)
+        if suspension is not self._suspension or suspension.evaluator is not self:
+            raise EvaluationError(
+                "an indeterminate run resumes once, from its latest suspension"
+            )
+        self._suspension = None
+        stack = list(suspension.stack)
+        try:
+            result = self._run(
+                suspension.current,
+                Scope.of(suspension.environment),
+                stack,
+                suspension.resumption_path,
+            )
+        except _HoleNeededInHost as needed:
+            self._drop_stack(tuple(stack))
+            return Indeterminate(needed=needed.closure, closures=(needed.closure,))
+        except BaseException:
+            self._drop_stack(tuple(stack))
+            raise
+        return self._finish(result)
+
+    def abandon(self, indeterminate: Indeterminate) -> None:
+        """Release the handlers a suspended run holds, without resuming it.
+
+        Parameters
+        ----------
+        indeterminate : Indeterminate
+            The result of a run of this evaluator.
+        """
+        suspension = indeterminate.suspension
+        if suspension is not None and suspension is self._suspension:
+            self._suspension = None
+            self._drop_stack(suspension.stack)
 
     def _literal(self, value: LiteralValue) -> object:
         """A literal as the machine holds it.
@@ -3717,6 +4272,13 @@ class Evaluator:
         env: Scope[Local, HeldValue] = environment
         while True:
             self._tick()
+            if self._holes_live and delimiter is None:
+                try:
+                    self._inspected(current, env, stack)
+                except _HoleNeeded as needed:
+                    return self._suspend(
+                        needed.closure, current, env, stack, resumption_path
+                    )
             if isinstance(current, _Returned):
                 value = current.value
                 if not stack:
@@ -3835,7 +4397,7 @@ class Evaluator:
                     continue
                 raise AssertionError(f"unknown evaluator frame {frame!r}")
             if isinstance(current, Return):
-                current = _Returned(value=self._value(current.value, env))
+                current = _Returned(value=self._held(current.value, env))
                 continue
             if isinstance(current, Bind):
                 stack.append(
@@ -3894,7 +4456,7 @@ class Evaluator:
                 current = current.then if taken else current.otherwise
                 continue
             if isinstance(current, Case):
-                scrutinee = self._value(current.scrutinee, env)
+                scrutinee = self._head(self._held(current.scrutinee, env))
                 if not isinstance(scrutinee, RuntimeConstructor):
                     raise EvaluationError(
                         "QIEC case scrutinee did not evaluate to a constructor"
@@ -4034,7 +4596,7 @@ class Evaluator:
                     )
                 self._pure_callees.add(callee.id)
                 arguments = tuple(
-                    self._value(argument, env) for argument in current.arguments
+                    self._held(argument, env) for argument in current.arguments
                 )
                 stack.append(_PureFrame(environment=env))
                 env = Scope(zip(callee.parameters, arguments, strict=True))
@@ -4062,19 +4624,19 @@ class Evaluator:
                         f"takes {len(callee.parameters)}"
                     )
                 arguments = tuple(
-                    self._value(argument, env) for argument in current.arguments
+                    self._held(argument, env) for argument in current.arguments
                 )
                 self._enter_call(callee.id, callee.name, current.origin, env, stack)
                 env = Scope(zip(parameters, arguments, strict=True))
                 current = body
                 continue
             if isinstance(current, Apply):
-                closure = self._value(current.function, env)
+                closure = self._head(self._held(current.function, env))
                 if not isinstance(closure, RuntimeClosure):
                     raise EvaluationError(
                         "an application met a value that is not a function"
                     )
-                argument = self._value(current.argument, env)
+                argument = self._held(current.argument, env)
                 self._enter_call(
                     closure.function.code,
                     closure.function.name,
@@ -4823,6 +5385,8 @@ class Evaluator:
             if unwind.delimiter is not delimiter:
                 raise
             return unwind.value
+        except _HoleNeeded as needed:
+            raise _HoleNeededInHost(needed.closure) from None
         finally:
             self._drop_local_handlers(tuple(stack), protected)
 
@@ -5312,6 +5876,84 @@ class Evaluator:
             raise pending[0]
 
 
+class Suspension(QiecModel):
+    """The state of a run stopped at a step that needs an open hole.
+
+    The step has not run, so continuing the state after the hole is filled
+    replays exactly that step. A suspension is a one-shot continuation: its
+    frames own live handler state, so it resumes once.
+
+    Parameters
+    ----------
+    evaluator
+        The evaluator that stopped, which alone can continue it.
+    current
+        The step that needs the hole.
+    environment
+        The bindings in scope at that step.
+    stack
+        The frame stack beneath it.
+    resumption_path
+        The resumption address in force.
+    """
+
+    evaluator: Evaluator = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    current: Computation | _Returned = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    environment: Mapping[Local, HeldValue] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    stack: tuple[_Frame, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    resumption_path: tuple[int, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+class Indeterminate(QiecModel):
+    """The result of a run that depends on a hole with no filling.
+
+    A run around holes produces one of two indeterminate results. If a
+    step had to inspect an open hole, the run stopped there: ``needed`` is
+    that hole's closure and ``suspension`` continues the run after a
+    filling. If the run finished but its value holds open holes (a hole
+    returned, or stored in a field), ``value`` is that partial value and
+    ``closures`` lists its open holes; filling them settles the value.
+
+    Parameters
+    ----------
+    value
+        The partial value, or None when the run stopped before finishing.
+    needed
+        The closure of the hole the run stopped on, if it stopped.
+    closures
+        Every open hole closure the result depends on, in the order met.
+    suspension
+        The suspended machine, when the run stopped where the evaluator can
+        continue it; None for a finished run or for a hole needed inside a
+        foreign handler clause.
+    """
+
+    value: HeldValue = dx.field(default=None, opaque=True, extras=OPAQUE_BY_IDENTITY)
+    needed: HoleClosure | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    closures: tuple[HoleClosure, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    suspension: Suspension | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+    def holes(self) -> tuple[str, ...]:
+        """The names of the open holes the result depends on.
+
+        Returns
+        -------
+        tuple[str, ...]
+            Each name once, in the order met.
+        """
+        return tuple(dict.fromkeys(closure.hole.name for closure in self.closures))
+
+
 __all__ = [
     "AttachmentBinding",
     "ClauseComputation",
@@ -5323,6 +5965,8 @@ __all__ = [
     "Forward",
     "FuelExhaustedError",
     "HandlerManifest",
+    "HoleClosure",
+    "Indeterminate",
     "InvalidHandlerError",
     "MissingAttachmentError",
     "NonDuplicableContinuationError",
@@ -5338,6 +5982,7 @@ __all__ = [
     "RuntimeRequest",
     "RuntimeTypeMismatch",
     "RuntimeValidator",
+    "Suspension",
     "TailResume",
     "UnhandledEffectError",
     "UnknownComputationError",

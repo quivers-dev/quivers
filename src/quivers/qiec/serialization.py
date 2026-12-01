@@ -378,6 +378,7 @@ from quivers.qiec.terms import (
     Var,
 )
 from quivers.qiec.types import (
+    AxisExtent,
     EffectRef,
     EffectVariable,
     EqualityType,
@@ -401,9 +402,11 @@ from quivers.stochastic.planning import (
 
 from quivers.qiec.kinds import DataRowKind
 from quivers.qiec.rows import RowCombination, RowContainment
+from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.terms import (
     Apply,
     FieldProjection,
+    HoleValue,
     Lambda,
     LetRec,
     RecordConcat,
@@ -576,6 +579,7 @@ _NODE_CLASSES = (
     # static terms
     IndexVariable,
     IndexLiteral,
+    AxisExtent,
     IndexConstructor,
     IndexSum,
     ShapeIndex,
@@ -735,6 +739,7 @@ _NODE_CLASSES = (
     VariantInjection,
     VariantEmbed,
     Lambda,
+    HoleValue,
     Apply,
     VariantBranch,
     VariantRest,
@@ -913,6 +918,10 @@ def _encode(value: object) -> JsonValue:
         return {"$tuple": [_encode(item) for item in value]}
     if callable(value):
         raise SerializationError("host callables cannot enter stable QIEC")
+    if isinstance(value, HoleValue):
+        raise SerializationError(
+            f"typed hole ?{value.name} cannot enter stable QIEC; fill it first"
+        )
     if isinstance(value, dx.Model):
         # Every record is a didactic model; the allowlist of tags, not the
         # class hierarchy, decides which may cross.
@@ -1051,6 +1060,8 @@ def _decode(value: JsonValue) -> object:
         if not isinstance(encoded_fields, list):
             raise SerializationError("kernel node fields must be an array")
         class_ = _NODES[tag]
+        if class_ is HoleValue:
+            raise SerializationError("a typed hole cannot enter stable QIEC")
         class_fields = class_.__field_specs__
         expected_names = list(class_fields)
         actual_names: list[str] = []
@@ -1122,8 +1133,14 @@ def to_data(value: object) -> dict[str, JsonValue]:
     Raises
     ------
     SerializationError
-        If the graph contains a value that may not cross the boundary.
+        If the graph contains a value that may not cross the boundary, or a
+        typed hole: a module with holes has no stable form, and the message
+        lists every hole.
     """
+    try:
+        refuse_holes(value, action="serialization to stable QIEC")
+    except HoleError as error:
+        raise SerializationError(str(error)) from error
     return {
         "$schema": QIEC_WIRE_FORMAT,
         "abi": QIEC_ABI,
