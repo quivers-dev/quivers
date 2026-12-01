@@ -75,6 +75,8 @@ from quivers.dsl.ast_nodes import (
     TypeName,
 )
 from quivers.dsl.ast_nodes.judgments import JudgmentDecl
+from quivers.dsl.ast_nodes.structural import EquationDecl
+from quivers.structural.patterns import PatternSyntax
 from quivers.dsl.ast_nodes.theories import ModelDecl, TheoryDecl, ViewDecl
 from quivers.dsl.ast_nodes.qiec import (
     QiecRelationComposeDecl,
@@ -412,6 +414,37 @@ def _is_default(record: type[dx.Model], field: str, value: HeldValue) -> bool:
     return type(default) is type(value) and default == value
 
 
+def _equation_variables(equation: EquationDecl) -> set[str]:
+    """The variables of one equation of a syntax declaration.
+
+    In a syntax declaration every operation an equation can name is one of
+    the declaration's own constructors, which bind already, so a bare name
+    in an equation's sides is either one of them or a variable of the
+    equation, and both are names the declaration binds; so is the head of a
+    metavariable instance ``M[x]``.
+
+    Parameters
+    ----------
+    equation : EquationDecl
+        The equation.
+
+    Returns
+    -------
+    set[str]
+        The bare names and metavariables of its sides and the names its
+        abstractions bind.
+    """
+    found: set[str] = set()
+    pending: list[PatternSyntax] = [equation.left, equation.right]
+    while pending:
+        pattern = pending.pop()
+        if pattern.kind in ("name", "instance") and pattern.name:
+            found.add(pattern.name)
+        found.update(pattern.names)
+        pending.extend(pattern.args)
+    return found
+
+
 def _rule_variables(rule: SequentRule, atoms: frozenset[str]) -> set[str]:
     """The schematic variables of one deduction rule.
 
@@ -515,6 +548,8 @@ class _Encoder:
             value, top = pending.pop()
             if isinstance(value, SequentRule):
                 found |= _rule_variables(value, atoms)
+            if isinstance(root, SyntaxDecl) and isinstance(value, EquationDecl):
+                found |= _equation_variables(value)
             if isinstance(value, dx.Model):
                 record = type(value)
                 for field in record.__field_specs__:

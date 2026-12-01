@@ -131,15 +131,17 @@ def test_each_key_component_invalidates(
     assert key_of(cache, source, **changes) != key_of(cache, SOURCE), component
 
 
-def test_the_source_component_sees_what_the_core_does_not() -> None:
+def test_the_core_component_sees_an_object_size() -> None:
     changed = SOURCE.replace("object Out : Real 1", "object Out : Real 2")
     core = [
-        module_hashes(
-            check_source(text.encode(), module_name="m", file_path="m.qvr")
-        ).module
+        module_hashes(check_source(text.encode(), module_name="m", file_path="m.qvr"))
         for text in (SOURCE, changed)
     ]
-    assert core[0] == core[1]
+    assert core[0].module != core[1].module
+    assert (
+        core[0].declaration("object", "Out").hash
+        != core[1].declaration("object", "Out").hash
+    )
 
 
 def test_another_engine_never_reuses_a_fit(tmp_path: Path) -> None:

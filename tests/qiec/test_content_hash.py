@@ -641,3 +641,34 @@ program other : Rows -> Rows
     assert swapped != source
     assert swapped != source
     assert hashes(swapped).module != hashes(source).module
+
+
+LAMBDA = """\
+syntax Lambda
+    sorts
+        Term : object
+    constructors
+        Lam : (x : Term).Term -> Term
+        App : Term, Term -> Term
+        Pair : Term, Term -> Term
+        Fst : Term -> Term
+    equations [strategy=innermost]
+        beta : App(Lam(x. M[x]), N) ~> M[N]
+        fst : Fst(Pair(A, B)) ~> A
+        assume terminating
+
+define one() : Int !{} =
+    return 1
+"""
+
+
+def test_renaming_the_variables_of_a_syntax_equation_preserves_its_hash() -> None:
+    before = hashes(LAMBDA)
+    after = hashes(rename(LAMBDA, {"x": "y", "M": "Body", "N": "Arg", "A": "P"}))
+    assert after.declaration("syntax", "Lambda").hash == (
+        before.declaration("syntax", "Lambda").hash
+    )
+    changed = hashes(LAMBDA.replace("~> A", "~> B"))
+    assert changed.declaration("syntax", "Lambda").hash != (
+        before.declaration("syntax", "Lambda").hash
+    )

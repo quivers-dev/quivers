@@ -811,6 +811,26 @@ from quivers.qiec._packed_boolean_interpretation import (
 from quivers.qiec._scoped_proof_fold import ScopedProofFold, scoped_proof_fold
 from quivers.qiec._scoped_proof_types import ScopedProofTypes, scoped_proof_types
 from quivers.qiec.structured_sampleables import FiniteSampleable
+from quivers.qiec.content_hash import (
+    CONTENT_HASH_FORMAT,
+    ContentHashError,
+    CoreJson,
+    DeclarationHash,
+    DeclarationKind,
+    HashConsTable,
+    ModuleContent,
+    ModuleHashes,
+    QiecDatum,
+    SubtermHash,
+    alpha_hash,
+    alpha_hashes,
+    canonical_json,
+    canonical_order,
+    content_digest,
+    module_hashes,
+    normal_form,
+    tagged_digest,
+)
 from quivers.qiec.structures import (
     STRUCTURE_KINDS,
     StructureDecl,
@@ -1898,4 +1918,24 @@ __all__ += [
 ]
 __all__ += [
     "HoleValue",
+]
+__all__ += [
+    "CONTENT_HASH_FORMAT",
+    "ContentHashError",
+    "CoreJson",
+    "DeclarationHash",
+    "DeclarationKind",
+    "HashConsTable",
+    "ModuleContent",
+    "ModuleHashes",
+    "QiecDatum",
+    "SubtermHash",
+    "alpha_hash",
+    "alpha_hashes",
+    "canonical_json",
+    "canonical_order",
+    "content_digest",
+    "module_hashes",
+    "normal_form",
+    "tagged_digest",
 ]
