@@ -1,0 +1,42 @@
+# The same lexicon, each meaning written in the logic's notation.
+import logic as L
+
+#! Lambda terms, quantifiers, and connectives as written on paper.
+notation Lexical for L.Logic
+    lam : "λ" x ". " M => L.Lam(x. M)
+    app : M " " N [assoc=left] => L.App(M, N)
+    all : "∀" x ". " M => L.App(L.Forall, L.Lam(x. M))
+    ex : "∃" x ". " M => L.App(L.Exists, L.Lam(x. M))
+    imp : A " → " B [assoc=right] => L.App(L.App(L.Impl, A), B)
+    and_ : A " ∧ " B [assoc=right] => L.App(L.App(L.Conj, A), B)
+    pure : "η " M => L.Pure(M)
+    const : n => L.Const(n)
+    app > and_
+    and_ > imp
+    imp > lam
+    lam = all
+    lam = ex
+    lam = pure
+
+open notation Lexical
+
+define every() : L.Logic.Term !{} =
+    return [| η λP. λQ. ∀x. P x → Q x |]
+
+define some() : L.Logic.Term !{} =
+    return [| η λP. λQ. ∃x. P x ∧ Q x |]
+
+define no() : L.Logic.Term !{} =
+    return [| η λP. λQ. ∀x. P x → Q x → "false" |]
+
+define dog() : L.Logic.Term !{} =
+    return [| η λx. "dog" x |]
+
+define barks() : L.Logic.Term !{} =
+    return [| η λx. "barks" x |]
+
+define chases() : L.Logic.Term !{} =
+    return [| η λy. λx. "chases" x y |]
+
+define itself() : L.Logic.Term !{} =
+    return [| η λR. λx. R x x |]
