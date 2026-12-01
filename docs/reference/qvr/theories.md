@@ -41,6 +41,33 @@ variables of a rule's right side occur on its left. A constant is written `unit`
 Rules must be confluent and terminating; when panproto's path ordering does not show termination,
 `assume terminating` in the equations block records it as an assumption.
 
+A sort may depend on terms of earlier sorts, and an operation's inputs may be named or implicit,
+so that its sorts can depend on them:
+
+<!-- compile: cumulative -->
+```qvr
+theory Category
+    sorts Ob, Hom(a b : Ob)
+    operations
+        id : (a : Ob) -> Hom(a, a)
+        comp : {a b c : Ob}, (f : Hom(a, b)), (g : Hom(b, c)) -> Hom(a, c)
+    equations
+        assoc : comp(comp(f, g), h) = comp(f, comp(g, h))
+```
+
+| Input | Meaning |
+| --- | --- |
+| `S` | an unnamed input of sort `S` |
+| `(x y : S)` | named inputs, which later sorts may mention |
+| `{a b : S}` | implicit inputs: an application writes only the explicit ones, `comp(f, g)`, and the implicit ones are inferred from their sorts |
+
+A law's variables are typed by where they occur. A law whose sides leave a variable's sort arguments
+undetermined, such as `comp(id(a), f) = f`, needs an equation context, which panproto does not
+support yet (panproto/panproto#438), and is refused with that reason. A `model` of a theory with a
+dependent sort or an implicit input is refused for the same reason and for want of fibered models
+(panproto/panproto#439); views, sums, renamings, hidings, and instantiations of dependent theories
+are checked as usual. Operations that bind variables are not available (panproto/panproto#432).
+
 `theory Monoid[C : Carrier]` makes `Monoid` generic: `C` is a parameter that ranges over theories
 that fit `Carrier`, and `Carrier` is included. `theory T = e` defines a theory by a theory
 expression, and a body after it extends the expression.
@@ -95,6 +122,19 @@ exactly one. The checker establishes the declaration, or refutes it with a check
 included theory that has no expansion, or, when it can do neither, refuses it unless the inclusion
 says `[conservative, assumed]` (or `[definitional, assumed]`). Every inclusion is classified,
 declared or not, and `program.theory_layer.extensions` records the result.
+
+`[search=N]` adds a bounded search: the models of the included theory with at most `N` elements per
+sort are enumerated, and one that has no expansion refutes conservativity. Without `search` the
+checker refutes only with the models the module declares. A search that finds nothing records the
+inclusion as undetermined within bound `N`, never as conservative:
+
+<!-- compile: false -->
+```qvr
+theory Commutative
+    include Monoid [conservative, search=3]   # refused: a 3-element monoid is not commutative
+    equations
+        comm : mul(x, y) = mul(y, x)
+```
 
 <!-- compile: cumulative -->
 ```qvr

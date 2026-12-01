@@ -8,14 +8,55 @@ the module system the declarations live in is described in
 
 ## Presentations
 
-A *presentation* $T = (\Sigma_T, E_T, R_T)$ consists of a many-sorted
-signature $\Sigma_T$ (sorts and operations $f : s_1 \times \cdots \times
-s_n \to s$), a set $E_T$ of equations $l = r$ between terms of one sort
-over $\Sigma_T$ and variables, and a set $R_T$ of rules $l \leadsto r$,
-which are equations with an orientation. These are the
-[generalized algebraic theories](https://ncatlab.org/nlab/show/generalized+algebraic+theory)
-of [@cartmell1986generalised] whose sorts take no parameters, as panproto
-represents them [@lynch2024gatlab].
+A *presentation* $T = (\Sigma_T, E_T, R_T)$ consists of a signature
+$\Sigma_T$ of sorts and operations, a set $E_T$ of equations $l = r$
+between terms of one sort over $\Sigma_T$ and variables, and a set $R_T$ of
+rules $l \leadsto r$, which are equations with an orientation. These are
+the [generalized algebraic theories](https://ncatlab.org/nlab/show/generalized+algebraic+theory)
+of [@cartmell1986generalised], as panproto represents them
+[@lynch2024gatlab]: a sort may depend on terms of earlier sorts.
+
+### Signatures and their typing
+
+A sort is declared with a *telescope* of parameters,
+
+$$
+\mathrm{Hom}(a : \mathrm{Ob},\ b : \mathrm{Ob}),
+$$
+
+each parameter's sort a sort expression over the parameters before it. A
+*sort expression* $S(t_1, \ldots, t_k)$ applies a sort with $k$ parameters
+to $k$ terms; a sort without parameters is its own expression. An operation
+is declared with a telescope of inputs and an output sort expression over
+them,
+
+$$
+\mathrm{comp} : \{a\ b\ c : \mathrm{Ob}\},\ (f : \mathrm{Hom}(a, b)),\
+(g : \mathrm{Hom}(b, c)) \to \mathrm{Hom}(a, c),
+$$
+
+where an input in braces is *implicit*: an application writes only the
+explicit inputs, $\mathrm{comp}(f, g)$, and the implicit ones are solved by
+unification with the sorts of the explicit arguments. A term $t$ has sort
+$A$ in context $\Gamma$ by the rules of a generalized algebraic theory: a
+variable has the sort its context gives it, and $f(t_1, \ldots, t_n)$ has
+the output sort of $f$ with the inputs (implicit ones solved) substituted,
+when each $t_i$ has the sort of the $i$-th explicit input under the same
+substitution. The sort arguments a signature writes are checked when it is
+read, for the number of arguments of each sort and for every name being in
+scope or an operation; panproto typechecks the arguments against the
+parameters' sorts when the theory is composed.
+
+A law's variables are not declared: panproto infers each variable's sort
+from the positions it occurs in. A law in which a variable's sort
+arguments are not determined by its sides, such as
+$\mathrm{comp}(\mathrm{id}(a), f) = f$, needs an equation context
+$f : \mathrm{Hom}(a, b) \vdash \ldots$, which panproto does not provide
+yet (panproto/panproto#438); the composition refuses such a law and says
+so. Operations that bind variables are not part of a generalized
+algebraic theory and wait for binding operations in panproto's signatures
+(panproto/panproto#432); the theories of [binding signatures](equations.md)
+are checked by their own rewriting machinery.
 
 Every symbol and every law of a presentation has an *origin*: the theory
 declaration, or the theory expression, that declares it. A presentation is
@@ -117,7 +158,8 @@ an obligation the checker establishes.
 
 ## Models
 
-A *model* $M$ of $T$ assigns each sort $s$ a set $M_s$ and each operation
+A *model* $M$ of a theory whose sorts take no parameters assigns each sort
+$s$ a set $M_s$ and each operation
 $f$ a function $M_{s_1} \times \cdots \times M_{s_n} \to M_s$, such that
 every law of $T$ holds at every assignment. `model M of T` interprets each
 sort by a finite QIEC type and each operation by a pure computation of the
@@ -146,6 +188,16 @@ laws of $T$ and the relations the operations of $M$ impose
 is $\Sigma_v M$, with its unit $\eta : M \to \Delta_v \Sigma_v M$. panproto
 computes both, and the result is checked against its theory like any other
 model.
+
+A model of a theory with dependent sorts interprets $\mathrm{Hom}$ by a
+family of sets $M_{\mathrm{Hom}}(x, y)$ indexed by the elements of the
+parameters' carriers, and its laws hold at every *well-typed* assignment.
+Checking one needs the equation contexts above and models whose elements
+carry their sort arguments (panproto/panproto#439), so a `model` of a
+theory with a dependent sort or an implicit input is refused, naming both
+panproto issues. For the same reason the reduct and the free extension are
+taken only between theories whose sorts take no parameters; panproto
+computes $\Sigma$, and its right adjoint $\Pi$, for those theories only.
 
 ## Extension classification
 
@@ -179,6 +231,16 @@ model:
    expansion, since an expansion $M'$ would factor the identity of $M$
    through the unit; $\iota$ is neither, with $M$ and the two elements as
    witness.
+4. If the inclusion writes `search=N`, the models of $S$ whose carriers
+   have at most $N$ elements per sort are enumerated, each carrier the
+   integers $0, \ldots, n - 1$, and each is tried as in 3. The
+   enumeration assigns the operations' tables cell by cell and abandons a
+   partial table as soon as a law instance whose sides it determines fails;
+   panproto checks every complete table against the laws of $S$ before its
+   free extension is taken. A search that refutes nothing establishes
+   nothing beyond its bound: the inclusion is then *undetermined within
+   bound* $N$, never conservative. The search covers theories whose sorts
+   take no parameters.
 
 Anything else is *undetermined*. An inclusion may declare
 `[conservative]` or `[definitional]`; the declaration is refused when the
@@ -208,9 +270,11 @@ Theories, views, and models denote no run-time code: every transpile target
 checks them at its lowering boundary and renders the module's computations
 and programs without them.
 
-The limits: theories are many-sorted, with sorts that take no parameters
-and operations that bind no variables. A model's carriers are finite, so a
-theory whose only models are infinite has no model the checker can check,
-and the classification of its extensions rests on the syntactic
-conditions. The theories of [binding signatures](equations.md), which
-bind variables, are checked by their own rewriting machinery.
+The limits: a law's variables are typed by inference, so a dependent law
+whose sides do not determine its variables' sorts waits for equation
+contexts (panproto/panproto#438), and a dependent theory has no checked
+models until panproto has fibered models (panproto/panproto#439).
+Operations bind no variables (panproto/panproto#432). A model's carriers
+are finite, so a theory whose only models are infinite has no model the
+checker can check, and the classification of its extensions rests on the
+syntactic conditions and on the models a bounded search reaches.
