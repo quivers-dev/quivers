@@ -230,6 +230,9 @@ def _node_kind_to_pygments_token(
         return Keyword
     if kind in {"qiec_bool_literal", "qiec_unit_literal"}:
         return Keyword.Constant
+    if kind == "test_exact":
+        # ``exactly`` is a named node so an expectation records it.
+        return Keyword
     if kind in {"(", ")", "[", "]", "{", "}", ",", ":", "."}:
         return Punctuation
     if kind in _KEYWORD_TOKENS:

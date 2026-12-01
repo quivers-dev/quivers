@@ -37,6 +37,15 @@
       "include": "#effect-law-declaration"
     },
     {
+      "include": "#test-declaration"
+    },
+    {
+      "include": "#test-step"
+    },
+    {
+      "include": "#test-modifier"
+    },
+    {
       "include": "#weighted-total"
     },
     {
@@ -219,6 +228,36 @@
         },
         "2": {
           "name": "entity.name.function.qvr"
+        },
+        "3": {
+          "name": "keyword.control.qvr"
+        }
+      }
+    },
+    "test-declaration": {
+      "match": "^\\s*(test|property|example)(?=\\s+\")",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.qvr"
+        }
+      }
+    },
+    "test-step": {
+      "match": "^\\s*(expect)(?=\\s+[^\\s(=])",
+      "captures": {
+        "1": {
+          "name": "keyword.control.qvr"
+        }
+      }
+    },
+    "test-modifier": {
+      "match": "\\b(?:(exactly)(?=\\s*(?:#|$))|(within)(?=\\s+[-.0-9])|(forall)(?=\\s*\\())",
+      "captures": {
+        "1": {
+          "name": "keyword.control.qvr"
+        },
+        "2": {
+          "name": "keyword.control.qvr"
         },
         "3": {
           "name": "keyword.control.qvr"
