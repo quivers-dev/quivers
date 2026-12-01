@@ -98,6 +98,48 @@ module.exports = grammar({
      * emits a NEWLINE for each, and we tolerate them here. */
     _top: $ => choice($._statement, $._newline),
 
+    _relation_positions: $ => parenthesizedList($, field('positions', $.integer)),
+
+    _relation_labels: $ => parenthesizedList($, field('labels', $.relation_label)),
+
+    _string_graph_scope: $ => parenthesizedList($, field('scope', $.identifier)),
+
+    _resume_parameters: $ => bracketedList($, '(', field('parameters', $._qiec_value), ')'),
+
+    _handler_values: $ => bracketedList($, '(', field('values', $._qiec_value), ')'),
+
+    _composition_params: $ => bracketedList($, '(', field('params', $.identifier), ')'),
+
+    _enum_elements: $ => bracketedList($, '{', field('elements', $.identifier), '}'),
+
+    _contraction_inputs: $ => bracketedList($, '(', field('inputs', $.contraction_input), ')'),
+
+    _rule_variables: $ => bracketedList($, '[', field('variables', $.identifier), ']'),
+
+    _schema_parameters: $ => bracketedList($, '[', field('parameters', $.schema_parameter), ']'),
+
+    _judgment_arguments: $ => bracketedList($, '(', field('arguments', $.judgment_argument), ')'),
+
+    _judgment_schematic: $ => bracketedList($, '[', field('schematic', $.identifier), ']'),
+
+    _signature_params: $ => bracketedList($, '(', field('params', $.identifier), ')'),
+
+    _constructor_binds: $ => bracketedList($, '(', field('binds', $.argument_variable), ')'),
+
+    _sig_args: $ => bracketedList($, '(', field('sig_args', $.identifier), ')'),
+
+    _effect_apply_args: $ => bracketedList($, '(', field('args', choice($._object_expr, $.integer)), ')'),
+
+    _method_call_args: $ => parenthesizedList($, field('args', $.identifier)),
+
+    _let_factor_cases: $ => bracketedList($, '{', field('cases', $.let_factor_case), '}'),
+
+    _let_list_items: $ => bracketedList($, '[', $._let_arith, ']'),
+
+    _let_indices: $ => bracketedList($, '[', field('indices', $._let_arith), ']'),
+
+    _let_call_args: $ => parenthesizedList($, field('args', choice($.let_named_argument, $._let_arith))),
+
     _statement: $ => choice(
       $._declaration,
       $.export_decl,
@@ -626,7 +668,7 @@ module.exports = grammar({
 
     relation_projection_recipe: $ => seq(
       'project', '(', field('source', $.identifier), ',',
-      parenthesizedList($, field('positions', $.integer)), ')',
+      $._relation_positions, ')',
     ),
 
     relation_conditioning_recipe: $ => seq(
@@ -683,7 +725,7 @@ module.exports = grammar({
     relation_arc_decl: $ => seq(
       'arc', field('source', $.integer), '->', field('target', $.integer),
       '[', 'labels', '=',
-      parenthesizedList($, field('labels', $.relation_label)),
+      $._relation_labels,
       ',', 'weight', '=', field('weight', $.identifier),
       ']',
       $._newline,
@@ -719,7 +761,7 @@ module.exports = grammar({
 
     string_graph_factor: $ => seq(
       'factor', field('relation', $.identifier),
-      parenthesizedList($, field('scope', $.identifier)),
+      $._string_graph_scope,
       $._newline,
     ),
 
@@ -1052,12 +1094,16 @@ module.exports = grammar({
      * nullary call is not read as a bare variable. */
     qiec_call_computation: $ => seq(
       field('callee', $.identifier),
-      optional(bracketedList(
-        $, '[', field('static_arguments', $.qiec_static_argument), ']',
-      )),
-      parenthesizedList($, field('arguments', $._qiec_value)),
+      optional($._qiec_static_arguments),
+      $._qiec_arguments,
       $._newline,
     ),
+
+    _qiec_static_arguments: $ => bracketedList(
+      $, '[', field('static_arguments', $.qiec_static_argument), ']',
+    ),
+
+    _qiec_arguments: $ => parenthesizedList($, field('arguments', $._qiec_value)),
 
     /* Invoking the continuation of the enclosing handler clause. The
      * resumption is not a named local, so there is one way to invoke it and
@@ -1071,7 +1117,7 @@ module.exports = grammar({
       ')',
       optional(seq(
         'with',
-        bracketedList($, '(', field('parameters', $._qiec_value), ')'),
+        $._resume_parameters,
       )),
       $._newline,
     ),
@@ -1086,10 +1132,8 @@ module.exports = grammar({
      * in its last segment, the operation. */
     qiec_effect_request: $ => seq(
       field('target', $.identifier),
-      optional(bracketedList(
-        $, '[', field('static_arguments', $.qiec_static_argument), ']',
-      )),
-      parenthesizedList($, field('arguments', $._qiec_value)),
+      optional($._qiec_static_arguments),
+      $._qiec_arguments,
     ),
 
     qiec_handle_computation: $ => seq(
@@ -1131,7 +1175,7 @@ module.exports = grammar({
         optional(','),
         ']',
       )),
-      optional(bracketedList($, '(', field('values', $._qiec_value), ')')),
+      optional($._handler_values),
     ),
 
     /* Branch on a Boolean value. Both branches are computations, so a
@@ -1506,7 +1550,7 @@ module.exports = grammar({
     composition_rule_entry: $ => seq(
       field('key', $.identifier),
       optional(seq(
-        bracketedList($, '(', field('params', $.identifier), ')'),
+        $._composition_params,
       )),
       '=',
       field('body', $._let_arith),
@@ -1547,7 +1591,7 @@ module.exports = grammar({
     ),
 
     enum_set_literal: $ => seq(
-      bracketedList($, '{', field('elements', $.identifier), '}'),
+      $._enum_elements,
     ),
 
     free_residuated_expr: $ => seq(
@@ -1627,7 +1671,7 @@ module.exports = grammar({
       optional(field('docs', $.doc_comment_group)),
       'contraction',
       field('name', $.identifier),
-      bracketedList($, '(', field('inputs', $.contraction_input), ')'),
+      $._contraction_inputs,
       ':',
       field('domain', $._object_expr),
       '->',
@@ -1652,7 +1696,7 @@ module.exports = grammar({
       optional(field('docs', $.doc_comment_group)),
       'rule',
       field('name', $.identifier),
-      bracketedList($, '[', field('variables', $.identifier), ']'),
+      $._rule_variables,
       ':',
       field('premises', commaSep1($._object_expr)),
       choice('|-', '⊢'),
@@ -1668,7 +1712,7 @@ module.exports = grammar({
       optional(field('docs', $.doc_comment_group)),
       'schema',
       field('name', $.identifier),
-      bracketedList($, '[', field('parameters', $.schema_parameter), ']'),
+      $._schema_parameters,
       ':',
       field('domain', $._object_expr),
       '->',
@@ -1870,7 +1914,7 @@ module.exports = grammar({
       optional(field('docs', $.doc_comment_group)),
       'judgment',
       field('name', $.identifier),
-      bracketedList($, '(', field('arguments', $.judgment_argument), ')'),
+      $._judgment_arguments,
       optional(field('options', $.option_block)),
       $._newline,
       $._indent,
@@ -1893,7 +1937,7 @@ module.exports = grammar({
     judgment_rule: $ => seq(
       'rule',
       field('name', $.identifier),
-      optional(bracketedList($, '[', field('schematic', $.identifier), ']')),
+      optional($._judgment_schematic),
       ':',
       optional(commaSep1(field('premises', $._object_term))),
       choice('|-', '⊢'),
@@ -1910,7 +1954,7 @@ module.exports = grammar({
       optional(field('docs', $.doc_comment_group)),
       'signature',
       field('name', $.identifier),
-      optional(bracketedList($, '(', field('params', $.identifier), ')')),      $._newline,
+      optional($._signature_params),      $._newline,
       $._indent,
       repeat1(choice($._signature_body_entry, $._newline)),
       $._dedent,
@@ -1966,7 +2010,7 @@ module.exports = grammar({
     constructor_argument: $ => choice(
       field('sort', $._sig_sort),
       seq(
-        bracketedList($, '(', field('binds', $.argument_variable), ')'),
+        $._constructor_binds,
         optional(seq('.', field('sort', $._sig_sort))),
       ),
     ),
@@ -2105,7 +2149,7 @@ module.exports = grammar({
       ':',
       field('signature', $.identifier),
       optional(seq(
-        bracketedList($, '(', field('sig_args', $.identifier), ')'),
+        $._sig_args,
       )),
       optional(field('options', $.option_block)),
       choice(
@@ -2228,7 +2272,7 @@ module.exports = grammar({
       field('name', $.identifier),
       ':',
       field('signature', $.identifier),
-      optional(bracketedList($, '(', field('sig_args', $.identifier), ')')),
+      optional($._sig_args),
       optional(field('options', $.option_block)),      $._newline,
       $._indent,
       repeat1(choice($._decoder_body_entry, $._newline)),
@@ -2318,8 +2362,8 @@ module.exports = grammar({
       optional(field('docs', $.doc_comment_group)),
       'program',
       field('name', $.identifier),
-      optional(bracketedList($, '[', field('binders', choice($.typed_program_param, $._qiec_static_binder)), ']')),
-      optional(choice($._qiec_value_parameters, bracketedList($, '(', field('params', $.identifier), ')'))),
+      optional($._program_binders),
+      optional(choice($._qiec_value_parameters, $._program_params)),
       ':',
       field('domain', $._object_expr),
       '->',
@@ -2331,6 +2375,10 @@ module.exports = grammar({
       $.return_step,
       $._dedent,
     ),
+
+    _program_binders: $ => bracketedList($, '[', field('binders', choice($.typed_program_param, $._qiec_static_binder)), ']'),
+
+    _program_params: $ => bracketedList($, '(', field('params', $.identifier), ')'),
 
     typed_program_param: $ => seq(
       field('name', $.identifier),
@@ -2584,7 +2632,7 @@ module.exports = grammar({
 
     object_effect_apply: $ => prec(PREC.object_apply, seq(
       field('effect', $.identifier),
-      bracketedList($, '(', field('args', choice($._object_expr, $.integer)), ')'),
+      $._effect_apply_args,
     )),
 
     /* Sized-space constructors use space application, matching the
@@ -2725,7 +2773,7 @@ module.exports = grammar({
     method_call: $ => choice(
       seq(
         field('name', 'marginalize'),
-        parenthesizedList($, field('args', $.identifier)),
+        $._method_call_args,
       ),
       seq(field('name', choice('curry_right', 'curry_left'))),
       seq(
@@ -2969,7 +3017,7 @@ module.exports = grammar({
       commaSep1(field('binders', $.let_factor_binder)),
       'in',
       choice(
-        bracketedList($, '{', field('cases', $.let_factor_case), '}'),
+        $._let_factor_cases,
         field('body', $._let_arith),
       ),
     )),
@@ -2988,7 +3036,7 @@ module.exports = grammar({
 
     let_list: $ => choice(
       seq('[', ']'),
-      bracketedList($, '[', $._let_arith, ']'),
+      $._let_list_items,
     ),
 
     let_string: $ => $._string_literal,
@@ -3001,7 +3049,7 @@ module.exports = grammar({
 
     let_index: $ => prec.left(seq(
       field('array', $.let_var),
-      bracketedList($, '[', field('indices', $._let_arith), ']'),
+      $._let_indices,
     )),
 
     let_paren: $ => seq('(', $._let_arith, ')'),
@@ -3010,7 +3058,7 @@ module.exports = grammar({
 
     let_call: $ => prec(1, seq(
       field('func', $.identifier),
-      parenthesizedList($, field('args', choice($.let_named_argument, $._let_arith))),
+      $._let_call_args,
     )),
 
     let_named_argument: $ => seq(
@@ -3141,7 +3189,16 @@ function commaSep(rule) {
   return optional(commaSep1(rule));
 }
 
-/* Bracketed comma-separated list with two forms:
+/* Bracketed comma-separated list.
+ *
+ * Parse-table cost: the three layouts below are three productions, and a
+ * production written inline in a longer ``seq`` multiplies every
+ * combination of the surrounding optional parts. Always give a list its
+ * own rule (a hidden ``_name`` rule when the list is not a node of its
+ * own) and refer to that rule, never call ``bracketedList`` or
+ * ``parenthesizedList`` inside a larger ``seq``.
+ *
+ * The forms:
  *
  *   Inline:     ``[ a, b, c ]``      -- single line, no newlines.
  *   Multi-line: ``[\n  a,\n  b,\n]`` -- newline immediately after

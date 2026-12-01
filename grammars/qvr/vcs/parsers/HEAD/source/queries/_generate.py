@@ -165,7 +165,14 @@ NODE_PATTERNS = """\
 (qiec_local_binding name: (identifier) @variable)
 (qiec_effect_request target: (identifier) @function.method)
 (qiec_handler_application name: (identifier) @function)
-(qiec_case_branch constructor: (identifier) @constructor)
+(qiec_constructor_pattern constructor: (identifier) @constructor)
+(qiec_name_pattern name: (identifier) @variable)
+(qiec_binder_pattern binders: (identifier) @variable.parameter)
+(qiec_as_pattern name: (identifier) @variable)
+(qiec_record_field_pattern label: (identifier) @property)
+(qiec_wildcard_pattern) @variable.builtin
+(pattern_synonym_decl name: (identifier) @function)
+(pattern_synonym_decl parameters: (identifier) @variable.parameter)
 (qiec_case_static_binder name: (identifier) @variable.parameter)
 (qiec_constructor_value constructor: (identifier) @constructor)
 
@@ -371,7 +378,7 @@ def sync_textmate() -> None:
         repository[name]["match"] = (
             r"\b(?:" + "|".join(re.escape(word) for word in sorted(vocabulary)) + r")\b"
         )
-    path.write_text(json.dumps(grammar, indent=2) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(grammar, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def main() -> int:

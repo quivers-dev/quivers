@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from quivers.cli.migrations import _manifest
+from tools.grammar_assets import parse_actions
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -34,6 +35,13 @@ def test_grammar_js_generates_the_checked_in_grammar_data(tmp_path: Path) -> Non
         assert generated == (GRAMMAR_ROOT / "src" / name).read_bytes(), name
     packaged = REPO_ROOT / "src/quivers/dsl/_grammar_data/grammar.json"
     assert packaged.read_bytes() == (tmp_path / "src/grammar.json").read_bytes()
+
+
+def test_parse_table_keeps_its_headroom() -> None:
+    # tree-sitter refuses a parse-action table above 65535 entries; the
+    # ceiling keeps room for future syntax and makes a costly rule visible
+    # in the change that adds it (see docs/developer/grammar-assets.md).
+    assert parse_actions(GRAMMAR_ROOT / "src/parser.c") <= 35000
 
 
 def test_highlight_query_is_generated_and_zed_uses_the_same_bytes() -> None:

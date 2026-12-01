@@ -7203,6 +7203,10 @@
             "named": true
           },
           {
+            "type": "import_decl",
+            "named": true
+          },
+          {
             "type": "index_decl",
             "named": true
           },

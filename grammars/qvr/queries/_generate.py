@@ -378,7 +378,7 @@ def sync_textmate() -> None:
         repository[name]["match"] = (
             r"\b(?:" + "|".join(re.escape(word) for word in sorted(vocabulary)) + r")\b"
         )
-    path.write_text(json.dumps(grammar, indent=2) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(grammar, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def main() -> int:

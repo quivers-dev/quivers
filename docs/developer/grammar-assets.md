@@ -39,9 +39,39 @@ turns. It:
 The exit status is nonzero if any step fails, including a corpus test.
 `python tools/grammar_assets.py check` makes the same comparisons and writes nothing.
 
-The parse-action table is the grammar's binding size budget. Rules reachable from
-expression atoms or from the three layouts of a bracketed list multiply the table
-fastest; a new rule that reuses an existing nonterminal costs least.
+The parse-action table is the grammar's binding size budget, and
+`tests/dsl/test_qiec_grammar_assets.py` fails when it exceeds 35000 entries.
+
+## Adding grammar cheaply
+
+tree-sitter expands every `choice` and `optional` written inside a rule into separate
+productions of that rule, and every production carries its own copy of the parse states
+for the rest of the rule. A rule with three inline optional parts and a list in three
+layouts therefore has dozens of productions, and the states after them multiply. The
+grammar keeps its table small by giving each varying part its own rule:
+
+1. **Never call `bracketedList` or `parenthesizedList` inside a larger `seq`.** Each
+   list has three layouts (inline, indented, hanging), so an inline call triples the
+   enclosing rule. Give the list its own rule and refer to it. When the list is not a
+   node of its own, make the rule hidden (`_rule_args: $ => bracketedList(...)`): a
+   hidden rule produces no node and its fields belong to the parent, so the parse tree
+   is unchanged.
+2. **Factor long optional groups** out of long `seq`s into hidden rules for the same
+   reason, and prefer one hidden rule shared by every declaration that spells a
+   construct the same way (`_qiec_static_arguments` serves calls and effect requests).
+3. **Reuse the existing expression rules** (`_let_arith`, `_qiec_value`,
+   `_object_expr`, `option_block`) rather than adding a sublanguage. Each new position
+   that an expression rule can be followed by different tokens in costs states for the
+   whole expression ladder.
+4. **Keywords are free at the start of a declaration.** The grammar's `word` makes a
+   keyword contextual wherever an identifier cannot occur; a keyword in the middle of
+   an expression is not.
+5. **Measure before committing.** `python tools/grammar_assets.py check` prints the
+   budget; `tree-sitter generate --report-states-for-rule -` in a scratch copy of
+   `grammars/qvr` lists the rules with the most states.
+
+Moving every inline list of the grammar into its own rule reduced the table from 62214
+to 17178 entries with identical parse trees.
 
 ## The asset ritual
 
