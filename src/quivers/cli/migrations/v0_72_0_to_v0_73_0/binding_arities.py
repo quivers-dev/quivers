@@ -35,6 +35,14 @@ The deduction ``binders`` entry keeps its syntax.
 
 Keywords: none new (``binds`` is no longer a keyword).
 
+The structural generated names change with the families: a signature's
+finite decoder family ``Sig__SValue`` is its sort family ``Sig.S``, whose
+constructors keep their own names (``Sig__C`` becomes ``C``); a decoder's
+``D__law`` and ``D__nll`` are ``D.law`` and ``D.nll``; and an encoder takes
+family values itself, so ``E__encode_value`` becomes ``E``. A file
+collector respells every identifier that is exactly one of these names of
+a declaration in the same file.
+
 Cuts: a ``binder_decl`` with a comment inside its variable or argument
 lists is refused with its location, since the rewrite replaces those lists.
 """
@@ -45,6 +53,7 @@ from collections.abc import Iterable
 
 from quivers.cli.migrations._common import SchemaView
 from quivers.cli.migrations._features import (
+    _identifier_occurrences,
     Cut,
     Edit,
     Feature,
@@ -219,6 +228,85 @@ def _collect_signature(view: SchemaView, vid: str) -> Iterable[Edit]:
     return edits
 
 
+def _generated_renames(view: SchemaView) -> dict[str, str]:
+    """The released spellings of a file's structural generated names.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The released parse.
+
+    Returns
+    -------
+    dict of str to str
+        Old spelling to new: ``Sig__SValue`` to ``Sig.S`` and ``Sig__C`` to
+        ``C`` for every object sort and constructor of a term signature
+        declared in the file, ``D__law`` and ``D__nll`` to ``D.law`` and
+        ``D.nll`` for every decoder, and ``E__encode_value`` to ``E`` for
+        every encoder.
+    """
+    renames: dict[str, str] = {}
+    for declaration in view.top_level_decls():
+        kind = view.kind(declaration)
+        name_vid = view.field(declaration, "name")
+        if name_vid is None:
+            continue
+        name = view.text(name_vid)
+        if kind == "decoder_decl":
+            renames[f"{name}__law"] = f"{name}.law"
+            renames[f"{name}__nll"] = f"{name}.nll"
+        elif kind == "encoder_decl":
+            renames[f"{name}__encode_value"] = name
+        elif kind == "signature_decl":
+            for block in view.positional(declaration):
+                if view.kind(block) == "signature_sorts":
+                    for sort in view.positional(block):
+                        if view.kind(sort) != "sort_decl":
+                            continue
+                        sort_name = view.text(view.field(sort, "name") or "")
+                        renames[f"{name}__{sort_name}Value"] = f"{name}.{sort_name}"
+                if view.kind(block) in ("signature_constructors", "signature_binders"):
+                    for item in view.positional(block):
+                        if view.kind(item) not in ("constructor_decl", "binder_decl"):
+                            continue
+                        item_name = view.text(view.field(item, "name") or "")
+                        renames[f"{name}__{item_name}"] = item_name
+    return renames
+
+
+def _collect_generated_names(view: SchemaView) -> Iterable[Edit]:
+    """Respell references to structural generated names.
+
+    The renames are exact: an identifier is rewritten only when its whole
+    spelling is a released generated name of a declaration in the same
+    file. A new spelling may already occur, since a constructor's name is
+    declared in its signature. Nested identifier vertices that share a
+    span are rewritten once.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The released parse.
+
+    Returns
+    -------
+    Iterable of Edit
+        One edit per occurrence.
+    """
+    renames = _generated_renames(view)
+    if not renames:
+        return []
+    spans = {
+        (start, end): text
+        for start, end, text in _identifier_occurrences(view)
+        if text in renames
+    }
+    return [
+        Edit(start=start, end=end, replacement=renames[text])
+        for (start, end), text in sorted(spans.items())
+    ]
+
+
 _PLAIN = b"""signature Tree
     sorts
         Node : object [dim=8]
@@ -304,6 +392,60 @@ _BEFORE_AFTER = b"""signature Q
         All : (x : F).F -> F
 """
 
+_GENERATED = b"""signature Tiny
+    sorts
+        Term : object [dim=2]
+    constructors
+        Red : -> Term
+        Blue : -> Term
+
+encoder E : Tiny
+
+decoder D : Tiny [depth=1, max_candidates=2]
+    body |-> recursive
+
+instance random : Random
+
+define draw(code : Tensor[Real]([2])) : Tiny__TermValue !{random} =
+    let law <- D__law(code)
+    perform random.sample[Tiny__TermValue](site("decoded"), law)
+
+define score(point : Tiny__TermValue) : Real !{} =
+    let encoded <- E__encode_value(point)
+    case point motive => Real
+        Tiny__Red =>
+            return encoded[0]
+        Tiny__Blue =>
+            return encoded[1]
+"""
+
+_GENERATED_AFTER = b"""signature Tiny
+    sorts
+        Term : object [dim=2]
+    constructors
+        Red : -> Term
+        Blue : -> Term
+
+encoder E : Tiny
+
+decoder D : Tiny [depth=1, max_candidates=2]
+    body |-> recursive
+
+instance random : Random
+
+define draw(code : Tensor[Real]([2])) : Tiny.Term !{random} =
+    let law <- D.law(code)
+    perform random.sample[Tiny.Term](site("decoded"), law)
+
+define score(point : Tiny.Term) : Real !{} =
+    let encoded <- E(point)
+    case point motive => Real
+        Red =>
+            return encoded[0]
+        Blue =>
+            return encoded[1]
+"""
+
 _COMMENTED = b"""signature C
     sorts
         F : object
@@ -316,6 +458,7 @@ _COMMENTED = b"""signature C
 FEATURE = Feature(
     name="binding_arities",
     vertex_collectors={"signature_decl": _collect_signature},
+    file_collectors=(_collect_generated_names,),
     source_rule_coverage=frozenset(
         {"signature_binders", "binder_decl", "binder_var_decl", "binder_arg_decl"}
     ),
@@ -335,6 +478,9 @@ FEATURE = Feature(
         RewriteExample(name="annotated", source=_ANNOTATED, expected=_ANNOTATED_AFTER),
         RewriteExample(name="several", source=_SEVERAL, expected=_SEVERAL_AFTER),
         RewriteExample(name="before", source=_BEFORE, expected=_BEFORE_AFTER),
+        RewriteExample(
+            name="generated_names", source=_GENERATED, expected=_GENERATED_AFTER
+        ),
     ),
     cuts=(
         Cut(
