@@ -107,10 +107,25 @@ an explicit `CaseMotive`, the result type as a function of the scrutinee's indic
 that stand for an unknown index inside that one branch [@peytonjones2006simple], together with
 local equality evidence. Neither may escape the branch in which it was introduced.
 
-Coverage is conservative. QIEC omits a constructor only when distinct closed constructors prove
-that the branch is impossible. If refinement is unknown, the branch stays in both the coverage
-obligation and the inferred effect row. This policy may reject some valid programs, but it never
-erases effects on the basis of an unproved contradiction.
+Each branch establishes equations: every scrutinee index equals the constructor's result index at
+the branch's skolems. The checker keeps them as the branch's givens and solves them, together with
+the givens of every enclosing branch, by first-order unification
+([`solve_equations`][quivers.qiec.coverage.solve_equations]), which assumes only that distinct
+constructors are distinct and that constructors are injective. A constructor is omitted from the
+coverage obligation, and its branch from the inferred effect row, exactly when its equations have
+no solution under those givens. So a constructor that an enclosing match rules out is not demanded
+at any depth: in a `Cons[k]` branch over `Vec[A](S(S(Z)))`, the tail's type `Vec[A](k)` is read
+under `S(S(Z)) = S(k)`, and `Nil` is impossible there. An equation the unifier cannot decide (one
+over a sum of index variables) is left open: the branch stays in the obligation and the effect row,
+so coverage never erases effects on the basis of an unproved contradiction.
+
+The same givens decide type equality inside a branch. Where the checker compares a constructor
+field's type, or a branch's result with the motive, it compares them under the most general
+unifier of the givens ([`equal_under`][quivers.qiec.coverage.equal_under]): `Vec[A](n)` and
+`Vec[A](Z)` are the same type in a branch whose givens include `n = Z`. Both uses are sound, since
+equality under the most general unifier is exactly equality in every instance the givens admit.
+The reference machine is unaffected: it dispatches on the constructor a value carries, and every
+branch it can select is one the checker accepted.
 
 Effects are parameterized interfaces, so `State[Int]` and `State[String]` share a declaration and
 remain distinct applied interfaces. Each declared instance also receives its own stable

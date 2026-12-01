@@ -34,6 +34,7 @@ from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.qiec import QiecModule, run_named, validate_module
 from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.coverage import Equation
 from quivers.qiec.identifiers import TypeId
 from quivers.qiec.terms import Bind, Case, Computation, If, LiteralValue, Return
 from quivers.qiec.types import (
@@ -362,7 +363,7 @@ def test_repeating_a_branch_is_reported_as_redundant(form: str) -> None:
     assert error.line == DECLARATIONS.count("\n") + 1 + body.count("\n") - 1
 
 
-def test_a_branch_the_scrutinees_indices_rule_out_is_redundant() -> None:
+def test_a_branch_the_scrutinees_indices_rule_out_is_unreachable() -> None:
     body = """\
 define head[A : Type, n : Nat](xs : Vec[A](S(n))) : A !{} =
     case xs
@@ -372,7 +373,7 @@ define head[A : Type, n : Nat](xs : Vec[A](S(n))) : A !{} =
             return x
 """
     error = _refusal(body)
-    assert error.code == "qiec-redundant"
+    assert error.code == "qiec-unreachable"
     assert error.line == _line_of(body, "Nil =>")
 
 
@@ -706,22 +707,99 @@ define probe(x : Real, y : Real) : Real * Real !{} =
     assert (float(value[0]), float(value[1])) == (1111.0, 11.0)
 
 
-def test_nested_indices_are_not_refined_by_an_enclosing_match() -> None:
-    """Coverage reads a nested value's indices as the core does.
+def test_nested_indices_are_refined_by_an_enclosing_match() -> None:
+    """A tail's indices are read under the equations its match established.
 
-    The tail of a ``Cons`` has the type ``Vec[A](k)`` at the branch's rigid
-    ``k``; that ``k`` equals ``S(Z)`` under the enclosing match is not used,
-    so ``Nil`` stays possible there and must be matched.
+    Matching ``Cons[k]`` on ``Vec(S(S(Z)))`` establishes ``S(S(Z)) = S(k)``,
+    so the tail ``Vec(k)`` is ``Vec(S(Z))`` and ``Nil`` is not demanded
+    there, at any depth.
     """
-    error = _refusal(
+    module = _module(
         """\
 define second(xs : Vec[Real](S(S(Z)))) : Real !{} =
     let Cons(_, Cons(b, _)) = xs
     return b
+
+define both(xs : Vec[Real](S(S(Z)))) : Real !{} =
+    case xs
+        Cons(a, Cons(b, Nil)) =>
+            return a - b
+
+define probe(p : Real, q : Real) : Real !{} =
+    let r <- second(Cons(p, Cons(q, Nil)))
+    let s <- both(Cons(p, Cons(q, Nil)))
+    return r * 100.0 + s
+"""
+    )
+    value = run_named(
+        module,
+        "probe",
+        (
+            torch.tensor(5.0, dtype=torch.float64),
+            torch.tensor(2.0, dtype=torch.float64),
+        ),
+    ).value
+    assert float(value) == 203.0
+
+
+def test_a_missing_case_under_refined_indices_is_still_reported() -> None:
+    error = _refusal(
+        """\
+define second[n : Nat](xs : Vec[Real](S(n))) : Real !{} =
+    case xs
+        Cons(_, Cons(b, _)) =>
+            return b
 """
     )
     assert error.code == "qiec-coverage"
-    assert "misses Cons(_, Nil)" in str(error)
+    assert "no branch matches Cons(_, Nil)" in str(error)
+
+
+def test_a_branch_whose_index_equations_contradict_is_unreachable() -> None:
+    body = """\
+define third(xs : Vec[Real](S(S(Z)))) : Real !{} =
+    case xs
+        Cons(a, Cons(b, Nil)) =>
+            return a
+        Cons(a, Cons(b, Cons(c, _))) =>
+            return c
+"""
+    error = _refusal(body)
+    assert error.code == "qiec-unreachable"
+    assert "unreachable" in str(error)
+    assert error.line == _line_of(body, "Cons(c, _)")
+
+
+def test_the_core_refuses_a_case_missing_a_refined_constructor() -> None:
+    """The checker demands what the refined indices admit, at depth."""
+    module = _module(
+        """\
+define second[n : Nat](xs : Vec[Real](S(S(n)))) : Real !{} =
+    case xs
+        Cons(_, Cons(b, _)) =>
+            return b
+"""
+    )
+    second = next(item for item in module.computations if item.name == "second")
+    outer = second.body
+    assert isinstance(outer, Case) and len(outer.branches) == 1
+    (branch,) = outer.branches
+    inner = branch.body
+    assert isinstance(inner, Case) and len(inner.branches) == 1
+    broken = second.with_(
+        body=outer.with_(
+            branches=(branch.with_(body=inner.with_(branches=())),),
+        )
+    )
+    with pytest.raises(Exception, match="case coverage is incomplete"):
+        validate_module(
+            module.with_(
+                computations=tuple(
+                    broken if item.name == "second" else item
+                    for item in module.computations
+                )
+            )
+        )
 
 
 def test_a_synonym_builds_the_value_it_matches() -> None:
@@ -824,13 +902,17 @@ _COLORS = tuple(
 )
 
 
-def _abstract_structure(type_: TypeExpr) -> FiniteStructure:
+def _abstract_structure(
+    type_: TypeExpr, assumptions: tuple[Equation, ...] = ()
+) -> FiniteStructure:
     """Colors and tuples of colors, with no family behind them.
 
     Parameters
     ----------
     type_ : TypeExpr
         ``Color`` or a tuple of ``Color``.
+    assumptions : tuple[Equation, ...]
+        Index equations, which these types have no indices to use.
 
     Returns
     -------

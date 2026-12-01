@@ -631,15 +631,29 @@ define noted(value : Int) : Int !{journal} =
 
 
 def test_an_effectful_call_in_an_impossible_branch_is_excluded_by_evidence() -> None:
-    """A branch the indices refute contributes no effects; an open one does.
+    """A branch the indices refute is not demanded; an open one contributes effects.
 
     The row of ``case`` is the join of its reachable branches. When the
     scrutinee's index is the closed ``Emitted``, the ``Missing`` branch is
-    refuted by the constructor's result index and its effectful call does
-    not reach the row. When the index is a variable, nothing refutes the
+    refuted by the constructor's result index: it may be left out, and
+    writing it is refused as unreachable, so its effectful call never
+    reaches the row. When the index is a variable, nothing refutes the
     branch, so the same call has to be declared.
     """
     closed = parse(
+        _OBS
+        + """
+define weight(o : Obs[Int](Emitted)) : Int !{} =
+    case o motive (q : Phase) => Int
+        Seen(value) =>
+            return value
+""",
+        "obs.qvr",
+    )
+    module = lower_qvr_to_qiec(closed, file_path="obs.qvr")
+    assert {item.name for item in module.computations} == {"noted", "weight"}
+
+    refuted = parse(
         _OBS
         + """
 define weight(o : Obs[Int](Emitted)) : Int !{} =
@@ -651,8 +665,9 @@ define weight(o : Obs[Int](Emitted)) : Int !{} =
 """,
         "obs.qvr",
     )
-    module = lower_qvr_to_qiec(closed, file_path="obs.qvr")
-    assert {item.name for item in module.computations} == {"noted", "weight"}
+    with pytest.raises(QiecDiagnosticError) as refusal:
+        lower_qvr_to_qiec(refuted, file_path="obs.qvr")
+    assert refusal.value.code == "qiec-unreachable"
 
     open_index = parse(
         _OBS

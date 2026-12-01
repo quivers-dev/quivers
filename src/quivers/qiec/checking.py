@@ -45,6 +45,8 @@ from quivers.qiec.coverage import (
     Reachability,
     check_indexed_coverage,
     constructor_skolems,
+    equal_under,
+    given_equations,
     join_branch_rows,
     refine_branch,
 )
@@ -3227,7 +3229,7 @@ def _constructor_check(
     for field_value, field in zip(value.fields, constructor.fields, strict=True):
         actual = yield field_value
         expected = substitute_type(field.type, substitution)
-        if actual != expected:
+        if not equal_under(actual, expected, given_equations(context.givens)):
             raise KernelError(
                 f"field {field.name!r} has type {render_static(actual)}, expected {render_static(expected)}"
             )
@@ -3600,6 +3602,7 @@ def _infer_computation(
         constructors = tuple(
             registry.constructor(constructor) for constructor in family.constructors
         )
+        assumptions = given_equations(context.givens)
         coverage = check_indexed_coverage(
             family,
             constructors,
@@ -3608,6 +3611,7 @@ def _infer_computation(
                 BranchPattern(constructor=branch.constructor)
                 for branch in computation.branches
             ),
+            assumptions,
         )
         if coverage.status is not CoverageStatus.COMPLETE:
             raise KernelError(
@@ -3657,6 +3661,7 @@ def _infer_computation(
                 constructor,
                 scrutinee_type,
                 static_arguments,
+                assumptions,
             )
             if refinement.reachability is Reachability.IMPOSSIBLE:
                 continue
@@ -3705,7 +3710,9 @@ def _infer_computation(
                 computation.motive.result_type,
                 motive_at_constructor,
             )
-            if body.result != expected_result:
+            if not equal_under(
+                body.result, expected_result, given_equations(branch_context.givens)
+            ):
                 raise KernelError(
                     f"branch {constructor.name!r} returns {render_static(body.result)}, "
                     f"expected {expected_result!r}"

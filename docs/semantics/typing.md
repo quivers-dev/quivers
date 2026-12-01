@@ -381,9 +381,16 @@ define length[A : Type, n : Nat](xs : Vec[A](n)) : Int !{} =
 ```
 
 Here the motive is `Int` for every index. Every reachable branch must return the motive at its refined
-index. A branch may be omitted only when the equations between closed index constructors show it
-impossible: a vector of length zero cannot be a `Cons`, whose length is a successor. An equation the checker
-cannot decide remains an obligation, and the checker does not assume that a branch is unreachable.
+index. Matching a constructor establishes equations between the scrutinee's indices and the
+constructor's result indices, which hold in the branch and every branch nested in it. The checker
+solves them by first-order unification over index terms, in which distinct constructors are distinct
+and constructors are injective. A branch may be omitted exactly when its equations, together with the
+enclosing ones, have no solution: a vector of length zero cannot be a `Cons`, whose length is a
+successor, and inside a `Cons[k]` branch over `Vec[A](S(S(Z)))` the tail `Vec[A](k)` cannot be `Nil`,
+since `S(S(Z)) = S(k)` gives `k = S(Z)`. Within a branch, types are compared under the most general
+unifier of its equations, so a branch whose index is known to be `Z` may return `Vec[A](Z)` where
+the motive states `Vec[A](n)`. An equation the unifier cannot decide, one over a sum of index
+variables, remains an obligation, and the checker does not assume that a branch is unreachable.
 
 ### 5.1 Patterns, coverage, and compilation {#51-patterns-coverage-and-compilation}
 
@@ -402,9 +409,12 @@ when its reaching set is; both conditions are errors, since a computation is tot
 branch misstates the family. Inhabitation is decided per variable by the variable's type: an
 alternative whose result indices are distinct from the type's by distinct closed constructors does not
 inhabit it, the same rule the checker applies to a one-level `case`, and a field type is explored to a
-bounded depth beyond which it is assumed inhabited. Coverage is therefore sound and incomplete: it
-never accepts a match that misses a value, and it may demand a branch that the equations of an
-enclosing match would rule out.
+bounded depth beyond which it is assumed inhabited. Each refinement type also carries the index
+equations its assumed constructors establish, solved as the checker solves them, so a nested
+value's indices are read under the equations of every enclosing match, and a refinement type whose
+equations contradict is empty. Coverage is therefore sound: it never accepts a match that misses a
+value. A clause whose own equations contradict the scrutinee's indices is reported as unreachable,
+and a clause that earlier clauses cover as redundant; both are errors.
 
 The clauses compile to a decision tree [@maranget2008compiling]. A clause matrix has a column per value
 still to examine and a row per clause; compilation tests the first column the first row needs, and
@@ -416,7 +426,11 @@ A family test lowers to the core's one-level `case` with the canonical skolems o
 matrix reached from several alternatives is lowered once, through a generated family whose constructors
 carry the named alternatives' fields and whose last constructor stands for the default; when the tree
 still reaches a clause from several leaves, the leaves return a generated selector value carrying the
-clause's bindings and one flat `case` on it lowers each body once. A match whose clauses name distinct
+clause's bindings and one flat `case` on it lowers each body once. A value crossing to the flat
+`case` loses the equations of the tests it passed, so its bindings travel at their types under the
+most general unifier of those equations, which the checker accepts because it compares the field
+types modulo the same equations; where the unifier would bind a static variable bound outside the
+match, which no generated value can carry, that part of the tree is lowered without sharing. A match whose clauses name distinct
 constructors with variable fields lowers to exactly the one-level `case` it states.
 
 ### 5.2 Bidirectional elaboration of values {#52-bidirectional-elaboration-of-values}

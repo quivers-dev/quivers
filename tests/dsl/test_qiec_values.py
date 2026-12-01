@@ -135,8 +135,6 @@ define sum2(a : Real, b : Real) : Real !{} =
     case rest
         Cons(y, _) =>
             return x + y
-        Nil =>
-            return x
 """
     )
     total = run_named(
@@ -284,8 +282,11 @@ define f(n : Int) : Int !{} =
     assert "cannot infer static argument 'A' of constructor 'Nil'" in str(error)
 
 
-def test_an_inferred_motive_is_the_expected_type_at_every_index() -> None:
-    error = _refusal(
+def test_an_inferred_motive_is_read_under_each_branchs_equations() -> None:
+    """Without a motive, each branch produces the expected type, read under
+    the index equations the branch establishes: ``Vec[Real](n)`` is
+    ``Vec[Real](Z)`` in the ``Nil`` branch."""
+    module = _module(
         """\
 define copy[n : Nat](xs : Vec[Real](n)) : Vec[Real](n) !{} =
     case xs
@@ -293,22 +294,34 @@ define copy[n : Nat](xs : Vec[Real](n)) : Vec[Real](n) !{} =
             return Nil
         Cons(x, rest) =>
             return Cons(x, rest)
+
+define probe(a : Real) : Real !{} =
+    let ys <- copy[S(Z)](Cons(a, Nil))
+    case ys
+        Cons(y, _) =>
+            return y
 """
     )
-    assert "constructor 'Nil' builds Vec[Real, Z], but Vec[Real, n] is expected" in str(
-        error
+    assert (
+        float(
+            run_named(module, "probe", (torch.tensor(2.5, dtype=torch.float64),)).value
+        )
+        == 2.5
     )
-    module = _module(
+
+
+def test_an_expected_type_the_branch_equations_contradict_is_refused() -> None:
+    error = _refusal(
         """\
-define copy[n : Nat](xs : Vec[Real](n)) : Vec[Real](n) !{} =
-    case xs motive (m : Nat) => Vec[Real](m)
+define wrong[n : Nat](xs : Vec[Real](n)) : Vec[Real](n) !{} =
+    case xs
         Nil =>
-            return Nil
+            return Cons(1.0, Nil)
         Cons(x, rest) =>
             return Cons(x, rest)
 """
     )
-    assert any(item.name == "copy" for item in module.computations)
+    assert "builds Vec[Real, S(_)], but Vec[Real, Z] is expected" in str(error)
 
 
 def test_a_case_without_a_motive_is_checked_against_the_result_type() -> None:

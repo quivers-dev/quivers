@@ -23,6 +23,7 @@ use round brackets for their refinable static indices:
 | `[n : Nat]` | static index binder | families, constructors, effects, operations, handlers, computations, programs |
 | `[Row : FinSet]`, `[f : Mor[A, B]]` | static object or morphism binder | programs |
 | `[E : Effect]` | static binder for an effect interface | declarations, including programs, that abstract over an effect |
+| `[r : Row]` | static binder for a [row](records-variants-and-functions.md#rows) of record fields or variant alternatives | computations |
 | `(n : Nat)` | family index, refined by case analysis | family declarations and case motives |
 | `(x : T)` | runtime value parameter | computations, programs, and handler clauses |
 
@@ -40,6 +41,8 @@ The built-in value types are `Unit`, `Bool`, `Int`, `Real`, `String`, `LogWeight
 `Tensor[A]([d1, ...])`, `Sampleable[A]`, and `Site[A]`. A
 [product type](../../guides/core.md#productset-and-coproductset) is written `A * B`. A tuple value
 is written `(a, b)`, and `pair[0]` and `pair[1]` project its components.
+Record types `{l : A, m : B}`, variant types `<l : A, m>`, and function types `A -> B !{e}` are
+described in [Records, variants, and function values](records-variants-and-functions.md).
 
 In a program runtime header, `(count : Nat)` additionally restricts the integer
 carrier `Int` to nonnegative values. The checked input contract preserves this
@@ -211,11 +214,13 @@ Matching `Cons[k]` shows that the vector has a head and a tail and that its leng
 the tail's. The branch binder `k` is a *rigid* index, a fresh variable that stands for an unknown
 index inside one branch [@peytonjones2006simple]. It may fix the type of `tail` and the static
 argument of the recursive call, but it cannot appear in the type of the branch's result. Without
-the motive in `copy`, each branch would have to return `Vec[A](n)`, and `Nil` builds `Vec[A](Z)`.
+the motive in `copy`, each branch returns `Vec[A](n)` read under its own equations: in the `Nil`
+branch `n` is `Z`, so `Nil`, of type `Vec[A](Z)`, is accepted there too. The motive is needed only
+where the result type depends on the index in a way those equations do not settle.
 
-Coverage is conservative. A constructor may be omitted only when its result index cannot equal the
-scrutinee's, which the checker decides from the fact that distinct constructors never build equal
-indices. This rule permits a total `head` with no `Nil` branch:
+A constructor may be omitted only when its result index cannot equal the scrutinee's, which the
+checker decides by unification, from the facts that distinct constructors never build equal indices
+and that constructors are injective. This rule permits a total `head` with no `Nil` branch:
 
 <!-- compile: qiec -->
 ```qvr
@@ -368,14 +373,30 @@ value no branch matches, and a redundant branch is refused at its line:
 
 ```text
 case is not exhaustive: no branch matches App(Name(_), _); add a branch for it
-the branch at line 12 is redundant: every value it matches is matched by an earlier branch, or its type's indices rule it out
+the branch at line 12 is redundant: every value it matches is matched by an earlier branch
+the branch at line 14 is unreachable: the index equations its constructors establish contradict Vec[Real, S(S(Z))]
 ```
 
 A misspelled constructor is a variable, so it matches everything and makes every later branch
-redundant, which is how the typo is found. The indices of a value nested inside a match are read as
-the core reads them: in a `Cons[k]` branch, the tail has type `Vec[A](k)`, and that `k` equals some
-closed index under the enclosing match is not used, so `Nil` stays possible there and must be
-matched.
+redundant, which is how the typo is found. The indices of a value nested inside a match are read
+under the equations every enclosing match established: matching `Cons[k]` on a `Vec[A](S(S(Z)))`
+shows `S(S(Z)) = S(k)`, so the tail `Vec[A](k)` has length `S(Z)` and is never `Nil`:
+
+<!-- compile: qiec -->
+```qvr
+index Nat = Z | S(Nat)
+
+family Vec[A : Type](n : Nat) : Type
+    constructor Nil : Vec[A](Z)
+    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+
+define second(xs : Vec[Real](S(S(Z)))) : Real !{} =
+    let Cons(_, Cons(b, _)) = xs
+    return b
+```
+
+A branch whose constructors those equations rule out is refused as unreachable, as a
+`Cons(_, Cons(_, Cons(_, _)))` branch would be here.
 
 ### Compilation
 
@@ -385,7 +406,11 @@ tests. A branch body is lowered once: when the tree would reach a body from seve
 tree returns the selected branch and its bindings as a value of a generated family, and one flat
 `case` on that value runs the body. A default shared by several constructors is compiled once in
 the same way, so a match of `n` columns whose branch `i` names column `i` lowers to a tree linear
-in `n`. The reference machine and every target see only the core's existing terms.
+in `n`. Bindings that travel this way carry their types with the enclosing index equations solved,
+so a body sees the tail of a `Cons` over `Vec[A](S(S(Z)))` at `Vec[A](S(Z))`. When the equations
+would constrain a static variable bound outside the match, which a generated value cannot carry,
+that part of the tree is lowered without sharing. The reference machine and every target see only
+the core's existing terms.
 
 ## Pure expressions
 
@@ -460,6 +485,8 @@ normalized ([mass queries](computations.md#built-in-values-and-distributions)).
   differs from the scrutinee's.
 - **Redundant branch.** Remove it, or correct a misspelled constructor in an earlier branch, which
   matches everything as a variable.
+- **Unreachable branch.** Remove it: the indices the scrutinee's type and the enclosing matches
+  fix rule out its constructors.
 - **Ambiguous constructor.** Qualify it with its family, `F.c(...)`, or annotate the value.
 - **Escaped index.** Return a type that does not mention a static binder local to a branch, or
   package the index inside a family whose outer type is fixed.

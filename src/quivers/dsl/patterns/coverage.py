@@ -40,9 +40,18 @@ from quivers.dsl.patterns.resolution import (
     RWildcard,
     ResolvedPattern,
 )
-from quivers.dsl.patterns.structures import Alternative, MatchStructure
+from quivers.dsl.patterns.structures import (
+    Alternative,
+    MatchStructure,
+    branch_equations,
+)
+from quivers.qiec.coverage import Equation, solve_equations
 from quivers.qiec.identifiers import StaticScopeId
-from quivers.qiec.types import TypeExpr
+from quivers.qiec.types import StaticArgument, TypeExpr
+
+
+type StructureUnder = Callable[[TypeExpr, tuple[Equation, ...]], MatchStructure]
+"""Describe a type's matching structure under index equations in force."""
 
 
 _FUEL = 4
@@ -131,6 +140,9 @@ class _Nabla(dx.Model):
         For a representative, the alternative that built it and its fields.
     negative
         For a representative, the alternatives that did not build it.
+    assumptions
+        The index equations the assumed alternatives establish, which
+        decide what the variables' types admit.
     """
 
     parent: dict[int, int] = dx.field(
@@ -141,6 +153,9 @@ class _Nabla(dx.Model):
     )
     negative: dict[int, frozenset[str]] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    assumptions: tuple[Equation, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
     def find(self, variable: int) -> int:
@@ -172,9 +187,7 @@ class _Space(dx.Model):
         The type of every variable.
     """
 
-    structure_of: Callable[[TypeExpr], MatchStructure] = dx.field(
-        opaque=True, extras=OPAQUE_BY_VALUE
-    )
+    structure_of: StructureUnder = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     types: dict[int, TypeExpr] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
     )
@@ -196,7 +209,9 @@ class _Space(dx.Model):
         self.types[variable] = type_
         return variable
 
-    def alternative(self, variable: int, key: str) -> Alternative | None:
+    def alternative(
+        self, variable: int, key: str, assumptions: tuple[Equation, ...] = ()
+    ) -> Alternative | None:
         """The alternative of a variable's type with a key.
 
         Parameters
@@ -205,13 +220,15 @@ class _Space(dx.Model):
             The variable.
         key : str
             The key.
+        assumptions : tuple[Equation, ...]
+            The index equations in force.
 
         Returns
         -------
         Alternative or None
             The alternative, or ``None`` for a literal key.
         """
-        structure = self.structure_of(self.types[variable])
+        structure = self.structure_of(self.types[variable], assumptions)
         return next(
             (item for item in structure.alternatives() if item.key == key), None
         )
@@ -234,9 +251,52 @@ class _Space(dx.Model):
             The field types, at rigid variables of a scope derived from the
             variable and the alternative.
         """
-        structure = self.structure_of(self.types[variable])
+        structure = self.structure_of(self.types[variable], ())
+        return structure.field_types(alternative, self.statics(variable, alternative))
+
+    def statics(
+        self, variable: int, alternative: Alternative
+    ) -> tuple[StaticArgument, ...]:
+        """The rigid variables an alternative binds at a variable.
+
+        Parameters
+        ----------
+        variable : int
+            The variable built by the alternative.
+        alternative : Alternative
+            The alternative.
+
+        Returns
+        -------
+        tuple[StaticArgument, ...]
+            Skolems of a scope derived from the variable and the
+            alternative, the same on every call.
+        """
+        structure = self.structure_of(self.types[variable], ())
         scope = StaticScopeId.derive("pattern-coverage", variable, alternative.key)
-        return structure.field_types(alternative, structure.skolems(alternative, scope))
+        return structure.skolems(alternative, scope)
+
+    def equations(
+        self, variable: int, alternative: Alternative
+    ) -> tuple[Equation, ...]:
+        """The index equations an alternative establishes at a variable.
+
+        Parameters
+        ----------
+        variable : int
+            The variable built by the alternative.
+        alternative : Alternative
+            The alternative.
+
+        Returns
+        -------
+        tuple[Equation, ...]
+            The equations, at the variable's skolems for the alternative.
+        """
+        structure = self.structure_of(self.types[variable], ())
+        return branch_equations(
+            structure, alternative, self.statics(variable, alternative)
+        )
 
 
 def _literal_key(value: int | str) -> str:
@@ -352,6 +412,14 @@ def _assume(nabla: _Nabla, guard: _Guard, space: _Space) -> _Nabla | None:
     _Nabla or None
         The extended constraints, or ``None`` when they contradict.
     """
+    alternative = space.alternative(guard.variable, guard.key)
+    if alternative is not None:
+        equations = space.equations(guard.variable, alternative)
+        if equations:
+            assumptions = (*nabla.assumptions, *equations)
+            if solve_equations(assumptions) is None:
+                return None
+            nabla = nabla.with_(assumptions=assumptions)
     representative = nabla.find(guard.variable)
     known = nabla.positive.get(representative)
     if known is not None:
@@ -369,7 +437,12 @@ def _assume(nabla: _Nabla, guard: _Guard, space: _Space) -> _Nabla | None:
     positive[representative] = (guard.key, guard.fields)
     negative = dict(nabla.negative)
     negative.pop(representative, None)
-    return _Nabla(parent=nabla.parent, positive=positive, negative=negative)
+    return _Nabla(
+        parent=nabla.parent,
+        positive=positive,
+        negative=negative,
+        assumptions=nabla.assumptions,
+    )
 
 
 def _refute(nabla: _Nabla, guard: _Guard, space: _Space) -> _Nabla | None:
@@ -396,7 +469,12 @@ def _refute(nabla: _Nabla, guard: _Guard, space: _Space) -> _Nabla | None:
     negative = dict(nabla.negative)
     excluded = negative.get(representative, frozenset()) | {guard.key}
     negative[representative] = excluded
-    result = _Nabla(parent=nabla.parent, positive=nabla.positive, negative=negative)
+    result = _Nabla(
+        parent=nabla.parent,
+        positive=nabla.positive,
+        negative=negative,
+        assumptions=nabla.assumptions,
+    )
     if not _variable_inhabited(result, representative, space, _FUEL):
         return None
     return result
@@ -426,14 +504,24 @@ def _merge(nabla: _Nabla, left: int, right: int) -> _Nabla | None:
     negative = dict(nabla.negative)
     moved_positive = positive.pop(second, None)
     moved_negative = negative.pop(second, frozenset())
-    result: _Nabla | None = _Nabla(parent=parent, positive=positive, negative=negative)
+    result: _Nabla | None = _Nabla(
+        parent=parent,
+        positive=positive,
+        negative=negative,
+        assumptions=nabla.assumptions,
+    )
     if moved_negative:
         kept = negative.get(first, frozenset()) | moved_negative
         if first in positive and positive[first][0] in kept:
             return None
         if first not in positive:
             negative[first] = kept
-        result = _Nabla(parent=parent, positive=positive, negative=negative)
+        result = _Nabla(
+            parent=parent,
+            positive=positive,
+            negative=negative,
+            assumptions=nabla.assumptions,
+        )
     if moved_positive is not None and result is not None:
         current = result.positive.get(first)
         if current is None:
@@ -443,7 +531,12 @@ def _merge(nabla: _Nabla, left: int, right: int) -> _Nabla | None:
             updated[first] = moved_positive
             cleared = dict(result.negative)
             cleared.pop(first, None)
-            return _Nabla(parent=parent, positive=updated, negative=cleared)
+            return _Nabla(
+                parent=parent,
+                positive=updated,
+                negative=cleared,
+                assumptions=nabla.assumptions,
+            )
         if current[0] != moved_positive[0]:
             return None
         for a, b in zip(current[1], moved_positive[1], strict=True):
@@ -453,7 +546,13 @@ def _merge(nabla: _Nabla, left: int, right: int) -> _Nabla | None:
     return result
 
 
-def _type_inhabited(type_: TypeExpr, space: _Space, fuel: int, depth_key: int) -> bool:
+def _type_inhabited(
+    type_: TypeExpr,
+    space: _Space,
+    fuel: int,
+    depth_key: int,
+    assumptions: tuple[Equation, ...],
+) -> bool:
     """Whether a type has a value, looking ``fuel`` fields deep.
 
     Parameters
@@ -466,14 +565,16 @@ def _type_inhabited(type_: TypeExpr, space: _Space, fuel: int, depth_key: int) -
         How much deeper to look.
     depth_key : int
         A number distinguishing the skolem scopes of nested fields.
+    assumptions : tuple[Equation, ...]
+        The index equations in force.
 
     Returns
     -------
     bool
-        False only when every alternative the type's indices admit has a
-        field type that is itself uninhabited.
+        False only when every alternative the type's indices admit under
+        the equations has a field type that is itself uninhabited.
     """
-    structure = space.structure_of(type_)
+    structure = space.structure_of(type_, assumptions)
     if structure.lowering in ("literal", "opaque") or fuel <= 0:
         return True
     for alternative in structure.alternatives():
@@ -482,11 +583,13 @@ def _type_inhabited(type_: TypeExpr, space: _Space, fuel: int, depth_key: int) -
         scope = StaticScopeId.derive(
             "pattern-inhabitation", type_, alternative.key, depth_key
         )
-        fields = structure.field_types(
-            alternative, structure.skolems(alternative, scope)
-        )
+        statics = structure.skolems(alternative, scope)
+        fields = structure.field_types(alternative, statics)
+        inner = (*assumptions, *branch_equations(structure, alternative, statics))
         if all(
-            _type_inhabited(field, space, fuel - 1, depth_key * 31 + position + 1)
+            _type_inhabited(
+                field, space, fuel - 1, depth_key * 31 + position + 1, inner
+            )
             for position, field in enumerate(fields)
         ):
             return True
@@ -517,7 +620,7 @@ def _variable_inhabited(nabla: _Nabla, variable: int, space: _Space, fuel: int) 
     if variable in nabla.positive:
         return True
     type_ = space.types[variable]
-    structure = space.structure_of(type_)
+    structure = space.structure_of(type_, nabla.assumptions)
     if structure.lowering in ("literal", "opaque"):
         return True
     excluded = nabla.negative.get(variable, frozenset())
@@ -525,8 +628,9 @@ def _variable_inhabited(nabla: _Nabla, variable: int, space: _Space, fuel: int) 
         if alternative.key in excluded or not structure.possible(alternative):
             continue
         fields = space.field_types(variable, alternative)
+        inner = (*nabla.assumptions, *space.equations(variable, alternative))
         if all(
-            _type_inhabited(field, space, fuel - 1, variable * 31 + position + 1)
+            _type_inhabited(field, space, fuel - 1, variable * 31 + position + 1, inner)
             for position, field in enumerate(fields)
         ):
             return True
@@ -577,12 +681,12 @@ def _render(nabla: _Nabla, variable: int, space: _Space, depth: int) -> str:
     """
     representative = nabla.find(variable)
     known = nabla.positive.get(representative)
-    structure = space.structure_of(space.types[representative])
+    structure = space.structure_of(space.types[representative], nabla.assumptions)
     if known is not None:
         key, fields = known
         if key.startswith("literal:"):
             return key[len("literal:") :]
-        alternative = space.alternative(representative, key)
+        alternative = space.alternative(representative, key, nabla.assumptions)
         assert alternative is not None
         return _render_alternative(
             alternative,
@@ -639,7 +743,8 @@ def _render_alternative(alternative: Alternative, fields: tuple[str, ...]) -> st
 def check_coverage(
     clauses: tuple[Clause, ...],
     scrutinee: TypeExpr,
-    structure_of: Callable[[TypeExpr], MatchStructure],
+    structure_of: StructureUnder,
+    assumptions: tuple[Equation, ...] = (),
 ) -> CoverageReport:
     """Check a match for exhaustiveness and redundancy.
 
@@ -649,8 +754,10 @@ def check_coverage(
         The clauses, in order.
     scrutinee : TypeExpr
         The type of the value matched.
-    structure_of : Callable[[TypeExpr], MatchStructure]
-        Describes the matching structure of a type.
+    structure_of : StructureUnder
+        Describes the matching structure of a type under index equations.
+    assumptions : tuple[Equation, ...]
+        The index equations the enclosing matches established.
 
     Returns
     -------
@@ -660,7 +767,7 @@ def check_coverage(
     """
     space = _Space(structure_of=structure_of)
     root = space.fresh(scrutinee)
-    uncovered: list[_Nabla] = [_Nabla()]
+    uncovered: list[_Nabla] = [_Nabla(assumptions=assumptions)]
     redundant: list[Redundancy] = []
     for position, clause in enumerate(clauses):
         reached_any = False

@@ -33,9 +33,15 @@ from quivers.dsl.patterns.resolution import (
     RVariable,
     RWildcard,
     ResolvedPattern,
-    resolution_statics,
 )
-from quivers.dsl.patterns.structures import Alternative, MatchStructure
+from quivers.dsl.patterns.coverage import StructureUnder
+from quivers.dsl.patterns.structures import (
+    Alternative,
+    MatchStructure,
+    branch_equations,
+)
+from quivers.qiec.coverage import Equation
+from quivers.qiec.identifiers import StaticScopeId
 from quivers.dsl.ast_nodes import QiecTypeExpr
 from quivers.qiec.types import TypeExpr
 
@@ -311,9 +317,7 @@ class _Compiler(dx.Model):
         The nodes built so far.
     """
 
-    structure_of: Callable[[TypeExpr], MatchStructure] = dx.field(
-        opaque=True, extras=OPAQUE_BY_VALUE
-    )
+    structure_of: StructureUnder = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     types: dict[Occurrence, TypeExpr] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
     )
@@ -339,7 +343,10 @@ class _Compiler(dx.Model):
         return identity
 
     def compile(
-        self, occurrences: tuple[Occurrence, ...], rows: tuple[Row, ...]
+        self,
+        occurrences: tuple[Occurrence, ...],
+        rows: tuple[Row, ...],
+        assumptions: tuple[Equation, ...] = (),
     ) -> int:
         """Compile a clause matrix.
 
@@ -349,6 +356,8 @@ class _Compiler(dx.Model):
             The columns.
         rows : tuple[Row, ...]
             The rows.
+        assumptions : tuple[Equation, ...]
+            The index equations the tests on the path here establish.
 
         Returns
         -------
@@ -371,7 +380,11 @@ class _Compiler(dx.Model):
             if not isinstance(pattern, RWildcard)
         ]
         if not refutable:
-            otherwise = self.compile(occurrences, rows[1:]) if first.guarded else None
+            otherwise = (
+                self.compile(occurrences, rows[1:], assumptions)
+                if first.guarded
+                else None
+            )
             return self.add(
                 lambda identity: Leaf(
                     id=identity,
@@ -384,11 +397,13 @@ class _Compiler(dx.Model):
             )
         column = refutable[0]
         occurrence = occurrences[column]
-        structure = self.structure_of(self.types[occurrence])
+        structure = self.structure_of(self.types[occurrence], assumptions)
         rest = (*occurrences[:column], *occurrences[column + 1 :])
         if structure.lowering == "literal":
-            return self._literal_switch(occurrence, column, rest, rows)
-        return self._finite_switch(structure, occurrence, column, occurrences, rows)
+            return self._literal_switch(occurrence, column, rest, rows, assumptions)
+        return self._finite_switch(
+            structure, occurrence, column, occurrences, rows, assumptions
+        )
 
     def _finite_switch(
         self,
@@ -397,6 +412,7 @@ class _Compiler(dx.Model):
         column: int,
         occurrences: tuple[Occurrence, ...],
         rows: tuple[Row, ...],
+        assumptions: tuple[Equation, ...],
     ) -> int:
         """Test an occurrence of a finite type.
 
@@ -412,6 +428,8 @@ class _Compiler(dx.Model):
             Every column.
         rows : tuple[Row, ...]
             The rows.
+        assumptions : tuple[Equation, ...]
+            The index equations in force.
 
         Returns
         -------
@@ -426,7 +444,15 @@ class _Compiler(dx.Model):
             if not structure.possible(alternative):
                 continue
             if alternative.key in named:
-                fields = resolution_statics(structure, alternative)
+                statics = structure.skolems(
+                    alternative,
+                    StaticScopeId.derive("pattern-tree", occurrence, alternative.key),
+                )
+                fields = structure.field_types(alternative, statics)
+                inner = (
+                    *assumptions,
+                    *branch_equations(structure, alternative, statics),
+                )
                 children = tuple(
                     (*occurrence, step(alternative.key, position))
                     for position in range(alternative.arity)
@@ -441,10 +467,13 @@ class _Compiler(dx.Model):
                 target = self.compile(
                     (*occurrences[:column], *children, *occurrences[column + 1 :]),
                     specialized,
+                    inner,
                 )
             else:
                 if default is None:
-                    default = self.compile(rest, _default(rows, column, occurrence))
+                    default = self.compile(
+                        rest, _default(rows, column, occurrence), assumptions
+                    )
                 target = default
             branches.append(Branch(key=alternative.key, target=target))
         return self.add(
@@ -459,6 +488,7 @@ class _Compiler(dx.Model):
         column: int,
         rest: tuple[Occurrence, ...],
         rows: tuple[Row, ...],
+        assumptions: tuple[Equation, ...],
     ) -> int:
         """Test an occurrence of a literal domain.
 
@@ -472,6 +502,8 @@ class _Compiler(dx.Model):
             The other columns.
         rows : tuple[Row, ...]
             The rows.
+        assumptions : tuple[Equation, ...]
+            The index equations in force.
 
         Returns
         -------
@@ -491,9 +523,11 @@ class _Compiler(dx.Model):
                 for row in _specialize_literal(source, column, value)
             )
             branches.append(
-                Branch(literal=value, target=self.compile(rest, specialized))
+                Branch(
+                    literal=value, target=self.compile(rest, specialized, assumptions)
+                )
             )
-        default = self.compile(rest, _default(rows, column, occurrence))
+        default = self.compile(rest, _default(rows, column, occurrence), assumptions)
         return self.add(
             lambda identity: Switch(
                 id=identity,
@@ -848,7 +882,8 @@ def _default_row(row: Row, column: int, occurrence: Occurrence) -> tuple[Row, ..
 def compile_match(
     patterns: tuple[tuple[ResolvedPattern, bool], ...],
     scrutinee: TypeExpr,
-    structure_of: Callable[[TypeExpr], MatchStructure],
+    structure_of: StructureUnder,
+    assumptions: tuple[Equation, ...] = (),
 ) -> DecisionTree:
     """Compile clauses to a decision tree.
 
@@ -858,8 +893,10 @@ def compile_match(
         Each clause's resolved pattern and whether it is guarded, in order.
     scrutinee : TypeExpr
         The type of the value matched.
-    structure_of : Callable[[TypeExpr], MatchStructure]
-        Describes the matching structure of a type.
+    structure_of : StructureUnder
+        Describes the matching structure of a type under index equations.
+    assumptions : tuple[Equation, ...]
+        The index equations the enclosing matches established.
 
     Returns
     -------
@@ -873,7 +910,7 @@ def compile_match(
         Row(patterns=(pattern,), arm=arm, guarded=guarded)
         for arm, (pattern, guarded) in enumerate(patterns)
     )
-    root = compiler.compile(((),), rows)
+    root = compiler.compile(((),), rows, assumptions)
     return DecisionTree(nodes=tuple(compiler.nodes), root=root)
 
 

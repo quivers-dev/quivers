@@ -21,6 +21,7 @@ returns the selected branch and its bindings as a value, and one flat
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, cast
 
@@ -70,7 +71,13 @@ from quivers.dsl.patterns.unification import (
     unsolved,
 )
 from quivers.qiec.checking import CheckContext, KernelError, infer_computation
-from quivers.qiec.coverage import constructor_skolems
+from quivers.qiec.coverage import (
+    Equation,
+    constructor_skolems,
+    given_equations,
+    solve_equations,
+    under,
+)
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.identifiers import ConstructorId, FamilyId, StaticScopeId
 from quivers.qiec.kinds import IndexBinder, Telescope, TelescopeBinder
@@ -212,6 +219,11 @@ class _Region(dx.Model):
     selector
         In the second pass of selector mode, the selector built from the
         first pass.
+    start
+        The index equations in force where the region begins.
+    unshareable
+        Marked when a leaf's equations constrain a static variable that
+        outlives the region, which a selector value could not carry.
     """
 
     select: bool = False
@@ -224,6 +236,45 @@ class _Region(dx.Model):
     selector: _Selector | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
+    start: tuple[Equation, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    unshareable: list[bool] = dx.field(
+        default_factory=list, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
+class _StageInput(dx.Model):
+    """One alternative of a staged family test.
+
+    Parameters
+    ----------
+    alternative
+        The alternative.
+    constructor
+        Its constructor.
+    scope
+        The first ``case``'s branch scope for it.
+    skolems
+        That branch's skolems.
+    types
+        Its field types at those skolems.
+    refined
+        The field types with the branch's index equations solved.
+    kept
+        The skolems the equations leave unsolved.
+    unifier
+        The solution of the branch's equations with the enclosing ones.
+    """
+
+    alternative: Alternative
+    constructor: ConstructorDecl = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    scope: StaticScopeId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    skolems: tuple[StaticArgument, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    types: tuple[TypeExpr, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    refined: tuple[TypeExpr, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    kept: tuple[StaticArgument, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    unifier: StaticSubstitution = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
 class _Env(dx.Model):
@@ -397,20 +448,26 @@ class _PatternElaboration:
         self._synonym_table = table
         return table
 
-    def _structure(self: _Elaborator, type_: TypeExpr) -> MatchStructure:
+    def _structure(
+        self: _Elaborator, type_: TypeExpr, assumptions: tuple[Equation, ...] = ()
+    ) -> MatchStructure:
         """The matching structure of a type in this module.
 
         Parameters
         ----------
         type_ : TypeExpr
             The type.
+        assumptions : tuple[Equation, ...]
+            The index equations in force where the type is matched.
 
         Returns
         -------
         MatchStructure
             Its structure.
         """
-        return structure_of(type_, self.registry, self.constructor_bindings)
+        return structure_of(
+            type_, self.registry, self.constructor_bindings, assumptions
+        )
 
     def _resolver(self: _Elaborator) -> PatternResolver:
         """The pattern resolver of this module.
@@ -571,6 +628,13 @@ class _PatternElaboration:
             type, a field does not check, or a static argument cannot be
             inferred.
         """
+        givens = given_equations(context.givens)
+        if expected is not None and givens:
+            # Inside a branch, the expected type is read under the index
+            # equations the branch established, as the checker reads it.
+            unifier = solve_equations(givens)
+            if unifier is not None:
+                expected = cast(TypeExpr, under(expected, unifier))
         constructor = self._select_constructor(authored, name, candidates, expected)
         family = self._family_by_id(constructor.family)
         binders = (*family.parameters, *constructor.telescope)
@@ -616,7 +680,7 @@ class _PatternElaboration:
             self._fail(
                 authored,
                 f"constructor {constructor.name!r} builds "
-                f"{render_static(apply(result_type, solution))}, but "
+                f"{_render_partial(apply(result_type, solution))}, but "
                 f"{render_static(expected)} is expected",
                 code="qiec-index",
             )
@@ -1417,9 +1481,16 @@ class _PatternElaboration:
             ),
             scrutinee_type,
             self._structure,
+            given_equations(context.givens),
         )
         if report.redundant:
-            self._report_redundancy(report.redundant[0], clauses, resolved, subject)
+            self._report_redundancy(
+                report.redundant[0],
+                clauses,
+                resolved,
+                scrutinee_type,
+                given_equations(context.givens),
+            )
         if report.witnesses:
             listing = ", ".join(report.witnesses)
             if subject == "let":
@@ -1441,6 +1512,7 @@ class _PatternElaboration:
             ),
             scrutinee_type,
             self._structure,
+            given_equations(context.givens),
         )
         shared = _shared_nodes(tree)
         match = _Match(
@@ -1483,9 +1555,15 @@ class _PatternElaboration:
         redundancy: Redundancy,
         clauses: tuple[_MatchClause, ...],
         resolved: list[ResolvedPattern],
-        subject: str,
+        scrutinee_type: TypeExpr,
+        assumptions: tuple[Equation, ...],
     ) -> None:
         """Refuse a redundant clause or or-pattern alternative.
+
+        A clause no value of the scrutinee's type reaches even on its own
+        is unreachable: the index equations its constructors establish
+        contradict the scrutinee's indices. Otherwise it is redundant
+        behind the earlier clauses.
 
         Parameters
         ----------
@@ -1495,8 +1573,10 @@ class _PatternElaboration:
             The clauses.
         resolved : list[ResolvedPattern]
             Their resolved patterns.
-        subject : str
-            ``case`` or ``let``.
+        scrutinee_type : TypeExpr
+            The type matched.
+        assumptions : tuple[Equation, ...]
+            The index equations the enclosing matches established.
 
         Raises
         ------
@@ -1513,10 +1593,23 @@ class _PatternElaboration:
             )
         node = clause.node
         line = getattr(node, "line", 0)
+        alone = check_coverage(
+            (Clause(pattern=resolved[redundancy.clause]),),
+            scrutinee_type,
+            self._structure,
+            assumptions,
+        )
+        if alone.redundant:
+            self._fail(
+                node,
+                f"the branch at line {line} is unreachable: the index equations "
+                f"its constructors establish contradict {render_static(scrutinee_type)}",
+                code="qiec-unreachable",
+            )
         self._fail(
             node,
             f"the branch at line {line} is redundant: every value it matches is "
-            "matched by an earlier branch, or its type's indices rule it out",
+            "matched by an earlier branch",
             code="qiec-redundant",
         )
 
@@ -1530,7 +1623,10 @@ class _PatternElaboration:
 
         The subtree is lowered directly when no clause body would be
         lowered twice; otherwise its leaves return a selector value and
-        one flat ``case`` over it runs each body once.
+        one flat ``case`` over it runs each body once. A leaf whose index
+        equations constrain a static variable bound outside the region
+        cannot pass them through a selector value, so such a subtree is
+        lowered directly.
 
         Parameters
         ----------
@@ -1549,11 +1645,18 @@ class _PatternElaboration:
         counts = _subtree_leaf_counts(match.tree, node, match.shared)
         if max(counts.values(), default=0) <= 1:
             return self._lower_node(match, node, env, _Region())
-        gather = _Region(select=True)
+        start = given_equations(env.context.givens)
+        gather = _Region(select=True, start=start)
         self._lower_node(match, node, env.with_(expected=UNIT), gather)
+        if gather.unshareable:
+            return self._lower_node(match, node, env, _Region())
         selector = self._selector_family(match, node, env, gather)
         build = _Region(
-            select=True, arms=gather.arms, minted=gather.minted, selector=selector
+            select=True,
+            arms=gather.arms,
+            minted=gather.minted,
+            selector=selector,
+            start=start,
         )
         first, _ = self._lower_node(
             match, node, env.with_(expected=selector.type), build
@@ -1736,6 +1839,7 @@ class _PatternElaboration:
         scope = (*env.scope, *binders)
         bindings = {**env.static_bindings, **statics}
         if region.select:
+            values, statics = self._refined_payload(region, env, values, statics)
             self._record_arm(region, leaf, values, statics, binders)
             order = region.arms[leaf.arm].names
             by_name = {item[0].name: item for item in values}
@@ -1924,6 +2028,65 @@ class _PatternElaboration:
         except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
             self._fail_kernel(clause.body, error)
         return body, inferred.result
+
+    def _refined_payload(
+        self: _Elaborator,
+        region: _Region,
+        env: _Env,
+        values: list[tuple[ValueBinding, Value, TypeExpr]],
+        statics: dict[str, StaticArgument],
+    ) -> tuple[list[tuple[ValueBinding, Value, TypeExpr]], dict[str, StaticArgument]]:
+        """A selector leaf's payload with the region's index equations solved.
+
+        The equations the region's tests establish are lost outside the
+        region, so the payload types and static names carry their solved
+        form instead: a tail of type ``Vec(k)`` under ``S(S(Z)) = S(k)``
+        travels at ``Vec(S(Z))``. The core checks the leaf's field values
+        against those types modulo the same equations.
+
+        Parameters
+        ----------
+        region : _Region
+            The region, marked unshareable when a solved variable is bound
+            outside it.
+        env : _Env
+            The environment at the leaf.
+        values : list[tuple[ValueBinding, Value, TypeExpr]]
+            The clause's value bindings.
+        statics : dict[str, StaticArgument]
+            The clause's static bindings.
+
+        Returns
+        -------
+        tuple[list[tuple[ValueBinding, Value, TypeExpr]], dict[str, StaticArgument]]
+            The bindings at their solved types, and the solved statics.
+        """
+        equations = given_equations(env.context.givens)
+        if len(equations) == len(region.start):
+            return values, statics
+        unifier = solve_equations(equations)
+        before = solve_equations(region.start)
+        if unifier is None or before is None:
+            return values, statics
+        known = {identity for identity, _ in before.rigid}
+        named = {name for name, _ in (*before.types, *before.indices, *before.effects)}
+        escaped = any(
+            identity not in region.minted and identity not in known
+            for identity, _ in unifier.rigid
+        ) or any(
+            name not in named
+            for name, _ in (*unifier.types, *unifier.indices, *unifier.effects)
+        )
+        if escaped:
+            region.unshareable.append(True)
+            return values, statics
+        refined = [
+            (binding, value, cast(TypeExpr, under(type_, unifier)))
+            for binding, value, type_ in values
+        ]
+        return refined, {
+            name: under(static, unifier) for name, static in statics.items()
+        }
 
     def _record_arm(
         self: _Elaborator,
@@ -2214,7 +2377,7 @@ class _PatternElaboration:
         occurrence = switch.occurrence
         value = env.values[occurrence]
         type_ = env.types[occurrence]
-        structure = self._structure(type_)
+        structure = self._structure(type_, given_equations(env.context.givens))
         if structure.lowering == "literal":
             return self._lower_literal_switch(match, switch, env, region, value, type_)
         alternatives = {item.key: item for item in structure.alternatives()}
@@ -2391,6 +2554,7 @@ class _PatternElaboration:
         region: _Region,
         structure: FamilyStructure,
         motive: CaseMotive | None,
+        stage: bool = True,
     ) -> tuple[Computation, TypeExpr]:
         """Lower a test of a family value to a core ``case``.
 
@@ -2408,6 +2572,9 @@ class _PatternElaboration:
             The family's structure.
         motive : CaseMotive or None
             A dependent motive for a case's root test.
+        stage : bool
+            Whether a default subtree several branches share may be
+            lowered once through a stage family.
 
         Returns
         -------
@@ -2418,8 +2585,13 @@ class _PatternElaboration:
         value = env.values[occurrence]
         alternatives = {item.key: item for item in structure.alternatives()}
         targets = [branch.target for branch in switch.branches]
-        staged = motive is None and any(
-            targets.count(target) > 1 and target in match.shared for target in targets
+        staged = (
+            stage
+            and motive is None
+            and any(
+                targets.count(target) > 1 and target in match.shared
+                for target in targets
+            )
         )
         if staged:
             return self._lower_staged_switch(match, switch, env, region, structure)
@@ -2439,7 +2611,9 @@ class _PatternElaboration:
                 Local(name=name, type=field_type)
                 for name, field_type in zip(names, field_types, strict=True)
             )
-            context = env.context.with_static_scope(scope_id, _identities(skolems))
+            context = env.context.with_static_scope(
+                scope_id, _identities(skolems)
+            ).with_givens(structure.refinement(alternative, skolems).givens)
             for field in fields:
                 try:
                     context = context.extend(field)
@@ -2550,37 +2724,63 @@ class _PatternElaboration:
         targets = [branch.target for branch in switch.branches]
         shared_target = next(target for target in targets if targets.count(target) > 1)
         named = [branch for branch in switch.branches if branch.target != shared_target]
-        stage_inputs: list[
-            tuple[
-                Alternative,
-                ConstructorDecl,
-                StaticScopeId,
-                tuple[StaticArgument, ...],
-                tuple[TypeExpr, ...],
-            ]
-        ] = []
+        start = given_equations(env.context.givens)
+        before = solve_equations(start)
+        known_rigid = set() if before is None else {key for key, _ in before.rigid}
+        known_named = (
+            set()
+            if before is None
+            else {key for key, _ in (*before.types, *before.indices, *before.effects)}
+        )
+        stage_inputs: list[_StageInput] = []
         for branch in switch.branches:
             alternative = alternatives[cast(str, branch.key)]
             constructor = structure.constructor(alternative)
             scope_id = self._branch_scope(match, switch, alternative, constructor)
             skolems = structure.skolems(alternative, scope_id)
+            refinement = structure.refinement(alternative, skolems)
+            unifier = solve_equations((*start, *given_equations(refinement.givens)))
+            own = set(_identities(skolems))
+            if (
+                unifier is None
+                or any(
+                    key not in own and key not in known_rigid
+                    for key, _ in unifier.rigid
+                )
+                or any(
+                    key not in known_named
+                    for key, _ in (*unifier.types, *unifier.indices, *unifier.effects)
+                )
+            ):
+                # The branch's equations constrain a variable bound outside
+                # it, which a stage value cannot carry: no sharing here.
+                return self._lower_family_switch(
+                    match, switch, env, region, structure, None, stage=False
+                )
+            solved = {key for key, _ in unifier.rigid}
+            types = structure.field_types(alternative, skolems)
             stage_inputs.append(
-                (
-                    alternative,
-                    constructor,
-                    scope_id,
-                    skolems,
-                    structure.field_types(alternative, skolems),
+                _StageInput(
+                    alternative=alternative,
+                    constructor=constructor,
+                    scope=scope_id,
+                    skolems=skolems,
+                    types=types,
+                    refined=tuple(cast(TypeExpr, under(t, unifier)) for t in types),
+                    kept=tuple(
+                        skolem
+                        for skolem in skolems
+                        if cast(StaticVariable, skolem).identity not in solved
+                    ),
+                    unifier=unifier,
                 )
             )
         minted_ids = {
-            identity
-            for _alt, _con, _scope, skolems, _types in stage_inputs
-            for identity in _identities(skolems)
+            identity for item in stage_inputs for identity in _identities(item.skolems)
         }
         parameters: list[StaticVariable] = []
-        for _alt, _con, _scope, _skolems, types in stage_inputs:
-            for field_type in types:
+        for item in stage_inputs:
+            for field_type in item.refined:
                 for variable in free_statics(field_type):
                     if variable.identity in minted_ids or variable in parameters:
                         continue
@@ -2592,25 +2792,27 @@ class _PatternElaboration:
         family_name = _generated_name("__stage", family_id)
         stage_constructors: dict[str, ConstructorDecl] = {}
         default_id = ConstructorId.derive(family_id, "default")
-        for alternative, _constructor, _scope, skolems, types in stage_inputs:
+        for item in stage_inputs:
+            alternative = item.alternative
             if all(branch.key != alternative.key for branch in named):
                 continue
-            local_names = tuple(f"t{position}" for position in range(len(skolems)))
-            variables = (*parameters, *cast(tuple[StaticVariable, ...], skolems))
+            kept = cast(tuple[StaticVariable, ...], item.kept)
+            local_names = tuple(f"t{position}" for position in range(len(kept)))
+            variables = (*parameters, *kept)
             stage_constructors[alternative.key] = ConstructorDecl(
                 id=ConstructorId.derive(family_id, "alternative", alternative.key),
                 family=family_id,
                 name=f"{family_name}_{alternative.name}",
                 telescope=tuple(
-                    binder_for(cast(StaticVariable, skolem), name)
-                    for skolem, name in zip(skolems, local_names, strict=True)
+                    binder_for(skolem, name)
+                    for skolem, name in zip(kept, local_names, strict=True)
                 ),
                 fields=tuple(
                     FieldDef(
                         name=f"arg{position}",
                         type=abstract(field_type, variables, (*names, *local_names)),
                     )
-                    for position, field_type in enumerate(types)
+                    for position, field_type in enumerate(item.refined)
                 ),
                 result_indices=(),
             )
@@ -2642,19 +2844,20 @@ class _PatternElaboration:
             constructor=family.type_constructor, arguments=tuple(parameters)
         )
         first_branches: list[CaseBranch] = []
-        for alternative, constructor, scope_id, skolems, types in stage_inputs:
+        for item in stage_inputs:
+            constructor, scope_id, skolems = item.constructor, item.scope, item.skolems
             fields = tuple(
                 Local(
                     name=_fresh(f"__match_{switch.id}_{position}", env.context),
                     type=field_type,
                 )
-                for position, field_type in enumerate(types)
+                for position, field_type in enumerate(item.types)
             )
-            stage = stage_constructors.get(alternative.key)
+            stage = stage_constructors.get(item.alternative.key)
             returned = ConstructorValue(
                 constructor=default_id if stage is None else stage.id,
                 static_arguments=(
-                    tuple(parameters) if stage is None else (*parameters, *skolems)
+                    tuple(parameters) if stage is None else (*parameters, *item.kept)
                 ),
                 fields=()
                 if stage is None
@@ -2684,9 +2887,11 @@ class _PatternElaboration:
         context = env.context.extend(stage_local)
         second_branches: list[CaseBranch] = []
         result: TypeExpr | None = None
+        inputs = {item.alternative.key: item for item in stage_inputs}
         for branch in named:
             alternative = alternatives[cast(str, branch.key)]
             stage = stage_constructors[alternative.key]
+            item = inputs[alternative.key]
             scope_id = StaticScopeId.derive(
                 self.source.module_name, match.path, "stage", switch.id, alternative.key
             )
@@ -2724,8 +2929,18 @@ class _PatternElaboration:
                 child = (*occurrence, step(alternative.key, position))
                 values[child] = Var(local=field)
                 types[child] = field.type
+            renaming = StaticSubstitution(
+                rigid=tuple(
+                    (cast(StaticVariable, original).identity, fresh)
+                    for original, fresh in zip(item.kept, skolems, strict=True)
+                    if cast(StaticVariable, original).identity is not None
+                )
+            )
             skolem_map = dict(env.skolems)
-            skolem_map[(occurrence, alternative.key)] = skolems
+            skolem_map[(occurrence, alternative.key)] = tuple(
+                substitute_static(under(original, item.unifier), renaming)
+                for original in item.skolems
+            )
             alternative_map = dict(env.alternatives)
             alternative_map[(occurrence, alternative.key)] = alternative
             region.minted.update(_identities(skolems))
@@ -2887,6 +3102,22 @@ class _PatternElaboration:
             taken.add(name)
             names.append(name)
         return tuple(names)
+
+
+def _render_partial(term: StaticArgument) -> str:
+    """Render a static term, writing ``_`` for each unsolved metavariable.
+
+    Parameters
+    ----------
+    term : StaticArgument
+        A term that may mention metavariables.
+
+    Returns
+    -------
+    str
+        Its surface spelling.
+    """
+    return re.sub(r"\?[^,\[\]()\s]+", "_", render_static(term))
 
 
 def _name_of(term: StaticArgument) -> str:

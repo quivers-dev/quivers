@@ -25,7 +25,14 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec.checking import KernelError, KernelRegistry
-from quivers.qiec.coverage import Reachability, constructor_skolems, refine_branch
+from quivers.qiec.coverage import (
+    BranchRefinement,
+    Equation,
+    Reachability,
+    constructor_skolems,
+    given_equations,
+    refine_branch,
+)
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, StaticScopeId
 from quivers.qiec.kinds import Telescope
@@ -235,6 +242,9 @@ class FamilyStructure(dx.Model):
     bindings
         For each constructor that has binder fields, the variable
         constructors each field binds.
+    assumptions
+        Equations between static terms that the enclosing matches have
+        established, which decide what the application's indices admit.
     """
 
     type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -244,6 +254,9 @@ class FamilyStructure(dx.Model):
     )
     bindings: dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    assumptions: tuple[Equation, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
     @property
@@ -308,21 +321,71 @@ class FamilyStructure(dx.Model):
         Returns
         -------
         bool
-            False only when the constructor's result indices are distinct
-            from the application's by distinct closed constructors, the
-            rule the core's coverage check applies.
+            False only when the constructor's result indices cannot equal
+            the application's under the structure's assumptions, the rule
+            the core's coverage check applies.
         """
-        constructor = self.constructor(alternative)
-        scope = StaticScopeId.derive(
-            "pattern-possibility", self.family.id, constructor.id, self.type
+        return (
+            self.refinement(
+                alternative,
+                constructor_skolems(
+                    self.constructor(alternative),
+                    StaticScopeId.derive(
+                        "pattern-possibility",
+                        self.family.id,
+                        alternative.key,
+                        self.type,
+                    ),
+                ),
+            ).reachability
+            is not Reachability.IMPOSSIBLE
         )
-        refinement = refine_branch(
+
+    def refinement(
+        self, alternative: Alternative, statics: tuple[StaticArgument, ...]
+    ) -> BranchRefinement:
+        """What matching an alternative at given statics establishes.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            One of this structure's alternatives.
+        statics : tuple[StaticArgument, ...]
+            Arguments for the constructor's own telescope.
+
+        Returns
+        -------
+        BranchRefinement
+            The branch's givens and whether it is reachable under the
+            structure's assumptions.
+        """
+        return refine_branch(
             self.family,
-            constructor,
+            self.constructor(alternative),
             self.type,
-            constructor_skolems(constructor, scope),
+            statics,
+            self.assumptions,
         )
-        return refinement.reachability is not Reachability.IMPOSSIBLE
+
+    def equations(
+        self, alternative: Alternative, statics: tuple[StaticArgument, ...]
+    ) -> tuple[Equation, ...]:
+        """The equations matching an alternative establishes.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            One of this structure's alternatives.
+        statics : tuple[StaticArgument, ...]
+            Arguments for the constructor's own telescope.
+
+        Returns
+        -------
+        tuple[Equation, ...]
+            Each of the application's indices equals the constructor's
+            result index at the statics.
+        """
+        return given_equations(self.refinement(alternative, statics).givens)
 
     def skolems(
         self, alternative: Alternative, scope: StaticScopeId
@@ -749,10 +812,38 @@ def tuple_alternative(arity: int) -> Alternative:
     return Alternative(key=f"tuple{arity}", name="tuple", arity=arity, form="tuple")
 
 
+def branch_equations(
+    structure: MatchStructure,
+    alternative: Alternative,
+    statics: tuple[StaticArgument, ...],
+) -> tuple[Equation, ...]:
+    """The index equations matching an alternative establishes, if any.
+
+    Parameters
+    ----------
+    structure : MatchStructure
+        The structure of the type matched.
+    alternative : Alternative
+        One of its alternatives.
+    statics : tuple[StaticArgument, ...]
+        Arguments for the alternative's telescope.
+
+    Returns
+    -------
+    tuple[Equation, ...]
+        A family's index equations; nothing for any other structure,
+        whose alternatives refine no indices.
+    """
+    if isinstance(structure, FamilyStructure):
+        return structure.equations(alternative, statics)
+    return ()
+
+
 def structure_of(
     type_: TypeExpr,
     registry: KernelRegistry,
     bindings: dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]],
+    assumptions: tuple[Equation, ...] = (),
 ) -> MatchStructure:
     """Describe a type's matching structure.
 
@@ -764,6 +855,8 @@ def structure_of(
         The registry declaring the module's families.
     bindings : dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]]
         The binding arities of constructors whose fields bind variables.
+    assumptions : tuple[Equation, ...]
+        Equations the enclosing matches established.
 
     Returns
     -------
@@ -799,6 +892,7 @@ def structure_of(
                     for constructor in family.constructors
                 ),
                 bindings=bindings,
+                assumptions=assumptions,
             )
     return LiteralStructure(type=type_, lowering="opaque")
 
@@ -859,6 +953,7 @@ __all__ = [
     "StructureProvider",
     "TRUE",
     "UNIT_VALUE",
+    "branch_equations",
     "register_structure_provider",
     "structure_of",
     "tuple_alternative",
