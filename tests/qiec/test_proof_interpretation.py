@@ -85,7 +85,7 @@ family IndexedValue(position : Nat) : Type
     constructor stored[at : Nat] : Real -> IndexedValue(at)
 
 define pack[at : Nat](value : Real) : IndexedValue(at) !{} =
-    return construct stored[at](value) as IndexedValue(at)
+    return (stored[at](value) : IndexedValue(at))
 """
     module = load_source(source).qiec
     assert isinstance(module, QiecModule)

@@ -568,14 +568,14 @@ handler state for Cell : Real -> Real with (current : Real) [coverage=total, for
 
 define schedule(p : Real, q : Real) : Path !{} =
     if p > 0.0 then
-        let end = construct End() as Path
-        let rest = construct Step(2.0 * p, q + 1.0, end) as Path
-        return construct Step(p, q, rest) as Path
+        let end = (End() : Path)
+        let rest = (Step(2.0 * p, q + 1.0, end) : Path)
+        return (Step(p, q, rest) : Path)
     else
-        return construct End() as Path
+        return (End() : Path)
 
 define prepend(amount : Real, scale : Real, rest : Path) : Path !{} =
-    return construct Step(amount, scale, rest) as Path
+    return (Step(amount, scale, rest) : Path)
 
 define walk(path : Path) : Real !{cell} =
     case path motive => Real
@@ -857,7 +857,7 @@ def test_state_constructor_static_dependencies_still_refuse(static_dependency):
     if static_dependency == "pattern":
         source = (
             source.replace("constructor Step :", "constructor Step[tag : Nat] :")
-            .replace("construct Step(", "construct Step[1](")
+            .replace("(Step(", "(Step[1](")
             .replace(
                 "Step(amount, scale, rest) =>", "Step[tag](amount, scale, rest) =>"
             )

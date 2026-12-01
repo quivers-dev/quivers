@@ -53,8 +53,8 @@ deduction Mix : Token -> Token [semiring=LogProb, start=S]
         "x" : B = lex #[learnable]
         "y" : D = lex
 
-define mass(i : Int, k : Int, left : Mix__Item, j : Int) : LogWeight !{} =
-    let is_a <- Mix__eq(left, construct Mix__A() as Mix__Item)
+define mass(i : Int, k : Int, left : Mix.Item, j : Int) : LogWeight !{} =
+    let is_a <- Mix.eq(left, (Mix.A() : Mix.Item))
     if k == 1 then
         if is_a then
             return weight(log(0.2))
@@ -77,8 +77,8 @@ deduction Agree : Term -> Term [semiring=LogProb, start=Goal]
     atoms P, Q, A, B, Goal
     rule combine : P(X), Q(X) |- Goal #[weight=mass]
 
-define mass(x : Agree__Item) : LogWeight !{} =
-    let is_a <- Agree__eq(x, construct Agree__A() as Agree__Item)
+define mass(x : Agree.Item) : LogWeight !{} =
+    let is_a <- Agree.eq(x, (Agree.A() : Agree.Item))
     if is_a then
         return weight(log(0.5))
     else
@@ -150,7 +150,7 @@ def test_chart_rule_weight_is_constant_within_each_grounded_join() -> None:
     expected = (0.5 * p1 * qa + 0.5 * p2 * qa + 0.25 * pb * qb).log()
     assert any(
         event.event == "call.entered"
-        and event.detail["computation"].startswith("Agree__chart_")
+        and event.detail["computation"].startswith("Agree.chart_")
         for event in result.result.trace
     )
     torch.testing.assert_close(result.weight, expected)
@@ -193,7 +193,7 @@ def test_invalid_log_domain_result_refuses_at_application(invalid) -> None:
         SOURCE.replace("weight=mass", "weight=absent"),
         SOURCE.replace("j : Int) : LogWeight !{}", "j : Int) : Real !{}"),
         SOURCE.replace("define mass(", "define mass[n : Nat]("),
-        SOURCE.replace("k : Int, left : Mix__Item", "left : Mix__Item, k : Int"),
+        SOURCE.replace("k : Int, left : Mix.Item", "left : Mix.Item, k : Int"),
     ],
 )
 def test_weight_operation_has_one_exact_closed_signature(source) -> None:
@@ -216,9 +216,9 @@ def test_equal_shape_weight_fields_keep_their_deduction_identity() -> None:
     source = (
         SOURCE[:end]
         + other
-        + SOURCE[end:].replace("left : Mix__Item", "left : Other__Item")
+        + SOURCE[end:].replace("left : Mix.Item", "left : Other.Item")
     )
-    with pytest.raises(QiecDiagnosticError, match="Left: Mix__Item"):
+    with pytest.raises(QiecDiagnosticError, match="Left: Mix.Item"):
         load_source(source)
 
 
@@ -382,7 +382,7 @@ def test_optimized_source_queries_refuse_binding_dependent_weights(
 def test_external_target_refuses_only_reached_native_deduction() -> None:
     with pytest.raises(UnsupportedConstruct, match="Stan has no runtime") as error:
         transpile(parse(SOURCE + "\nexport fit\n"), target="stan")
-    assert error.value.kinds == ["qiec:capability:search:Mix__run"]
+    assert error.value.kinds == ["qiec:capability:search:Mix.run"]
 
     independent = parse(
         SOURCE

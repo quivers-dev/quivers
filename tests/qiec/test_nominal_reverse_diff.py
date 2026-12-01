@@ -293,7 +293,7 @@ def test_same_interface_alias_bad_slots_and_raw_carrier_forgery_refuse(lowering)
     forged = _module(
         _GRAPH.replace(
             "mul(2, first, second)",
-            "mul(2, construct Vertex(x, 0) as ReverseReal, second)",
+            "mul(2, (Vertex(x, 0) : ReverseReal), second)",
         )
     )
     validate_module(forged)

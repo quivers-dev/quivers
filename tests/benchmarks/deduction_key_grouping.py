@@ -97,7 +97,7 @@ family Key : Type
     constructor Leaf : Int -> Key
     constructor Box : Key -> Key
 
-define ordinal(form : Groups__Item) : Int !{{}} =
+define ordinal(form : Groups.Item) : Int !{{}} =
     case form motive => Int
 {_branches(labels + shapes, lambda name: name[3:] if name in labels else "-1")}
 
@@ -105,22 +105,22 @@ define wrap(depth : Int, key : Key) : Key !{{}} =
     if depth == 0 then
         return key
     else
-        let next = construct Box(key) as Key
+        let next = (Box(key) : Key)
         let result <- wrap(depth - 1, next)
         return result
 
-define classify(item : Groups__Item) : Key !{{}} =
+define classify(item : Groups.Item) : Key !{{}} =
     case item motive => Key
-        Groups__span(i, j, cat, lf) =>
+        Groups.span(i, j, cat, lf) =>
             let label <- ordinal(lf)
-            let leaf = construct Leaf(label) as Key
+            let leaf = (Leaf(label) : Key)
             let result <- wrap({depth}, leaf)
             return result
-{_branches(atoms[1:], lambda _name: "construct Leaf(-1) as Key")}
+{_branches(atoms[1:], lambda _name: "(Leaf(-1) : Key)")}
 
-define isolated(rows : Groups__classify__Outcomes) : Groups__classify__Outcomes !{{}} =
-    handle Groups__classify__outcome_grouping with Groups__classify__group_outcomes in
-        perform Groups__classify__outcome_grouping.group(rows, true)
+define isolated(rows : Groups.classify.Outcomes) : Groups.classify.Outcomes !{{}} =
+    handle Groups.classify.outcome_grouping with Groups.classify.group_outcomes in
+        perform Groups.classify.outcome_grouping.group(rows, true)
 
 program grouped : Token -> Result
     let rows = parse_normalized_outcomes(Groups, sentence, classify)
@@ -192,7 +192,7 @@ class _Fixture:
     def project(self) -> RuntimeConstructor:
         result = run_named(
             self.module,
-            "Groups__classify__map_outcomes",
+            "Groups.classify.map_outcomes",
             (self.raw,),
             record_trace=False,
         )

@@ -22,6 +22,8 @@ from quivers.dsl.ast_nodes import (
     Statement,
 )
 from quivers.dsl.ast_nodes.qiec import (
+    QiecPatternBind,
+    QiecPatternBinding,
     QiecBindComputation,
     QiecBinder,
     QiecCaseComputation,
@@ -43,6 +45,7 @@ from quivers.dsl.ast_nodes.qiec import (
 from quivers.dsl.constraints import check_constraints
 from quivers.dsl.qiec_tooling import (
     QiecBinding,
+    pattern_bound_names,
     analyze_module,
     qiec_binding_candidates,
     qiec_binding_map,
@@ -591,6 +594,18 @@ def _visible_computation_locals(
         if _position_covers_name(computation.binder, source_line, source_col):
             return (computation.binder,)
         return _visible_computation_locals(computation.first, source_line, source_col)
+    if isinstance(computation, QiecPatternBinding | QiecPatternBind):
+        then_line = getattr(computation.then, "line", 0)
+        if then_line and source_line >= then_line:
+            return (
+                *pattern_bound_names(computation.pattern),
+                *_visible_computation_locals(computation.then, source_line, source_col),
+            )
+        if isinstance(computation, QiecPatternBind):
+            return _visible_computation_locals(
+                computation.first, source_line, source_col
+            )
+        return ()
     if isinstance(computation, QiecSequenceComputation):
         then_line = getattr(computation.then, "line", 0)
         child = (
@@ -612,7 +627,7 @@ def _visible_computation_locals(
     if isinstance(computation, QiecCaseComputation):
         # Motive indices scope only over the motive result on the case line;
         # branches receive fresh constructor-pattern statics instead.
-        if source_line == computation.motive.line:
+        if computation.motive is not None and source_line == computation.motive.line:
             return tuple(
                 binder
                 for binder in computation.motive.indices
@@ -624,18 +639,10 @@ def _visible_computation_locals(
         if not eligible:
             return ()
         branch = max(eligible, key=lambda candidate: candidate.line)
-        branch_locals: tuple[QiecLocalDecl, ...] = (
-            *(
-                binder
-                for binder in branch.static_arguments
-                if isinstance(binder, QiecTypeName)
-                and _binder_has_entered_scope(binder, source_line, source_col)
-            ),
-            *(
-                field
-                for field in branch.fields
-                if _binder_has_entered_scope(field, source_line, source_col)
-            ),
+        branch_locals: tuple[QiecLocalDecl, ...] = tuple(
+            binder
+            for binder in pattern_bound_names(branch.pattern)
+            if _binder_has_entered_scope(binder, source_line, source_col)
         )
         return (
             *branch_locals,

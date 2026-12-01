@@ -1999,8 +1999,8 @@ define scored(out : Outcome) : Real !{} =
         return x + 1.0
 
 define subject(a : Real) : Real !{} =
-    let won <- scored(construct Won(a) as Outcome)
-    let lost <- scored(construct Lost() as Outcome)
+    let won <- scored((Won(a) : Outcome))
+    let lost <- scored((Lost() : Outcome))
     return won * 10.0 + lost
 """
     )
@@ -2033,8 +2033,8 @@ define flipped(out : Outcome) : Real !{} =
         return x + 1.0
 
 define subject(a : Real) : Real !{} =
-    let won <- flipped(construct Won(a) as Outcome)
-    let lost <- flipped(construct Lost() as Outcome)
+    let won <- flipped((Won(a) : Outcome))
+    let lost <- flipped((Lost() : Outcome))
     return won * 10.0 + lost
 """
     )
@@ -2079,10 +2079,10 @@ handler accumulate for Score : Real -> (Real * LogWeight) [coverage=total, imple
     add resumes 1
 
 define red(x : Real) : Mode !{} =
-    return construct Red(x) as Mode
+    return (Red(x) : Mode)
 
 define blue(x : Real) : Mode !{} =
-    return construct Blue(x) as Mode
+    return (Blue(x) : Mode)
 
 define selected(mode : Mode, s : Real) : Real !{adjust, score} =
     case mode motive => Real
@@ -2493,7 +2493,7 @@ handler winning for Play : Real -> Real [coverage=total, forwards=none, implemen
     return x =>
         return x
     play(v : Real) resumes 1 =>
-        resume(construct Won(v + 1.0) as Outcome)
+        resume((Won(v + 1.0) : Outcome))
 
 define points(out : Outcome) : Real !{ab} =
     case out motive => Real

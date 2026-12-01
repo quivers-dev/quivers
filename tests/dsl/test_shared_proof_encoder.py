@@ -124,8 +124,8 @@ def test_one_presentation_drives_meaning_and_derivation_encoding() -> None:
     torch.testing.assert_close(erased, torch.zeros_like(weights), atol=1e-14, rtol=0.0)
 
     changed_meaning = source.replace(
-        "return construct approved() as Meaning",
-        'return construct word("unlicensed") as Meaning',
+        "return (approved() : Meaning)",
+        'return (word("unlicensed") : Meaning)',
     )
     changed_module = load_source(changed_meaning).qiec
     assert isinstance(changed_module, QiecModule)

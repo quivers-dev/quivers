@@ -57,7 +57,7 @@ define nested() : Real !{fan} =
 define hidden(law : Sampleable[Meaning]) : Real !{} =
     handle fan with twice in
         let choice <- nested()
-        let term = construct word() as Meaning
+        let term = (word() : Meaning)
         return choice + weight_value(log_prob(law, term))
 
 define repeated(first : Sampleable[Meaning], second : Sampleable[Meaning]) : Real !{} =
@@ -68,7 +68,7 @@ define repeated(first : Sampleable[Meaning], second : Sampleable[Meaning]) : Rea
 define direct(law : Sampleable[Meaning]) : Real !{} =
     handle fan with twice in
         let choice <- perform fan.choose(0.0)
-        let term = construct word() as Meaning
+        let term = (word() : Meaning)
         return choice + weight_value(log_prob(law, term))
 
 define installed(law : Sampleable[Meaning]) : Real !{} =
@@ -81,7 +81,7 @@ define only_choice() : Real !{} =
 
 define outside(law : Sampleable[Meaning]) : Real !{} =
     let total <- only_choice()
-    let term = construct word() as Meaning
+    let term = (word() : Meaning)
     return total + weight_value(log_prob(law, term))
 
 define unused(law : Sampleable[Meaning]) : Real !{} =
@@ -93,7 +93,7 @@ define unreachable(law : Sampleable[Meaning]) : Real !{} =
     handle fan with twice in
         let choice <- nested()
         if false then
-            let term = construct word() as Meaning
+            let term = (word() : Meaning)
             return choice + weight_value(log_prob(law, term))
         else
             return choice + 8.0
@@ -101,7 +101,7 @@ define unreachable(law : Sampleable[Meaning]) : Real !{} =
 define single(law : Sampleable[Meaning]) : Real !{} =
     handle fan with once in
         let choice <- nested()
-        let term = construct word() as Meaning
+        let term = (word() : Meaning)
         return choice + weight_value(log_prob(law, term))
 
 family ProductTag[A : Type] : Type
@@ -116,13 +116,13 @@ handler carried_product for Fan : Real -> Real with (bundle : (Real * Sampleable
 define product_hidden(bundle : (Real * Sampleable[Meaning])) : Real !{} =
     handle fan with twice in
         let choice <- nested()
-        let term = construct word() as Meaning
+        let term = (word() : Meaning)
         return choice + weight_value(log_prob(bundle[1], term))
 
 define product_direct(bundle : (Real * Sampleable[Meaning])) : Real !{} =
     handle fan with twice in
         let choice <- perform fan.choose(0.0)
-        let term = construct word() as Meaning
+        let term = (word() : Meaning)
         return choice + weight_value(log_prob(bundle[1], term))
 
 define product_installed(law : Sampleable[Meaning]) : Real !{} =
@@ -138,14 +138,14 @@ define product_nested(law : Sampleable[Meaning]) : Real !{} =
 
 define product_borrowed(bundle : (Real * Sampleable[Meaning])) : Real !{} =
     let total <- only_choice()
-    let term = construct word() as Meaning
+    let term = (word() : Meaning)
     return total + weight_value(log_prob(bundle[1], term))
 
 define product_dead(bundle : (Real * Sampleable[Meaning])) : Real !{} =
     handle fan with twice in
         let choice <- nested()
         if false then
-            let term = construct word() as Meaning
+            let term = (word() : Meaning)
             return choice + weight_value(log_prob(bundle[1], term))
         else
             return choice + 8.0
@@ -158,7 +158,7 @@ define product_unused(bundle : (Real * Sampleable[Meaning])) : Real !{} =
 define product_single(bundle : (Real * Sampleable[Meaning])) : Real !{} =
     handle fan with once in
         let choice <- nested()
-        let term = construct word() as Meaning
+        let term = (word() : Meaning)
         return choice + weight_value(log_prob(bundle[1], term))
 
 define product_plain(bundle : (Real * Bool)) : Real !{} =
@@ -167,7 +167,7 @@ define product_plain(bundle : (Real * Bool)) : Real !{} =
         return choice + bundle[0]
 
 define product_phantom() : Real !{} =
-    let label = construct marker[Sampleable[Real]]() as ProductTag[Sampleable[Real]]
+    let label = (marker[Sampleable[Real]]() : ProductTag[Sampleable[Real]])
     handle fan with twice in
         let choice <- nested()
         let kept = label
@@ -183,13 +183,13 @@ family Parcel[A : Type] : Type
 define read_box(box : Box) : Real !{} =
     case box motive => Real
         packed(law) =>
-            let word_value = construct word() as Meaning
+            let word_value = (word() : Meaning)
             return weight_value(log_prob(law, word_value))
         empty_box =>
             return 7.0
 
 define boxed_constructed(law : Sampleable[Meaning]) : Real !{} =
-    let box = construct packed(law) as Box
+    let box = (packed(law) : Box)
     handle fan with twice in
         let choice <- nested()
         let score <- read_box(box)
@@ -202,7 +202,7 @@ define boxed_argument(box : Box) : Real !{} =
         return choice + score
 
 define boxed_empty() : Real !{} =
-    let box = construct empty_box() as Box
+    let box = (empty_box() : Box)
     handle fan with twice in
         let choice <- nested()
         let score <- read_box(box)

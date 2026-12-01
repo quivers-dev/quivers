@@ -112,6 +112,8 @@ def let_expr_children(
         return (expr.receiver, *expr.args)
     if isinstance(expr, surface.QiecConstructorValue):
         return expr.fields
+    if isinstance(expr, surface.QiecAnnotatedValue):
+        return (expr.value,)
     if extension is not None and (children := extension.children(expr)) is not None:
         return children
     raise TypeError(
@@ -246,6 +248,8 @@ def map_let_expr(
             )
         if isinstance(node, surface.QiecConstructorValue):
             return transform(node.with_(fields=tuple(map(rebuild, node.fields))))
+        if isinstance(node, surface.QiecAnnotatedValue):
+            return transform(node.with_(value=rebuild(node.value)))
         if extension is not None and (children := extension.children(node)) is not None:
             return transform(extension.rebuild(node, tuple(map(rebuild, children))))
         raise TypeError(
@@ -621,6 +625,8 @@ def substitute_let_expr(
             )
         if isinstance(node, surface.QiecConstructorValue):
             return node.with_(fields=tuple(map(rewrite, node.fields)))
+        if isinstance(node, surface.QiecAnnotatedValue):
+            return node.with_(value=rewrite(node.value))
         if extension is not None and (children := extension.children(node)) is not None:
             return extension.rebuild(node, tuple(map(rewrite, children)))
         raise TypeError(

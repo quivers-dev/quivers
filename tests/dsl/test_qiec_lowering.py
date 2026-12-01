@@ -60,7 +60,7 @@ define swap(next : Int) : Int !{cell | rho lacks cell} =
     return prior
 
 define singleton[A : Type](value : A) : Vec[A](S(Z)) !{} =
-    return construct Cons[A, Z](value, construct Nil[A]() as Vec[A](Z)) as Vec[A](S(Z))
+    return (Cons[A, Z](value, (Nil[A]() : Vec[A](Z))) : Vec[A](S(Z)))
 
 define head[A : Type, n : Nat](xs : Vec[A](S(n))) : A !{} =
     case xs motive (m : Nat) => A
@@ -368,7 +368,7 @@ def test_case_motive_binds_indices_in_dependent_result_types() -> None:
 define rebuild[A : Type, n : Nat](xs : Vec[A](S(n))) : Vec[A](S(n)) !{} =
     case xs motive (k : Nat) => Vec[A](k)
         Cons[tail_index](head, tail : Vec[A](tail_index)) =>
-            return construct Cons[A, tail_index](head, tail) as Vec[A](S(tail_index))
+            return (Cons[A, tail_index](head, tail) : Vec[A](S(tail_index)))
 """,
         "dependent-motive.qvr",
     )

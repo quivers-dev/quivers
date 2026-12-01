@@ -31,17 +31,17 @@ family Paired(first : Nat, second : Nat) : Type
 define nested(left : Envelope[Real](1), right : Envelope[Bool](2)) : Paired(1, 2) !{} =
     case left motive (first : Nat) => Paired(first, 2)
         packed[a, h](unused, read) =>
-            let saved = construct stored[a, h](read) as Repacked(a)
+            let saved = (stored[a, h](read) : Repacked(a))
             case right motive (second : Nat) => Paired(a, second)
                 packed[b, h](keep, other) =>
-                    let found = construct stored[b, h](other) as Repacked(b)
-                    return construct paired[a, b](saved, found) as Paired(a, b)
+                    let found = (stored[b, h](other) : Repacked(b))
+                    return (paired[a, b](saved, found) : Paired(a, b))
 
 define paired_records(offset : Real) : Paired(1, 2) !{} =
-    let number = construct measured[3](1.25 + offset) as Measurement(3)
-    let other = construct measured[7](4.75) as Measurement(7)
-    let first = construct packed[Real, 1, 3](0.0, number) as Envelope[Real](1)
-    let second = construct packed[Bool, 2, 7](true, other) as Envelope[Bool](2)
+    let number = (measured[3](1.25 + offset) : Measurement(3))
+    let other = (measured[7](4.75) : Measurement(7))
+    let first = (packed[Real, 1, 3](0.0, number) : Envelope[Real](1))
+    let second = (packed[Bool, 2, 7](true, other) : Envelope[Bool](2))
     nested(first, second)
 """
 

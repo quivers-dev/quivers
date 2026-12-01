@@ -36,7 +36,19 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecHandlerReturnClause,
     QiecHandlerOperationClause,
     QiecHandleComputation,
+    QiecAsPattern,
+    QiecBinderPattern,
     QiecCaseComputation,
+    QiecConstructorPattern,
+    QiecLocalBinding,
+    QiecNamePattern,
+    QiecOrPattern,
+    QiecPattern,
+    QiecPatternBind,
+    QiecPatternBinding,
+    QiecRecordPattern,
+    QiecTuplePattern,
+    QiecTypeName,
     QiecIfComputation,
     QiecBindComputation,
     QiecEffectDecl,
@@ -716,10 +728,91 @@ def _walk_computation_bindings(
                     owner=owner,
                     scope=span,
                 )
-                for field in branch.fields
+                for field in pattern_bound_names(branch.pattern)
+                if isinstance(field, QiecLocalBinding)
             )
             _walk_computation_bindings(branch.body, owner, out)
         return
+    if isinstance(computation, QiecPatternBinding | QiecPatternBind):
+        out.extend(
+            QiecBinding(
+                name=field.name,
+                kind="local",
+                declaration=field,
+                owner=owner,
+                scope=_computation_span(computation.then),
+            )
+            for field in pattern_bound_names(computation.pattern)
+            if isinstance(field, QiecLocalBinding)
+        )
+        if isinstance(computation, QiecPatternBind):
+            _walk_computation_bindings(computation.first, owner, out)
+        _walk_computation_bindings(computation.then, owner, out)
+        return
+
+
+def pattern_bound_names(
+    pattern: QiecPattern,
+) -> tuple[QiecLocalBinding | QiecTypeName, ...]:
+    """The names a pattern may bind, as the parser sees them.
+
+    A bare name in a pattern is a variable unless the matched type
+    declares a nullary constructor of that name, which only elaboration
+    can tell; tools offer every bare name as a possible binder.
+
+    Parameters
+    ----------
+    pattern : QiecPattern
+        The pattern.
+
+    Returns
+    -------
+    tuple[QiecLocalBinding | QiecTypeName, ...]
+        The value names as local bindings (with their annotations) and the
+        static names as type names, in source order.
+    """
+    if isinstance(pattern, QiecNamePattern):
+        return (
+            QiecLocalBinding(
+                name=pattern.name,
+                type_expr=pattern.type_expr,
+                line=pattern.line,
+                col=pattern.col,
+            ),
+        )
+    if isinstance(pattern, QiecConstructorPattern):
+        return (
+            *pattern.static_binders,
+            *(name for item in pattern.arguments for name in pattern_bound_names(item)),
+        )
+    if isinstance(pattern, QiecBinderPattern):
+        return (
+            *(
+                QiecLocalBinding(name=name, line=pattern.line, col=pattern.col)
+                for name in pattern.binders
+            ),
+            *pattern_bound_names(pattern.body),
+        )
+    if isinstance(pattern, QiecTuplePattern):
+        return tuple(name for item in pattern.items for name in pattern_bound_names(item))
+    if isinstance(pattern, QiecRecordPattern):
+        names: list[QiecLocalBinding | QiecTypeName] = []
+        for field in pattern.fields:
+            if field.pattern is None:
+                names.append(
+                    QiecLocalBinding(name=field.label, line=field.line, col=field.col)
+                )
+            else:
+                names.extend(pattern_bound_names(field.pattern))
+        return tuple(names)
+    if isinstance(pattern, QiecOrPattern):
+        return pattern_bound_names(pattern.alternatives[0])
+    if isinstance(pattern, QiecAsPattern):
+        return (
+            *pattern_bound_names(pattern.pattern),
+            QiecLocalBinding(name=pattern.name, line=pattern.line, col=pattern.col),
+        )
+    return ()
 
 
 def qiec_local_bindings(module: Module) -> tuple[QiecBinding, ...]:
@@ -1198,6 +1291,13 @@ def _collect_calls(
     if isinstance(node, QiecIfComputation):
         _collect_calls(node.then, owner, out, computations, macros)
         _collect_calls(node.otherwise, owner, out, computations, macros)
+        return
+    if isinstance(node, QiecPatternBinding):
+        _collect_calls(node.then, owner, out, computations, macros)
+        return
+    if isinstance(node, QiecPatternBind):
+        _collect_calls(node.first, owner, out, computations, macros)
+        _collect_calls(node.then, owner, out, computations, macros)
         return
     if isinstance(node, QiecCaseComputation):
         for branch in node.branches:

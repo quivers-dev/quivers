@@ -217,10 +217,10 @@ def test_weighted_reading_law_draws_and_scores_the_same_nominal_forms() -> None:
         _example()
         + """
 define approved_form() : Reading__Item !{} =
-    return construct Reading__approved() as Reading__Item
+    return (Reading__approved() : Reading__Item)
 
 define unresolved_form() : Reading__Item !{} =
-    return construct Reading__unresolved() as Reading__Item
+    return (Reading__unresolved() : Reading__Item)
 """
     )
     module = loads(dumps(compiled.qiec))

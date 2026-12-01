@@ -104,11 +104,11 @@ define left_truth(left : Bool, right : Bool) : Bool !{} =
 define right_truth(left : Bool, right : Bool) : Bool !{} =
     return right
 
-define elicit(rows : Mix__Proofs) : Real !{audit} =
+define elicit(rows : Mix.Proofs) : Real !{audit} =
     case rows motive => Real
-        Mix__proof_end =>
+        Mix.proof_end =>
             return 0.0
-        Mix__proof_entry[i, j, category, form](proof, weight, tail) =>
+        Mix.proof_entry[i, j, category, form](proof, weight, tail) =>
             let likelihood <- rating[i, j, category, form](proof)
             let accepted <- evidence[i, j, category, form](proof)
             let rest <- elicit(tail)
@@ -117,7 +117,7 @@ define elicit(rows : Mix__Proofs) : Real !{audit} =
             else
                 return rest + exp(weight) * likelihood / 2.0
 
-define handle_audit(rows : Mix__Proofs) : Real !{} =
+define handle_audit(rows : Mix.Proofs) : Real !{} =
     handle audit with shift in
         elicit(rows)
 
@@ -149,11 +149,11 @@ interpret measure : Indexed -> Measurement(x1)
     rule pair = combine
     axiom span = reading
 
-define reading[left : Nat, right : Nat, tag : Indexed__Term](word : String) : Measurement(right) !{} =
+define reading[left : Nat, right : Nat, tag : Indexed.Term](word : String) : Measurement(right) !{} =
     if word == "x" then
-        return construct measured[right](2.0) as Measurement(right)
+        return (measured[right](2.0) : Measurement(right))
     else
-        return construct measured[right](3.0) as Measurement(right)
+        return (measured[right](3.0) : Measurement(right))
 
 define extract[n : Nat](reading : Measurement(n)) : Real !{} =
     case reading motive (p : Nat) => Real
@@ -163,12 +163,12 @@ define extract[n : Nat](reading : Measurement(n)) : Real !{} =
 define combine[i : Nat, k : Nat, j : Nat](left : Measurement(k), right : Measurement(j)) : Measurement(j) !{} =
     let x <- extract[k](left)
     let y <- extract[j](right)
-    return construct measured[j](x * x - y) as Measurement(j)
+    return (measured[j](x * x - y) : Measurement(j))
 
-define source_proof() : Indexed__SpanProof(0, 2, S) !{} =
-    let left = construct Indexed__axiom_span[0, 1, A]("x") as Indexed__SpanProof(0, 1, A)
-    let right = construct Indexed__axiom_span[1, 2, B]("y") as Indexed__SpanProof(1, 2, B)
-    return construct Indexed__rule_pair[0, 1, 2](left, right) as Indexed__SpanProof(0, 2, S)
+define source_proof() : Indexed.SpanProof(0, 2, S) !{} =
+    let left = (Indexed.axiom_span[0, 1, A]("x") : Indexed.SpanProof(0, 1, A))
+    let right = (Indexed.axiom_span[1, 2, B]("y") : Indexed.SpanProof(1, 2, B))
+    return (Indexed.rule_pair[0, 1, 2](left, right) : Indexed.SpanProof(0, 2, S))
 
 define reading_of_proof() : Measurement(2) !{} =
     let proof <- source_proof()
@@ -347,8 +347,8 @@ define one(word : String) : Real !{} =
     return 1.0
 
 define example() : Real !{} =
-    let leaf = construct Cyclic__axiom_span[0, 1, A]("x") as Cyclic__SpanProof(0, 1, A)
-    let proof = construct Cyclic__rule_loop[0, 1](leaf) as Cyclic__SpanProof(0, 1, A)
+    let leaf = (Cyclic.axiom_span[0, 1, A]("x") : Cyclic.SpanProof(0, 1, A))
+    let proof = (Cyclic.rule_loop[0, 1](leaf) : Cyclic.SpanProof(0, 1, A))
     height[0, 1, A](proof)
 
 program inspect : Token -> Height
@@ -377,8 +377,8 @@ program unrelated : Token -> Result
     module = model.checked_module
     wire = dumps(module)
     assert {item.name for item in rating.presentation.rules} == {
-        "Mix__rule_first",
-        "Mix__rule_second",
+        "Mix.rule_first",
+        "Mix.rule_second",
     }
     assert rating.presentation == evidence.presentation
     assert rating.carrier != evidence.carrier == BOOL
@@ -552,22 +552,22 @@ PROOF_OUTCOMES = (
         "    axiom span = is_x", "    rule third = left_truth\n    axiom span = is_x"
     )
     + """\
-define likelihood(rows : Mix__evidence__Outcomes) : Real !{} =
+define likelihood(rows : Mix.evidence.Outcomes) : Real !{} =
     case rows motive => Real
-        Mix__evidence__outcome_end =>
+        Mix.evidence.outcome_end =>
             return 0.0
-        Mix__evidence__outcome_entry(key, weight, tail) =>
+        Mix.evidence.outcome_entry(key, weight, tail) =>
             let rest <- likelihood(tail)
             if key then
                 return rest + 0.8 * exp(weight)
             else
                 return rest + 0.3 * exp(weight)
 
-define cardinality(rows : Mix__evidence__Outcomes) : Real !{} =
+define cardinality(rows : Mix.evidence.Outcomes) : Real !{} =
     case rows motive => Real
-        Mix__evidence__outcome_end =>
+        Mix.evidence.outcome_end =>
             return 0.0
-        Mix__evidence__outcome_entry(key, weight, tail) =>
+        Mix.evidence.outcome_entry(key, weight, tail) =>
             let rest <- cardinality(tail)
             return 1.0 + rest
 
@@ -646,9 +646,9 @@ def test_proof_keys_group_equal_meanings_within_one_identical_chart_item() -> No
         for event in actual.result.trace
         if event.event == "call.entered"
         and event.detail["computation"]
-        in {"Mix__proofs", "Mix__evidence__key_outcomes"}
+        in {"Mix.proofs", "Mix.evidence.key_outcomes"}
     )
-    assert calls == ("Mix__proofs", "Mix__evidence__key_outcomes")
+    assert calls == ("Mix.proofs", "Mix.evidence.key_outcomes")
     (proofs, grouped) = [
         event.detail
         for event in actual.result.trace
@@ -666,7 +666,7 @@ def test_proof_keys_group_equal_meanings_within_one_identical_chart_item() -> No
     wrapper = next(
         item
         for item in restored.computations
-        if item.name == "Mix__evidence__key_outcomes"
+        if item.name == "Mix.evidence.key_outcomes"
     )
     assert isinstance(wrapper.body, Bind) and isinstance(wrapper.body.first, Call)
     mapper = next(
@@ -802,7 +802,7 @@ def test_proof_key_plan_requires_one_nominal_row_owner() -> None:
 
 def test_proof_keys_reject_swapped_proof_indices() -> None:
     wrong_key = """\
-define bad[i : Nat, j : Nat, c : Mix__Term, f : Mix__Term](proof : Mix__SpanProof(j, i, c, f)) : Bool !{} =
+define bad[i : Nat, j : Nat, c : Mix.Term, f : Mix.Term](proof : Mix.SpanProof(j, i, c, f)) : Bool !{} =
     return true
 
 """
@@ -810,8 +810,8 @@ define bad[i : Nat, j : Nat, c : Mix__Term, f : Mix__Term](proof : Mix__SpanProo
     source = source.replace("limit, evidence)", "limit, bad)").replace(
         "3, evidence)", "3, bad)"
     )
-    source = source.replace("Mix__evidence__", "Mix__bad__")
-    with pytest.raises(QiecDiagnosticError, match="taking one Mix__SpanProof argument"):
+    source = source.replace("Mix.evidence", "Mix.bad")
+    with pytest.raises(QiecDiagnosticError, match="taking one Mix.SpanProof argument"):
         load_source(source)
 
 

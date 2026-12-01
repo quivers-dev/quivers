@@ -88,7 +88,7 @@ define wrong_root[G : Type](item : Reading) : Reading !{} =
 define leaf[G : Type]() : Reading !{seed, view} =
     let baseline <- perform seed.scale(2.0)
     let value <- perform view.scale(baseline)
-    return construct reading(value) as Reading
+    return (reading(value) : Reading)
 
 define other[G : Type]() : Reading !{seed, view} =
     leaf[G]()
@@ -96,20 +96,20 @@ define other[G : Type]() : Reading !{seed, view} =
 define wrong_producer[G : Type]() : Lookalike !{seed, view} =
     let item <- leaf[G]()
     let value <- contents(item)
-    return construct lookalike(value) as Lookalike
+    return (lookalike(value) : Lookalike)
 
 define introduce[G : Type](body : MixedScope__ScopedProof_Expr[Real, Reading, MixedScope__ScopedFrame_Atom[G, Reading]] * G) : Real !{seed, view} =
     let value <- perform seed.scale(3.0)
-    let bound = construct reading(value) as Reading
-    meaning__apply_Bind_0[G](body, bound)
+    let bound = (reading(value) : Reading)
+    meaning.apply_Bind_0[G](body, bound)
 
 define evaluate() : Real !{seed, view} =
-    let member = construct MixedScope__ScopedHere_Atom[Real, Reading, MixedScope__ScopedEmpty]() as MixedScope__ScopedMember_Atom[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]]
-    let variable = construct MixedScope__ScopedHypothesis_Atom[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]](member) as MixedScope__ScopedProof_Atom[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]]
-    let read = construct MixedScope__ScopedRule_Read[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]](variable) as MixedScope__ScopedProof_Expr[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]]
-    let bind = construct MixedScope__ScopedRule_Bind[Real, Reading, MixedScope__ScopedEmpty](read) as MixedScope__ScopedProof_Expr[Real, Reading, MixedScope__ScopedEmpty]
-    let atom = construct MixedScope__ScopedRule_AtomLeaf[Real, Reading, MixedScope__ScopedEmpty]() as MixedScope__ScopedProof_Atom[Real, Reading, MixedScope__ScopedEmpty]
-    let syntax = construct MixedScope__ScopedRule_Merge[Real, Reading, MixedScope__ScopedEmpty](atom, bind) as MixedScope__ScopedProof_Expr[Real, Reading, MixedScope__ScopedEmpty]
+    let member = (MixedScope__ScopedHere_Atom[Real, Reading, MixedScope__ScopedEmpty]() : MixedScope__ScopedMember_Atom[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]])
+    let variable = (MixedScope__ScopedHypothesis_Atom[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]](member) : MixedScope__ScopedProof_Atom[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]])
+    let read = (MixedScope__ScopedRule_Read[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]](variable) : MixedScope__ScopedProof_Expr[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]])
+    let bind = (MixedScope__ScopedRule_Bind[Real, Reading, MixedScope__ScopedEmpty](read) : MixedScope__ScopedProof_Expr[Real, Reading, MixedScope__ScopedEmpty])
+    let atom = (MixedScope__ScopedRule_AtomLeaf[Real, Reading, MixedScope__ScopedEmpty]() : MixedScope__ScopedProof_Atom[Real, Reading, MixedScope__ScopedEmpty])
+    let syntax = (MixedScope__ScopedRule_Merge[Real, Reading, MixedScope__ScopedEmpty](atom, bind) : MixedScope__ScopedProof_Expr[Real, Reading, MixedScope__ScopedEmpty])
     meaning(syntax)
 
 define execute(theta : Real, beta : Real) : Real !{} =
@@ -270,6 +270,6 @@ define point[G : Type]() : Real !{} =
     return 1.0
 
 define other[G : Type]() : Pack[G] !{} =
-    return construct empty[G]() as Pack[G]
+    return (empty[G]() : Pack[G])
 """
         )

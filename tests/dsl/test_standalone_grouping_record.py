@@ -37,21 +37,21 @@ define reduce_supplied(rows : Mix__classify__Outcomes, normalize : Bool) : Mix__
         perform Mix__classify__outcome_grouping.group(rows, normalize)
 
 define empty_supplied(normalize : Bool) : Mix__classify__Outcomes !{} =
-    let rows = construct Mix__classify__outcome_end() as Mix__classify__Outcomes
+    let rows = (Mix__classify__outcome_end() : Mix__classify__Outcomes)
     reduce_supplied(rows, normalize)
 
 define supplied(a0 : Real, b : Real, a1 : Real, c : Real, a2 : Real, normalize : Bool) : Mix__classify__Outcomes !{} =
-    let end = construct Mix__classify__outcome_end() as Mix__classify__Outcomes
-    let last_key = construct Envelope(construct Truth(true) as Key) as Key
-    let last = construct Mix__classify__outcome_entry(last_key, a2, end) as Mix__classify__Outcomes
-    let ghost = construct Envelope(construct Number(2) as Key) as Key
-    let fourth = construct Mix__classify__outcome_entry(ghost, c, last) as Mix__classify__Outcomes
-    let middle_key = construct Envelope(construct Truth(true) as Key) as Key
-    let third = construct Mix__classify__outcome_entry(middle_key, a1, fourth) as Mix__classify__Outcomes
-    let number = construct Envelope(construct Number(1) as Key) as Key
-    let second = construct Mix__classify__outcome_entry(number, b, third) as Mix__classify__Outcomes
-    let first_key = construct Envelope(construct Truth(true) as Key) as Key
-    let rows = construct Mix__classify__outcome_entry(first_key, a0, second) as Mix__classify__Outcomes
+    let end = (Mix__classify__outcome_end() : Mix__classify__Outcomes)
+    let last_key = (Envelope((Truth(true) : Key)) : Key)
+    let last = (Mix__classify__outcome_entry(last_key, a2, end) : Mix__classify__Outcomes)
+    let ghost = (Envelope((Number(2) : Key)) : Key)
+    let fourth = (Mix__classify__outcome_entry(ghost, c, last) : Mix__classify__Outcomes)
+    let middle_key = (Envelope((Truth(true) : Key)) : Key)
+    let third = (Mix__classify__outcome_entry(middle_key, a1, fourth) : Mix__classify__Outcomes)
+    let number = (Envelope((Number(1) : Key)) : Key)
+    let second = (Mix__classify__outcome_entry(number, b, third) : Mix__classify__Outcomes)
+    let first_key = (Envelope((Truth(true) : Key)) : Key)
+    let rows = (Mix__classify__outcome_entry(first_key, a0, second) : Mix__classify__Outcomes)
     reduce_supplied(rows, normalize)
 
 export raw

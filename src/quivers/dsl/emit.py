@@ -173,7 +173,21 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecRelationScoreDecl,
     QiecStringGraphDecl,
     QiecStringGraphScoreDecl,
+    QiecAnnotatedValue,
+    QiecAsPattern,
+    QiecBinderPattern,
+    QiecConstructorPattern,
     QiecConstructorValue,
+    QiecLiteralPattern,
+    QiecNamePattern,
+    QiecOrPattern,
+    QiecPattern,
+    QiecPatternBind,
+    QiecPatternBinding,
+    QiecPatternSynonymDecl,
+    QiecRecordPattern,
+    QiecTuplePattern,
+    QiecWildcardPattern,
     QiecContextSort,
     QiecEffectBinder,
     QiecEffectDecl,
@@ -614,7 +628,7 @@ def _emit_let_expr(e: LetExprNode) -> str:
         If the node is of an unknown kind, or a receiver position holds
         something other than a variable.
     """
-    if isinstance(e, QiecConstructorValue):
+    if isinstance(e, QiecConstructorValue | QiecAnnotatedValue):
         return _emit_qiec_value(e)
     if isinstance(e, LetExprVar):
         return e.name
@@ -1045,6 +1059,8 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         return _emit_qiec_index_decl(stmt, indent)
     if isinstance(stmt, QiecFamilyDecl):
         return _emit_qiec_family_decl(stmt, indent)
+    if isinstance(stmt, QiecPatternSynonymDecl):
+        return _emit_qiec_pattern_synonym(stmt, indent)
     if isinstance(stmt, QiecEffectDecl):
         return _emit_qiec_effect_decl(stmt, indent)
     if isinstance(stmt, QiecEffectInstanceDecl):
@@ -1598,22 +1614,117 @@ def _emit_qiec_value(value: QiecValue) -> str:
         If the node is not a value form.
     """
     if isinstance(value, QiecConstructorValue):
-        static = ""
-        if value.static_arguments:
-            static = (
-                "["
-                + ", ".join(
-                    _emit_qiec_static_argument(argument)
-                    for argument in value.static_arguments
-                )
-                + "]"
-            )
+        static = ", ".join(
+            _emit_qiec_static_argument(argument) for argument in value.static_arguments
+        )
         fields = ", ".join(_emit_qiec_value(field) for field in value.fields)
+        return f"{value.constructor}[{static}]({fields})"
+    if isinstance(value, QiecAnnotatedValue):
         return (
-            f"construct {value.constructor}{static}({fields}) as "
-            f"{_emit_qiec_type(value.result_type)}"
+            f"({_emit_qiec_value(value.value)} : {_emit_qiec_type(value.type_expr)})"
         )
     return _emit_let_expr(value)
+
+
+def _emit_qiec_pattern(pattern: QiecPattern) -> str:
+    """Emit a pattern.
+
+    Parameters
+    ----------
+    pattern : QiecPattern
+        The pattern.
+
+    Returns
+    -------
+    str
+        Canonical source for the pattern. An or-pattern below the top
+        level, and an as-pattern whose inner pattern is an or-pattern,
+        are parenthesized, so the emitted text parses to the same tree.
+
+    Raises
+    ------
+    EmitError
+        If the node is not a pattern form.
+    """
+    if isinstance(pattern, QiecWildcardPattern):
+        return "_"
+    if isinstance(pattern, QiecNamePattern):
+        if pattern.type_expr is None:
+            return pattern.name
+        return f"{pattern.name} : {_emit_qiec_type(pattern.type_expr)}"
+    if isinstance(pattern, QiecConstructorPattern):
+        text = pattern.constructor
+        if pattern.static_binders:
+            text += "[" + ", ".join(binder.name for binder in pattern.static_binders) + "]"
+        if pattern.arguments or not pattern.static_binders:
+            text += (
+                "("
+                + ", ".join(_emit_qiec_nested_pattern(item) for item in pattern.arguments)
+                + ")"
+            )
+        return text
+    if isinstance(pattern, QiecBinderPattern):
+        return f"{' '.join(pattern.binders)}. {_emit_qiec_nested_pattern(pattern.body)}"
+    if isinstance(pattern, QiecLiteralPattern):
+        return _emit_let_expr(pattern.value)
+    if isinstance(pattern, QiecTuplePattern):
+        return "(" + ", ".join(_emit_qiec_pattern(item) for item in pattern.items) + ")"
+    if isinstance(pattern, QiecRecordPattern):
+        items = [
+            field.label
+            if field.pattern is None
+            else f"{field.label} = {_emit_qiec_pattern(field.pattern)}"
+            for field in pattern.fields
+        ]
+        if pattern.open:
+            items.append("..")
+        return "{" + ", ".join(items) + "}"
+    if isinstance(pattern, QiecOrPattern):
+        return " | ".join(_emit_qiec_alternative(item) for item in pattern.alternatives)
+    if isinstance(pattern, QiecAsPattern):
+        inner = _emit_qiec_pattern(pattern.pattern)
+        if isinstance(pattern.pattern, QiecOrPattern | QiecAsPattern):
+            inner = f"({inner})"
+        return f"{inner} as {pattern.name}"
+    raise EmitError(f"emit: unknown QIEC pattern {type(pattern).__name__!r}")
+
+
+def _emit_qiec_alternative(pattern: QiecPattern) -> str:
+    """Emit one alternative of an or-pattern.
+
+    Parameters
+    ----------
+    pattern : QiecPattern
+        The alternative.
+
+    Returns
+    -------
+    str
+        The alternative, parenthesized when it is itself an or-pattern or
+        an annotated name.
+    """
+    text = _emit_qiec_pattern(pattern)
+    if isinstance(pattern, QiecOrPattern) or (
+        isinstance(pattern, QiecNamePattern) and pattern.type_expr is not None
+    ):
+        return f"({text})"
+    return text
+
+
+def _emit_qiec_nested_pattern(pattern: QiecPattern) -> str:
+    """Emit a pattern in an argument or item position.
+
+    Parameters
+    ----------
+    pattern : QiecPattern
+        The pattern.
+
+    Returns
+    -------
+    str
+        The pattern; every form is admitted in these positions as written.
+    """
+    return _emit_qiec_pattern(pattern)
 
 
 def _emit_qiec_request(request: QiecEffectRequest) -> str:
@@ -1675,6 +1786,18 @@ def _emit_qiec_computation(computation: QiecComputation, indent: int) -> list[st
             f"{pad}handle {computation.instance} with {head} in",
             *_emit_qiec_computation(computation.body, indent + 1),
         ]
+    if isinstance(computation, QiecPatternBinding):
+        return [
+            f"{pad}let {_emit_qiec_destructuring(computation.pattern)} = "
+            f"{_emit_qiec_value(computation.value)}",
+            *_emit_qiec_computation(computation.then, indent),
+        ]
+    if isinstance(computation, QiecPatternBind):
+        first = _emit_qiec_inline_computation(computation.first)
+        return [
+            f"{pad}let {_emit_qiec_destructuring(computation.pattern)} <- {first}",
+            *_emit_qiec_computation(computation.then, indent),
+        ]
     if isinstance(computation, QiecPureBinding):
         binding = computation.binder.name
         if computation.binder.type_expr is not None:
@@ -1700,11 +1823,14 @@ def _emit_qiec_computation(computation: QiecComputation, indent: int) -> list[st
             *_emit_qiec_computation(computation.otherwise, indent + 1),
         ]
     if isinstance(computation, QiecCaseComputation):
-        motive = "motive"
-        if computation.motive.indices:
-            motive += " " + _emit_qiec_index_telescope(computation.motive.indices)
-        motive += f" => {_emit_qiec_type(computation.motive.result_type)}"
-        lines = [f"{pad}case {_emit_qiec_value(computation.scrutinee)} {motive}"]
+        head = f"{pad}case {_emit_qiec_value(computation.scrutinee)}"
+        if computation.motive is not None:
+            motive = "motive"
+            if computation.motive.indices:
+                motive += " " + _emit_qiec_index_telescope(computation.motive.indices)
+            motive += f" => {_emit_qiec_type(computation.motive.result_type)}"
+            head += f" {motive}"
+        lines = [head]
         for branch in computation.branches:
             lines.extend(_emit_qiec_case_branch(branch, indent + 1))
         return lines
@@ -1755,29 +1881,63 @@ def _emit_qiec_inline_computation(computation: QiecComputation) -> str:
 
 
 def _emit_qiec_case_branch(branch: QiecCaseBranch, indent: int) -> list[str]:
-    static = ""
-    if branch.static_arguments:
-        static = (
-            "["
-            + ", ".join(
-                _emit_qiec_static_argument(argument)
-                for argument in branch.static_arguments
-            )
-            + "]"
-        )
-    fields = ""
-    if branch.fields:
-        items: list[str] = []
-        for field in branch.fields:
-            item = field.name
-            if field.type_expr is not None:
-                item += f" : {_emit_qiec_type(field.type_expr)}"
-            items.append(item)
-        fields = "(" + ", ".join(items) + ")"
+    head = _emit_qiec_pattern(branch.pattern)
+    if branch.guard is not None:
+        head += f" if {_emit_qiec_value(branch.guard)}"
     return [
-        f"{_pad(indent)}{branch.constructor}{static}{fields} =>",
+        f"{_pad(indent)}{head} =>",
         *_emit_qiec_computation(branch.body, indent + 1),
     ]
+
+
+def _emit_qiec_destructuring(pattern: QiecPattern) -> str:
+    """Emit the pattern of a destructuring ``let``.
+
+    Parameters
+    ----------
+    pattern : QiecPattern
+        The pattern.
+
+    Returns
+    -------
+    str
+        The pattern, parenthesized unless its form may start a ``let``.
+    """
+    text = _emit_qiec_pattern(pattern)
+    if isinstance(
+        pattern,
+        QiecWildcardPattern
+        | QiecConstructorPattern
+        | QiecTuplePattern
+        | QiecRecordPattern,
+    ):
+        return text
+    return f"({text})"
+
+
+def _emit_qiec_pattern_synonym(decl: QiecPatternSynonymDecl, indent: int) -> str:
+    """Emit a pattern synonym declaration.
+
+    Parameters
+    ----------
+    decl : QiecPatternSynonymDecl
+        The declaration.
+    indent : int
+        The indentation level.
+
+    Returns
+    -------
+    str
+        The declaration's source.
+    """
+    head = f"pattern {decl.name}"
+    if decl.static_binders:
+        head += "[" + ", ".join(binder.name for binder in decl.static_binders) + "]"
+    if decl.parameters:
+        head += "(" + ", ".join(decl.parameters) + ")"
+    return _with_docs(
+        decl.docs, indent, f"{head} = {_emit_qiec_pattern(decl.pattern)}"
+    )
 
 
 def _emit_qiec_computation_decl(decl: QiecComputationDecl, indent: int) -> str:

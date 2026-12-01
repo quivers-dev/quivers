@@ -49,20 +49,20 @@ define fuse[G : Type](first : Real, second : Real) : Real !{} =
     return first + 2.0 * second
 
 define twice[G : Type](body : Scope__ScopedProof_Expr[Real, Scope__ScopedFrame_Expr[G, Real]] * G) : Real !{events} =
-    let first <- meaning__apply_Twice_0[G](body, 2.0)
-    let second <- meaning__apply_Twice_0[G](body, 2.0)
+    let first <- meaning.apply_Twice_0[G](body, 2.0)
+    let second <- meaning.apply_Twice_0[G](body, 2.0)
     if first == second then
         return 1.0
     else
         return 0.0
 
 define evaluate() : Real !{events} =
-    let here = construct Scope__ScopedHere_Expr[Real, Scope__ScopedEmpty]() as Scope__ScopedMember_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]]
-    let x = construct Scope__ScopedHypothesis_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]](here) as Scope__ScopedProof_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]]
-    let head = construct Scope__ScopedRule_Left[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]](x) as Scope__ScopedProof_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]]
-    let tail = construct Scope__ScopedRule_Right[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]]() as Scope__ScopedProof_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]]
-    let fused = construct Scope__ScopedRule_Fuse[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]](head, tail) as Scope__ScopedProof_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]]
-    let proof = construct Scope__ScopedRule_Twice[Real, Scope__ScopedEmpty](fused) as Scope__ScopedProof_Expr[Real, Scope__ScopedEmpty]
+    let here = (Scope__ScopedHere_Expr[Real, Scope__ScopedEmpty]() : Scope__ScopedMember_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]])
+    let x = (Scope__ScopedHypothesis_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]](here) : Scope__ScopedProof_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]])
+    let head = (Scope__ScopedRule_Left[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]](x) : Scope__ScopedProof_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]])
+    let tail = (Scope__ScopedRule_Right[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]]() : Scope__ScopedProof_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]])
+    let fused = (Scope__ScopedRule_Fuse[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]](head, tail) : Scope__ScopedProof_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]])
+    let proof = (Scope__ScopedRule_Twice[Real, Scope__ScopedEmpty](fused) : Scope__ScopedProof_Expr[Real, Scope__ScopedEmpty])
     meaning(proof)
 
 handler marginalize for Experiment : Real -> Real with (p : Real) [coverage=total, forwards=none, implementation=authored]
@@ -113,7 +113,7 @@ def test_scoped_applications_share_a_suspension_or_explicitly_share_its_value() 
     independent = _checked(_SOURCE)
     shared = _checked(
         _SOURCE.replace(
-            "let second <- meaning__apply_Twice_0[G](body, 2.0)", "let second = first"
+            "let second <- meaning.apply_Twice_0[G](body, 2.0)", "let second = first"
         )
     )
     for p in (0.5, 0.31):
@@ -165,7 +165,7 @@ def test_nonapplication_rule_keeps_order_even_with_the_same_arguments() -> None:
     (fold,) = [
         definition
         for definition in module.computations
-        if definition.name == "meaning__fold_Expr"
+        if definition.name == "meaning.fold_Expr"
     ]
     assert isinstance(fold.body, Case)
     (fuse,) = [

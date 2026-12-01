@@ -130,7 +130,7 @@ def test_user_sort_constructor_named_nat_add_keeps_its_nominal_meaning():
 family Tagged(t : Tree) : Type
     constructor Token : Tagged(nat_add(Leaf, Leaf))
 define tag() : Tagged(nat_add(Leaf, Leaf)) !{} =
-    return construct Token() as Tagged(nat_add(Leaf, Leaf))
+    return (Token() : Tagged(nat_add(Leaf, Leaf)))
 """
     compiler = Compiler(parse(source))
     compiler.compile()

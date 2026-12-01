@@ -492,7 +492,7 @@ def test_c_dropping_the_case_loses_the_refinement() -> None:
 def test_c_calling_the_helper_from_a_pure_computation_leaves_the_row_open() -> None:
     open_row = (
         _source("C") + "\ndefine quiet(location : Real) : Real !{} =\n"
-        "    let v <- account[Missing](construct Absent() as Measurement(Missing), location, 1.0)\n"
+        "    let v <- account[Missing]((Absent() : Measurement(Missing)), location, 1.0)\n"
         "    return v\n"
     )
     with pytest.raises(QiecDiagnosticError) as caught:
