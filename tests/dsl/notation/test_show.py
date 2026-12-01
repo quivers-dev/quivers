@@ -12,12 +12,16 @@ from __future__ import annotations
 import random
 from pathlib import Path
 
+import didactic.api as dx
 import pytest
 
 from quivers.dsl import parse
 from quivers.dsl.modules import MappingLoader, interpret_source
-from quivers.dsl.notation import print_term
+from quivers.dsl.notation import print_term, show
+from quivers.dsl.notation.elaborate import expand_notation
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.notation.elaborate import notation_program, quote
+from quivers.dsl.notation.syntax_values import SyntaxValue
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.qiec.execution import run_named
 from quivers.qiec.module import QiecModule
@@ -105,3 +109,68 @@ def test_a_failing_test_reports_terms_in_the_open_notation(tmp_path: Path) -> No
     (result,) = report.results
     assert result.status == "failed"
     assert "λx0. x0 x0" in result.message and "λx0. x0" in result.message
+
+
+@pytest.mark.parametrize(
+    ("root", "expected"),
+    [
+        ("import lam as L\n", "L.Lam(x0. L.App(x0, x0))"),
+        ("import lam\n", "lam.Lam(x0. lam.App(x0, x0))"),
+        ("import lam as L\n\nopen L\n", "Lam(x0. App(x0, x0))"),
+    ],
+)
+def test_the_signature_show_writes_constructors_as_the_root_module_does(
+    root: str, expected: str
+) -> None:
+    flat = interpret_source(root, loader=MappingLoader({"lam": LAMBDA_SOURCE}))
+    module = lower_qvr_to_qiec(flat.module, module_name="shown", file_path="r.qvr")
+    program = notation_program(flat.module.statements, file="r.qvr")
+    families = signature_families(program.syntaxes["lam:Lambda"].signature, "shown")
+    term = T("lam:Lam", T("lam:App", V(0), V(0)))
+    value = run_named(
+        module, "lam:Lambda.Term.show", (families.value(term, "Term"),)
+    ).value
+    assert value == expected
+
+
+def _lines(node: SyntaxValue) -> set[tuple[int, int]]:
+    found: set[tuple[int, int]] = set()
+    pending: list[SyntaxValue] = [node]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, tuple):
+            pending.extend(current)
+        elif isinstance(current, dx.Model):
+            fields = type(current).__field_specs__
+            if "line" in fields and "col" in fields:
+                found.add((current.line, current.col))
+            pending.extend(getattr(current, name) for name in fields)
+    return found
+
+
+def test_generated_printers_are_located_at_the_open_notation() -> None:
+    expanded = expand_notation(parse(SOURCE), file_path="s.qvr")
+    generated = [
+        s
+        for s in expanded.statements
+        if getattr(s, "name", "").startswith("__notation")
+    ]
+    assert generated
+    line = SOURCE.splitlines().index("open notation LambdaNotation") + 1
+    for statement in generated:
+        assert _lines(statement) == {(line, 0)}
+
+
+def test_a_diagnostic_inside_a_generated_printer_points_at_the_open_notation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(self: show._Generator) -> str:
+        return "define __notation_broken() : Int !{} =\n    return missing_name\n"
+
+    monkeypatch.setattr(show._Generator, "name_function", broken)
+    with pytest.raises(QiecDiagnosticError) as caught:
+        lower_qvr_to_qiec(parse(SOURCE), module_name="shown", file_path="s.qvr")
+    assert (
+        caught.value.line
+        == SOURCE.splitlines().index("open notation LambdaNotation") + 1
+    )

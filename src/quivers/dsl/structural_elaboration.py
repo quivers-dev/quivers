@@ -397,6 +397,7 @@ class _StructuralElaboration:
                 for statement in self.statements
                 if isinstance(statement, surface.QiecComputationDecl)
             ),
+            spellings={entry.flat: entry.written for entry in self.source.spellings},
         )
         # The rule normalizer is generated for the rule sets its matching
         # covers (`SignatureNormalizer`); the host theory decides the rest,

@@ -34,7 +34,7 @@ values a string primitive prints.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from quivers.dsl import ast_nodes as surface
@@ -48,7 +48,7 @@ from quivers.qiec.identifiers import (
     StaticScopeId,
 )
 from quivers.qiec.module import NamedComputation
-from quivers.qiec.names import member_name
+from quivers.qiec.names import member_name, split_module
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -115,6 +115,10 @@ class SignatureOperations:
         of these names is not generated: the program's own declaration is
         it, as the ``Show`` instance a program's open notations generate
         is its sorts' ``show``.
+    spellings : Mapping[str, str]
+        How the program's root module writes each imported constructor;
+        ``show`` writes a constructor that way, and an imported constructor
+        it lacks qualified by its module's path.
     """
 
     def __init__(
@@ -124,8 +128,10 @@ class SignatureOperations:
         declaration: surface.SyntaxDecl,
         *,
         provided: frozenset[str] = frozenset(),
+        spellings: Mapping[str, str] | None = None,
     ) -> None:
         self.provided = provided
+        self.spellings = dict(spellings or {})
         self.elaborator = elaborator
         self.families = families
         self.signature = families.signature
@@ -688,6 +694,28 @@ class SignatureOperations:
             )
 
         self._bodies.append(build)
+
+    def written(self, constructor: str) -> str:
+        """A constructor as the program's root module writes it.
+
+        Parameters
+        ----------
+        constructor : str
+            The constructor's flat name.
+
+        Returns
+        -------
+        str
+            Its spelling in the root module: bare for the root's own and
+            for an imported constructor the root names unqualified, and
+            qualified by the import's alias, or else its module's path,
+            otherwise.
+        """
+        found = self.spellings.get(constructor)
+        if found is not None:
+            return found
+        module, local = split_module(constructor)
+        return local if module is None else f"{module}.{local}"
 
     def declare_all(self) -> None:
         """Declare every operation of the signature."""
@@ -1703,7 +1731,7 @@ class SignatureOperations:
                     return self.call(lookup, Var(local=names), Var(local=fields[0]))
                 declared = self.constructor(constructor)
                 if not fields:
-                    return Return(value=self.text(constructor))
+                    return Return(value=self.text(self.written(constructor)))
                 steps: list[tuple[str, TypeExpr, Computation]] = []
                 for position, (field_sort, local) in enumerate(
                     zip(declared.domain, fields, strict=True)
@@ -1776,7 +1804,7 @@ class SignatureOperations:
                     Computation
                         ``C(a, b, ...)``.
                     """
-                    pieces: list[Value] = [self.text(f"{constructor}(")]
+                    pieces: list[Value] = [self.text(f"{self.written(constructor)}(")]
                     for index, part in enumerate(parts):
                         if index:
                             pieces.append(self.text(", "))
