@@ -7,9 +7,25 @@ from pathlib import Path
 
 import panproto
 
-from quivers.dsl.ast_nodes import Module, Statement
+from quivers.dsl.ast_nodes import (
+    ExportDecl,
+    ExprIdent,
+    ImportDecl,
+    Module,
+    OpenDecl,
+    Statement,
+)
+from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.parser._registry import ParseError, _Tree, _registry
+from quivers.dsl.parser.names import local_name_view
+from quivers.dsl.parser.scopes import (
+    FileNames,
+    ImportedName,
+    analyze_names,
+    top_level_statements,
+)
 from quivers.dsl.parser.statements import _walk_statement
+from quivers.dsl.parser.testing import TEST_KINDS, doc_examples, walk_test_decl
 
 _SNIPPET_MAX = 60
 
@@ -80,6 +96,32 @@ def parse(source: str | bytes, file_path: str = "<source>") -> Module:
         If the source has a syntax error or a node the AST cannot
         represent.
     """
+    tree = parse_tree(source, file_path)
+    names = file_names(tree, file_path)
+    tree.set_view(local_name_view(names))
+    return walk_tree(tree, names, file_path)
+
+
+def parse_tree(source: str | bytes, file_path: str = "<source>") -> _Tree:
+    """Parse `.qvr` source into its validated concrete syntax tree.
+
+    Parameters
+    ----------
+    source : str | bytes
+        The source text, or its UTF-8 bytes.
+    file_path : str
+        The path recorded on diagnostics.
+
+    Returns
+    -------
+    _Tree
+        The tree, free of syntax damage and of reserved binder names.
+
+    Raises
+    ------
+    ParseError
+        If the source has a syntax error.
+    """
     if isinstance(source, str):
         source_bytes = source.encode("utf-8")
     else:
@@ -96,30 +138,243 @@ def parse(source: str | bytes, file_path: str = "<source>") -> Module:
     _reject_reserved_binders(tree, file_path)
     _reject_malformed(tree, file_path)
 
-    root_id = next(
-        (vid for vid in tree.vertices if tree.kind(vid) == "source_file"),
-        None,
-    )
-    if root_id is None:
+    if not any(tree.kind(vid) == "source_file" for vid in tree.vertices):
         raise ParseError(
             f"{file_path}: source failed to parse (the tree has no source_file "
             "root); check that every program body ends with a return step"
         )
+    return tree
 
-    statements: list[Statement] = []
-    for child in tree.positional(root_id):
-        ckind = tree.kind(child)
-        if ckind in ("line_comment", "block_comment"):
-            # plain comments are extras and are dropped at parse time;
-            # `#!` doc comments ride each declaration's `docs` field
-            # and are attached by the per-declaration walkers.
+
+def file_names(
+    tree: _Tree,
+    file_path: str = "<source>",
+    *,
+    constructors: frozenset[str] | None = None,
+) -> FileNames:
+    """Collect the name occurrences of a parsed file.
+
+    Parameters
+    ----------
+    tree : _Tree
+        The parsed tree.
+    file_path : str
+        The path recorded on diagnostics.
+    constructors : frozenset[str] | None
+        The constructor names in unqualified scope; the file's own when
+        omitted.
+
+    Returns
+    -------
+    FileNames
+        The occurrences, declarations, imports, opens, and exports.
+
+    Raises
+    ------
+    ParseError
+        If a declaration or binder is qualified, an import alias is
+        qualified, or an import or open follows a declaration.
+    """
+    try:
+        names = analyze_names(tree, constructors=constructors)
+    except ParseError as error:
+        raise ParseError(f"{file_path}: {error}") from error
+    statements = top_level_statements(tree)
+    for index, vid in enumerate(statements):
+        if index < names.first_declaration:
             continue
-        result = _walk_statement(tree, child)
-        if isinstance(result, list):
-            statements.extend(result)
-        else:
-            statements.append(result)
-    return Module(statements=tuple(statements))
+        kind = tree.kind(vid)
+        if kind == "exported_decl":
+            inner = tree.field(vid, "declaration")
+            kind = tree.kind(inner) if inner is not None else kind
+        if kind in ("import_decl", "open_decl"):
+            line, col = tree.line_col(vid)
+            word = "import" if kind == "import_decl" else "open"
+            raise ParseError(
+                f"{file_path}: `{word}` at line {line}, col {col} follows a "
+                "declaration; a module's imports and opens come before its "
+                "declarations"
+            )
+    return names
+
+
+def walk_tree(tree: _Tree, names: FileNames, file_path: str = "<source>") -> Module:
+    """Walk a parsed tree into a `Module`, reading names through its view.
+
+    Parameters
+    ----------
+    tree : _Tree
+        The parsed tree, with the name view to read it through.
+    names : FileNames
+        The file's name occurrences, from `file_names`.
+    file_path : str
+        The path recorded on diagnostics.
+
+    Returns
+    -------
+    Module
+        The module's statements in source order. ``export`` before a
+        declaration contributes the declaration and an `ExportDecl` for
+        each name it declares.
+
+    Raises
+    ------
+    ParseError
+        If a node does not walk, or ``export`` precedes something that
+        declares no name.
+    """
+    statements: list[Statement] = []
+    tests: list[TestDecl] = []
+    for index, child in enumerate(top_level_statements(tree)):
+        ckind = tree.kind(child)
+        if ckind in TEST_KINDS:
+            tests.append(walk_test_decl(tree, child))
+            continue
+        name = tree.field(child, "name")
+        if name is not None:
+            tests.extend(
+                doc_examples(
+                    tree,
+                    child,
+                    tree.text(name),
+                    lambda example, line: _parse_doc_example(example, line, file_path),
+                )
+            )
+        statements.extend(_walk_top_level(tree, child, names, index, file_path))
+    return Module(statements=tuple(statements), tests=tuple(tests))
+
+
+def _walk_top_level(
+    tree: _Tree, vid: str, names: FileNames, index: int, file_path: str
+) -> list[Statement]:
+    """Walk one top-level statement, module statements included."""
+    kind = tree.kind(vid)
+    if kind == "import_decl":
+        return [_walk_import(tree, vid, reexport=False)]
+    if kind == "open_decl":
+        return [_walk_open(tree, vid)]
+    if kind == "exported_decl":
+        inner = tree.field(vid, "declaration")
+        if inner is None:
+            raise ParseError(f"{file_path}: exported_decl without a declaration")
+        if tree.kind(inner) == "import_decl":
+            return [_walk_import(tree, inner, reexport=True)]
+        declared = [item for item in names.declarations if item.statement == index]
+        line, col = tree.line_col(vid)
+        if not declared:
+            raise ParseError(
+                f"{file_path}: `export` at line {line}, col {col} precedes "
+                f"{tree.kind(inner)!r}, which declares no name; `export` "
+                "applies to declarations and imports"
+            )
+        walked = _walk_top_level(tree, inner, names, index, file_path)
+        exports: list[Statement] = [
+            ExportDecl(
+                expr=ExprIdent(name=item.name, line=line, col=col),
+                line=line,
+                col=col,
+            )
+            for item in declared
+        ]
+        return [*walked, *exports]
+    result = _walk_statement(tree, vid)
+    return list(result) if isinstance(result, list) else [result]
+
+
+def _imported_names(items: tuple[ImportedName, ...]) -> tuple[str, ...]:
+    return tuple(item.name for item in items)
+
+
+def _walk_import(tree: _Tree, vid: str, *, reexport: bool) -> ImportDecl:
+    """Walk an ``import`` statement."""
+    path_vid = tree.field(vid, "path")
+    if path_vid is None:
+        raise ParseError(f"import without a module path at {vid}")
+    alias_vid = tree.field(vid, "alias")
+    items_vid = tree.field(vid, "items")
+    hidden_vid = tree.field(vid, "hidden")
+    line, col = tree.line_col(vid)
+    return ImportDecl(
+        path=_raw_text(tree, path_vid),
+        alias=_raw_text(tree, alias_vid) if alias_vid is not None else None,
+        items=_list_names(tree, items_vid) if items_vid is not None else None,
+        hidden=_list_names(tree, hidden_vid) if hidden_vid is not None else (),
+        reexport=reexport,
+        docs=_docs(tree, vid),
+        line=line,
+        col=col,
+    )
+
+
+def _walk_open(tree: _Tree, vid: str) -> OpenDecl:
+    """Walk an ``open`` statement."""
+    module_vid = tree.field(vid, "module")
+    if module_vid is None:
+        raise ParseError(f"open without a module at {vid}")
+    items_vid = tree.field(vid, "items")
+    hidden_vid = tree.field(vid, "hidden")
+    line, col = tree.line_col(vid)
+    return OpenDecl(
+        module=_raw_text(tree, module_vid),
+        items=_list_names(tree, items_vid) if items_vid is not None else None,
+        hidden=_list_names(tree, hidden_vid) if hidden_vid is not None else (),
+        line=line,
+        col=col,
+    )
+
+
+def _raw_text(tree: _Tree, vid: str) -> str:
+    """A module-statement token as written; resolution never renames it."""
+    consts = tree.consts(vid)
+    return tree.source[int(consts["start-byte"]) : int(consts["end-byte"])].decode(
+        "utf-8"
+    )
+
+
+def _list_names(tree: _Tree, vid: str) -> tuple[str, ...]:
+    return tuple(_raw_text(tree, name) for name in tree.fields(vid, "names"))
+
+
+def _docs(tree: _Tree, vid: str) -> tuple[str, ...]:
+    group = tree.field(vid, "docs")
+    if group is None:
+        return ()
+    lines: list[str] = []
+    for line_vid in tree.positional(group):
+        if tree.kind(line_vid) != "doc_comment":
+            continue
+        text = tree.text(line_vid)
+        lines.append(text[2:].strip() if text.startswith("#!") else text.strip())
+    return tuple(lines)
+
+
+def _parse_doc_example(source: bytes, line: int, file_path: str) -> TestDecl:
+    """Parse the ``example`` declaration a doc-comment example spells.
+
+    Parameters
+    ----------
+    source : bytes
+        The example as an ``example`` declaration.
+    line : int
+        The source line of the doc comment's ``example`` line.
+    file_path : str
+        The path recorded on diagnostics.
+
+    Returns
+    -------
+    TestDecl
+        The example.
+
+    Raises
+    ------
+    ParseError
+        If the example does not parse, located at its doc comment.
+    """
+    origin = f"{file_path}:{line} (doc-comment example)"
+    parsed = parse(source, origin)
+    if len(parsed.tests) != 1 or parsed.statements:
+        raise ParseError(f"{origin}: an example's body is a sequence of steps")
+    return parsed.tests[0]
 
 
 def parse_file(path: str | Path) -> Module:
@@ -292,4 +547,11 @@ def _source_line(source: bytes, pos: int) -> str:
     return source[start:end].decode("utf-8", errors="replace").strip()
 
 
-__all__ = ["RESERVED_LET_WORDS", "parse", "parse_file"]
+__all__ = [
+    "RESERVED_LET_WORDS",
+    "file_names",
+    "parse",
+    "parse_file",
+    "parse_tree",
+    "walk_tree",
+]

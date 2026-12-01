@@ -1,0 +1,155 @@
+"""``qvr test``: run the tests, properties, and examples of QVR modules.
+
+``qvr test PATHS...`` runs every test declared in the named ``.qvr`` files
+and in every module under the named directories (each a package), and
+prints one line per test and a summary, or with ``--json`` the
+machine-readable report of [`TestReport`][quivers.testing.TestReport].
+A test passes once per content: a pass is cached under the content hashes
+of the test and of the code it tests, and ``--no-cache`` runs every test
+regardless. ``--mutate`` instead runs each module's tests against every
+mutant of its code ([`mutate_module`][quivers.testing.mutation.mutate_module])
+and reports the mutants that survive.
+
+The exit status is 0 when every test passes (and, with ``--mutate``, no
+mutant survives), and 1 otherwise.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+from quivers.dsl.ast_nodes.testing import TestDecl
+from quivers.testing.cache import ResultCache
+from quivers.testing.mutation import MutationReport, mutate_module
+from quivers.testing.runner import TestReport, discover, run_paths
+
+
+def _print_tests(report: TestReport) -> None:
+    """Print one line per test and a summary.
+
+    Parameters
+    ----------
+    report : TestReport
+        The report.
+    """
+    for module in report.modules:
+        if module.error:
+            sys.stdout.write(f"ERROR {module.path}: {module.error}\n")
+            continue
+        for result in module.results:
+            mark = {"passed": "ok", "failed": "FAIL", "error": "ERROR"}[result.status]
+            cached = " (cached)" if result.cached else ""
+            cases = (
+                f" [{result.cases} {'exhaustive' if result.exhaustive else 'drawn'} cases]"
+                if result.kind == "property"
+                else ""
+            )
+            sys.stdout.write(
+                f"{mark:5} {module.path}:{result.line} {result.kind} "
+                f"{result.name!r}{cases}{cached}\n"
+            )
+            if result.status != "passed":
+                sys.stdout.write(f"      {result.message}\n")
+                for name, value in result.counterexample.items():
+                    sys.stdout.write(f"      {name} = {value}\n")
+                if result.counterexample:
+                    sys.stdout.write(f"      (shrunk in {result.shrinks} steps)\n")
+    counts = report.counts()
+    sys.stdout.write(
+        f"{counts['passed']} passed ({counts['cached']} cached), {counts['failed']} "
+        f"failed, {counts['error']} errors, {counts['modules_failed']} modules "
+        "failed to load\n"
+    )
+
+
+def _print_mutations(reports: list[MutationReport]) -> None:
+    """Print each module's mutation score and survivors.
+
+    Parameters
+    ----------
+    reports : list[MutationReport]
+        One per module.
+    """
+    for report in reports:
+        if report.error:
+            sys.stdout.write(f"ERROR {report.path}: {report.error}\n")
+            continue
+        data = report.to_data()
+        counts = data["counts"]
+        sys.stdout.write(
+            f"{report.path}: {data['score']} mutants killed "
+            f"({counts['invalid']} rejected by the compiler)\n"  # type: ignore[index]
+        )
+        for mutant in report.survivors:
+            sys.stdout.write(
+                f"  SURVIVED {report.path}:{mutant.line}:{mutant.col} "
+                f"{mutant.operator}: {mutant.description}\n"
+            )
+
+
+def main(args: argparse.Namespace) -> int:
+    """Run ``qvr test``.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        The parsed arguments.
+
+    Returns
+    -------
+    int
+        0 when every test passes (and no mutant survives); 1 otherwise.
+    """
+    paths = [Path(item) for item in args.paths]
+    try:
+        modules = discover(paths)
+    except FileNotFoundError as error:
+        sys.stderr.write(f"error: {error}\n")
+        return 1
+    if args.mutate:
+        reports = [mutate_module(path) for path in modules]
+        if args.json:
+            sys.stdout.write(
+                json.dumps(
+                    {
+                        "ok": all(report.ok for report in reports),
+                        "modules": [report.to_data() for report in reports],
+                    },
+                    indent=2,
+                )
+                + "\n"
+            )
+        else:
+            _print_mutations(reports)
+        return 0 if all(report.ok for report in reports) else 1
+    match = args.match
+
+    def select(test: TestDecl) -> bool:
+        """Whether a test is selected by ``--match``.
+
+        Parameters
+        ----------
+        test : TestDecl
+            The test.
+
+        Returns
+        -------
+        bool
+            Whether its title contains the text.
+        """
+        return match is None or match in test.name
+
+    report = run_paths(
+        paths, cache=None if args.no_cache else ResultCache(), select=select
+    )
+    if args.json:
+        sys.stdout.write(json.dumps(report.to_data(), indent=2) + "\n")
+    else:
+        _print_tests(report)
+    return 0 if report.ok else 1
+
+
+__all__ = ["main"]

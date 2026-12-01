@@ -14,6 +14,9 @@ Subcommands:
   ``grammars/qvr/vcs`` chain.
 - ``qvr run FILE COMPUTATION [ARGS...]``: execute one checked QIEC
   computation with JSON value arguments and an explicit runtime configuration.
+- ``qvr test PATHS...``: run the ``test``, ``property`` and ``example``
+  declarations of ``.qvr`` modules and packages; ``--mutate`` reports the
+  mutants of a module's code that its tests do not reject.
 
 Output format: human-readable by default, structured JSON when
 ``--json`` is supplied. Each diagnostic carries:
@@ -108,6 +111,7 @@ _COMMAND_MODULES: dict[str, str] = {
     "migrate": "quivers.cli.migrate",
     "kernel": "quivers.kernel.install",
     "transpile": "quivers.cli.transpile",
+    "test": "quivers.cli.test",
 }
 
 
@@ -271,7 +275,8 @@ def main() -> int:
 
     migrate = sub.add_parser(
         "migrate",
-        help="Migrate .qvr source files between tagged grammar revisions.",
+        help="Migrate .qvr files and the QVR blocks of Markdown files between "
+        "grammar revisions.",
     )
     migrate.add_argument(
         "--from",
@@ -309,7 +314,7 @@ def main() -> int:
     migrate.add_argument(
         "paths",
         nargs="*",
-        help=".qvr files or directories to migrate.",
+        help=".qvr files, Markdown or .qvr.md files, or directories to migrate.",
     )
 
     kernel = sub.add_parser(
@@ -377,6 +382,40 @@ def main() -> int:
         default=None,
         help="With --to-all, write one file per backend under this "
         "directory (named <stem>.<extension>).",
+    )
+
+    test = sub.add_parser(
+        "test",
+        help="Run the tests, properties, and examples of .qvr modules.",
+    )
+    test.add_argument(
+        "paths",
+        nargs="+",
+        help="Module files and package directories to test.",
+    )
+    test.add_argument(
+        "--json",
+        action="store_true",
+        help="Print the machine-readable report on stdout.",
+    )
+    test.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Run every test, even one whose pass is cached for its content.",
+    )
+    test.add_argument(
+        "--match",
+        default=None,
+        metavar="TEXT",
+        help="Run only the tests whose title contains TEXT.",
+    )
+    test.add_argument(
+        "--mutate",
+        action="store_true",
+        help=(
+            "Run each module's tests against every mutant of its rules, "
+            "lexical entries, and constants, and report the survivors."
+        ),
     )
 
     args = parser.parse_args()
