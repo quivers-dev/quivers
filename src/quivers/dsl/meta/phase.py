@@ -25,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import OrderedDict
+from functools import cache
 from collections.abc import Iterable, Mapping, Sequence
 
 import didactic.api as dx
@@ -71,7 +72,12 @@ from quivers.dsl.ast_nodes.qiec import (
 )
 from quivers.dsl.emit import static_argument_to_source
 from quivers.dsl.let_expr_traversal import map_let_expr
-from quivers.dsl.meta.library import MetaLibrary, declared_names, meta_library
+from quivers.dsl.meta.library import (
+    LIBRARY_DIRECTORY,
+    MetaLibrary,
+    declared_names,
+    meta_library,
+)
 from quivers.dsl.meta.provenance import (
     MetaProvenance,
     canonical_syntax,
@@ -379,11 +385,7 @@ class _MetaPhase:
         meta_module = Module(
             statements=(*self._library_part(module_part), *module_part)
         )
-        checked = _check_meta_module(
-            meta_module,
-            module_name=member_name(self.module_name, "meta"),
-            file_path=self.file_path,
-        )
+        checked = _check_meta_module(meta_module, file_path=self.file_path)
         universe = MetaUniverse(checked)
         outcomes = tuple(
             self._assert(checked, universe, item, wrapper)
@@ -1675,21 +1677,54 @@ _CHECKED_META_LIMIT = 32
 """How many checked meta modules a process keeps."""
 
 
-def _check_meta_module(
-    module: Module, *, module_name: str, file_path: str
-) -> QiecModule:
-    """Check a meta module, reusing the result for identical source.
+META_MODULE = "meta"
+"""The module name every meta module's identities derive from.
 
-    Checking is a function of the module's syntax, its name, and the path
-    its diagnostics carry, so a process that checks the same file again,
-    as an editor does, checks its meta phase once.
+Meta modules are checked and evaluated within one check and never leave the
+process, so they share one name; that lets the library's checked
+computations, which derive their identities from it, be reused by every
+meta module.
+"""
+
+
+@cache
+def _checked_library() -> QiecModule:
+    """The meta-phase library, checked once per process.
+
+    Returns
+    -------
+    QiecModule
+        The library alone, checked under `META_MODULE`.
+    """
+    library = meta_library()
+    checked = (
+        lowering.QvrQiecLowerer()
+        .check(
+            lowering.QvrQiecSource(
+                syntax=lowering.qiec_projection(Module(statements=library.statements)),
+                module_name=META_MODULE,
+                file_path=str(LIBRARY_DIRECTORY),
+            )
+        )
+        .module
+    )
+    return checked
+
+
+def _check_meta_module(module: Module, *, file_path: str) -> QiecModule:
+    """Check a meta module, reusing the library's checked computations.
+
+    The library's computations are lowered once per process and reused by
+    every meta module, and a meta module identical to one already checked
+    is not checked again, as when an editor checks the same file twice.
+    The module is checked and independently rechecked; it never leaves the
+    process, so it is not put through the serialization round trip a
+    lowered run-time module passes.
 
     Parameters
     ----------
     module : Module
         The meta module.
-    module_name : str
-        The name its identities derive from.
     file_path : str
         The path its diagnostics carry.
 
@@ -1699,14 +1734,23 @@ def _check_meta_module(
         The checked meta module.
     """
     key = hashlib.sha256(
-        "\0".join((module_name, file_path, canonical_syntax(module))).encode("utf-8")
+        "\0".join((file_path, canonical_syntax(module))).encode("utf-8")
     ).hexdigest()
     cached = _CHECKED_META.get(key)
     if cached is not None:
         _CHECKED_META.move_to_end(key)
         return cached
-    checked = lowering.lower_qvr_to_qiec(
-        module, module_name=module_name, file_path=file_path
+    checked = (
+        lowering.QvrQiecLowerer()
+        .check(
+            lowering.QvrQiecSource(
+                syntax=lowering.qiec_projection(module),
+                module_name=META_MODULE,
+                file_path=file_path,
+                prechecked=_checked_library(),
+            )
+        )
+        .module
     )
     _CHECKED_META[key] = checked
     while len(_CHECKED_META) > _CHECKED_META_LIMIT:

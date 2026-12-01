@@ -23,7 +23,8 @@ from quivers.dsl.ast_nodes.qiec import (
 )
 from quivers.dsl.parser import parse
 
-_HERE = Path(__file__).resolve().parent
+LIBRARY_DIRECTORY = Path(__file__).resolve().parent
+"""The directory the library's source files live in."""
 
 LIBRARY_FILES: tuple[str, ...] = ("prelude.qvr", "deriving.qvr")
 """The library sources, in the order their declarations enter the meta phase."""
@@ -90,7 +91,7 @@ def meta_library() -> MetaLibrary:
     statements: list[Statement] = []
     digest = hashlib.sha256()
     for name in LIBRARY_FILES:
-        path = _HERE / name
+        path = LIBRARY_DIRECTORY / name
         source = path.read_bytes()
         digest.update(name.encode())
         digest.update(source)
@@ -112,4 +113,10 @@ def meta_library() -> MetaLibrary:
     )
 
 
-__all__ = ["LIBRARY_FILES", "MetaLibrary", "declared_names", "meta_library"]
+__all__ = [
+    "LIBRARY_DIRECTORY",
+    "LIBRARY_FILES",
+    "MetaLibrary",
+    "declared_names",
+    "meta_library",
+]

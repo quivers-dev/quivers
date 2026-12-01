@@ -326,6 +326,14 @@ class QvrQiecSource(ValueModel):
         Whether ``program`` declarations become computations. A caller
         that has found a program using a construct the elaboration does
         not yet cover lowers the rest of the module without it.
+    prechecked
+        A module already checked from declarations of this syntax under
+        the same module name, such as a library shared by many modules and
+        checked from its own file. A computation declaration whose name and
+        origin, apart from the file, match one of its computations is not
+        lowered again: that computation is reused, with the families its
+        lowering generated. The module's independent recheck still checks
+        it.
     """
 
     syntax: surface.Module
@@ -334,6 +342,9 @@ class QvrQiecSource(ValueModel):
     elaborate_programs: bool = True
     distribution_families: tuple[DistributionFamily, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    prechecked: QiecModule | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
 
 
@@ -1843,6 +1854,14 @@ class _Elaborator(
         ] = {}
         self.computation_signatures: dict[str, ComputationSignature] = {}
         self._deduction_guard_bodies: dict[str, NamedComputation] = {}
+        self._prechecked: dict[str, NamedComputation] = (
+            {
+                computation.name: computation
+                for computation in source.prechecked.computations
+            }
+            if source.prechecked is not None
+            else {}
+        )
         self.entries: list[ProgramEntry] = []
         self.closed_interpretations: list[ClosedInterpretationBinding] = []
         self.packed_interpretations: list[PackedBooleanInterpretationBinding] = []
@@ -3026,6 +3045,46 @@ class _Elaborator(
                 self._fail_kernel(declaration, error, fallback="qiec-route")
             self.computation_signatures[declaration.name] = signature
 
+    def _adopt_generated_families(
+        self, computation: NamedComputation, declaration: surface.QiecComputationDecl
+    ) -> None:
+        """Declare the generated families a reused prechecked body refers to.
+
+        Lowering a body may generate families, such as the selector of a
+        match. A body reused from the prechecked module was not lowered
+        here, so the families it refers to that this module has not
+        declared are taken from the prechecked module.
+
+        Parameters
+        ----------
+        computation : NamedComputation
+            The reused computation.
+        declaration : surface.QiecComputationDecl
+            Its declaration, blamed if the kernel rejects a family.
+        """
+        source = self.source.prechecked
+        if source is None:
+            return
+        constructors = {item.id: item for item in source.constructors}
+        families = {item.id: item for item in source.families}
+        pending: list[object] = [computation.body]
+        while pending:
+            node = pending.pop()
+            if isinstance(node, ConstructorId):
+                constructor = constructors.get(node)
+                if constructor is None or constructor.family in self.registry.families:
+                    continue
+                family = families[constructor.family]
+                self._register_generated(
+                    family,
+                    tuple(constructors[identity] for identity in family.constructors),
+                    declaration,
+                )
+            elif isinstance(node, tuple):
+                pending.extend(node)
+            elif isinstance(node, QiecModel):
+                pending.extend(getattr(node, name) for name in type(node).__field_specs__)
+
     def _declare_computations(
         self, *, only: frozenset[str] | None = None
     ) -> tuple[NamedComputation, ...]:
@@ -3059,6 +3118,15 @@ class _Elaborator(
             cached = self._deduction_guard_bodies.get(declaration.name)
             if cached is not None:
                 computations.append(cached)
+                continue
+            prechecked = self._prechecked.get(declaration.name)
+            if prechecked is not None and prechecked.origin.with_(
+                file=self.source.file_path
+            ) == self._origin(
+                declaration, ("computations", declaration.name), "computation"
+            ):
+                self._adopt_generated_families(prechecked, declaration)
+                computations.append(prechecked)
                 continue
             telescope = self._lower_telescope(declaration.binders)
             parameter_names: set[str] = set()
