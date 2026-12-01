@@ -17,7 +17,13 @@ from typing import cast
 from quivers.cli._targets import interpret_target, parse_target, search_roots
 from quivers.dsl import Compiler, ParseError
 from quivers.dsl.modules import ModuleError, module_display
-from quivers.dsl.modules.sites import SiteError, SiteTable, site_table
+from quivers.dsl.modules.sites import (
+    SiteError,
+    SiteTable,
+    SiteTies,
+    site_table,
+    site_ties,
+)
 from quivers.qiec import (
     ExecutionDiagnostic,
     ExecutionFailure,
@@ -172,6 +178,7 @@ def _program_sites(
     module: QiecModule,
     name: str,
     root: str,
+    ties: SiteTies,
     written: list[str],
     replay: str | None,
 ) -> tuple[SiteTable | None, dict[str, JsonValue]]:
@@ -185,6 +192,8 @@ def _program_sites(
         The entry.
     root : str
         The root module's path, which addresses the root's declarations.
+    ties : SiteTies
+        The program's declared sharing.
     written : list[str]
         The ``--site`` bindings, by site key or path pattern.
     replay : str | None
@@ -208,7 +217,7 @@ def _program_sites(
         if replay is not None:
             raise ValueError(f"{name!r} is not a program; only a program replays")
         return None, values
-    table = site_table(module, name, root=root)
+    table = site_table(module, name, root=root, ties=ties)
     resolved = table.resolve(values)
     if replay is not None:
         for key, value in _replayed(replay, table).items():
@@ -311,6 +320,7 @@ def main(args: object) -> int:
             module,
             name,
             module_display(flat.root),
+            site_ties(flat.module),
             list(getattr(args, "site", ()) or ()),
             getattr(args, "replay", None),
         )

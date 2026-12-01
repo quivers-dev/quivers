@@ -80,6 +80,7 @@ from quivers.dsl.ast_nodes import (
     ScoreStep,
     TypeName,
 )
+from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.let_expr_traversal import (
     free_let_names,
     map_let_expr,
@@ -308,6 +309,7 @@ def instantiate_program(
     bindings: TemplateBindings,
     *,
     preserve_names: bool = False,
+    shared: Mapping[str, str] | None = None,
 ) -> tuple[ProgramStep, ...]:
     """The steps a draw from a program runs in the caller.
 
@@ -323,6 +325,10 @@ def instantiate_program(
     preserve_names : bool
         Keep body addresses for a standalone specialization. Nested calls
         still instantiate under their own binding patterns.
+    shared : Mapping[str, str] | None
+        Sample sites of the program that are tied to a site the caller has
+        already drawn, each mapped to the caller's name for it: the draw
+        is not repeated and the program reads the caller's value.
 
     Returns
     -------
@@ -338,38 +344,13 @@ def instantiate_program(
         the program returns.
     """
     returned = template.return_vars
-    body_bound = set(_bound_names(template.draws)) - bindings.values.keys()
-    aliases: list[tuple[str, str]] = []
-    prefix = "_".join(binders)
-    actual_names = (
-        {name for value in bindings.values.values() for name in free_let_names(value)}
-        if preserve_names
-        else set()
+    rename, aliases = template_renaming(
+        template, binders, bindings, preserve_names=preserve_names, shared=shared
     )
-    rename: dict[str, str] = {}
-    if len(binders) == len(returned):
-        for name, binder in zip(returned, binders, strict=True):
-            if name in body_bound and name not in rename:
-                rename[name] = binder
-            else:
-                aliases.append((binder, name))
-    elif len(binders) != 1:
-        raise TemplateError(
-            f"pattern ({', '.join(binders)}) destructures {len(binders)} names, "
-            f"but program {template.name!r} returns {len(returned)}"
-        )
-    for name in _bound_names(template.draws):
-        if name not in bindings.values:
-            rename.setdefault(
-                name,
-                name
-                if preserve_names and name not in actual_names
-                else f"{prefix}${name}",
-            )
     steps = tuple(
         _rename_step(step, bindings, rename)
         for step in template.draws
-        if not isinstance(step, ReturnStep)
+        if not isinstance(step, ReturnStep) and not _draws_shared(step, shared)
     )
     steps = (
         *steps,
@@ -405,6 +386,178 @@ def instantiate_program(
                 ),
             ),
         )
+    return steps
+
+
+def sample_sites(template: ProgramDecl) -> tuple[str, ...]:
+    """The sample sites a program's own steps draw, in step order.
+
+    Parameters
+    ----------
+    template : ProgramDecl
+        The program.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The name of each step that samples one name from a distribution
+        (a draw from another program contributes that program's sites
+        under its own name, not one site of this program).
+    """
+    return tuple(
+        step.vars[0]
+        for step in template.draws
+        if isinstance(step, SampleStep)
+        and step.operation == "sample"
+        and len(step.vars) == 1
+    )
+
+
+def _draws_shared(step: ProgramStep, shared: Mapping[str, str] | None) -> bool:
+    return (
+        bool(shared)
+        and isinstance(step, SampleStep)
+        and step.operation == "sample"
+        and len(step.vars) == 1
+        and step.vars[0] in (shared or {})
+    )
+
+
+def template_renaming(
+    template: ProgramDecl,
+    binders: tuple[str, ...],
+    bindings: TemplateBindings,
+    *,
+    preserve_names: bool = False,
+    shared: Mapping[str, str] | None = None,
+) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """The caller's name of every name a drawn program binds.
+
+    Parameters
+    ----------
+    template : ProgramDecl
+        The program drawn from.
+    binders : tuple[str, ...]
+        The draw's pattern.
+    bindings : TemplateBindings
+        What the draw's arguments substitute for the program's parameters.
+    preserve_names : bool
+        Keep body addresses for a standalone specialization.
+    shared : Mapping[str, str] | None
+        Sample sites tied to sites the caller has drawn, with the caller's
+        names for them.
+
+    Returns
+    -------
+    tuple[dict[str, str], list[tuple[str, str]]]
+        The renaming (each local ``z`` is ``x$z``, the returned name is the
+        binder, a shared site is the caller's name for it) and the binders
+        bound to a returned name by a final let.
+
+    Raises
+    ------
+    TemplateError
+        If the pattern's arity is neither one nor the number of returned
+        names, or a shared name is not one of the program's sample sites.
+    """
+    sites = set(sample_sites(template))
+    for name in shared or {}:
+        if name not in sites:
+            raise TemplateError(
+                f"site {name!r} of program {template.name!r} is shared, but the "
+                "program does not draw it from a distribution"
+            )
+    returned = template.return_vars
+    body_bound = set(_bound_names(template.draws)) - bindings.values.keys()
+    aliases: list[tuple[str, str]] = []
+    prefix = "_".join(binders)
+    actual_names = (
+        {name for value in bindings.values.values() for name in free_let_names(value)}
+        if preserve_names
+        else set()
+    )
+    rename: dict[str, str] = dict(shared or {})
+    if len(binders) == len(returned):
+        for name, binder in zip(returned, binders, strict=True):
+            if name in body_bound and name not in rename:
+                rename[name] = binder
+            else:
+                aliases.append((binder, name))
+    elif len(binders) != 1:
+        raise TemplateError(
+            f"pattern ({', '.join(binders)}) destructures {len(binders)} names, "
+            f"but program {template.name!r} returns {len(returned)}"
+        )
+    for name in _bound_names(template.draws):
+        if name not in bindings.values:
+            rename.setdefault(
+                name,
+                name
+                if preserve_names and name not in actual_names
+                else f"{prefix}${name}",
+            )
+    return rename, aliases
+
+
+def instantiate_tied(
+    template: ProgramDecl,
+    binders: tuple[str, ...],
+    bindings: TemplateBindings,
+    ties: SiteTies,
+    drawn: dict[tuple[str, str], tuple[str, tuple[str, str]]],
+    *,
+    preserve_names: bool = False,
+) -> tuple[ProgramStep, ...]:
+    """Instantiate a draw, reading the sites it shares from earlier draws.
+
+    A sample site that a ``share`` ties to another site is one site with
+    it. When the caller has already drawn that site through a different
+    program site, the draw is not repeated: the program reads the earlier
+    value. Drawing one program twice still draws each of its sites twice,
+    since a site shares only with the sites it is tied to.
+
+    Parameters
+    ----------
+    template : ProgramDecl
+        The program drawn from, under its flat-program name.
+    binders : tuple[str, ...]
+        The draw's pattern.
+    bindings : TemplateBindings
+        What the draw's arguments substitute for the program's parameters.
+    ties : SiteTies
+        The program's declared sharing.
+    drawn : dict[tuple[str, str], tuple[str, tuple[str, str]]]
+        The caller's draws so far: the site each draw is (its declaration
+        and label after following ties) mapped to the caller's name for it
+        and the program site that drew it. Updated in place.
+    preserve_names : bool
+        Keep body addresses for a standalone specialization.
+
+    Returns
+    -------
+    tuple[ProgramStep, ...]
+        The steps, as `instantiate_program` gives them.
+
+    Raises
+    ------
+    TemplateError
+        As `instantiate_program` raises.
+    """
+    keys = {name: ties.site(template.name, name) for name in sample_sites(template)}
+    shared = {
+        name: drawn[key][0]
+        for name, key in keys.items()
+        if key in drawn and drawn[key][1] != (template.name, name)
+    }
+    steps = instantiate_program(
+        template, binders, bindings, preserve_names=preserve_names, shared=shared
+    )
+    rename, _ = template_renaming(
+        template, binders, bindings, preserve_names=preserve_names, shared=shared
+    )
+    for name, key in keys.items():
+        if name not in shared:
+            drawn.setdefault(key, (rename[name], (template.name, name)))
     return steps
 
 

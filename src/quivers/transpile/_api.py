@@ -92,13 +92,16 @@ STAN_LIKE: frozenset[str] = frozenset(
         "define_decl",
         "program_decl",
         "export_decl",
+        "share_decl",
     }
 )
 """Statement kinds every PPL backend accepts.
 
 The probabilistic-program surface: declarations and program bodies of
-sample, observe, let, score, return, and marginalize steps. It excludes
-categorical-algebra and neural-network declarations.
+sample, observe, let, score, return, and marginalize steps, and the
+``share`` statements that tie their sites (elaboration applies them before
+any backend renders). It excludes categorical-algebra and neural-network
+declarations.
 """
 
 CATEGORICAL_METADATA_IGNORABLE: frozenset[str] = frozenset(

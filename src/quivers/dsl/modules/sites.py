@@ -28,12 +28,20 @@ configuration uses to address sites without spelling every instantiation.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator, Mapping
 from typing import Literal
 
 import didactic.api as dx
 
+from quivers.dsl.ast_nodes import (
+    DeductionDecl,
+    Module,
+    ProgramDecl,
+    SampleStep,
+    ShareDecl,
+)
 from quivers.qiec.content_hash import (
     CoreJson,
     DeclarationHash,
@@ -45,6 +53,7 @@ from quivers.qiec.module import QiecModule
 from quivers.qiec.names import (
     MEMBER_SEPARATOR,
     is_member_of,
+    source_spelling,
     split_module,
     target_identifier,
 )
@@ -577,6 +586,198 @@ class SiteTies(dx.Model):
         return current
 
 
+class ShareError(SiteError):
+    """A ``share`` that does not tie two compatible sites or owners.
+
+    Parameters
+    ----------
+    message : str
+        What does not match, naming both sides.
+    statement : ShareDecl
+        The ``share`` statement.
+    """
+
+    def __init__(self, message: str, statement: ShareDecl) -> None:
+        super().__init__(f"line {statement.line}, col {statement.col}: {message}")
+        self.statement = statement
+
+
+def _scrubbed(node: dx.Model) -> str:
+    """A node's form without its source positions, for comparing shapes."""
+
+    def scrub(value: object) -> object:
+        if isinstance(value, dict):
+            return {
+                key: scrub(item)
+                for key, item in value.items()
+                if key not in ("line", "col")
+            }
+        if isinstance(value, list):
+            return [scrub(item) for item in value]
+        return value
+
+    return json.dumps(scrub(json.loads(node.model_dump_json())), sort_keys=True)
+
+
+def _sample_step(program: ProgramDecl, label: str) -> SampleStep | None:
+    for step in program.draws:
+        if (
+            isinstance(step, SampleStep)
+            and step.operation == "sample"
+            and step.vars == (label,)
+        ):
+            return step
+    return None
+
+
+def _support(step: SampleStep) -> str:
+    """What fixes a draw's type and support: its family, plate, and axes."""
+    return json.dumps(
+        {
+            "family": step.morphism,
+            "index": None if step.index is None else _scrubbed(step.index),
+            "axes": None if step.axes is None else _scrubbed(step.axes),
+        },
+        sort_keys=True,
+    )
+
+
+def site_ties(module: Module) -> SiteTies:
+    """The sharing a flat program's ``share`` statements declare.
+
+    Each side of a ``share`` is a path, resolved to a flat-program name, of
+    a program's sample site (``A.fit.prior``), of a whole program (every
+    sample site of it, by label), or of a deduction (its learned
+    parameters). Two sample sites are one site only when they are drawn
+    from the same family over the same plate and axes, so they have one
+    type and one support; two deductions share their parameters only when
+    they declare the same productions, so each parameter has one
+    counterpart.
+
+    Parameters
+    ----------
+    module : Module
+        The flat program.
+
+    Returns
+    -------
+    SiteTies
+        The ties, in statement order.
+
+    Raises
+    ------
+    ShareError
+        If a path names no program site or deduction, the two sides are of
+        different kinds, a site lacks its counterpart, or the counterparts
+        differ in type, support, or productions.
+    """
+    programs = {
+        statement.name: statement
+        for statement in module.statements
+        if isinstance(statement, ProgramDecl)
+    }
+    deductions = {
+        statement.name: statement
+        for statement in module.statements
+        if isinstance(statement, DeductionDecl)
+    }
+    names = sorted({*programs, *deductions}, key=len, reverse=True)
+
+    def resolve(path: str, statement: ShareDecl) -> tuple[str, str]:
+        for name in names:
+            if path == name:
+                return name, ""
+            if path.startswith(name + MEMBER_SEPARATOR):
+                return name, path[len(name) + 1 :]
+        raise ShareError(
+            f"{source_spelling(path)!r} names no program, program site, or deduction",
+            statement,
+        )
+
+    sites: list[SiteTie] = []
+    owners: list[OwnerTie] = []
+    for statement in module.statements:
+        if not isinstance(statement, ShareDecl):
+            continue
+        tied, member = resolve(statement.site, statement)
+        target, target_member = resolve(statement.target, statement)
+        shown = f"{source_spelling(statement.site)} with {source_spelling(statement.target)}"
+        if (tied, member) == (target, target_member):
+            raise ShareError(f"cannot share {shown}: a site is itself", statement)
+        if tied in deductions or target in deductions:
+            if tied not in deductions or target not in deductions:
+                raise ShareError(
+                    f"cannot share {shown}: one side is a deduction's parameters "
+                    "and the other is not",
+                    statement,
+                )
+            if member or target_member:
+                raise ShareError(
+                    f"cannot share {shown}: a deduction's learned parameters are "
+                    "one family indexed by its productions, so they are shared as "
+                    f"a whole, as in `share {source_spelling(tied)} with "
+                    f"{source_spelling(target)}`",
+                    statement,
+                )
+            if _scrubbed(deductions[tied].with_(name=target)) != _scrubbed(
+                deductions[target]
+            ):
+                raise ShareError(
+                    f"cannot share {shown}: the deductions declare different "
+                    "productions, so their parameters do not correspond",
+                    statement,
+                )
+            owners.append(OwnerTie(owner=tied, target=target))
+            continue
+        if bool(member) != bool(target_member):
+            raise ShareError(
+                f"cannot share {shown}: one side is a site and the other a "
+                "whole program",
+                statement,
+            )
+        labels = (
+            ((member, target_member),)
+            if member
+            else tuple(
+                (step.vars[0], step.vars[0])
+                for step in programs[tied].draws
+                if isinstance(step, SampleStep)
+                and step.operation == "sample"
+                and len(step.vars) == 1
+            )
+        )
+        for label, target_label in labels:
+            step = _sample_step(programs[tied], label)
+            other = _sample_step(programs[target], target_label)
+            if step is None or other is None:
+                missing = (
+                    f"{source_spelling(tied)}.{label}"
+                    if step is None
+                    else f"{source_spelling(target)}.{target_label}"
+                )
+                raise ShareError(
+                    f"cannot share {shown}: {missing} is not a sample site", statement
+                )
+            if _support(step) != _support(other):
+                raise ShareError(
+                    f"cannot share {shown}: {source_spelling(tied)}.{label} is "
+                    f"drawn from {step.morphism} and "
+                    f"{source_spelling(target)}.{target_label} from "
+                    f"{other.morphism} (or over another plate), so they differ "
+                    "in type or support",
+                    statement,
+                )
+            sites.append(
+                SiteTie(
+                    declaration=tied,
+                    label=label,
+                    target_declaration=target,
+                    target_label=target_label,
+                )
+            )
+    return SiteTies(sites=tuple(sites), owners=tuple(owners))
+
+
 def _split(flat: str, root: str) -> tuple[str, str]:
     module, local = split_module(flat)
     return (root if module is None else module), local
@@ -745,6 +946,7 @@ def site_table(
 
 __all__ = [
     "OwnerTie",
+    "ShareError",
     "SiteAddress",
     "SiteError",
     "SiteKind",
@@ -755,4 +957,5 @@ __all__ = [
     "SiteTies",
     "address_segments",
     "site_table",
+    "site_ties",
 ]

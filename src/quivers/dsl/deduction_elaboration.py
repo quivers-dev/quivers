@@ -2030,7 +2030,7 @@ class _DeductionElaboration:
         """Declare the ``Search`` and ``Settle`` effects and register them.
 
         The one operation of ``Search``, ``choose[a : Type, n : Nat] :
-        Tensor[a]([n]) -> a``, is answered by resuming once per entry of
+        a[Fin n] -> a``, is answered by resuming once per entry of
         the tensor. The one operation of ``Settle``, ``stop[a : Type] :
         (a, Bool, Real) -> a``, carries the value an iteration stopped
         at, whether the stop certifies it, and the residual of its last
@@ -3748,7 +3748,7 @@ class _Context:
         Parameters
         ----------
         alternatives : Value
-            A ``Tensor[element]([count])``.
+            A ``element[Fin count]``.
         element : TypeExpr
             The entry type.
         count : IndexLiteral | IndexVariable
@@ -3871,10 +3871,12 @@ class _Context:
         Returns
         -------
         ParameterName
-            The name, owned by the deduction, so the deduction's spelling
-            is a name of the core rather than data.
+            The name, owned by the deduction (or by the deduction a
+            ``share`` ties it to), so the owner's spelling is a name of the
+            core rather than data.
         """
-        return ParameterName(owner=self.system.decl.name, member=member)
+        owner = self.elaborator.site_ties().owner(self.system.decl.name)
+        return ParameterName(owner=owner, member=member)
 
     def constructor(self, symbol: str, fields: tuple[Value, ...]) -> ConstructorValue:
         """Apply one of the item family's constructors.

@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Literal
 
 from quivers.dsl.ast_nodes._shared import Statement
-from quivers.dsl.ast_nodes.linking import LINKING_STATEMENT_TYPES
+from quivers.dsl.ast_nodes.linking import HoleDecl, LinkDecl
 
 
 class ImportDecl(Statement):
@@ -73,9 +73,13 @@ class OpenDecl(Statement):
 MODULE_STATEMENT_TYPES: tuple[type[Statement], ...] = (
     ImportDecl,
     OpenDecl,
-    *LINKING_STATEMENT_TYPES,
+    HoleDecl,
+    LinkDecl,
 )
-"""The statements that belong to the module system rather than the program."""
+"""The statements that belong to the module system rather than the program.
+
+A ``share`` stays in the program: elaboration reads it to tie sites and
+parameters."""
 
 
 __all__ = [
