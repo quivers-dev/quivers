@@ -230,6 +230,7 @@ nav:
       - Execution and targets:
         - Execution and tooling: reference/qvr/execution-and-tooling.md
         - Tests, properties, and examples: reference/qvr/testing.md
+        - Typed holes: reference/qvr/typed-holes.md
         - Transpilation support: transpile-support.md
   - Semantics:
     - Overview: semantics/index.md
@@ -253,6 +254,7 @@ nav:
     - Theories, views, and models: semantics/theories.md
     - The meta phase and deriving: semantics/meta.md
     - Tests and exact evaluation: semantics/testing.md
+    - Typed holes: semantics/typed-holes.md
     - Content identity: semantics/content-identity.md
     - Implementation correspondence and limits: semantics/adequacy.md
     - Transpilation architecture: semantics/transpile-architecture.md
@@ -609,6 +611,8 @@ nav:
       - Structural runtime: api/qiec/structural_runtime.md
       - Entry points: api/qiec/entries.md
       - Content hashes: api/qiec/content_hash.md
+      - Typed holes: api/qiec/holes.md
+      - Hole goals: api/qiec/goals.md
       - Structure declarations: api/qiec/structures.md
   - Develop:
     - Overview: developer/contributing.md

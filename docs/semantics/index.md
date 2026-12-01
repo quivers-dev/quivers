@@ -67,6 +67,9 @@ quivers, which has indexed families, effect rows, and effect handlers.
 18. **[Theories, views, and models](theories.md):** presentations composed by colimit over
     theories shared by origin, views and their obligations, models with their reducts and free
     extensions, and the classification of an inclusion as definitional, conservative, or neither.
+19. **[Typed holes](typed-holes.md):** the core hole term and its typing rule, bidirectional
+    goals, rigid type holes, evaluation around holes with hole closures, fill and resume, and why
+    every export path refuses a module with holes.
 
 ## Declaration syntax
 

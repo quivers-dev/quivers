@@ -157,7 +157,9 @@ def hole_notes(
     """
     notes: list[CheckDiagnostic] = []
     written = [
-        hole for hole in surface_holes(module.statements) if isinstance(hole, QiecTypeHole)
+        hole
+        for hole in surface_holes(module.statements)
+        if isinstance(hole, QiecTypeHole)
     ]
     for name in type_hole_names(qiec_module):
         local = split_module(name)[1]

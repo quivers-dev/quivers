@@ -11,6 +11,17 @@ state in the style of [`ReplSession`][quivers.cli.ReplSession],
 is no duplicate parser, type-checker, or token vocabulary.
 """
 
+from quivers.lsp.holes import (
+    HoleFill,
+    HoleSpan,
+    fill_candidates,
+    fill_edit,
+    goal_at,
+    goals_of,
+    hole_diagnostics,
+    hole_span,
+    render_goal,
+)
 from quivers.lsp.server import SERVER_NAME, SERVER_VERSION, build_server
 from quivers.lsp.workspace import (
     SpanLocation,
@@ -21,8 +32,17 @@ from quivers.lsp.workspace import (
 )
 
 __all__ = [
+    "HoleFill",
+    "HoleSpan",
     "SERVER_NAME",
     "SERVER_VERSION",
+    "fill_candidates",
+    "fill_edit",
+    "goal_at",
+    "goals_of",
+    "hole_diagnostics",
+    "hole_span",
+    "render_goal",
     "SpanLocation",
     "Workspace",
     "build_server",

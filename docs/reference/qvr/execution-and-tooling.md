@@ -28,7 +28,9 @@ it also analyzes the reachable QIEC computation graph and reports each feature t
 `qiec:capability:*` or as a more specific QIEC code. `qvr transpile --to TARGET` then runs the
 renderer and writes target source, and it can report restrictions particular to that renderer.
 Running the generated source tests it with the target's own toolchain. `qvr check --json` emits the
-diagnostics as JSON. Posterior inference is run through the
+diagnostics as JSON. A [typed hole](typed-holes.md) is reported as a `note` with code `qiec-hole`,
+giving its goal type and the bindings in scope; notes are not errors, so a module with holes
+checks. Posterior inference is run through the
 [inference drivers](../../guides/inference-foundations.md), not through `qvr run`.
 
 The [language server](../../guides/repl-and-lsp.md#the-language-server) and the REPL take the same
@@ -105,6 +107,15 @@ qvr run --exact model.qvr posterior 0.25 0.6 0.2
 
 An operation whose result is in general irrational, such as `exp`, `log`, `sqrt`, or `sigmoid`,
 stops an exact run with an error that names it ([exact evaluation](../../semantics/testing.md#the-exact-number-domain)).
+
+`qvr run` refuses a module with [typed holes](typed-holes.md), listing every hole. `--holes` runs
+a computation of such a module on the reference machine instead; a result that needs a hole's
+value is reported as indeterminate, and a program run is still refused:
+
+```bash
+qvr run --holes holed.qvr use 4
+# use = indeterminate, stopped where ?helper is needed : Int
+```
 
 ### Program data and sites
 

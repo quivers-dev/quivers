@@ -101,7 +101,13 @@ from quivers.qiec.effects import render_row
 from quivers.qiec.module import inferred_computation_type
 from quivers.lsp.notation import NotationTarget, notation_definition, notation_hover
 from quivers.lsp.document import DocumentState, decl_names
-from quivers.lsp.holes import fill_candidates, fill_edit, goal_at, hole_span, render_goal
+from quivers.lsp.holes import (
+    fill_candidates,
+    fill_edit,
+    goal_at,
+    hole_span,
+    render_goal,
+)
 from quivers.lsp.workspace import (
     SpanLocation,
     Workspace,

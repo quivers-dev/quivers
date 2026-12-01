@@ -102,6 +102,22 @@ structure declaration is identified by content: two objects of the same carrier 
 An export has no name. Its position among the module's exports is content, since the first
 export is the module's primary entry: reordering exports changes the module digest.
 
+## Typed holes
+
+A declaration with [typed holes](typed-holes.md) has a content hash, so incremental checking and
+`qvr hash` work on incomplete modules. A hole's name relates its occurrences and is what a filling
+is keyed by, so it is a *name* in the sense of the core form: it becomes the ordinal of its first
+occurrence. Renaming a hole consistently keeps the hash, two distinct holes in one declaration stay
+distinct, and the hole's goal type is content. Its origin becomes a token local to the
+declaration, as every source position does. A hole is its own form, never equal to a value, so a
+declaration with a hole never shares a hash with a complete declaration, and filling a hole changes
+the hash. A type hole is an opaque family with no constructors; its name is metadata, as every
+family's is, so two type holes in different places hash alike, and a reference to one is a
+reference to that family.
+
+Content identity does not make a holed module exportable: the stable wire form refuses holes, and
+a fit or an experiment of a holed module is refused before any hash is recorded.
+
 ## Components
 
 A declaration that refers to itself, directly or through others, is hashed together with every
