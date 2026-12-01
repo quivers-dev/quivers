@@ -16,17 +16,20 @@ must have a registered migrator in `MIGRATORS`.
 releases and composes the intermediate hops into a single
 ``bytes -> bytes`` callable.
 
-To add the next release:
+During development the newest released revision migrates to ``"HEAD"``
+through one release hop package (``v<released>_to_v<next>``), whose
+feature modules each contribute span-edit collectors; see
+`quivers.cli.migrations._features`. That edge is *open*: the working
+grammar may or may not differ from the released one yet.
 
-1. Tag the release in git.
-2. Run ``python grammars/qvr/vcs/build_schemas.py`` and
-   ``python grammars/qvr/vcs/build_parsers.py``.
-3. Replace the current ``v<latest> -> HEAD`` edge with the pinned
-   ``v<latest> -> v<next>`` hop, then add a new ``v<next> -> HEAD``
-   hop covering the next batch of grammar changes.  Use the explicit
-   identity migrator when the authored grammar is unchanged.
-4. Insert the new release immediately before ``"HEAD"`` in `CHAIN`
-   and register both affected edges in `MIGRATORS`.
+To prepare a release:
+
+1. Freeze the working grammar as an immutable parser snapshot under
+   ``grammars/qvr/vcs/parsers/v<next>`` and pin its asset hashes and
+   panproto schema commit in `quivers.cli.migrations._manifest`.
+2. Set the release hop's ``TARGET_REVISION`` to ``"v<next>"``.
+3. Insert ``"v<next>"`` immediately before ``"HEAD"`` in `CHAIN` and
+   register the explicit identity migrator for ``("v<next>", "HEAD")``.
 
 The ``qvr migrate`` CLI consumes `compose_migration` and is
 agnostic to which pairs are registered.
@@ -34,7 +37,7 @@ agnostic to which pairs are registered.
 
 from __future__ import annotations
 
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 import panproto
 
@@ -60,6 +63,7 @@ from quivers.cli.migrations import legacy_score_heads_to_head as _hop_score_head
 from quivers.cli.migrations import named_law_values_to_model_binds as _hop_model_binds
 from quivers.cli.migrations import v0_71_0_to_named_law_values as _hop_law_values
 from quivers.cli.migrations import weighted_total_long_to_head as _hop_weighted_total
+from quivers.cli.migrations import v0_72_0_to_v0_73_0 as _hop_release
 from quivers.cli.migrations._common import MigrationError
 from quivers.cli.migrations._manifest import SCHEMA_COMMITS, revisions_are_identical
 from quivers.cli.migrations._vcs import (
@@ -71,6 +75,9 @@ from quivers.cli.migrations._vcs import (
     commit_id_for,
     diff_coverage,
 )
+
+if TYPE_CHECKING:
+    from panproto._native import JsonValue
 
 _Migrator = Callable[[bytes], bytes]
 
@@ -226,8 +233,8 @@ MIGRATORS: dict[tuple[str, str], _Migrator] = {
     (_hop_site_groups.SOURCE_REVISION, _hop_site_groups.TARGET_REVISION): (
         _hop_site_groups.migrate
     ),
-    (_hop_site_groups.TARGET_REVISION, "HEAD"): _identity.migrator(
-        _hop_site_groups.TARGET_REVISION, "HEAD", resolve_commit=commit_id
+    (_hop_release.SOURCE_REVISION, _hop_release.TARGET_REVISION): (
+        _hop_release.migrate
     ),
 }
 """The one-hop migrator registered for each adjacent pair of `CHAIN`,
@@ -275,11 +282,27 @@ COVERAGE: dict[tuple[str, str], frozenset[str]] = {
     (_hop_site_groups.SOURCE_REVISION, _hop_site_groups.TARGET_REVISION): (
         _hop_site_groups.SOURCE_RULE_COVERAGE
     ),
-    (_hop_site_groups.TARGET_REVISION, "HEAD"): _identity.SOURCE_RULE_COVERAGE,
+    (_hop_release.SOURCE_REVISION, _hop_release.TARGET_REVISION): (
+        _hop_release.SOURCE_RULE_COVERAGE
+    ),
 }
 """The source-side grammar rules each hop's converters cover, keyed by
 adjacent pair of `CHAIN`. `vcs_coverage_report` checks these against
 the schema diff between the two revisions."""
+
+
+_RELEASE_SEMANTICS = "; ".join(
+    f"{name}: {reason}" for name, reason in _hop_release.SEMANTIC_REASONS.items()
+)
+
+SEMANTIC_HOPS: dict[tuple[str, str], str] = (
+    {(_hop_release.SOURCE_REVISION, _hop_release.TARGET_REVISION): _RELEASE_SEMANTICS}
+    if _RELEASE_SEMANTICS
+    else {}
+)
+"""The adjacent pairs of `CHAIN` whose hop may change the checked meaning of
+the source, with the reason. A hop absent from this table must preserve the
+content hash of every declaration it rewrites."""
 
 
 def _declared_identity_pairs() -> frozenset[tuple[str, str]]:
@@ -305,6 +328,14 @@ their registered migrator returns its source unchanged."""
 
 _SEMANTIC_PAIRS = frozenset({("v0.62.0", "v0.64.2")})
 """Option-vocabulary migrations with byte-identical grammar assets."""
+
+_OPEN_PAIRS = (
+    frozenset({(_hop_release.SOURCE_REVISION, _hop_release.TARGET_REVISION)})
+    if _hop_release.TARGET_REVISION == "HEAD"
+    else frozenset()
+)
+"""The release hop's edge while it targets the working grammar, which may
+still equal the released grammar."""
 
 
 def _validate_registry() -> frozenset[tuple[str, str]]:
@@ -332,13 +363,22 @@ def _validate_registry() -> frozenset[tuple[str, str]]:
         raise MigrationError(
             "semantic migration pairs must have identical grammar assets"
         )
-    if declared_identity != manifest_identity - _SEMANTIC_PAIRS:
+    if declared_identity & _OPEN_PAIRS:
+        raise MigrationError("the open release edge cannot be an identity migrator")
+    if declared_identity != manifest_identity - _SEMANTIC_PAIRS - _OPEN_PAIRS:
         raise MigrationError(
             "registered identity migrators do not match the grammar/schema "
             f"manifest: declared={sorted(declared_identity)!r}, "
             f"manifest={sorted(manifest_identity)!r}"
         )
     return declared_identity
+
+
+def _rule_names(value: JsonValue) -> tuple[str, ...]:
+    """Read a sorted list of rule names from a schema diff entry."""
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise MigrationError(f"schema diff lists non-rule vertices: {value!r}")
+    return tuple(sorted(str(v) for v in value))
 
 
 def vcs_coverage_report() -> list[DiffCoverageReport]:
@@ -389,8 +429,8 @@ def vcs_coverage_report() -> list[DiffCoverageReport]:
         src_schema = repo.schema_at(from_id)
         tgt_schema = repo.schema_at(to_id)
         diff_dict = panproto.diff_schemas(src_schema, tgt_schema).to_dict()
-        added = tuple(sorted(diff_dict.get("added_vertices", [])))
-        removed = tuple(sorted(diff_dict.get("removed_vertices", [])))
+        added = _rule_names(diff_dict.get("added_vertices", []))
+        removed = _rule_names(diff_dict.get("removed_vertices", []))
         uncovered = tuple(r for r in removed if r not in decl)
         reports.append(
             DiffCoverageReport(
@@ -506,6 +546,7 @@ __all__ = [
     "IDENTITY_PAIRS",
     "MIGRATORS",
     "MigrationError",
+    "SEMANTIC_HOPS",
     "available_targets",
     "blame_kind",
     "check_chain_coverage",

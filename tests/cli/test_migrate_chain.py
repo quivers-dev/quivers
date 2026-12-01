@@ -179,16 +179,16 @@ def test_released_identity_segment_shares_one_grammar_commit() -> None:
     assert "" not in commits
 
 
-def test_v072_identity_hop_checks_and_preserves_factor_source() -> None:
+def test_release_hop_checks_and_preserves_untouched_released_source() -> None:
     source = (
         b"object Axis : FinSet 2\r\n"
         b"define indexed() : Tensor[Real]([2]) !{} =\r\n"
         b"    return factor i : Axis in {0 -> real(i), 1 -> real(i)}\r\n"
     )
     migrate = compose_migration("v0.72.0", "HEAD")
-    assert ("v0.72.0", "HEAD") in IDENTITY_PAIRS
+    assert ("v0.72.0", "HEAD") not in IDENTITY_PAIRS
     assert migrate(source) == source
-    with pytest.raises(MigrationError, match="does not parse under identity target"):
+    with pytest.raises(MigrationError, match="does not parse under v0.72.0"):
         migrate(b"\x00\x00\x00")
 
 

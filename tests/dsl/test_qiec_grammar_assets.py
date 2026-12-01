@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
+import shutil
+import subprocess
 from pathlib import Path
 
 from quivers.cli.migrations import _manifest
@@ -16,6 +18,22 @@ def test_packaged_grammar_json_matches_generated_source() -> None:
     generated = GRAMMAR_ROOT / "src/grammar.json"
     packaged = REPO_ROOT / "src/quivers/dsl/_grammar_data/grammar.json"
     assert packaged.read_bytes() == generated.read_bytes()
+
+
+def test_grammar_js_generates_the_checked_in_grammar_data(tmp_path: Path) -> None:
+    for name in ("grammar.js", "tree-sitter.json", "package.json"):
+        shutil.copy2(GRAMMAR_ROOT / name, tmp_path / name)
+    subprocess.run(
+        ["tree-sitter", "generate", "--no-parser"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    for name in ("grammar.json", "node-types.json"):
+        generated = (tmp_path / "src" / name).read_bytes()
+        assert generated == (GRAMMAR_ROOT / "src" / name).read_bytes(), name
+    packaged = REPO_ROOT / "src/quivers/dsl/_grammar_data/grammar.json"
+    assert packaged.read_bytes() == (tmp_path / "src/grammar.json").read_bytes()
 
 
 def test_highlight_query_is_generated_and_zed_uses_the_same_bytes() -> None:

@@ -1,0 +1,857 @@
+"""Compose per-feature span rewrites into one release migration hop.
+
+A release that changes several parts of the QVR surface migrates through one
+hop. The hop is a package whose modules each describe one language feature as
+a `Feature`: the edit collectors that rewrite that feature's released surface,
+the released source rules they translate, the old forms that must survive
+unchanged, the rewrites and refusals it promises, and the keywords it adds.
+`discover_features` loads every feature module of the package, and
+`migrate_with` runs all of them over one parse of the source.
+
+Every collector reads the same parse of the source revision and returns byte
+span edits. The edits of all features are checked pairwise before any is
+applied: two edits that touch the same bytes, or insert at the same offset,
+raise `MigrationError` naming both features, so the composition never depends
+on an ordering choice. The output must parse at the target revision without
+recovery vertices and must not end a line in whitespace that the source did
+not.
+"""
+
+from __future__ import annotations
+
+import importlib
+import pkgutil
+import re
+from collections import Counter
+from collections.abc import Callable, Iterable
+from typing import Literal
+
+import didactic.api as dx
+import panproto
+
+from quivers._values import OPAQUE_BY_IDENTITY
+from quivers.cli.migrations._common import (
+    MigrationError,
+    SchemaView,
+    parse_validated_source,
+)
+
+
+_IDENTIFIER_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_FEATURE_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]*")
+_TRAILING_WHITESPACE = re.compile(rb"[ \t]+(?=\r?\n|\Z)")
+_ROOT_VERTEX = "parse_emit_lens"
+
+
+class Edit(dx.Model):
+    """Replace one byte span of the source with new text.
+
+    Parameters
+    ----------
+    start : int
+        The first byte replaced.
+    end : int
+        One past the last byte replaced; ``start == end`` inserts.
+    replacement : str
+        The text written in place of the span, encoded as UTF-8.
+    """
+
+    start: int
+    end: int
+    replacement: str
+
+    @dx.model_validator()
+    def _validate_span(self) -> None:
+        """Require an ordered, non-negative span.
+
+        Raises
+        ------
+        ValueError
+            If ``start`` is negative or exceeds ``end``.
+        """
+        if self.start < 0 or self.end < self.start:
+            raise ValueError(f"edit span [{self.start}, {self.end}) is not ordered")
+
+
+VertexCollector = Callable[[SchemaView, str], Iterable[Edit]]
+"""Edits for one source vertex, called as ``collector(view, vertex_id)``."""
+
+FileCollector = Callable[[SchemaView], Iterable[Edit]]
+"""Edits that need the whole file, called as ``collector(view)``."""
+
+
+class IdentityProbe(dx.Model):
+    """A released form that keeps its spelling and its meaning.
+
+    Parameters
+    ----------
+    name : str
+        A short name for the case.
+    source : bytes
+        A complete file in the source revision's surface.
+    renamed_kinds : dict[str, str]
+        Source rule names that the target grammar spells differently for
+        the same construct, mapped to their target names.
+    reshaped : str
+        Empty when the source and target parse trees must be identical.
+        Otherwise the argument that the reshaped tree keeps the meaning;
+        the tree comparison is then not made.
+    """
+
+    name: str
+    source: bytes
+    renamed_kinds: dict[str, str] = {}
+    reshaped: str = ""
+
+
+class RewriteExample(dx.Model):
+    """Released source and the exact bytes the hop must produce from it.
+
+    Parameters
+    ----------
+    name : str
+        A short name for the case.
+    source : bytes
+        A complete file in the source revision's surface.
+    expected : bytes
+        The complete migrated file.
+    """
+
+    name: str
+    source: bytes
+    expected: bytes
+
+
+class Cut(dx.Model):
+    """A released construct the hop refuses, with where and what to write.
+
+    Parameters
+    ----------
+    name : str
+        A short name for the case.
+    source : bytes
+        A complete file in the source revision's surface that uses the
+        construct.
+    line : int
+        The 1-based line of the refusal.
+    column : int
+        The 1-based character column of the refusal.
+    replacement : str
+        The text the refusal tells the author to write instead.
+    """
+
+    name: str
+    source: bytes
+    line: int
+    column: int
+    replacement: str
+
+
+class Keyword(dx.Model):
+    """A word the target grammar treats as a keyword.
+
+    Parameters
+    ----------
+    word : str
+        The keyword.
+    policy : {"contextual", "reserved"}
+        ``"contextual"`` when the word still lexes as an identifier
+        wherever the new rule cannot start; ``"reserved"`` when it can
+        no longer be an identifier anywhere.
+    rename_to : str
+        For a reserved word, the identifier that released source spelling
+        the word as a name is renamed to. Empty for a contextual word.
+    """
+
+    word: str
+    policy: Literal["contextual", "reserved"]
+    rename_to: str = ""
+
+    @dx.model_validator()
+    def _validate_policy(self) -> None:
+        """Require a rename exactly for reserved words.
+
+        Raises
+        ------
+        ValueError
+            If the word or its rename is not an identifier, if a reserved
+            word has no rename, or if a contextual word has one.
+        """
+        if _IDENTIFIER_PATTERN.fullmatch(self.word) is None:
+            raise ValueError(f"keyword {self.word!r} is not identifier-shaped")
+        if self.policy == "reserved":
+            if _IDENTIFIER_PATTERN.fullmatch(self.rename_to) is None:
+                raise ValueError(
+                    f"reserved keyword {self.word!r} needs an identifier to "
+                    "rename released uses to"
+                )
+            if self.rename_to == self.word:
+                raise ValueError(f"reserved keyword {self.word!r} renames to itself")
+        elif self.rename_to:
+            raise ValueError(
+                f"contextual keyword {self.word!r} keeps released identifiers "
+                "and takes no rename"
+            )
+
+
+class Feature(dx.Model):
+    """One language feature's contribution to a release hop.
+
+    Parameters
+    ----------
+    name : str
+        The feature module's name.
+    vertex_collectors : dict[str, VertexCollector]
+        Collectors keyed by source-revision rule name, called once for
+        every vertex of that kind in document order.
+    file_collectors : tuple[FileCollector, ...]
+        Collectors called once per file.
+    source_rule_coverage : frozenset[str]
+        The source-revision rules the collectors translate.
+    probes : tuple[IdentityProbe, ...]
+        Released forms that keep their spelling and meaning.
+    rewrites : tuple[RewriteExample, ...]
+        Released forms and their exact migrated bytes.
+    cuts : tuple[Cut, ...]
+        Released constructs the hop refuses.
+    keywords : tuple[Keyword, ...]
+        Words the feature makes keywords.
+    semantic : str
+        Empty when every rewrite keeps the checked meaning of the source,
+        so that a migrated declaration has the content hash of its
+        source. Otherwise the reason the feature's rewrites change it.
+    """
+
+    name: str
+    vertex_collectors: dict[str, VertexCollector] = dx.field(
+        default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    file_collectors: tuple[FileCollector, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    source_rule_coverage: frozenset[str] = frozenset()
+    probes: tuple[IdentityProbe, ...] = ()
+    rewrites: tuple[RewriteExample, ...] = ()
+    cuts: tuple[Cut, ...] = ()
+    keywords: tuple[Keyword, ...] = ()
+    semantic: str = ""
+
+    @dx.model_validator()
+    def _validate_feature(self) -> None:
+        """Require a module-shaped name and distinct case names.
+
+        Raises
+        ------
+        ValueError
+            If the name is not a lowercase identifier, if two cases of one
+            kind share a name, or if two keywords share a word.
+        """
+        if _FEATURE_NAME_PATTERN.fullmatch(self.name) is None:
+            raise ValueError(f"feature name {self.name!r} is not a module name")
+        for label, names in (
+            ("probe", [probe.name for probe in self.probes]),
+            ("rewrite", [example.name for example in self.rewrites]),
+            ("cut", [cut.name for cut in self.cuts]),
+            ("keyword", [keyword.word for keyword in self.keywords]),
+        ):
+            repeated = sorted(name for name, n in Counter(names).items() if n > 1)
+            if repeated:
+                raise ValueError(
+                    f"feature {self.name!r} repeats {label} names {repeated!r}"
+                )
+
+
+# ---------------------------------------------------------------------------
+# Locations and refusals
+# ---------------------------------------------------------------------------
+
+
+def line_column(source: bytes, position: int) -> tuple[int, int]:
+    """Return the 1-based line and character column of a byte offset.
+
+    Parameters
+    ----------
+    source : bytes
+        The UTF-8 source.
+    position : int
+        A byte offset into ``source``.
+
+    Returns
+    -------
+    tuple[int, int]
+        The line and the column, both counted from 1.
+    """
+    line_start = source.rfind(b"\n", 0, position) + 1
+    line = source.count(b"\n", 0, position) + 1
+    column = len(source[line_start:position].decode("utf-8", errors="replace")) + 1
+    return line, column
+
+
+def refusal(
+    view: SchemaView, position: int, message: str, replacement: str
+) -> MigrationError:
+    """Build the error that refuses a construct at a source position.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse being migrated.
+    position : int
+        The byte offset of the refused token.
+    message : str
+        What the construct is and why it has no mechanical rewrite.
+    replacement : str
+        What the author writes instead.
+
+    Returns
+    -------
+    MigrationError
+        The error, to be raised by the caller.
+    """
+    line, column = line_column(view.source, position)
+    return MigrationError(
+        f"line {line}, column {column}: {message}; write {replacement} instead"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Edit helpers
+# ---------------------------------------------------------------------------
+
+
+def replace_span(view: SchemaView, vid: str, text: str) -> Edit:
+    """Replace a vertex's whole span.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse being migrated.
+    vid : str
+        The vertex.
+    text : str
+        The replacement text.
+
+    Returns
+    -------
+    Edit
+        The edit.
+    """
+    start, end = view.span(vid)
+    return Edit(start=start, end=end, replacement=text)
+
+
+def insert_at(position: int, text: str) -> Edit:
+    """Insert text at a byte offset.
+
+    Parameters
+    ----------
+    position : int
+        The byte offset.
+    text : str
+        The inserted text.
+
+    Returns
+    -------
+    Edit
+        The zero-width edit.
+    """
+    return Edit(start=position, end=position, replacement=text)
+
+
+def token_edit(
+    view: SchemaView,
+    vid: str,
+    token: str,
+    replacement: str,
+    *,
+    lo: int | None = None,
+    hi: int | None = None,
+) -> Edit:
+    """Replace one anonymous token of a vertex's own production.
+
+    The search covers the vertex's interstitial runs only, so a named
+    child spelled like the token cannot match. An alphabetic token
+    matches on word boundaries.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse being migrated.
+    vid : str
+        The vertex whose production contains the token.
+    token : str
+        The token text.
+    replacement : str
+        The text written in its place (empty deletes it).
+    lo : int or None
+        The first byte offset the token may start at.
+    hi : int or None
+        One past the last byte offset the token may start at.
+
+    Returns
+    -------
+    Edit
+        The edit of the first matching occurrence.
+
+    Raises
+    ------
+    MigrationError
+        If the vertex has no such token in the window.
+    """
+    start, end = view.span(vid)
+    lower = start if lo is None else lo
+    upper = end if hi is None else hi
+    pattern = re.compile(
+        rf"\b{re.escape(token)}\b" if token.isidentifier() else re.escape(token)
+    )
+    for run_start, text in view.interstitials(vid):
+        for match in pattern.finditer(text):
+            offset = run_start + len(text[: match.start()].encode("utf-8"))
+            if lower <= offset < upper:
+                length = len(match.group(0).encode("utf-8"))
+                return Edit(start=offset, end=offset + length, replacement=replacement)
+    line, column = line_column(view.source, start)
+    raise MigrationError(
+        f"line {line}, column {column}: {view.kind(vid)} has no token {token!r} "
+        f"between bytes {lower} and {upper}; the source is not the surface "
+        "this migration reads"
+    )
+
+
+def is_identifier_kind(kind: str) -> bool:
+    """Whether a rule name denotes an identifier occurrence.
+
+    Parameters
+    ----------
+    kind : str
+        A grammar rule name.
+
+    Returns
+    -------
+    bool
+        True for ``identifier`` and the rules named ``*_identifier`` or
+        ``*_name``.
+    """
+    return kind == "identifier" or kind.endswith(("_identifier", "_name"))
+
+
+def _identifier_occurrences(view: SchemaView) -> list[tuple[int, int, str]]:
+    """Every identifier vertex of the parse as ``(start, end, text)``."""
+    occurrences: list[tuple[int, int, str]] = []
+    for vertex in view.schema.vertices:
+        if not is_identifier_kind(vertex.kind):
+            continue
+        consts = view.consts(vertex.id)
+        if "start-byte" not in consts or "end-byte" not in consts:
+            continue
+        start, end = int(consts["start-byte"]), int(consts["end-byte"])
+        occurrences.append(
+            (start, end, view.source[start:end].decode("utf-8")),
+        )
+    occurrences.sort()
+    return occurrences
+
+
+def rename_identifiers(view: SchemaView, renames: dict[str, str]) -> list[Edit]:
+    """Rename every identifier occurrence spelled as a key of ``renames``.
+
+    Only identifier vertices are renamed; strings, comments, and keyword
+    tokens are not.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse being migrated.
+    renames : dict[str, str]
+        Each old spelling mapped to its new spelling.
+
+    Returns
+    -------
+    list[Edit]
+        One edit per renamed occurrence, in document order.
+
+    Raises
+    ------
+    MigrationError
+        If a new spelling already occurs as an identifier in the file, so
+        the rename would merge two names.
+    """
+    occurrences = _identifier_occurrences(view)
+    used = {text: start for start, _end, text in reversed(occurrences)}
+    for old, new in renames.items():
+        if new in used and any(text == old for _s, _e, text in occurrences):
+            raise refusal(
+                view,
+                used[new],
+                f"the name {new!r} is already used, so {old!r} cannot be renamed "
+                "to it without merging two names",
+                f"a different name for this {new!r} before migrating",
+            )
+    return [
+        Edit(start=start, end=end, replacement=renames[text])
+        for start, end, text in occurrences
+        if text in renames
+    ]
+
+
+def _keyword_rename_collector(keywords: tuple[Keyword, ...]) -> FileCollector:
+    renames = {
+        keyword.word: keyword.rename_to
+        for keyword in keywords
+        if keyword.policy == "reserved"
+    }
+
+    def collect(view: SchemaView) -> list[Edit]:
+        """Rename released identifiers spelled like a reserved keyword.
+
+        Parameters
+        ----------
+        view : SchemaView
+            The parse being migrated.
+
+        Returns
+        -------
+        list[Edit]
+            The rename edits.
+        """
+        return rename_identifiers(view, renames)
+
+    return collect
+
+
+def file_collectors_of(feature: Feature) -> tuple[FileCollector, ...]:
+    """Return a feature's file collectors, with its reserved-word renames.
+
+    Parameters
+    ----------
+    feature : Feature
+        The feature.
+
+    Returns
+    -------
+    tuple[FileCollector, ...]
+        The declared collectors, followed by the rename of released
+        identifiers that reserved keywords displace.
+    """
+    if any(keyword.policy == "reserved" for keyword in feature.keywords):
+        return (*feature.file_collectors, _keyword_rename_collector(feature.keywords))
+    return feature.file_collectors
+
+
+# ---------------------------------------------------------------------------
+# Discovery
+# ---------------------------------------------------------------------------
+
+
+def discover_features(package: str, path: Iterable[str]) -> tuple[Feature, ...]:
+    """Load the `Feature` of every public module of a hop package.
+
+    Parameters
+    ----------
+    package : str
+        The hop package's dotted name.
+    path : Iterable[str]
+        The package's ``__path__``.
+
+    Returns
+    -------
+    tuple[Feature, ...]
+        The features, ordered by module name.
+
+    Raises
+    ------
+    MigrationError
+        If a public module defines no ``FEATURE``, defines something other
+        than a `Feature`, or names the feature differently from itself.
+    """
+    features: list[Feature] = []
+    for info in sorted(pkgutil.iter_modules(list(path)), key=lambda item: item.name):
+        if info.name.startswith("_"):
+            continue
+        module = importlib.import_module(f"{package}.{info.name}")
+        feature = getattr(module, "FEATURE", None)
+        if not isinstance(feature, Feature):
+            raise MigrationError(
+                f"migration feature module {module.__name__} must define "
+                "FEATURE = Feature(...)"
+            )
+        if feature.name != info.name:
+            raise MigrationError(
+                f"migration feature module {module.__name__} declares the "
+                f"feature {feature.name!r}; name it after its module"
+            )
+        features.append(feature)
+    return tuple(features)
+
+
+# ---------------------------------------------------------------------------
+# Composition
+# ---------------------------------------------------------------------------
+
+
+class TaggedEdit(dx.Model):
+    """An edit with the feature that produced it.
+
+    Parameters
+    ----------
+    feature : str
+        The producing feature's name.
+    edit : Edit
+        The edit.
+    """
+
+    feature: str
+    edit: Edit
+
+
+def _document_order(view: SchemaView) -> list[str]:
+    keyed: list[tuple[int, int, str]] = []
+    for vertex in view.schema.vertices:
+        consts = view.consts(vertex.id)
+        if "start-byte" not in consts or "end-byte" not in consts:
+            continue
+        keyed.append((int(consts["start-byte"]), -int(consts["end-byte"]), vertex.id))
+    keyed.sort()
+    return [vid for _start, _end, vid in keyed]
+
+
+def collect_edits(
+    features: tuple[Feature, ...], view: SchemaView
+) -> tuple[TaggedEdit, ...]:
+    """Run every feature's collectors over one parse.
+
+    Parameters
+    ----------
+    features : tuple[Feature, ...]
+        The features, in their composition order.
+    view : SchemaView
+        The source-revision parse.
+
+    Returns
+    -------
+    tuple[TaggedEdit, ...]
+        Every edit with its feature, in collection order.
+
+    Raises
+    ------
+    MigrationError
+        If a collector refuses the source or returns an edit outside it.
+    """
+    collected: list[TaggedEdit] = []
+    order = _document_order(view)
+    for feature in features:
+        if feature.vertex_collectors:
+            for vid in order:
+                collector = feature.vertex_collectors.get(view.kind(vid))
+                if collector is None:
+                    continue
+                collected.extend(
+                    TaggedEdit(feature=feature.name, edit=edit)
+                    for edit in collector(view, vid)
+                )
+        for file_collector in file_collectors_of(feature):
+            collected.extend(
+                TaggedEdit(feature=feature.name, edit=edit)
+                for edit in file_collector(view)
+            )
+    size = len(view.source)
+    for tagged in collected:
+        if tagged.edit.end > size:
+            raise MigrationError(
+                f"feature {tagged.feature!r} returned an edit ending at byte "
+                f"{tagged.edit.end}, past the end of the {size}-byte source"
+            )
+    return tuple(collected)
+
+
+def _overlap(left: Edit, right: Edit) -> bool:
+    if left.start == left.end and right.start == right.end:
+        return left.start == right.start
+    if left.start == left.end:
+        return right.start < left.start < right.end
+    if right.start == right.end:
+        return left.start < right.start < left.end
+    return left.start < right.end and right.start < left.end
+
+
+def check_overlaps(source: bytes, edits: tuple[TaggedEdit, ...]) -> None:
+    """Refuse any two edits that touch the same bytes or insertion point.
+
+    Parameters
+    ----------
+    source : bytes
+        The source the edits apply to.
+    edits : tuple[TaggedEdit, ...]
+        The tagged edits of every feature.
+
+    Raises
+    ------
+    MigrationError
+        If two edits intersect with positive length, insert at one
+        offset, or one inserts strictly inside the other, naming both
+        features and the location.
+    """
+    ordered = sorted(edits, key=lambda item: (item.edit.start, item.edit.end))
+    for index, left in enumerate(ordered):
+        for right in ordered[index + 1 :]:
+            if right.edit.start > left.edit.end:
+                break
+            if _overlap(left.edit, right.edit):
+                line, column = line_column(source, right.edit.start)
+                raise MigrationError(
+                    f"line {line}, column {column}: edits from features "
+                    f"{left.feature!r} and {right.feature!r} overlap "
+                    f"([{left.edit.start}, {left.edit.end}) -> "
+                    f"{left.edit.replacement!r} and [{right.edit.start}, "
+                    f"{right.edit.end}) -> {right.edit.replacement!r}); "
+                    "make the edits token-local so they compose"
+                )
+
+
+def apply_edits(source: bytes, edits: Iterable[Edit]) -> bytes:
+    """Apply non-overlapping edits to the source.
+
+    Parameters
+    ----------
+    source : bytes
+        The source.
+    edits : Iterable[Edit]
+        Edits already checked by `check_overlaps`.
+
+    Returns
+    -------
+    bytes
+        The edited source.
+    """
+    output = bytearray(source)
+    for edit in sorted(edits, key=lambda item: (item.start, item.end), reverse=True):
+        output[edit.start : edit.end] = edit.replacement.encode("utf-8")
+    return bytes(output)
+
+
+def _check_trailing_whitespace(source: bytes, output: bytes) -> None:
+    before = Counter(
+        source[source.rfind(b"\n", 0, match.start()) + 1 : match.end()]
+        for match in _TRAILING_WHITESPACE.finditer(source)
+    )
+    for match in _TRAILING_WHITESPACE.finditer(output):
+        line_text = output[output.rfind(b"\n", 0, match.start()) + 1 : match.end()]
+        if before[line_text]:
+            before[line_text] -= 1
+            continue
+        line, _column = line_column(output, match.start())
+        raise MigrationError(
+            f"line {line} of the migration output ends in whitespace, which "
+            "the QVR layout rules reject; a collector emitted it"
+        )
+
+
+def migrate_with(
+    features: tuple[Feature, ...],
+    source: bytes,
+    *,
+    source_revision: str,
+    target_revision: str,
+) -> bytes:
+    """Migrate one file through the composed edits of the given features.
+
+    Parameters
+    ----------
+    features : tuple[Feature, ...]
+        The features, in composition order.
+    source : bytes
+        A complete file in the source revision's surface.
+    source_revision : str
+        The grammar revision the source is written in.
+    target_revision : str
+        The grammar revision the output must parse at.
+
+    Returns
+    -------
+    bytes
+        The complete migrated file.
+
+    Raises
+    ------
+    MigrationError
+        If the source does not parse at the source revision, a collector
+        refuses a construct, two edits overlap, the output ends a line in
+        whitespace, or the output does not parse at the target revision.
+    """
+    schema = parse_validated_source(source_revision, source)
+    view = SchemaView(schema, source)
+    edits = collect_edits(features, view)
+    check_overlaps(source, edits)
+    output = apply_edits(source, (tagged.edit for tagged in edits))
+    _check_trailing_whitespace(source, output)
+    parse_validated_source(target_revision, output, role="migration output")
+    return output
+
+
+# ---------------------------------------------------------------------------
+# Identity proofs
+# ---------------------------------------------------------------------------
+
+
+def tree_signature(
+    schema: panproto.Schema, renamed_kinds: dict[str, str] | None = None
+) -> frozenset[tuple[str, str, int, int, str, int, int]]:
+    """Summarize a parse tree as its labelled, located edges.
+
+    Parameters
+    ----------
+    schema : panproto.Schema
+        A parse.
+    renamed_kinds : dict[str, str] or None
+        Rule names to rewrite before comparing.
+
+    Returns
+    -------
+    frozenset[tuple[str, str, int, int, str, int, int]]
+        One ``(edge kind, parent kind, parent start, parent end, child kind,
+        child start, child end)`` row per edge, plus one row per vertex
+        with an empty edge kind and the vertex as its own parent.
+    """
+    renames = renamed_kinds or {}
+    located: dict[str, tuple[str, int, int]] = {}
+    for vertex in schema.vertices:
+        if vertex.id == _ROOT_VERTEX:
+            located[vertex.id] = ("source_file", -1, -1)
+            continue
+        consts = {c.sort: c.value for c in schema.constraints_for(vertex.id)}
+        start = int(consts.get("start-byte", "-1"))
+        end = int(consts.get("end-byte", "-1"))
+        located[vertex.id] = (renames.get(vertex.kind, vertex.kind), start, end)
+    rows: set[tuple[str, str, int, int, str, int, int]] = {
+        ("", *where, *where) for where in located.values()
+    }
+    for edge in schema.edges:
+        rows.add((edge.kind, *located[edge.src], *located[edge.tgt]))
+    return frozenset(rows)
+
+
+__all__ = [
+    "Cut",
+    "Edit",
+    "Feature",
+    "FileCollector",
+    "IdentityProbe",
+    "Keyword",
+    "RewriteExample",
+    "TaggedEdit",
+    "VertexCollector",
+    "apply_edits",
+    "check_overlaps",
+    "collect_edits",
+    "discover_features",
+    "file_collectors_of",
+    "insert_at",
+    "is_identifier_kind",
+    "line_column",
+    "migrate_with",
+    "refusal",
+    "rename_identifiers",
+    "replace_span",
+    "token_edit",
+    "tree_signature",
+]
