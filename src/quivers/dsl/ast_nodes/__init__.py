@@ -267,6 +267,14 @@ from quivers.dsl.ast_nodes.structural import (
     SortVocabLiteral,
     VertexKindDecl,
 )
+from quivers.dsl.ast_nodes.testing import (
+    TestBinder,
+    TestDecl,
+    TestExpect,
+    TestKind,
+    TestLet,
+    TestStep,
+)
 from quivers.dsl.ast_nodes.objects import (
     ContinuousConstructor,
     DiscreteConstructor,
@@ -279,6 +287,12 @@ from quivers.dsl.ast_nodes.objects import (
 )
 
 __all__ = [
+    "TestBinder",
+    "TestDecl",
+    "TestExpect",
+    "TestKind",
+    "TestLet",
+    "TestStep",
     "META_STATEMENT_TYPES",
     "DerivingClass",
     "DerivingDecl",

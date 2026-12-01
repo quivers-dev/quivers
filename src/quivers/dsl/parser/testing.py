@@ -286,4 +286,4 @@ def doc_examples(
     return tuple(examples)
 
 
-__all__ = ["TEST_KINDS", "doc_examples", "walk_test_decl"]
+__all__: list[str] = []

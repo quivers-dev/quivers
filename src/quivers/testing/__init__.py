@@ -11,8 +11,35 @@ deduction rules, lexical entries, and constants and reports every mutant
 the tests fail to reject.
 """
 
-from quivers.testing.cache import ResultCache, code_digest, declaration_digest
-from quivers.testing.generators import GenerationError, Generator, generator_for
+from quivers.testing.cache import (
+    CACHE_REVISION,
+    RUNNER_PREFIX,
+    ResultCache,
+    code_digest,
+    declaration_digest,
+)
+from quivers.testing.generators import (
+    BoolGenerator,
+    FamilyGenerator,
+    GenerationError,
+    Generator,
+    IntGenerator,
+    ListedGenerator,
+    ProductGenerator,
+    RealGenerator,
+    StringGenerator,
+    UnitGenerator,
+    generator_for,
+)
+from quivers.testing.mutation import (
+    Mutant,
+    MutantStatus,
+    MutationReport,
+    OPERATORS,
+    Operator,
+    mutants_of,
+    mutate_module,
+)
 from quivers.testing.runner import (
     CheckedModule,
     ExpectationResult,
@@ -30,30 +57,67 @@ from quivers.testing.runner import (
     run_test,
     settings_of,
 )
-from quivers.testing.terms import RunSettings, TermError, TermEvaluator
-from quivers.testing.values import canonical, read_value, render
+from quivers.testing.terms import (
+    RunSettings,
+    TermError,
+    TermEvaluator,
+    values_equal,
+)
+from quivers.testing.values import (
+    Canonical,
+    Constructed,
+    MachineValue,
+    TestValue,
+    UnreadableValue,
+    canonical,
+    read_value,
+    render,
+    to_json,
+)
 
 __all__ = [
+    "BoolGenerator",
+    "CACHE_REVISION",
+    "Canonical",
     "CheckedModule",
+    "Constructed",
     "ExpectationResult",
+    "FamilyGenerator",
     "GenerationError",
     "Generator",
+    "IntGenerator",
+    "ListedGenerator",
+    "MachineValue",
     "ModuleReport",
+    "Mutant",
+    "MutantStatus",
+    "MutationReport",
+    "OPERATORS",
+    "Operator",
+    "ProductGenerator",
+    "RUNNER_PREFIX",
+    "RealGenerator",
     "ResultCache",
     "RunSettings",
     "SourceLoader",
+    "StringGenerator",
     "TermError",
     "TermEvaluator",
     "TestDeclarationError",
     "TestReport",
     "TestResult",
     "TestSettings",
+    "TestValue",
+    "UnitGenerator",
+    "UnreadableValue",
     "canonical",
     "check_module",
     "code_digest",
     "declaration_digest",
     "discover",
     "generator_for",
+    "mutants_of",
+    "mutate_module",
     "read_value",
     "register_source_loader",
     "render",
@@ -61,4 +125,6 @@ __all__ = [
     "run_paths",
     "run_test",
     "settings_of",
+    "to_json",
+    "values_equal",
 ]

@@ -40,7 +40,7 @@ import torch
 from quivers._positions import depends_on_position
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import LOG_WEIGHT, tensor_shape
-from quivers.qiec.exact import (
+from quivers.core.exact import (
     NOMINAL_DTYPE,
     InexactOperation,
     RationalTensor,
@@ -62,7 +62,7 @@ type NumberKind = Literal["real", "integer", "truth"]
 type RealDtype = Literal["float16", "bfloat16", "float32", "float64", "rational"]
 """The representations a run may carry its real numbers in: a floating
 dtype, or ``"rational"`` for exact rational numbers
-(`quivers.qiec.exact.RationalTensor`)."""
+(`quivers.core.exact.RationalTensor`)."""
 
 type Number = torch.Tensor
 """A number of the machine."""
@@ -100,7 +100,7 @@ class NumberDomain(QiecModel):
     An exact domain (``real="rational"``) carries ``Real`` and ``LogWeight``
     values as exact rational tensors on the CPU, so a run either computes
     them exactly or refuses the first operation the rationals are not
-    closed under (`quivers.qiec.exact`).
+    closed under (`quivers.core.exact`).
 
     Parameters
     ----------

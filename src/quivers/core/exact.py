@@ -1453,6 +1453,7 @@ def exact_value(value: torch.Tensor) -> HostRational:
 
 __all__ = [
     "Entries",
+    "ExactInput",
     "ExactScalar",
     "HostRational",
     "InexactOperation",

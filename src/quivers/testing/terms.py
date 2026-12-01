@@ -30,7 +30,6 @@ from typing import TypeIs, get_args
 
 import didactic.api as dx
 
-from quivers._values import HeldValue
 
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprBinOp,
@@ -48,7 +47,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.entries import HostValue, entry_points, invoke_entry
 from quivers.qiec.evaluator import RuntimeConstructor
-from quivers.qiec.exact import decimal_fraction
+from quivers.core.exact import decimal_fraction
 from quivers.qiec.execution import (
     ExecutionFailure,
     parse_static_arguments,
@@ -67,7 +66,7 @@ from quivers.qiec.types import (
     TypeApplication,
     TypeExpr,
 )
-from quivers.testing.values import TestValue, read_value
+from quivers.testing.values import MachineValue, TestValue, _machine_held, read_value
 
 type Number = Fraction | int | float
 """A number a test computes with."""
@@ -574,7 +573,7 @@ class TermEvaluator:
                 term.line,
                 term.col,
             ) from failure
-        return read_value(result.value)
+        return read_value(_machine_held(result.value))
 
     def _run_program(
         self,
@@ -635,7 +634,7 @@ class TermEvaluator:
                 term.line,
                 term.col,
             ) from failure
-        return read_value(run.value)
+        return read_value(_machine_held(run.value))
 
     def _host_argument(self, value: TestValue) -> TestValue:
         """A test value as a floating run takes it.
@@ -787,7 +786,7 @@ class TermEvaluator:
 
     def machine_field(
         self, value: TestValue, type_: TypeExpr, term: LetExprNode | None
-    ) -> HeldValue:
+    ) -> MachineValue:
         """A field value as the machine holds it in a data value.
 
         Parameters
@@ -801,11 +800,11 @@ class TermEvaluator:
 
         Returns
         -------
-        HeldValue
+        MachineValue
             The value converted by the field's type into the run's numbers.
         """
         converted = self.machine_argument(value, type_, term)
-        return machine_value(type_, converted, self.settings.numbers)
+        return _machine_held(machine_value(type_, converted, self.settings.numbers))
 
     def family_type(
         self,
@@ -933,7 +932,7 @@ def values_equal(left: TestValue, right: TestValue) -> bool:
         ):
             return False
         return all(
-            values_equal(read_value(a), read_value(b))
+            values_equal(read_value(_machine_held(a)), read_value(_machine_held(b)))
             for a, b in zip(left.fields, right.fields, strict=True)
         )
     if isinstance(left, tuple) and isinstance(right, tuple):

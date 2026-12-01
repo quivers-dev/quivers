@@ -186,4 +186,4 @@ def main(args: argparse.Namespace) -> int:
     return 0 if report.ok else 1
 
 
-__all__ = ["main"]
+__all__: list[str] = []

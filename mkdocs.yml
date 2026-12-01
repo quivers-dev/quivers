@@ -334,7 +334,8 @@ nav:
     - Core:
       - Overview: api/core/objects.md
       - Algebras: api/core/algebras.md
-      - Rational algebra: api/core/rational.md
+      - Rational algebra: api/core/rationals.md
+      - Exact numbers: api/core/exact.md
       - Laws: api/core/laws.md
       - Spanning trees: api/core/spanning.md
       - Carriers: api/core/carriers.md
@@ -568,7 +569,6 @@ nav:
       - Families: api/qiec/families.md
       - Primitives: api/qiec/primitives.md
       - Numbers: api/qiec/numbers.md
-      - Exact numbers: api/qiec/exact.md
       - Scopes: api/qiec/scope.md
       - Distributions: api/qiec/distributions.md
       - Reference families: api/qiec/reference_families.md

@@ -2,7 +2,7 @@
 
 `RationalAlgebra` is the semiring ``(ℚ, +, ·, 0, 1)`` of the algebra
 hierarchy whose elements are exact: every operation takes and returns
-[`RationalTensor`][quivers.qiec.exact.RationalTensor] values, whose sums,
+[`RationalTensor`][quivers.core.exact.RationalTensor] values, whose sums,
 products, differences, and quotients carry no rounding. A finite model
 composed in it (a chain of stochastic matrices, the sum over the worlds of a
 finite enumeration) yields the exact rational its float counterpart only
@@ -10,7 +10,7 @@ approximates, which is what makes an expected value statable exactly in a
 test.
 
 An operand that is not already rational enters by the reading every exact
-computation uses (`quivers.qiec.exact`): integer and truth entries exactly,
+computation uses (`quivers.core.exact`): integer and truth entries exactly,
 and a floating entry as the shortest decimal that rounds to it, so the float
 ``0.1`` is the rational ``1/10``.
 """
@@ -22,7 +22,7 @@ import torch
 
 from quivers.core.algebras import RealAlgebra, _GOLAN, _UNITAL_TESTS
 from quivers.core.laws import Proved
-from quivers.qiec.exact import RationalTensor, entries_of, exact_scalar
+from quivers.core.exact import RationalTensor, entries_of, exact_scalar
 
 
 def as_rational(t: torch.Tensor) -> RationalTensor:
@@ -40,7 +40,7 @@ def as_rational(t: torch.Tensor) -> RationalTensor:
 
     Raises
     ------
-    quivers.qiec.exact.InexactOperation
+    quivers.core.exact.InexactOperation
         If a floating entry is infinite or not a number, which no rational
         is.
     """

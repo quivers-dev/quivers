@@ -18,7 +18,7 @@ import pytest
 import torch
 
 from quivers.dsl import Compiler, parse
-from quivers.qiec.exact import (
+from quivers.core.exact import (
     NOT_CLOSED,
     InexactOperation,
     RationalTensor,

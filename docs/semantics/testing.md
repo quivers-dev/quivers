@@ -9,7 +9,7 @@ line are in the [language reference](../reference/qvr/testing.md).
 A run of the reference machine carries its numbers in a *number domain*
 ([`NumberDomain`][quivers.qiec.numbers.NumberDomain]). A floating domain holds every `Real` and
 `LogWeight` as a tensor of a floating dtype. The exact domain holds them as rational tensors
-([`RationalTensor`][quivers.qiec.exact.RationalTensor]), whose entries are elements of the
+([`RationalTensor`][quivers.core.exact.RationalTensor]), whose entries are elements of the
 [field of rational numbers](https://en.wikipedia.org/wiki/Rational_number) $\mathbb Q$. `Int` and
 `Bool` values are exact in every domain and are the same in both.
 
@@ -23,8 +23,8 @@ domain $D$. For each tensor operation $f$ the exact domain does one of two thing
   products, and every structural operation (indexing, gathering, stacking, concatenation,
   reshaping, transposition);
 - otherwise it stops the run with
-  [`InexactOperation`][quivers.qiec.exact.InexactOperation] naming $f$. The operations $\mathbb Q$
-  is not closed under ([`NOT_CLOSED`][quivers.qiec.exact.NOT_CLOSED]) include `exp`, `log`,
+  [`InexactOperation`][quivers.core.exact.InexactOperation] naming $f$. The operations $\mathbb Q$
+  is not closed under ([`NOT_CLOSED`][quivers.core.exact.NOT_CLOSED]) include `exp`, `log`,
   `sqrt`, the trigonometric and hyperbolic functions, `erf`, `lgamma`, `sigmoid`, `softplus`,
   `softmax`, `logsumexp`, and the Cholesky factor. An operation in neither set is refused because
   no exact implementation is declared for it.
@@ -40,7 +40,7 @@ $10^{-12}$.
 
 Where a number enters an exact run it is read exactly. An integer or truth value is the integer it
 is. A host float is the *shortest decimal that rounds to it*
-([`decimal_fraction`][quivers.qiec.exact.decimal_fraction]): the literal `0.1` is
+([`decimal_fraction`][quivers.core.exact.decimal_fraction]): the literal `0.1` is
 $\tfrac{1}{10}$, not the binary fraction nearest to it. This is the decimal as written for every
 literal of at most fifteen significant digits. A floating tensor met *inside* an exact run carries
 no record of how it was rounded, so it is admitted only when each entry is an integer, which a
@@ -49,7 +49,7 @@ a float is refused inside a run; a report rounds it to the nearest float only at
 
 ## The rational semiring
 
-[`RationalAlgebra`][quivers.core.rational.RationalAlgebra] is the semiring
+[`RationalAlgebra`][quivers.core.rationals.RationalAlgebra] is the semiring
 $(\mathbb Q, +, \cdot, 0, 1)$ of the [algebra hierarchy](algebras.md), a field and so a semifield
 and a ring ([proof](algebras.md#proof-rational)). Its operations take and return rational tensors.
 An operand that is not rational is read as above, so composing stochastic matrices in it

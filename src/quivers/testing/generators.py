@@ -51,7 +51,7 @@ from quivers.qiec.types import (
 )
 from quivers.qiec.canonical import LOG_WEIGHT
 from quivers.testing.terms import TermEvaluator, type_argument, values_equal
-from quivers.testing.values import TestValue, read_value
+from quivers.testing.values import TestValue, _machine_held, read_value
 
 
 class GenerationError(ValueError):
@@ -799,7 +799,7 @@ class FamilyGenerator:
             raise GenerationError(
                 f"{self.arbitrary.name} failed: {failure.diagnostic.message}"
             ) from failure
-        return read_value(result.value)
+        return read_value(_machine_held(result.value))
 
     def shrink(self, value: TestValue) -> Iterator[TestValue]:
         """Subterms of the same type, then each field shrunk.
@@ -829,14 +829,18 @@ class FamilyGenerator:
             zip(value.fields, generators, strict=True)
         ):
             current = (
-                field if isinstance(field, RuntimeConstructor) else read_value(field)
+                field
+                if isinstance(field, RuntimeConstructor)
+                else read_value(_machine_held(field))
             )
             candidates = (
                 self.shrink(current) if generator is None else generator.shrink(current)
             )
             for smaller in candidates:
                 fields = [
-                    item if isinstance(item, RuntimeConstructor) else read_value(item)
+                    item
+                    if isinstance(item, RuntimeConstructor)
+                    else read_value(_machine_held(item))
                     for item in value.fields
                 ]
                 fields[position] = smaller

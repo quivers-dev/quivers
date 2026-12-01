@@ -24,7 +24,7 @@ import torch
 
 from quivers._values import HeldValue
 from quivers.qiec.evaluator import RuntimeConstructor
-from quivers.qiec.exact import RationalTensor
+from quivers.core.exact import RationalTensor
 from quivers.qiec.identifiers import ConstructorId
 from quivers.qiec.numbers import host_value
 
@@ -32,6 +32,10 @@ type TestValue = (
     Fraction | int | float | bool | str | RuntimeConstructor | tuple["TestValue", ...]
 )
 """A host value a test term evaluates to."""
+
+type MachineValue = torch.Tensor | TestValue
+"""A value as the machine holds it: a tensor for a number or tensor of
+numbers, and the host form of every other value."""
 
 type Canonical = (
     Fraction | int | float | bool | str | Constructed | tuple["Canonical", ...]
@@ -58,12 +62,40 @@ class UnreadableValue(TypeError):
     """A machine value with no host form a test can compare."""
 
 
-def read_value(value: HeldValue) -> TestValue:
-    """A machine result read as a test value.
+def _machine_held(value: HeldValue) -> MachineValue:
+    """Narrow a value the machine holds to the forms a test reads.
 
     Parameters
     ----------
     value : HeldValue
+        A run's result or a data value's field.
+
+    Returns
+    -------
+    MachineValue
+        The value itself.
+
+    Raises
+    ------
+    UnreadableValue
+        If it is none of a tensor, a number, a string, a tuple, or a data
+        value.
+    """
+    if isinstance(
+        value, torch.Tensor | RuntimeConstructor | bool | int | float | str | Fraction
+    ):
+        return value
+    if isinstance(value, tuple):
+        return tuple(read_value(_machine_held(item)) for item in value)
+    raise UnreadableValue(f"a test cannot read the value {value!r}")
+
+
+def read_value(value: MachineValue) -> TestValue:
+    """A machine result read as a test value.
+
+    Parameters
+    ----------
+    value : MachineValue
         A value the machine returned, or a host value.
 
     Returns
@@ -83,9 +115,7 @@ def read_value(value: HeldValue) -> TestValue:
         return value
     if isinstance(value, torch.Tensor):
         return _host(host_value(value))
-    if isinstance(value, tuple):
-        return tuple(read_value(item) for item in value)
-    raise UnreadableValue(f"a test cannot read the value {value!r}")
+    return tuple(read_value(item) for item in value)
 
 
 def _host(value: HeldValue) -> TestValue:
@@ -155,7 +185,7 @@ def _field_value(value: HeldValue) -> TestValue:
     """
     if isinstance(value, RationalTensor):
         return _host(value.exact())
-    return read_value(value)
+    return read_value(_machine_held(value))
 
 
 def render(value: Canonical) -> str:
@@ -222,6 +252,7 @@ def to_json(
 
 
 __all__ = [
+    "MachineValue",
     "Canonical",
     "Constructed",
     "TestValue",

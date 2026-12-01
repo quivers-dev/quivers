@@ -309,4 +309,4 @@ for mutant in mutation.survivors:
 [`MutationReport`][quivers.testing.mutation.MutationReport]. A run of one computation in the exact
 domain passes [`NumberDomain.exact()`][quivers.qiec.numbers.NumberDomain.exact] to
 [`run_named`][quivers.qiec.execution.run_named], whose real results are then
-[`RationalTensor`][quivers.qiec.exact.RationalTensor] values.
+[`RationalTensor`][quivers.core.exact.RationalTensor] values.

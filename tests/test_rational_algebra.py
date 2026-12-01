@@ -9,8 +9,8 @@ import pytest
 import torch
 
 from quivers.core.algebras import REAL, RealAlgebra, Ring, Semifield, Semiring
-from quivers.core.rational import RATIONAL, RationalAlgebra, as_rational
-from quivers.qiec.exact import RationalTensor, exact_value, rational
+from quivers.core.rationals import RATIONAL, RationalAlgebra, as_rational
+from quivers.core.exact import RationalTensor, exact_value, rational
 
 SAMPLE = (Fraction(0), Fraction(1), Fraction(-2, 3), Fraction(5, 7), Fraction(1, 10))
 """The elements every law is checked on, all pairs and triples: 125 triples."""
