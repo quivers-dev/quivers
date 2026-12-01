@@ -585,6 +585,7 @@ nav:
       - Family spelling: api/transpile/family_spelling.md
       - Renderer registry: api/transpile/renderer_registry.md
       - Renderers: api/transpile/renderers.md
+      - Index maps: api/transpile/axis_layout.md
     - Indexed Effect Core:
       - Overview: api/qiec/index.md
       - Identifiers: api/qiec/identifiers.md
@@ -620,6 +621,8 @@ nav:
       - Structural runtime: api/qiec/structural_runtime.md
       - Entry points: api/qiec/entries.md
       - Content hashes: api/qiec/content_hash.md
+      - Finite axes: api/qiec/axes.md
+      - Labeled data: api/qiec/axis_data.md
       - Typed holes: api/qiec/holes.md
       - Hole goals: api/qiec/goals.md
       - Structure declarations: api/qiec/structures.md
