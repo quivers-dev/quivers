@@ -99,6 +99,9 @@ from quivers.dsl.modules.resolve import (
 from quivers.dsl.parser._registry import NameUse, NameView, _Tree
 from quivers.dsl.parser.core import walk_statements
 from quivers.dsl.parser.object_terms import walk_syntax_equations
+from quivers.dsl.ast_nodes.notation import NotationDecl, OpenNotationDecl
+from quivers.dsl.notation.scoping import ModuleNotations, _scope_quotations
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.parser.qiec import _walk_type
 from quivers.dsl.parser.scopes import FileNames, Region
 from quivers.dsl.parser.scopes import top_level_statements as top_level
@@ -814,6 +817,7 @@ class ModuleSystem:
         self.laws: list[LawObligation] = []
         self.tests: tuple[TestDecl, ...] = ()
         self._solved: dict[str, ModuleIdentity] = {}
+        self._region_active: dict[RegionRef, tuple[str, ...]] = {}
         self._solutions: dict[ModuleIdentity, dict[str, QiecTypeExpr]] = {}
         self._binder_skolems: dict[ModuleIdentity, dict[str, QiecTypeExpr]] = {}
         self._template_stack: list[AppliedModule] = []
@@ -2937,6 +2941,7 @@ class ModuleSystem:
         mode: Mode,
         out: list[Statement],
         emitted: set[ModuleIdentity],
+        active: tuple[str, ...] | None = None,
     ) -> None:
         """Emit a region instance's declarations, and the instances it needs.
 
@@ -2950,6 +2955,11 @@ class ModuleSystem:
             Receives the statements, each instance before its first use.
         emitted : set[ModuleIdentity]
             The instances already emitted into ``out``.
+        active : tuple[str, ...] | None
+            The notations active around the region (``open notation`` is
+            lexically scoped: a body sees what is open where the module is
+            declared, and its own opens end with it); those recorded at the
+            region's declaration when omitted.
 
         Raises
         ------
@@ -2959,22 +2969,28 @@ class ModuleSystem:
         if context.identity in emitted:
             return
         emitted.add(context.identity)
+        if active is None:
+            active = self._region_active.get(context.region, ())
         info = self.info(context.region)
         if info is not None and info.kind == "signature":
             return
         if info is not None and info.kind == "template":
-            self._emit_template(context, mode, out, emitted)
+            self._emit_template(context, mode, out, emitted, active)
             return
         tree = self.tree(context.region)
         chunk: list[tuple[int, str]] = []
         for index, vid in enumerate(self.statements(context.region)):
             if self.is_module_language(context.region, vid):
-                self._flush(context, mode, tuple(chunk), out, emitted)
+                active = self._flush(context, mode, tuple(chunk), out, emitted, active)
                 chunk = []
-                self._emit_nested(context, _unwrap(tree, vid), mode, out, emitted)
+                self._emit_nested(
+                    context, _unwrap(tree, vid), mode, out, emitted, active
+                )
             else:
                 chunk.append((index, vid))
-        self._flush(context, mode, tuple(chunk), out, emitted)
+        active = self._flush(context, mode, tuple(chunk), out, emitted, active)
+        if context.identity == self.root and mode == "runtime":
+            self.tests = tuple(_scoped_test(test, active) for test in self.tests)
 
     def _flush(
         self,
@@ -2983,19 +2999,79 @@ class ModuleSystem:
         chunk: tuple[tuple[int, str], ...],
         out: list[Statement],
         emitted: set[ModuleIdentity],
-    ) -> None:
-        """Walk and emit a run of ordinary statements of a region instance."""
+        active: tuple[str, ...],
+    ) -> tuple[str, ...]:
+        """Walk and emit a run of ordinary statements of a region instance.
+
+        Returns the notations active after the run.
+        """
         if not chunk:
-            return
+            return active
         is_root = context.identity == self.root
         for statement in self.walk_region(context, mode, chunk):
             if isinstance(statement, MODULE_STATEMENT_TYPES):
                 continue
             if isinstance(statement, ExportDecl) and not is_root:
                 continue
-            specialized = self.specialize(statement, context, mode, out, emitted)
+            scoped, active = self._scope_notation(statement, context, active)
+            if scoped is None:
+                continue
+            specialized = self.specialize(scoped, context, mode, out, emitted)
             self.check_markers(specialized, context)
             out.append(specialized)
+        return active
+
+    def _notation_resolvers(self, context: Context) -> tuple[ModuleNotations, ...]:
+        """Who resolves notation references in a region: it, then its file."""
+        interfaces = {
+            identity: self.graph.checked[identity].interface for identity in self.graph.order
+        }
+        region = self.checked(context.region).with_(module_identity=context.identity)
+        resolvers = [ModuleNotations(region, interfaces, self.root)]
+        if context.region.vid:
+            resolvers.append(
+                ModuleNotations(
+                    self.graph.checked[context.region.file], interfaces, self.root
+                )
+            )
+        return tuple(resolvers)
+
+    def _scope_notation(
+        self, statement: Statement, context: Context, active: tuple[str, ...]
+    ) -> tuple[Statement | None, tuple[str, ...]]:
+        """Scope one statement's notation: opens, relations, quotations.
+
+        Returns the scoped statement (``None`` for an ``open notation`` that
+        only a region other than the root file's own scope holds) and the
+        notations active after it.
+        """
+        if isinstance(statement, OpenNotationDecl):
+            found: tuple[str, ...] | None = None
+            errors: list[QiecDiagnosticError] = []
+            for resolver in self._notation_resolvers(context):
+                try:
+                    found = resolver.resolve(statement.target, statement.line, statement.col)
+                    break
+                except QiecDiagnosticError as error:
+                    errors.append(error)
+            if found is None:
+                raise errors[0]
+            active = (*active, *(name for name in found if name not in active))
+            if context.identity != self.root:
+                return None, active
+            return statement.with_(notations=found), active
+        if isinstance(statement, NotationDecl):
+            resolver = self._notation_resolvers(context)[0]
+            return (
+                statement.with_(
+                    relations=tuple(
+                        resolver.relation(statement, relation)
+                        for relation in statement.relations
+                    )
+                ),
+                active,
+            )
+        return _scoped_statement(statement, active), active
 
     def _emit_nested(
         self,
@@ -3004,6 +3080,7 @@ class ModuleSystem:
         mode: Mode,
         out: list[Statement],
         emitted: set[ModuleIdentity],
+        active: tuple[str, ...] = (),
     ) -> None:
         """Emit what one module-language statement of a region contributes."""
         tree = self.tree(context.region)
@@ -3038,6 +3115,9 @@ class ModuleSystem:
                 location,
             )
         identity = NestedModule(parent=context.identity, name=name)
+        declared = self.child(context.region, name)
+        if declared is not None:
+            self._region_active.setdefault(declared, active)
         if kind == "signature_decl":
             if mode == "checking":
                 self.signature(identity)
@@ -3049,7 +3129,7 @@ class ModuleSystem:
                     self.parameter_signature(
                         ParameterModule(functor=identity, name=parameter.name)
                     )
-                self.emit(self.context(identity), mode, out, emitted)
+                self.emit(self.context(identity), mode, out, emitted, active)
             return
         if kind != "module_decl":
             return
@@ -3061,11 +3141,11 @@ class ModuleSystem:
                     self.parameter_signature(
                         ParameterModule(functor=identity, name=parameter.name)
                     )
-                self.emit(self.context(identity), mode, out, emitted)
+                self.emit(self.context(identity), mode, out, emitted, active)
             return
         value = self.value(identity)
         if tree.field(vid, "definition") is None:
-            self.emit(self.context(identity), mode, out, emitted)
+            self.emit(self.context(identity), mode, out, emitted, active)
         self.emit_value(value.identity, mode, out, emitted)
 
     def emit_value(
@@ -3109,6 +3189,7 @@ class ModuleSystem:
         mode: Mode,
         out: list[Statement],
         emitted: set[ModuleIdentity],
+        active: tuple[str, ...],
     ) -> None:
         """Emit one specialization of a computation with module parameters."""
         info = self.info(context.region)
@@ -3136,7 +3217,10 @@ class ModuleSystem:
                 statement = statement.with_(module_parameters=())
                 if solution:
                     statement = _solve_binders(statement, solution)
-            specialized = self.specialize(statement, context, mode, out, emitted)
+            scoped, _ = self._scope_notation(statement, context, active)
+            if scoped is None:
+                continue
+            specialized = self.specialize(scoped, context, mode, out, emitted)
             self.check_markers(specialized, context)
             out.append(specialized)
 
@@ -4501,3 +4585,19 @@ def _surface_environment(statement: Statement) -> dict[str, QiecTypeExpr]:
                 found.setdefault(binder.name, node.value.type_expr)
         stack.extend(ast_children(node))
     return found
+
+
+def _scoped_statement(statement: Statement, active: tuple[str, ...]) -> Statement:
+    """A statement with the active notations recorded on its quotations."""
+    result = _scope_quotations(statement, active)
+    if not isinstance(result, Statement):
+        raise TypeError("scoping a statement's quotations keeps a statement")
+    return result
+
+
+def _scoped_test(test: TestDecl, active: tuple[str, ...]) -> TestDecl:
+    """A test with the active notations recorded on its quotations."""
+    result = _scope_quotations(test, active)
+    if not isinstance(result, TestDecl):
+        raise TypeError("scoping a test's quotations keeps a test")
+    return result

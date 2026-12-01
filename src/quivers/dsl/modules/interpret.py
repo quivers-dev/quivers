@@ -49,7 +49,11 @@ from quivers.dsl.modules.resolve import CheckedModule, Symbol
 from quivers.dsl.parser._registry import NameUse, NameView
 from quivers.dsl.ast_nodes.notation import OpenNotationDecl
 from quivers.dsl.notation.elaborate import has_notation_surface
-from quivers.dsl.notation.scoping import ModuleNotations, scope_module_notation
+from quivers.dsl.notation.scoping import (
+    ModuleNotations,
+    root_spellings,
+    scope_module_notation,
+)
 from quivers.dsl.parser.core import walk_tree
 from quivers.qiec.names import member_name
 
@@ -424,6 +428,9 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
             statements.append(statement)
         if is_root:
             tests = walked.tests
+    spellings = root_spellings(statements, graph.checked[graph.root])
+    if spellings is not None:
+        statements.append(spellings)
     return FlatProgram(
         module=Module(statements=tuple(statements), tests=tests),
         root=graph.root,
@@ -438,18 +445,13 @@ def _assemble(
     phase_one: frozenset[ModuleIdentity],
     interfaces: dict[ModuleIdentity, ModuleInterface],
 ) -> list[Statement]:
-    """Concatenate the files' statements of an elaborated program."""
+    """Concatenate the files' statements of an elaborated program.
+
+    Elaboration has already scoped each region's notation lexically.
+    """
     statements: list[Statement] = []
     for identity, emitted in files:
-        walked = Module(statements=tuple(emitted))
-        if has_notation_surface(walked):
-            scoped, _ = scope_module_notation(
-                walked.statements,
-                (),
-                ModuleNotations(graph.checked[identity], interfaces, graph.root),
-            )
-            walked = walked.with_(statements=scoped)
-        for statement in walked.statements:
+        for statement in emitted:
             if identity in phase_one:
                 if isinstance(
                     statement, QiecComputationDecl | QiecFamilyDecl | QiecIndexDecl
