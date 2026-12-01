@@ -6,10 +6,9 @@ import panproto
 import pytest
 
 from quivers.gat import (
-    Derivable,
+    Assumed,
     Discharged,
     MorphismRecord,
-    Refused,
     ViewRefused,
     check_view,
     compose_morphisms,
@@ -43,30 +42,48 @@ def test_a_renaming_into_a_monoid_discharges_every_law_by_its_axiom() -> None:
         assert obligation.witness.axiom == obligation.equation
 
 
-def test_a_view_that_breaks_an_equation_is_refused_with_its_image() -> None:
-    """Subtraction has a right unit but no left unit and is not associative."""
-    target = (
+def _subtraction(*laws: tuple[str, str, str]) -> panproto.Theory:
+    builder = (
         panproto.TheoryBuilder("Target")
         .sort("N")
         .op("sub", ["N", "N"], "N", input_names=["a", "b"])
         .op("zero", [], "N")
-        .eq("right_identity", "sub(x, zero())", "x")
-        .build()
     )
-    check = check_view(_rename("subtractive", "sub", "zero"), monoid(), target)
+    for name, lhs, rhs in laws:
+        builder = builder.eq(name, lhs, rhs)
+    return builder.build()
+
+
+def test_a_view_that_breaks_an_equation_is_refused_with_its_image() -> None:
+    """Into a theory with no laws, no monoid law has an image that holds."""
+    check = check_view(_rename("subtractive", "sub", "zero"), monoid(), _subtraction())
     assert check.status == "failed"
-    by_name = {o.equation: o for o in check.obligations}
-    assert isinstance(by_name["right_identity"], Discharged)
-    refused = by_name["left_identity"]
-    assert isinstance(refused, Refused)
+    assert [o.equation for o in check.refused()] == [
+        "associativity",
+        "left_identity",
+        "right_identity",
+    ]
+    refused = check.refused()[1]
     assert refused.lhs == "mul(e(), x)"
+    assert refused.rhs == "x"
     assert refused.image_lhs == "sub(zero(), x)"
     assert refused.image_rhs == "x"
-    assert {o.equation for o in check.refused()} == {"associativity", "left_identity"}
 
 
-def test_a_derived_term_assignment_is_checked_and_witnessed() -> None:
-    """``twice`` sent to ``mul(x, x)``: its law follows from the unit law instance."""
+def test_an_undecided_law_is_assumed_and_never_passed() -> None:
+    """Undirected laws used both ways may not decide; the view is then incomplete."""
+    target = _subtraction(("right_identity", "sub(x, zero())", "x"))
+    check = check_view(_rename("subtractive", "sub", "zero"), monoid(), target)
+    assert check.status == "incomplete"
+    by_name = {o.equation: o for o in check.obligations}
+    assert isinstance(by_name["right_identity"], Discharged)
+    assert [o.equation for o in check.assumed()] == ["associativity", "left_identity"]
+    assumed = check.assumed()[1]
+    assert assumed.image_lhs == "sub(zero(), x)"
+    assert "preservation unknown" in assumed.reason
+
+
+def _pointed_doubling() -> tuple[panproto.Theory, MorphismRecord]:
     domain = (
         panproto.TheoryBuilder("Pointed")
         .sort("M")
@@ -83,12 +100,36 @@ def test_a_derived_term_assignment_is_checked_and_witnessed() -> None:
         op_renames={"e": "e"},
         derived_terms={"twice": "mul(x, x)"},
     )
-    check = check_view(view, domain, monoid())
+    return domain, view
+
+
+def test_a_derived_term_law_is_discharged_by_rewriting() -> None:
+    """``twice`` sent to ``mul(x, x)``: ``mul(e(), e())`` rewrites to ``e()``."""
+    domain, view = _pointed_doubling()
+    codomain = (
+        panproto.TheoryBuilder("Monoid")
+        .sort("M")
+        .op("mul", ["M", "M"], "M", input_names=["a", "b"])
+        .op("e", [], "M")
+        .directed_eq("left_unit", "mul(e(), x)", "x", "x")
+        .build()
+    )
+    check = check_view(view, domain, codomain)
     (obligation,) = check.obligations
+    assert isinstance(obligation, Discharged)
     assert obligation.image_lhs == "mul(e(), e())"
     assert obligation.image_rhs == "e()"
-    assert isinstance(obligation, Derivable | Discharged)
+    assert obligation.witness.witness_kind == "transitivity"
+    assert obligation.witness.is_certified
     assert check.status == "passed"
+
+
+def test_the_same_derived_term_law_is_assumed_under_undirected_laws() -> None:
+    domain, view = _pointed_doubling()
+    check = check_view(view, domain, monoid())
+    (obligation,) = check.obligations
+    assert isinstance(obligation, Assumed)
+    assert check.status == "incomplete"
 
 
 def test_an_ill_typed_derived_term_refuses_the_view() -> None:

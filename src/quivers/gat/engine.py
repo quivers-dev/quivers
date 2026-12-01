@@ -337,6 +337,34 @@ def _canonical(value: Json) -> str:
     return json.dumps(value, sort_keys=True)
 
 
+def _kind(
+    error: panproto.CompositionError | panproto.MorphismError | panproto.ModelError,
+) -> str:
+    """The variant name of a structured panproto refusal.
+
+    Parameters
+    ----------
+    error : panproto.CompositionError or panproto.MorphismError or panproto.ModelError
+        The refusal.
+
+    Returns
+    -------
+    str
+        Its snake_case variant name.
+
+    Raises
+    ------
+    ValueError
+        If panproto raised the refusal without a variant name, so that it
+        cannot be typed.
+    """
+    if error.kind is None:
+        raise ValueError(
+            f"panproto raised {type(error).__name__} without a variant: {error}"
+        )
+    return error.kind
+
+
 def render_term(term: Json) -> str:
     """Render a serialized GAT term in the theory-DSL term syntax.
 
@@ -604,7 +632,7 @@ def check_view(
     try:
         panproto.check_morphism(native, _without_equations(domain), codomain)
     except panproto.MorphismError as error:
-        raise ViewRefused(error.kind, str(error)) from error
+        raise ViewRefused(_kind(error), str(error)) from error
     obligations: list[Obligation] = []
     for equation in domain.eqs:
         obligations.append(_obligation(native, domain, codomain, equation))
@@ -650,7 +678,7 @@ def _obligation(
             native, _with_one_equation(domain, equation), codomain
         )
     except panproto.MorphismError as error:
-        if error.kind == "equation_preservation_unknown":
+        if _kind(error) == "equation_preservation_unknown":
             return Assumed(
                 equation=name,
                 lhs=lhs,
@@ -659,7 +687,7 @@ def _obligation(
                 image_rhs=image_rhs,
                 reason=str(error),
             )
-        if error.kind == "equation_not_preserved":
+        if _kind(error) == "equation_not_preserved":
             return Refused(
                 equation=name,
                 lhs=lhs,
@@ -668,7 +696,7 @@ def _obligation(
                 image_rhs=image_rhs,
                 reason=str(error),
             )
-        raise ViewRefused(error.kind, str(error)) from error
+        raise ViewRefused(_kind(error), str(error)) from error
     (witness,) = witnesses
     record = witness_record(witness)
     if record.is_certified:
@@ -719,7 +747,7 @@ def compose_morphisms(
             morphism_to_panproto(second), middle
         )
     except panproto.MorphismError as error:
-        raise ViewRefused(error.kind, str(error)) from error
+        raise ViewRefused(_kind(error), str(error)) from error
     return morphism_record(composite)
 
 
@@ -1178,7 +1206,7 @@ def _compose(
         )
     except panproto.CompositionError as error:
         raise CompositionRefused(
-            conflict_record(error.kind, error.detail), str(error)
+            conflict_record(_kind(error), error.detail), str(error)
         ) from error
     return composed_record(composition, diagram.labels)
 
@@ -1673,7 +1701,7 @@ def model_record(model: panproto.Model, theory: panproto.Theory) -> FiniteModel:
                 )
             )
     except panproto.ModelError as error:
-        raise ModelRefused(error.kind, str(error)) from error
+        raise ModelRefused(_kind(error), str(error)) from error
     return FiniteModel(
         theory=model.theory_name,
         carriers=tuple(
@@ -1757,7 +1785,7 @@ def reduct_model(
             morphism_to_panproto(morphism), domain, model_native(model)
         )
     except panproto.ModelError as error:
-        raise ModelRefused(error.kind, str(error)) from error
+        raise ModelRefused(_kind(error), str(error)) from error
     return model_record(reduct, domain)
 
 
@@ -1810,7 +1838,7 @@ def sigma_model(
             max_elements,
         )
     except panproto.ModelError as error:
-        raise ModelRefused(error.kind, str(error)) from error
+        raise ModelRefused(_kind(error), str(error)) from error
     return SigmaExtension(
         model=model_record(result.model, codomain),
         unit=tuple(
@@ -1869,7 +1897,7 @@ def pi_model(
             max_elements,
         )
     except panproto.ModelError as error:
-        raise ModelRefused(error.kind, str(error)) from error
+        raise ModelRefused(_kind(error), str(error)) from error
     return model_record(result, codomain)
 
 

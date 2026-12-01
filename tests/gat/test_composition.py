@@ -138,7 +138,13 @@ def test_provenance_is_total_over_every_node() -> None:
         name="j", domain="Base", codomain="Right", sort_map={"M": "M"}
     )
     composed = compose_span(
-        ("base", shared), ("left", left), ("right", right), leg, leg2, result_name="R"
+        ("base", shared),
+        ("left", left),
+        ("right", right),
+        leg,
+        leg2,
+        result_name="R",
+        clash="freshen",
     )
     nodes = {"base": shared, "left": left, "right": right}
     for kind, count in (("sort", "sort_count"), ("op", "op_count"), ("eq", "eq_count")):

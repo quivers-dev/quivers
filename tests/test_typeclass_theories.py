@@ -69,14 +69,16 @@ def test_every_class_composes_with_its_ancestors_laws_by_provenance(
     assert composed.report.name_clash_free
     assert composed.sort_names == ("U",)
     closure = spec.closure()
+    extended = [c for c in closure if any(c in d.extends for d in closure)]
     assert [inclusion.label for inclusion in composed.inclusions] == [
         c.name for c in closure
-    ]
+    ] + [f"{c.name}Signature" for c in extended]
     expected_laws = sorted(law.name for c in closure for law in c.equations)
     assert list(composed.equation_names) == expected_laws
     for cls in closure:
         for law in cls.equations:
             image = composed.provenance.image("eq", cls.name, law.name)
+            assert image is not None
             assert image == law.name
             assert composed.provenance.members("eq", image) == (
                 SymbolRef(node=cls.name, name=law.name),
@@ -95,14 +97,30 @@ def test_monadplus_glues_monad_and_alternative_along_applicative() -> None:
     ]
     assert len(composed.equation_names) == 3 + 2 + 5 + 6 + 3 + 1
     pure_members = {m.node for m in composed.provenance.members("op", "pure")}
-    assert pure_members == {"ThApplicative", "ThMonad", "ThAlternative", "ThMonadPlus"}
+    assert pure_members == {
+        "ThApplicative",
+        "ThMonad",
+        "ThAlternative",
+        "ThMonadPlus",
+        "ThApplicativeSignature",
+        "ThMonadSignature",
+        "ThAlternativeSignature",
+    }
     assert "bind" in composed.op_names and "alt" in composed.op_names
 
 
 def test_traversable_glues_functor_and_foldable_along_the_combinators() -> None:
     composed = ThTraversable.composition()
     universe = {m.node for m in composed.provenance.members("sort", "U")}
-    assert universe == {"ThCombinators", "ThFunctor", "ThFoldable", "ThTraversable"}
+    assert universe == {
+        "ThCombinators",
+        "ThFunctor",
+        "ThFoldable",
+        "ThTraversable",
+        "ThCombinatorsSignature",
+        "ThFunctorSignature",
+        "ThFoldableSignature",
+    }
 
 
 def test_redeclaring_an_inherited_operation_is_refused_with_both_classes() -> None:

@@ -5,10 +5,13 @@ has a `TypeclassTheory` here: the sorts, operations, and laws the class
 introduces, and the classes it extends. `TypeclassTheory.composition`
 builds the class's panproto theory as the
 [colimit](https://ncatlab.org/nlab/show/colimit) of a diagram with one
-node per class in its extension closure, each node holding that class's
-own laws over its ancestors' signature, and one
-[theory inclusion](https://ncatlab.org/nlab/show/morphism+of+theories)
-per extension edge. The colimit is computed by panproto's engine through
+node per class in its extension closure, holding that class's own laws
+over its closure's signature, and one node per extended class, holding
+that class's signature without laws. Each extension is the span of
+[theory inclusions](https://ncatlab.org/nlab/show/morphism+of+theories)
+from the parent's signature into the parent and into the child, so the
+two are glued along exactly what the parent's closure declares. The
+colimit is computed by panproto's engine through
 [`quivers.gat`][quivers.gat] in explicit-identity mode, so two classes
 share a symbol only when the extension edges relate it, and the
 composition's provenance records which class declared each law.
@@ -300,8 +303,73 @@ def _local_theory(spec: TypeclassTheory) -> panproto.Theory:
     CompositionRefused
         If two classes of the closure declare the same name.
     """
+    return _closure_theory(spec, spec.name, spec.equations)
+
+
+@functools.cache
+def _signature_theory(spec: TypeclassTheory) -> panproto.Theory:
+    """Build the signature a class offers the classes that extend it.
+
+    Parameters
+    ----------
+    spec : TypeclassTheory
+        The class.
+
+    Returns
+    -------
+    panproto.Theory
+        The sorts and operations of the class's closure, without laws.
+
+    Raises
+    ------
+    CompositionRefused
+        If two classes of the closure declare the same name.
+    """
+    return _closure_theory(spec, _signature_label(spec), ())
+
+
+def _signature_label(spec: TypeclassTheory) -> str:
+    """The label and theory name of a class's signature node.
+
+    Parameters
+    ----------
+    spec : TypeclassTheory
+        The class.
+
+    Returns
+    -------
+    str
+        ``"<class>Signature"``.
+    """
+    return f"{spec.name}Signature"
+
+
+def _closure_theory(
+    spec: TypeclassTheory, name: str, laws: tuple[LawDecl, ...]
+) -> panproto.Theory:
+    """A theory over a class's closure signature with the given laws.
+
+    Parameters
+    ----------
+    spec : TypeclassTheory
+        The class whose closure gives the signature.
+    name : str
+        The theory's name.
+    laws : tuple of LawDecl
+        Its equations.
+
+    Returns
+    -------
+    panproto.Theory
+        The theory.
+
+    Raises
+    ------
+    CompositionRefused
+        If two classes of the closure declare the same name.
+    """
     declared: dict[tuple[str, str], str] = {}
-    builder = panproto.TheoryBuilder(spec.name)
+    builder = panproto.TheoryBuilder(name)
     for node in _closure(spec):
         for sort in node.sorts:
             _claim(declared, "sort", sort, node.name)
@@ -314,7 +382,7 @@ def _local_theory(spec: TypeclassTheory) -> panproto.Theory:
                 op.output,
                 input_names=[p.name for p in op.inputs],
             )
-    for law in spec.equations:
+    for law in laws:
         builder.eq(law.name, law.lhs, law.rhs)
     return builder.build()
 
@@ -363,6 +431,13 @@ def _claim(
 def _composition(spec: TypeclassTheory) -> ComposedTheory:
     """Compose a class's extension diagram.
 
+    The diagram has a node per class of the closure, holding the class's
+    own laws over its closure's signature, and a node per extended class
+    holding that class's closure signature without laws. Each extension
+    ``P <- X`` is the span ``L_P <- Sig_P -> L_X`` of inclusions, so the
+    classes are glued along exactly the signature ``P`` offers, and every
+    law enters the colimit once, from the class that declared it.
+
     Parameters
     ----------
     spec : TypeclassTheory
@@ -379,18 +454,27 @@ def _composition(spec: TypeclassTheory) -> ComposedTheory:
         If panproto refuses the diagram.
     """
     closure = _closure(spec)
-    nodes = {node.name: _local_theory(node) for node in closure}
-    edges = tuple(
-        DiagramEdge(
-            source=parent.name,
-            target=node.name,
-            morphism=inclusion_by_names(
-                nodes[parent.name], node.name, f"{parent.name}_into_{node.name}"
-            ),
+    nodes: dict[str, panproto.Theory] = {
+        node.name: _local_theory(node) for node in closure
+    }
+    extended = [node for node in closure if any(node in c.extends for c in closure)]
+    for parent in extended:
+        nodes[_signature_label(parent)] = _signature_theory(parent)
+    edges: list[DiagramEdge] = []
+    for parent in extended:
+        label = _signature_label(parent)
+        signature = nodes[label]
+        targets = [parent] + [node for node in closure if parent in node.extends]
+        edges.extend(
+            DiagramEdge(
+                source=label,
+                target=target.name,
+                morphism=inclusion_by_names(
+                    signature, target.name, f"{label}_into_{target.name}"
+                ),
+            )
+            for target in targets
         )
-        for node in closure
-        for parent in node.extends
-    )
     return compose_diagram(
         nodes,
         edges,
