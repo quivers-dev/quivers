@@ -137,7 +137,8 @@ from quivers.qiec import resume_run, run_named
 from quivers.qiec.terms import LiteralValue
 from quivers.qiec.types import INT
 
-module = lower_qvr_to_qiec(parse(source))
+with open("holed.qvr") as file:
+    module = lower_qvr_to_qiec(parse(file.read()))
 stopped = run_named(module, "use", (4,))
 assert stopped.indeterminate
 done = resume_run(stopped, {"helper": LiteralValue(value=10, type=INT)})
