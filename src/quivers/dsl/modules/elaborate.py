@@ -305,9 +305,7 @@ class SignatureValue(dx.Model):
             Its declaring module and name, with its constraints.
         """
         base = module_display(self.identity)
-        return base + "".join(
-            f" with family {item.name}" for item in self.constraints
-        )
+        return base + "".join(f" with family {item.name}" for item in self.constraints)
 
     def item(self, name: str) -> SignatureItem | None:
         """The item of a name.
@@ -663,7 +661,9 @@ def map_type(
     return result
 
 
-def _map_node(node: dx.Model, rewrite: Callable[[dx.Model], dx.Model | None]) -> dx.Model:
+def _map_node(
+    node: dx.Model, rewrite: Callable[[dx.Model], dx.Model | None]
+) -> dx.Model:
     """Rebuild one model bottom-up; the untyped worker of `ast_map`.
 
     Parameters
@@ -685,8 +685,10 @@ def _map_node(node: dx.Model, rewrite: Callable[[dx.Model], dx.Model | None]) ->
             mapped = _map_node(value, rewrite)
             if mapped is not value:
                 changes[name] = mapped
-        elif isinstance(value, tuple) and value and all(
-            isinstance(item, dx.Model) for item in value
+        elif (
+            isinstance(value, tuple)
+            and value
+            and all(isinstance(item, dx.Model) for item in value)
         ):
             items = tuple(_map_node(item, rewrite) for item in value)
             if any(new is not old for new, old in zip(items, value, strict=True)):
@@ -994,7 +996,9 @@ class ModuleSystem:
                     if isinstance(item.module, HoleModule)
                     else frozenset(
                         declared.name
-                        for declared in self.graph.loaded[item.module].names.declarations
+                        for declared in self.graph.loaded[
+                            item.module
+                        ].names.declarations
                     )
                     - frozenset(self.graph.checked[item.module].interface.names())
                 )
@@ -1145,7 +1149,10 @@ class ModuleSystem:
             if generic != identity:
                 substitution[generic] = identity
             context = Context(region, identity, substitution)
-        elif isinstance(identity, AppliedModule) and identity.functor in self.graph.loaded:
+        elif (
+            isinstance(identity, AppliedModule)
+            and identity.functor in self.graph.loaded
+        ):
             # A file applied to the fillings of the holes it needs: a
             # linked module. Its holes are its fillers, and every module
             # it reaches that needs holes is that module linked.
@@ -1158,9 +1165,9 @@ class ModuleSystem:
             substitution = dict(functor.substitution)
             substitution[generic] = identity
             for argument in identity.arguments:
-                substitution[ParameterModule(functor=generic, name=argument.parameter)] = (
-                    argument.module
-                )
+                substitution[
+                    ParameterModule(functor=generic, name=argument.parameter)
+                ] = argument.module
             context = Context(functor.region, identity, substitution)
         else:
             raise TypeError(f"module {module_display(identity)} has no declarations")
@@ -1209,7 +1216,7 @@ class ModuleSystem:
         """Where a module identity is declared, as near as it can be said."""
         try:
             context = self.context(identity)
-        except (TypeError, ModuleError):
+        except TypeError, ModuleError:
             return SourceLocation(file=module_display(identity))
         info = self.info(context.region)
         if info is None:
@@ -1249,8 +1256,10 @@ class ModuleSystem:
         context = self.context(identity)
         info = self.info(context.region)
         if info is None or info.kind != "module":
-            kind = "a signature" if info is not None and info.kind == "signature" else (
-                "a computation with module parameters"
+            kind = (
+                "a signature"
+                if info is not None and info.kind == "signature"
+                else ("a computation with module parameters")
             )
             raise module_error(
                 "module-application",
@@ -1372,7 +1381,9 @@ class ModuleSystem:
         if kind == "module_paren":
             inner = tree.field(vid, "module")
             if inner is None:
-                raise module_error("module-application", "empty module expression", location)
+                raise module_error(
+                    "module-application", "empty module expression", location
+                )
             return self.evaluate(inner, context, site, counter)
         if kind == "module_path":
             name = tree.field(vid, "name")
@@ -1391,7 +1402,9 @@ class ModuleSystem:
         if kind == "module_application":
             functor_vid = tree.field(vid, "functor")
             if functor_vid is None:
-                raise module_error("module-application", "malformed application", location)
+                raise module_error(
+                    "module-application", "malformed application", location
+                )
             functor = self.module_named(functor_vid, context)
             arguments = tuple(
                 self.evaluate(item, context, site, counter)
@@ -1432,13 +1445,19 @@ class ModuleSystem:
         """
         resolution = self.resolution(context.region, vid)
         location = self.vertex_location(context.region, vid)
-        text = self.tree(context.region).source[
-            int(self.tree(context.region).consts(vid)["start-byte"]) : int(
-                self.tree(context.region).consts(vid)["end-byte"]
-            )
-        ].decode("utf-8")
+        text = (
+            self.tree(context.region)
+            .source[
+                int(self.tree(context.region).consts(vid)["start-byte"]) : int(
+                    self.tree(context.region).consts(vid)["end-byte"]
+                )
+            ]
+            .decode("utf-8")
+        )
         if resolution is None:
-            raise module_error("name-unknown", f"no module {text!r} is in scope", location)
+            raise module_error(
+                "name-unknown", f"no module {text!r} is in scope", location
+            )
         if resolution.module is not None:
             return self.value(substitute(resolution.module, context.substitution))
         if resolution.symbol is None:
@@ -1499,7 +1518,9 @@ class ModuleSystem:
                     f"module {module_display(value.identity)} exports no {path[0]!r}",
                     location,
                 )
-            symbol = Symbol(module=entry.origin, name=entry.origin_name, kinds=entry.kinds)
+            symbol = Symbol(
+                module=entry.origin, name=entry.origin_name, kinds=entry.kinds
+            )
             path = path[1:]
         return symbol, path
 
@@ -1618,7 +1639,7 @@ class ModuleSystem:
             return PROGRAM_INSTANCES.get(instance, "")
         try:
             context = self.context(symbol.module)
-        except (TypeError, ModuleError):
+        except TypeError, ModuleError:
             return ""
         vid = self.declaring_statement(context.region, symbol.name)
         if vid is None:
@@ -1686,7 +1707,9 @@ class ModuleSystem:
         location = self._identity_location(identity)
         if info is None or info.kind != "signature":
             raise module_error(
-                "signature-item", f"{module_display(identity)} is not a signature", location
+                "signature-item",
+                f"{module_display(identity)} is not a signature",
+                location,
             )
         tree = self.tree(context.region)
         definition = tree.field(info.vid, "definition")
@@ -1707,11 +1730,15 @@ class ModuleSystem:
                     self.location(context.region, declared.line, declared.column),
                 )
             kind = tree.kind(vid)
-            form: Literal["abstract", "alias", "manifest", "value", "deduction", "member"]
+            form: Literal[
+                "abstract", "alias", "manifest", "value", "deduction", "member"
+            ]
             if declared.kind == "constructor":
                 form = "member"
             elif kind == "family_spec":
-                form = "alias" if tree.field(vid, "definition") is not None else "abstract"
+                form = (
+                    "alias" if tree.field(vid, "definition") is not None else "abstract"
+                )
             elif kind == "computation_spec":
                 form = "value"
             elif kind == "deduction_spec":
@@ -1775,7 +1802,9 @@ class ModuleSystem:
         resolution = self.resolution(context.region, base)
         if resolution is None or resolution.symbol is None:
             raise module_error(
-                "name-unknown", f"no signature {_raw(tree, base)!r} is in scope", location
+                "name-unknown",
+                f"no signature {_raw(tree, base)!r} is in scope",
+                location,
             )
         symbol, path = self.dereference(
             self._instantiate(resolution.symbol, context), resolution.path, location
@@ -1790,9 +1819,13 @@ class ModuleSystem:
             name_vid = tree.field(constraint, "name")
             type_vid = tree.field(constraint, "type")
             if name_vid is None or type_vid is None:
-                raise module_error("signature-item", "malformed sharing constraint", location)
+                raise module_error(
+                    "signature-item", "malformed sharing constraint", location
+                )
             name = tree.source[
-                int(tree.consts(name_vid)["start-byte"]) : int(tree.consts(name_vid)["end-byte"])
+                int(tree.consts(name_vid)["start-byte"]) : int(
+                    tree.consts(name_vid)["end-byte"]
+                )
             ].decode("utf-8")
             item = signature.item(name)
             constraint_location = self.vertex_location(context.region, constraint)
@@ -2014,9 +2047,8 @@ class ModuleSystem:
                 location,
             )
         subject = module_display(value.identity)
-        prefix = (
-            f"module {subject} does not match signature {signature.display}"
-            + (f" of parameter {parameter}" if parameter else "")
+        prefix = f"module {subject} does not match signature {signature.display}" + (
+            f" of parameter {parameter}" if parameter else ""
         )
         realization: dict[str, Symbol] = {}
         for item in signature.items:
@@ -2342,7 +2374,9 @@ class ModuleSystem:
             if not seal.opaque or mode == "runtime":
                 target = seal.realization.get(symbol.name)
                 if target is None:
-                    raise TypeError(f"{symbol.name!r} is no item of {seal.signature.display}")
+                    raise TypeError(
+                        f"{symbol.name!r} is no item of {seal.signature.display}"
+                    )
                 return self.realize(target, mode)
             return self._abstract(module, seal.signature, symbol.name, mode)
         if isinstance(module, ParameterModule):
@@ -2350,7 +2384,9 @@ class ModuleSystem:
                 module, self.parameter_signature(module), symbol.name, mode
             )
         if isinstance(module, HoleModule):
-            return self._abstract(module, self.hole_signature(module), symbol.name, mode)
+            return self._abstract(
+                module, self.hole_signature(module), symbol.name, mode
+            )
         context = self.context(module)
         vid = self.declaring_statement(context.region, symbol.name)
         tree = self.tree(context.region)
@@ -2364,12 +2400,18 @@ class ModuleSystem:
                     "signature",
                     self.vertex_location(context.region, vid),
                 )
-            binders = tuple(
-                _raw(tree, name)
-                for binder in tree.fields(tree.field(vid, "parameters") or "", "binders")
-                for name in [tree.field(binder, "name")]
-                if name is not None
-            ) if tree.field(vid, "parameters") is not None else ()
+            binders = (
+                tuple(
+                    _raw(tree, name)
+                    for binder in tree.fields(
+                        tree.field(vid, "parameters") or "", "binders"
+                    )
+                    for name in [tree.field(binder, "name")]
+                    if name is not None
+                )
+                if tree.field(vid, "parameters") is not None
+                else ()
+            )
             return _type_realization(
                 self.realize_type(definition, module, None, mode), binders
             )
@@ -2403,7 +2445,9 @@ class ModuleSystem:
             realized = self.realize_type(
                 constraint.type_vid, constraint.written_in, constraint, mode
             )
-            if isinstance(module, ParameterModule) and self._is_template(module.functor):
+            if isinstance(module, ParameterModule) and self._is_template(
+                module.functor
+            ):
                 rigid = self.binder_skolems(module.functor)
                 if rigid:
                     return _substitute_names(realized, rigid)
@@ -2801,7 +2845,9 @@ class ModuleSystem:
                     ((declared.statement, statements[declared.statement]),),
                 )
                 if not result:
-                    raise TypeError(f"signature item {declared.name!r} walked to nothing")
+                    raise TypeError(
+                        f"signature item {declared.name!r} walked to nothing"
+                    )
                 statement = result[0]
                 walked[declared.statement] = statement
             found[declared.name] = statement
@@ -2828,9 +2874,9 @@ class ModuleSystem:
             seal = self._seals[module]
             if not seal.opaque or mode == "runtime":
                 return self.declaration(seal.realization[symbol.name], mode)
-            return self.walk_items(self.signature_context(seal.signature, module), mode).get(
-                symbol.name
-            )
+            return self.walk_items(
+                self.signature_context(seal.signature, module), mode
+            ).get(symbol.name)
         if isinstance(module, ParameterModule):
             signature = self.parameter_signature(module)
             return self.walk_items(self.signature_context(signature, module), mode).get(
@@ -2959,13 +3005,18 @@ class ModuleSystem:
         if kind == "implicit_decl":
             inner = tree.field(vid, "declaration")
             if inner is None:
-                raise module_error("module-application", "empty implicit module", location)
+                raise module_error(
+                    "module-application", "empty implicit module", location
+                )
             vid, kind = inner, tree.kind(inner)
         name_vid = tree.field(vid, "name")
         name = _raw(tree, name_vid) if name_vid is not None else ""
         info = self.info(context.region)
         in_signature = info is not None and info.kind == "signature"
-        if kind in ("family_spec", "computation_spec", "deduction_spec") and not in_signature:
+        if (
+            kind in ("family_spec", "computation_spec", "deduction_spec")
+            and not in_signature
+        ):
             if kind == "family_spec" and tree.field(vid, "definition") is not None:
                 return
             what = {
@@ -3282,7 +3333,11 @@ class ModuleSystem:
                     ModuleArgument(
                         parameter=parameter.name,
                         module=self.resolve_implicit(
-                            template, parameter.name, static_arguments, context, location
+                            template,
+                            parameter.name,
+                            static_arguments,
+                            context,
+                            location,
                         ),
                     )
                 )
@@ -3357,7 +3412,7 @@ class ModuleSystem:
         """Whether an identity names a computation with module parameters."""
         try:
             info = self.info(self.context(identity).region)
-        except (TypeError, ModuleError):
+        except TypeError, ModuleError:
             return False
         return info is not None and info.kind == "template"
 
@@ -3420,7 +3475,10 @@ class ModuleSystem:
                 for constraint in signature.constraints:
                     required = _as_type(
                         self.realize_type(
-                            constraint.type_vid, constraint.written_in, constraint, "checking"
+                            constraint.type_vid,
+                            constraint.written_in,
+                            constraint,
+                            "checking",
                         )
                     )
                     entry = value.interface.get(constraint.name)
@@ -3485,7 +3543,10 @@ class ModuleSystem:
                     stack = [type_vid]
                     while stack:
                         node = stack.pop()
-                        if tree.kind(node) == "identifier" and _raw(tree, node) in names:
+                        if (
+                            tree.kind(node) == "identifier"
+                            and _raw(tree, node) in names
+                        ):
                             mentioned.add(_raw(tree, node))
                         stack.extend(edge.tgt for edge in tree.children.get(node, []))
         result: dict[str, QiecTypeExpr] = {
@@ -3524,7 +3585,9 @@ class ModuleSystem:
             if isinstance(argument, QiecTypeExpr)
         }
 
-    def program(self, mode: Mode) -> tuple[list[tuple[ModuleIdentity, list[Statement]]], list[Statement]]:
+    def program(
+        self, mode: Mode
+    ) -> tuple[list[tuple[ModuleIdentity, list[Statement]]], list[Statement]]:
         """Build a flat program.
 
         Parameters
@@ -3619,7 +3682,6 @@ class ModuleSystem:
                         continue
                     seen.add(id(statement))
                     out.append(_skolem(statement))
-
 
     # -- implicit modules -----------------------------------------------------
 
@@ -3851,7 +3913,11 @@ class ModuleSystem:
                     return None
                 actual = _as_type(
                     self.realize(
-                        Symbol(module=entry.origin, name=entry.origin_name, kinds=entry.kinds),
+                        Symbol(
+                            module=entry.origin,
+                            name=entry.origin_name,
+                            kinds=entry.kinds,
+                        ),
                         "checking",
                     )
                 )
@@ -3905,7 +3971,9 @@ class ModuleSystem:
                     )
                 )
             )
-        return self.apply(self.value(candidate), tuple(arguments), "", location).identity
+        return self.apply(
+            self.value(candidate), tuple(arguments), "", location
+        ).identity
 
 
 def template_name(identity: ModuleIdentity) -> str:
@@ -3941,11 +4009,15 @@ def _unwrap(tree: _Tree, vid: str) -> str:
     return vid
 
 
-def _type_realization(type_expr: QiecTypeExpr | Realization, binders: tuple[str, ...]) -> Realization:
+def _type_realization(
+    type_expr: QiecTypeExpr | Realization, binders: tuple[str, ...]
+) -> Realization:
     """A realization for a type: a name when it is one."""
     if isinstance(type_expr, Realization):
         if binders and isinstance(type_expr, NamedRealization):
-            return TypeRealization(type_expr=QiecTypeName(name=type_expr.name), binders=binders)
+            return TypeRealization(
+                type_expr=QiecTypeName(name=type_expr.name), binders=binders
+            )
         if binders and isinstance(type_expr, TypeRealization):
             return type_expr.with_(binders=binders)
         return type_expr
@@ -4021,11 +4093,19 @@ def _kinds(binders: tuple[QiecBinder, ...]) -> tuple[str, ...]:
 def _difference(spec: Statement, declared: Statement) -> str:
     """A short account of how a manifest item and a declaration differ."""
     if isinstance(spec, QiecFamilyDecl) and isinstance(declared, QiecFamilyDecl):
-        wanted = {item.name.rsplit(":", 1)[-1]: comparable(item.with_(name="")) for item in spec.constructors}
-        found = {item.name.rsplit(":", 1)[-1]: comparable(item.with_(name="")) for item in declared.constructors}
+        wanted = {
+            item.name.rsplit(":", 1)[-1]: comparable(item.with_(name=""))
+            for item in spec.constructors
+        }
+        found = {
+            item.name.rsplit(":", 1)[-1]: comparable(item.with_(name=""))
+            for item in declared.constructors
+        }
         missing = sorted(set(wanted) - set(found))
         extra = sorted(set(found) - set(wanted))
-        changed = sorted(name for name in set(wanted) & set(found) if wanted[name] != found[name])
+        changed = sorted(
+            name for name in set(wanted) & set(found) if wanted[name] != found[name]
+        )
         parts = []
         if missing:
             parts.append("it lacks constructor(s) " + ", ".join(missing))
@@ -4038,7 +4118,9 @@ def _difference(spec: Statement, declared: Statement) -> str:
         wanted = {item.name: comparable(item) for item in spec.operations}
         found = {item.name: comparable(item) for item in declared.operations}
         missing = sorted(set(wanted) - set(found))
-        changed = sorted(name for name in set(wanted) & set(found) if wanted[name] != found[name])
+        changed = sorted(
+            name for name in set(wanted) & set(found) if wanted[name] != found[name]
+        )
         parts = []
         if missing:
             parts.append("it lacks operation(s) " + ", ".join(missing))
@@ -4097,7 +4179,8 @@ def _skolem(statement: Statement) -> Statement:
                     QiecTypeName(name=name) for name in _binder_names(statement.binders)
                 ),
                 arguments=tuple(
-                    LetExprVar(name=parameter.name) for parameter in statement.parameters
+                    LetExprVar(name=parameter.name)
+                    for parameter in statement.parameters
                 ),
                 line=statement.line,
                 col=statement.col,
@@ -4227,4 +4310,3 @@ def uses_module_language(graph: ModuleGraph) -> bool:
             if loaded.tree.kind(_unwrap(loaded.tree, vid)) in MODULE_LANGUAGE_KINDS:
                 return True
     return False
-

@@ -72,8 +72,7 @@ def allocation(statement: Statement, effect_of: Callable[[str], str]) -> str | N
             effect = effect_of(entry.instance)
             if effect in ALLOCATING_EFFECTS:
                 return (
-                    f"computation {statement.name} performs {entry.instance} : "
-                    f"{effect}"
+                    f"computation {statement.name} performs {entry.instance} : {effect}"
                 )
         return None
     if isinstance(statement, ProgramDecl):
@@ -82,7 +81,9 @@ def allocation(statement: Statement, effect_of: Callable[[str], str]) -> str | N
         role = _morphism_role(statement)
         if role in _NON_ALLOCATING_ROLES:
             return None
-        return f"morphism {', '.join(statement.names)} ({role}) owns learnable parameters"
+        return (
+            f"morphism {', '.join(statement.names)} ({role}) owns learnable parameters"
+        )
     if isinstance(statement, DeductionDecl):
         learnable_rules = [
             rule.name
@@ -94,8 +95,10 @@ def allocation(statement: Statement, effect_of: Callable[[str], str]) -> str | N
             for entry in statement.lexicon
             if not isinstance(entry.category, LexiconCategoryFixed)
         ]
-        if learnable_rules or latent or any(
-            option.key == "learnable" for option in statement.options
+        if (
+            learnable_rules
+            or latent
+            or any(option.key == "learnable" for option in statement.options)
         ):
             return f"deduction {statement.name} owns learnable weights"
         return None

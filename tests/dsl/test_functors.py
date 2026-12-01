@@ -271,9 +271,9 @@ module L2 = Layer(Shapes)
     first = list(compiler.morphisms[morphisms[0]].module().parameters())
     second = list(compiler.morphisms[morphisms[1]].module().parameters())
     assert first and second
-    assert all(
-        left is not right for left in first for right in second
-    ), "two generative instances share a parameter tensor"
+    assert all(left is not right for left in first for right in second), (
+        "two generative instances share a parameter tensor"
+    )
     assert isinstance(first[0], torch.nn.Parameter)
 
 

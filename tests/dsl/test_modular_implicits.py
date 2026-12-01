@@ -126,10 +126,11 @@ define main(x : Real) : Bool !{} =
 
 
 def test_instances_are_scoped_by_import() -> None:
-    library = EQ.replace("define same", "export define same").replace(
-        "implicit module IntEq", "export implicit module IntEq"
-    ).replace("signature Eq", "export signature Eq").replace(
-        "family Box", "export family Box"
+    library = (
+        EQ.replace("define same", "export define same")
+        .replace("implicit module IntEq", "export implicit module IntEq")
+        .replace("signature Eq", "export signature Eq")
+        .replace("family Box", "export family Box")
     )
     program = loads(
         """\

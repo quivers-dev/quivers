@@ -397,7 +397,9 @@ def signature_of(typeclass: Typeclass) -> ClassSignature:
     )
 
 
-def implements(candidate: Functor | Foldable | MonadTrans, typeclass: Typeclass) -> bool:
+def implements(
+    candidate: Functor | Foldable | MonadTrans, typeclass: Typeclass
+) -> bool:
     """Whether an object matches a typeclass's signature.
 
     Parameters
@@ -509,9 +511,17 @@ class InstanceScope:
 
     def __init__(self, imports: tuple[InstanceScope, ...] = ()) -> None:
         self.imports = imports
-        self._instances: list[tuple[str, Typeclass, Carrier, Functor | Foldable | MonadTrans]] = []
+        self._instances: list[
+            tuple[str, Typeclass, Carrier, Functor | Foldable | MonadTrans]
+        ] = []
         self._rules: list[
-            tuple[str, Typeclass, Carrier, tuple[tuple[Typeclass, Carrier], ...], InstanceBuilder]
+            tuple[
+                str,
+                Typeclass,
+                Carrier,
+                tuple[tuple[Typeclass, Carrier], ...],
+                InstanceBuilder,
+            ]
         ] = []
 
     def implicit(
@@ -616,7 +626,9 @@ class InstanceScope:
             for name, declared, at, requires, build in scope._rules:
                 if at != carrier or not issubclass(declared, typeclass):
                     continue
-                if any(_key(need, need_at) in (*chain, goal) for need, need_at in requires):
+                if any(
+                    _key(need, need_at) in (*chain, goal) for need, need_at in requires
+                ):
                     continue
                 try:
                     built = build(
@@ -633,7 +645,8 @@ class InstanceScope:
                 solutions.setdefault(name, built)
         if not solutions:
             raise InstanceError(
-                "implicit-missing", f"no implicit instance matches the requirement {requirement}"
+                "implicit-missing",
+                f"no implicit instance matches the requirement {requirement}",
             )
         if len(solutions) > 1:
             first, second = sorted(solutions)[:2]
