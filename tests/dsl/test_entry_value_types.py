@@ -90,7 +90,7 @@ def test_a_host_datum_of_the_wrong_element_type_is_refused_by_name() -> None:
     with pytest.raises(
         ExecutionFailure,
         match=(
-            r"argument 0 \(y\) does not inhabit Tensor\[Int, Shape\[4\]\]: "
+            r"argument 0 \(y\) does not inhabit Int\[Fin 4\]: "
             r"\(0\.0, 1\.0, 2\.0, 1\.0\)"
         ),
     ):

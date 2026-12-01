@@ -115,6 +115,7 @@ from quivers.qiec.terms import (
     Value,
 )
 from quivers.qiec.types import (
+    render_static,
     STRING,
     UNIT,
     EqualityType,
@@ -3057,6 +3058,8 @@ def _render_type(type_: TypeExpr) -> str:
     if isinstance(type_, TypeApplication):
         if not type_.arguments:
             return type_.constructor.name
+        if tensor_shape(type_) is not None:
+            return render_static(type_)
         arguments = ", ".join(_render_static(item) for item in type_.arguments)
         return f"{type_.constructor.name}[{arguments}]"
     if isinstance(type_, FunctionType):
