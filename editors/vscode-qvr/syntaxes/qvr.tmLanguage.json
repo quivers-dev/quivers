@@ -40,6 +40,12 @@
       "include": "#pattern-synonym-declaration"
     },
     {
+      "include": "#record-declaration"
+    },
+    {
+      "include": "#row-kind"
+    },
+    {
       "include": "#test-declaration"
     },
     {
@@ -347,7 +353,7 @@
         {
           "comment": "Sequent arrow used in deduction rules.",
           "name": "keyword.operator.sequent.qvr",
-          "match": "\\|-|\u22a2"
+          "match": "\\|-|⊢"
         },
         {
           "comment": "Compose arrows (longest-first; trans-compose first).",
@@ -468,6 +474,25 @@
         },
         "6": {
           "name": "entity.name.type.qvr"
+        }
+      }
+    },
+    "record-declaration": {
+      "match": "^\\s*(record)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=[\\[{])",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.qvr"
+        },
+        "2": {
+          "name": "entity.name.type.qvr"
+        }
+      }
+    },
+    "row-kind": {
+      "match": ":\\s*(Row)\\b",
+      "captures": {
+        "1": {
+          "name": "storage.type.qvr"
         }
       }
     }
