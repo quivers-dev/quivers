@@ -80,6 +80,7 @@ from quivers.qiec.terms import (
     InstanceAddress,
     Lambda,
     LetRec,
+    LiteralValue,
     Local,
     Mask,
     NewInstance,
@@ -293,6 +294,67 @@ def _tail_reply(
             branches.append(branch.with_(body=reply))
         return body.with_(branches=tuple(branches))
     return None
+
+
+type _Field = QiecModel | tuple["_Field", ...] | str | int | float | bool | None
+
+
+def _replaced_field(field: _Field, local: Local, value: Var | LiteralValue) -> _Field:
+    """Replace reads of a local in one field, through nested tuples.
+
+    Parameters
+    ----------
+    field : _Field
+        A field of a term.
+    local : Local
+        The local whose reads are replaced.
+    value : Var | LiteralValue
+        The value read instead.
+
+    Returns
+    -------
+    _Field
+        The field, rebuilt only where it changed.
+    """
+    if isinstance(field, QiecModel):
+        return _replaced(field, local, value)
+    if isinstance(field, tuple):
+        items = tuple(_replaced_field(item, local, value) for item in field)
+        if all(a is b for a, b in zip(items, field, strict=True)):
+            return field
+        return items
+    return field
+
+
+def _replaced[N: QiecModel](node: N, local: Local, value: Var | LiteralValue) -> N:
+    """Replace every read of a local by an immediate value.
+
+    The kernel forbids rebinding a name within one body, so every read of
+    ``local`` below its binder is a read of that binding.
+
+    Parameters
+    ----------
+    node : QiecModel
+        The term.
+    local : Local
+        The local whose reads are replaced.
+    value : Var | LiteralValue
+        The value read instead.
+
+    Returns
+    -------
+    QiecModel
+        The term with the reads replaced, rebuilt only where it changed.
+    """
+    if isinstance(node, Var) and node.local == local:
+        return cast(N, value)
+    changes: dict[str, _Field] = {}
+    for name in type(node).__field_specs__:
+        current = getattr(node, name)
+        moved = _replaced_field(current, local, value)
+        if moved is not current:
+            changes[name] = moved
+    return node.with_(**changes) if changes else node
 
 
 def _reply_typed(term: Computation, reply: TypeExpr) -> Computation:
@@ -795,8 +857,19 @@ class _Compiler:
                 return term
             return self._inline(term.request, evidence, fresh)
         if isinstance(term, Bind):
+            first = self._compile(term.first, environment, fresh)
+            if (
+                isinstance(term.first, Perform)
+                and isinstance(first, Return)
+                and isinstance(first.value, Var | LiteralValue)
+            ):
+                # The left identity law: a reply that is already a value
+                # takes the binder's place, as ordinary discharge does.
+                return self._compile(
+                    _replaced(term.then, term.binder, first.value), environment, fresh
+                )
             return term.with_(
-                first=self._compile(term.first, environment, fresh),
+                first=first,
                 then=self._compile(term.then, environment, fresh),
             )
         if isinstance(term, If):
@@ -932,39 +1005,27 @@ class _Compiler:
             instantiate_telescope(operation.telescope, request.static_arguments),
         )
         reply = substitute_computation(reply, substitution)
+        # A clause parameter given a local, and every handler parameter,
+        # reads that local directly; only a computed argument is bound.
         renamed: dict[str, str] = {}
-        clause_parameters = _moved(
-            tuple(
-                parameter.with_(type=substitute_type(parameter.type, substitution))
-                for parameter in clause.parameters
-            ),
-            fresh,
-            renamed,
-        )
-        handler_parameters = _moved(
-            tuple(
-                parameter.with_(type=substitute_type(parameter.type, substitution))
-                for parameter in handler.parameters
-            ),
-            fresh,
-            renamed,
-        )
+        bound: list[tuple[Local, Value]] = []
+        for parameter, argument in zip(
+            clause.parameters, request.arguments, strict=True
+        ):
+            typed = parameter.with_(type=substitute_type(parameter.type, substitution))
+            if isinstance(argument, Var) and argument.local.type == typed.type:
+                renamed[parameter.name] = argument.local.name
+            else:
+                bound.append((_moved((typed,), fresh, renamed)[0], argument))
+        for parameter, local in zip(
+            handler.parameters, evidence.parameters, strict=True
+        ):
+            renamed[parameter.name] = local.name
         reply = _reply_typed(
             self._rescoped(_moved_computation(reply, fresh, renamed)),
             request.result_type,
         )
-        return _bound(
-            (
-                *zip(clause_parameters, request.arguments, strict=True),
-                *(
-                    (parameter, Var(local=local))
-                    for parameter, local in zip(
-                        handler_parameters, evidence.parameters, strict=True
-                    )
-                ),
-            ),
-            reply,
-        )
+        return _bound(tuple(bound), reply)
 
     def _rescoped(self, term: Computation) -> Computation:
         """Give the case analyses of inlined clause code fresh static scopes.
