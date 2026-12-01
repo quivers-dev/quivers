@@ -34,6 +34,8 @@ from __future__ import annotations
 
 from quivers.cli.migrations._features import Feature, IdentityProbe
 
+__all__: list[str] = []
+
 _DECLARATIONS = b"""effect State[S : Type]
     get : Unit -> S
     put : S -> Unit
