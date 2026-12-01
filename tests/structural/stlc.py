@@ -345,3 +345,278 @@ def random_term(
             random_term(rng, context, target, size - 1),
         ),
     )
+
+
+# ---------------------------------------------------------------------------
+# a hand-written inferencer: algorithm W over these types
+
+
+class HandInference:
+    """Algorithm W for the calculus, written directly over its terms.
+
+    Type variables are ``Var:<n>`` nodes, a substitution is a dictionary,
+    and unification is the textbook first-order algorithm with an occurs
+    check. It shares nothing with the judgment machinery.
+    """
+
+    def __init__(self) -> None:
+        self.counter = 0
+        self.solution: dict[int, Term] = {}
+        self.types: dict[int, Term] = {}
+
+    def fresh(self) -> Term:
+        """A fresh type variable.
+
+        Returns
+        -------
+        Term
+            ``Base("?n")`` with a fresh number, as an opaque variable.
+        """
+        self.counter += 1
+        return Term(op="Base", args=(f"?{self.counter}",))
+
+    @staticmethod
+    def variable(type_: Term) -> int | None:
+        """The number of a type variable, or ``None``.
+
+        Parameters
+        ----------
+        type_ : Term
+            A type.
+
+        Returns
+        -------
+        int or None
+            Its number when it is a variable.
+        """
+        if type_.op == "Base":
+            name = type_.args[0]
+            assert isinstance(name, str)
+            if name.startswith("?"):
+                return int(name[1:])
+        return None
+
+    def resolve(self, type_: Term) -> Term:
+        """Apply the solution everywhere in a type.
+
+        Parameters
+        ----------
+        type_ : Term
+            The type.
+
+        Returns
+        -------
+        Term
+            The resolved type.
+        """
+        number = self.variable(type_)
+        if number is not None:
+            bound = self.solution.get(number)
+            return type_ if bound is None else self.resolve(bound)
+        if type_.op == "Base":
+            return type_
+        return Term(
+            op=type_.op,
+            args=tuple(
+                self.resolve(a) if isinstance(a, Term) else a for a in type_.args
+            ),
+        )
+
+    def occurs(self, number: int, type_: Term) -> bool:
+        """Whether a variable occurs in a resolved type.
+
+        Parameters
+        ----------
+        number : int
+            The variable.
+        type_ : Term
+            The type.
+
+        Returns
+        -------
+        bool
+            ``True`` when it does.
+        """
+        type_ = self.resolve(type_)
+        if self.variable(type_) == number:
+            return True
+        return any(isinstance(a, Term) and self.occurs(number, a) for a in type_.args)
+
+    def unify(self, left: Term, right: Term) -> bool:
+        """Unify two types, extending the solution.
+
+        Parameters
+        ----------
+        left, right : Term
+            The types.
+
+        Returns
+        -------
+        bool
+            Whether they unify.
+        """
+        left, right = self.resolve(left), self.resolve(right)
+        one, two = self.variable(left), self.variable(right)
+        if one is not None and one == two:
+            return True
+        if one is not None:
+            if self.occurs(one, right):
+                return False
+            self.solution[one] = right
+            return True
+        if two is not None:
+            return self.unify(right, left)
+        if left.op != right.op or len(left.args) != len(right.args):
+            return False
+        for a, b in zip(left.args, right.args, strict=True):
+            if isinstance(a, Term) and isinstance(b, Term):
+                if not self.unify(a, b):
+                    return False
+            elif a != b:
+                return False
+        return True
+
+    def infer(self, term: Term, context: tuple[Term, ...] = ()) -> Term | None:
+        """The principal type of a term, or ``None`` when it has none.
+
+        Parameters
+        ----------
+        term : Term
+            The term.
+        context : tuple of Term
+            The types of its free variables, outermost first.
+
+        Returns
+        -------
+        Term or None
+            The resolved type.
+        """
+        found = self._infer(term, context)
+        return None if found is None else self.resolve(found)
+
+    def _infer(self, term: Term, context: tuple[Term, ...]) -> Term | None:
+        """Infer a type, recording each node's type by identity.
+
+        Parameters
+        ----------
+        term : Term
+            The term.
+        context : tuple of Term
+            The context.
+
+        Returns
+        -------
+        Term or None
+            The type, unresolved.
+        """
+        result = self._infer_node(term, context)
+        if result is not None:
+            self.types[id(term)] = result
+        return result
+
+    def _infer_node(self, term: Term, context: tuple[Term, ...]) -> Term | None:
+        """Infer the type of one node.
+
+        Parameters
+        ----------
+        term : Term
+            The node.
+        context : tuple of Term
+            The context.
+
+        Returns
+        -------
+        Term or None
+            The type, unresolved.
+        """
+        op, args = term.op, term.args
+        if op == "BoundVar":
+            index = args[0]
+            assert isinstance(index, int)
+            return context[-1 - index] if index < len(context) else None
+        if op == "Const":
+            name = args[0]
+            assert isinstance(name, str)
+            if name == "id":
+                a = self.fresh()
+                return arr(a, a)
+            return CONSTANT_TYPES.get(name)
+        if op == "Lam":
+            domain = self.fresh()
+            body = args[0]
+            assert isinstance(body, Term)
+            codomain = self._infer(body, (*context, domain))
+            return None if codomain is None else arr(domain, codomain)
+        if op == "App":
+            function, argument = args
+            assert isinstance(function, Term) and isinstance(argument, Term)
+            f = self._infer(function, context)
+            a = self._infer(argument, context)
+            if f is None or a is None:
+                return None
+            result = self.fresh()
+            return result if self.unify(f, arr(a, result)) else None
+        if op == "Pair":
+            left, right = args
+            assert isinstance(left, Term) and isinstance(right, Term)
+            one = self._infer(left, context)
+            two = self._infer(right, context)
+            return None if one is None or two is None else prod(one, two)
+        if op in ("Fst", "Snd"):
+            (pair,) = args
+            assert isinstance(pair, Term)
+            found = self._infer(pair, context)
+            one, two = self.fresh(), self.fresh()
+            if found is None or not self.unify(found, prod(one, two)):
+                return None
+            return one if op == "Fst" else two
+        if op == "Ret":
+            (value,) = args
+            assert isinstance(value, Term)
+            inner = self._infer(value, context)
+            return None if inner is None else monad(inner)
+        if op == "Bind":
+            computation, rest = args
+            assert isinstance(computation, Term) and isinstance(rest, Term)
+            first = self._infer(computation, context)
+            value = self.fresh()
+            if first is None or not self.unify(first, monad(value)):
+                return None
+            after = self._infer(rest, (*context, value))
+            inner = self.fresh()
+            if after is None or not self.unify(after, monad(inner)):
+                return None
+            return monad(inner)
+        raise AssertionError(op)
+
+
+def canonical_type(type_: Term, names: dict[str, str] | None = None) -> Term:
+    """Rename a type's variables in order of first appearance.
+
+    Parameters
+    ----------
+    type_ : Term
+        A type whose variables are ``Base("?...")`` or ``?type`` nodes.
+    names : dict or None
+        The renaming so far.
+
+    Returns
+    -------
+    Term
+        The type with variables ``Base("'a")``, ``Base("'b")``, ...
+    """
+    names = {} if names is None else names
+    if type_.op in ("Base", "?type"):
+        name = type_.args[0]
+        assert isinstance(name, str)
+        if type_.op == "?type" or name.startswith("?"):
+            if name not in names:
+                names[name] = f"'{len(names)}"
+            return Term(op="Base", args=(names[name],))
+        return type_
+    return Term(
+        op=type_.op,
+        args=tuple(
+            canonical_type(a, names) if isinstance(a, Term) else a for a in type_.args
+        ),
+    )

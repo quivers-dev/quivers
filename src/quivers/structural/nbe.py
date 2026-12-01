@@ -41,7 +41,6 @@ from quivers.structural.judgments import (
     ContextValue,
     Derivation,
     JudgmentSystem,
-    JudgmentFailure,
     VariablePattern,
 )
 from quivers.structural.patterns import (
@@ -844,16 +843,12 @@ class Normalizer:
             term,
             None,
         )
-        found = []
-        for derivation, problem in self.system.solve(goal):
-            found.append((derivation, problem))
-            if len(found) > 1:
-                raise NormalizationError(
-                    "normalization by evaluation needs a unique typing, and the "
-                    "term has several"
-                )
-        if not found:
-            raise JudgmentFailure(f"the term has no typing in {self.judgment}")
+        found = self.system.derivations(goal, limit=2)
+        if len(found) > 1:
+            raise NormalizationError(
+                "normalization by evaluation needs a unique typing, and the "
+                "term has several"
+            )
         return found[0]
 
     def normalize(self, term: Term, context: Sequence[Term] = ()) -> Term:
@@ -901,12 +896,12 @@ class Normalizer:
         """
         one, one_problem = self.derive(left, context)
         two, two_problem = self.derive(right, context)
-        left_type = self._type(one, one_problem)
-        right_type = self._type(two, two_problem)
+        left_type = one_problem.full(one.goal.arguments[2])
+        right_type = two_problem.full(two.goal.arguments[2])
         problem = UnificationProblem(self.signature, {})
-        if not problem.unify(from_term(left_type), from_term(right_type)):
+        if not problem.unify(left_type, right_type):
             return False
-        common = _ground(problem.full(from_term(left_type)))
+        common = _ground(problem.full(left_type))
         environment = tuple(
             self.reflect(_variable_at_level(level), t)
             for level, t in enumerate(context)

@@ -311,7 +311,12 @@ class _State:
 
 
 class _Failure:
-    """The failure that got furthest, reported when a goal has no derivation.
+    """The failure that explains why a goal has no derivation.
+
+    A constraint that failed after a rule applied (its conclusion matched
+    the term) explains more than a rule that did not apply, and a deeper
+    failure more than a shallower one, so the failure kept is the greatest
+    by ``(constraint, depth)``.
 
     Parameters
     ----------
@@ -321,14 +326,15 @@ class _Failure:
         The unsolvable constraint.
     """
 
-    __slots__ = ("depth", "message")
+    __slots__ = ("constraint", "depth", "message")
 
     def __init__(self) -> None:
+        self.constraint = False
         self.depth = -1
         self.message = "no rule concludes the goal"
 
-    def note(self, depth: int, message: str) -> None:
-        """Record a failure if it is the deepest so far.
+    def note(self, depth: int, message: str, *, constraint: bool = True) -> None:
+        """Record a failure if it explains more than the one kept.
 
         Parameters
         ----------
@@ -336,8 +342,12 @@ class _Failure:
             The search depth.
         message : str
             The constraint that failed.
+        constraint : bool
+            Whether a rule applied and a constraint failed, rather than the
+            rule not applying to the term.
         """
-        if depth >= self.depth:
+        if (constraint, depth) >= (self.constraint, self.depth):
+            self.constraint = constraint
             self.depth = depth
             self.message = message
 
@@ -648,6 +658,41 @@ class JudgmentSystem:
         for derivation, final in self._solve(goal, state, 0, _Failure()):
             yield derivation, final.problem
 
+    def derivations(
+        self, goal: Goal, limit: int | None = None
+    ) -> tuple[tuple[Derivation, UnificationProblem], ...]:
+        """Every derivation of a goal, or the failure that explains none.
+
+        Parameters
+        ----------
+        goal : Goal
+            The goal.
+        limit : int or None
+            Stop after this many derivations.
+
+        Returns
+        -------
+        tuple
+            The derivations with their solutions, at least one.
+
+        Raises
+        ------
+        JudgmentFailure
+            If the goal has no derivation; the message is the constraint
+            the deepest attempt could not satisfy.
+        """
+        failure = _Failure()
+        sorts: dict = {}
+        state = _State(UnificationProblem(self.signature, sorts), {}, {})
+        found: list[tuple[Derivation, UnificationProblem]] = []
+        for derivation, final in self._solve(goal, state, 0, failure):
+            found.append((derivation, final.problem))
+            if limit is not None and len(found) >= limit:
+                break
+        if not found:
+            raise JudgmentFailure(failure.message)
+        return tuple(found)
+
     def infer(
         self, judgment: str, *arguments: GoalArgument | None
     ) -> tuple[tuple[Pattern, ...], ...]:
@@ -734,7 +779,10 @@ class JudgmentSystem:
             branch = state.copy()
             error = self._unify_conclusion(fresh, goal, branch)
             if error is not None:
-                failure.note(depth, f"rule {rule.name!r}: {error}")
+                message, constraint = error
+                failure.note(
+                    depth, f"rule {rule.name!r}: {message}", constraint=constraint
+                )
                 continue
             yield from self._premises(
                 fresh, goal, list(fresh.premises), (), branch, depth, failure
@@ -944,7 +992,7 @@ class JudgmentSystem:
 
     def _unify_conclusion(
         self, rule: JudgmentRule, goal: Goal, state: _State
-    ) -> str | None:
+    ) -> tuple[str, bool] | None:
         """Match and unify a rule's conclusion with a goal.
 
         Parameters
@@ -958,8 +1006,9 @@ class JudgmentSystem:
 
         Returns
         -------
-        str or None
-            The failed constraint, or ``None`` on success.
+        tuple of str and bool, or None
+            The failure and whether it is a failed constraint rather than a
+            term the rule does not apply to, or ``None`` on success.
         """
         form = self._form(goal.judgment)
         scoped = self.scoped_position(form)
@@ -974,11 +1023,11 @@ class JudgmentSystem:
             count = len(argument.names)
             extension = count
             if len(value.entries) < count:
-                return f"the context has fewer than {count} entries"
+                return f"the context has fewer than {count} entries", False
             prefix = ContextValue(entries=value.entries[: len(value.entries) - count])
             known = state.contexts.get(argument.base)
             if known is not None and known != prefix:
-                return "the context differs from its other occurrence"
+                return "the context differs from its other occurrence", True
             state.contexts[argument.base] = prefix
             for entry, given in zip(
                 argument.types, value.entries[len(value.entries) - count :], strict=True
@@ -986,7 +1035,8 @@ class JudgmentSystem:
                 if not state.problem.unify(entry, given):
                     return (
                         f"cannot unify {self._text(state, entry)} with "
-                        f"{self._text(state, given)}"
+                        f"{self._text(state, given)}",
+                        True,
                     )
         for position, (argument, value, declared) in enumerate(
             zip(rule.conclusion.arguments, goal.arguments, form.arguments, strict=True)
@@ -997,13 +1047,14 @@ class JudgmentSystem:
                 assert isinstance(value, Term)
                 error = self._match_scoped(argument, value, extension, state)
                 if error is not None:
-                    return error
+                    return error, False
                 continue
             closed = self._closed(argument, state)
             if not state.problem.unify(closed, value):
                 return (
                     f"cannot unify {self._text(state, closed)} with "
-                    f"{self._text(state, value)}"
+                    f"{self._text(state, value)}",
+                    True,
                 )
         return None
 
