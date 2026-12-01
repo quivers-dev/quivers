@@ -8,6 +8,8 @@ well as lambdas, and an effectful function is handled where it is applied.
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from quivers.dsl import Compiler, parse
@@ -262,8 +264,6 @@ define main() : Real !{} =
 
 
 def test_collection_operations_take_function_values() -> None:
-    import math
-
     mapped = 4.0
     shifted = 1.0
     total = 0.0 + 2.0 + 4.0
@@ -337,3 +337,55 @@ define leaky() : Real !{robust} =
     assert (error.line, error.column) == (16, 20)
     assert "!{robust : Robust}" in str(error)
     assert "!{rho \\ robust}" in str(error)
+
+
+NAMED_COLLECTIONS = """
+define center(x : Real) : Real !{} =
+    return x - 1.0
+
+define add(total : Real, x : Real) : Real !{} =
+    return total + x
+
+define main() : Real !{} =
+    let xs = [1.0, 2.0, 3.0]
+    let ys <- traverse(xs, center)
+    let zs = map(xs, center)
+    let s = fold(xs, 0.0, add)
+    let l = logsumexp_over(xs, center)
+    return ys[2] + zs[0] + s + l
+"""
+
+
+def test_collection_operations_apply_named_computations() -> None:
+    soft = math.log(math.exp(0.0) + math.exp(1.0) + math.exp(2.0))
+    assert float(_run(NAMED_COLLECTIONS)) == pytest.approx(
+        2.0 + 0.0 + 6.0 + soft, rel=1e-12
+    )
+
+
+def test_a_pure_collection_refuses_an_effectful_named_computation() -> None:
+    error = _refused(
+        """
+effect Tally
+    tick : Real -> Unit
+
+instance tally : Tally
+
+define ticking(x : Real) : Real !{tally} =
+    perform tally.tick(x)
+    return x
+
+define main() : Real !{tally} =
+    let zs = map([1.0, 2.0], ticking)
+    return zs[0]
+"""
+    )
+    assert error.code == "qiec-primitive"
+    assert "use `traverse`" in str(error)
+
+
+def test_a_fold_refuses_a_named_computation_of_the_wrong_arity() -> None:
+    error = _refused(
+        NAMED_COLLECTIONS.replace("fold(xs, 0.0, add)", "fold(xs, 0.0, center)")
+    )
+    assert "takes 1 parameter(s)" in str(error)

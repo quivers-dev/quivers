@@ -49,6 +49,12 @@ define four() : Int !{} =
     return value
 ```
 
+A body may be followed by a `where` block of indented `define`s, visible only in that body and
+able to read its parameters and call one another recursively. A parameter may have a
+[function type](records-variants-and-functions.md#function-types-and-values) `A -> B !{e}`, and a
+row binder `[r : Row]` makes a computation accept every record or variant with the fields it names;
+both are described in [Records, variants, and function values](records-variants-and-functions.md).
+
 ## Pure and effectful binding
 
 | Form | Right side | Meaning |

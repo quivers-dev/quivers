@@ -15,7 +15,11 @@ the result type.
 | `length(xs)` | pure expression | `Int` | leading extent is a literal |
 | `logsumexp_over(xs, x -> score)` | pure expression | `Real` | `score` returns one `Real` per item |
 
-All five operations run along the leading axis. If `xs` has type `Tensor[A]([n, d])` and the lambda
+All five operations run along the leading axis. In the function position of `map`, `fold`,
+`logsumexp_over`, and `traverse`, a lambda may be replaced by any
+[function value](records-variants-and-functions.md#function-types-and-values): a parameter or local
+of function type, or the name of a computation with no static arguments
+([Function values](#function-values)). If `xs` has type `Tensor[A]([n, d])` and the lambda
 returns `Tensor[B]([k])`, then `map` and `traverse` return `Tensor[B]([n, k])`.
 
 ## Pure map
@@ -57,6 +61,28 @@ stable structural path, so interpreters and transpilers need no separate `traver
 The lambda's callee receives no static arguments. When the callee has a static
 [telescope](types-and-indexed-families.md#kinds-and-binders), wrap the specialized call in a helper
 with none.
+
+## Function values
+
+A function parameter, a function local, or a named computation stands where a lambda would:
+
+<!-- compile: qiec -->
+```qvr
+define add(total : Real, x : Real) : Real !{} =
+    return total + x
+
+define summarize(xs : Tensor[Real]([3]), f : Real -> Real !{}) : Real !{} =
+    let mapped = map(xs, f)
+    let total = fold(xs, 0.0, add)
+    let soft = logsumexp_over(xs, f)
+    let walked <- traverse(xs, f)
+    return mapped[2] + total + soft + walked[1]
+```
+
+A named computation given to `fold` takes the accumulator and the item as its two parameters. An
+operation applying a function value is expanded at its literal leading extent, one application per
+item, since the function is not known until the call. A pure operation refuses a computation whose
+row is not empty, pointing to `traverse`.
 
 ## Fold and derived reductions
 
@@ -116,8 +142,8 @@ the checked surface.
 ## Diagnostics and target support
 
 Collection errors are ordinary checked diagnostics. A wrong arity, a source that is not a tensor, a
-function argument that is not a lambda, a leading extent known only at run time, or a result of the
-wrong type fails during `qvr check`. A program that cannot elaborate is reported as
+function argument that is not a function of the item, an effectful function in a pure operation, a
+leading extent known only at run time, or a result of the wrong type fails during `qvr check`. A program that cannot elaborate is reported as
 `qiec-program-gap` and is never omitted from the checked module without a diagnostic.
 
 The reference machine runs every checked collection form. What each transpile target accepts is

@@ -3120,6 +3120,91 @@ class _NormalForm:
         found = self.elaborator._function_value(name, self.context)
         return None if found is None else found[1]
 
+    def _named_function(
+        self, name: str, bound: frozenset[str]
+    ) -> ComputationSignature | None:
+        """The computation a name in a function position refers to, if any.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+        bound : frozenset[str]
+            Names an enclosing lambda binds, which shadow the module.
+
+        Returns
+        -------
+        ComputationSignature or None
+            The signature of the named computation when the name is not
+            a local and the computation takes no static arguments; None
+            otherwise.
+        """
+        head = name.split(".")[0]
+        if head in bound or self.context.local_type(head) is not None:
+            return None
+        signature = self.elaborator.computation_signatures.get(name)
+        if signature is None or signature.telescope:
+            return None
+        return signature
+
+    def _named_application(
+        self,
+        name: str,
+        signature: ComputationSignature,
+        arguments: tuple[surface.LetExprNode, ...],
+        authored: surface.LetExprNode,
+    ) -> surface.LetExprVar:
+        """Bind the call of a named computation a collection operation applies.
+
+        Parameters
+        ----------
+        name : str
+            The computation's name.
+        signature : ComputationSignature
+            Its signature.
+        arguments : tuple[surface.LetExprNode, ...]
+            The arguments of one application.
+        authored : surface.LetExprNode
+            The name as written, for diagnostics.
+
+        Returns
+        -------
+        surface.LetExprVar
+            A reference to the bound result.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the computation performs effects, which a pure collection
+            operation cannot run, or takes a different number of
+            parameters than the operation supplies.
+        """
+        if signature.effects.entries or signature.effects.tail is not None:
+            self.elaborator._fail(
+                authored,
+                f"`{name}` performs effects, which `map`, `fold`, and "
+                "`logsumexp_over` cannot run; use `traverse`",
+                code="qiec-primitive",
+            )
+        if len(signature.parameters) != len(arguments):
+            self.elaborator._fail(
+                authored,
+                f"`{name}` takes {len(signature.parameters)} parameter(s); the "
+                f"collection operation applies it to {len(arguments)}",
+                code="qiec-primitive",
+            )
+        return self._bind(
+            "apply",
+            surface.QiecCallComputation(
+                callee=name,
+                arguments=tuple(self.expression(item) for item in arguments),
+                line=getattr(authored, "line", 0),
+                col=getattr(authored, "col", 0),
+            ),
+            signature.result,
+            authored,
+        )
+
     def _applies(self, authored: surface.LetExprNode, bound: frozenset[str]) -> bool:
         """Whether an expression applies a function value outside a lambda.
 
@@ -3175,7 +3260,7 @@ class _NormalForm:
                 return True
             macro = self.elaborator._lambda_macros.get(function.name)
             if macro is None:
-                return False
+                return self._named_function(function.name, bound) is not None
             function = macro
         if not isinstance(function, surface.LetExprLambda):
             return False
@@ -3336,9 +3421,20 @@ class _NormalForm:
             )
             for index in range(count)
         )
+        named = (
+            self._named_function(function.name, frozenset())
+            if isinstance(function, surface.LetExprVar)
+            and function.name not in elaborator._lambda_macros
+            else None
+        )
         if authored.func == "fold":
             accumulator = self.expression(authored.args[1])
             for item in items:
+                if named is not None and isinstance(function, surface.LetExprVar):
+                    accumulator = self._named_application(
+                        function.name, named, (accumulator, item), function
+                    )
+                    continue
                 step = self._applied(self._applied(function, accumulator), item)
                 value = self.expression(step)
                 value_type = elaborator._value_type(
@@ -3351,7 +3447,10 @@ class _NormalForm:
                 accumulator = self._bind("fold", value, value_type, authored)
             return accumulator
         applied = tuple(
-            self.expression(self._applied(function, item)) for item in items
+            self._named_application(function.name, named, (item,), function)
+            if named is not None and isinstance(function, surface.LetExprVar)
+            else self.expression(self._applied(function, item))
+            for item in items
         )
         listed = surface.LetExprList(
             items=applied, line=authored.line, col=authored.col
