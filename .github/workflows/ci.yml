@@ -170,6 +170,7 @@ jobs:
           UV_TORCH_BACKEND: cpu
         run: |
           uv pip install \
+            "blake3==1.0.11" \
             "didactic==0.18.2" \
             "panproto==0.77.0" \
             "panproto-grammars-all==0.77.0" \
