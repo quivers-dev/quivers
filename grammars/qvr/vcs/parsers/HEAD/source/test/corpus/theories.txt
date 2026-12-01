@@ -1,0 +1,239 @@
+================================================================================
+theory with sorts, operations, and equations
+================================================================================
+
+theory Monoid
+  sorts M
+  operations
+    unit : -> M
+    mul : M, M -> M
+  equations
+    left_unit : mul(unit, x) = x
+    assoc : mul(mul(x, y), z) = mul(x, mul(y, z))
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (theory_decl
+    (identifier)
+    (theory_sorts
+      (identifier))
+    (theory_operations
+      (theory_operation
+        (identifier)
+        (identifier))
+      (theory_operation
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier)))
+    (syntax_equations
+      (equation_decl
+        (identifier)
+        (object_term_application
+          (identifier)
+          (identifier)
+          (identifier))
+        (identifier))
+      (equation_decl
+        (identifier)
+        (object_term_application
+          (identifier)
+          (object_term_application
+            (identifier)
+            (identifier)
+            (identifier))
+          (identifier))
+        (object_term_application
+          (identifier)
+          (identifier)
+          (object_term_application
+            (identifier)
+            (identifier)
+            (identifier)))))))
+
+================================================================================
+generic theories, sums, instantiations, renamings, includes, and hidings
+================================================================================
+
+theory Carrier
+  sorts S
+
+theory Pointed[C : Carrier]
+  operations
+    point : -> S
+
+theory Doubled = Pointed[C := Bools via bools] + Monoid renaming (mul => plus, unit => zero) over Carrier
+
+theory Commutative
+  include Monoid [conservative]
+  include Carrier hiding (S)
+  equations
+    comm : mul(x, y) = mul(y, x)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (theory_decl
+    (identifier)
+    (theory_sorts
+      (identifier)))
+  (theory_decl
+    (identifier)
+    (theory_parameter
+      (identifier)
+      (identifier))
+    (theory_operations
+      (theory_operation
+        (identifier)
+        (identifier))))
+  (theory_decl
+    (identifier)
+    (theory_sum
+      (theory_instantiation
+        (identifier)
+        (theory_argument
+          (identifier)
+          (identifier)
+          (identifier)))
+      (theory_renaming
+        (identifier)
+        (theory_rename
+          (identifier)
+          (identifier))
+        (theory_rename
+          (identifier)
+          (identifier)))
+      (identifier)))
+  (theory_decl
+    (identifier)
+    (theory_include
+      (identifier)
+      (option_block
+        (option_entry
+          (identifier))))
+    (theory_include
+      (theory_hiding
+        (identifier)
+        (identifier)))
+    (syntax_equations
+      (equation_decl
+        (identifier)
+        (object_term_application
+          (identifier)
+          (identifier)
+          (identifier))
+        (object_term_application
+          (identifier)
+          (identifier)
+          (identifier))))))
+
+================================================================================
+views and models
+================================================================================
+
+view additive : Monoid -> Semiring
+  M => S
+  unit => zero
+  mul(x, y) => plus(x, y)
+  assume assoc, left_unit
+
+model Booleans of Semiring
+  S = Bool
+  zero = bool_false
+
+model Reduced = reduct Booleans along additive
+model Free = free Booleans along additive
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (view_decl
+    (identifier)
+    (identifier)
+    (identifier)
+    (view_mapping
+      (identifier)
+      (identifier))
+    (view_mapping
+      (identifier)
+      (identifier))
+    (view_mapping
+      (object_term_application
+        (identifier)
+        (identifier)
+        (identifier))
+      (object_term_application
+        (identifier)
+        (identifier)
+        (identifier)))
+    (view_assumption
+      (identifier)
+      (identifier)))
+  (model_decl
+    (identifier)
+    (identifier)
+    (model_interpretation
+      (identifier)
+      (identifier))
+    (model_interpretation
+      (identifier)
+      (identifier)))
+  (model_decl
+    (identifier)
+    (model_construction)
+    (identifier)
+    (identifier))
+  (model_decl
+    (identifier)
+    (model_construction)
+    (identifier)
+    (identifier)))
+
+================================================================================
+theory, view, and model exported as names
+================================================================================
+
+object X : Real 1
+program model : X -> X
+    observe y <- Normal(loc=0.0, scale=1.0)
+    return y
+export model
+export view
+export theory
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_decl
+    (identifier)
+    (continuous_constructor
+      (integer)))
+  (program_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (observe_step
+      (identifier)
+      (identifier)
+      (named_draw_arg
+        (identifier)
+        (signed_number
+          (float)))
+      (named_draw_arg
+        (identifier)
+        (signed_number
+          (float))))
+    (return_step
+      (identifier)))
+  (export_decl
+    (expr_ident
+      (identifier)))
+  (export_decl
+    (expr_ident
+      (identifier)))
+  (export_decl
+    (expr_ident
+      (identifier))))

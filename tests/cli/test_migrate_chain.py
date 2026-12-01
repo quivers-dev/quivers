@@ -22,7 +22,8 @@ from quivers.cli.migrations import (
     compose_migration,
     vcs_coverage_report,
 )
-from quivers.cli.migrations import _assets, _grammar, _identity, _manifest
+from quivers import _grammar_manifest as _manifest
+from quivers.cli.migrations import _assets, _grammar, _identity
 from quivers.cli.migrations import v0_14_0_to_v0_15_0 as hop_14_15
 from quivers.cli.migrations import v0_18_0_to_v0_19_0 as hop_18_19
 from quivers.cli.migrations import v0_19_0_to_v0_62_0 as hop_19_62
@@ -180,11 +181,7 @@ def test_released_identity_segment_shares_one_grammar_commit() -> None:
 
 
 def test_release_hop_checks_and_preserves_untouched_released_source() -> None:
-    source = (
-        b"object Axis : FinSet 2\r\n"
-        b"define indexed() : Tensor[Real]([2]) !{} =\r\n"
-        b"    return factor i : Axis in {0 -> real(i), 1 -> real(i)}\r\n"
-    )
+    source = b"object Axis : FinSet 2\r\n# comment\r\nobject B : FinSet 3\r\n"
     migrate = compose_migration("v0.72.0", "HEAD")
     assert ("v0.72.0", "HEAD") not in IDENTITY_PAIRS
     assert migrate(source) == source
