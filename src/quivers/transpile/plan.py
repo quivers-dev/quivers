@@ -202,7 +202,11 @@ from quivers.transpile._pure_calls import (
     Callees,
     pure_call_bindings,
 )
-from quivers.qiec.names import MODULE_SEPARATOR, target_identifier
+from quivers.qiec.names import (
+    MODULE_SEPARATOR,
+    TARGET_DRAW_SEPARATOR,
+    target_identifier,
+)
 
 #: The registry's name for a structured family's constructor argument
 #: where the two differ.
@@ -3304,11 +3308,12 @@ class Lower(dx.Mapping[Module, IRProgram]):
         return plan, preparation
 
 
-TARGET_NAME_SEPARATOR = "__"
+TARGET_NAME_SEPARATOR = TARGET_DRAW_SEPARATOR
 """How a target spells the ``$`` of a name a program draw renamed.
 
 ``theta$z`` is the site of the local ``z`` of a program drawn under
-``theta``, and no target language admits ``$`` in an identifier.
+``theta``; no target language admits ``$`` in an identifier, so targets
+spell it ``theta____z``.
 """
 
 
@@ -3323,12 +3328,13 @@ def target_name(name: str) -> str:
     Returns
     -------
     str
-        The name with each ``$`` a program draw introduced spelled as
-        ``TARGET_NAME_SEPARATOR``, two underscores, and each qualifier of
-        a generated or imported declaration spelled as
-        `quivers.qiec.names.target_identifier` spells it.
+        The injective spelling `quivers.qiec.names.target_identifier`
+        gives it: each ``$`` a program draw introduced is
+        ``TARGET_NAME_SEPARATOR``, and each qualifier of a generated or
+        imported declaration is spelled with underscores, so
+        `quivers.qiec.names.source_name` reads the name back.
     """
-    return target_identifier(name).replace("$", TARGET_NAME_SEPARATOR)
+    return target_identifier(name)
 
 
 def _spelled[NodeT: dx.Model](node: NodeT) -> NodeT:
