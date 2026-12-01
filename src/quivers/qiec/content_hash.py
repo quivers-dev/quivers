@@ -873,6 +873,8 @@ class _Encoder:
     positions : Mapping[int, int] or None
         The canonical position of each member of this component, or None to
         erase references into the component (the cycle-free form).
+    members : frozenset[int]
+        The declarations of this component.
     """
 
     def __init__(
@@ -923,6 +925,31 @@ class _Encoder:
             "kind": declaration.kind,
             "parts": [self.encode(part) for part in declaration.parts],
         }
+
+    def standalone(self, value: QiecDatum) -> CoreJson:
+        """The core form of a value outside the module's declarations.
+
+        Parameters
+        ----------
+        value : QiecDatum
+            A value that may refer to the module's declarations, such as an
+            interpretation binding that accompanies a checked module.
+
+        Returns
+        -------
+        CoreJson
+            Its core form, with its own static binders and locals scoped to
+            it alone.
+
+        Raises
+        ------
+        ContentHashError
+            If the value has no core form.
+        """
+        self._binder_names = _static_binder_names(value)
+        self._bound = {}
+        self._locals = []
+        return self.encode(value)
 
     def _free(self, key: tuple[str, ...]) -> int:
         """The ordinal of a free name, allocating it on first occurrence.
@@ -1418,50 +1445,90 @@ class _ModuleHasher:
             encoder = self._encoder(component, None)
             colors[member] = tagged_digest("cycle-free", encoder.declaration(member))
             successors[member] = tuple(encoder.internal)
-        return self._individualize(component, _refine(colors, successors), successors)
+        return canonical_order(
+            component,
+            colors,
+            successors,
+            lambda order: self._serialize(order)[0],
+        )
 
-    def _individualize(
-        self,
-        component: list[int],
-        colors: dict[int, str],
-        successors: Mapping[int, tuple[int, ...]],
-    ) -> list[int]:
-        """Break the remaining ties of a refined coloring.
 
-        Parameters
-        ----------
-        component : list[int]
-            The members.
-        colors : dict[int, str]
-            A stable refined coloring.
-        successors : Mapping[int, tuple[int, ...]]
-            Each member's references into the component, in occurrence order.
+def canonical_order(
+    members: list[int],
+    colors: Mapping[int, str],
+    successors: Mapping[int, tuple[int, ...]],
+    serialize: Callable[[list[int]], str],
+) -> list[int]:
+    """Order the members of a recursive component canonically.
 
-        Returns
-        -------
-        list[int]
-            The canonical order.
-        """
-        classes: dict[str, list[int]] = {}
-        for member in component:
-            classes.setdefault(colors[member], []).append(member)
-        tied = sorted((color for color, members in classes.items() if len(members) > 1))
-        if not tied:
-            return sorted(component, key=lambda member: colors[member])
-        best: tuple[str, list[int]] | None = None
-        for candidate in classes[tied[0]]:
-            individualized = dict(colors)
-            individualized[candidate] = tagged_digest(
-                "individualized", [colors[candidate]]
-            )
-            order = self._individualize(
-                component, _refine(individualized, successors), successors
-            )
-            text, _ = self._serialize(order)
-            if best is None or text < best[0]:
-                best = (text, order)
-        assert best is not None
-        return best[1]
+    Parameters
+    ----------
+    members : list[int]
+        The members, in any order.
+    colors : Mapping[int, str]
+        Each member's digest with its references into the component erased.
+    successors : Mapping[int, tuple[int, ...]]
+        Each member's references into the component, in occurrence order.
+    serialize : Callable[[list[int]], str]
+        The component's serialization in a given member order.
+
+    Returns
+    -------
+    list[int]
+        The members ordered by their colors refined over the component's
+        references until no class splits. Members the refinement cannot tell
+        apart are individualized in turn, each choice refined again, and the
+        order whose serialization is least is kept. The result is a canonical
+        labeling: it depends only on the component's structure, never on the
+        order the members were given in.
+    """
+    return _individualize(
+        members, _refine(dict(colors), successors), successors, serialize
+    )
+
+
+def _individualize(
+    members: list[int],
+    colors: dict[int, str],
+    successors: Mapping[int, tuple[int, ...]],
+    serialize: Callable[[list[int]], str],
+) -> list[int]:
+    """Break the remaining ties of a refined coloring.
+
+    Parameters
+    ----------
+    members : list[int]
+        The members.
+    colors : dict[int, str]
+        A stable refined coloring.
+    successors : Mapping[int, tuple[int, ...]]
+        Each member's references into the component, in occurrence order.
+    serialize : Callable[[list[int]], str]
+        The component's serialization in a given member order.
+
+    Returns
+    -------
+    list[int]
+        The canonical order.
+    """
+    classes: dict[str, list[int]] = {}
+    for member in members:
+        classes.setdefault(colors[member], []).append(member)
+    tied = sorted(color for color, group in classes.items() if len(group) > 1)
+    if not tied:
+        return sorted(members, key=lambda member: colors[member])
+    best: tuple[str, list[int]] | None = None
+    for candidate in classes[tied[0]]:
+        individualized = dict(colors)
+        individualized[candidate] = tagged_digest("individualized", [colors[candidate]])
+        order = _individualize(
+            members, _refine(individualized, successors), successors, serialize
+        )
+        text = serialize(order)
+        if best is None or text < best[0]:
+            best = (text, order)
+    assert best is not None
+    return best[1]
 
 
 def _refine(
@@ -1496,6 +1563,129 @@ def _refine(
         current = refined
 
 
+class ModuleContent:
+    """The hashed declarations of one checked module.
+
+    Hashing a module walks every component once; this object keeps the
+    result, so a caller that needs the module's hashes, a declaration's
+    normal form, and the hash of a value that refers to the module pays for
+    one walk.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module, as the lowering returns it.
+
+    Raises
+    ------
+    ContentHashError
+        If the module holds a value with no core form.
+    """
+
+    def __init__(self, module: QiecModule) -> None:
+        self._hasher = _ModuleHasher(module)
+        self._hasher.run()
+        identities: list[DeclarationHash] = []
+        for index, declaration in enumerate(self._hasher.declarations):
+            unit = self._hasher.units[index]
+            member = unit.members.index(index)
+            identities.append(
+                DeclarationHash(
+                    kind=declaration.kind,
+                    name=declaration.name,
+                    hash=unit.hash
+                    if len(unit.members) == 1
+                    else f"{unit.hash}.{member}",
+                    component=unit.hash,
+                    member=member,
+                    size=len(unit.members),
+                    names=tuple(key[1] for key in unit.free if key[0] == "name"),
+                )
+            )
+        digest = tagged_digest(
+            "module",
+            cast(
+                CoreJson,
+                sorted([identity.kind, identity.hash] for identity in identities),
+            ),
+        )
+        self.hashes = ModuleHashes(module=digest, declarations=tuple(identities))
+        """The module digest and one identity per declaration."""
+
+    def normal_form(self, kind: DeclarationKind, name: str) -> str:
+        """The canonical serialization a declaration's component is hashed from.
+
+        Parameters
+        ----------
+        kind : DeclarationKind
+            The declaration's kind.
+        name : str
+            The declaration's name.
+
+        Returns
+        -------
+        str
+            The JSON text of the component's core forms in canonical member
+            order, which is what its hash digests. Useful for seeing why two
+            declarations hash apart.
+
+        Raises
+        ------
+        KeyError
+            If the module has no such declaration.
+        """
+        for index, declaration in enumerate(self._hasher.declarations):
+            if declaration.kind == kind and declaration.name == name:
+                text, _ = self._hasher._serialize(
+                    list(self._hasher.units[index].members)
+                )
+                return text
+        raise KeyError(f"no {kind} named {name!r} in the module")
+
+    def value_hash(self, kind: str, value: QiecDatum) -> str:
+        """The content hash of a value that refers to the module's declarations.
+
+        Parameters
+        ----------
+        kind : str
+            What the value is; it separates the digest's domain.
+        value : QiecDatum
+            The value, such as the interpretation bindings that accompany a
+            checked entry.
+
+        Returns
+        -------
+        str
+            The digest of the value's core form, in which references to the
+            module's declarations are their hashes, exactly as inside a
+            declaration.
+
+        Raises
+        ------
+        ContentHashError
+            If the value has no core form.
+        """
+        encoder = _Encoder(
+            self._hasher.declarations,
+            self._hasher.targets,
+            self._hasher.distributions,
+            self._hasher.units,
+            None,
+            frozenset(),
+        )
+        form = encoder.standalone(value)
+        return tagged_digest(
+            kind,
+            [
+                form,
+                [
+                    list(key)
+                    for key in sorted(encoder.free, key=encoder.free.__getitem__)
+                ],
+            ],
+        )
+
+
 def module_hashes(module: QiecModule) -> ModuleHashes:
     """Content identities of every declaration of a checked module.
 
@@ -1514,31 +1704,7 @@ def module_hashes(module: QiecModule) -> ModuleHashes:
     ContentHashError
         If the module holds a value with no core form.
     """
-    hasher = _ModuleHasher(module)
-    hasher.run()
-    identities: list[DeclarationHash] = []
-    for index, declaration in enumerate(hasher.declarations):
-        unit = hasher.units[index]
-        member = unit.members.index(index)
-        identities.append(
-            DeclarationHash(
-                kind=declaration.kind,
-                name=declaration.name,
-                hash=unit.hash if len(unit.members) == 1 else f"{unit.hash}.{member}",
-                component=unit.hash,
-                member=member,
-                size=len(unit.members),
-                names=tuple(key[1] for key in unit.free if key[0] == "name"),
-            )
-        )
-    digest = tagged_digest(
-        "module",
-        cast(
-            CoreJson,
-            sorted([identity.kind, identity.hash] for identity in identities),
-        ),
-    )
-    return ModuleHashes(module=digest, declarations=tuple(identities))
+    return ModuleContent(module).hashes
 
 
 def normal_form(module: QiecModule, kind: DeclarationKind, name: str) -> str:
@@ -1557,8 +1723,7 @@ def normal_form(module: QiecModule, kind: DeclarationKind, name: str) -> str:
     -------
     str
         The JSON text of the component's core forms in canonical member
-        order, which is what `module_hashes` digests. Useful for seeing why
-        two declarations hash apart.
+        order, which is what `module_hashes` digests.
 
     Raises
     ------
@@ -1567,13 +1732,7 @@ def normal_form(module: QiecModule, kind: DeclarationKind, name: str) -> str:
     ContentHashError
         If the module holds a value with no core form.
     """
-    hasher = _ModuleHasher(module)
-    hasher.run()
-    for index, declaration in enumerate(hasher.declarations):
-        if declaration.kind == kind and declaration.name == name:
-            text, _ = hasher._serialize(list(hasher.units[index].members))
-            return text
-    raise KeyError(f"no {kind} named {name!r} in the module")
+    return ModuleContent(module).normal_form(kind, name)
 
 
 # ---------------------------------------------------------------------------
@@ -2025,12 +2184,14 @@ __all__ = [
     "DeclarationHash",
     "DeclarationKind",
     "HashConsTable",
+    "ModuleContent",
     "ModuleHashes",
     "QiecDatum",
     "SubtermHash",
     "alpha_hash",
     "alpha_hashes",
     "canonical_json",
+    "canonical_order",
     "content_digest",
     "module_hashes",
     "normal_form",
