@@ -52,6 +52,7 @@ from quivers.dsl.ast_nodes.notation import (
     QiecQuotationPattern,
 )
 from quivers.dsl.compiler.structural import _signature_from_declaration
+from quivers.dsl.notation.code import CODE_FAMILIES, code_quotation
 from quivers.dsl.notation.enforest import (
     ParseAntiquote,
     Reading,
@@ -535,6 +536,14 @@ class _Rewriter:
             return tuple(self.node(item, sink) for item in node)
         if not isinstance(node, dx.Model):
             return node
+        if (
+            isinstance(node, QiecAnnotatedValue)
+            and isinstance(node.value, QiecQuotation)
+            and isinstance(node.type_expr, QiecTypeName)
+            and node.type_expr.name in CODE_FAMILIES
+        ):
+            quoted = code_quotation(node.value, node.type_expr.name, file=self.file)
+            return node.with_(value=self.splices(quoted, sink))
         if isinstance(node, QiecAnnotatedValue) and isinstance(
             node.value, QiecQuotation
         ):
