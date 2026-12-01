@@ -246,6 +246,7 @@ from quivers.dsl.compiler._prelude import (
     _get_family_registry,
     _numel_shape,
 )
+from quivers.qiec.names import target_identifier
 
 
 def _arg_names(args: tuple) -> tuple[str, ...]:
@@ -5359,7 +5360,7 @@ class _ProgramsMixin:
         for callee in _let_callees(expanded_draws):
             function = self._morphisms.get(callee)
             if isinstance(function, LearnedFunction) and not function.latent_sites:
-                prog.add_module(f"_function_{callee}", function)
+                prog.add_module(f"_function_{target_identifier(callee)}", function)
         if step_program:
             return prog
         # Posterior-block routing: `[posterior_of=M]` programs go to the

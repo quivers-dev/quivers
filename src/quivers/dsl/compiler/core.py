@@ -119,6 +119,7 @@ from quivers.qiec.relation_transforms import (
 )
 from quivers.qiec.relations import RationalRelationSpec
 from quivers.qiec.string_graphs import StringFactorGraphSpec
+from quivers.qiec.names import target_identifier
 
 
 def _plate_axes(
@@ -943,7 +944,9 @@ class Compiler(
         ):
             for name, component in components.items():
                 if isinstance(component, nn.Module):
-                    program.add_module(f"_qvr_{role}_{name}", component)
+                    program.add_module(
+                        f"_qvr_{role}_{target_identifier(name)}", component
+                    )
         # Preserve the checked projection on the compiled container.  A
         # QIEC-only source thus becomes an inspection/evaluation container;
         # its computation graph is never misrepresented as a PyTorch morphism.

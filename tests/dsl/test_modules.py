@@ -521,3 +521,19 @@ def test_the_repl_loads_a_file_with_imports(tmp_path: Path) -> None:
     response = session.load_file(broken)
     assert not response.ok
     assert [item.code for item in response.diagnostics] == ["name-private"]
+
+
+def test_imported_morphisms_compose_in_the_compiled_runtime() -> None:
+    library = (
+        "export object A : FinSet 3\n"
+        "export object B : FinSet 4\n"
+        "export morphism f : A -> B\n"
+        "export morphism g : B -> A\n"
+    )
+    program = loads(
+        "import lib.maps as M\n\ndefine fg = M.f >> M.g\n\nexport fg\n",
+        modules={"lib.maps": library},
+    )
+    assert program.morphism.domain.name == "lib.maps:A"
+    assert program.morphism.codomain.name == "lib.maps:A"
+    assert sum(parameter.numel() for parameter in program.parameters()) == 3 * 4 + 4 * 3
