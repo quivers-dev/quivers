@@ -34,7 +34,7 @@ print([entry.name for entry in parsing.entry_points()])
 ```
 
 ```text
-['lp_parser__eq', 'lp_parser__show', 'lp_parser__goal', 'lp_parser__fail', 'lp_parser__axiom', 'lp_parser__derive', 'lp_parser__run']
+['lp_parser.eq', 'lp_parser.show', 'lp_parser.goal', 'lp_parser.fail', 'lp_parser.axiom', 'lp_parser.derive', 'lp_parser.run']
 ```
 
 `compiled` is a `torch.nn.Module`, the form to use for batched gradient fitting. The entry points are the computations the compiler generates for the parser: equality and display of items, the goal test, failure, the lexical axioms, one derivation step, and the full run. These are the form to use for inspecting effects and for running on the reference machine.
@@ -82,9 +82,9 @@ Open the module in the REPL:
 
 ```text
 $ qvr repl docs/examples/source/schema_chart_parser.qvr
-qvr> :effects lp_parser__derive
-qvr> :info lp_parser__run
-qvr> :dump lp_parser__run --json
+qvr> :effects lp_parser.derive
+qvr> :info lp_parser.run
+qvr> :dump lp_parser.run --json
 ```
 
 The derivation step performs search choices, weight additions, and reads of parameters. The run entry point installs the generated handlers `lp_parser.search`, `lp_parser.collect`, and `lp_parser.settle`, which sum over every derivation, multiply the weights along each, and settle any iteration, so its residual row, the effects left after its own handlers, is empty. The dump shows the generated family of items, with constructors for the categories and the span positions.

@@ -136,7 +136,7 @@ export grouped
 
 def _branches(names: list[str], answer: Callable[[str], str]) -> str:
     return "\n".join(
-        f"        Groups__{name}{'(i, j, cat, lf)' if name == 'span' else ''} =>\n"
+        f"        Groups.{name}{'(i, j, cat, lf)' if name == 'span' else ''} =>\n"
         f"            return {answer(name)}"
         for name in names
     )

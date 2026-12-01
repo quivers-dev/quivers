@@ -38,7 +38,7 @@ deduction Cycle : Term -> Term [semiring=Boolean, start=A]
 def _report(module, trace, name):
     (event,) = [item for item in trace if item.event == "deduction.settlement"]
     detail = event.detail
-    handler = next(item for item in module.handlers if item.name == f"{name}__settle")
+    handler = next(item for item in module.handlers if item.name == f"{name}.settle")
     assert isinstance(handler.foreign, Settlement)
     assert detail["handler"] == str(handler.id)
     assert loads(detail["semiring"]) == handler.foreign.semiring

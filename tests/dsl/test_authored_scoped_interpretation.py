@@ -104,7 +104,7 @@ def test_authored_scope_runs_through_the_checked_entry_and_serialization() -> No
     assert [
         (site.owner, site.callee, site.static_arguments, site.argument_count)
         for site in calls
-        if "__apply_" in site.callee
+        if ".apply_" in site.callee
     ] == [
         ("outer", "meaning.apply_Outer_0", ("G",), 2),
         ("outer", "meaning.apply_Outer_0", ("G",), 2),

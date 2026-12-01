@@ -223,7 +223,7 @@ from quivers.dsl import load
 model = load("docs/examples/qiec/amortized-bayesian-semantics.qvr")
 entries = {entry.name: entry for entry in model.entry_points()}
 
-assert entries["semantic_parser__run"].kind == "computation"
+assert entries["semantic_parser.run"].kind == "computation"
 assert entries["reconstruct"].kind == "computation"
 assert entries["reading_times"].kind == "program"
 assert entries["complete"].statics == ("s",)

@@ -350,7 +350,7 @@ def test_codec_rechecks_weight_order_and_nominal_attachment() -> None:
         semantics.with_(parameters=())
     with pytest.raises((ValueError, dx.ValidationError), match="lexical categories"):
         semantics.with_(lexicon=(("seed", "undeclared"),))
-    forged = handler.with_(name="Different__query_linear_goal")
+    forged = handler.with_(name="Different.query_linear_goal")
     handlers = tuple(forged if entry == handler else entry for entry in module.handlers)
     with pytest.raises(KernelError, match="different nominal recurrence"):
         validate_module(module.with_(handlers=handlers))
@@ -363,12 +363,12 @@ def test_raw_entry_requires_the_declared_runtime_attachment() -> None:
     ) as refusal:
         run_named(
             module,
-            "Linear__linear_goal",
+            "Linear.linear_goal",
             (("seed",), 64),
             static_arguments=(IndexLiteral(value=1, sort=NAT),),
         )
     assert str(
-        HandlerId.derive(module.module, "handler", "Linear__query_linear_goal")
+        HandlerId.derive(module.module, "handler", "Linear.query_linear_goal")
     ) in str(refusal.value)
 
 

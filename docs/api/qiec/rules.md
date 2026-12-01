@@ -335,30 +335,30 @@ define read_token(token : String) : Real !{cell, random} =
     else
         return setting + 1.0
 
-define reflect_child[a : Nat, b : Nat](child : Prefix__SpanProof(a, b, Wrap(S), lex), inside : Real) : Real !{random} =
+define reflect_child[a : Nat, b : Nat](child : Prefix.SpanProof(a, b, Wrap(S), lex), inside : Real) : Real !{random} =
     handle cell with read_env(inside) in
         meaning[a, b, Wrap(S), lex](child)
 
-define reflect[i : Nat, j : Nat, c : Prefix__Term, f : Prefix__Term](proof : Prefix__SpanProof(i, j, c, f), inside : Real) : Real !{cell, random} =
+define reflect[i : Nat, j : Nat, c : Prefix.Term, f : Prefix.Term](proof : Prefix.SpanProof(i, j, c, f), inside : Real) : Real !{cell, random} =
     let exterior <- perform cell.read()
-    case proof motive (start : Nat, end : Nat, category : Prefix__Term, form : Prefix__Term) => Real
-        Prefix__rule_unprefix[a, b](child) =>
+    case proof motive (start : Nat, end : Nat, category : Prefix.Term, form : Prefix.Term) => Real
+        Prefix.rule_unprefix[a, b](child) =>
             let first <- reflect_child[a, b](child, inside)
             let second = first
             return 10.0 * exterior + first + 1.0 - (first - second) * (first - second)
-        Prefix__rule_combine[a, mid, b](left, right) =>
+        Prefix.rule_combine[a, mid, b](left, right) =>
             return 0.0
-        Prefix__axiom_span[a, b, cat, lf](token) =>
+        Prefix.axiom_span[a, b, cat, lf](token) =>
             return 0.0
 
-define close_rows(rows : Prefix__Proofs, inside : Real) : Real !{cell, random} =
+define close_rows(rows : Prefix.Proofs, inside : Real) : Real !{cell, random} =
     case rows motive => Real
-        Prefix__proof_end =>
+        Prefix.proof_end =>
             return 0.0
-        Prefix__proof_entry[i, j, category, form](proof, weight, tail) =>
+        Prefix.proof_entry[i, j, category, form](proof, weight, tail) =>
             reflect[i, j, category, form](proof, inside)
 
-define collect(rows : Prefix__Proofs, inside : Real, outside : Real) : Real !{random} =
+define collect(rows : Prefix.Proofs, inside : Real, outside : Real) : Real !{random} =
     handle cell with read_env(outside) in
         close_rows(rows, inside)
 

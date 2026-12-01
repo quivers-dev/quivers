@@ -1745,7 +1745,7 @@ def test_a_scan_recurs_over_a_sequence() -> None:
     module = _module(SCANNED)
     assert loads(dumps(module)) == module
     assert [item.name for item in module.computations] == [
-        "cell__scan_step",
+        "cell.scan_step",
         "prog",
         "prog.h_scan",
     ]

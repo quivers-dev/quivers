@@ -785,7 +785,7 @@ through. Each becomes an input of the caller under the callee's name and role.
 
 A [`scan`](../reference/qvr/probabilistic-programs.md#scans) in a chain,
 `let h <- sample tok_embed >> scan(cell)`, expands to two things. The first is a step program
-`<cell>__scan_step(x_t, h_prev)`, which draws the chain's elements before the scan at one
+`<cell>.scan_step(x_t, h_prev)`, which draws the chain's elements before the scan at one
 position's entry and applies the cell to the result and the previous state. The second is
 `let h = scan(<step>, xs)` over the chain's input. The scanned input is a sequence with one entry
 per position of an open extent the program binds, so a scanned domain factor `Token` reads as
@@ -860,9 +860,9 @@ A [`deduction`](../reference/qvr/generated-computations.md#deduction-declaration
 elaborates to exactly this arrangement for a
 [weighted deduction system](../guides/deduction.md) [@shieber1995principles; @goodman1999semiring].
 
-**Items.** The items become a closed family `<name>__Item`, with one nullary constructor per atom
+**Items.** The items become a closed family `<name>.Item`, with one nullary constructor per atom
 and one constructor per applied symbol that the rules and lexicon mention. A slot is typed `Int`
-where the system uses it as a position and `<name>__Item` otherwise. A lexicon's logical forms
+where the system uses it as a position and `<name>.Item` otherwise. A lexicon's logical forms
 number their bound variables in a fixed order, so
 [alpha-equivalent](https://en.wikipedia.org/wiki/Lambda_calculus#%CE%B1-conversion) forms are one
 item.
@@ -870,10 +870,10 @@ item.
 **Generated instances.** The module gains:
 
 - a `Search` effect with the operation `choose[a : Type, n : Nat] : Tensor[a]([n]) -> a`, and a
-  `<name>__choice` instance of it;
-- a `<name>__weight` instance of `Weight[K]`, where `K` is the carrier of the declared semiring
+  `<name>.choice` instance of it;
+- a `<name>.weight` instance of `Weight[K]`, where `K` is the carrier of the declared semiring
   (`LogWeight` for `LogProb` and `Viterbi`, `Bool` for `Boolean`, `Int` for `Counting`);
-- a `Settle` effect with the operation `stop`, and a `<name>__settlement` instance of it, on which an
+- a `Settle` effect with the operation `stop`, and a `<name>.settlement` instance of it, on which an
   iteration stops;
 - a `params` instance of `Param`, through which learned weights are read.
 
@@ -881,15 +881,15 @@ Learned weights carry the names under which the agenda algorithm of
 [`quivers.stochastic`](../api/stochastic/agenda.md) keys its parameters: `<name>.lex.<index>` for a
 lexicon entry and `<name>.rule.<rule>:<bindings>` for a rule. The bindings are those of the rule's
 category variables (every variable that is not a chart position), rendered in name order by the
-`<name>__show` computation and joined by `|`. A slot holds a position exactly when it is typed
+`<name>.show` computation and joined by `|`. A slot holds a position exactly when it is typed
 `Int`, so positions never enter a weight's name and one weight serves a rule at every position.
 
-**Derivation.** The recursive `<name>__derive` computation proceeds as follows:
+**Derivation.** The recursive `<name>.derive` computation proceeds as follows:
 
 1. it chooses an axiom, or a group of rules whose premises have one shape;
 2. it derives each premise by recursion;
 3. it matches each premise against the rule's pattern by `case` analysis, checking a shared
-   pattern variable with the family's `<name>__eq`;
+   pattern variable with the family's `<name>.eq`;
 4. it instantiates the conclusion and adds the rule's weight.
 
 A failed match performs an empty choice.
@@ -917,8 +917,8 @@ premises. When a search does not bound a lexical system, the system is computed 
 reads its axioms off the sentence through the lexicon (see the charts below). Goal spans cover the
 whole sentence, as the agenda algorithm's do.
 
-**The lexical run entry.** `<name>__run` handles the weight instance with the collecting handler
-`<name>__collect` and the search instance with `<name>__search`, which resumes once per alternative
+**The lexical run entry.** `<name>.run` handles the weight instance with the collecting handler
+`<name>.collect` and the search instance with `<name>.search`, which resumes once per alternative
 and combines the shots by the semiring's addition. Both are foreign handlers that declare what they
 compute, a semiring product and a semiring sum of the declared semiring, so their behavior never
 depends on their names, and the deduction requires its semiring to establish the laws they use. Its answer is the semiring sum, over derivations of the goal, of the product
@@ -927,26 +927,26 @@ of the weights along each derivation. This is the
 algorithm tabulates [@goodman1999semiring].
 
 **Unary chains.** In a span system, unary rules extend a derived item in chains through
-`<name>__close`. When the unary rules may cycle, a chain carries the items it visited
-(`<name>__Chain`, counted by `<name>__count`), and `<name>__inside` bounds how often a chain
-revisits an item. `<name>__converge` raises that bound until two successive inside weights agree
+`<name>.close`. When the unary rules may cycle, a chain carries the items it visited
+(`<name>.Chain`, counted by `<name>.count`), and `<name>.inside` bounds how often a chain
+revisits an item. `<name>.converge` raises that bound until two successive inside weights agree
 within the declared `tolerance`, or exactly when no tolerance is declared. This is the search's
-counterpart of the chart's fixed-point iteration, which repeats until weights stop changing. A stop is certified when the counts of derivations stop changing, or when the arithmetic is exact, as it is for `Boolean` and `Counting`, and two successive weights agree. A stop by the declared `tolerance`, or by agreement in rounded arithmetic while derivations still grow, certifies nothing: the iteration performs `stop` on the settlement instance, the `<name>__settle` handler refuses it, and [`run_deduction`](../api/qiec/program_runtime.md#quivers.qiec.program_runtime.run_deduction) raises [`ContractNotMet`](../api/qiec/contracts.md#quivers.qiec.contracts.ContractNotMet), or returns an [`Unestablished`](../api/qiec/contracts.md#quivers.qiec.contracts.Unestablished) value with its report under `on_failure=FailurePolicy.RETURN_UNESTABLISHED`.
+counterpart of the chart's fixed-point iteration, which repeats until weights stop changing. A stop is certified when the counts of derivations stop changing, or when the arithmetic is exact, as it is for `Boolean` and `Counting`, and two successive weights agree. A stop by the declared `tolerance`, or by agreement in rounded arithmetic while derivations still grow, certifies nothing: the iteration performs `stop` on the settlement instance, the `<name>.settle` handler refuses it, and [`run_deduction`](../api/qiec/program_runtime.md#quivers.qiec.program_runtime.run_deduction) raises [`ContractNotMet`](../api/qiec/contracts.md#quivers.qiec.contracts.ContractNotMet), or returns an [`Unestablished`](../api/qiec/contracts.md#quivers.qiec.contracts.Unestablished) value with its report under `on_failure=FailurePolicy.RETURN_UNESTABLISHED`.
 
 **Depth.** The `depth` option bounds the constructor depth of each rule's conclusion category
-through `<name>__depth`, the measure the agenda algorithm uses, and never the length of a
+through `<name>.depth`, the measure the agenda algorithm uses, and never the length of a
 derivation.
 
 **Charts.** A system without a lexicon takes an axiom tensor and a weight tensor; a lexical system
-that no search bounds takes the sentence, and `<name>__chart_lexicon` adds, at each position, the
-span of every entry whose word is the token there, at the entry's weight. Its `<name>__Chart`
+that no search bounds takes the sentence, and `<name>.chart_lexicon` adds, at each position, the
+span of every entry whose word is the token there, at the entry's weight. Its `<name>.Chart`
 family stores one weight and one count of derivations per item. Each round computes the sum of the
 axiom weights and all rule contributions from the preceding chart, using semiring multiplication
 for the premise and rule weights. Agreement between two rounds in every count certifies the
 value. In exact arithmetic, equality in every weight also certifies the value. In rounded
 arithmetic, weight agreement, within `tolerance` when one is declared, stops the iteration only
 once more rounds have passed than the chart has items, which shows a cycle. The settlement handler
-applies the policy described for unary chains. `<name>__run` then sums the goal entries, which for a
+applies the policy described for unary chains. `<name>.run` then sums the goal entries, which for a
 lexical system are the spans that cover the sentence and goal items of every other form.
 
 This iteration imposes no proof-height limit. Constructor depth can bound the reachable items,

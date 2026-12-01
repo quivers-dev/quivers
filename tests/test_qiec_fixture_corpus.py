@@ -270,10 +270,10 @@ def test_fixture_lowers_validates_serializes_and_projects(letter: str) -> None:
         for item in module.computations
         if not item.origin.structural_path
         or item.origin.structural_path[0] != "deductions"
-        or item.name.endswith("__run")
+        or item.name.endswith(".run")
     }
     assert {item.name for item in ir.computations} >= reachable - {
-        item.name for item in module.computations if item.name.endswith("__run")
+        item.name for item in module.computations if item.name.endswith(".run")
     }
     assert {item.name for item in ir.computations} <= {
         item.name for item in module.computations
