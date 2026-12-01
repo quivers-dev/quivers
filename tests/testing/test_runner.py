@@ -11,6 +11,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+from fractions import Fraction
 
 import pytest
 
@@ -19,7 +20,7 @@ from quivers.dsl import ParseError, loads, parse
 from quivers.dsl.emit import module_to_source
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.testing import ResultCache, register_source_loader, run_module, run_paths
-from quivers.testing import runner
+from quivers.testing import render, runner
 from quivers.testing.cache import code_digest, declaration_digest
 from quivers.testing.runner import ModuleReport, TestResult, check_module
 
@@ -386,3 +387,11 @@ def test_the_compiler_never_reads_a_test_body() -> None:
     law calls; loading the module compiles its code alone."""
     program = loads((FIXTURES / "exact_models.qvr").read_text())
     assert program is not None
+
+
+def test_long_integers_render_exactly_as_powers_of_ten() -> None:
+    assert render(Fraction(-10) ** 300) == "1e300"
+    assert render(-(Fraction(10) ** 300)) == "-1e300"
+    assert render(Fraction(12345)) == "12345"
+    assert render(Fraction(3, 7)) == "3/7"
+    assert render(2**80) == str(2**80)

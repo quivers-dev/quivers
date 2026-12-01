@@ -206,8 +206,12 @@ def render(value: Canonical) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, Fraction):
-        return str(value.numerator) if value.denominator == 1 else str(value)
-    if isinstance(value, int | float):
+        if value.denominator == 1:
+            return _render_integer(value.numerator)
+        return str(value)
+    if isinstance(value, int):
+        return _render_integer(value)
+    if isinstance(value, float):
         return repr(value)
     if isinstance(value, str):
         return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
@@ -220,6 +224,32 @@ def render(value: Canonical) -> str:
     if len(value) == 0:
         return "unit"
     return "(" + ", ".join(render(item) for item in value) + ")"
+
+
+def _render_integer(value: int) -> str:
+    """Print an integer, a long power-of-ten multiple as ``me k``.
+
+    Parameters
+    ----------
+    value : int
+        The integer.
+
+    Returns
+    -------
+    str
+        Its digits, or, when it has more than twenty digits and is ``m``
+        times a power of ten with ``m`` of at most seventeen digits, the
+        exact ``{m}e{k}`` spelling, which a test reads back as the same
+        integer.
+    """
+    digits = str(abs(value))
+    if len(digits) <= 20:
+        return str(value)
+    stripped = digits.rstrip("0")
+    if len(stripped) > 17:
+        return str(value)
+    sign = "-" if value < 0 else ""
+    return f"{sign}{stripped}e{len(digits) - len(stripped)}"
 
 
 def to_json(

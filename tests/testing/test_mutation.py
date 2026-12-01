@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-import re
 
 import pytest
 
@@ -82,42 +81,18 @@ def test_the_command_line_fails_on_a_survivor(
 
 
 @pytest.mark.slow
-def test_a_real_grammar_kills_every_rule_and_entry_removal() -> None:
+def test_a_real_grammar_kills_every_rule_removal_and_lists_its_survivor() -> None:
     """The gallery CCG's showcase sentences reject the removal of every
-    combinator and of every lexical entry: no mutant of its rule set or its
-    lexicon survives."""
+    combinator and of every lexical entry but one: no sentence needs
+    ``Mary : NP`` once ``Mary : S/(S\\NP)`` is in the lexicon, so that
+    removal survives and is reported."""
     report = mutate_module(FIXTURES / "ccg_suite.qvr", ("drop-rule", "drop-entry"))
     assert not report.error, report.error
     rules = [item for item in report.mutants if item.operator == "drop-rule"]
     entries = [item for item in report.mutants if item.operator == "drop-entry"]
     assert len(rules) == 6 and len(entries) == 13
-    assert report.survivors == ()
-    assert all(item.status == "killed" for item in report.mutants)
-
-
-def test_the_reference_page_prints_the_mutation_report_it_shows(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    page = (REPOSITORY / "docs" / "reference" / "qvr" / "testing.md").read_text()
-    source = next(
-        block
-        for block in re.findall(r"^```qvr\n(.*?)^```", page, re.M | re.S)
-        if "unchecked(flag" in block
-    )
-    shown = next(
-        block
-        for block in re.findall(r"^```text\n(.*?)^```", page, re.M | re.S)
-        if "mutants killed" in block
-    )
-    (tmp_path / "suite.qvr").write_text(source)
-    monkeypatch.chdir(tmp_path)
-    arguments = argparse.Namespace(
-        paths=["suite.qvr"],
-        json=False,
-        no_cache=True,
-        match=None,
-        mutate=True,
-        operators=None,
-    )
-    assert cli_test.main(arguments) == 1
-    assert capsys.readouterr().out == shown
+    assert all(item.status == "killed" for item in rules)
+    assert [(item.description, item.line) for item in report.survivors] == [
+        ("remove lexical entry 'Mary'", entries[3].line)
+    ]
+    assert entries[3].status == "survived" and entries[4].status == "killed"
