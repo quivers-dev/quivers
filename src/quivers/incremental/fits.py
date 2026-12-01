@@ -416,6 +416,8 @@ class FitCache:
             If the model uses a custom family catalog, a datum or the method
             has no portable contract, the method declares no seed, or a datum
             names no parameter of the entry.
+        ValueError
+            If labeled data does not match the axes of its parameter's type.
         """
         if model.families is not None and len(model.families.definitions) > 0:
             raise FitCacheError(
@@ -439,6 +441,8 @@ class FitCache:
         unknown = sorted(set(data) - set(positions))
         if unknown:
             raise FitCacheError(f"data name no parameter of the entry: {unknown}")
+        # Labeled data keys the fit by its entries in canonical order.
+        data = cast(Mapping[str, ExternalValue], model.aligned_data(data))
         codec = _Codec(self.factories)
         try:
             encoded_method = cast(JsonValue, codec.encode(method))

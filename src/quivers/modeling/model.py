@@ -50,7 +50,9 @@ from quivers.qiec import (
     render_static,
     tensor_shape,
 )
+from quivers.qiec.axis_data import ModuleDeclarations, align_value, labeled
 from quivers.qiec.module import _execution_reachability
+from quivers.qiec.program_runtime import program_entry
 from quivers.qiec.holes import refuse_holes
 
 
@@ -71,6 +73,47 @@ from quivers.inference.units import UnitLogLikelihood
 if TYPE_CHECKING:
     from quivers.incremental.fits import ExternalValue, FitCache
 
+
+
+def _labeled_data_tensors(
+    module: QiecModule, entry: str, data: Mapping[str, object]
+) -> dict[str, object]:
+    """A program's data with labeled data aligned to its parameter types.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    entry : str
+        The program.
+    data : Mapping[str, object]
+        Its data by parameter name.
+
+    Returns
+    -------
+    dict[str, object]
+        Each labeled datum (an xarray array, a table, or their dictionary
+        forms) of a tensor-typed parameter as a tensor in the canonical
+        order its type fixes; every other datum unchanged.
+
+    Raises
+    ------
+    ValueError
+        If labeled data does not match its parameter's axes, naming the
+        axis and the coordinate.
+    """
+    program = program_entry(module, entry)
+    types = {parameter.name: parameter.type for parameter in program.parameters}
+    declarations = ModuleDeclarations(module)
+    values: dict[str, object] = {}
+    for name, value in data.items():
+        if name in types and labeled(value):
+            values[name] = torch.as_tensor(
+                align_value(value, types[name], declarations, name=name)
+            )
+        else:
+            values[name] = value
+    return values
 
 class ModelSchema(ValueModel):
     """The checked input contract of one QVR program.
@@ -434,6 +477,29 @@ class Model:
             require_observations=True,
         )
 
+    def aligned_data(self, data: Mapping[str, object]) -> dict[str, object]:
+        """The data with labeled data aligned to the entry's parameter types.
+
+        Parameters
+        ----------
+        data : Mapping[str, object]
+            The entry's data by parameter name.
+
+        Returns
+        -------
+        dict[str, object]
+            Each labeled datum (an xarray array, a table, or their
+            dictionary forms) of a tensor-typed parameter as a tensor in the
+            canonical order its type fixes; every other datum unchanged.
+
+        Raises
+        ------
+        ValueError
+            If labeled data does not match its parameter's axes, naming the
+            axis and the coordinate.
+        """
+        return _labeled_data_tensors(self.checked_module, self.entry, data)
+
     def _bind(
         self,
         data: Mapping[str, object],
@@ -444,7 +510,7 @@ class Model:
         require_observations: bool,
     ) -> BoundModel:
         """Specialize one binding, optionally leaving responses to prediction."""
-        values = dict(data)
+        values = _labeled_data_tensors(self.checked_module, self.entry, data)
         arguments = {} if parameters is None else dict(parameters)
         declaration = next(
             statement

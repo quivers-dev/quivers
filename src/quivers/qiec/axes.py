@@ -944,7 +944,7 @@ def tensor_axes(
             axes.append(
                 TensorAxis(
                     name=name,
-                    extent=dimension.value,
+                    extent=int(dimension.value),
                     coordinates=tuple(
                         element.label
                         for element in axis_elements(dimension.axis, registry)

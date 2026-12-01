@@ -11,6 +11,7 @@ import xarray as xr
 
 from quivers.dsl import Compiler, parse
 from quivers.incremental import ArtifactStore, FitCache
+from quivers.modeling import Model, VariationalMethod
 from quivers.qiec import (
     AxisDataError,
     ExecutionFailure,
@@ -202,3 +203,21 @@ def test_a_run_with_a_missing_coordinate_fails_naming_it(module) -> None:
         ExecutionFailure, match="missing the cell Item = I2, Subject = Cy"
     ):
         invoke_entry(module, "irt", data={"y": _columns(sorted(CELLS)[:-1])}, seed=7)
+
+
+def test_permuted_rows_key_and_bind_a_model_alike(tmp_path: Path) -> None:
+    cache = FitCache(ArtifactStore(tmp_path / "fits"))
+    model = Model(SOURCE, entry="irt")
+    keys = {
+        cache.fit_key(
+            model,
+            {"y": _columns(order)},
+            method=VariationalMethod(num_steps=1, seed=3),
+        ).digest()
+        for order in ROW_ORDERS
+    }
+    assert len(keys) == 1
+    aligned = model.aligned_data({"y": _columns(ROW_ORDERS[3])})
+    assert torch.equal(aligned["y"], torch.tensor(CANONICAL, dtype=torch.float64))
+    with pytest.raises(AxisDataError, match="missing the cell"):
+        model.aligned_data({"y": _columns(sorted(CELLS)[1:])})
