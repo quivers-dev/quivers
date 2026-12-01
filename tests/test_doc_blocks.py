@@ -187,6 +187,9 @@ _UNITS = [
     for unit in document_units(md)
 ]
 _LITERATE = [md for md in _iter_md_files() if is_literate_path(md)]
+# Every compiled block on its own, with its compile mode: the emitter's
+# round-trip suite (tests/test_emit_roundtrip.py) reads these sources.
+_QVR_BLOCKS = _collect_qvr_blocks()
 _PY_BLOCKS = _collect_py_blocks()
 
 
