@@ -3536,8 +3536,8 @@ class FormulaToQVRModule(dx.Lens[Formula, Module, FormulaData]):
             )
         )
         if formula.modifiers.decision is not None:
-            decision_type = index_type.with_(
-                static_arguments=(QiecTypeName(name="Bool"),)
+            decision_type = fin_tensor(
+                QiecTypeName(name="Bool"), (QiecIndexName(name="Resp"),)
             )
             parameters += (
                 QiecValueParameter(name="formula_decision", type_expr=decision_type),
@@ -3591,7 +3591,9 @@ class FormulaToQVRModule(dx.Lens[Formula, Module, FormulaData]):
             carrier = (
                 "Int" if role in {"censoring", "trials", "threshold_group"} else "Real"
             )
-            role_type = index_type.with_(static_arguments=(QiecTypeName(name=carrier),))
+            role_type = fin_tensor(
+                QiecTypeName(name=carrier), (QiecIndexName(name="Resp"),)
+            )
             parameters += (
                 QiecValueParameter(name=column.qvr_name, type_expr=role_type),
             )
