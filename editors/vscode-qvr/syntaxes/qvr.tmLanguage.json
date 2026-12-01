@@ -46,6 +46,9 @@
       "include": "#row-kind"
     },
     {
+      "include": "#meta-phase"
+    },
+    {
       "include": "#test-declaration"
     },
     {
@@ -495,6 +498,56 @@
           "name": "storage.type.qvr"
         }
       }
+    },
+    "meta-phase": {
+      "patterns": [
+        {
+          "match": "^\\s*(meta)(?=\\s+(define|family|index|import)\\b)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(static)\\s+(assert)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            },
+            "2": {
+              "name": "keyword.declaration.qvr"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(\\$)([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.splice.qvr"
+            },
+            "2": {
+              "name": "entity.name.function.qvr"
+            }
+          }
+        },
+        {
+          "match": "\\b(deriving)(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            }
+          }
+        },
+        {
+          "match": "\\b(via)(?=\\s+[A-Za-z_])",
+          "captures": {
+            "1": {
+              "name": "keyword.other.qvr"
+            }
+          }
+        }
+      ]
     }
   }
 }
