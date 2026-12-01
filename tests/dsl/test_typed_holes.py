@@ -211,8 +211,9 @@ def test_a_run_that_returns_a_hole_is_indeterminate_and_fills_settle_it() -> Non
 def test_a_needed_hole_suspends_the_run_and_a_fill_resumes_it() -> None:
     result = run_named(_module(), "use", (4,))
     assert result.indeterminate
-    assert _open(result.value).needed is not None
-    assert _open(result.value).needed.hole.name == "helper"
+    needed = _open(result.value).needed
+    assert needed is not None
+    assert needed.hole.name == "helper"
     assert _open(result.value).suspension is not None
     resumed = resume_run(result, {"helper": LiteralValue(value=10, type=INT)})
     assert _int(resumed.value) == 11
