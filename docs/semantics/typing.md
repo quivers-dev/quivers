@@ -385,6 +385,61 @@ index. A branch may be omitted only when the equations between closed index cons
 impossible: a vector of length zero cannot be a `Cons`, whose length is a successor. An equation the checker
 cannot decide remains an obligation, and the checker does not assume that a branch is unreachable.
 
+### 5.1 Patterns, coverage, and compilation {#51-patterns-coverage-and-compilation}
+
+A branch's pattern is checked against the scrutinee's type, never synthesized. The type selects the
+constructors a name may denote, so a name that two families declare is not ambiguous in a pattern; a
+bare name is a nullary constructor of that type when one exists and a variable otherwise; a literal is
+admitted only by `Int`, `String`, `Bool`, or `Unit`. A pattern synonym is expanded in the environment of
+its use before anything else reads the pattern.
+
+Coverage follows Lower Your Guards [@graf2020lower]. Each clause desugars to a sequence of guards
+`x <- K(y1, ..., yn)`, one sequence per choice of or-pattern alternatives, with a Boolean guard as a test
+of unknown outcome. Two functions over refinement types, sets of constraints `x ~ K(ys)` and `x ≁ K`,
+follow the clauses in order: the *uncovered* set, the values no clause matches, and each clause's
+*reaching* set. A match is exhaustive when the uncovered set is uninhabited, and a clause is redundant
+when its reaching set is; both conditions are errors, since a computation is total and a redundant
+branch misstates the family. Inhabitation is decided per variable by the variable's type: an
+alternative whose result indices are distinct from the type's by distinct closed constructors does not
+inhabit it, the same rule the checker applies to a one-level `case`, and a field type is explored to a
+bounded depth beyond which it is assumed inhabited. Coverage is therefore sound and incomplete: it
+never accepts a match that misses a value, and it may demand a branch that the equations of an
+enclosing match would rule out.
+
+The clauses compile to a decision tree [@maranget2008compiling]. A clause matrix has a column per value
+still to examine and a row per clause; compilation tests the first column the first row needs, and
+continues with the matrix *specialized* to each alternative (the rows that name it or a wildcard there,
+with its fields as new columns) or with the *default* matrix of the wildcard rows, until the first row
+is all wildcards and selects its clause, behind its guard. Every value is tested at most once on a path.
+A family test lowers to the core's one-level `case` with the canonical skolems of each branch, a
+`Bool` test to `if`, a tuple to projections, and a literal test to a chain of equality tests. A default
+matrix reached from several alternatives is lowered once, through a generated family whose constructors
+carry the named alternatives' fields and whose last constructor stands for the default; when the tree
+still reaches a clause from several leaves, the leaves return a generated selector value carrying the
+clause's bindings and one flat `case` on it lowers each body once. A match whose clauses name distinct
+constructors with variable fields lowers to exactly the one-level `case` it states.
+
+### 5.2 Bidirectional elaboration of values {#52-bidirectional-elaboration-of-values}
+
+Values are elaborated bidirectionally [@dunfield2013complete; @dunfield2021bidirectional]. Introduction
+forms, a constructor application, a tuple, a literal, are checked against an expected type when the
+position supplies one; elimination forms, a call, a projection, a `case` scrutinee, synthesize; and an
+annotation `(e : T)` checks `e` against `T` and synthesizes `T`. For a constructor `c` of a family `F`
+with telescope `Δ = (params of F, own binders of c)`, elaboration introduces one metavariable per binder
+of `Δ` and generates equations (the expected type equals `c`'s result type, each explicit static
+argument equals its metavariable, each field's declared type equals the field's type) solved by
+first-order unification over static terms [@pottier2014hindley]. A field is checked against its declared
+type once that type is solved, and synthesized otherwise. The solution instantiates the core
+constructor value, which states every static argument, so the core and every target see what an
+explicit application would have produced. An equation that fails is reported with both sides; a
+metavariable left unsolved is reported with a request for an annotation.
+
+A name that several families declare is resolved by the expected type when it is one of those
+families, and is otherwise refused with every candidate listed. Qualification `F.c` and annotation
+`(e : T)` resolve it; the elaborator never chooses. A `case` checked against a known type `T` without a
+motive has the motive `(i : S) => T` that ignores the indices; a motive whose result depends on the
+indices is written out.
+
 ## 6. Computations and rows {#6-computations-and-rows}
 
 An *effect row* lists the effect instances a computation may make requests to

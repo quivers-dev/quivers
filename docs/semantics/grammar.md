@@ -737,10 +737,22 @@ resume its continuation: never (`0`), at most once (`aff`), exactly once (`1`), 
 
 ### Calls, requests, and constructors
 
-Three forms have the shape `NAME(...)`, and a keyword or a qualifier separates them: a *call* is a bare
+Three forms have the shape `NAME(...)`, and their position or a qualifier separates them: a *call* is
 `NAME(...)` in computation position, an *effect request* is `perform inst.op(...)`, qualified by its
-effect instance, and a *constructor value* is `construct NAME(...) as TYPE` in value position. A handler
-clause resumes its continuation with `resume`, a keyword and not a bound name.
+effect instance, and a *constructor value* is `NAME(...)` in value position, where the name is a
+constructor. Explicit static arguments, `NAME[...](...)`, and an annotation, `(VALUE : TYPE)`, are
+value forms of their own. A handler clause resumes its continuation with `resume`, a keyword and not a
+bound name.
+
+### Patterns
+
+A `case` branch head and a destructuring `let` hold a *pattern*. Its forms are `_`, a name with an
+optional type, a constructor applied to sub-patterns with optional static names `C[k](p, q)`, a literal,
+a tuple, a record `{l = p, m, ..}`, an or-pattern `p | q` (the loosest form), an as-pattern `p as x`,
+and, as a constructor argument only, a binder pattern `x y. p`. `_`, `|`, and `as` have these meanings
+only where a pattern is parsed, so `_` remains a name elsewhere. A branch may follow its pattern with
+a guard `if VALUE`. `pattern NAME(x, ...) = PATTERN` declares a synonym at the top level; `pattern` is a
+keyword only there.
 
 ### Bindings
 

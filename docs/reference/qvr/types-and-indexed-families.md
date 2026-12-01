@@ -121,9 +121,15 @@ shows how static arguments are received, and the
 [finite collection operations](collection-expressions.md#operation-reference) use the extents they
 fix to compute result shapes.
 
-Family names and constructor names live in separate namespaces. A constructor's static arguments
-are the family's parameters followed by the constructor's own telescope. A real vector of
-three elements is thus built as follows:
+Family names and constructor names live in separate namespaces. A constructor is an ordinary
+name: `Cons(x, xs)` applies it to its fields, and `Nil` alone is a nullary constructor wherever no
+local of that name is in scope. Its static arguments are the family's parameters followed by the
+constructor's own telescope, and the elaborator infers them
+[bidirectionally](../../semantics/typing.md#52-bidirectional-elaboration-of-values)
+[@dunfield2021bidirectional]. Where a position expects a type, as a `return` does, a typed
+argument, or an annotation, the expected type selects the family and fixes its arguments. Where none
+is expected, the fields determine them by unification over the constructor's telescope. A real
+vector of three elements is thus built as follows:
 
 <!-- compile: qiec -->
 ```qvr
@@ -134,19 +140,48 @@ family Vec[A : Type](n : Nat) : Type
     constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
 
 define triple(a : Real, b : Real, c : Real) : Vec[Real](S(S(S(Z)))) !{} =
-    let last = construct Cons[Real, Z](c, construct Nil[Real]() as Vec[Real](Z)) as Vec[Real](S(Z))
-    let pair = construct Cons[Real, S(Z)](b, last) as Vec[Real](S(S(Z)))
-    return construct Cons[Real, S(S(Z))](a, pair) as Vec[Real](S(S(S(Z))))
+    return Cons(a, Cons(b, Cons(c, Nil)))
 ```
 
-Both `construct` and `as` are required. The annotation fixes the family application the value is
-expected to have, so a constructor never takes its type from unrelated context.
+Static arguments may also be written in brackets, `Cons[Real, Z](c, Nil)`, and any value may be
+checked against a type with an annotation, `(e : T)`. The two together state every argument the
+elaborator would otherwise infer:
+
+<!-- compile: qiec -->
+```qvr
+index Nat = Z | S(Nat)
+
+family Vec[A : Type](n : Nat) : Type
+    constructor Nil : Vec[A](Z)
+    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+
+define single(c : Real) : Real !{} =
+    let last = (Cons[Real, Z](c, Nil) : Vec[Real](S(Z)))
+    case last
+        Cons(x, _) =>
+            return x
+```
+
+An explicit static argument is checked against what the expected type and the fields imply; a
+conflict is refused with both, as in `static argument 'A' of constructor 'Cons' is given as Real but
+inferred as Int from the expected type Vec[Int, S(Z)]`. A static argument nothing determines, as in
+`let v = Nil`, is refused with a request for an annotation.
+
+Two families may declare constructors of one name. Where the expected type is a family, it selects
+the constructor; a pattern is always checked against its scrutinee's type, so it is never
+ambiguous. Elsewhere the name is refused with every candidate listed, and is resolved by qualifying
+it with its family, `Tree.Leaf(n)`, or by an annotation. The elaborator never picks one.
+
+A constructor passed where a collection operation expects a lambda stands for the lambda that
+applies it: `map(xs, Leaf)` applies `Leaf` to each item, and a constructor applied to some of its
+fields, `map(xs, Pair(c))`, supplies the rest.
 
 ## Indexed case analysis
 
-A `case` expression states a *motive*, the result type written as a function of the scrutinee's
-indices [@mcbride2002elimination]. The motive below is `Int` at every length, and the same form
-allows a result type that depends on the index:
+A `case` expression is checked against a *motive*, the result type written as a function of the
+scrutinee's indices [@mcbride2002elimination]. When the `case` is checked against a known type, as
+the body of a `define` is, the motive may be left out: it is that type at every index. The same
+form, written out, allows a result type that depends on the index:
 
 <!-- compile: qiec -->
 ```qvr
@@ -157,18 +192,26 @@ family Vec[A : Type](n : Nat) : Type
     constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
 
 define length[A : Type, n : Nat](xs : Vec[A](n)) : Int !{} =
-    case xs motive (m : Nat) => Int
+    case xs
         Nil =>
             return 0
         Cons[k](head, tail) =>
             let rest <- length[A, k](tail)
             return 1 + rest
+
+define copy[A : Type, n : Nat](xs : Vec[A](n)) : Vec[A](n) !{} =
+    case xs motive (m : Nat) => Vec[A](m)
+        Nil =>
+            return Nil
+        Cons(head, tail) =>
+            return Cons(head, tail)
 ```
 
 Matching `Cons[k]` shows that the vector has a head and a tail and that its length is one more than
 the tail's. The branch binder `k` is a *rigid* index, a fresh variable that stands for an unknown
 index inside one branch [@peytonjones2006simple]. It may fix the type of `tail` and the static
-argument of the recursive call, but it cannot appear in the type of the branch's result.
+argument of the recursive call, but it cannot appear in the type of the branch's result. Without
+the motive in `copy`, each branch would have to return `Vec[A](n)`, and `Nil` builds `Vec[A](Z)`.
 
 Coverage is conservative. A constructor may be omitted only when its result index cannot equal the
 scrutinee's, which the checker decides from the fact that distinct constructors never build equal
@@ -190,6 +233,159 @@ define head[A : Type, n : Nat](xs : Vec[A](S(n))) : A !{} =
 
 `Nil` has index `Z`, which is distinct from `S(n)`, so no value of `Vec[A](S(n))` was built by
 `Nil`, and the single branch covers every value of the declared input type.
+
+## Patterns
+
+A branch of a `case` is a pattern, an optional guard `if e`, and a body. The first branch whose
+pattern matches and whose guard holds is taken. Patterns are checked against the scrutinee's type,
+so a name is read among that type's constructors:
+
+| Pattern | Matches | Binds |
+| --- | --- | --- |
+| `_` | anything | nothing |
+| `x`, `x : T` | anything, unless the type has a nullary constructor `x` | `x` |
+| `C(p, q)`, `C[k](p, q)` | values built by `C` whose fields match `p` and `q` | the sub-patterns' names, and `k` to `C`'s static binder |
+| `3`, `-1`, `"name"`, `true`, `unit` | that literal, for `Int`, `String`, `Bool`, `Unit` | nothing |
+| `(p, q)` | tuples whose components match | the components' names |
+| `{l = p, m, ..}` | records whose labels match; `m` alone binds the label; `..` leaves the rest | the labels' names |
+| `p \| q` | values either alternative matches, tried left to right | the same names, at the same types, in both |
+| `p as x` | values `p` matches | `x` to the whole value, with `p`'s names |
+| `x. p`, `x y. p` | a constructor field that binds variables, as `Lam(x. body)` | the bound variables, and `p`'s names |
+
+Nested, literal, or-, as-, and guarded patterns combine freely:
+
+<!-- compile: qiec -->
+```qvr
+family Term : Type
+    constructor Var : Int -> Term
+    constructor Name : String -> Term
+    constructor Lam : Term -> Term
+    constructor App : Term * Term -> Term
+
+define classify(t : Term, k : Int) : Int !{} =
+    case t
+        App(Lam(body), Var(n)) if n > k =>
+            return 1
+        App(Var(_) | Name(_), arg) as whole =>
+            return 2
+        Name("it") =>
+            return 3
+        Name(other) =>
+            return 4
+        Var(0) =>
+            return 5
+        _ =>
+            return 0
+```
+
+A `case` on a `String` or an `Int` dispatches on literals and, since those types are not finite,
+ends in a wildcard or a variable. A tuple pattern matches several values at once:
+
+<!-- compile: qiec -->
+```qvr
+define both(x : Bool, y : Bool, n : Int) : Int !{} =
+    case (x, y, n)
+        (true, true, 0) =>
+            return 3
+        (true, _, m) | (_, true, m) =>
+            return m
+        _ =>
+            return 0
+```
+
+A record pattern names labels of a record type, and a binder pattern opens a field that a
+[signature](../../guides/structural-compression-signatures-and-encoders.md) declares binding, giving its bound variable a name:
+
+<!-- compile: qiec -->
+```qvr
+signature Lambda
+    sorts
+        Term : object [dim=8]
+    constructors
+        Lam : (x : Term).Term -> Term
+        App : Term, Term -> Term
+
+define weight(r : {scale : Real, active : Bool}) : Real !{} =
+    case r
+        {scale, active = true} =>
+            return scale
+        {active = false, ..} =>
+            return 0.0
+
+define bound(t : Lambda.Term) : Lambda.Term !{} =
+    case t
+        Lam(x. App(f, a)) =>
+            return x
+        other =>
+            return other
+```
+
+In `Lam(x. App(f, a))`, `x` is the variable the `Lam` binds, `Lambda.Term.var(0)` in the body's
+scope; with several names, as `x y. p`, the last is the innermost.
+
+A `let` destructures with any pattern other than a bare name, which is an ordinary local binding,
+and the pattern must match every value of the bound type:
+
+<!-- compile: qiec -->
+```qvr
+define swap(p : Int * Real) : Real * Int !{} =
+    let (n, x) = p
+    return (x, n)
+```
+
+`pattern P(x, y) = p` names a pattern. A use `P(a, b)` matches `p` with `a` and `b` in place of
+`x` and `y`, and as an expression builds the value `p` describes, when `p` contains no wildcard,
+or-, as-, binder, or record pattern [@pickering2016synonyms]. Coverage sees the pattern a synonym
+stands for, so a synonym loses no exhaustiveness information:
+
+<!-- compile: qiec -->
+```qvr
+family Term : Type
+    constructor Var : Int -> Term
+    constructor Lam : Term -> Term
+    constructor App : Term * Term -> Term
+
+pattern Redex(body, arg) = App(Lam(body), arg)
+
+define step(t : Term) : Term !{} =
+    case t
+        Redex(body, arg) =>
+            return body
+        other =>
+            return other
+
+define example(n : Int) : Term !{} =
+    let t <- step(Redex(Var(n), Var(0)))
+    return t
+```
+
+### Coverage and redundancy
+
+A `case` must cover its scrutinee's type, and every branch must be reachable. Both are computed with
+guard trees, as in Lower Your Guards [@graf2020lower]: a guard does not count toward coverage, and
+a constructor the scrutinee's indices rule out is not demanded. A missing case is refused with a
+value no branch matches, and a redundant branch is refused at its line:
+
+```text
+case is not exhaustive: no branch matches App(Name(_), _); add a branch for it
+the branch at line 12 is redundant: every value it matches is matched by an earlier branch, or its type's indices rule it out
+```
+
+A misspelled constructor is a variable, so it matches everything and makes every later branch
+redundant, which is how the typo is found. The indices of a value nested inside a match are read as
+the core reads them: in a `Cons[k]` branch, the tail has type `Vec[A](k)`, and that `k` equals some
+closed index under the enclosing match is not used, so `Nil` stays possible there and must be
+matched.
+
+### Compilation
+
+Nested patterns compile to a decision tree over the core's one-level `case` and `if`, which tests
+each value at most once on every path [@maranget2008compiling]; literal patterns become equality
+tests. A branch body is lowered once: when the tree would reach a body from several places, the
+tree returns the selected branch and its bindings as a value of a generated family, and one flat
+`case` on that value runs the body. A default shared by several constructors is compiled once in
+the same way, so a match of `n` columns whose branch `i` names column `i` lowers to a tree linear
+in `n`. The reference machine and every target see only the core's existing terms.
 
 ## Pure expressions
 
@@ -260,8 +456,11 @@ normalized ([mass queries](computations.md#built-in-values-and-distributions)).
 
 ## Common failures
 
-- **Missing branch.** Add the constructor, unless its result index provably differs from the
-  scrutinee's.
+- **Missing branch.** Add a branch for the reported value, unless its result index provably
+  differs from the scrutinee's.
+- **Redundant branch.** Remove it, or correct a misspelled constructor in an earlier branch, which
+  matches everything as a variable.
+- **Ambiguous constructor.** Qualify it with its family, `F.c(...)`, or annotate the value.
 - **Escaped index.** Return a type that does not mention a static binder local to a branch, or
   package the index inside a family whose outer type is fixed.
 - **Wrong constructor telescope.** Give the family's parameters first, then the constructor's own

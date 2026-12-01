@@ -37,6 +37,9 @@
       "include": "#effect-law-declaration"
     },
     {
+      "include": "#pattern-synonym-declaration"
+    },
+    {
       "include": "#test-declaration"
     },
     {
@@ -153,7 +156,7 @@
     },
     "keyword-control": {
       "name": "keyword.control.qvr",
-      "match": "\\b(observe|marginalize|score|return|let|where|in|from|as|export|perform|handle|case|motive|resumes|resume|lacks|construct|for|with|if|then|else|not)\\b"
+      "match": "\\b(observe|marginalize|score|return|let|where|in|from|as|export|perform|handle|case|motive|resumes|resume|lacks|for|with|if|then|else|not)\\b"
     },
     "model-bind-operation": {
       "match": "(<-)[ \t]+(sample|program|apply)(?=[ \t]+[A-Za-z_])",
@@ -261,6 +264,17 @@
         },
         "3": {
           "name": "keyword.control.qvr"
+        }
+      }
+    },
+    "pattern-synonym-declaration": {
+      "match": "^\\s*(pattern)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=[\\[(=])",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.qvr"
+        },
+        "2": {
+          "name": "entity.name.function.qvr"
         }
       }
     },

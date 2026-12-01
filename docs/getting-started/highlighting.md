@@ -125,7 +125,7 @@ With [tree-sitter-langs](https://github.com/emacs-tree-sitter/tree-sitter-langs)
                     "marginalize" "return" "factor" "score"
                     "index" "family" "constructor" "effect"
                     "instance" "handler" "perform" "handle"
-                    "case" "motive" "resumes" "construct"
+                    "case" "motive" "resumes" "pattern"
                     "for" "with" "lacks"
                     "coverage"
                     "forwards" "introduces" "unknown" "none"
