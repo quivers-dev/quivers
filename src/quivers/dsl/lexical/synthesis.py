@@ -34,7 +34,7 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.lexical.errors import LexicalError
 from quivers.dsl.lexical.terms import Node, Term, Variable, render
-from quivers.dsl.meta.phase import _check_meta_module, _MetaPhase
+import quivers.dsl.meta.phase as meta_phase
 from quivers.dsl.meta.universe import (
     MetaUniverse,
     MetaValueError,
@@ -105,7 +105,7 @@ def synthesize(
     """
     if not calls:
         return ()
-    phase = _MetaPhase(module, module_name=module_name, file_path=file_path)
+    phase = meta_phase._MetaPhase(module, module_name=module_name, file_path=file_path)
     wrappers: dict[str, QiecComputationDecl] = {}
     for call in calls:
         if call.generator in wrappers:
@@ -137,7 +137,7 @@ def synthesize(
     )
     meta_module = Module(statements=(*phase._library_part(module_part), *module_part))
     try:
-        checked = _check_meta_module(meta_module, file_path=file_path)
+        checked = meta_phase._check_meta_module(meta_module, file_path=file_path)
     except QiecDiagnosticError as error:
         raise LexicalError(error.message, error.line or 0, error.column or 0) from error
     universe = MetaUniverse(checked)
@@ -196,12 +196,12 @@ def _is_syntax_value(type_expr: object) -> bool:
     return isinstance(type_expr, QiecTypeName) and type_expr.name == SYNTAX_VALUE
 
 
-def _wrapper(phase: _MetaPhase, call: SynthesisCall) -> QiecComputationDecl:
+def _wrapper(phase: meta_phase._MetaPhase, call: SynthesisCall) -> QiecComputationDecl:
     """The computation the meta phase evaluates for one generator.
 
     Parameters
     ----------
-    phase : _MetaPhase
+    phase : meta_phase._MetaPhase
         The meta phase.
     call : SynthesisCall
         A call of the generator.

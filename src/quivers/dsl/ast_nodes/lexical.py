@@ -11,8 +11,6 @@ ordinary atoms, rules, and entries before any engine reads the deduction.
 
 from __future__ import annotations
 
-from typing import Literal
-
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes._shared import OptionEntry
@@ -231,11 +229,7 @@ class FixedBinding(dx.Model):
     value: ObjectExpr
 
 
-class RuleWeightSource(dx.TaggedUnion, discriminator="kind"):
-    """Where a rule that expansion generates reads its weight."""
-
-
-class SpecializedWeight(RuleWeightSource):
+class SpecializedWeight(dx.Model):
     """The weight of the rule a rule was specialized from.
 
     A rule specialized to a lazily instantiated entry reads its source
@@ -252,20 +246,6 @@ class SpecializedWeight(RuleWeightSource):
 
     rule: str
     bindings: tuple[FixedBinding, ...] = ()
-    kind: Literal["specialized"] = "specialized"
-
-
-class FamilyWeight(RuleWeightSource):
-    """One learned weight shared by name, as a lexical rule's in the chart.
-
-    Parameters
-    ----------
-    family
-        The weight family, the same one lexicon entries name.
-    """
-
-    family: str
-    kind: Literal["family"] = "family"
 
 
 __all__ = [
@@ -273,11 +253,9 @@ __all__ = [
     "AtomFeatures",
     "CategoryBinder",
     "CategorySetDecl",
-    "FamilyWeight",
     "FixedBinding",
     "LexicalRuleDecl",
     "LexicalTemplate",
-    "RuleWeightSource",
     "SemanticClause",
     "SemanticsDecl",
     "SpecializedWeight",

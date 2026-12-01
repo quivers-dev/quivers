@@ -166,9 +166,9 @@ def family_of_entry(index: int) -> str:
     Returns
     -------
     str
-        ``entry.<index>``, a dotted name no written family can spell.
+        ``__lexical_entry_<index>``, a hidden name no written family uses.
     """
-    return f"entry.{index}"
+    return f"__lexical_entry_{index}"
 
 
 def schemas(

@@ -59,8 +59,8 @@ from quivers.dsl.ast_nodes.lexical import (
     CategorySetDecl,
     LexicalRuleDecl,
     LexicalTemplate,
-    RuleWeightSource,
     SemanticsDecl,
+    SpecializedWeight,
 )
 from quivers.dsl.ast_nodes.semirings import DeductionSemiring
 from quivers.dsl.ast_nodes.qiec import DerivingClass, QiecBinder, QiecValueParameter
@@ -458,10 +458,10 @@ class SequentRule(dx.Model):
     (``rule r[n : Nat, e : Dir] : ...``); a rule with parameters is a
     family of rules that a ``rules`` line instantiates.
 
-    ``weight_source`` is set only on rules that lexicon expansion
-    (`quivers.dsl.lexical`) generates: a rule specialized to a lazily
-    instantiated entry reads its source rule's weight, and a lexical rule
-    applied in the chart reads its own weight family.
+    ``weight_source`` is set only on the rules lexicon expansion
+    (`quivers.dsl.lexical`) specializes to a lazily instantiated entry:
+    such a rule reads its source rule's learned weight on the source's
+    own bindings.
     """
 
     name: str
@@ -471,7 +471,7 @@ class SequentRule(dx.Model):
     line: int = 0
     col: int = 0
     parameters: tuple[QiecBinder, ...] = ()
-    weight_source: RuleWeightSource | None = None
+    weight_source: SpecializedWeight | None = None
 
 
 class LexiconCategory(dx.TaggedUnion, discriminator="kind"):

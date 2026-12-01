@@ -10,7 +10,7 @@ lexicon's items are wrapped as ``lexical.item(C)``, the generated rule
 ``lexical.lift`` unwraps them, and the lexical rule takes a wrapped item to
 an ordinary one, so it applies to lexical items and to nothing a rule
 derives. Either way a ``learnable`` lexical rule has one learned weight, the
-family ``lexical.<r>``: a compiled entry multiplies it into its own weight,
+family ``__lexical_rule_<r>``: a compiled entry multiplies it into its own weight,
 and the chart rule reads it.
 """
 
@@ -18,8 +18,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
-from quivers.dsl.ast_nodes import OptionName, OptionNumber, SequentRule
-from quivers.dsl.ast_nodes.lexical import FamilyWeight, LexicalRuleDecl
+from quivers.dsl.ast_nodes import OptionEntry, OptionName, OptionNumber, SequentRule
+from quivers.dsl.ast_nodes.lexical import LexicalRuleDecl
 from quivers.dsl.lexical.entries import Instance, family_of_entry
 from quivers.dsl.lexical.errors import LexicalError
 from quivers.dsl.lexical.terms import (
@@ -61,9 +61,9 @@ def family_of_rule(name: str) -> str:
     Returns
     -------
     str
-        ``lexical.<name>``.
+        ``__lexical_rule_<name>``, a hidden name no written family uses.
     """
-    return f"lexical.{name}"
+    return f"__lexical_rule_{name}"
 
 
 class ReadRule:
@@ -171,7 +171,7 @@ class ReadRule:
         Returns
         -------
         tuple[str, ...]
-            ``(lexical.<r>,)`` or empty.
+            ``(__lexical_rule_<r>,)`` or empty.
         """
         return (family_of_rule(self.rule.name),) if self.learnable else ()
 
@@ -338,10 +338,15 @@ def chart_rules(rules: Sequence[ReadRule]) -> tuple[SequentRule, ...]:
                 conclusion=to_object(rule.conclusion, rule.rule.line, rule.rule.col),
                 line=rule.rule.line,
                 col=rule.rule.col,
-                weight_source=(
-                    FamilyWeight(family=family_of_rule(rule.rule.name))
+                options=(
+                    (
+                        OptionEntry(
+                            key="shared",
+                            value=OptionName(value=family_of_rule(rule.rule.name)),
+                        ),
+                    )
                     if rule.learnable
-                    else None
+                    else ()
                 ),
             )
         )
