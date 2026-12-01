@@ -100,7 +100,8 @@ A meta computation may refuse with a message through the prelude's `refusal` ins
 (`refuse[A](message)`); the check then fails at the splice with that message.
 
 Every generated declaration records its provenance: the generator, its location, the splice site,
-and a digest of the meta inputs it depends on, namely the meta-phase library, the source of every
+and a [content digest](../../semantics/content-identity.md) of kind `meta-provenance` (a
+BLAKE3 digest in the release's content-hash domain) of the meta inputs it depends on, namely the meta-phase library, the source of every
 module meta declaration the generator reached, the generator's arguments (or a family's
 description), and the declaration itself. Positions and comments enter none of these, so moving
 code leaves the digest unchanged and changing any meta input changes it.

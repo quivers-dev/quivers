@@ -12,14 +12,12 @@ digest unchanged, while changing any meta input changes it.
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Sequence
 
 import didactic.api as dx
 
 from quivers._values import HeldValue
-
-_DOMAIN = b"quivers.meta.provenance/1"
+from quivers.qiec.content_hash import tagged_digest
 
 
 class MetaProvenance(dx.Model):
@@ -39,7 +37,8 @@ class MetaProvenance(dx.Model):
     site_col
         The column of that site.
     digest
-        The SHA-256 digest of the meta inputs and the declaration.
+        The content-hash-domain digest of the meta inputs and the
+        declaration.
     """
 
     generator: str
@@ -74,17 +73,18 @@ def provenance_digest(
     Returns
     -------
     str
-        The hexadecimal SHA-256 digest. Each part is length-prefixed, so no
-        two different sequences of parts digest alike.
+        The content-hash-domain digest, of kind ``meta-provenance``, of the
+        parts as one canonical JSON form.
     """
-    digest = hashlib.sha256(_DOMAIN)
-    for group in ((library,), tuple(closure), tuple(inputs), (declaration,)):
-        digest.update(len(group).to_bytes(8, "big"))
-        for part in group:
-            encoded = part.encode("utf-8")
-            digest.update(len(encoded).to_bytes(8, "big"))
-            digest.update(encoded)
-    return digest.hexdigest()
+    return tagged_digest(
+        "meta-provenance",
+        {
+            "library": library,
+            "closure": list(closure),
+            "inputs": list(inputs),
+            "declaration": declaration,
+        },
+    )
 
 
 _POSITION_FIELDS = frozenset({"line", "col", "docs"})

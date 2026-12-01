@@ -7,8 +7,10 @@ import pytest
 from quivers.cli.check import check_file
 from quivers.dsl import parse
 from quivers.dsl.emit import module_to_source
-from quivers.dsl.meta import expand_meta
+from quivers.dsl.meta import expand_meta, meta_library, provenance_digest
+from quivers.dsl.meta.library import LIBRARY_DIRECTORY, LIBRARY_FILES
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.qiec.content_hash import tagged_digest
 
 from tests.dsl.meta._support import compile_source, run
 
@@ -218,3 +220,24 @@ def test_qvr_check_reports_a_false_assertion_with_its_code(tmp_path) -> None:
     assert "left side 9" in diagnostic.message
     path.write_text(SQUARE + "\nstatic assert square(3) == 9\n")
     assert check_file(path) == []
+
+
+def test_provenance_digests_are_tagged_content_digests() -> None:
+    parts = {
+        "library": "l",
+        "closure": ["c"],
+        "inputs": ["i"],
+        "declaration": "d",
+    }
+    expected = tagged_digest("meta-provenance", parts)
+    assert (
+        provenance_digest(library="l", closure=("c",), inputs=("i",), declaration="d")
+        == expected
+    )
+    assert (
+        provenance_digest(library="l", closure=("c",), inputs=("j",), declaration="d")
+        != expected
+    )
+    library = meta_library()
+    sources = {name: (LIBRARY_DIRECTORY / name).read_text() for name in LIBRARY_FILES}
+    assert library.digest == tagged_digest("meta-library", sources)

@@ -58,7 +58,8 @@ $$
 where $\mathrm{reach}(g)$ is the set of module meta declarations $g$ reaches through calls,
 $\mathrm{src}$ renders syntax without positions or comments, and the inputs are the generator's
 arguments or the family description and the class's arguments. $h(d)$ changes exactly when a meta
-input or $d$ changes, up to the collisions of the hash $H$. The provenance stands beside a
+input or $d$ changes, up to the collisions of the hash $H$, which is the content-hash domain's
+`tagged_digest` of kind `meta-provenance`: BLAKE3 over the canonical JSON of the four parts. The provenance stands beside a
 declaration's [content hash](content-identity.md), which identifies its meaning only, so a derived
 declaration and an identical hand-written one hash alike.
 

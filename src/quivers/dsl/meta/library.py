@@ -7,7 +7,6 @@ not reuse their names there.
 
 from __future__ import annotations
 
-import hashlib
 from functools import cache
 from pathlib import Path
 
@@ -22,6 +21,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecIndexDecl,
 )
 from quivers.dsl.parser import parse
+from quivers.qiec.content_hash import CoreJson, tagged_digest
 
 LIBRARY_DIRECTORY = Path(__file__).resolve().parent
 """The directory the library's source files live in."""
@@ -43,8 +43,9 @@ class MetaLibrary(dx.Model):
     computations
         The names of the library's computations.
     digest
-        The SHA-256 digest of the library's source text, which enters the
-        provenance of every declaration the meta phase generates.
+        The content-hash-domain digest, of kind ``meta-library``, of the
+        library's source files, which enters the provenance of every
+        declaration the meta phase generates.
     """
 
     statements: tuple[Statement, ...] = dx.field(opaque=True)
@@ -89,12 +90,11 @@ def meta_library() -> MetaLibrary:
         The library's declarations, names, and digest.
     """
     statements: list[Statement] = []
-    digest = hashlib.sha256()
+    sources: dict[str, CoreJson] = {}
     for name in LIBRARY_FILES:
         path = LIBRARY_DIRECTORY / name
         source = path.read_bytes()
-        digest.update(name.encode())
-        digest.update(source)
+        sources[name] = source.decode("utf-8")
         module: Module = parse(source, file_path=str(path))
         statements.extend(module.statements)
     names = frozenset(
@@ -109,7 +109,7 @@ def meta_library() -> MetaLibrary:
         statements=tuple(statements),
         names=names,
         computations=computations,
-        digest=digest.hexdigest(),
+        digest=tagged_digest("meta-library", sources),
     )
 
 
