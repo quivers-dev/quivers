@@ -77,7 +77,13 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.ast_nodes.judgments import JudgmentDecl
 from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.structural.patterns import PatternSyntax
-from quivers.dsl.ast_nodes.theories import ModelDecl, TheoryDecl, ViewDecl
+from quivers.dsl.ast_nodes.theories import (
+    ModelDecl,
+    TheoryDecl,
+    TheoryRenaming,
+    ViewDecl,
+    ViewMappingDecl,
+)
 from quivers.dsl.ast_nodes.qiec import (
     QiecRelationComposeDecl,
     QiecRelationDecl,
@@ -445,6 +451,91 @@ def _equation_variables(equation: EquationDecl) -> set[str]:
     return found
 
 
+def theory_operation_names(module: Module) -> frozenset[str]:
+    """Every name a theory of a module may give an operation.
+
+    A theory's equations may name the operations of the theories it
+    includes, which only elaboration resolves, so a bare name in a theory
+    equation is read as a variable only when no theory of the module
+    declares an operation of that name or renames a symbol to it. The
+    module is the flat program, so imported theories count.
+
+    Parameters
+    ----------
+    module : Module
+        The module.
+
+    Returns
+    -------
+    frozenset[str]
+        The operation names its theories declare and the targets of every
+        renaming written in it.
+    """
+    found: set[str] = set()
+    pending: list[HeldValue] = list(module.statements)
+    while pending:
+        value = pending.pop()
+        if isinstance(value, TheoryDecl):
+            found.update(operation.name for operation in value.operations)
+        if isinstance(value, TheoryRenaming):
+            found.update(rename.target for rename in value.renames)
+        if isinstance(value, dx.Model):
+            pending.extend(getattr(value, f) for f in type(value).__field_specs__)
+        elif isinstance(value, tuple):
+            pending.extend(value)
+    return frozenset(found)
+
+
+def _theory_equation_variables(
+    equation: EquationDecl, operations: frozenset[str]
+) -> set[str]:
+    """The variables of one equation of a theory declaration.
+
+    Parameters
+    ----------
+    equation : EquationDecl
+        The equation.
+    operations : frozenset[str]
+        Every name an operation of the module's theories may have, from
+        `theory_operation_names`.
+
+    Returns
+    -------
+    set[str]
+        The bare names of its sides that no theory of the module uses as an
+        operation: each is a variable of the equation, so renaming it leaves
+        the equation's meaning, and its hash, unchanged. A bare name that is
+        an operation of some theory stays content.
+    """
+    found: set[str] = set()
+    pending: list[PatternSyntax] = [equation.left, equation.right]
+    while pending:
+        pattern = pending.pop()
+        if pattern.kind == "name" and pattern.name not in operations:
+            found.add(pattern.name)
+        pending.extend(pattern.args)
+    return found
+
+
+def _mapping_variables(mapping: ViewMappingDecl) -> set[str]:
+    """The variables a view's mapping of an operation binds.
+
+    Parameters
+    ----------
+    mapping : ViewMappingDecl
+        The mapping.
+
+    Returns
+    -------
+    set[str]
+        The names an applied source ``f(x, y)`` gives the operation's
+        arguments.
+    """
+    if mapping.source.kind != "apply":
+        return set()
+    return {argument.name for argument in mapping.source.args}
+
+
 def _rule_variables(rule: SequentRule, atoms: frozenset[str]) -> set[str]:
     """The schematic variables of one deduction rule.
 
@@ -489,6 +580,9 @@ class _Encoder:
         program.
     nominal : bool
         Whether the declaration's own name is content.
+    operations : frozenset[str]
+        The names the module's theories give operations, which a theory
+        equation's bare names are read against.
     """
 
     def __init__(
@@ -498,11 +592,13 @@ class _Encoder:
         *,
         data_names: bool,
         nominal: bool,
+        operations: frozenset[str] = frozenset(),
     ) -> None:
         self._environment = environment
         self._name = name
         self._data_names = data_names
         self._nominal = nominal
+        self._operations = operations
         self._bound: frozenset[str] = frozenset()
 
     def statement(self, statement: Statement, declared: str | None) -> StructureTerm:
@@ -550,6 +646,10 @@ class _Encoder:
                 found |= _rule_variables(value, atoms)
             if isinstance(root, SyntaxDecl) and isinstance(value, EquationDecl):
                 found |= _equation_variables(value)
+            if isinstance(root, TheoryDecl) and isinstance(value, EquationDecl):
+                found |= _theory_equation_variables(value, self._operations)
+            if isinstance(value, ViewMappingDecl):
+                found |= _mapping_variables(value)
             if isinstance(value, dx.Model):
                 record = type(value)
                 for field in record.__field_specs__:
@@ -830,6 +930,7 @@ def structure_layer(module: Module, *, module_name: str) -> StructureLayer:
             identity = StructureDecl.identity(module_name, kind, name, occurrence)
             environment[name] = identity
     names.update({target: name for name, target in environment.items()})
+    operations = theory_operation_names(module)
     structures: list[StructureDecl] = []
     order = 0
     for statement, kind, name, occurrence in identities:
@@ -838,6 +939,7 @@ def structure_layer(module: Module, *, module_name: str) -> StructureLayer:
             name,
             data_names=isinstance(statement, ProgramDecl),
             nominal=kind in NOMINAL_KINDS,
+            operations=operations,
         )
         term = encoder.statement(statement, _DECLARED_FIELD.get(type(statement)))
         structures.append(

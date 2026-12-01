@@ -672,3 +672,59 @@ def test_renaming_the_variables_of_a_syntax_equation_preserves_its_hash() -> Non
     assert changed.declaration("syntax", "Lambda").hash != (
         before.declaration("syntax", "Lambda").hash
     )
+
+
+MONOID_THEORY = """\
+theory Carrier
+    sorts S
+
+theory Monoid
+    include Carrier
+    operations
+        unit : -> S
+        mul : S, S -> S
+    equations
+        left_unit : mul(unit, x) = x
+        assoc : mul(mul(x, y), z) = mul(x, mul(y, z))
+
+theory Commutative
+    include Monoid
+    equations
+        comm : mul(x, y) = mul(y, x)
+
+view flipped : Monoid -> Commutative
+    mul(a, b) => mul(b, a)
+
+define one() : Int !{} =
+    return 1
+"""
+
+
+def test_renaming_the_variables_of_a_theory_equation_preserves_its_hash() -> None:
+    before = hashes(MONOID_THEORY)
+    after = hashes(rename(MONOID_THEORY, {"x": "p", "y": "q", "z": "r", "a": "s"}))
+    for kind, name in (
+        ("theory", "Monoid"),
+        ("theory", "Commutative"),
+        ("view", "flipped"),
+    ):
+        assert after.declaration(kind, name).hash == before.declaration(kind, name).hash
+    swapped = hashes(MONOID_THEORY.replace("mul(x, y) = mul(y, x)", "mul(x, y) = x"))
+    assert swapped.declaration("theory", "Commutative").hash != (
+        before.declaration("theory", "Commutative").hash
+    )
+
+
+def test_an_operation_an_equation_names_from_an_included_theory_is_content() -> None:
+    source = MONOID_THEORY + (
+        "\ntheory Pointed\n    include Carrier\n    operations\n        point : -> S\n"
+        "\ntheory Both\n    include Monoid\n    include Pointed\n    equations\n"
+        "        absorb : mul(point, x) = point\n"
+    )
+    before = hashes(source)
+    other_constant = hashes(
+        source.replace("absorb : mul(point, x) = point", "absorb : mul(unit, x) = unit")
+    )
+    assert other_constant.declaration("theory", "Both").hash != (
+        before.declaration("theory", "Both").hash
+    )
