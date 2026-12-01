@@ -1154,9 +1154,9 @@ module.exports = grammar({
     _qiec_value: $ => $._let_arith,
 
     /* A constructor applied to explicit static arguments. Without them a
-     * constructor application is an ordinary call, ``Cons(x, xs)``. */
+     * constructor application is an ordinary call, ``Cons(x, xs)``. A
+     * dotted name ``Vec.Cons`` qualifies the constructor by its family. */
     qiec_constructor_value: $ => seq(
-      optional(seq(field('qualifier', $.identifier), '.')),
       field('constructor', $.identifier),
       '[', commaSep1(field('static_arguments', $.qiec_static_argument)), ']',
       '(', commaSep(field('fields', $._let_arith)), ')',

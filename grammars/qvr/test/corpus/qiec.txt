@@ -170,12 +170,10 @@ define polymorphic(next : Int) : Int ! {| rho lacks cell} =
         (identifier))
       (qiec_perform_computation
         (qiec_effect_request
-          (identifier)
           (identifier)))
       (qiec_sequence_computation
         (qiec_perform_computation
           (qiec_effect_request
-            (identifier)
             (identifier)
             (let_var
               (identifier))))
@@ -878,7 +876,6 @@ define counted(seed : Int) : Int !{} =
             (identifier))
           (qiec_perform_computation
             (qiec_effect_request
-              (identifier)
               (identifier)))
           (qiec_return_computation
             (let_var
@@ -1233,9 +1230,7 @@ define tag(t : Term) : Term !{} =
     (qiec_effect_row
       (qiec_effect_row_literal))
     (qiec_return_computation
-      (let_method_call
-        (let_var
-          (identifier))
+      (let_call
         (identifier)
         (let_string
           (string))))))

@@ -8,6 +8,7 @@ discrete_constructor (``FinSet(N)``) and continuous_constructor
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Literal
 
 from quivers.dsl.ast_nodes import (
@@ -606,6 +607,15 @@ _BINARY_OPERATORS = frozenset(
 )
 
 
+_QIEC_VALUE_WALKERS: dict[str, Callable[[_Tree, str], LetExprNode]] = {}
+"""Walkers for the QIEC value forms that sit inside the expression tree.
+
+The QIEC parser module registers them when it is imported. They are kept
+out of this module because they read QIEC type syntax, whose walkers read
+expressions in turn.
+"""
+
+
 def _walk_let_arith(t: _Tree, vid: str) -> LetExprNode:
     """Walk a pure-expression vertex into the shared expression tree.
 
@@ -629,6 +639,9 @@ def _walk_let_arith(t: _Tree, vid: str) -> LetExprNode:
     """
     k = t.kind(vid)
     line, col = t.line_col(vid)
+    qiec_walker = _QIEC_VALUE_WALKERS.get(k)
+    if qiec_walker is not None:
+        return qiec_walker(t, vid)
     if k == "let_paren":
         return _walk_let_arith(t, t.positional(vid)[0])
     if k == "let_var":

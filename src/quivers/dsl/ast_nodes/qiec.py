@@ -556,18 +556,21 @@ isomorphic ones.
 
 
 class QiecConstructorValue(LetExprNode):
-    """Application of a family constructor, ``construct C[..](..) as T``.
+    """A constructor applied to explicit static arguments, ``C[..](..)``.
+
+    A constructor applied without static arguments is an ordinary call,
+    [`LetExprCall`][quivers.dsl.ast_nodes.LetExprCall], resolved to the
+    constructor during elaboration.
 
     Parameters
     ----------
     constructor
-        The constructor's name.
+        The constructor's name, qualified by its family as in
+        ``Vec.Cons`` when the bare name is ambiguous.
     static_arguments
         The family parameters and constructor-local static arguments.
     fields
         The field values, in declaration order.
-    result_type
-        The family type the value inhabits.
     line
         The 1-based source line.
     col
@@ -579,10 +582,277 @@ class QiecConstructorValue(LetExprNode):
     constructor: str
     static_arguments: tuple[QiecStaticArgument, ...] = ()
     fields: tuple[QiecValue, ...] = ()
-    result_type: QiecTypeExpr
     line: int = 0
     col: int = 0
     kind: Literal["qiec_constructor_value"] = "qiec_constructor_value"
+
+
+class QiecAnnotatedValue(LetExprNode):
+    """A value checked against a stated type, ``(e : T)``.
+
+    Parameters
+    ----------
+    value
+        The value checked.
+    type_expr
+        The type it is checked against.
+    line
+        The 1-based source line.
+    col
+        The 0-based source column.
+    kind
+        The discriminator; always ``"qiec_annotated_value"``.
+    """
+
+    value: QiecValue
+    type_expr: QiecTypeExpr
+    line: int = 0
+    col: int = 0
+    kind: Literal["qiec_annotated_value"] = "qiec_annotated_value"
+
+
+# ---------------------------------------------------------------------------
+# Patterns
+# ---------------------------------------------------------------------------
+
+
+class QiecPattern(dx.TaggedUnion, discriminator="kind"):
+    """A pattern in a ``case`` branch head or a destructuring ``let``."""
+
+
+class QiecWildcardPattern(QiecPattern):
+    """``_``, matching any value and binding nothing.
+
+    Parameters
+    ----------
+    line
+        The 1-based source line.
+    col
+        The 0-based source column.
+    kind
+        The discriminator; always ``"qiec_wildcard_pattern"``.
+    """
+
+    line: int = 0
+    col: int = 0
+    kind: Literal["qiec_wildcard_pattern"] = "qiec_wildcard_pattern"
+
+
+class QiecNamePattern(QiecPattern):
+    """A bare name, ``x`` or ``x : T``.
+
+    The name is a nullary constructor when the type the pattern is checked
+    against declares one of that name, and a variable binding the matched
+    value otherwise.
+
+    Parameters
+    ----------
+    name
+        The name written.
+    type_expr
+        The annotated type, or ``None``.
+    line
+        The 1-based source line.
+    col
+        The 0-based source column.
+    kind
+        The discriminator; always ``"qiec_name_pattern"``.
+    """
+
+    name: str
+    type_expr: QiecTypeExpr | None = None
+    line: int = 0
+    col: int = 0
+    kind: Literal["qiec_name_pattern"] = "qiec_name_pattern"
+
+
+class QiecConstructorPattern(QiecPattern):
+    """A constructor applied to sub-patterns, ``C[k](p, q)``.
+
+    The name also resolves to a pattern synonym when one of that name is
+    declared.
+
+    Parameters
+    ----------
+    constructor
+        The constructor or pattern synonym named.
+    static_binders
+        The names the constructor's own static telescope binds.
+    arguments
+        The sub-patterns, one per field, in declaration order.
+    line
+        The 1-based source line.
+    col
+        The 0-based source column.
+    kind
+        The discriminator; always ``"qiec_constructor_pattern"``.
+    """
+
+    constructor: str
+    static_binders: tuple[QiecTypeName, ...] = ()
+    arguments: tuple[QiecPattern, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["qiec_constructor_pattern"] = "qiec_constructor_pattern"
+
+
+class QiecBinderPattern(QiecPattern):
+    """``x y. p``, opening a constructor argument that binds variables.
+
+    Legal only as a constructor argument whose declaration binds as many
+    variables as there are names.
+
+    Parameters
+    ----------
+    binders
+        The names given to the bound variables, in binding order.
+    body
+        The pattern the argument's body is matched against.
+    line
+        The 1-based source line.
+    col
+        The 0-based source column.
+    kind
+        The discriminator; always ``"qiec_binder_pattern"``.
+    """
+
+    binders: tuple[str, ...]
+    body: QiecPattern
+    line: int = 0
+    col: int = 0
+    kind: Literal["qiec_binder_pattern"] = "qiec_binder_pattern"
+
+
+class QiecLiteralPattern(QiecPattern):
+    """A literal, ``3``, ``-1``, ``"name"``, ``true``, or ``unit``.
+
+    Parameters
+    ----------
+    value
+        The literal as an expression node.
+    line
+        The 1-based source line.
+    col
+        The 0-based source column.
+    kind
+        The discriminator; always ``"qiec_literal_pattern"``.
+    """
+
+    value: LetExprNode
+    line: int = 0
+    col: int = 0
+    kind: Literal["qiec_literal_pattern"] = "qiec_literal_pattern"
+
+
+class QiecTuplePattern(QiecPattern):
+    """``(p, q, ...)``, matching a product component by component.
+
+    Parameters
+    ----------
+    items
+        The component patterns, at least two.
+    line
+        The 1-based source line.
+    col
+        The 0-based source column.
+    kind
+        The discriminator; always ``"qiec_tuple_pattern"``.
+    """
+
+    items: tuple[QiecPattern, ...]
+    line: int = 0
+    col: int = 0
+    kind: Literal["qiec_tuple_pattern"] = "qiec_tuple_pattern"
+
+
+class QiecRecordFieldPattern(dx.Model):
+    """One labelled component of a record pattern.
+
+    Parameters
+    ----------
+    label
+        The component's label.
+    pattern
+        The component's pattern, or ``None`` to bind it to its label.
+    line
+        The 1-based source line.
+    col
+        The 0-based source column.
+    """
+
+    label: str
+    pattern: QiecPattern | None = None
+    line: int = 0
+    col: int = 0
+
+
+class QiecRecordPattern(QiecPattern):
+    """``{l = p, m, ..}``, matching labelled components.
+
+    Parameters
+    ----------
+    fields
+        The labelled component patterns.
+    open
+        Whether a trailing ``..`` leaves the other labels unmatched.
+    line
+        The 1-based source line.
+    col
+        The 0-based source column.
+    kind
+        The discriminator; always ``"qiec_record_pattern"``.
+    """
+
+    fields: tuple[QiecRecordFieldPattern, ...] = ()
+    open: bool = False
+    line: int = 0
+    col: int = 0
+    kind: Literal["qiec_record_pattern"] = "qiec_record_pattern"
+
+
+class QiecOrPattern(QiecPattern):
+    """``p | q``, matching when either alternative does.
+
+    Parameters
+    ----------
+    alternatives
+        The alternatives, in order, at least two.
+    line
+        The 1-based source line.
+    col
+        The 0-based source column.
+    kind
+        The discriminator; always ``"qiec_or_pattern"``.
+    """
+
+    alternatives: tuple[QiecPattern, ...]
+    line: int = 0
+    col: int = 0
+    kind: Literal["qiec_or_pattern"] = "qiec_or_pattern"
+
+
+class QiecAsPattern(QiecPattern):
+    """``p as x``, matching ``p`` and binding the whole value to ``x``.
+
+    Parameters
+    ----------
+    pattern
+        The pattern matched.
+    name
+        The name bound to the whole value.
+    line
+        The 1-based source line.
+    col
+        The 0-based source column.
+    kind
+        The discriminator; always ``"qiec_as_pattern"``.
+    """
+
+    pattern: QiecPattern
+    name: str
+    line: int = 0
+    col: int = 0
+    kind: Literal["qiec_as_pattern"] = "qiec_as_pattern"
 
 
 class QiecLocalBinding(dx.Model):
@@ -683,16 +953,14 @@ class QiecCaseMotive(dx.Model):
 
 
 class QiecCaseBranch(dx.Model):
-    """One branch of a case analysis over an indexed family value.
+    """One branch of a case analysis: a pattern, a guard, and a body.
 
     Parameters
     ----------
-    constructor
-        The constructor the branch matches.
-    static_arguments
-        The constructor-local static arguments the branch binds.
-    fields
-        The field binders, in declaration order.
+    pattern
+        The pattern the scrutinee is matched against.
+    guard
+        A pure Boolean value the branch also requires, or ``None``.
     body
         The branch body.
     line
@@ -701,9 +969,8 @@ class QiecCaseBranch(dx.Model):
         The 0-based source column, or 0 when unknown.
     """
 
-    constructor: str
-    static_arguments: tuple[QiecStaticArgument, ...] = ()
-    fields: tuple[QiecLocalBinding, ...] = ()
+    pattern: QiecPattern
+    guard: QiecValue | None = None
     body: QiecComputation
     line: int = 0
     col: int = 0
@@ -837,9 +1104,11 @@ class QiecCaseComputation(QiecComputation):
     scrutinee
         The value analysed.
     motive
-        The motive the branches are checked against.
+        The motive the branches are checked against, or ``None`` when the
+        case is checked against the type its position expects.
     branches
-        The branches, one per constructor covered.
+        The branches, in order; the first whose pattern and guard match
+        is taken.
     line
         The 1-based source line, or 0 when unknown.
     col
@@ -849,7 +1118,7 @@ class QiecCaseComputation(QiecComputation):
     """
 
     scrutinee: QiecValue
-    motive: QiecCaseMotive
+    motive: QiecCaseMotive | None = None
     branches: tuple[QiecCaseBranch, ...]
     line: int = 0
     col: int = 0
@@ -913,6 +1182,64 @@ class QiecPureBinding(QiecComputation):
     line: int = 0
     col: int = 0
     kind: Literal["qiec_pure_binding"] = "qiec_pure_binding"
+
+
+class QiecPatternBinding(QiecComputation):
+    """``let p = VALUE``, destructuring a pure expression with a pattern.
+
+    The pattern must match every value of the expression's type.
+
+    Parameters
+    ----------
+    pattern
+        The pattern the value is matched against.
+    value
+        The pure expression.
+    then
+        The computation the pattern's names scope over.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    kind
+        The discriminator; always ``"qiec_pattern_binding"``.
+    """
+
+    pattern: QiecPattern
+    value: QiecValue
+    then: QiecComputation
+    line: int = 0
+    col: int = 0
+    kind: Literal["qiec_pattern_binding"] = "qiec_pattern_binding"
+
+
+class QiecPatternBind(QiecComputation):
+    """``let p <- FIRST``, destructuring a computation's result.
+
+    The pattern must match every value of the result type.
+
+    Parameters
+    ----------
+    pattern
+        The pattern the result is matched against.
+    first
+        The computation run first.
+    then
+        The computation the pattern's names scope over.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    kind
+        The discriminator; always ``"qiec_pattern_bind"``.
+    """
+
+    pattern: QiecPattern
+    first: QiecComputation
+    then: QiecComputation
+    line: int = 0
+    col: int = 0
+    kind: Literal["qiec_pattern_bind"] = "qiec_pattern_bind"
 
 
 class QiecCallComputation(QiecComputation):
@@ -1047,6 +1374,41 @@ class QiecIndexDecl(Statement):
     line: int = 0
     col: int = 0
     kind: Literal["index_decl"] = "index_decl"
+
+
+class QiecPatternSynonymDecl(Statement):
+    """``pattern P[k](x, y) = p``, naming a pattern.
+
+    Parameters
+    ----------
+    name
+        The synonym's name.
+    static_binders
+        The static names the definition's constructor patterns bind,
+        exposed to a use's static binders.
+    parameters
+        The value names the definition binds, exposed to a use's
+        sub-patterns, in order.
+    pattern
+        The definition.
+    docs
+        The doc comment lines attached to the declaration.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    kind
+        The discriminator; always ``"pattern_synonym_decl"``.
+    """
+
+    name: str
+    static_binders: tuple[QiecTypeName, ...] = ()
+    parameters: tuple[str, ...] = ()
+    pattern: QiecPattern
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["pattern_synonym_decl"] = "pattern_synonym_decl"
 
 
 class QiecFamilyDecl(Statement):
@@ -1807,6 +2169,21 @@ __all__ = [
     "QiecValue",
     "QiecWeightedTotal",
     "QiecConstructorValue",
+    "QiecAnnotatedValue",
+    "QiecPattern",
+    "QiecWildcardPattern",
+    "QiecNamePattern",
+    "QiecConstructorPattern",
+    "QiecBinderPattern",
+    "QiecLiteralPattern",
+    "QiecTuplePattern",
+    "QiecRecordFieldPattern",
+    "QiecRecordPattern",
+    "QiecOrPattern",
+    "QiecAsPattern",
+    "QiecPatternBinding",
+    "QiecPatternBind",
+    "QiecPatternSynonymDecl",
     "QiecLocalBinding",
     "QiecEffectRequest",
     "QiecHandlerApplication",
