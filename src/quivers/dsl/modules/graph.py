@@ -159,7 +159,7 @@ def load_graph(root: ModuleSource, loader: ModuleLoader) -> ModuleGraph:
                     related=(*related, location),
                 )
             if target not in loaded:
-                found = loader.find(path)
+                found: tuple[ModuleSource, ...] = loader.find(path)
                 if not found:
                     raise module_error(
                         "module-unknown",
@@ -174,7 +174,8 @@ def load_graph(root: ModuleSource, loader: ModuleLoader) -> ModuleGraph:
                         + " and by ".join(item.label for item in found),
                         location,
                     )
-                loaded[target] = _load_one(found[0])
+                source = next(iter(found))
+                loaded[target] = _load_one(source)
             resolved.append(ResolvedImport(record=record, module=target))
             if target not in finished:
                 visit(target, location, path_so_far)

@@ -120,7 +120,7 @@ def main(args: object) -> int:
     path = Path(target.text)
     json_output = bool(getattr(args, "json", False))
     computation = getattr(args, "computation", None)
-    positional = list(getattr(args, "arguments", ()) or ())
+    positional: list[str] = [str(item) for item in getattr(args, "arguments", ()) or ()]
     if target.entry is not None:
         # ``module:entry`` names the entry, so the next word is an argument.
         if computation is not None:

@@ -389,15 +389,15 @@ def _split_remainder(
 def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
     segments = occurrence.segments
     spans = _segment_spans(occurrence.start, occurrence.text)
-    base = {
-        "start": occurrence.start,
-        "end": occurrence.end,
-        "line": occurrence.line,
-        "column": occurrence.column,
-    }
+    base = Resolution(
+        start=occurrence.start,
+        end=occurrence.end,
+        line=occurrence.line,
+        column=occurrence.column,
+    )
     if occurrence.local:
         if len(segments) > 1 and occurrence.position in ("morphism", "value"):
-            return Resolution(members=len(segments) - 1, **base)
+            return base.with_(members=len(segments) - 1)
         return None
     head = segments[0]
     symbol: Symbol | None = None
@@ -452,13 +452,12 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
     else:
         path, members = _split_remainder(occurrence, symbol, remainder)
     name_start, name_end = spans[consumed - 1]
-    return Resolution(
+    return base.with_(
         symbol=symbol,
         path=path,
         members=members,
         name_start=name_start,
         name_end=name_end,
-        **base,
     )
 
 

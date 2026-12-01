@@ -180,7 +180,7 @@ def interpret_module(
     search = tuple(Path(root).resolve() for root in roots)
     combined = _loader(search, loader)
     path = parse_module_path(module_path)
-    found = combined.find(path)
+    found: tuple[ModuleSource, ...] = combined.find(path)
     location = SourceLocation(file=module_path)
     if not found:
         raise ModuleError(
@@ -201,7 +201,8 @@ def interpret_module(
                 location=location,
             )
         )
-    return interpret(load_graph(found[0], combined))
+    source = next(iter(found))
+    return interpret(load_graph(source, combined))
 
 
 def interpret_source(
