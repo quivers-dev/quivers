@@ -32,7 +32,7 @@ what a declaration means and drops everything that only names or locates it:
   declaration: the names its term binds become ordinals, a reference to
   another structure becomes that structure's hash, and every other string
   and number is content.
-- **Names, comments, pragmas, and positions are metadata.** Declaration names,
+- **Names, comments, and positions are metadata.** Declaration names,
   display names that duplicate an identity, source protocols, and file
   positions are dropped. Comments and layout never reach QIEC.
 
