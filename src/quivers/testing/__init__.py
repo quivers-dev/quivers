@@ -11,12 +11,7 @@ deduction rules, lexical entries, and constants and reports every mutant
 the tests fail to reject.
 """
 
-from quivers.testing.cache import (
-    ResultCache,
-    content_digest,
-    declaration_digest,
-    module_digest,
-)
+from quivers.testing.cache import ResultCache, code_digest, declaration_digest
 from quivers.testing.generators import GenerationError, Generator, generator_for
 from quivers.testing.runner import (
     CheckedModule,
@@ -55,11 +50,10 @@ __all__ = [
     "TestSettings",
     "canonical",
     "check_module",
-    "content_digest",
+    "code_digest",
     "declaration_digest",
     "discover",
     "generator_for",
-    "module_digest",
     "read_value",
     "register_source_loader",
     "render",

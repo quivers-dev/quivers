@@ -17,6 +17,7 @@ and a floating entry as the shortest decimal that rounds to it, so the float
 
 from __future__ import annotations
 
+import numpy as np
 import torch
 
 from quivers.core.algebras import RealAlgebra, _GOLAN, _UNITAL_TESTS
@@ -47,9 +48,9 @@ def as_rational(t: torch.Tensor) -> RationalTensor:
         return t
     if t.is_floating_point():
         host = t.detach().cpu().to(torch.float64)
-        return RationalTensor(
-            [exact_scalar(float(item)) for item in host.reshape(-1).tolist()]
-        ).reshape(tuple(host.shape))
+        entries = np.empty(host.numel(), dtype=object)
+        entries[:] = [exact_scalar(float(item)) for item in host.reshape(-1).tolist()]
+        return RationalTensor(entries.reshape(tuple(host.shape)))
     return RationalTensor(entries_of(t))
 
 

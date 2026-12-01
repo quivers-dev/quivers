@@ -26,7 +26,11 @@ from collections.abc import Mapping, Sequence
 from fractions import Fraction
 import operator
 
+from typing import TypeIs, get_args
+
 import didactic.api as dx
+
+from quivers._values import HeldValue
 
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprBinOp,
@@ -42,7 +46,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprVar,
 )
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
-from quivers.qiec.entries import entry_points, invoke_entry
+from quivers.qiec.entries import HostValue, entry_points, invoke_entry
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.exact import decimal_fraction
 from quivers.qiec.execution import (
@@ -59,6 +63,7 @@ from quivers.qiec.types import (
     INT,
     STRING,
     UNIT,
+    StaticArgument,
     TypeApplication,
     TypeExpr,
 )
@@ -66,6 +71,9 @@ from quivers.testing.values import TestValue, read_value
 
 type Number = Fraction | int | float
 """A number a test computes with."""
+
+_TYPE_CLASSES: tuple[type, ...] = get_args(TypeExpr.__value__)
+"""The kernel classes a type is an instance of."""
 
 
 class TermError(ValueError):
@@ -118,6 +126,98 @@ _ORDER = {
     ">": operator.gt,
     ">=": operator.ge,
 }
+
+
+def _number(value: TestValue, term: LetExprBinOp) -> Number:
+    """A value as a number, for an arithmetic or ordering operator.
+
+    Parameters
+    ----------
+    value : TestValue
+        The operand.
+    term : LetExprBinOp
+        The operation, for the diagnostic.
+
+    Returns
+    -------
+    Number
+        The operand.
+
+    Raises
+    ------
+    TermError
+        If the operand is not a number.
+    """
+    if isinstance(value, bool) or not isinstance(value, Fraction | float | int):
+        raise TermError(f"`{term.op}` applies to numbers", term.line, term.col)
+    return value
+
+
+def type_argument(argument: StaticArgument) -> TypeExpr | None:
+    """A static argument that is a type, as a type.
+
+    Parameters
+    ----------
+    argument : StaticArgument
+        A type, row, index, or effect.
+
+    Returns
+    -------
+    TypeExpr | None
+        The argument when it is a type; ``None`` otherwise.
+    """
+    if _is_type(argument):
+        return argument
+    return None
+
+
+def _is_type(argument: StaticArgument) -> TypeIs[TypeExpr]:
+    """Whether a static argument is a type.
+
+    Parameters
+    ----------
+    argument : StaticArgument
+        The argument.
+
+    Returns
+    -------
+    TypeIs[TypeExpr]
+        Whether it is an instance of one of the kernel's type classes.
+    """
+    return isinstance(argument, _TYPE_CLASSES)
+
+
+def _host_value(value: TestValue, term: LetExprNode) -> HostValue:
+    """A test value as a program run takes it: host data with float reals.
+
+    Parameters
+    ----------
+    value : TestValue
+        The value.
+    term : LetExprNode
+        The argument, for the diagnostic.
+
+    Returns
+    -------
+    HostValue
+        The value with fractions as floats.
+
+    Raises
+    ------
+    TermError
+        If the value is a data value, which a program's data never is.
+    """
+    if isinstance(value, Fraction):
+        return float(value)
+    if isinstance(value, tuple):
+        return tuple(_host_value(item, term) for item in value)
+    if isinstance(value, RuntimeConstructor):
+        raise TermError(
+            "a program's data are numbers, strings, and tensors, not data values",
+            getattr(term, "line", 0),
+            getattr(term, "col", 0),
+        )
+    return value
 
 
 def _is_number(value: TestValue) -> bool:
@@ -229,15 +329,18 @@ class TermEvaluator:
                         "`not` applies to a truth value", term.line, term.col
                     )
                 return not operand
-            if not _is_number(operand):
+            if isinstance(operand, bool) or not isinstance(
+                operand, Fraction | float | int
+            ):
                 raise TermError("`-` applies to a number", term.line, term.col)
-            return -operand  # type: ignore[operator]
+            return -operand
         if isinstance(term, LetExprBinOp):
             return self._binary(term, scope)
         if isinstance(term, LetExprCall):
             return self._call(term, scope, expected)
         raise TermError(
-            f"a {term.kind.removeprefix('let_expr_')} expression is not a test term; "
+            f"a {type(term).__name__.removeprefix('LetExpr').lower()} expression is "
+            "not a test term; "
             "compute it in a computation of the module and run that",
             getattr(term, "line", 0),
             getattr(term, "col", 0),
@@ -265,10 +368,7 @@ class TermEvaluator:
             and expected.constructor.name.startswith("Product")
             and len(expected.arguments) == count
         ):
-            return tuple(
-                argument if not isinstance(argument, int) else None  # type: ignore[misc]
-                for argument in expected.arguments
-            )  # type: ignore[return-value]
+            return tuple(type_argument(argument) for argument in expected.arguments)
         return (None,) * count
 
     def _binary(self, term: LetExprBinOp, scope: Mapping[str, TestValue]) -> TestValue:
@@ -310,22 +410,22 @@ class TermEvaluator:
         if term.op in ("==", "!="):
             equal = values_equal(left, right)
             return equal if term.op == "==" else not equal
-        if not (_is_number(left) and _is_number(right)):
-            raise TermError(f"`{term.op}` applies to numbers", term.line, term.col)
+        first = _number(left, term)
+        second = _number(right, term)
         if term.op in _ORDER:
-            return _ORDER[term.op](left, right)
+            return _ORDER[term.op](first, second)
         if term.op in _ARITHMETIC:
-            return _ARITHMETIC[term.op](left, right)
+            return _ARITHMETIC[term.op](first, second)
         if term.op == "/":
-            if right == 0:
+            if second == 0:
                 raise TermError("division by zero", term.line, term.col)
-            if isinstance(left, float) or isinstance(right, float):
-                return left / right  # type: ignore[operator]
-            return Fraction(left) / Fraction(right)  # type: ignore[arg-type]
+            if isinstance(first, float) or isinstance(second, float):
+                return first / second
+            return Fraction(first) / Fraction(second)
         if term.op == "%":
-            if right == 0:
+            if second == 0:
                 raise TermError("remainder by zero", term.line, term.col)
-            return left % right  # type: ignore[operator]
+            return first % second
         raise TermError(f"unknown operator {term.op!r}", term.line, term.col)
 
     # ------------------------------------------------------------------
@@ -474,7 +574,7 @@ class TermEvaluator:
                 term.line,
                 term.col,
             ) from failure
-        return read_value(result.value)  # type: ignore[arg-type]
+        return read_value(result.value)
 
     def _run_program(
         self,
@@ -512,10 +612,10 @@ class TermEvaluator:
                 term.line,
                 term.col,
             )
-        positional = []
-        data: dict[str, TestValue] = {}
+        positional: list[HostValue] = []
+        data: dict[str, HostValue] = {}
         for name, argument in zip(names, term.args, strict=True):
-            value = self._host_argument(self.evaluate(argument, scope))
+            value = _host_value(self.evaluate(argument, scope), argument)
             if name:
                 data[name] = value
             else:
@@ -524,8 +624,8 @@ class TermEvaluator:
             run = invoke_entry(
                 self.module,
                 term.func,
-                tuple(positional),  # type: ignore[arg-type]
-                data=data,  # type: ignore[arg-type]
+                tuple(positional),
+                data=data,
                 fuel=self.settings.fuel,
                 seed=self.settings.seed,
             )
@@ -535,7 +635,7 @@ class TermEvaluator:
                 term.line,
                 term.col,
             ) from failure
-        return read_value(run.value)  # type: ignore[arg-type]
+        return read_value(run.value)
 
     def _host_argument(self, value: TestValue) -> TestValue:
         """A test value as a floating run takes it.
@@ -687,7 +787,7 @@ class TermEvaluator:
 
     def machine_field(
         self, value: TestValue, type_: TypeExpr, term: LetExprNode | None
-    ) -> TestValue:
+    ) -> HeldValue:
         """A field value as the machine holds it in a data value.
 
         Parameters
@@ -701,11 +801,11 @@ class TermEvaluator:
 
         Returns
         -------
-        TestValue
+        HeldValue
             The value converted by the field's type into the run's numbers.
         """
         converted = self.machine_argument(value, type_, term)
-        return machine_value(type_, converted, self.settings.numbers)  # type: ignore[return-value]
+        return machine_value(type_, converted, self.settings.numbers)
 
     def family_type(
         self,
@@ -833,7 +933,7 @@ def values_equal(left: TestValue, right: TestValue) -> bool:
         ):
             return False
         return all(
-            values_equal(read_value(a), read_value(b))  # type: ignore[arg-type]
+            values_equal(read_value(a), read_value(b))
             for a, b in zip(left.fields, right.fields, strict=True)
         )
     if isinstance(left, tuple) and isinstance(right, tuple):

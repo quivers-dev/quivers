@@ -1,52 +1,60 @@
 """Content hashes of tests and of the code they test, and the pass cache.
 
-A test is identified by its own content, and the code it checks by the
-content of the module's code alone: `module_digest` hashes the module's
-statements and never its tests (`Module.tests`), so adding, editing, or
-removing a test leaves the code's hash unchanged, while `declaration_digest`
-hashes one test declaration. Both hash the declarations' structure and
-ignore where they sit in the file, so moving a declaration or reformatting
-around it changes neither.
+The code a test checks is identified by its content: `code_digest` is the
+module digest of [`module_hashes`][quivers.qiec.content_hash.module_hashes]
+over the checked module's own declarations, which is invariant under
+renaming, reordering, and reformatting, and never includes a test (tests are
+not part of `Module.statements`, and the computations the runner adds to
+type a property's variables are left out). A test is identified by its own
+content: `declaration_digest` hashes a test declaration's structure, its
+source positions excluded, under the same digest
+([`tagged_digest`][quivers.qiec.content_hash.tagged_digest]). Editing a test
+thus leaves the code's hash unchanged, and editing the code leaves every
+test's hash unchanged.
 
 `ResultCache` remembers each pass under the pair of hashes and the test's
-settings: a test whose content, module code, and settings are unchanged
-since it last passed is not run again. A failure is never cached.
+settings: a test whose content, code, and settings are unchanged since it
+last passed is not run again. A failure is never cached.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
 
-import didactic.api as dx
-
-from quivers.dsl.ast_nodes import Module
 from quivers.dsl.ast_nodes.testing import TestDecl
-
-type Json = str | int | float | bool | None | list["Json"] | dict[str, "Json"]
-"""JSON data."""
+from quivers.qiec.content_hash import (
+    CoreJson,
+    content_digest,
+    module_hashes,
+    tagged_digest,
+)
+from quivers.qiec.module import QiecModule
 
 _POSITIONS = frozenset({"line", "col"})
 """The keys that locate a node and are not part of its content."""
+
+RUNNER_PREFIX = "__test_binders_"
+"""The name prefix of the computations the runner adds to a checked module
+to type a property's variables."""
 
 CACHE_REVISION = "1"
 """The revision of the runner's semantics; a cached pass from another is
 not trusted."""
 
 
-def _strip(data: Json) -> Json:
+def _strip(data: CoreJson) -> CoreJson:
     """Drop source positions from dumped AST data.
 
     Parameters
     ----------
-    data : Json
+    data : CoreJson
         The dump.
 
     Returns
     -------
-    Json
+    CoreJson
         The same data without ``line`` and ``col`` keys.
     """
     if isinstance(data, dict):
@@ -56,40 +64,6 @@ def _strip(data: Json) -> Json:
     if isinstance(data, list):
         return [_strip(item) for item in data]
     return data
-
-
-def content_digest(node: dx.Model) -> str:
-    """The SHA-256 of an AST node's content, positions excluded.
-
-    Parameters
-    ----------
-    node : dx.Model
-        The node.
-
-    Returns
-    -------
-    str
-        The hex digest of its canonical JSON with sorted keys.
-    """
-    data = _strip(json.loads(node.model_dump_json()))
-    canonical = json.dumps(data, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def module_digest(module: Module) -> str:
-    """The content hash of a module's code, its tests excluded.
-
-    Parameters
-    ----------
-    module : Module
-        The parsed module.
-
-    Returns
-    -------
-    str
-        The hash of its statements.
-    """
-    return content_digest(Module(statements=module.statements))
 
 
 def declaration_digest(test: TestDecl) -> str:
@@ -103,10 +77,35 @@ def declaration_digest(test: TestDecl) -> str:
     Returns
     -------
     str
-        The hash of its kind, title, body, variables, options, subject and
-        doc comment.
+        The digest of its kind, title, body, variables, options, subject and
+        doc comment, its source positions excluded.
     """
-    return content_digest(test)
+    return tagged_digest("test", _strip(json.loads(test.model_dump_json())))
+
+
+def code_digest(module: QiecModule) -> str:
+    """The content hash of a checked module's code.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module, possibly with the runner's binder computations.
+
+    Returns
+    -------
+    str
+        The digest of the multiset of its declarations' kinds and content
+        hashes, the runner's computations left out.
+    """
+    hashes = module_hashes(module)
+    form: list[CoreJson] = [
+        [identity.kind, identity.hash]
+        for identity in sorted(
+            hashes.declarations, key=lambda identity: (identity.kind, identity.hash)
+        )
+        if not identity.name.startswith(RUNNER_PREFIX)
+    ]
+    return tagged_digest("module", form)
 
 
 class ResultCache:
@@ -131,7 +130,7 @@ class ResultCache:
         test : str
             The test's hash.
         module : str
-            The module code's hash.
+            The code's hash.
         settings : str
             The test's settings, serialized.
 
@@ -140,9 +139,9 @@ class ResultCache:
         Path
             The file.
         """
-        key = hashlib.sha256(
+        key = content_digest(
             "\0".join((CACHE_REVISION, test, module, settings)).encode("utf-8")
-        ).hexdigest()
+        )
         return self.root / key[:2] / f"{key}.pass"
 
     def passed(self, test: str, module: str, settings: str) -> bool:
@@ -153,7 +152,7 @@ class ResultCache:
         test : str
             The test's hash.
         module : str
-            The module code's hash.
+            The code's hash.
         settings : str
             The test's settings, serialized.
 
@@ -172,7 +171,7 @@ class ResultCache:
         test : str
             The test's hash.
         module : str
-            The module code's hash.
+            The code's hash.
         settings : str
             The test's settings, serialized.
         """
@@ -183,8 +182,8 @@ class ResultCache:
 
 __all__ = [
     "CACHE_REVISION",
+    "RUNNER_PREFIX",
     "ResultCache",
-    "content_digest",
-    "module_digest",
+    "code_digest",
     "declaration_digest",
 ]

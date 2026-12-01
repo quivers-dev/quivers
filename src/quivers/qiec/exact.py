@@ -48,6 +48,10 @@ type ExactScalar = Fraction | int | bool
 type HostRational = Fraction | tuple["HostRational", ...]
 """A rational tensor as host data: a fraction, or nested tuples of them."""
 
+type ExactInput = Entries | Fraction | int | float | bool | Sequence["ExactInput"]
+"""Entries a rational tensor is built from: numbers (a float read by
+`decimal_fraction`), nested sequences of them, or an object array."""
+
 type DispatchArgument = (
     torch.Tensor
     | Entries
@@ -203,12 +207,12 @@ def exact_scalar(value: ExactScalar | float) -> Fraction:
     return Fraction(value)
 
 
-def _fraction_array(values: npt.ArrayLike) -> Entries:
+def _fraction_array(values: ExactInput) -> Entries:
     """An object array whose every entry is a fraction.
 
     Parameters
     ----------
-    values : npt.ArrayLike
+    values : ExactInput
         Numbers or nested sequences of numbers.
 
     Returns
@@ -234,22 +238,50 @@ class RationalTensor(torch.Tensor):
 
     Parameters
     ----------
-    entries : npt.ArrayLike
+    entries : ExactInput
         The entries: fractions, integers, or floats read by
         `decimal_fraction`, nested to the tensor's shape.
     """
 
     _entries: Entries
 
-    __torch_function__ = torch._C._disabled_torch_function_impl
+    @classmethod
+    def __torch_function__(
+        cls,
+        func: torch._ops.OpOverload,
+        types: tuple[type, ...],
+        args: tuple[DispatchArgument, ...] = (),
+        kwargs: Mapping[str, DispatchArgument] | None = None,
+    ) -> torch.Tensor | tuple[torch.Tensor, ...] | bool:
+        """Pass every function straight to dispatch, unwrapped.
+
+        Parameters
+        ----------
+        func : torch._ops.OpOverload
+            The function.
+        types : tuple[type, ...]
+            The tensor subclasses among the operands.
+        args : tuple
+            Positional operands.
+        kwargs : Mapping | None
+            Keyword operands.
+
+        Returns
+        -------
+        torch.Tensor | tuple[torch.Tensor, ...] | bool
+            The function's result, computed by `__torch_dispatch__`.
+        """
+        return torch._C._disabled_torch_function_impl(
+            func, types, args, dict(kwargs or {})
+        )
 
     @staticmethod
-    def __new__(cls, entries: npt.ArrayLike) -> RationalTensor:
+    def __new__(cls, entries: ExactInput) -> RationalTensor:
         """Wrap exact entries as a tensor.
 
         Parameters
         ----------
-        entries : npt.ArrayLike
+        entries : ExactInput
             The entries.
 
         Returns
@@ -463,7 +495,7 @@ def entries_of(value: DispatchArgument) -> Entries:
     raise InexactOperation(type(value).__name__, "the operand is not a number")
 
 
-def _wrap(array: npt.ArrayLike) -> RationalTensor:
+def _wrap(array: ExactInput) -> RationalTensor:
     """Wrap exact entries.
 
     Parameters
@@ -789,11 +821,11 @@ def _reduction(function: Callable[..., Entries]) -> Operation:
 
 
 def _sum(entries: Entries, *, axis: tuple[int, ...], keepdims: bool) -> Entries:
-    return np.sum(entries, axis=axis, keepdims=keepdims, initial=Fraction(0))
+    return np.sum(entries, axis=axis, keepdims=keepdims, initial=0)
 
 
 def _prod(entries: Entries, *, axis: tuple[int, ...], keepdims: bool) -> Entries:
-    return np.prod(entries, axis=axis, keepdims=keepdims, initial=Fraction(1))
+    return np.prod(entries, axis=axis, keepdims=keepdims, initial=1)
 
 
 def _mean(entries: Entries, *, axis: tuple[int, ...], keepdims: bool) -> Entries:
@@ -825,7 +857,8 @@ def _extremum_all(largest: bool) -> Operation:
             raise InexactOperation(
                 "max" if largest else "min", "an extremum of no entries is undefined"
             )
-        return _wrap(np.max(entries) if largest else np.min(entries))
+        extremum = np.max(entries) if largest else np.min(entries)
+        return _wrap(np.asarray(extremum, dtype=object))
 
     return operation
 
@@ -1172,7 +1205,7 @@ def _masked_fill(
     if not isinstance(mask, torch.Tensor):
         raise InexactOperation("masked_fill", "the mask is not a truth tensor")
     entries = entries_of(value)
-    replacement = exact_scalar(entries_of(fill_value).item())
+    replacement = _fraction_array(exact_scalar(entries_of(fill_value).item()))
     return _wrap(
         np.where(mask.detach().cpu().numpy().astype(bool), replacement, entries)
     )
@@ -1352,9 +1385,7 @@ keyed by the operation's name without its overload; an in-place variant
 (``add_``) writes the out-of-place result into its first operand."""
 
 
-def rational(
-    value: ExactScalar | float | Sequence[ExactScalar | float],
-) -> RationalTensor:
+def rational(value: ExactInput) -> RationalTensor:
     """A rational tensor from host numbers.
 
     Parameters

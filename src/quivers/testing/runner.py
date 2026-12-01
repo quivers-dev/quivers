@@ -52,7 +52,12 @@ from quivers.dsl.ast_nodes.testing import TestDecl, TestExpect, TestLet
 from quivers.qiec.module import QiecModule
 from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.types import TypeExpr
-from quivers.testing.cache import ResultCache, module_digest, declaration_digest
+from quivers.testing.cache import (
+    RUNNER_PREFIX,
+    ResultCache,
+    code_digest,
+    declaration_digest,
+)
 from quivers.testing.generators import (
     GenerationError,
     Generator,
@@ -79,6 +84,13 @@ _DEFAULTS: dict[str, int] = {
     "shrinks": 1_000,
 }
 """The documented default of each integer option."""
+
+_NUMBER_NAMES: dict[str, Numbers] = {
+    "exact": "exact",
+    "float64": "float64",
+    "float32": "float32",
+}
+"""The number domains a test may declare, by name."""
 
 _DOMAINS: dict[str, NumberDomain] = {
     "exact": NumberDomain.exact(),
@@ -158,11 +170,11 @@ def settings_of(test: TestDecl) -> TestSettings:
         if entry.key == "numbers":
             value = entry.value
             name = value.value if isinstance(value, OptionName | OptionString) else ""
-            if name not in _DOMAINS:
+            if name not in _NUMBER_NAMES:
                 raise TestDeclarationError(
                     f"line {entry.line}: numbers is one of {', '.join(_DOMAINS)}"
                 )
-            numbers = name  # type: ignore[assignment]
+            numbers = _NUMBER_NAMES[name]
             continue
         if entry.key not in _DEFAULTS:
             raise TestDeclarationError(
@@ -689,7 +701,7 @@ def _binder_declarations(module: Module) -> tuple[QiecComputationDecl, ...]:
     """
     return tuple(
         QiecComputationDecl(
-            name=f"__test_binders_{index}",
+            name=f"{RUNNER_PREFIX}{index}",
             parameters=tuple(
                 QiecValueParameter(
                     name=binder.name,
@@ -745,7 +757,7 @@ class CheckedModule(dx.Model):
             One type per variable.
         """
         index = self.parsed.tests.index(test)
-        name = f"__test_binders_{index}"
+        name = f"{RUNNER_PREFIX}{index}"
         computation = next(
             item for item in self.checked.computations if item.name == name
         )
@@ -778,7 +790,7 @@ def check_module(parsed: Module, path: str) -> CheckedModule:
     if checked is None:
         raise ValueError(f"{path} has no computations, programs, or data to test")
     return CheckedModule(
-        path=path, parsed=parsed, checked=checked, digest=module_digest(parsed)
+        path=path, parsed=parsed, checked=checked, digest=code_digest(checked)
     )
 
 
@@ -1229,13 +1241,12 @@ def run_module(
     parsed = parsed.with_(tests=(*parsed.tests, *extra))
     tests = tuple(test for test in parsed.tests if select is None or select(test))
     if not tests:
-        return ModuleReport(path=str(path), digest=module_digest(parsed))
+        return ModuleReport(path=str(path))
     try:
         checked = check_module(parsed, str(path))
     except Exception as error:  # noqa: BLE001 - every compile failure is reported
         return ModuleReport(
             path=str(path),
-            digest=module_digest(parsed),
             error=f"{type(error).__name__}: {error}",
         )
     return ModuleReport(

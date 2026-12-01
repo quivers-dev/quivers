@@ -77,11 +77,12 @@ def _print_mutations(reports: list[MutationReport]) -> None:
         if report.error:
             sys.stdout.write(f"ERROR {report.path}: {report.error}\n")
             continue
-        data = report.to_data()
-        counts = data["counts"]
+        killed = sum(item.status == "killed" for item in report.mutants)
+        invalid = sum(item.status == "invalid" for item in report.mutants)
+        valid = len(report.mutants) - invalid
         sys.stdout.write(
-            f"{report.path}: {data['score']} mutants killed "
-            f"({counts['invalid']} rejected by the compiler)\n"  # type: ignore[index]
+            f"{report.path}: {killed}/{valid} mutants killed "
+            f"({invalid} rejected by the compiler)\n"
         )
         for mutant in report.survivors:
             sys.stdout.write(

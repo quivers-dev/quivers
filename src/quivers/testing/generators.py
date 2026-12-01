@@ -50,7 +50,7 @@ from quivers.qiec.types import (
     TypeExpr,
 )
 from quivers.qiec.canonical import LOG_WEIGHT
-from quivers.testing.terms import TermEvaluator, values_equal
+from quivers.testing.terms import TermEvaluator, type_argument, values_equal
 from quivers.testing.values import TestValue, read_value
 
 
@@ -795,7 +795,7 @@ class FamilyGenerator:
             raise GenerationError(
                 f"{self.arbitrary.name} failed: {failure.diagnostic.message}"
             ) from failure
-        return read_value(result.value)  # type: ignore[arg-type]
+        return read_value(result.value)
 
     def shrink(self, value: TestValue) -> Iterator[TestValue]:
         """Subterms of the same type, then each field shrunk.
@@ -825,14 +825,14 @@ class FamilyGenerator:
             zip(value.fields, generators, strict=True)
         ):
             current = (
-                field if isinstance(field, RuntimeConstructor) else read_value(field)  # type: ignore[arg-type]
+                field if isinstance(field, RuntimeConstructor) else read_value(field)
             )
             candidates = (
                 self.shrink(current) if generator is None else generator.shrink(current)
             )
             for smaller in candidates:
                 fields = [
-                    item if isinstance(item, RuntimeConstructor) else read_value(item)  # type: ignore[arg-type]
+                    item if isinstance(item, RuntimeConstructor) else read_value(item)
                     for item in value.fields
                 ]
                 fields[position] = smaller
@@ -988,12 +988,13 @@ def generator_for(
         return _Reshaped(flat, dimensions)
     if isinstance(type_, TypeApplication):
         if type_.constructor.name.startswith("Product"):
-            return ProductGenerator(
-                [
-                    generator_for(argument, evaluator, building)  # type: ignore[arg-type]
-                    for argument in type_.arguments
-                ]
-            )
+            components: list[Generator] = []
+            for argument in type_.arguments:
+                component = type_argument(argument)
+                if component is None:
+                    raise GenerationError("a product's components are types")
+                components.append(generator_for(component, evaluator, building))
+            return ProductGenerator(components)
         family = next(
             (
                 item
@@ -1033,15 +1034,13 @@ class _Reshaped:
         self.flat = flat
         self.shape = shape
 
-    def _nest(
-        self, entries: tuple[TestValue, ...], shape: tuple[int, ...]
-    ) -> TestValue:
+    def _nest(self, entries: TestValue, shape: tuple[int, ...]) -> TestValue:
         """Nest row-major entries.
 
         Parameters
         ----------
-        entries : tuple[TestValue, ...]
-            The entries.
+        entries : TestValue
+            The entries, a tuple.
         shape : tuple[int, ...]
             The shape.
 
@@ -1050,6 +1049,8 @@ class _Reshaped:
         TestValue
             Nested tuples.
         """
+        if not isinstance(entries, tuple):
+            raise GenerationError("a tensor's entries are a tuple")
         if len(shape) <= 1:
             return entries
         stride = math.prod(shape[1:])
@@ -1104,7 +1105,7 @@ class _Reshaped:
             The tensors as nested tuples.
         """
         for entries in self.flat.enumerate():
-            yield self._nest(entries, self.shape)  # type: ignore[arg-type]
+            yield self._nest(entries, self.shape)
 
     def sample(self, source: random.Random, size: int) -> TestValue:
         """One tensor.
@@ -1121,7 +1122,7 @@ class _Reshaped:
         TestValue
             The tensor as nested tuples.
         """
-        return self._nest(self.flat.sample(source, size), self.shape)  # type: ignore[arg-type]
+        return self._nest(self.flat.sample(source, size), self.shape)
 
     def shrink(self, value: TestValue) -> Iterator[TestValue]:
         """Shrink one entry at a time.
@@ -1137,7 +1138,7 @@ class _Reshaped:
             The candidates.
         """
         for smaller in self.flat.shrink(self._flatten(value)):
-            yield self._nest(smaller, self.shape)  # type: ignore[arg-type]
+            yield self._nest(smaller, self.shape)
 
 
 __all__ = [

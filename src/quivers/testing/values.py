@@ -22,6 +22,7 @@ from fractions import Fraction
 import didactic.api as dx
 import torch
 
+from quivers._values import HeldValue
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.exact import RationalTensor
 from quivers.qiec.identifiers import ConstructorId
@@ -57,12 +58,12 @@ class UnreadableValue(TypeError):
     """A machine value with no host form a test can compare."""
 
 
-def read_value(value: torch.Tensor | RuntimeConstructor | TestValue) -> TestValue:
+def read_value(value: HeldValue) -> TestValue:
     """A machine result read as a test value.
 
     Parameters
     ----------
-    value : torch.Tensor | RuntimeConstructor | TestValue
+    value : HeldValue
         A value the machine returned, or a host value.
 
     Returns
@@ -87,12 +88,12 @@ def read_value(value: torch.Tensor | RuntimeConstructor | TestValue) -> TestValu
     raise UnreadableValue(f"a test cannot read the value {value!r}")
 
 
-def _host(value: Fraction | float | int | bool | tuple | list) -> TestValue:
+def _host(value: HeldValue) -> TestValue:
     """Narrow host data read from a tensor.
 
     Parameters
     ----------
-    value : Fraction | float | int | bool | tuple | list
+    value : HeldValue
         A number or nested sequences of numbers.
 
     Returns
@@ -139,12 +140,12 @@ def canonical(value: TestValue, constructors: Mapping[ConstructorId, str]) -> Ca
     return value
 
 
-def _field_value(value: torch.Tensor | RuntimeConstructor | TestValue) -> TestValue:
+def _field_value(value: HeldValue) -> TestValue:
     """A constructor field read as a test value.
 
     Parameters
     ----------
-    value : torch.Tensor | RuntimeConstructor | TestValue
+    value : HeldValue
         The field as the machine holds it.
 
     Returns

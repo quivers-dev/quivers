@@ -342,6 +342,31 @@ def _constant_variants(
     )
 
 
+def _with_code(module: Module, code: dx.Model) -> Module:
+    """A module with its tests and the code of a mutated copy.
+
+    Parameters
+    ----------
+    module : Module
+        The original module.
+    code : dx.Model
+        The mutated code, a `Module` without tests.
+
+    Returns
+    -------
+    Module
+        The original tests over the mutated statements.
+
+    Raises
+    ------
+    TypeError
+        If ``code`` is not a module.
+    """
+    if not isinstance(code, Module):
+        raise TypeError("a mutated module is a module")
+    return module.with_(statements=code.statements)
+
+
 def mutants_of(module: Module) -> Iterator[tuple[Operator, str, int, int, Module]]:
     """Every mutant of a module's code, in source order by operator.
 
@@ -369,7 +394,7 @@ def mutants_of(module: Module) -> Iterator[tuple[Operator, str, int, int, Module
             f"remove {_label(node)}",
             line,
             col,
-            module.with_(statements=mutated.statements),  # type: ignore[attr-defined]
+            _with_code(module, mutated),
         )
     for location, node in nodes:
         if not isinstance(node, LexiconEntry):
@@ -399,7 +424,7 @@ def mutants_of(module: Module) -> Iterator[tuple[Operator, str, int, int, Module
             f"give {_label(node)} the category of another entry",
             line,
             col,
-            module.with_(statements=mutated.statements),  # type: ignore[attr-defined]
+            _with_code(module, mutated),
         )
     for location, node in nodes:
         if not isinstance(node, LetExprLiteral | LetExprBool):
@@ -412,7 +437,7 @@ def mutants_of(module: Module) -> Iterator[tuple[Operator, str, int, int, Module
                 f"constant {description}",
                 line,
                 col,
-                module.with_(statements=mutated.statements),  # type: ignore[attr-defined]
+                _with_code(module, mutated),
             )
 
 
