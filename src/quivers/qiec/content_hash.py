@@ -1235,6 +1235,12 @@ class _Encoder:
         -------
         CoreJson
             The encoded field.
+
+        Raises
+        ------
+        ContentHashError
+            If a ``set`` field does not hold a tuple, or the value has no
+            core form.
         """
         if role == "name":
             return self._names(value)

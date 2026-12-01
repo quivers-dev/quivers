@@ -215,6 +215,18 @@ def _compose(steps: Sequence[Callable[[bytes], bytes]]) -> Callable[[bytes], byt
     """
 
     def run(source: bytes) -> bytes:
+        """Apply every rewrite in order.
+
+        Parameters
+        ----------
+        source : bytes
+            The source.
+
+        Returns
+        -------
+        bytes
+            The rewritten source.
+        """
         for step in steps:
             source = step(source)
         return source
@@ -240,6 +252,24 @@ def _release_features(
     selected = tuple(item for item in _release.FEATURES if item.name in features)
 
     def run(source: bytes) -> bytes:
+        """Migrate one release-source file by the selected features.
+
+        Parameters
+        ----------
+        source : bytes
+            The file, in the release hop's source surface.
+
+        Returns
+        -------
+        bytes
+            The file in the target surface.
+
+        Raises
+        ------
+        MigrationError
+            If the source is not valid at the release's source revision, a
+            feature refuses a construct, or the output does not parse.
+        """
         return migrate_with(
             selected,
             source,

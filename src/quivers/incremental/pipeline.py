@@ -465,6 +465,20 @@ class ModuleBuild:
         done: set[str] = set()
 
         def visit(module: str, path: tuple[str, ...]) -> None:
+            """Place a module after the modules it imports.
+
+            Parameters
+            ----------
+            module : str
+                The module path.
+            path : tuple[str, ...]
+                The modules on the import path that reached it.
+
+            Raises
+            ------
+            ModuleError
+                If the module is already on the path, a cycle.
+            """
             if module in done:
                 return
             if module in path:

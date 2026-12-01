@@ -542,6 +542,21 @@ def statement_hashes(
         members = set(component)
 
         def serialize(order: list[int], *, erase: bool = False) -> str:
+            """The component's serialization in one member order.
+
+            Parameters
+            ----------
+            order : list[int]
+                The members, in the order to serialize them.
+            erase : bool
+                Whether references into the component are erased rather
+                than numbered by position.
+
+            Returns
+            -------
+            str
+                The canonical JSON of the members' forms.
+            """
             positions: dict[int, CoreJson] = {
                 member: ({"$self": None} if erase else {"$self": i})
                 for i, member in enumerate(order)
