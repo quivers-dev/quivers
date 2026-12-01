@@ -235,7 +235,7 @@ define ord_fields(instances : Seq[String], names : Seq[String], owner : String, 
 
 #! Derive a structural hash: the constructor's position, then each field's
 #! hash folded in as `h * 31 + field` modulo the prime 2147483647, so equal
-#! values hash alike and every hash lies in [0, 2147483647).
+#! values hash alike.
 define Hash(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
     case d
         Desc(family, parameters, indices, constructors) =>

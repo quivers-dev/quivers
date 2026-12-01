@@ -579,11 +579,26 @@ define instance_available(instances : Seq[String], head : String, method : Strin
     let builtin <- builtin_instance(head, method)
     return available || builtin
 
-#! The missing-instance refusal, naming the field and the instance.
+#! The missing-instance refusal, naming the field and the instance: why a
+#! builtin type has no builtin instance of the method, or which computation
+#! another type lacks.
 define missing_instance[A : Type](owner : String, field : String, head : String, method : String) : A !{refusal} =
     let instance <- instance_name(head, method)
-    let refused <- refuse[A]("field " + field + " of constructor " + owner + " has type " + head + ", which has no " + method + " instance (no computation " + instance + ")")
+    let attempt <- try_builtin_instance(head, method)
+    let builtin <- is_builtin_type(head)
+    let reason <- missing_reason(builtin, attempt, instance)
+    let refused <- refuse[A]("field " + field + " of constructor " + owner + " has type " + head + ", which has no " + method + " instance (" + reason + ")")
     return refused
+
+define missing_reason(builtin : Bool, attempt : Outcome[SynDecl], instance : String) : String !{} =
+    case attempt
+        Refused(reason) =>
+            if builtin then
+                return reason
+            else
+                return "no computation " + instance
+        Produced(_) =>
+            return "no computation " + instance
 
 #! The method at a type, as a function value: a type parameter's instance
 #! function, or a function calling the type's instance with the instance
@@ -739,6 +754,15 @@ define binary_instance(head : String, method : String, result : String, body : S
 #! Real numbers have no hash and no rendering, since no primitive hashes or
 #! renders a real number identically on every target.
 define builtin_instance_decl(head : String, method : String) : SynDecl !{refusal} =
+    let builtin <- is_builtin_type(head)
+    if builtin then
+        let declaration <- builtin_method_decl(head, method)
+        return declaration
+    else
+        let refused <- refuse[SynDecl](head + " is not a builtin type")
+        return refused
+
+define builtin_method_decl(head : String, method : String) : SynDecl !{refusal} =
     let a = ValueVar("a")
     let b = ValueVar("b")
     if method == "eq" then
