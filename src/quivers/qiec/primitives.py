@@ -714,9 +714,9 @@ def _to_real(domain: NumberDomain, value: torch.Tensor) -> torch.Tensor:
     Returns
     -------
     torch.Tensor
-        The value in the real dtype.
+        The value as the domain's real, exactly in an exact domain.
     """
-    return value.to(dtype=domain.real_dtype)
+    return domain.real_of(value)
 
 
 def _to_integer(_domain: NumberDomain, value: torch.Tensor) -> torch.Tensor:

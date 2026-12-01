@@ -2359,7 +2359,7 @@ def _reduce(operator: str, value: torch.Tensor, domain: NumberDomain) -> torch.T
     if int(flat.shape[0]) == 0:
         raise EvaluationError(f"{operator} of an empty tensor")
     if operator == "mean":
-        real = flat if flat.is_floating_point() else flat.to(domain.real_dtype)
+        real = flat if flat.is_floating_point() else domain.real_of(flat)
         return real.mean()
     if operator == "max":
         return flat.max(dim=0).values
@@ -2467,7 +2467,7 @@ def _stacked(
         shape = static_shape(result_type)
         if shape is None:
             raise EvaluationError("an empty tensor needs a literal shape")
-        return torch.zeros(shape, dtype=domain.dtype(kind), device=domain.torch_device)
+        return domain.zeros(shape, kind)
     tensors = [_tensor_operand(item, "a tensor of numbers") for item in items]
     try:
         return torch.stack(tensors)
