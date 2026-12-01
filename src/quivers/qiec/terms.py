@@ -1612,6 +1612,34 @@ class LetRec(QiecModel):
     tag: Literal["let_rec"] = "let_rec"
 
 
+class Mask(QiecModel):
+    """Route one instance's requests past the innermost handler of it.
+
+    A request to ``instance`` made while ``body`` runs skips the innermost
+    handler of that instance installed outside the mask, and is answered
+    by the next one out. This is how a request that reaches generic code
+    through an abstract effect row tunnels past a handler the generic code
+    installed for its own requests: the generic code was never given the
+    instance, so its handler does not see the request. Masks of one
+    instance nest, each skipping one more handler.
+
+    Parameters
+    ----------
+    instance
+        The instance whose requests tunnel.
+    body
+        The computation whose requests to ``instance`` tunnel. Its row
+        names ``instance`` only through an open tail, never explicitly:
+        an explicit entry is a request the enclosing code was given.
+    tag
+        The serialization discriminator; always ``"mask"``.
+    """
+
+    instance: EffectInstanceId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    body: Computation = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["mask"] = "mask"
+
+
 type Computation = (
     Return
     | Bind
@@ -1631,6 +1659,7 @@ type Computation = (
     | VariantCase
     | VariantSplit
     | LetRec
+    | Mask
 )
 """A computation term: every term that may perform effects or control flow."""
 
@@ -1670,6 +1699,7 @@ __all__ = [
     "LiteralValue",
     "Local",
     "LogDensity",
+    "Mask",
     "NewInstance",
     "Perform",
     "PlateAxis",

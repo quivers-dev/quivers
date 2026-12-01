@@ -24,6 +24,7 @@ type _Stage = Literal[
     "direct",
     "handler-discharge",
     "recursive-state",
+    "evidence-passing",
     "reference",
     "source-handler",
     "program-plan",
@@ -38,6 +39,7 @@ type _EmittedHelperStage = Literal[
     "source-handler",
     "handler-discharge",
     "recursive-state",
+    "evidence-passing",
     "recursive-companion",
 ]
 _HELPER_MANIFEST_TARGETS = frozenset(
@@ -74,6 +76,7 @@ _PROJECTION_STAGES: dict[_TargetProjection, frozenset[_Stage]] = {
             "direct",
             "handler-discharge",
             "recursive-state",
+            "evidence-passing",
             "reference",
             "source-handler",
         )
@@ -118,8 +121,15 @@ class EffectStageRecord(QiecModel):
         self._validate_recursive_fields()
         if (self.stage == "reference") != (self.obstacle is not None):
             raise ValueError("only a reference stage needs a discharge obstacle")
-        if (self.stage == "recursive-state") != bool(self.companions):
-            raise ValueError("only a recursive state stage needs companions")
+        if self.stage == "recursive-state" and not self.companions:
+            raise ValueError("a recursive state stage needs companions")
+        if self.companions and self.stage not in (
+            "recursive-state",
+            "evidence-passing",
+        ):
+            raise ValueError(
+                "only a recursive state or evidence-passing stage has companions"
+            )
         if self.computation in self.companions or len(set(self.companions)) != len(
             self.companions
         ):
@@ -323,12 +333,13 @@ class EffectTargetHelperEvidence(QiecModel):
             raise ValueError("emitted helper identities must be distinct")
         if any(
             row.generated_for in stages
-            and stages[row.generated_for] != "recursive-state"
+            and stages[row.generated_for] not in ("recursive-state", "evidence-passing")
             for row in self.helpers
             if row.generated_for is not None
         ):
             raise ValueError(
-                "an emitted companion owner needs the recursive-state stage"
+                "an emitted companion owner needs the recursive-state or "
+                "evidence-passing stage"
             )
 
     @property

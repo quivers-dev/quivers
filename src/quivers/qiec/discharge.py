@@ -53,6 +53,7 @@ from quivers.qiec.effects import (
     _has_resumption_interval,
 )
 from quivers.qiec.evidence import BranchGiven, Reflexivity
+from quivers.qiec.evidence_passing import pass_evidence
 from quivers.qiec.handler_carriers import _handler_obstacle
 from quivers.qiec.identifiers import (
     ComputationId,
@@ -217,15 +218,18 @@ class DischargeRewrite(QiecModel):
     ----------
     computation : ComputationId
         The computation whose body was replaced.
-    method : {"handler-discharge", "recursive-state"}
+    method : {"handler-discharge", "recursive-state", "evidence-passing"}
         The checked transformation that replaced the body.
+        ``"evidence-passing"`` compiles tail-resumptive handlers to inlined
+        clause code (`quivers.qiec.evidence_passing`).
     companions : tuple[ComputationId, ...]
-        First-order computations added by the recursive-state transformation.
-        Companions can also represent acyclic calls or shared pure transitions.
+        First-order computations added by the recursive-state transformation,
+        or callees specialized to evidence. Companions can also represent
+        acyclic calls or shared pure transitions.
     """
 
     computation: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    method: Literal["handler-discharge", "recursive-state"]
+    method: Literal["handler-discharge", "recursive-state", "evidence-passing"]
     companions: tuple[ComputationId, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
@@ -3479,7 +3483,10 @@ def _has_shared_state_calls(computation: NamedComputation, tables: _Tables) -> b
 def discharge_module(module: QiecModule) -> DischargedModule:
     """Discharge the handlers of every computation of a module.
 
-    A shared acyclic call graph or a repeated pure transition under an
+    Tail-resumptive handlers are compiled first, by evidence passing
+    (`quivers.qiec.evidence_passing.pass_evidence`), which needs no
+    continuation under any control. The handlers that remain are
+    discharged as follows. A shared acyclic call graph or a repeated pure transition under an
     eligible state handler is specialized before ordinary reduction can
     copy the bodies. The same companion transform is available after a
     recursion obstacle.
@@ -3517,10 +3524,19 @@ def _discharge_module(
         The actual projection with its completed rewrites and refusals.
     """
     module = first_order_module(module)
+    evidence = pass_evidence(module)
+    module = evidence.module
     computations: list[NamedComputation] = []
     companions: list[NamedComputation] = []
     obstacles: list[DischargeObstacle] = []
-    rewrites: list[DischargeRewrite] = []
+    rewrites: list[DischargeRewrite] = [
+        DischargeRewrite(
+            computation=rewrite.computation,
+            method="evidence-passing",
+            companions=rewrite.companions,
+        )
+        for rewrite in evidence.rewrites
+    ]
     tables = _Tables(module)
     source = module
     for index, computation in enumerate(module.computations):

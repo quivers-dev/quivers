@@ -76,9 +76,18 @@ class _LocalNames:
         The declaration whose lexical names to reserve.
     collect_reads
         Whether to also record the local variables read by the body.
+    prefix
+        The start of every allocated name, which says what allocated it.
     """
 
-    def __init__(self, owner: NamedComputation, *, collect_reads: bool = False) -> None:
+    def __init__(
+        self,
+        owner: NamedComputation,
+        *,
+        collect_reads: bool = False,
+        prefix: str = "__state",
+    ) -> None:
+        self.prefix = prefix
         self.occupied: set[str] = set()
         self.reads: dict[Local, None] = {}
         pending: list[object] = [owner.parameters, owner.body]
@@ -109,7 +118,7 @@ class _LocalNames:
         """
         while True:
             self.ordinal += 1
-            name = f"__state_{self.ordinal}"
+            name = f"{self.prefix}_{self.ordinal}"
             if name not in self.occupied:
                 return Local(name=name, type=type_)
 

@@ -48,6 +48,8 @@ from quivers.qiec import (
     run_named,
     validate_module,
 )
+from quivers.qiec.evidence_passing import is_tail_resumptive
+from quivers.qiec.module import installed_handlers
 from quivers.qiec.serialization import dumps, loads
 from quivers.transpile import transpile
 from quivers.transpile._entry import _emit_target
@@ -947,7 +949,20 @@ def test_a_pure_clause_does_not_need_an_elided_callers_address(
     name = "report_pure_tail"
     assert discharged.obstacle(name) is None
     rewritten = _computation(discharged.module, name).body
-    assert not any(isinstance(item, Handle | Call) for item in _terms(rewritten))
+    assert not any(isinstance(item, Handle) for item in _terms(rewritten))
+    # The tail-resumptive clause is compiled by evidence passing: the callee
+    # is specialized to the evidence and called with an empty row.
+    (rewrite,) = (
+        item
+        for item in discharged.rewrites
+        if item.computation == _computation(module, name).id
+    )
+    assert rewrite.method == "evidence-passing"
+    calls = [item for item in _terms(rewritten) if isinstance(item, Call)]
+    assert calls and all(
+        call.callee in rewrite.companions and not call.effects.entries
+        for call in calls
+    )
     (score,) = _effect_sites(_computation(module, name).body, "Score")
     expected = ((score, (("call", f"{name}#1"),), ()),)
     for checked in (module, discharged.module):
@@ -1950,9 +1965,21 @@ def test_an_obstacle_names_the_handler_and_the_clause(kind: str) -> None:
     assert obstacle.kind == kind
     assert reason in obstacle.reason
     result = discharge_module(module)
+    subject = _computation(module, "subject")
+    if all(
+        is_tail_resumptive(handler)
+        for handler in module.handlers
+        if handler.id in installed_handlers(subject.body)
+    ):
+        # Evidence passing needs no continuation, so a request it does not
+        # answer simply stays a request for the handlers outside.
+        assert result.obstacle("subject") is None
+        (rewrite,) = (row for row in result.rewrites if row.computation == subject.id)
+        assert rewrite.method == "evidence-passing"
+        return
     assert result.obstacle("subject") == obstacle
     # The computation is left as it is.
-    assert _computation(result.module, "subject") == _computation(module, "subject")
+    assert _computation(result.module, "subject") == subject
 
 
 def test_a_forwarded_request_an_outer_handler_answers_is_discharged() -> None:
