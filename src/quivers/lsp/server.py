@@ -22,6 +22,7 @@ TUI exactly.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from collections.abc import Generator, Iterator
 from typing import Any, cast
 
@@ -98,6 +99,15 @@ from quivers.dsl.qiec_tooling import (
 from quivers.qiec.effects import render_row
 from quivers.qiec.module import inferred_computation_type
 from quivers.lsp.document import DocumentState, decl_names
+from quivers.lsp.workspace import (
+    SpanLocation,
+    Workspace,
+    byte_offset,
+    file_of_uri,
+    line_column,
+)
+from quivers.dsl.modules import ModuleError, Symbol
+from quivers.dsl.parser import ParseError
 
 SERVER_NAME = "qvr-lsp"
 """The server name reported to clients and attached to diagnostics."""
@@ -168,12 +178,23 @@ def build_server(*, target: str | None = None) -> LanguageServer:
     )
     docs: dict[str, DocumentState] = {}
     selected_target = target
+    workspace = Workspace()
+
+    def sync_workspace(ls: LanguageServer, doc: DocumentState) -> None:
+        workspace.set_roots(_workspace_roots(ls))
+        file = file_of_uri(doc.uri)
+        if file is not None:
+            workspace.open(file, doc.source)
 
     # ----- lifecycle ----------------------------------------------------
 
     @server.feature(lsp.TEXT_DOCUMENT_DID_OPEN)
     def _did_open(ls: LanguageServer, params: lsp.DidOpenTextDocumentParams) -> None:
-        doc = DocumentState(uri=params.text_document.uri, target=selected_target)
+        doc = DocumentState(
+            uri=params.text_document.uri, target=selected_target, workspace=workspace
+        )
+        doc.source = params.text_document.text
+        sync_workspace(ls, doc)
         doc.update(
             source=params.text_document.text,
             version=params.text_document.version,
@@ -195,6 +216,7 @@ def build_server(*, target: str | None = None) -> LanguageServer:
                 doc.source = _apply_partial(doc.source, change)
             else:
                 doc.source = change.text
+        sync_workspace(ls, doc)
         doc.update(source=doc.source, version=params.text_document.version)
         _publish(ls, doc)
 
@@ -210,6 +232,9 @@ def build_server(*, target: str | None = None) -> LanguageServer:
     @server.feature(lsp.TEXT_DOCUMENT_DID_CLOSE)
     def _did_close(ls: LanguageServer, params: lsp.DidCloseTextDocumentParams) -> None:
         docs.pop(params.text_document.uri, None)
+        file = file_of_uri(params.text_document.uri)
+        if file is not None:
+            workspace.close(file)
         ls.text_document_publish_diagnostics(
             lsp.PublishDiagnosticsParams(uri=params.text_document.uri, diagnostics=[])
         )
@@ -359,6 +384,9 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         if doc is None:
             return None
         position = _python_position(doc.source, params.position)
+        symbol = workspace_symbol(workspace, doc, position)
+        if symbol is not None and workspace.roots:
+            return _prepare_symbol_rename(doc, position, symbol)
         name = doc.name_at_position(position.line, position.character)
         if name is None:
             return None
@@ -383,12 +411,15 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         if doc is None:
             return None
         position = _python_position(doc.source, params.position)
+        if not params.new_name.isidentifier():
+            return None
+        across = cross_module_rename(workspace, doc, position, params.new_name)
+        if across is not None:
+            return across
         name = doc.name_at_position(position.line, position.character)
         if name is None:
             return None
         if _renameable_declaration(doc, name, position) is None:
-            return None
-        if not params.new_name.isidentifier():
             return None
         edits = [
             lsp.TextEdit(range=location.range, new_text=params.new_name)
@@ -514,6 +545,171 @@ def _env_kinds_for(doc: DocumentState) -> dict[str, str]:
     for name in getattr(compiler, "rules", {}):
         kinds[name] = "namespace"
     return kinds
+
+
+def _workspace_roots(ls: LanguageServer) -> tuple[Path, ...]:
+    """The client's workspace folders, the directories module paths start at."""
+    folders = tuple(
+        file
+        for folder in ls.workspace.folders.values()
+        if (file := file_of_uri(folder.uri)) is not None
+    )
+    if folders:
+        return folders
+    root = ls.workspace.root_path
+    return (Path(root),) if root else ()
+
+
+def _span_to_location(workspace: Workspace, span: SpanLocation) -> lsp.Location:
+    """An editor location for a name's span in a file."""
+    text = workspace.text_of(Path(span.file))
+    start_line, start_col = line_column(text, span.start)
+    end_line, end_col = line_column(text, span.end)
+    return lsp.Location(
+        uri=Path(span.file).as_uri(),
+        range=lsp.Range(
+            start=_wire_position(text, start_line, start_col),
+            end=_wire_position(text, end_line, end_col),
+        ),
+    )
+
+
+def workspace_symbol(
+    workspace: Workspace, doc: DocumentState, position: lsp.Position
+) -> Symbol | None:
+    """The module-level name at a position, resolved through the module graph.
+
+    Parameters
+    ----------
+    workspace : Workspace
+        The session's workspace.
+    doc : DocumentState
+        The document.
+    position : lsp.Position
+        A position with a Python (code point) column.
+
+    Returns
+    -------
+    Symbol | None
+        The name and its declaring module, or ``None`` when the position
+        names no module-level declaration or the graph does not load.
+    """
+    file = file_of_uri(doc.uri)
+    if file is None:
+        return None
+    offset = byte_offset(doc.source, position.line, position.character)
+    try:
+        return workspace.symbol_at(file, offset)
+    except ModuleError, ParseError, ValueError, OSError:
+        return None
+
+
+def cross_module_definition(
+    workspace: Workspace, doc: DocumentState, position: lsp.Position
+) -> lsp.Location | None:
+    """The declaration of the module-level name at a position, in any module.
+
+    Parameters
+    ----------
+    workspace : Workspace
+        The session's workspace.
+    doc : DocumentState
+        The document.
+    position : lsp.Position
+        A position with a Python (code point) column.
+
+    Returns
+    -------
+    lsp.Location | None
+        The declaring token, or ``None`` when the position names no
+        module-level declaration.
+    """
+    file = file_of_uri(doc.uri)
+    if file is None:
+        return None
+    offset = byte_offset(doc.source, position.line, position.character)
+    try:
+        span = workspace.definition(file, offset)
+    except ModuleError, ParseError, ValueError, OSError:
+        return None
+    return None if span is None else _span_to_location(workspace, span)
+
+
+def cross_module_references(
+    workspace: Workspace, doc: DocumentState, position: lsp.Position
+) -> list[lsp.Location] | None:
+    """Every spelling of the module-level name at a position, across modules.
+
+    Parameters
+    ----------
+    workspace : Workspace
+        The session's workspace; it must have module roots.
+    doc : DocumentState
+        The document.
+    position : lsp.Position
+        A position with a Python (code point) column.
+
+    Returns
+    -------
+    list[lsp.Location] | None
+        The locations, or ``None`` when the position names no module-level
+        declaration or the workspace has no roots to search.
+    """
+    if not workspace.roots:
+        return None
+    symbol = workspace_symbol(workspace, doc, position)
+    if symbol is None:
+        return None
+    return [_span_to_location(workspace, span) for span in workspace.references(symbol)]
+
+
+def cross_module_rename(
+    workspace: Workspace, doc: DocumentState, position: lsp.Position, new_name: str
+) -> lsp.WorkspaceEdit | None:
+    """Rename a module-level name in every module that spells it.
+
+    Parameters
+    ----------
+    workspace : Workspace
+        The session's workspace; it must have module roots.
+    doc : DocumentState
+        The document.
+    position : lsp.Position
+        A position with a Python (code point) column.
+    new_name : str
+        The new name.
+
+    Returns
+    -------
+    lsp.WorkspaceEdit | None
+        One edit per spelling, grouped by document, or ``None`` when the
+        position names no module-level declaration.
+    """
+    locations = cross_module_references(workspace, doc, position)
+    if not locations:
+        return None
+    changes: dict[str, list[lsp.TextEdit]] = {}
+    for location in locations:
+        changes.setdefault(location.uri, []).append(
+            lsp.TextEdit(range=location.range, new_text=new_name)
+        )
+    return lsp.WorkspaceEdit(changes=changes)
+
+
+def _prepare_symbol_rename(
+    doc: DocumentState, position: lsp.Position, symbol: Symbol
+) -> lsp.PrepareRenameResult_Type1:
+    """The range and placeholder of a module-level name being renamed."""
+    line = doc.source.split("\n")[position.line]
+    name = symbol.name
+    start = line.rfind(name, 0, position.character + len(name))
+    return lsp.PrepareRenameResult_Type1(
+        range=lsp.Range(
+            start=_wire_position(doc.source, position.line, start),
+            end=_wire_position(doc.source, position.line, start + len(name)),
+        ),
+        placeholder=name,
+    )
 
 
 def _publish(ls: LanguageServer, doc: DocumentState) -> None:

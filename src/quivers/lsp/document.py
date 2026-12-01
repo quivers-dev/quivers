@@ -10,12 +10,14 @@ documentSymbol, completion) read from a coherent snapshot.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Protocol
 
 from quivers.cli.repl_session import Diagnostic
 from quivers.dsl import Compiler, ParseError, parse
 from quivers.dsl.ast_nodes import (
     DefineDecl,
+    ImportDecl,
     Module,
     ProgramDecl,
     ProgramParam,
@@ -43,6 +45,8 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecValueParameter,
 )
 from quivers.dsl.constraints import check_constraints
+from quivers.dsl.modules import ModuleError, SourceMap, interpret
+from quivers.lsp.workspace import Workspace, file_of_uri
 from quivers.dsl.qiec_tooling import (
     QiecBinding,
     pattern_bound_names,
@@ -90,9 +94,20 @@ class DocumentState:
     env: dict[str, EnvBinding]
     diagnostics: list[Diagnostic]
 
-    def __init__(self, uri: str, *, target: str | None = None) -> None:
+    def __init__(
+        self,
+        uri: str,
+        *,
+        target: str | None = None,
+        workspace: Workspace | None = None,
+    ) -> None:
         self.uri = uri
         self.target = target
+        #: The module roots and open buffers a document with imports
+        #: resolves them through; its own directory is the root without one.
+        self.workspace = workspace if workspace is not None else Workspace()
+        self._source_map: SourceMap | None = None
+        self._root_lines = 0
         self.version = 0
         self.source = ""
         self.module = Module(statements=())
@@ -115,6 +130,7 @@ class DocumentState:
         self.qiec_module = None
         self._registry = None
         self.env = {}
+        self._source_map = None
         try:
             module = parse(source, file_path=self.uri)
         except ParseError as e:
@@ -131,8 +147,12 @@ class DocumentState:
             self._base_diagnostics = list(self.diagnostics)
             return
         self.module = module
+        analyzed = self._flat_module(module)
+        if analyzed is None:
+            self._base_diagnostics = list(self.diagnostics)
+            return
         analysis = analyze_module(
-            module,
+            analyzed,
             module_name=qiec_module_name(self.uri),
             file_path=self.uri,
         )
@@ -170,8 +190,109 @@ class DocumentState:
         self.env = analysis.env
         self.compiler = analysis.compiler
         self.qiec_module = analysis.qiec_module
+        if self._source_map is not None:
+            self.diagnostics = [self._located(item) for item in self.diagnostics]
         self._base_diagnostics = list(self.diagnostics)
         self.retarget(self.target)
+
+    def _located(self, diagnostic: Diagnostic) -> Diagnostic:
+        """Place a diagnostic of an imported module at the first import.
+
+        Parameters
+        ----------
+        diagnostic : Diagnostic
+            A diagnostic whose line is a line of the flat program.
+
+        Returns
+        -------
+        Diagnostic
+            The diagnostic unchanged when it lies in this document;
+            otherwise at the first import, naming the module's file and
+            line.
+        """
+        source_map = self._source_map
+        if source_map is None or diagnostic.line <= self._root_lines:
+            return diagnostic
+        location = source_map.locate(diagnostic.line, diagnostic.col)
+        imports = [
+            item for item in self.module.statements if isinstance(item, ImportDecl)
+        ]
+        if location is None or not imports:
+            return diagnostic
+        return diagnostic.with_(
+            message=f"{location.render()}: {diagnostic.message}",
+            line=imports[0].line,
+            col=imports[0].col,
+        )
+
+    def _flat_module(self, module: Module) -> Module | None:
+        """The program the document's diagnostics are computed on.
+
+        A document without imports is its own program. One with imports is
+        the root of a module graph, read through the workspace (open
+        buffers over the files below its roots) and interpreted into one
+        flat program; a refusal of the module system becomes a diagnostic,
+        at its own position when it lies in this document and at the first
+        import otherwise.
+
+        Parameters
+        ----------
+        module : Module
+            The document's parsed statements.
+
+        Returns
+        -------
+        Module | None
+            The program to analyze, or ``None`` when the graph did not load
+            (the refusal is then recorded).
+        """
+        imports = [item for item in module.statements if isinstance(item, ImportDecl)]
+        if not imports:
+            return module
+        file = file_of_uri(self.uri)
+        if file is None:
+            self.diagnostics.append(
+                Diagnostic(
+                    message="a document with imports must be a file below a module root",
+                    severity="error",
+                    code="module-unknown",
+                    line=imports[0].line,
+                    col=imports[0].col,
+                )
+            )
+            return None
+        self.workspace.open(file, self.source)
+        try:
+            flat = interpret(self.workspace.graph_for(file))
+            self._source_map = flat.source_map
+            self._root_lines = flat.source_map.spans[0].line_count
+        except ModuleError as error:
+            location = error.diagnostic.location
+            here = Path(location.file).resolve() == file.resolve()
+            self.diagnostics.append(
+                Diagnostic(
+                    message=error.diagnostic.message
+                    if here
+                    else f"{location.render()}: {error.diagnostic.message}",
+                    severity="error",
+                    code=error.code,
+                    line=location.line if here else imports[0].line,
+                    col=location.column if here else imports[0].col,
+                )
+            )
+            return None
+        except (ParseError, ValueError, OSError) as error:
+            self.diagnostics.append(
+                Diagnostic(
+                    message=str(error),
+                    severity="error",
+                    code="parse",
+                    line=imports[0].line,
+                    col=imports[0].col,
+                )
+            )
+            return None
+        return flat.module
 
     def registry(self) -> KernelRegistry | None:
         """The registry the checked module validates against.

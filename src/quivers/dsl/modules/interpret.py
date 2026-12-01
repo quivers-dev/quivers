@@ -207,6 +207,8 @@ def name_view(
     """
     uses: list[NameUse] = []
     for resolution in checked.resolutions:
+        if resolution.role == "import":
+            continue
         if resolution.symbol is None:
             original = checked.source.text.encode("utf-8")[
                 resolution.start : resolution.end

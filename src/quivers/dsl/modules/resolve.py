@@ -582,6 +582,45 @@ def _interface(
     )
 
 
+def _list_resolutions(scope: _Scope) -> list[Resolution]:
+    """The names an import's or an open's list spells, as resolutions.
+
+    Each named entry already resolved when the scope was built, so this
+    only records where the list spells it.
+    """
+    found: list[Resolution] = []
+    lists: list[tuple[ModuleIdentity, tuple[ImportedName, ...]]] = []
+    for resolved in scope.imports:
+        lists.append(
+            (resolved.module, (*(resolved.record.items or ()), *resolved.record.hidden))
+        )
+    for record in scope.names.opens:
+        target = scope.aliases.get(record.module) or scope.paths.get(
+            tuple(record.module.split("."))
+        )
+        if target is not None:
+            lists.append((target.module, (*(record.items or ()), *record.hidden)))
+    for module, items in lists:
+        interface = scope.interfaces[module]
+        for item in items:
+            entry = interface.get(item.name)
+            if entry is None:
+                continue
+            found.append(
+                Resolution(
+                    start=item.start,
+                    end=item.end,
+                    role="import",
+                    symbol=_symbol(entry),
+                    name_start=item.start,
+                    name_end=item.end,
+                    line=item.line,
+                    column=item.column,
+                )
+            )
+    return found
+
+
 def _check_exports(scope: _Scope) -> None:
     """Refuse an ``export`` of an expression rather than a name."""
     for exported in scope.names.exported_names:
@@ -649,6 +688,8 @@ def check_module(
                     else "reference"
                 )
                 resolutions.append(resolution.with_(role=role))
+    resolutions.extend(_list_resolutions(scope))
+    resolutions.sort(key=lambda item: item.start)
     _check_exports(scope)
     interface = _interface(scope, resolutions)
     return CheckedModule(
