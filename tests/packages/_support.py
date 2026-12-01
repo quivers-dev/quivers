@@ -8,6 +8,54 @@ from pathlib import Path
 import pytest
 
 from quivers.packages.git import GitCache
+from quivers.packages.index import IndexEntry, IndexRequirement, render_entry
+from quivers.packages.release import publish
+from quivers.packages.versions import Version
+
+LIBRARY = """export define value() : Real !{{}} =
+    return {value}
+"""
+"""A one-computation module returning a constant."""
+
+
+def package_manifest(
+    name: str,
+    version: str,
+    dependencies: str = "",
+    indexes: str = "",
+    *,
+    modules: tuple[str, ...] = (),
+    extra: str = "",
+) -> str:
+    """A manifest's text.
+
+    Parameters
+    ----------
+    name, version : str
+        The package.
+    dependencies : str
+        The lines of its ``[dependencies]`` table.
+    indexes : str
+        The lines of its ``[indexes]`` table.
+    modules : tuple[str, ...]
+        Its exposed modules; ``<name>.lib`` when empty.
+    extra : str
+        Further tables, verbatim.
+
+    Returns
+    -------
+    str
+        The ``qvr.toml`` text.
+    """
+    exposed = ", ".join(f'"{module}"' for module in (modules or (f"{name}.lib",)))
+    text = f'[package]\nname = "{name}"\nversion = "{version}"\nmodules = [{exposed}]\n'
+    if dependencies:
+        text += f"\n[dependencies]\n{dependencies}"
+    if indexes:
+        text += f"\n[indexes]\n{indexes}"
+    if extra:
+        text += f"\n{extra}"
+    return text
 
 
 def isolate_git(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -157,3 +205,104 @@ def cache_at(tmp_path: Path, name: str = "cache") -> GitCache:
         The cache.
     """
     return GitCache(tmp_path / name)
+
+
+class Registry:
+    """Package repositories and one index repository in a temp dir."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.index_work = root / "index-work"
+        self.index_bare = root / "index.git"
+        self.index_url = ""
+        self.entries: list[IndexEntry] = []
+
+    def release(
+        self,
+        name: str,
+        version: str,
+        requires: dict[str, str] | None = None,
+        value: float = 1.0,
+        sources: dict[str, str] | None = None,
+        modules: tuple[str, ...] = (),
+    ) -> IndexEntry:
+        """Commit a version of a package to its repository and list it."""
+        working = self.root / f"{name}-src"
+        bare = self.root / f"{name}.git"
+        dependencies = "".join(
+            f'{dep} = {{ version = "{minimum}", index = "main" }}\n'
+            for dep, minimum in (requires or {}).items()
+        )
+        indexes = f'main = "{self.index_location()}"\n' if requires else ""
+        write_package(
+            working,
+            package_manifest(
+                name, version, dependencies, indexes, modules=tuple(modules or ())
+            ),
+            sources or {f"{name}.lib": LIBRARY.format(value=value)},
+        )
+        commit = commit_all(working, f"{name} {version}", tag=f"v{version}")
+        if bare.exists():
+            push(working, bare)
+        else:
+            bare_clone(working, bare)
+        entry = IndexEntry(
+            name=name,
+            version=Version.parse(version),
+            url=bare.resolve().as_uri(),
+            commit=commit,
+            dependencies=tuple(
+                IndexRequirement(name=dep, minimum=Version.parse(minimum))
+                for dep, minimum in (requires or {}).items()
+            ),
+        )
+        self.entries.append(entry)
+        return entry
+
+    def index_location(self) -> str:
+        return self.index_bare.resolve().as_uri()
+
+    def published(
+        self,
+        name: str,
+        version: str,
+        requires: dict[str, str] | None = None,
+        value: float = 1.0,
+        sources: dict[str, str] | None = None,
+        modules: tuple[str, ...] = (),
+    ) -> IndexEntry:
+        """Release a version and publish it through `publish`, with its pins."""
+        if not self.index_bare.exists():
+            git(self.root, "init", "--quiet", "--bare", str(self.index_bare))
+            git(
+                self.root,
+                "clone",
+                "--quiet",
+                str(self.index_bare),
+                str(self.index_work),
+            )
+        released = self.release(name, version, requires, value, sources, modules)
+        self.entries.remove(released)
+        entry = publish(
+            self.index_work,
+            released.url,
+            f"v{version}",
+            cache_at(self.root, "publisher"),
+        )
+        git(self.index_work, "push", "--quiet", "origin", "HEAD")
+        self.index_url = self.index_location()
+        return entry
+
+    def publish_index(self) -> str:
+        """Write every listed entry into the index repository."""
+        for entry in self.entries:
+            path = self.index_work / entry.name / f"{entry.version.render()}.toml"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(render_entry(entry), encoding="utf-8")
+        commit_all(self.index_work, "index")
+        if self.index_bare.exists():
+            push(self.index_work, self.index_bare)
+        else:
+            bare_clone(self.index_work, self.index_bare)
+        self.index_url = self.index_location()
+        return self.index_url

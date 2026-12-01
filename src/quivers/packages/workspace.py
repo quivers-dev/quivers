@@ -191,9 +191,10 @@ class BuiltModule(dx.Model):
         Its public interface.
     core : str
         The hash of its checked declarations.
-    qiec : QiecModule
+    qiec : QiecModule | None
         The checked core of its flat program (or, for a module that needs
-        unfilled holes, of its checking program).
+        unfilled holes, of its checking program); ``None`` for a module
+        that declares nothing with a core form (only signatures, say).
     flat : FlatProgram
         Its flat program.
     holes : tuple[str, ...]
@@ -205,7 +206,7 @@ class BuiltModule(dx.Model):
     interface: ModuleInterface
     core: str
     holes: tuple[str, ...] = ()
-    qiec: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    qiec: QiecModule | None = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     flat: FlatProgram = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
     def pin(self) -> LockedModule:
@@ -221,7 +222,7 @@ class BuiltModule(dx.Model):
         )
 
 
-def module_core_hash(module: QiecModule) -> str:
+def module_core_hash(module: QiecModule | None) -> str:
     """The hash of a root module's own checked declarations.
 
     The root's declarations are the ones with bare names in its flat
@@ -230,14 +231,17 @@ def module_core_hash(module: QiecModule) -> str:
 
     Parameters
     ----------
-    module : QiecModule
-        The checked core of a flat program.
+    module : QiecModule | None
+        The checked core of a flat program; ``None`` for a module with no
+        core declarations, which hashes as the empty set.
 
     Returns
     -------
     str
         The digest.
     """
+    if module is None:
+        return tagged_digest("package-module", [])
     own = sorted(
         f"{declaration.kind}:{declaration.hash}"
         for declaration in module_hashes(module).declarations
@@ -525,7 +529,14 @@ class Workspace:
         unlinked = load_graph(source, finder)
         links = dict(self.links(resolution))
         links.update(extra_links or {})
-        holes = {".".join(hole.path) for hole in unlinked.holes}
+        # Link only the holes some module imports: a hole a module merely
+        # declares is needed by no code of this graph.
+        holes = {
+            ".".join(resolved.module.path)
+            for checked in unlinked.checked.values()
+            for resolved in checked.imports
+            if isinstance(resolved.module, HoleModule)
+        }
         relevant = {hole: filler for hole, filler in links.items() if hole in holes}
         graph = load_graph(source, finder, links=relevant) if relevant else unlinked
         self._check_visibility(graph, resolution, loader)
@@ -650,12 +661,6 @@ class Workspace:
             checked = compiler.qiec_module
             if checked is not None and flat.laws:
                 check_signature_laws(flat, checked)
-        if checked is None:
-            raise PackageError(
-                "package-module-missing",
-                f"module {module} declares nothing that checks to a core module",
-                SourceLocation(file=label),
-            )
         loader = self.loader(resolution)
         provider = loader.package_of(parse_module_path(module))
         name = provider.name if provider is not None else ""

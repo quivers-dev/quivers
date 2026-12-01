@@ -534,6 +534,11 @@ class DependencyMigrator:
         self, module: str, entry: str, migrated: Mapping[str, str]
     ) -> SiteTable:
         built = self.workspace.build_module(module, self.new_build, overlay=migrated)
+        if built.qiec is None:
+            raise DependencyMigrationError(
+                f"module {module} declares no program {entry}; the record is of "
+                "another module"
+            )
         return site_table(
             built.qiec,
             entry,

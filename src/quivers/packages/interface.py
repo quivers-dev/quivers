@@ -224,11 +224,11 @@ def _plates(axes: tuple[PlateAxis, ...]) -> list[dict[str, str]]:
 class _ModuleSymbols:
     """The symbols one built module exposes."""
 
-    def __init__(self, built: BuiltModule) -> None:
+    def __init__(self, built: BuiltModule, qiec: QiecModule) -> None:
         self.built = built
-        self.qiec = built.qiec
-        self.hashes = module_hashes(self.qiec)
-        self.content = ModuleContent(self.qiec)
+        self.qiec = qiec
+        self.hashes = module_hashes(qiec)
+        self.content = ModuleContent(qiec)
         self.root = built.flat.root
 
     def symbols(self) -> Iterable[InterfaceSymbol]:
@@ -446,6 +446,22 @@ class _ModuleSymbols:
         return ""
 
 
+def _declared_only(built: BuiltModule) -> Iterable[InterfaceSymbol]:
+    """The symbols of a module with no core: each known by its declaring line."""
+    for entry in built.interface.entries:
+        digest = tagged_digest("interface-declaration", [entry.signature])
+        yield InterfaceSymbol(
+            path=f"{built.path}.{entry.name}",
+            kind="/".join(entry.kinds) or "name",
+            module=built.path,
+            origin=f"{module_display(entry.origin)}.{entry.origin_name}",
+            identity=digest,
+            type=digest,
+            body=digest,
+            display=entry.signature,
+        )
+
+
 def package_interface(
     package: str, version: Version, modules: Iterable[BuiltModule]
 ) -> PackageInterface:
@@ -467,7 +483,10 @@ def package_interface(
     """
     symbols: list[InterfaceSymbol] = []
     for built in modules:
-        symbols.extend(_ModuleSymbols(built).symbols())
+        if built.qiec is None:
+            symbols.extend(_declared_only(built))
+            continue
+        symbols.extend(_ModuleSymbols(built, built.qiec).symbols())
     return PackageInterface(
         package=package,
         version=version,

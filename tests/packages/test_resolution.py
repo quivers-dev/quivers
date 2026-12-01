@@ -14,125 +14,19 @@ from pathlib import Path
 
 import pytest
 
-from quivers.packages.index import IndexEntry, IndexRequirement, render_entry
-from quivers.packages.release import publish
 from quivers.packages.resolve import ResolutionError, Resolver
 from quivers.packages.sources import PackageSources
-from quivers.packages.versions import Version
 from quivers.packages.workspace import Workspace
 
 from tests.packages._support import (
-    bare_clone,
+    LIBRARY,
+    Registry,
     cache_at,
-    commit_all,
     git,
     isolate_git,
-    push,
+    package_manifest as _manifest,
     write_package,
 )
-
-LIBRARY = """export define value() : Real !{{}} =
-    return {value}
-"""
-
-
-def _manifest(
-    name: str, version: str, dependencies: str = "", indexes: str = ""
-) -> str:
-    text = (
-        f'[package]\nname = "{name}"\nversion = "{version}"\nmodules = ["{name}.lib"]\n'
-    )
-    if dependencies:
-        text += f"\n[dependencies]\n{dependencies}"
-    if indexes:
-        text += f"\n[indexes]\n{indexes}"
-    return text
-
-
-class Registry:
-    """Package repositories and one index repository in a temp dir."""
-
-    def __init__(self, root: Path) -> None:
-        self.root = root
-        self.index_work = root / "index-work"
-        self.index_bare = root / "index.git"
-        self.index_url = ""
-        self.entries: list[IndexEntry] = []
-
-    def release(
-        self,
-        name: str,
-        version: str,
-        requires: dict[str, str] | None = None,
-        value: float = 1.0,
-    ) -> IndexEntry:
-        """Commit a version of a package to its repository and list it."""
-        working = self.root / f"{name}-src"
-        bare = self.root / f"{name}.git"
-        dependencies = "".join(
-            f'{dep} = {{ version = "{minimum}", index = "main" }}\n'
-            for dep, minimum in (requires or {}).items()
-        )
-        indexes = f'main = "{self.index_location()}"\n' if requires else ""
-        write_package(
-            working,
-            _manifest(name, version, dependencies, indexes),
-            {f"{name}.lib": LIBRARY.format(value=value)},
-        )
-        commit = commit_all(working, f"{name} {version}", tag=f"v{version}")
-        if bare.exists():
-            push(working, bare)
-        else:
-            bare_clone(working, bare)
-        entry = IndexEntry(
-            name=name,
-            version=Version.parse(version),
-            url=bare.resolve().as_uri(),
-            commit=commit,
-            dependencies=tuple(
-                IndexRequirement(name=dep, minimum=Version.parse(minimum))
-                for dep, minimum in (requires or {}).items()
-            ),
-        )
-        self.entries.append(entry)
-        return entry
-
-    def index_location(self) -> str:
-        return self.index_bare.resolve().as_uri()
-
-    def published(
-        self,
-        name: str,
-        version: str,
-        requires: dict[str, str] | None = None,
-        value: float = 1.0,
-    ) -> IndexEntry:
-        """Release a version and publish it through `publish`, with its pins."""
-        if not self.index_bare.exists():
-            git(self.root, "init", "--quiet", "--bare", str(self.index_bare))
-            git(self.root, "clone", "--quiet", str(self.index_bare), str(self.index_work))
-        released = self.release(name, version, requires, value)
-        self.entries.remove(released)
-        entry = publish(
-            self.index_work, released.url, f"v{version}", cache_at(self.root, "publisher")
-        )
-        git(self.index_work, "push", "--quiet", "origin", "HEAD")
-        self.index_url = self.index_location()
-        return entry
-
-    def publish_index(self) -> str:
-        """Write every listed entry into the index repository."""
-        for entry in self.entries:
-            path = self.index_work / entry.name / f"{entry.version.render()}.toml"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(render_entry(entry), encoding="utf-8")
-        commit_all(self.index_work, "index")
-        if self.index_bare.exists():
-            push(self.index_work, self.index_bare)
-        else:
-            bare_clone(self.index_work, self.index_bare)
-        self.index_url = self.index_location()
-        return self.index_url
 
 
 @pytest.fixture

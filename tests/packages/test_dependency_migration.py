@@ -166,6 +166,7 @@ def _values(workspace: Workspace) -> dict[str, object]:
         ("experiments.pick", "score"),
     ):
         built = workspace.build_module(module, locked)
+        assert built.qiec is not None
         results[module] = invoke_entry(built.qiec, entry).to_data()["value"]
     return results
 
@@ -175,6 +176,7 @@ def _hashes(workspace: Workspace) -> dict[str, dict[tuple[str, str], str]]:
     found: dict[str, dict[tuple[str, str], str]] = {}
     for module in ("experiments.tally", "experiments.pick", "experiments.fit"):
         built = workspace.build_module(module, locked)
+        assert built.qiec is not None
         found[module] = {
             (declaration.kind, declaration.name): declaration.hash
             for declaration in module_hashes(built.qiec).declarations
