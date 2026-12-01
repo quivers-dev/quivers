@@ -1957,10 +1957,60 @@ class _FunctionSpecializer:
 # ---------------------------------------------------------------------------
 
 
-_CACHE: weakref.WeakKeyDictionary[QiecModule, dict[str, Elimination]] = (
-    weakref.WeakKeyDictionary()
-)
-"""Each module's translations, by strategy."""
+_CACHE: dict[int, tuple[weakref.ref[QiecModule], dict[str, Elimination]]] = {}
+"""Each live module's translations, by strategy, keyed by the module's identity.
+
+Two equal modules are distinct objects whose callers may compare or mutate
+what they are given by identity, so a translation is never shared between
+them: the key is ``id(module)``, guarded by a weak reference that must
+still be the module, and dropped when the module is collected.
+"""
+
+
+def _translations(module: QiecModule) -> dict[str, Elimination]:
+    """The cached translations of this very module object.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module.
+
+    Returns
+    -------
+    dict[str, Elimination]
+        Its translations by strategy, empty for a module not seen before.
+    """
+    key = id(module)
+    entry = _CACHE.get(key)
+    if entry is not None and entry[0]() is module:
+        return entry[1]
+
+    def forget(
+        reference: weakref.ref[QiecModule],
+        key: int = key,
+        cache: dict[
+            int, tuple[weakref.ref[QiecModule], dict[str, Elimination]]
+        ] = _CACHE,
+    ) -> None:
+        """Drop the entry of a collected module, unless already replaced.
+
+        Parameters
+        ----------
+        reference : weakref.ref[QiecModule]
+            The dead reference.
+        key : int
+            The identity it was stored under.
+        cache : dict
+            The cache, bound when the entry is made, since module globals
+            may already be gone when the interpreter shuts down.
+        """
+        current = cache.get(key)
+        if current is not None and current[0] is reference:
+            del cache[key]
+
+    translations: dict[str, Elimination] = {}
+    _CACHE[key] = (weakref.ref(module, forget), translations)
+    return translations
 
 
 def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimination:
@@ -1993,12 +2043,13 @@ def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimi
         If the translation does not check, which is a defect of the
         translation.
     """
-    cached = _CACHE.get(module)
-    if cached is not None and strategy in cached:
-        return cached[strategy]
+    translations = _translations(module)
+    cached = translations.get(strategy)
+    if cached is not None:
+        return cached
     if is_first_order(module):
         result = Elimination(module=module, strategy=strategy)
-        _CACHE.setdefault(module, {})[strategy] = result
+        translations[strategy] = result
         return result
     specializer = _Specializer(module.computations)
     computations = specializer.run()
@@ -2080,7 +2131,7 @@ def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimi
         sources=tuple(sources),
         templates=templates,
     )
-    _CACHE.setdefault(module, {})[strategy] = result
+    translations[strategy] = result
     return result
 
 

@@ -226,3 +226,25 @@ def test_a_compiled_program_with_closures_has_the_reference_log_joint(
         + torch.distributions.Normal(f64(0.0), f64(scale)).log_prob(f64(_Y4)).sum()
     )
     assert reference == pytest.approx(float(oracle), rel=1e-12)
+
+
+@pytest.mark.parametrize("name", ["records", "first_order"])
+@pytest.mark.parametrize("first", [0, 1])
+def test_equal_modules_never_share_a_translation(name: str, first: int) -> None:
+    source = (
+        PROGRAMS[name]
+        if name in PROGRAMS
+        else "define main() : Real !{} =\n    return 1.0\n"
+    )
+    modules = (_module(source), _module(source))
+    assert modules[0] == modules[1] and modules[0] is not modules[1]
+    order = (modules[first], modules[1 - first])
+    results = [eliminate(module).module for module in order]
+    assert results[0] is not results[1]
+    assert {id(item) for item in results[0].computations}.isdisjoint(
+        id(item) for item in results[1].computations
+    )
+    for module, result in zip(order, results, strict=True):
+        if is_first_order(module):
+            assert result is module
+        assert eliminate(module).module is result
