@@ -506,6 +506,7 @@ nav:
       - Query engine: api/incremental/queries.md
       - Module build: api/incremental/pipeline.md
       - Fit cache: api/incremental/fits.md
+      - Engine identity: api/incremental/engine.md
       - Source identity: api/incremental/identity.md
       - Migration hash gate: api/incremental/migration_gate.md
     - Custom Distribution Catalogs: api/family-catalog.md

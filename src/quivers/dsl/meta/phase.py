@@ -1817,7 +1817,8 @@ def persisting_meta_library(store: ArtifactStore) -> Iterator[ArtifactStore]:
     Parameters
     ----------
     store : ArtifactStore
-        The store, usually the project's (`ArtifactStore.for_project`).
+        The store, usually the project's
+        ([`ArtifactStore.for_project`][quivers.incremental.store.ArtifactStore.for_project]).
 
     Yields
     ------
@@ -1839,7 +1840,7 @@ def library_key() -> str:
     str
         The content-hash-domain digest, of kind ``meta-library-check``, of the
         library's source digest and the engine identity
-        (`quivers.incremental.engine.engine_identity`), so an edit to the
+        ([`engine_identity`][quivers.incremental.engine.engine_identity]), so an edit to the
         library or a different engine misses every earlier entry.
     """
     return tagged_digest(

@@ -28,7 +28,7 @@ needs every body and runs on the flat program; its result is persisted in
 the store, so a later process reuses the checked module (and the deductions
 compiled into it) for an unchanged program without elaborating again. The
 checked meta-phase library persists in the same store
-([`persisting_meta_library`][quivers.dsl.meta.phase.persisting_meta_library]),
+([`persisting_meta_library`][quivers.dsl.meta.persisting_meta_library]),
 so a later process elaborating a changed program does not check it again.
 """
 
