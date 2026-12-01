@@ -277,6 +277,10 @@
               {
                 "type": "SYMBOL",
                 "name": "index_decl"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "import_decl"
               }
             ]
           }

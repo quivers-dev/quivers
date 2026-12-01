@@ -145,6 +145,7 @@ module.exports = grammar({
       $.contraction_decl,
       $.define_decl,
       $.deduction_decl,
+      $.judgment_decl,
       $.signature_decl,
       $.encoder_decl,
       $.decoder_decl,
@@ -1378,7 +1379,6 @@ module.exports = grammar({
     ),
 
     // -----------------------------------------------------------------
-    // -----------------------------------------------------------------
     // in-language tests: ``test``, ``property``, ``example``
     // -----------------------------------------------------------------
 
@@ -1458,6 +1458,7 @@ module.exports = grammar({
 
     test_exact: _ => 'exactly',
 
+    // -----------------------------------------------------------------
     // pragmas: ``#[ k = v, ... ]`` outer, ``#![ k = v, ... ]`` inner.
     // Top-level statements; the compiler decides attachment (next
     // decl vs. module-level).
@@ -1859,6 +1860,49 @@ module.exports = grammar({
     ),
 
     // -----------------------------------------------------------------
+    // judgment
+    // -----------------------------------------------------------------
+
+    /* ``judgment Ty(ctx : Context[Type] in, t : Term in, ty : Type out)``
+     * declares a moded judgment over signature terms; its rules use the
+     * deduction rule form over second-order terms. */
+    judgment_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'judgment',
+      field('name', $.identifier),
+      bracketedList($, '(', field('arguments', $.judgment_argument), ')'),
+      optional(field('options', $.option_block)),
+      $._newline,
+      $._indent,
+      repeat1(choice(field('rules', $.judgment_rule), $._newline)),
+      $._dedent,
+    ),
+
+    judgment_argument: $ => seq(
+      field('name', $.identifier),
+      ':',
+      field('sort', $.judgment_sort),
+      field('mode', choice('in', 'out')),
+    ),
+
+    judgment_sort: $ => seq(
+      field('name', $.identifier),
+      optional(seq('[', field('argument', $.identifier), ']')),
+    ),
+
+    judgment_rule: $ => seq(
+      'rule',
+      field('name', $.identifier),
+      optional(bracketedList($, '[', field('schematic', $.identifier), ']')),
+      ':',
+      optional(commaSep1(field('premises', $._object_term))),
+      choice('|-', '⊢'),
+      field('conclusion', $._object_term),
+      optional(field('pragma', $.lexicon_pragma)),
+      $._newline,
+    ),
+
+    // -----------------------------------------------------------------
     // signature
     // -----------------------------------------------------------------
 
@@ -1875,7 +1919,7 @@ module.exports = grammar({
     _signature_body_entry: $ => choice(
       $.signature_sorts,
       $.signature_constructors,
-      $.signature_binders,
+      $.signature_equations,
       $.signature_vertex_kinds,
       $.signature_edge_kinds,
     ),
@@ -1904,52 +1948,117 @@ module.exports = grammar({
       $._dedent,
     ),
 
+    /* ``Let : Term, (x : Term).Term -> Term``: each argument has a
+     * binding arity. ``S`` is an unbound argument, ``(ty : S)`` an
+     * unbound argument labeled ``ty``, and ``(x : S, y : S).S`` an
+     * argument of sort ``S`` in the scope of ``x`` and ``y``. A bound
+     * variable ``x : S : ty`` is annotated by the argument labeled
+     * ``ty``. */
     constructor_decl: $ => seq(
       field('name', $.identifier),
       ':',
-      optional(field('domain', commaSep1($._sig_sort))),
+      optional(commaSep1(field('arguments', $.constructor_argument))),
       '->',
       field('codomain', $._sig_sort),
       $._newline,
+    ),
+
+    constructor_argument: $ => choice(
+      field('sort', $._sig_sort),
+      seq(
+        bracketedList($, '(', field('binds', $.argument_variable), ')'),
+        optional(seq('.', field('sort', $._sig_sort))),
+      ),
+    ),
+
+    argument_variable: $ => seq(
+      field('name', $.identifier),
+      ':',
+      field('sort', $.identifier),
+      optional(seq(':', field('annotation', $.identifier))),
     ),
 
     _sig_sort: $ => prec(1, $.identifier),
 
-    signature_binders: $ => seq(
-      'binders',      $._newline,
+    /* ``equations [strategy=innermost]``: second-order equations
+     * ``name : lhs = rhs`` and oriented rules ``name : lhs ~> rhs``
+     * over the signature's terms, with ``assume terminating`` to
+     * record termination as an assumed law. */
+    signature_equations: $ => seq(
+      'equations',
+      optional(field('options', $.option_block)),
+      $._newline,
       $._indent,
-      repeat1(choice($.binder_decl, $._newline)),
+      repeat1(choice(
+        field('equations', $.equation_decl),
+        field('assumptions', $.termination_assumption),
+        $._newline,
+      )),
       $._dedent,
     ),
 
-    binder_decl: $ => seq(
+    equation_decl: $ => seq(
       field('name', $.identifier),
       ':',
-      'binds',
-      bracketedList($, '(', field('binds', $.binder_var_decl), ')'),
-      'in',
-      bracketedList($, '(', field('scoped', $.binder_arg_decl), ')'),
-      '->',
-      field('codomain', $._sig_sort),
+      field('left', $._object_term),
+      field('relation', choice('=', '~>')),
+      field('right', $._object_term),
       $._newline,
     ),
 
-    binder_var_decl: $ => seq(
-      field('var', $.identifier),
-      ':',
-      field('sort', $.identifier),
-      optional(seq(
-        ':',
-        field('annot', $.identifier),
-        ':',
-        field('annot_sort', $.identifier),
-      )),
+    termination_assumption: $ => seq('assume', 'terminating', $._newline),
+
+    /* Second-order terms: ``Op(a, x y. body)`` applies a constructor,
+     * ``M[a, b]`` instantiates a metavariable of context arity two,
+     * and a bare name is a nullary constructor, a metavariable, or a
+     * bound variable, resolved against the signature. */
+    _object_term: $ => choice(
+      $.identifier,
+      $.object_term_application,
+      $.object_term_instantiation,
+      $.string,
+      $.integer,
     ),
 
-    binder_arg_decl: $ => seq(
-      field('arg', $.identifier),
+    _object_term_argument: $ => choice(
+      $._object_term,
+      $.object_term_abstraction,
+      $.context_extension,
+    ),
+
+    object_term_application: $ => seq(
+      field('head', $.identifier),
+      '(',
+      commaSep(field('arguments', $._object_term_argument)),
+      ')',
+    ),
+
+    object_term_instantiation: $ => seq(
+      field('head', $.identifier),
+      '[',
+      commaSep1(field('arguments', $._object_term)),
+      ']',
+    ),
+
+    object_term_abstraction: $ => seq(
+      repeat1(field('names', $.identifier)),
+      '.',
+      field('body', $._object_term),
+    ),
+
+    /* ``(ctx, x : A)`` extends a typing context by named entries. */
+    context_extension: $ => seq(
+      '(',
+      field('context', $._object_term),
+      ',',
+      commaSep1(field('entries', $.context_entry)),
+      ')',
+    ),
+
+    context_entry: $ => seq(
+      field('name', $.identifier),
       ':',
-      field('sort', $.identifier),
+      field('type', $._object_term),
     ),
 
     signature_vertex_kinds: $ => seq(
