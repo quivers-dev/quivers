@@ -101,7 +101,7 @@ from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import EvaluationError, Evaluator, RuntimeConstructor
 from quivers.qiec.execution import run_named
 from quivers.qiec.module import QiecModule
-from quivers.qiec.names import member_name
+from quivers.qiec.names import MODULE_SEPARATOR, member_name
 from quivers.qiec.terms import Bind, PrimitiveApplication, Return
 from quivers.qiec.identifiers import FamilyId
 
@@ -628,10 +628,16 @@ class _MetaPhase:
                 if name is None or name not in meta_only:
                     continue
                 declaration = meta_only[name]
+                module, separator, member = name.rpartition(MODULE_SEPARATOR)
+                origin = (
+                    f"{member!r} of module {module} is reached only through a "
+                    "meta import"
+                    if separator
+                    else f"{name!r} is a meta declaration (line {declaration.line})"
+                )
                 raise self._fail(
-                    f"{name!r} is a meta declaration (line {declaration.line}) and "
-                    "exists only while the module is checked; run-time code cannot "
-                    "depend on meta code",
+                    f"{origin} and exists only while the module is checked; "
+                    "run-time code cannot depend on meta code",
                     code="qiec-phase",
                     line=_node_line(node, _node_line(statement, 0)),
                     col=_node_col(node, _node_col(statement, 0)),

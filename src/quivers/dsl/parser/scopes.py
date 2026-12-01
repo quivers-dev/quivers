@@ -552,6 +552,9 @@ class ModuleImport(dx.Model):
         The names after ``hiding``.
     reexport : bool
         Whether ``export`` precedes the import.
+    meta : bool
+        Whether ``meta`` precedes the import, which makes the module
+        available to the importing module's meta phase only.
     statement : int
         The statement index.
     path_start, path_end : int
@@ -567,6 +570,7 @@ class ModuleImport(dx.Model):
     items: tuple[ImportedName, ...] | None = None
     hidden: tuple[ImportedName, ...] = ()
     reexport: bool = False
+    meta: bool = False
     statement: int = 0
     path_start: int = 0
     path_end: int = 0
@@ -916,16 +920,20 @@ class _Walk:
 
     # -- statements ---------------------------------------------------------
 
-    def statement_node(self, vid: str, *, exported: bool) -> None:
+    def statement_node(self, vid: str, *, exported: bool, meta: bool = False) -> None:
         kind = self.tree.kind(vid)
         if kind in WRAPPER_KINDS:
             inner = self.tree.field(vid, "declaration")
             if inner is None:
                 raise ParseError(f"{kind} without a declaration at {vid}")
-            self.statement_node(inner, exported=exported or kind == "exported_decl")
+            self.statement_node(
+                inner,
+                exported=exported or kind == "exported_decl",
+                meta=meta or kind == "meta_decl",
+            )
             return
         if kind == "import_decl":
-            self.imports.append(self.import_record(vid, reexport=exported))
+            self.imports.append(self.import_record(vid, reexport=exported, meta=meta))
         elif kind == "open_decl":
             if exported:
                 line, column = self.tree.line_col(vid)
@@ -977,7 +985,9 @@ class _Walk:
             )
         return tuple(names)
 
-    def import_record(self, vid: str, *, reexport: bool) -> ModuleImport:
+    def import_record(
+        self, vid: str, *, reexport: bool, meta: bool = False
+    ) -> ModuleImport:
         path_vid = self.tree.field(vid, "path")
         if path_vid is None:
             raise ParseError(f"import without a module path at {vid}")
@@ -999,6 +1009,7 @@ class _Walk:
             items=self.import_list(items_vid) if items_vid is not None else None,
             hidden=self.import_list(self.tree.field(vid, "hidden")),
             reexport=reexport,
+            meta=meta,
             statement=self.statement,
             path_start=start,
             path_end=end,

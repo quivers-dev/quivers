@@ -6,6 +6,10 @@ concatenated, dependencies first, into one flat `Module`, so the compiler,
 the reference machine, and every transpile target see a single, fully
 qualified program.
 
+A module reached only through ``meta import`` serves the meta phase: its
+computations, families, and index sorts enter the flat program as meta
+declarations and its other declarations do not enter it.
+
 A declaration of the root module keeps its name; a declaration of any
 other module is named by the module and its name, ``syntax.lambda:Term``
 (`quivers.qiec.names.module_qualified`). A module reached along two
@@ -21,12 +25,21 @@ import didactic.api as dx
 from quivers.dsl.ast_nodes import (
     MODULE_STATEMENT_TYPES,
     ExportDecl,
+    MetaDecl,
     Module,
+    QiecComputationDecl,
+    QiecFamilyDecl,
+    QiecIndexDecl,
     Statement,
 )
 from quivers.dsl.modules.errors import SourceLocation
 from quivers.dsl.modules.graph import ModuleGraph
-from quivers.dsl.modules.identity import ModuleIdentity, flat_name
+from quivers.dsl.modules.identity import (
+    ModuleIdentity,
+    SourceModule,
+    flat_name,
+    parse_module_path,
+)
 from quivers.dsl.modules.interface import ModuleInterface
 from quivers.dsl.modules.resolve import CheckedModule, Symbol
 from quivers.dsl.parser._registry import NameUse, NameView
@@ -241,6 +254,37 @@ def _line_count(text: str) -> int:
     return text.count("\n") + 1
 
 
+def meta_only_modules(graph: ModuleGraph) -> frozenset[ModuleIdentity]:
+    """The modules of a graph that serve its meta phase only.
+
+    A module is run-time code when the root reaches it along imports that
+    are not ``meta import``s; every other module of the graph is reached
+    only through a ``meta import`` and serves the meta phase alone.
+
+    Parameters
+    ----------
+    graph : ModuleGraph
+        The loaded graph.
+
+    Returns
+    -------
+    frozenset[ModuleIdentity]
+        The modules reached only through meta imports.
+    """
+    run_time: set[ModuleIdentity] = {graph.root}
+    pending = [graph.root]
+    while pending:
+        identity = pending.pop()
+        for record in graph.loaded[identity].names.imports:
+            if record.meta:
+                continue
+            target = SourceModule(path=parse_module_path(record.path))
+            if target not in run_time:
+                run_time.add(target)
+                pending.append(target)
+    return frozenset(identity for identity in graph.order if identity not in run_time)
+
+
 def interpret(graph: ModuleGraph) -> FlatProgram:
     """Interpret a checked module graph as one flat program.
 
@@ -281,6 +325,7 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
         next_line += _line_count(source.text)
     statements: list[Statement] = []
     tests = ()
+    phase_one = meta_only_modules(graph)
     for identity in graph.order:
         loaded = graph.loaded[identity]
         checked = graph.checked[identity]
@@ -291,6 +336,18 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
             if isinstance(statement, MODULE_STATEMENT_TYPES):
                 continue
             if not is_root and isinstance(statement, ExportDecl):
+                continue
+            if identity in phase_one:
+                if isinstance(
+                    statement, QiecComputationDecl | QiecFamilyDecl | QiecIndexDecl
+                ):
+                    statements.append(
+                        MetaDecl(
+                            declaration=statement,
+                            line=statement.line,
+                            col=statement.col,
+                        )
+                    )
                 continue
             statements.append(statement)
         if is_root:
@@ -308,6 +365,7 @@ __all__ = [
     "SourceMap",
     "SourceSpan",
     "interpret",
+    "meta_only_modules",
     "name_view",
     "symbol_flat_name",
 ]
