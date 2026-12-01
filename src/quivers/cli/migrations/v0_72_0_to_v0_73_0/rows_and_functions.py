@@ -18,7 +18,11 @@ enumerated object (``{a, b}``); ``<`` and ``>`` as comparisons;
 ``define f() : A -> B !{} =``, which reads the row after an arrow in a
 computation's result position as the computation's own, exactly as
 v0.72.0 does (the parser keeps both readings until one fails); and the
-names ``record``, ``where``, and ``Row`` wherever v0.72.0 admits a name.
+names ``record``, ``where``, and ``Row`` wherever v0.72.0 admits a name. The operations over
+the labels of a row (``fold_fields``, ``map_fields``, ``get_field``,
+``case_alternatives``, ``if_alternative``) are not grammar: a computation,
+local, or lambda parameter of one of those names shadows the operation, so
+released source that names one keeps its meaning.
 The new rules are reachable only from a ``{`` or ``<`` that starts a type
 or an expression, from ``++`` and ``\\`` between expressions, from
 ``case {`` in an expression, from ``where`` after a computation body, and
@@ -154,6 +158,15 @@ define record(where : Real) : Real !{} =
 morphism where : Row -> Col
 """
 
+_LABEL_OPERATIONS = b"""define fold_fields(x : Real) : Real !{} =
+    return x
+
+define get_field(map_fields : Real, case_alternatives : Real) : Real !{} =
+    let if_alternative = map_fields + case_alternatives
+    let y <- fold_fields(if_alternative)
+    return y
+"""
+
 _CUT_BINDER = b"""index Row = Top | Bottom
 
 define pick[i : Row](x : Real) : Real !{} =
@@ -170,6 +183,7 @@ FEATURE = Feature(
         IdentityProbe(name="brace-forms", source=_BRACES),
         IdentityProbe(name="rows-and-arrows", source=_ROWS),
         IdentityProbe(name="keyword-names", source=_NAMES),
+        IdentityProbe(name="label-operation-names", source=_LABEL_OPERATIONS),
     ),
     cuts=(
         Cut(
