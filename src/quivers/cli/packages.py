@@ -255,9 +255,10 @@ def migrate_dependency_main(args: argparse.Namespace) -> int:
         for path in migration.write():
             print(f"migrated {path}")
     if migration.unmigratable:
+        count = len(migration.unmigratable)
         print(
-            f"qvr migrate: {len(migration.unmigratable)} place"
-            f"{'s' if len(migration.unmigratable) != 1 else ''} have no lens from "
+            f"qvr migrate: {count} place{'s' if count != 1 else ''} "
+            f"{'have' if count != 1 else 'has'} no lens from "
             f"{name} {old.render()} to {new.render()}; their files are unchanged",
             file=sys.stderr,
         )
