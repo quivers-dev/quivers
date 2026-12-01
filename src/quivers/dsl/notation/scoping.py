@@ -22,8 +22,10 @@ from collections.abc import Sequence
 import didactic.api as dx
 
 
-from quivers.dsl.ast_nodes import Statement, TestDecl
+from quivers.dsl.ast_nodes import Statement, SyntaxDecl, TestDecl
 from quivers.dsl.ast_nodes.notation import (
+    NameSpelling,
+    NameSpellingsDecl,
     NotationDecl,
     NotationRelation,
     OpenNotationDecl,
@@ -35,7 +37,7 @@ from quivers.dsl.modules.interface import ModuleInterface
 from quivers.dsl.modules.resolve import CheckedModule
 from quivers.dsl.notation.syntax_values import SyntaxValue
 from quivers.dsl.notation.table import fail
-from quivers.qiec.names import member_name
+from quivers.qiec.names import member_name, split_module
 
 NOTATION_KIND = "notation"
 """The declaration kind of a notation."""
@@ -300,3 +302,77 @@ def scope_module_notation(
 
 
 __all__ = ["NOTATION_KIND", "ModuleNotations", "scope_module_notation"]
+
+
+def written_name(flat: str, checked: CheckedModule) -> str:
+    """How a module writes a name another module declares.
+
+    Parameters
+    ----------
+    flat : str
+        The name in the flat program, ``module.path:name``.
+    checked : CheckedModule
+        The module that writes it.
+
+    Returns
+    -------
+    str
+        The bare name when the module imports it by name or opens its
+        module (and hides nothing of that name); the name qualified by the
+        import's alias, or by the module path, otherwise.
+    """
+    module, local = split_module(flat)
+    if module is None:
+        return local
+    for resolved in checked.imports:
+        record = resolved.record
+        if record.path != module:
+            continue
+        if record.items is not None and local in {item.name for item in record.items}:
+            return local
+        opened = any(
+            item.module in (record.path, record.alias)
+            and (item.items is None or local in {name.name for name in item.items})
+            and local not in {name.name for name in item.hidden}
+            for item in checked.names.opens
+        )
+        if opened:
+            return local
+        return f"{record.alias or record.path}.{local}"
+    return f"{module}.{local}"
+
+
+def root_spellings(
+    statements: Sequence[Statement], checked: CheckedModule
+) -> NameSpellingsDecl | None:
+    """The root module's spelling of the constructors of imported signatures.
+
+    Parameters
+    ----------
+    statements : Sequence[Statement]
+        The flat program's statements.
+    checked : CheckedModule
+        The root module.
+
+    Returns
+    -------
+    NameSpellingsDecl | None
+        One spelling per constructor of every signature another module
+        declares, or ``None`` when the program has none.
+    """
+    entries: list[NameSpelling] = []
+    for statement in statements:
+        if not isinstance(statement, SyntaxDecl):
+            continue
+        if split_module(statement.name)[0] is None:
+            continue
+        for constructor in statement.constructors:
+            entries.append(
+                NameSpelling(
+                    flat=constructor.name,
+                    written=written_name(constructor.name, checked),
+                )
+            )
+    if not entries:
+        return None
+    return NameSpellingsDecl(entries=tuple(entries))

@@ -45,6 +45,8 @@ from quivers.dsl.ast_nodes import (
     TestDecl,
 )
 from quivers.dsl.ast_nodes.notation import (
+    NameSpelling,
+    NameSpellingsDecl,
     NotationDecl,
     OpenNotationDecl,
     QiecQuotation,
@@ -599,7 +601,12 @@ def has_notation_surface(module: Module) -> bool:
     while pending:
         node = pending.pop()
         if isinstance(
-            node, NotationDecl | OpenNotationDecl | QiecQuotation | QiecQuotationPattern
+            node,
+            NotationDecl
+            | OpenNotationDecl
+            | NameSpellingsDecl
+            | QiecQuotation
+            | QiecQuotationPattern,
         ):
             return True
         if isinstance(node, tuple):
@@ -677,6 +684,7 @@ def expand_notation(module: Module, *, file_path: str) -> Module:
         return module
     program = notation_program(module.statements, file=file_path)
     active: tuple[str, ...] = ()
+    opened_at = (0, 0)
     statements: list[Statement] = []
     for statement in module.statements:
         if isinstance(statement, OpenNotationDecl):
@@ -691,6 +699,9 @@ def expand_notation(module: Module, *, file_path: str) -> Module:
                     )
                 if target not in active:
                     active = (*active, target)
+            opened_at = (statement.line, statement.col)
+            continue
+        if isinstance(statement, NameSpellingsDecl):
             continue
         if isinstance(statement, NotationDecl):
             program.table(
@@ -712,8 +723,13 @@ def expand_notation(module: Module, *, file_path: str) -> Module:
             rewriter.refuse_hoist(sink)
         assert isinstance(rewritten, TestDecl)
         tests.append(rewritten)
+    line, col = opened_at
     printers = (
-        printer_statements(program.table(active, file=file_path, line=0, col=0))
+        printer_statements(
+            program.table(active, file=file_path, line=line, col=col),
+            line=line,
+            col=col,
+        )
         if active
         else ()
     )
@@ -744,6 +760,7 @@ __all__ = [
     "describe_active",
     "expand_notation",
     "has_notation_surface",
+    "name_spellings",
     "notation_program",
     "parse_quotation",
     "render_core",
@@ -923,3 +940,24 @@ def _local_name(name: str) -> str:
         The name within its module.
     """
     return split_module(name)[1]
+
+
+def name_spellings(module: Module) -> tuple[NameSpelling, ...]:
+    """The root module's spellings of imported names a flat program records.
+
+    Parameters
+    ----------
+    module : Module
+        A flat program.
+
+    Returns
+    -------
+    tuple[NameSpelling, ...]
+        Its spellings, or none for a program read from one module.
+    """
+    return tuple(
+        entry
+        for statement in module.statements
+        if isinstance(statement, NameSpellingsDecl)
+        for entry in statement.entries
+    )

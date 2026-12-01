@@ -163,13 +163,37 @@ meta define gen() : Seq[SynDecl] !{} =
 $gen()
 ```
 
-| Annotation | The contents are | A splice where a value or type is written is a |
-| --- | --- | --- |
-| `SynValue` | a value | `SynValue` (`SynType` in a type position) |
-| `SynType` | a type | `SynType` |
-| `SynComp` | a one-line computation: `return`, a call, or `perform` | `SynValue` |
+A quotation may span lines. Its first line ends with `[|`, its contents are indented below it, and
+`|]` stands on its own line at the indentation of the line that opens it, so a whole declaration is
+quoted with its layout:
 
-A splice in a name position, as `$f` in `$f(x)`, is a `String`.
+<!-- compile: qiec-cumulative -->
+```qvr
+meta define shifted(name : String, offset : SynValue) : SynDecl !{} =
+    return ([|
+        define $name(x : Int) : Int !{} =
+            let y = x + $offset
+            if y > 10 then
+                return y
+            else
+                return 0
+    |] : SynDecl)
+
+$shifted("bumped", ([| 7 |] : SynValue))
+```
+
+| Annotation | The contents are |
+| --- | --- |
+| `SynDecl` | one declaration: a computation, a family, or a property |
+| `SynComp` | a computation, on one line or several |
+| `SynValue` | a value, on one line |
+| `SynType` | a type, on one line |
+| `SynPattern` | a pattern, on one line |
+
+A splice stands for a value of the family its position takes: where a value is written, a
+`SynValue`; a type, a `SynType`; a pattern, a `SynPattern`; a name (as `$name` and `$f` in
+`$f(x)`), a `String`. The quoted contents are checked by the meta phase like any other value of the
+family, and the spliced declaration is checked like a hand-written one.
 
 ## Printing
 
@@ -187,4 +211,4 @@ other run of characters is split into the active notations' tokens, longest firs
 always tokens. A name spelled like a word token of an active production (`let`, `in`) is that token.
 A dotted name splits at its dots, so `λx.x` reads as `λ x . x`. Parentheses group; square and curly
 brackets are tokens a production may use. `⊢` ends a quotation's context and cannot be a token. A
-quotation is written on one line.
+quotation of terms may span lines; its line breaks and indentation are space.

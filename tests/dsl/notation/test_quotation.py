@@ -16,6 +16,7 @@ import textwrap
 import pytest
 
 from quivers.dsl import parse
+from quivers.dsl.emit import module_to_source
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.dsl.notation.elaborate import notation_program
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
@@ -378,3 +379,35 @@ def test_open_notation_of_an_unknown_name_is_refused() -> None:
     root = "import lam as L\n\nopen notation Nope\n"
     with pytest.raises(QiecDiagnosticError, match="names no notation"):
         interpret_source(root, loader=MappingLoader({"lam": LIB}))
+
+
+MULTI_LINE = (
+    LAMBDA_SOURCE
+    + """
+open notation LambdaNotation
+
+define compose() : Lambda.Term !{} =
+    let c = [|
+        λf.
+            λg. λx.
+                f (g x)
+    |]
+    return c
+"""
+)
+
+
+def test_a_quotation_may_span_lines() -> None:
+    module = _lower(MULTI_LINE)
+    assert _term(module, MULTI_LINE, "compose") == T(
+        "Lam", T("Lam", T("Lam", T("App", V(2), T("App", V(1), V(0)))))
+    )
+
+
+def test_a_multi_line_quotation_emits_and_reparses() -> None:
+    emitted = module_to_source(parse(MULTI_LINE))
+    assert "    let c = [|\n        λf.\n" in emitted
+    module = _lower(emitted)
+    assert _term(module, emitted, "compose") == _term(
+        _lower(MULTI_LINE), MULTI_LINE, "compose"
+    )

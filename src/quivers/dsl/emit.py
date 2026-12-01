@@ -740,6 +740,8 @@ def _emit_let_expr(e: LetExprNode) -> str:
     if isinstance(e, QiecConstructorValue | QiecAnnotatedValue):
         return _emit_qiec_value(e)
     if isinstance(e, QiecQuotation):
+        if "\n" in e.source:
+            return e.source
         return _emit_quotation(e.items)
     if isinstance(e, LetExprHole):
         if e.type_expr is None:
@@ -1821,6 +1823,8 @@ def _emit_qiec_pattern(pattern: QiecPattern) -> str:
         If the node is not a pattern form.
     """
     if isinstance(pattern, QiecQuotationPattern):
+        if "\n" in pattern.source:
+            return pattern.source
         return _emit_quotation(pattern.items)
     if isinstance(pattern, QiecWildcardPattern):
         return "_"

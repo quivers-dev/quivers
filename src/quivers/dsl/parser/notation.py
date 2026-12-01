@@ -142,6 +142,9 @@ def walk_notation_items(t: _Tree, vid: str) -> tuple[NotationItem, ...]:
                 )
             )
             continue
+        if kind == "notation_block":
+            items.extend(walk_notation_items(t, child))
+            continue
         if kind == "notation_group":
             opener = _OPENERS.get(t.source[start : start + 1].decode("utf-8"))
             if opener is None:
@@ -196,6 +199,7 @@ def walk_quotation(t: _Tree, vid: str) -> QiecQuotation:
     return QiecQuotation(
         items=walk_notation_items(t, vid),
         source=_raw(t, vid),
+        start=_span(t, vid)[0],
         line=line,
         col=col,
     )
@@ -225,7 +229,9 @@ def walk_quotation_pattern(t: _Tree, vid: str) -> QiecQuotationPattern:
     line, col = t.line_col(vid)
     items = walk_notation_items(t, vid)
     _refuse_value_antiquotes(items)
-    return QiecQuotationPattern(items=items, source=_raw(t, vid), line=line, col=col)
+    return QiecQuotationPattern(
+        items=items, source=_raw(t, vid), start=_span(t, vid)[0], line=line, col=col
+    )
 
 
 def _refuse_value_antiquotes(items: tuple[NotationItem, ...]) -> None:

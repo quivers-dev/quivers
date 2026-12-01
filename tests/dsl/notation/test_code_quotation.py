@@ -11,6 +11,10 @@ from __future__ import annotations
 
 import pytest
 
+from quivers.dsl import parse
+from quivers.dsl.ast_nodes import Module
+from quivers.dsl.emit import module_to_source
+from quivers.dsl.meta import expand_meta
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from tests.dsl.meta._support import compile_source, run
 
@@ -83,4 +87,81 @@ meta define bad() : SynValue !{} =
 static assert true
 """
     with pytest.raises(QiecDiagnosticError, match="named arguments"):
+        compile_source(source)
+
+
+MULTI_LINE = """
+meta define gen(name : String, offset : SynValue) : SynDecl !{} =
+    return ([|
+        define $name(x : Int) : Int !{} =
+            let y = x + $offset
+            if y > 10 then
+                return y
+            else
+                return 0
+    |] : SynDecl)
+
+$gen("shifted", ([| 7 |] : SynValue))
+"""
+
+HAND_WRITTEN = """define shifted(x : Int) : Int !{} =
+    let y = x + 7
+    if y > 10 then
+        return y
+    else
+        return 0
+"""
+
+
+@pytest.mark.parametrize(("n", "expected"), [(5, 12), (1, 0), (4, 11)])
+def test_a_multi_line_declaration_quotation_is_spliced(n: int, expected: int) -> None:
+    assert int(run(compile_source(MULTI_LINE), "shifted", n)) == expected
+
+
+def test_the_spliced_declaration_round_trips_to_its_quoted_text() -> None:
+    expansion = expand_meta(parse(MULTI_LINE), module_name="m", file_path="m.qvr")
+    (spliced_decl,) = [
+        s for s in expansion.module.statements if getattr(s, "name", "") == "shifted"
+    ]
+    spliced = module_to_source(Module(statements=(spliced_decl,)))
+    assert spliced == module_to_source(parse(HAND_WRITTEN))
+
+
+def test_a_quoted_family_and_a_quoted_match_are_spliced() -> None:
+    source = """
+meta define gen() : Seq[SynDecl] !{} =
+    let family = ([|
+        family Shape : Type
+            constructor Dot : Shape
+            constructor Box : Int -> Shape
+    |] : SynDecl)
+    let area = ([|
+        define area(s : Shape) : Int !{} =
+            case s
+                Dot =>
+                    return 0
+                Box(w) =>
+                    return w * w
+    |] : SynDecl)
+    return SeqCons(family, SeqCons(area, SeqNil))
+
+$gen()
+
+define probe(w : Int) : Int !{} =
+    let a <- area(Box(w))
+    return a
+"""
+    assert int(run(compile_source(source), "probe", 6)) == 36
+
+
+def test_a_multi_line_quotation_must_start_after_its_bracket() -> None:
+    source = """
+meta define bad() : SynDecl !{} =
+    return ([| define f() : Int !{} =
+            return 1
+    |] : SynDecl)
+
+static assert true
+"""
+    with pytest.raises(QiecDiagnosticError, match="starts on the line after"):
         compile_source(source)

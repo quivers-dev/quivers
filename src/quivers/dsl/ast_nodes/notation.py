@@ -134,6 +134,9 @@ class QiecQuotation(LetExprNode):
         Whether ``notations`` has been filled in.
     source
         The quotation's source text, for diagnostics and hover.
+    start
+        The byte offset of ``[|`` in its file; a token's offset less this
+        is its position in ``source``.
     line
         The 1-based source line.
     col
@@ -146,6 +149,7 @@ class QiecQuotation(LetExprNode):
     notations: tuple[str, ...] = ()
     scoped: bool = False
     source: str = ""
+    start: int = 0
     line: int = 0
     col: int = 0
     kind: Literal["qiec_quotation"] = "qiec_quotation"
@@ -164,6 +168,9 @@ class QiecQuotationPattern(QiecPattern):
         Whether ``notations`` has been filled in.
     source
         The quotation's source text.
+    start
+        The byte offset of ``[|`` in its file; a token's offset less this
+        is its position in ``source``.
     line
         The 1-based source line.
     col
@@ -176,6 +183,7 @@ class QiecQuotationPattern(QiecPattern):
     notations: tuple[str, ...] = ()
     scoped: bool = False
     source: str = ""
+    start: int = 0
     line: int = 0
     col: int = 0
     kind: Literal["qiec_quotation_pattern"] = "qiec_quotation_pattern"
@@ -313,12 +321,54 @@ class OpenNotationDecl(Statement):
     kind: Literal["open_notation_decl"] = "open_notation_decl"
 
 
-NOTATION_STATEMENT_TYPES: tuple[type[Statement], ...] = (NotationDecl, OpenNotationDecl)
+class NameSpelling(dx.Model):
+    """How the root module writes one name another module declares.
+
+    Parameters
+    ----------
+    flat
+        The name in the flat program, ``module:name``.
+    written
+        The name as the root module writes it: bare when the root imports
+        or opens it unqualified, qualified by the import's alias or path
+        otherwise.
+    """
+
+    flat: str
+    written: str
+
+
+class NameSpellingsDecl(Statement):
+    """The root module's spelling of the imported names a program prints.
+
+    Static interpretation adds it to a flat program whose root imports a
+    signature, so the generated ``show`` of the signature's sorts writes a
+    constructor as the root module's source writes it.
+
+    Parameters
+    ----------
+    entries
+        One spelling per imported constructor.
+    kind
+        The discriminator; always ``"name_spellings_decl"``.
+    """
+
+    entries: tuple[NameSpelling, ...] = ()
+    kind: Literal["name_spellings_decl"] = "name_spellings_decl"
+
+
+NOTATION_STATEMENT_TYPES: tuple[type[Statement], ...] = (
+    NotationDecl,
+    OpenNotationDecl,
+    NameSpellingsDecl,
+)
 """The statement classes of the notation surface."""
 
 
 __all__ = [
     "NOTATION_STATEMENT_TYPES",
+    "NameSpelling",
+    "NameSpellingsDecl",
     "NotationAntiquote",
     "NotationAtom",
     "NotationDecl",

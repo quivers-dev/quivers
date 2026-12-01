@@ -30,7 +30,9 @@ without them.
 """
 
 
-NOTATION_LAYER: frozenset[str] = frozenset({"notation_decl", "open_notation_decl"})
+NOTATION_LAYER: frozenset[str] = frozenset(
+    {"notation_decl", "open_notation_decl", "name_spellings_decl"}
+)
 """Notation declarations and activations, which every backend accepts.
 
 They denote no run-time code: every quotation elaborates to the constructor

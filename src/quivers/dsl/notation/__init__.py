@@ -13,6 +13,7 @@ family of the meta phase quotes QVR itself.
 from quivers.dsl.notation.code import (
     CODE_FAMILIES,
     code_quotation,
+    quoted_text,
 )
 
 from quivers.dsl.notation.elaborate import (
@@ -23,6 +24,7 @@ from quivers.dsl.notation.elaborate import (
     describe_active,
     expand_notation,
     has_notation_surface,
+    name_spellings,
     notation_program,
     parse_quotation,
     quote,
@@ -93,7 +95,6 @@ from quivers.dsl.notation.scoping import (
 
 from quivers.dsl.notation.show import (
     printer_statements,
-    with_printers,
 )
 
 from quivers.dsl.notation.syntax_values import (
@@ -218,6 +219,7 @@ __all__ = [
     "has_notation_surface",
     "is_symbol",
     "is_word",
+    "name_spellings",
     "node_key",
     "notation_program",
     "parse_quotation",
@@ -227,6 +229,7 @@ __all__ = [
     "printer_statements",
     "production_of",
     "quote",
+    "quoted_text",
     "read_production",
     "read_quotation",
     "read_quoted",
@@ -237,5 +240,4 @@ __all__ = [
     "shown_value",
     "syntax_infos",
     "variable_sorts",
-    "with_printers",
 ]

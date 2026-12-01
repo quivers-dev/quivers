@@ -22,7 +22,7 @@ from collections.abc import Callable, Mapping
 
 import didactic.api as dx
 
-from quivers.dsl.ast_nodes import Module, Statement
+from quivers.dsl.ast_nodes import Statement
 from quivers.dsl.notation.syntax_values import SyntaxValue
 from quivers.dsl.notation.table import (
     NotationTable,
@@ -565,13 +565,19 @@ def _size(template: TemplateNode) -> int:
     return 1
 
 
-def printer_statements(table: NotationTable) -> tuple[Statement, ...]:
+def printer_statements(
+    table: NotationTable, *, line: int, col: int
+) -> tuple[Statement, ...]:
     """The generated ``Show`` instances of the sorts a table covers.
 
     Parameters
     ----------
     table : NotationTable
         The program's active notations at the end of its root module.
+    line, col : int
+        Where the ``open notation`` statement that completed the table
+        stands; every generated node is located there, so a diagnostic
+        about the instances points at the source that asked for them.
 
     Returns
     -------
@@ -583,7 +589,50 @@ def printer_statements(table: NotationTable) -> tuple[Statement, ...]:
     source = generator.source()
     module = parse(source, file_path="<notation printer>")
     flat = {**generator.names.flat, _QUOTE_TEXT: '"'}
-    return tuple(_rename(statement, flat) for statement in module.statements)
+    return tuple(
+        _relocate(_rename(statement, flat), line, col)
+        for statement in module.statements
+    )
+
+
+def _relocate(statement: Statement, line: int, col: int) -> Statement:
+    """A generated statement with every node located at one position.
+
+    Parameters
+    ----------
+    statement : Statement
+        The statement, located in its generated source.
+    line, col : int
+        The position.
+
+    Returns
+    -------
+    Statement
+        The statement, every ``line`` and ``col`` set to the position.
+    """
+    moved = _relocate_value(statement, line, col)
+    assert isinstance(moved, Statement)
+    return moved
+
+
+def _relocate_value(node: SyntaxValue, line: int, col: int) -> SyntaxValue:
+    if isinstance(node, tuple):
+        return tuple(_relocate_value(item, line, col) for item in node)
+    if not isinstance(node, dx.Model):
+        return node
+    fields = type(node).__field_specs__
+    changes: dict[str, SyntaxValue] = {}
+    for name in fields:
+        if name == "line":
+            changes[name] = line
+        elif name == "col":
+            changes[name] = col
+        else:
+            value = getattr(node, name)
+            moved = _relocate_value(value, line, col)
+            if moved is not value:
+                changes[name] = moved
+    return node.with_(**changes) if changes else node
 
 
 def _rename(statement: Statement, flat: Mapping[str, str]) -> Statement:
@@ -608,24 +657,4 @@ def _rename_value(node: SyntaxValue, flat: Mapping[str, str]) -> SyntaxValue:
     return node.with_(**changes) if changes else node
 
 
-def with_printers(module: Module, table: NotationTable | None) -> Module:
-    """A module with the ``Show`` instances of its active notations.
-
-    Parameters
-    ----------
-    module : Module
-        The program, without notation statements.
-    table : NotationTable | None
-        Its root module's active notations at the end, or ``None``.
-
-    Returns
-    -------
-    Module
-        The module, with the generated instances appended.
-    """
-    if table is None:
-        return module
-    return module.with_(statements=(*module.statements, *printer_statements(table)))
-
-
-__all__ = ["printer_statements", "with_printers"]
+__all__ = ["printer_statements"]

@@ -117,8 +117,12 @@ notations at the end of the module.
 
 ## 8. Code quotations
 
-A quotation annotated with a quoted-syntax family of the [meta phase](meta.md) (`SynValue`,
-`SynType`, or `SynComp`) quotes QVR: its contents are parsed as a value, a type, or a one-line
-computation and written as the constructor tree of that family, with each antiquotation standing for
-a value of the family (or `String`) its position takes. These are the families the meta phase
-splices, so a code quotation adds a way to write quoted syntax, not a second representation of it.
+A quotation annotated with a quoted-syntax family of the [meta phase](meta.md) (`SynDecl`,
+`SynComp`, `SynValue`, `SynType`, or `SynPattern`) quotes QVR: its contents, with each
+antiquotation replaced by a fresh name, are parsed as a declaration, a computation, a value, a type,
+or a pattern and written as the constructor tree of that family, each fresh name standing for the
+antiquoted value at the family (or `String`) its position takes. These are the families the meta
+phase splices, so a code quotation adds a way to write quoted syntax, not a second representation
+of it. A quotation may span lines: tree-sitter keeps its line breaks and indentation as blocks of
+the token tree, so a quoted declaration keeps the layout it is parsed with, and the indentation
+around the quotation stays balanced.
