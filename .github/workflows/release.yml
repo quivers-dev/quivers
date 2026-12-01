@@ -74,6 +74,7 @@ jobs:
           CIBW_ARCHS: auto64
           CIBW_SKIP: "*-musllinux_*"
           CIBW_TEST_REQUIRES: >-
+            blake3==1.0.11
             didactic==0.18.2
             panproto==0.77.0
             panproto-grammars-all==0.77.0

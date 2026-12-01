@@ -30,6 +30,7 @@ classifiers = [
 ]
 dependencies = [
     "torch>=2.11",
+    "blake3>=1.0.11",
     "didactic>=0.18.2",
     "panproto>=0.77.0",
     "panproto-grammars-all>=0.77.0",
