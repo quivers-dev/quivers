@@ -33,6 +33,7 @@ from quivers.qiec.execution import (
     run_named,
 )
 from quivers.qiec.distributions import seed_reference_rng
+from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.numbers import NumberDomain, host_value
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.kinds import IndexBinder
@@ -376,7 +377,8 @@ def invoke_entry(
         With code ``qiec-run-computation`` for an unknown entry,
         ``qiec-run-config`` for an option the entry's kind does not
         accept or a parameter given twice, ``qiec-run-arity`` for a
-        program parameter not given, and the codes of
+        program parameter not given, ``qiec-hole`` for a program of a
+        module with typed holes, and the codes of
         [`run_named`][quivers.qiec.execution.run_named] for the run.
     """
     entry = entry_point(module, name)
@@ -429,6 +431,15 @@ def invoke_entry(
             "a program's handlers are fixed by the run; runtime selections "
             "must be the default core provider or empty",
         )
+    try:
+        # A program run produces draws and a log joint for inference; a
+        # hole leaves both undefined, so a module with holes runs only its
+        # computations, on the reference machine.
+        refuse_holes(module, action=f"a run of program {name!r}")
+    except HoleError as error:
+        raise ExecutionFailure(
+            ExecutionDiagnostic(code=error.code, message=str(error), computation=name)
+        ) from error
     program = program_entry(module, name)
     if len(arguments) > len(program.parameters):
         raise ExecutionFailure(

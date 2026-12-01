@@ -744,6 +744,29 @@ def _render_node_kind(backend: str, tail: str, explained: bool) -> str:
     return f"{_cannot(backend, f'emit {surface}')}: {detail}"
 
 
+def _render_hole_kind(backend: str, tail: str) -> str:
+    """Render one typed hole that keeps a module from any target.
+
+    Parameters
+    ----------
+    backend : str
+        The display name of the refusing backend.
+    tail : str
+        The hole's name.
+
+    Returns
+    -------
+    str
+        Why no target can render the hole and what to do.
+    """
+    return (
+        f"the module has the typed hole `?{tail}`, which is a stuck term with "
+        f"no compiled form, so {_language(backend)} cannot render it (no target "
+        "can). Fill the hole; the reference machine runs the module around it "
+        "meanwhile"
+    )
+
+
 def _render_qiec_kind(backend: str, tail: str) -> str:
     """Render one selected-target QIEC capability mismatch."""
     reason, _, name = tail.partition(":")
@@ -2152,6 +2175,8 @@ def _render_head(
         return _render_node_kind(backend, tail, explained)
     if head == "qiec":
         return _render_qiec_kind(backend, tail)
+    if head == "hole":
+        return _render_hole_kind(backend, tail)
     if head == "call":
         return _render_call_kind(backend, tail)
     if head == "declare":

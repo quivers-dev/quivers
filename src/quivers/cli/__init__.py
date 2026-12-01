@@ -54,7 +54,7 @@ import importlib
 import sys
 from typing import TYPE_CHECKING, Callable
 
-from quivers.cli.check import CheckDiagnostic, CheckSeverity, check_file
+from quivers.cli.check import CheckDiagnostic, CheckSeverity, check_file, hole_notes
 from quivers.cli.check import main as check_main
 from quivers.cli._targets import search_roots
 from quivers.cli.repl_complete import (
@@ -302,6 +302,15 @@ def main() -> int:
         help=(
             "Compute a computation's reals exactly, as rationals; an operation "
             "the rationals are not closed under (exp, log, sqrt, ...) is refused."
+        ),
+    )
+    run.add_argument(
+        "--holes",
+        action="store_true",
+        help=(
+            "Run a computation of a module with typed holes on the reference "
+            "machine: a result that needs a hole's value is reported as "
+            "indeterminate. Without it, a module with holes is refused."
         ),
     )
     run.add_argument(
@@ -607,6 +616,7 @@ __all__ = [
     "CheckDiagnostic",
     "CheckSeverity",
     "check_file",
+    "hole_notes",
     "Diagnostic",
     "ReplResponse",
     "ReplSession",

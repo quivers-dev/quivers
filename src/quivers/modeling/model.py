@@ -51,6 +51,7 @@ from quivers.qiec import (
     tensor_shape,
 )
 from quivers.qiec.module import _execution_reachability
+from quivers.qiec.holes import refuse_holes
 
 
 from quivers.diagnostics.posterior import PosteriorAnalysis
@@ -361,7 +362,11 @@ class Model:
         ------
         FitCacheError
             When ``cache`` is given and the fit has no content identity.
+        HoleError
+            When the model has typed holes: a fit of an incomplete model
+            would be a number about no model, so every hole is listed.
         """
+        refuse_holes(self.checked_module, action="fitting")
         if cache is not None:
             return cast(
                 Result,

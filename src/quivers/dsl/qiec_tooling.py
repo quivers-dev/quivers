@@ -128,6 +128,9 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
         "qiec-phase",
         "qiec-meta",
         "qiec-meta-name",
+        "qiec-hole",
+        "qiec-hole-goal",
+        "qiec-hole-fill",
     }
 )
 

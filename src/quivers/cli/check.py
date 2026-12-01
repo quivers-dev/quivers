@@ -17,6 +17,11 @@ Each input is a ``.qvr`` file or a dotted module path resolved below the
    well-formedness violations; each emits a ``code="residuated_constraint"``
    or ``code="effect_constraint"`` diagnostic.
 
+4. Every typed hole of the checked module is reported as a ``note`` with
+   code ``qiec-hole``: a type hole as ``?A : Type``, and a value hole with
+   its goal type and the bindings in scope where it stands. Notes are not
+   errors, so a module with holes checks.
+
 Successful files emit no diagnostics; on success the human-readable
 mode prints ``"OK file.qvr"``.
 
@@ -42,6 +47,9 @@ from quivers.dsl import (
     ParseError,
     non_qiec_projection,
 )
+from quivers.dsl._hole_elaboration import surface_holes
+from quivers.dsl.ast_nodes import Module
+from quivers.dsl.ast_nodes.holes import QiecTypeHole
 from quivers.dsl.modules import FlatProgram, ModuleError
 from quivers.dsl.compiler._validate import validate_family_arg_shapes
 from quivers.dsl.constraints import check_constraints
@@ -50,6 +58,9 @@ from quivers.dsl.qiec_tooling import (
     qiec_module_name,
     target_diagnostics,
 )
+from quivers.qiec.goals import hole_goals, type_hole_names
+from quivers.qiec.module import QiecModule
+from quivers.qiec.names import split_module
 
 type CheckSeverity = Literal["error", "warning", "note"]
 """The severity of a `CheckDiagnostic`."""
@@ -120,6 +131,61 @@ def _located(flat: FlatProgram, diagnostic: CheckDiagnostic) -> CheckDiagnostic:
     if location is None or flat.source_map.module_at(diagnostic.line) == flat.root:
         return diagnostic
     return diagnostic.with_(file=location.file, line=location.line)
+
+
+def hole_notes(
+    qiec_module: QiecModule, module: Module, file: str
+) -> list[CheckDiagnostic]:
+    """Report every typed hole of a checked module as a goal.
+
+    A module with holes checks; what its author needs back is each hole's
+    goal type and the bindings in scope there, which these notes carry.
+
+    Parameters
+    ----------
+    qiec_module : QiecModule
+        The checked module.
+    module : Module
+        The parsed source, which locates type holes.
+    file : str
+        The checked file, named in each note.
+
+    Returns
+    -------
+    list[CheckDiagnostic]
+        One ``qiec-hole`` note per type hole and per value hole occurrence.
+    """
+    notes: list[CheckDiagnostic] = []
+    written = [
+        hole for hole in surface_holes(module.statements) if isinstance(hole, QiecTypeHole)
+    ]
+    for name in type_hole_names(qiec_module):
+        local = split_module(name)[1]
+        site = next(
+            (hole for hole in written if split_module(hole.name)[1] == local), None
+        )
+        notes.append(
+            CheckDiagnostic(
+                file=file,
+                line=site.line if site is not None else 0,
+                col=site.col if site is not None else 0,
+                severity="note",
+                code="qiec-hole",
+                message=f"type hole ?{name} : Type",
+            )
+        )
+    for goal in hole_goals(qiec_module):
+        notes.append(
+            CheckDiagnostic(
+                file=file,
+                line=goal.origin.line or 0,
+                col=goal.origin.column or 0,
+                severity="note",
+                code="qiec-hole",
+                message=f"goal {goal.render()} in {goal.declaration}",
+            )
+        )
+    return notes
 
 
 def check_file(
@@ -272,6 +338,9 @@ def check_file(
             )
         )
 
+    if analysis.qiec_module is not None:
+        diags.extend(hole_notes(analysis.qiec_module, module, str(path)))
+
     if target is not None and analysis.qiec_module is not None:
         diags.extend(
             CheckDiagnostic(
@@ -348,4 +417,4 @@ def main(
     return 1 if has_error else 0
 
 
-__all__ = ["CheckDiagnostic", "CheckSeverity", "check_file"]
+__all__ = ["CheckDiagnostic", "CheckSeverity", "check_file", "hole_notes"]

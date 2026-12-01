@@ -113,6 +113,7 @@ from quivers.qiec.effect_law_schema import (
     EffectLawObligation,
 )
 from quivers.qiec.effect_plan import EffectPlan, checked_effect_plan
+from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec.families import FAMILIES
@@ -955,9 +956,25 @@ class Compiler(
         Raises
         ------
         CompileError
-            On semantic errors (undefined names, type mismatches, etc.).
+            On semantic errors (undefined names, type mismatches, etc.), and
+            for a module with typed holes, which has no compiled form; the
+            message lists every hole.
         """
         self._specialize_data_objects()
+        checked = self.qiec_module
+        if checked is not None:
+            try:
+                refuse_holes(checked, action="compilation to PyTorch")
+            except HoleError as error:
+                first = next(
+                    (hole.origin for hole in error.holes if hole.origin is not None),
+                    None,
+                )
+                raise CompileError(
+                    str(error),
+                    first.line or 0 if first is not None else 0,
+                    first.column or 0 if first is not None else 0,
+                ) from error
         for stmt in self._module.statements:
             self._compile_statement(stmt)
         self._finish_object_languages(tuple(self._module.statements))

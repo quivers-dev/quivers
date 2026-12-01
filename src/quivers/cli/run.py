@@ -30,6 +30,7 @@ from quivers.qiec import (
 from quivers.incremental.fits import FitCache
 from quivers.incremental.store import StoreError
 from quivers.qiec.entries import HostValue, json_value
+from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.serialization import JsonValue
 from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.names import MODULE_SEPARATOR
@@ -164,6 +165,24 @@ def main(args: object) -> int:
                 for point in points:
                     sys.stdout.write(render_entry(point) + "\n")
             return 0
+        around_holes = bool(getattr(args, "holes", False))
+        if not around_holes:
+            try:
+                refuse_holes(module, action="qvr run")
+            except HoleError as error:
+                raise ExecutionFailure(
+                    ExecutionDiagnostic(
+                        code=error.code,
+                        message=f"{error}; pass --holes to run a computation "
+                        "around them on the reference machine",
+                        computation=name,
+                    )
+                ) from error
+        elif bool(getattr(args, "cache", False)):
+            raise ValueError(
+                "--cache stores reproducible runs, and a run around typed holes "
+                "is not one; drop --cache or fill the holes"
+            )
         runtime_path = getattr(args, "runtime", None)
         runtime = (
             load_runtime_configuration(runtime_path)
@@ -248,6 +267,17 @@ def main(args: object) -> int:
     else:
         value = payload["value"]
         shown = value if isinstance(value, str) and numbers is not None else repr(value)
+        if isinstance(value, dict) and isinstance(
+            indeterminate := value.get("indeterminate"), dict
+        ):
+            holes = indeterminate.get("holes")
+            needed = indeterminate.get("needed")
+            shown = (
+                f"indeterminate, stopped where {needed} is needed"
+                if needed is not None
+                else "indeterminate, holding "
+                + ", ".join(str(hole) for hole in holes or ())
+            )
         line = f"{name} = {shown} : {payload['result_type']}"
         if "log_joint" in payload:
             line += f"  log_joint = {payload['log_joint']!r}"

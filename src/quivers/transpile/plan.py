@@ -60,6 +60,7 @@ from quivers.transpile._resolve import build_let_table, build_morphism_table
 from quivers.transpile._python_calls import PYTHON_TARGETS, python_call_renderable
 from quivers.qiec import QiecModule, validate_module
 from quivers.qiec.discharge import DischargedModule, discharge_module
+from quivers.qiec.holes import hole_sites
 from quivers.qiec._models import QiecModel
 from quivers.qiec.effects import EffectRequest
 from quivers.qiec.module import NamedComputation
@@ -3080,9 +3081,9 @@ def checked_module(
             # elaboration yet. The module's other declarations still
             # lower; the program itself reaches the renderer through its
             # plan alone, and the gap is recorded on the plan.
-            qiec_module = _first_order(
-                lower_qvr_to_qiec(module, elaborate_programs=False), target
-            )
+            partial = lower_qvr_to_qiec(module, elaborate_programs=False)
+            _refuse_holes(partial, target)
+            qiec_module = _first_order(partial, target)
             validate_module(qiec_module)
             return qiec_module.with_(gap=error.message)
         if error.code != "qiec-program" and error.program is None:
@@ -3090,11 +3091,38 @@ def checked_module(
         raise UnsupportedConstruct(
             f"qvr-{target}", [_elaboration_kind(error.code, error.message)]
         ) from error
+    _refuse_holes(qiec_module, target)
     qiec_module = _first_order(qiec_module, target)
     validate_module(qiec_module)
     if require_target_runtime:
         _refuse_host_runtime_calls(_select_outcome_scope(qiec_module, module), target)
     return qiec_module
+
+
+def _refuse_holes(module: QiecModule, target: str) -> None:
+    """Refuse a module with typed holes for every target.
+
+    A hole is a stuck term with no compiled form, so no target can render
+    one; the refusal lists every hole of the module.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    target : str
+        The target, named in the refusal.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        With one ``hole:<name>`` kind per hole, explained by its goal and
+        position.
+    """
+    holes = hole_sites(module)
+    if holes:
+        raise UnsupportedConstruct(
+            f"qvr-{target}", [f"hole:{hole.name}: {hole.render()}" for hole in holes]
+        )
 
 
 def _first_order(module: QiecModule, target: str) -> QiecModule:

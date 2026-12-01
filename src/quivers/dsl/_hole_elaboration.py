@@ -39,7 +39,7 @@ type _HoleNode = LetExprHole | QiecTypeHole
 """A typed hole of the surface syntax."""
 
 
-def _surface_holes(node: object) -> Iterator[_HoleNode]:
+def surface_holes(node: object) -> Iterator[_HoleNode]:
     """Every typed hole of a surface node, in source order.
 
     Parameters
@@ -153,7 +153,7 @@ class _HoleElaboration:
             source declaration can cause.
         """
         for statement in self.statements:
-            for hole in _surface_holes(statement):
+            for hole in surface_holes(statement):
                 if not isinstance(hole, QiecTypeHole):
                     continue
                 module_path, local = split_module(hole.name)
@@ -273,4 +273,4 @@ class _HoleElaboration:
         )
 
 
-__all__: list[str] = []
+__all__ = ["qualify_holes", "surface_holes"]
