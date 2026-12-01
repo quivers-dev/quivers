@@ -46,6 +46,7 @@ from quivers.dsl.ast_nodes.qiec import (
 )
 from quivers.dsl.constraints import check_constraints
 from quivers.dsl.modules import ModuleError, SourceMap, interpret
+from quivers.lsp.holes import hole_diagnostics
 from quivers.lsp.workspace import Workspace, file_of_uri
 from quivers.dsl.qiec_tooling import (
     QiecBinding,
@@ -190,6 +191,8 @@ class DocumentState:
         self.env = analysis.env
         self.compiler = analysis.compiler
         self.qiec_module = analysis.qiec_module
+        if analysis.qiec_module is not None:
+            self.diagnostics.extend(hole_diagnostics(analysis.qiec_module))
         if self._source_map is not None:
             self.diagnostics = [self._located(item) for item in self.diagnostics]
         self._base_diagnostics = list(self.diagnostics)

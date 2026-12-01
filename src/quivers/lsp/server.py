@@ -6,7 +6,8 @@ Capabilities (LSP 3.17):
 - ``workspace/didChangeConfiguration`` for live transpile-target diagnostics
 - ``textDocument/publishDiagnostics``
 - ``textDocument/semanticTokens/full``
-- ``textDocument/hover``
+- ``textDocument/hover``, which shows a typed hole's goal at the hole
+- ``textDocument/codeAction``, which offers fills of a typed hole
 - ``textDocument/definition``
 - ``textDocument/references``
 - ``textDocument/documentSymbol``
@@ -99,6 +100,7 @@ from quivers.dsl.qiec_tooling import (
 from quivers.qiec.effects import render_row
 from quivers.qiec.module import inferred_computation_type
 from quivers.lsp.document import DocumentState, decl_names
+from quivers.lsp.holes import fill_candidates, fill_edit, goal_at, hole_span, render_goal
 from quivers.lsp.workspace import (
     SpanLocation,
     Workspace,
@@ -287,6 +289,16 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         if doc is None:
             return None
         position = _python_position(doc.source, params.position)
+        if doc.qiec_module is not None:
+            goal = goal_at(
+                doc.qiec_module, doc.source, position.line, position.character
+            )
+            if goal is not None:
+                return lsp.Hover(
+                    contents=lsp.MarkupContent(
+                        kind=lsp.MarkupKind.Markdown, value=render_goal(goal)
+                    )
+                )
         scoped = _scoped_ref_at(doc, position.line, position.character)
         if scoped is not None:
             return lsp.Hover(
@@ -309,6 +321,44 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         return lsp.Hover(
             contents=lsp.MarkupContent(kind=lsp.MarkupKind.Markdown, value=body)
         )
+
+    # ----- code actions: fill a typed hole -------------------------------
+
+    @server.feature(
+        lsp.TEXT_DOCUMENT_CODE_ACTION,
+        lsp.CodeActionOptions(code_action_kinds=[lsp.CodeActionKind.QuickFix]),
+    )
+    def _code_action(
+        _ls: LanguageServer, params: lsp.CodeActionParams
+    ) -> list[lsp.CodeAction] | None:
+        doc = docs.get(params.text_document.uri)
+        if doc is None or doc.qiec_module is None:
+            return None
+        position = _python_position(doc.source, params.range.start)
+        goal = goal_at(doc.qiec_module, doc.source, position.line, position.character)
+        if goal is None:
+            return None
+        span = hole_span(doc.source, goal)
+        if span is None:
+            return None
+        actions: list[lsp.CodeAction] = []
+        for fill in fill_candidates(goal, doc.qiec_module):
+            target, text = fill_edit(doc.source, span, fill)
+            edit = lsp.TextEdit(
+                range=lsp.Range(
+                    start=_wire_position(doc.source, target.line, target.start),
+                    end=_wire_position(doc.source, target.line, target.end),
+                ),
+                new_text=text,
+            )
+            actions.append(
+                lsp.CodeAction(
+                    title=fill.title,
+                    kind=lsp.CodeActionKind.QuickFix,
+                    edit=lsp.WorkspaceEdit(changes={doc.uri: [edit]}),
+                )
+            )
+        return actions
 
     # ----- definition / references / documentSymbol --------------------
 
@@ -507,6 +557,7 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         _did_change_configuration,
         _semantic_tokens,
         _hover,
+        _code_action,
         _definition,
         _references,
         _prepare_rename,
