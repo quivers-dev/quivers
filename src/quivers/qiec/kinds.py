@@ -45,6 +45,22 @@ class RowKind(QiecModel):
     tag: Literal["row"] = "row"
 
 
+class DataRowKind(QiecModel):
+    """The kind of labelled rows of types.
+
+    A row of this kind maps distinct labels to types and is the shared
+    argument of a record type and a variant type, so one row variable can
+    stand for the fields of a record and the alternatives of a variant.
+
+    Parameters
+    ----------
+    tag
+        The serialization discriminator; always ``"data_row"``.
+    """
+
+    tag: Literal["data_row"] = "data_row"
+
+
 class ArrowKind(QiecModel):
     """The kind of a constructor from one kind to another.
 
@@ -63,7 +79,7 @@ class ArrowKind(QiecModel):
     tag: Literal["arrow"] = "arrow"
 
 
-type Kind = TypeKind | EffectKind | RowKind | ArrowKind
+type Kind = TypeKind | EffectKind | RowKind | DataRowKind | ArrowKind
 """The kind of a static binder: a type, an effect, a row, or an arrow between kinds."""
 
 TYPE = TypeKind()
@@ -72,6 +88,8 @@ EFFECT = EffectKind()
 """The kind of effect interface applications."""
 ROW = RowKind()
 """The kind of effect rows."""
+DATA_ROW = DataRowKind()
+"""The kind of labelled rows of types, written ``Row`` in source."""
 
 
 class NatSort(QiecModel):
@@ -312,6 +330,8 @@ def validate_telescope(telescope: Telescope) -> None:
 __all__ = [
     "ArrowKind",
     "ContextSort",
+    "DATA_ROW",
+    "DataRowKind",
     "EFFECT",
     "EffectBinder",
     "EffectKind",

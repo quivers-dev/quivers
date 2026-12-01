@@ -62,6 +62,18 @@ from quivers.qiec.identifiers import (
     _clause_address,
 )
 from quivers.qiec.terms import (
+    Apply,
+    FieldProjection,
+    Lambda,
+    LetRec,
+    RecordConcat,
+    RecordRestriction,
+    RecordValue,
+    RecursiveBinding,
+    VariantCase,
+    VariantEmbed,
+    VariantInjection,
+    VariantSplit,
     ApplyPure,
     AttachmentRef,
     Bind,
@@ -154,10 +166,12 @@ from quivers.qiec.types import (
     EffectVariable,
     IndexLiteral,
     IndexVariable,
+    RecordType,
     StaticArgument,
     TypeApplication,
     TypeExpr,
     TypeVariable,
+    VariantType,
 )
 
 
@@ -435,6 +449,127 @@ class RuntimeConstructor(QiecModel):
             self.static_arguments,
             self.result_type,
             tuple(_runtime_field_value(value) for value in self.fields),
+        )
+
+
+class RuntimeRecord(QiecModel):
+    """Erased runtime representation of a record value.
+
+    Parameters
+    ----------
+    labels
+        The field labels, in canonical order.
+    values
+        The field values, aligned with ``labels``.
+    """
+
+    labels: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    values: tuple[HeldValue, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+
+    def _local_key(self) -> tuple[tuple[Hashable, ...], tuple[ValueModel, ...]]:
+        """Compare record data as constructor data is compared.
+
+        Returns
+        -------
+        tuple[tuple[Hashable, ...], tuple[ValueModel, ...]]
+            Local keys and children traversed by the model's explicit stack.
+        """
+        return self._comparison_key(
+            self.labels, tuple(_runtime_field_value(value) for value in self.values)
+        )
+
+    def field(self, label: str) -> HeldValue:
+        """The value of one field.
+
+        Parameters
+        ----------
+        label : str
+            The field's label.
+
+        Returns
+        -------
+        HeldValue
+            Its value.
+
+        Raises
+        ------
+        EvaluationError
+            If the record has no such field.
+        """
+        try:
+            return self.values[self.labels.index(label)]
+        except ValueError as error:
+            raise EvaluationError(f"a record has no field {label!r}") from error
+
+
+class RuntimeVariant(QiecModel):
+    """Erased runtime representation of a variant value.
+
+    Parameters
+    ----------
+    label
+        The alternative.
+    payload
+        The value the alternative carries.
+    """
+
+    label: str
+    payload: HeldValue = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+
+    def _local_key(self) -> tuple[tuple[Hashable, ...], tuple[ValueModel, ...]]:
+        """Compare variant data as constructor data is compared.
+
+        Returns
+        -------
+        tuple[tuple[Hashable, ...], tuple[ValueModel, ...]]
+            Local keys and children traversed by the model's explicit stack.
+        """
+        return self._comparison_key(self.label, _runtime_field_value(self.payload))
+
+
+class RuntimeClosure(QiecModel):
+    """A function value: its code and the bindings it captured.
+
+    Parameters
+    ----------
+    function
+        The function's code.
+    environment
+        The bindings in scope where the function was built.
+    group
+        The local definitions the function belongs to, which its body sees
+        as closures over the same environment; empty for a function that
+        is not locally recursive.
+    """
+
+    function: Lambda = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    environment: Mapping[Local, HeldValue] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    group: tuple[RecursiveBinding, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+    def bindings(self) -> Scope[Local, HeldValue]:
+        """The bindings the function's body runs under, before its argument.
+
+        Returns
+        -------
+        Scope[Local, HeldValue]
+            The captured environment, with each definition of the group
+            bound to its closure.
+        """
+        scope: Scope[Local, HeldValue] = Scope.of(self.environment)
+        return scope.extend(
+            (
+                binding.binder,
+                RuntimeClosure(
+                    function=binding.function,
+                    environment=self.environment,
+                    group=self.group,
+                ),
+            )
+            for binding in self.group
         )
 
 
@@ -2520,6 +2655,31 @@ def _module_tables(
     return tables
 
 
+def _row_labels(type_: TypeExpr) -> tuple[str, ...]:
+    """The labels of the closed row of a record or variant type.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The type, whose row specialization has closed.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The row's labels, in canonical order.
+
+    Raises
+    ------
+    EvaluationError
+        If the type is not a record or variant type over a closed row.
+    """
+    if not isinstance(type_, RecordType | VariantType) or not type_.row.closed:
+        raise EvaluationError(
+            "a row operation reached the machine at a type whose row is not closed"
+        )
+    return type_.row.labels
+
+
 class Evaluator:
     """Execute QIEC computations with explicit runtime attachments.
 
@@ -3087,7 +3247,95 @@ class Evaluator:
             for binding in value.bindings:
                 scope = scope.bind(binding.binder, self._value(binding.value, scope))
             return self._value(value.body, scope)
+        if isinstance(value, RecordValue):
+            return RuntimeRecord(
+                labels=tuple(field.label for field in value.fields),
+                values=tuple(
+                    self._value(field.value, environment) for field in value.fields
+                ),
+            )
+        if isinstance(value, FieldProjection):
+            return self._record(value.record, environment).field(value.label)
+        if isinstance(value, RecordRestriction):
+            record = self._record(value.record, environment)
+            labels = _row_labels(value.result_type)
+            return RuntimeRecord(
+                labels=labels, values=tuple(record.field(label) for label in labels)
+            )
+        if isinstance(value, RecordConcat):
+            left = self._record(value.left, environment)
+            right = self._record(value.right, environment)
+            joined = dict(zip(left.labels, left.values, strict=True))
+            joined.update(zip(right.labels, right.values, strict=True))
+            labels = tuple(sorted(joined))
+            return RuntimeRecord(
+                labels=labels, values=tuple(joined[label] for label in labels)
+            )
+        if isinstance(value, VariantInjection):
+            return RuntimeVariant(
+                label=value.label, payload=self._value(value.payload, environment)
+            )
+        if isinstance(value, VariantEmbed):
+            return self._variant(value.variant, environment)
+        if isinstance(value, Lambda):
+            return RuntimeClosure(function=value, environment=environment)
         raise TypeError(f"unsupported QIEC value {type(value).__name__}")
+
+    def _record(
+        self, value: Value, environment: Mapping[Local, object]
+    ) -> RuntimeRecord:
+        """Reduce a value that must be a record.
+
+        Parameters
+        ----------
+        value : Value
+            The core value.
+        environment : Mapping[Local, object]
+            Values for its free locals.
+
+        Returns
+        -------
+        RuntimeRecord
+            The record.
+
+        Raises
+        ------
+        EvaluationError
+            If the value is not a record.
+        """
+        reduced = self._value(value, environment)
+        if not isinstance(reduced, RuntimeRecord):
+            raise EvaluationError("a record operation met a value that is not a record")
+        return reduced
+
+    def _variant(
+        self, value: Value, environment: Mapping[Local, object]
+    ) -> RuntimeVariant:
+        """Reduce a value that must be a variant.
+
+        Parameters
+        ----------
+        value : Value
+            The core value.
+        environment : Mapping[Local, object]
+            Values for its free locals.
+
+        Returns
+        -------
+        RuntimeVariant
+            The variant.
+
+        Raises
+        ------
+        EvaluationError
+            If the value is not a variant.
+        """
+        reduced = self._value(value, environment)
+        if not isinstance(reduced, RuntimeVariant):
+            raise EvaluationError(
+                "a variant operation met a value that is not a variant"
+            )
+        return reduced
 
     def _constructor_value(
         self, value: ConstructorValue, environment: Mapping[Local, object]
@@ -3800,63 +4048,75 @@ class Evaluator:
                 arguments = tuple(
                     self._value(argument, env) for argument in current.arguments
                 )
-                self._call_serial += 1
-                serial = self._call_serial
-                # A call with nothing pending in the caller is a tail call:
-                # the caller's frame has no further use, so it is left rather
-                # than kept beneath the callee, and a tail-recursive loop
-                # runs in constant stack.
-                call_history: tuple[tuple[ComputationId, SourceOrigin], ...] | None = (
-                    (callee.id, current.origin),
-                )
-                if stack and isinstance(finished := stack[-1], _CallFrame):
-                    stack.pop()
-                    call_history = _replaced_call_history(
-                        finished.activation, callee.id, current.origin
-                    )
-                    if self.trace_hook is not None:
-                        self._emit_trace(
-                            "call.returned",
-                            {
-                                "computation": finished.activation.name,
-                                "serial": finished.activation.serial,
-                                "tail": True,
-                            },
-                        )
-                    caller_environment = Scope.of(finished.environment)
-                else:
-                    caller_environment = env
-                    if (
-                        stack
-                        and isinstance(restored := stack[-1], _RestoredTraceAddresses)
-                        and restored.previous is not None
-                    ):
-                        call_history = _replaced_call_history(
-                            restored.previous, callee.id, current.origin
-                        )
-                if self.trace_hook is not None:
-                    self._emit_trace(
-                        "call.entered",
-                        {
-                            "computation": callee.name,
-                            "callee": str(callee.id),
-                            "serial": serial,
-                            "site": str(current.origin.site_id()),
-                        },
-                    )
-                stack.append(
-                    _CallFrame(
-                        activation=_CallActivation(
-                            callee=callee.id,
-                            name=callee.name,
-                            serial=serial,
-                            call_history=call_history,
-                        ),
-                        environment=caller_environment,
-                    )
-                )
+                self._enter_call(callee.id, callee.name, current.origin, env, stack)
                 env = Scope(zip(parameters, arguments, strict=True))
                 current = body
+                continue
+            if isinstance(current, Apply):
+                closure = self._value(current.function, env)
+                if not isinstance(closure, RuntimeClosure):
+                    raise EvaluationError(
+                        "an application met a value that is not a function"
+                    )
+                argument = self._value(current.argument, env)
+                self._enter_call(
+                    closure.function.code,
+                    closure.function.name,
+                    current.origin,
+                    env,
+                    stack,
+                )
+                env = closure.bindings().bind(closure.function.parameter, argument)
+                current = closure.function.body
+                continue
+            if isinstance(current, VariantCase):
+                variant = self._variant(current.scrutinee, env)
+                chosen = next(
+                    (
+                        branch
+                        for branch in current.branches
+                        if branch.label == variant.label
+                    ),
+                    None,
+                )
+                if chosen is not None:
+                    env = env.bind(chosen.binder, variant.payload)
+                    current = chosen.body
+                    continue
+                if current.rest is None:
+                    raise EvaluationError(
+                        f"no variant case branch for alternative {variant.label!r}"
+                    )
+                env = env.bind(current.rest.binder, variant)
+                current = current.rest.body
+                continue
+            if isinstance(current, VariantSplit):
+                variant = self._variant(current.scrutinee, env)
+                side = (
+                    current.left
+                    if variant.label in _row_labels(current.left.binder.type)
+                    else current.right
+                )
+                if variant.label not in _row_labels(side.binder.type):
+                    raise EvaluationError(
+                        f"alternative {variant.label!r} is in neither part of a split"
+                    )
+                env = env.bind(side.binder, variant)
+                current = side.body
+                continue
+            if isinstance(current, LetRec):
+                env = env.extend(
+                    (
+                        binding.binder,
+                        RuntimeClosure(
+                            function=binding.function,
+                            environment=env,
+                            group=current.bindings,
+                        ),
+                    )
+                    for binding in current.bindings
+                )
+                current = current.body
                 continue
             if isinstance(current, NewInstance):
                 self._instance_serial += 1
@@ -3930,6 +4190,87 @@ class Evaluator:
                     continue
                 return outcome
             raise TypeError(f"unsupported QIEC computation {type(current).__name__}")
+
+    def _enter_call(
+        self,
+        callee: ComputationId,
+        name: str,
+        origin: SourceOrigin,
+        env: Scope[Local, HeldValue],
+        stack: list[_Frame],
+    ) -> None:
+        """Push the frame of a call, giving it its address.
+
+        A call of a named computation and an application of a function
+        value both enter through here, so the two allocate addresses in
+        one sequence.
+
+        Parameters
+        ----------
+        callee : ComputationId
+            The identity of the code entered.
+        name : str
+            Its display name, which the address carries.
+        origin : SourceOrigin
+            The call site.
+        env : Scope[Local, HeldValue]
+            The caller's bindings.
+        stack : list[_Frame]
+            The machine stack, extended in place.
+        """
+        self._call_serial += 1
+        serial = self._call_serial
+        # A call with nothing pending in the caller is a tail call: the
+        # caller's frame has no further use, so it is left rather than
+        # kept beneath the callee, and a tail-recursive loop runs in
+        # constant stack.
+        call_history: tuple[tuple[ComputationId, SourceOrigin], ...] | None = (
+            (callee, origin),
+        )
+        if stack and isinstance(finished := stack[-1], _CallFrame):
+            stack.pop()
+            call_history = _replaced_call_history(finished.activation, callee, origin)
+            if self.trace_hook is not None:
+                self._emit_trace(
+                    "call.returned",
+                    {
+                        "computation": finished.activation.name,
+                        "serial": finished.activation.serial,
+                        "tail": True,
+                    },
+                )
+            caller_environment: Mapping[Local, HeldValue] = Scope.of(
+                finished.environment
+            )
+        else:
+            caller_environment = env
+            if (
+                stack
+                and isinstance(restored := stack[-1], _RestoredTraceAddresses)
+                and restored.previous is not None
+            ):
+                call_history = _replaced_call_history(restored.previous, callee, origin)
+        if self.trace_hook is not None:
+            self._emit_trace(
+                "call.entered",
+                {
+                    "computation": name,
+                    "callee": str(callee),
+                    "serial": serial,
+                    "site": str(origin.site_id()),
+                },
+            )
+        stack.append(
+            _CallFrame(
+                activation=_CallActivation(
+                    callee=callee,
+                    name=name,
+                    serial=serial,
+                    call_history=call_history,
+                ),
+                environment=caller_environment,
+            )
+        )
 
     def _validate_parameters(
         self, definition: HandlerDef, arguments: tuple[HeldValue, ...]

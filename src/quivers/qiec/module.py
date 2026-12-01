@@ -13,6 +13,7 @@ import didactic.api as dx
 
 from collections.abc import Mapping
 from functools import lru_cache
+from typing import get_args
 
 from quivers.qiec.checking import (
     ComputationSignature,
@@ -58,8 +59,13 @@ from quivers.qiec.kinds import (
     UserIndexSort,
     validate_telescope,
 )
+from quivers.qiec.rows import RowPredicate, RowTheory, row_of
 from quivers.qiec.terms import (
     ApplyPure,
+    Lambda,
+    LetRec,
+    VariantCase,
+    VariantSplit,
     Bind,
     Call,
     CallAddress,
@@ -77,8 +83,14 @@ from quivers.qiec.terms import (
 from quivers.qiec.types import (
     EffectRef,
     EffectVariable,
+    FunctionType,
     IndexVariable,
+    RecordType,
+    TypeApplication,
+    TypeExpr,
+    TypeRow,
     TypeVariable,
+    VariantType,
     render_static,
 )
 
@@ -140,6 +152,9 @@ class NamedComputation(QiecModel):
         The result type and effect row at the named calling boundary.
     origin
         Where the computation was declared.
+    predicates
+        The row predicates the computation assumes over its row binders:
+        its body may rely on them, and each call must entail them.
     """
 
     id: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -149,6 +164,9 @@ class NamedComputation(QiecModel):
     body: Computation = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     type: ComputationType = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     origin: SourceOrigin = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    predicates: tuple[RowPredicate, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
     @dx.model_validator()
     def _validate_record(self) -> None:
@@ -403,6 +421,20 @@ def _children(node: object) -> tuple[object, ...]:
     return ()
 
 
+_COMPUTATION_TERMS: tuple[type[QiecModel], ...] = get_args(Computation.__value__)
+"""Computation classes a value search does not enter."""
+
+_STATIC_TERMS: tuple[type[QiecModel], ...] = (
+    *get_args(TypeExpr.__value__),
+    TypeRow,
+    EffectRow,
+)
+"""Type classes a value search does not enter."""
+
+_UNSEARCHED: tuple[type[QiecModel], ...] = (*_COMPUTATION_TERMS, *_STATIC_TERMS)
+"""Every class a value search stops at."""
+
+
 @lru_cache(maxsize=512)
 def _return_observes_address(handler: HandlerDef) -> bool:
     """Whether the authored return can execute another computation with a trace.
@@ -429,6 +461,73 @@ def _return_observes_address(handler: HandlerDef) -> bool:
     return False
 
 
+def _value_functions(term: object) -> tuple[Computation, ...]:
+    """The bodies of the function values written in a term's values.
+
+    Parameters
+    ----------
+    term : object
+        A computation or value, whose value positions are searched.
+
+    Returns
+    -------
+    tuple[Computation, ...]
+        The body of every function value found, outermost first; the
+        bodies themselves are not searched.
+    """
+    found: list[Computation] = []
+    pending: list[object] = list(_children(term))
+    while pending:
+        item = pending.pop()
+        if isinstance(item, Lambda):
+            found.append(item.body)
+        elif isinstance(item, tuple):
+            pending.extend(item)
+        elif isinstance(item, QiecModel) and not isinstance(item, _UNSEARCHED):
+            pending.extend(_children(item))
+    return tuple(found)
+
+
+def _structural_children(term: Computation) -> tuple[Computation, ...]:
+    """The computations a computation contains, function bodies included.
+
+    Parameters
+    ----------
+    term : Computation
+        The computation.
+
+    Returns
+    -------
+    tuple[Computation, ...]
+        Its immediate subcomputations, followed by the bodies of the
+        function values it builds.
+    """
+    if isinstance(term, Bind):
+        nested: tuple[Computation, ...] = (term.first, term.then)
+    elif isinstance(term, Handle):
+        nested = (term.computation,)
+    elif isinstance(term, Case):
+        nested = tuple(branch.body for branch in term.branches)
+    elif isinstance(term, If):
+        nested = (term.then, term.otherwise)
+    elif isinstance(term, NewInstance | WithTraceAddresses):
+        nested = (term.body,)
+    elif isinstance(term, VariantCase):
+        nested = tuple(branch.body for branch in term.branches) + (
+            () if term.rest is None else (term.rest.body,)
+        )
+    elif isinstance(term, VariantSplit):
+        nested = (term.left.body, term.right.body)
+    elif isinstance(term, LetRec):
+        nested = (
+            *(binding.function.body for binding in term.bindings),
+            term.body,
+        )
+    else:
+        nested = ()
+    return (*nested, *_value_functions(term))
+
+
 def called_computations(body: Computation) -> frozenset[ComputationId]:
     """The computations a body calls, directly.
 
@@ -448,18 +547,7 @@ def called_computations(body: Computation) -> frozenset[ComputationId]:
         term = pending.pop()
         if isinstance(term, Call | ApplyPure):
             found.add(term.callee)
-        elif isinstance(term, Bind):
-            pending.append(term.then)
-            pending.append(term.first)
-        elif isinstance(term, Handle):
-            pending.append(term.computation)
-        elif isinstance(term, Case):
-            pending.extend(branch.body for branch in term.branches)
-        elif isinstance(term, If):
-            pending.append(term.otherwise)
-            pending.append(term.then)
-        elif isinstance(term, NewInstance | WithTraceAddresses):
-            pending.append(term.body)
+        pending.extend(_structural_children(term))
     return frozenset(found)
 
 
@@ -482,17 +570,7 @@ def installed_handlers(body: Computation) -> frozenset[HandlerId]:
         term = pending.pop()
         if isinstance(term, Handle):
             found.add(term.handler)
-            pending.append(term.computation)
-        elif isinstance(term, Bind):
-            pending.append(term.then)
-            pending.append(term.first)
-        elif isinstance(term, Case):
-            pending.extend(branch.body for branch in term.branches)
-        elif isinstance(term, If):
-            pending.append(term.otherwise)
-            pending.append(term.then)
-        elif isinstance(term, NewInstance | WithTraceAddresses):
-            pending.append(term.body)
+        pending.extend(_structural_children(term))
     return frozenset(found)
 
 
@@ -754,6 +832,7 @@ def validate_module(module: QiecModule) -> KernelRegistry:
                 ),
                 result=computation.type.result,
                 effects=computation.type.effects,
+                predicates=computation.predicates,
             )
         )
     for handler in module.handlers:
@@ -974,10 +1053,64 @@ def _infer_named_body(
     ComputationType
         The inferred result and outstanding effect row.
     """
-    context = CheckContext()
+    context = CheckContext().with_rows(signature_row_theory(computation))
     for parameter in computation.parameters:
         context = context.extend(parameter)
     return infer_computation(computation.body, registry, context)
+
+
+def _rows_in(type_: TypeExpr) -> tuple[TypeRow, ...]:
+    """Every row written in a type, at any depth.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The type.
+
+    Returns
+    -------
+    tuple[TypeRow, ...]
+        The rows of its record and variant types, outermost first.
+    """
+    found: list[TypeRow] = []
+    pending: list[object] = [type_]
+    while pending:
+        item = pending.pop()
+        row = row_of(item) if isinstance(item, RecordType | VariantType) else None
+        if row is not None:
+            found.append(row)
+            pending.extend(field.type for field in row.fields)
+        elif isinstance(item, FunctionType):
+            pending.extend((item.parameter, item.result))
+        elif isinstance(item, TypeApplication):
+            pending.extend(item.arguments)
+    return tuple(found)
+
+
+def signature_row_theory(computation: NamedComputation) -> RowTheory:
+    """The row theory a computation's body is checked under.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The computation.
+
+    Returns
+    -------
+    RowTheory
+        Its stated predicates, and the absences its parameter and result
+        types prove: a parameter of type ``{a : T | r}`` proves that
+        ``r`` lacks ``a``.
+    """
+    rows = [
+        row
+        for type_ in (
+            *(parameter.type for parameter in computation.parameters),
+            computation.type.result,
+        )
+        for row in _rows_in(type_)
+    ]
+    return RowTheory().extended(computation.predicates, rows)
 
 
 def computation_type_conforms(

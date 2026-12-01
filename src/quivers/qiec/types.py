@@ -13,10 +13,14 @@ from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
 import didactic.api as dx
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from quivers.qiec.identifiers import EffectId, StaticVariableId, TypeId
+
+if TYPE_CHECKING:
+    from quivers.qiec.effects import EffectRow
 from quivers.qiec.kinds import (
+    DATA_ROW,
     EFFECT,
     NAT,
     TYPE,
@@ -445,11 +449,12 @@ class TypeApplication(QiecModel):
 
 
 class FunctionType(QiecModel):
-    """A pure function type.
+    """The type of a function value, with the row its application performs.
 
-    Effectful codomains are represented explicitly by
-    :class:`quivers.qiec.effects.ComputationType`, keeping the value and
-    computation strata separate.
+    A function value is a closure: building one performs nothing, and
+    applying one runs its body, which may request the instances of
+    ``effects``. The value stratum stays first order in the sense that
+    applying is a computation, never a value.
 
     Parameters
     ----------
@@ -457,12 +462,16 @@ class FunctionType(QiecModel):
         The argument type.
     result
         The result type.
+    effects
+        The effect row an application of the function may perform; the
+        empty row for a pure function.
     tag
         The serialization discriminator; always ``"function_type"``.
     """
 
     parameter: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     result: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    effects: EffectRow = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     tag: Literal["function_type"] = "function_type"
 
 
@@ -487,8 +496,182 @@ class EqualityType(QiecModel):
     tag: Literal["equality_type"] = "equality_type"
 
 
-type TypeExpr = TypeVariable | TypeApplication | FunctionType | EqualityType
-"""A type: a variable, a constructor application, a function type, or an equality."""
+class RowField(QiecModel):
+    """One labelled entry of a row of types.
+
+    Parameters
+    ----------
+    label
+        The entry's label, unique within its row.
+    type
+        The type the label carries: a field's type in a record, an
+        alternative's payload type in a variant.
+    """
+
+    label: str
+    type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Reject an empty label.
+
+        Raises
+        ------
+        ValueError
+            If the label is empty.
+        """
+        if not self.label:
+            raise ValueError("a row label cannot be empty")
+
+
+class TypeRow(QiecModel):
+    """A finite map from labels to types, closed or open in a row variable.
+
+    Labels are unique: a row is a set of labelled types, not a list with
+    shadowing, so ``{a : Int | r}`` asserts that ``r`` has no ``a``.
+    Fields are sorted by label at construction, which makes equality
+    insensitive to the order a row is written in and fixes the canonical
+    field order every first-order encoding uses.
+
+    Parameters
+    ----------
+    fields
+        The explicit entries, in any order.
+    tail
+        A variable of the data-row kind standing for further entries, or
+        ``None`` for a closed row.
+    tag
+        The serialization discriminator; always ``"type_row"``.
+    """
+
+    fields: tuple[RowField, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    tail: TypeVariable | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    tag: Literal["type_row"] = "type_row"
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Sort the fields and reject a malformed row.
+
+        Raises
+        ------
+        ValueError
+            If a label repeats, or the tail is not a row variable.
+        """
+        ordered = tuple(sorted(self.fields, key=lambda field: field.label))
+        labels = [field.label for field in ordered]
+        if len(set(labels)) != len(labels):
+            repeated = sorted({label for label in labels if labels.count(label) > 1})
+            raise ValueError(f"a row repeats the label(s) {repeated}")
+        if self.tail is not None and self.tail.kind != DATA_ROW:
+            raise ValueError("the tail of a row must be a variable of kind Row")
+        self._normalize_field("fields", ordered)
+
+    @property
+    def labels(self) -> tuple[str, ...]:
+        """The explicit labels, in canonical order.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The sorted labels of the explicit fields.
+        """
+        return tuple(field.label for field in self.fields)
+
+    @property
+    def closed(self) -> bool:
+        """Whether the row has no tail.
+
+        Returns
+        -------
+        bool
+            True for a closed row, whose labels are exactly its fields.
+        """
+        return self.tail is None
+
+    def lookup(self, label: str) -> TypeExpr | None:
+        """The type an explicit label carries.
+
+        Parameters
+        ----------
+        label : str
+            The label to resolve.
+
+        Returns
+        -------
+        TypeExpr or None
+            The type, or None when no explicit field has the label. The
+            tail is not consulted.
+        """
+        return next((field.type for field in self.fields if field.label == label), None)
+
+    def position(self, label: str) -> int:
+        """The canonical position of an explicit label.
+
+        Parameters
+        ----------
+        label : str
+            The label to locate.
+
+        Returns
+        -------
+        int
+            Its zero-based position among the sorted explicit labels,
+            which is its offset in a closed row's first-order encoding.
+
+        Raises
+        ------
+        KeyError
+            If no explicit field has the label.
+        """
+        try:
+            return self.labels.index(label)
+        except ValueError as error:
+            raise KeyError(label) from error
+
+
+class RecordType(QiecModel):
+    """The type of records whose fields are the entries of a row.
+
+    Parameters
+    ----------
+    row
+        The fields: one value of each labelled type.
+    tag
+        The serialization discriminator; always ``"record_type"``.
+    """
+
+    row: TypeRow = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["record_type"] = "record_type"
+
+
+class VariantType(QiecModel):
+    """The type of variants whose alternatives are the entries of a row.
+
+    Parameters
+    ----------
+    row
+        The alternatives: a value is one label with a payload of its type.
+    tag
+        The serialization discriminator; always ``"variant_type"``.
+    """
+
+    row: TypeRow = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["variant_type"] = "variant_type"
+
+
+type TypeExpr = (
+    TypeVariable
+    | TypeApplication
+    | FunctionType
+    | EqualityType
+    | RecordType
+    | VariantType
+)
+"""A type: a variable, an application, a function, an equality, a record, or a variant."""
 
 
 class EffectVariable(QiecModel):
@@ -557,8 +740,8 @@ class EffectRef(QiecModel):
         return self._comparison_key(self.id, self.arguments)
 
 
-type StaticArgument = TypeExpr | IndexTerm | EffectRef | EffectVariable
-"""Anything a telescope binder may be instantiated at: a type, an index, or an effect."""
+type StaticArgument = TypeExpr | TypeRow | IndexTerm | EffectRef | EffectVariable
+"""Anything a telescope binder may be instantiated at: a type, a row, an index, or an effect."""
 
 
 UNIT = TypeApplication(constructor=TypeConstructorRef.builtin("Unit"))
@@ -630,7 +813,11 @@ def static_kind(term: StaticArgument) -> Kind:
         return EFFECT
     if isinstance(term, TypeVariable):
         return term.kind
-    if isinstance(term, (TypeApplication, FunctionType, EqualityType)):
+    if isinstance(term, TypeRow):
+        return DATA_ROW
+    if isinstance(
+        term, (TypeApplication, FunctionType, EqualityType, RecordType, VariantType)
+    ):
         return TYPE
     raise TypeError("index terms have a sort, not a QIEC kind")
 
@@ -717,6 +904,17 @@ def validate_static_argument(term: StaticArgument) -> None:
             raise TypeError("function parameter must have Type kind")
         if static_kind(term.result) != TYPE:
             raise TypeError("function result must have Type kind")
+        for entry in term.effects.entries:
+            validate_static_argument(entry.effect)
+        return
+    if isinstance(term, RecordType | VariantType):
+        validate_static_argument(term.row)
+        return
+    if isinstance(term, TypeRow):
+        for field in term.fields:
+            validate_static_argument(field.type)
+            if static_kind(field.type) != TYPE:
+                raise TypeError(f"row label {field.label!r} must carry a type")
         return
     if isinstance(term, EqualityType):
         validate_static_argument(term.left)
@@ -768,7 +966,7 @@ def check_static_arguments(
     telescope: Telescope,
     arguments: tuple[StaticArgument, ...],
 ) -> tuple[
-    tuple[tuple[str, TypeExpr], ...],
+    tuple[tuple[str, TypeExpr | TypeRow], ...],
     tuple[tuple[str, IndexTerm], ...],
     tuple[tuple[str, EffectRef | EffectVariable], ...],
 ]:
@@ -783,9 +981,9 @@ def check_static_arguments(
 
     Returns
     -------
-    tuple[tuple[tuple[str, TypeExpr], ...], tuple[tuple[str, IndexTerm], ...], tuple[tuple[str, EffectRef | EffectVariable], ...]]
-        The type, index, and effect bindings the arguments make, each
-        paired with its binder's name, in telescope order.
+    tuple[tuple[tuple[str, TypeExpr | TypeRow], ...], tuple[tuple[str, IndexTerm], ...], tuple[tuple[str, EffectRef | EffectVariable], ...]]
+        The type and row, index, and effect bindings the arguments make,
+        each paired with its binder's name, in telescope order.
 
     Raises
     ------
@@ -802,7 +1000,7 @@ def check_static_arguments(
             f"expected {len(telescope)} static arguments, got {len(arguments)}"
         )
 
-    types: list[tuple[str, TypeExpr]] = []
+    types: list[tuple[str, TypeExpr | TypeRow]] = []
     indices: list[tuple[str, IndexTerm]] = []
     effects: list[tuple[str, EffectRef | EffectVariable]] = []
     for binder, argument in zip(telescope, arguments, strict=True):
@@ -810,7 +1008,15 @@ def check_static_arguments(
         if isinstance(binder, TypeBinder):
             if not isinstance(
                 argument,
-                (TypeVariable, TypeApplication, FunctionType, EqualityType),
+                (
+                    TypeVariable,
+                    TypeApplication,
+                    FunctionType,
+                    EqualityType,
+                    RecordType,
+                    VariantType,
+                    TypeRow,
+                ),
             ):
                 raise TypeError(f"{binder.name!r} expects a type argument")
             if static_kind(argument) != binder.kind:
@@ -898,10 +1104,65 @@ def render_static(term: StaticArgument) -> str:
             rendered += f"({', '.join(shapes)})"
         return rendered
     if isinstance(term, FunctionType):
-        return f"{render_static(term.parameter)} -> {render_static(term.result)}"
+        rendered = f"{render_static(term.parameter)} -> {render_static(term.result)}"
+        if term.effects.entries or term.effects.tail is not None:
+            rendered += " !{" + render_row_entries(term.effects) + "}"
+        return rendered
+    if isinstance(term, TypeRow):
+        return render_row_fields(term, ", ")
+    if isinstance(term, RecordType):
+        return "{" + render_row_fields(term.row, ", ") + "}"
+    if isinstance(term, VariantType):
+        return "<" + render_row_fields(term.row, ", ") + ">"
     if isinstance(term, EqualityType):
         return f"{render_static(term.left)} ~ {render_static(term.right)}"
     raise TypeError(f"not a static term: {term!r}")
+
+
+def render_row_entries(row: EffectRow) -> str:
+    """Render an effect row's instances and tail without delimiters.
+
+    Parameters
+    ----------
+    row : EffectRow
+        The row to render.
+
+    Returns
+    -------
+    str
+        Each instance's stable identifier, then ``| tail`` for an open row.
+    """
+    entries = ", ".join(str(entry.instance) for entry in row.entries)
+    if row.tail is None:
+        return entries
+    return f"{entries} | {row.tail.name}" if entries else f"| {row.tail.name}"
+
+
+def render_row_fields(row: TypeRow, separator: str) -> str:
+    """Render a row's entries and tail without delimiters.
+
+    Parameters
+    ----------
+    row : TypeRow
+        The row to render.
+    separator : str
+        What separates two entries.
+
+    Returns
+    -------
+    str
+        ``label : type`` per entry in canonical order, then ``| tail`` for
+        an open row; a ``Unit`` payload is written as the bare label.
+    """
+    entries = separator.join(
+        field.label
+        if field.type == UNIT
+        else f"{field.label} : {render_static(field.type)}"
+        for field in row.fields
+    )
+    if row.tail is None:
+        return entries
+    return f"{entries} | {row.tail.name}" if entries else f"| {row.tail.name}"
 
 
 __all__ = [
@@ -919,18 +1180,40 @@ __all__ = [
     "IndexTerm",
     "IndexVariable",
     "REAL",
+    "RecordType",
+    "RowField",
     "STRING",
     "ShapeIndex",
     "StaticArgument",
     "TypeApplication",
     "TypeConstructorRef",
     "TypeExpr",
+    "TypeRow",
     "TypeVariable",
     "UNIT",
+    "VariantType",
     "check_static_arguments",
     "index_sort",
     "product_type",
+    "bind_effect_rows",
+    "render_row_entries",
+    "render_row_fields",
     "render_static",
     "static_kind",
     "validate_static_argument",
 ]
+
+
+def bind_effect_rows(row_class: type[EffectRow]) -> None:
+    """Make the forward reference to the effect row resolvable.
+
+    The effect calculus imports this module, so the row a function type
+    carries is named here by a forward reference, which
+    :mod:`quivers.qiec.effects` resolves once it has defined the class.
+
+    Parameters
+    ----------
+    row_class : type[EffectRow]
+        The effect-row record class.
+    """
+    globals()["EffectRow"] = row_class

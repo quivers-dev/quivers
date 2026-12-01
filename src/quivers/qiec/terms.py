@@ -827,6 +827,196 @@ class LogDensity(QiecModel):
     tag: Literal["log_density"] = "log_density"
 
 
+class RecordFieldValue(QiecModel):
+    """One labelled field of a record value.
+
+    Parameters
+    ----------
+    label
+        The field's label.
+    value
+        The field's value.
+    """
+
+    label: str
+    value: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+class RecordValue(QiecModel):
+    """A record built from one value per label.
+
+    Parameters
+    ----------
+    fields
+        The fields, in any order; normalized to canonical label order,
+        which is also their evaluation order.
+    result_type
+        The closed record type of the fields.
+    tag
+        The serialization discriminator; always ``"record_value"``.
+    """
+
+    fields: tuple[RecordFieldValue, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["record_value"] = "record_value"
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Sort the fields by label and reject a repeated label.
+
+        Raises
+        ------
+        ValueError
+            If a label repeats.
+        """
+        ordered = tuple(sorted(self.fields, key=lambda field: field.label))
+        labels = [field.label for field in ordered]
+        if len(set(labels)) != len(labels):
+            raise ValueError("a record value repeats a label")
+        self._normalize_field("fields", ordered)
+
+
+class FieldProjection(QiecModel):
+    """The value of one field of a record.
+
+    Parameters
+    ----------
+    record
+        The record.
+    label
+        The field read.
+    result_type
+        The field's type.
+    tag
+        The serialization discriminator; always ``"field_projection"``.
+    """
+
+    record: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    label: str
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["field_projection"] = "field_projection"
+
+
+class RecordRestriction(QiecModel):
+    """A record cut down to the fields of a contained row.
+
+    Parameters
+    ----------
+    record
+        The record.
+    result_type
+        The record type of the fields kept; its row must be contained in
+        the record's row.
+    tag
+        The serialization discriminator; always ``"record_restriction"``.
+    """
+
+    record: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["record_restriction"] = "record_restriction"
+
+
+class RecordConcat(QiecModel):
+    """The record of all fields of two records with disjoint rows.
+
+    Parameters
+    ----------
+    left, right
+        The two records; their rows must combine into the result's row.
+    result_type
+        The record type of the combined row.
+    tag
+        The serialization discriminator; always ``"record_concat"``.
+    """
+
+    left: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    right: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["record_concat"] = "record_concat"
+
+
+class VariantInjection(QiecModel):
+    """A variant value: one label with its payload.
+
+    Parameters
+    ----------
+    label
+        The alternative chosen.
+    payload
+        The value the alternative carries; ``unit`` for an alternative
+        without one.
+    result_type
+        The variant type, whose row must contain the label at the
+        payload's type.
+    tag
+        The serialization discriminator; always ``"variant_injection"``.
+    """
+
+    label: str
+    payload: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["variant_injection"] = "variant_injection"
+
+
+class VariantEmbed(QiecModel):
+    """A variant seen at a variant type of a containing row.
+
+    Parameters
+    ----------
+    variant
+        The variant.
+    result_type
+        The wider variant type; the variant's row must be contained in
+        its row.
+    tag
+        The serialization discriminator; always ``"variant_embed"``.
+    """
+
+    variant: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["variant_embed"] = "variant_embed"
+
+
+class Lambda(QiecModel):
+    """A function value: a closure over the locals in scope.
+
+    Building a closure performs nothing. Applying it runs ``body`` with
+    the captured locals and the argument bound, as a call of the closure's
+    code: the application has a call address under ``name``, like a call
+    of a named computation, so specialization and defunctionalization can
+    replace it by a call of a generated computation with the same address.
+
+    Parameters
+    ----------
+    code
+        The stable identity of the closure's code, from its source site.
+    name
+        The code's display name: a local definition's name, or a name
+        derived from the source position of an anonymous function.
+    parameter
+        The local the argument is bound to.
+    body
+        The computation an application runs.
+    result_type
+        The function type: the parameter's type, the body's result type,
+        and the row the body may perform.
+    origin
+        Where the function was written.
+    tag
+        The serialization discriminator; always ``"lambda"``.
+    """
+
+    code: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    name: str
+    parameter: Local = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    body: Computation = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    origin: SourceOrigin = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["lambda"] = "lambda"
+
+
 type Value = (
     Var
     | LiteralValue
@@ -856,6 +1046,13 @@ type Value = (
     | Comprehension
     | ConditionalValue
     | LetValue
+    | RecordValue
+    | FieldProjection
+    | RecordRestriction
+    | RecordConcat
+    | VariantInjection
+    | VariantEmbed
+    | Lambda
 )
 """A value term: every pure, effect-free term a computation may mention."""
 
@@ -1273,6 +1470,148 @@ class If(QiecModel):
     tag: Literal["if"] = "if"
 
 
+class Apply(QiecModel):
+    """Application of a function value.
+
+    Parameters
+    ----------
+    function
+        The function value.
+    argument
+        The argument, at the function's parameter type.
+    result_type
+        The function's result type.
+    effects
+        The function's effect row, which the application performs.
+    origin
+        The application's source location.
+    tag
+        The serialization discriminator; always ``"apply"``.
+    """
+
+    function: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    argument: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    effects: EffectRow = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    origin: SourceOrigin = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["apply"] = "apply"
+
+
+class VariantBranch(QiecModel):
+    """One alternative of a variant case.
+
+    Parameters
+    ----------
+    label
+        The alternative matched.
+    binder
+        The local its payload is bound to.
+    body
+        The computation run when the alternative is selected.
+    """
+
+    label: str
+    binder: Local = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    body: Computation = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+class VariantRest(QiecModel):
+    """The branch of a variant case that receives a remaining variant.
+
+    Parameters
+    ----------
+    binder
+        The local the remaining variant is bound to, at the variant type
+        of the alternatives the other branches do not name.
+    body
+        The computation run when such an alternative is selected.
+    """
+
+    binder: Local = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    body: Computation = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+class VariantCase(QiecModel):
+    """Case analysis on the alternative of a variant.
+
+    Parameters
+    ----------
+    scrutinee
+        The variant analyzed.
+    branches
+        One branch per named alternative.
+    rest
+        The branch for every other alternative, or ``None`` when the
+        branches cover a closed row.
+    tag
+        The serialization discriminator; always ``"variant_case"``.
+    """
+
+    scrutinee: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    branches: tuple[VariantBranch, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    rest: VariantRest | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    tag: Literal["variant_case"] = "variant_case"
+
+
+class VariantSplit(QiecModel):
+    """Branching on which of two disjoint parts a variant's alternative is in.
+
+    Parameters
+    ----------
+    scrutinee
+        The variant, whose row is the combination of the two parts.
+    left
+        The branch for an alternative of the left part, which receives the
+        variant at the left part's variant type.
+    right
+        The same for the right part.
+    tag
+        The serialization discriminator; always ``"variant_split"``.
+    """
+
+    scrutinee: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    left: VariantRest = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    right: VariantRest = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["variant_split"] = "variant_split"
+
+
+class RecursiveBinding(QiecModel):
+    """One function of a group of local, mutually recursive definitions.
+
+    Parameters
+    ----------
+    binder
+        The local the function is bound to, at its function type.
+    function
+        The function, which may refer to every binder of its group.
+    """
+
+    binder: Local = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    function: Lambda = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+class LetRec(QiecModel):
+    """Local, mutually recursive function definitions scoped to a body.
+
+    Parameters
+    ----------
+    bindings
+        The definitions; each function's body has every binder in scope.
+    body
+        The computation the definitions are visible in.
+    tag
+        The serialization discriminator; always ``"let_rec"``.
+    """
+
+    bindings: tuple[RecursiveBinding, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    body: Computation = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["let_rec"] = "let_rec"
+
+
 type Computation = (
     Return
     | Bind
@@ -1288,12 +1627,17 @@ type Computation = (
     | WithTraceAddresses
     | Resume
     | NewInstance
+    | Apply
+    | VariantCase
+    | VariantSplit
+    | LetRec
 )
 """A computation term: every term that may perform effects or control flow."""
 
 
 __all__ = [
     "AffineMap",
+    "Apply",
     "ApplyPure",
     "AttachmentRef",
     "Bind",
@@ -1310,6 +1654,7 @@ __all__ = [
     "DirectedTreeLogPartition",
     "DppLogProb",
     "EvidenceValue",
+    "FieldProjection",
     "Gather",
     "Handle",
     "HandlerClauseAddress",
@@ -1317,7 +1662,9 @@ __all__ = [
     "If",
     "InstanceAddress",
     "KernelMatrix",
+    "Lambda",
     "LetBinding",
+    "LetRec",
     "LetValue",
     "LiteralData",
     "LiteralValue",
@@ -1329,6 +1676,11 @@ __all__ = [
     "PlateShape",
     "PrimitiveApplication",
     "Projection",
+    "RecordConcat",
+    "RecordFieldValue",
+    "RecordRestriction",
+    "RecordValue",
+    "RecursiveBinding",
     "Reduction",
     "ReductionOperator",
     "Resume",
@@ -1344,6 +1696,12 @@ __all__ = [
     "TupleValue",
     "Value",
     "Var",
+    "VariantBranch",
+    "VariantCase",
+    "VariantEmbed",
+    "VariantInjection",
+    "VariantRest",
+    "VariantSplit",
     "WeightSum",
     "WithTraceAddresses",
 ]

@@ -398,6 +398,27 @@ from quivers.stochastic.planning import (
     RuleJoin,
 )
 
+from quivers.qiec.kinds import DataRowKind
+from quivers.qiec.rows import RowCombination, RowContainment
+from quivers.qiec.terms import (
+    Apply,
+    FieldProjection,
+    Lambda,
+    LetRec,
+    RecordConcat,
+    RecordFieldValue,
+    RecordRestriction,
+    RecordValue,
+    RecursiveBinding,
+    VariantBranch,
+    VariantCase,
+    VariantEmbed,
+    VariantInjection,
+    VariantRest,
+    VariantSplit,
+)
+from quivers.qiec.types import RecordType, RowField, TypeRow, VariantType
+
 
 QIEC_WIRE_FORMAT = "qiec-json/v2"
 """The format tag every encoded document carries, checked on decoding."""
@@ -659,6 +680,29 @@ _NODE_CLASSES = (
     WithTraceAddresses,
     Resume,
     NewInstance,
+    # rows, records, variants, and functions
+    DataRowKind,
+    RowField,
+    TypeRow,
+    RecordType,
+    VariantType,
+    RowContainment,
+    RowCombination,
+    RecordFieldValue,
+    RecordValue,
+    FieldProjection,
+    RecordRestriction,
+    RecordConcat,
+    VariantInjection,
+    VariantEmbed,
+    Lambda,
+    Apply,
+    VariantBranch,
+    VariantRest,
+    VariantCase,
+    VariantSplit,
+    RecursiveBinding,
+    LetRec,
     # contract records
     Rational,
     Citation,

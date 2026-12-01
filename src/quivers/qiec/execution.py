@@ -31,7 +31,10 @@ from quivers.qiec.evaluator import (
     Evaluator,
     FuelExhaustedError,
     RuntimeAttachments,
+    RuntimeClosure,
     RuntimeConstructor,
+    RuntimeRecord,
+    RuntimeVariant,
     RuntimeClause,
     RuntimeHandler,
     RuntimeRequest,
@@ -119,6 +122,8 @@ from quivers.qiec.types import (
     TypeConstructorRef,
     TypeExpr,
     TypeVariable,
+    RecordType,
+    VariantType,
 )
 
 
@@ -2595,7 +2600,64 @@ def _core_validator(type_: TypeExpr) -> RuntimeValidator | None:
     if isinstance(type_, EqualityType):
         return lambda value: isinstance(value, Reflexivity | BranchGiven)
     if isinstance(type_, FunctionType):
-        return callable
+        return lambda value: isinstance(value, RuntimeClosure) or callable(value)
+    if isinstance(type_, RecordType | VariantType):
+        if not type_.row.closed:
+            return None
+        field_validators = {
+            field.label: _core_validator(field.type) for field in type_.row.fields
+        }
+        if isinstance(type_, RecordType):
+
+            def record(value: object) -> bool:
+                """Check a record's labels and each field's value.
+
+                Parameters
+                ----------
+                value
+                    The host value to check.
+
+                Returns
+                -------
+                bool
+                    Whether ``value`` is a record with exactly the row's
+                    labels whose every field passes its validator.
+                """
+                return (
+                    isinstance(value, RuntimeRecord)
+                    and value.labels == tuple(field_validators)
+                    and all(
+                        validator is None or validator(item) is not False
+                        for validator, item in zip(
+                            field_validators.values(), value.values, strict=True
+                        )
+                    )
+                )
+
+            return record
+
+        def variant(value: object) -> bool:
+            """Check a variant's alternative and its payload.
+
+            Parameters
+            ----------
+            value
+                The host value to check.
+
+            Returns
+            -------
+            bool
+                Whether ``value`` is a variant whose label is in the row
+                and whose payload passes that alternative's validator.
+            """
+            if not isinstance(value, RuntimeVariant):
+                return False
+            if value.label not in field_validators:
+                return False
+            validator = field_validators[value.label]
+            return validator is None or validator(value.payload) is not False
+
+        return variant
     if isinstance(type_, TypeVariable):
         return None
     return None

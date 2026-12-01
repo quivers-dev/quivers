@@ -21,6 +21,7 @@ from quivers.qiec.identifiers import (
 )
 from quivers.qiec.kinds import Telescope, validate_telescope
 from quivers.qiec.types import (
+    bind_effect_rows,
     EffectRef,
     StaticArgument,
     TypeExpr,
@@ -344,6 +345,8 @@ class EffectRow(QiecModel):
 
 EMPTY_ROW = EffectRow()
 """The row of a computation that performs no effects."""
+
+bind_effect_rows(EffectRow)
 
 
 class RowSubstitution(QiecModel):
