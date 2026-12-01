@@ -805,7 +805,22 @@ class _AxisElaboration:
                 f"{', '.join(sorted(_REDUCTIONS))}",
                 code="qiec-axis",
             )
-        reduced = len(authored.binders)
+        if len(authored.binders) > 1:
+            # Each reduction is associative and commutative over equally
+            # sized slices, so reducing over several binders is reducing
+            # over the first one the reduction over the rest; every kernel
+            # reduction then reads a vector.
+            return self._lower_reduction(
+                authored.with_(
+                    binders=authored.binders[:1],
+                    body=authored.with_(binders=authored.binders[1:]),
+                ),
+                scope,
+                context,
+                static_bindings,
+                path,
+            )
+        reduced = 1
         value, value_type = self._tabulate(
             authored.binders,
             authored.body,

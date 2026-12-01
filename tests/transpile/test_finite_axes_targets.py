@@ -1,0 +1,100 @@
+"""Every target renders or refuses a model indexed by a product of finite types.
+
+The model is indexed by ``Subject * Item``: a response tensor over both, a
+plate over each, and a computation tabulating over both. Targets receive
+positional arrays in the canonical layout, ``Item`` before ``Subject``, so
+the entry of subject ``Ann`` (position 0) and item ``I2`` (position 1) is
+``y[1, 0]`` on a zero-based target and ``y[2, 1]`` on a one-based one.
+"""
+
+from __future__ import annotations
+
+import json
+import pytest
+
+from quivers.dsl import Compiler, parse
+from quivers.transpile import (
+    UnsupportedConstruct,
+    available_targets,
+    index_map,
+    transpile,
+)
+
+SOURCE = """index Subject = Ann | Bo | Cy
+index Item = I1 | I2
+
+define predict(ability : Real[Subject], difficulty : Real[Item]) : Real[Subject, Item] !{} =
+    return for s : Subject, i : Item. ability[s] - difficulty[i]
+
+object Out : Real 1
+
+program irt(y : Real[Subject, Item]) : Subject -> Out
+    let ability : Subject <- sample Normal(loc=0.0, scale=1.0)
+    let difficulty : Item <- sample Normal(loc=0.0, scale=1.0)
+    let eta <- predict(ability, difficulty)
+    score fit = sum over s : Subject, i : Item. eta[s, i] * y[s, i]
+    return ability
+
+export irt
+"""
+
+RENDERED: dict[str, tuple[str, ...]] = {
+    "pyro": ('pyro.plate("Subject" ,3)', 'pyro.plate("Item" ,2)', "eta[1,0]*y[1,0]"),
+    "numpyro": (
+        'numpyro.plate("Subject" ,3)',
+        'numpyro.plate("Item" ,2)',
+        "eta[1,0]*y[1,0]",
+    ),
+    "pymc": ('"Subject" :np.arange(3)', 'dims=("Subject" ,)', "eta[1,0]*y[1,0]"),
+    "edward2": ("eta[1,0]*y[1,0]", "eta[0,2]*y[0,2]"),
+    "webppl": ("eta[1][0]*y[1][0]", "eta[0][2]*y[0][2]"),
+    "turing": ("filldist(Normal(0, 1) , 3)", "eta[2,1] .* y[2,1]"),
+    "gen": ("for m_Subject in 1:3", "for m_Item in 1:2"),
+    "church": ("(iota 3)", "(iota 2)", "(list-ref(list-ref y "),
+}
+"""Each rendering target, with text its program must contain."""
+
+REFUSED: dict[str, str] = {
+    "stan": "requires the `comprehension` QIEC capability",
+    "bugs": "BUGS is a graph language",
+    "jags": "JAGS is a graph language",
+}
+"""Each refusing target, with the declared capability its refusal names."""
+
+
+def test_every_target_is_covered() -> None:
+    assert set(RENDERED) | set(REFUSED) == set(available_targets())
+
+
+@pytest.mark.parametrize("target", sorted(RENDERED))
+def test_a_target_renders_plates_and_the_canonical_layout(target: str) -> None:
+    rendered = transpile(parse(SOURCE), target=target).decode()
+    for fragment in RENDERED[target]:
+        assert fragment in rendered
+
+
+@pytest.mark.parametrize("target", sorted(REFUSED))
+def test_a_target_refuses_by_a_declared_capability(target: str) -> None:
+    with pytest.raises(UnsupportedConstruct, match=REFUSED[target]):
+        transpile(parse(SOURCE), target=target)
+
+
+def test_the_index_map_gives_the_layout_targets_read() -> None:
+    layout = json.loads(index_map(Compiler(parse(SOURCE)).qiec_module).to_json())
+    response = next(
+        item
+        for item in layout["parameters"]
+        if item["entry"] == "irt" and item["parameter"] == "y"
+    )
+    assert response["type"] == "Real[Item, Subject]"
+    assert response["axes"] == [
+        {"name": "Item", "extent": 2, "coordinates": ["I1", "I2"], "named": True},
+        {
+            "name": "Subject",
+            "extent": 3,
+            "coordinates": ["Ann", "Bo", "Cy"],
+            "named": True,
+        },
+    ]
+    predict = [item for item in layout["parameters"] if item["entry"] == "predict"]
+    assert [item["parameter"] for item in predict] == ["ability", "difficulty"]

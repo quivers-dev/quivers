@@ -1198,7 +1198,9 @@ class GenRenderer(RendererBase):
         assert_no_dropped_param_map(ir, self.target)
         proto = self.target_protocol()
         sb = proto.schema()
-        gx = _GenCtx(sb=sb, cards={}, morphisms={}, name_plates=name_plate_map(ir))
+        gx = _GenCtx(
+            sb=sb, cards=dict(ir.cards), morphisms={}, name_plates=name_plate_map(ir)
+        )
 
         _harvest_cards(ir, gx)
         gx = gx.with_(

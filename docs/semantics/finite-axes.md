@@ -44,9 +44,8 @@ at positions $(e_{T_1}^{-1}(t_1), \dots, e_{T_k}^{-1}(t_k))$.
 
 Because a dimension carries its axis, every operation on shapes keeps axis names: slicing off a
 leading axis, the extent of a comprehension, the broadcast shape of a primitive applied to equally
-shaped tensors, and the size of a plate. A computation generic in an extent $n$, with a parameter
-of type $E[\mathrm{Fin}\ n]$, accepts a tensor over any axis of $n$ elements and returns its axis
-in the result.
+shaped tensors, and the size of a plate. A static extent argument is an extent, not an axis, so a computation over
+$E[\mathrm{Fin}\ n]$ instantiated at $n = |T|$ takes a positional tensor and refuses one over $T$.
 
 ## 3. Tabulation, selection, and reduction
 
@@ -73,7 +72,9 @@ for an `Int`). Elaboration produces the kernel's existing terms:
   `Unit`, products, and records. A family or variant value is read only by a case analysis, so
   selecting by a run-time one is refused.
 - `op over w : T. e` tabulates $e$ over $w$ and applies the kernel
-  [`Reduction`][quivers.qiec.terms.Reduction] `op` to each slice over $w$'s axes.
+  [`Reduction`][quivers.qiec.terms.Reduction] `op` to each slice along $w$'s axis. Several binders
+  reduce one at a time, `op over v, w. e` as `op over v. op over w. e`, which every reduction
+  admits since each is associative and commutative and its slices have one size.
 - `w == a` for a binder $w$ over $T$ compares positions: $e_T$ is injective, so equal positions
   are equal elements.
 

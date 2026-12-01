@@ -382,12 +382,13 @@ class _Planner:
         walk = _ProgramWalk(self, entry, computation, program, ctx)
         body = walk.body()
         inputs = walk.inputs(body)
+        spelled = tuple(_spelled(item) for item in body)
         return IRProgram(
             name=program.name,
             inputs=tuple(_spelled(item) for item in inputs),
-            body=tuple(_spelled(item) for item in body),
+            body=spelled,
             module=self.preparation.projection,
-            cards=dict(self.cards),
+            cards={**_literal_extents(spelled), **self.cards},
         )
 
 
@@ -2915,6 +2916,37 @@ def _structured(distribution: DistributionValue, meta: FamilyMeta) -> bool:
         for spec in lowering.args
         if isinstance(spec, StructuredDataArg)
     )
+
+
+def _literal_extents(root: object) -> dict[str, int]:
+    """The axes a plan's factors range over by a literal extent.
+
+    A comprehension over an extent no declared object has, such as a
+    tabulation over a finite type, reads back as a factor whose axis is the
+    extent's numeral, and that numeral is its own cardinality.
+
+    Parameters
+    ----------
+    root : object
+        IR nodes.
+
+    Returns
+    -------
+    dict[str, int]
+        Each numeral axis name of a factor binder, with its value.
+    """
+    found: dict[str, int] = {}
+    stack: list[object] = [root]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, tuple):
+            stack.extend(node)
+        elif isinstance(node, LetFactorBinder):
+            if isinstance(node.index, TypeName) and node.index.name.isdigit():
+                found[node.index.name] = int(node.index.name)
+        elif isinstance(node, dx.Model):
+            stack.extend(getattr(node, name) for name in type(node).__field_specs__)
+    return found
 
 
 def _spread_literal(value: Comprehension) -> tuple[int | float, tuple[int, ...]] | None:
