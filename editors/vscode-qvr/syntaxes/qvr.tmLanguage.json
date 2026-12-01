@@ -49,6 +49,9 @@
       "include": "#meta-phase"
     },
     {
+      "include": "#linking-statement"
+    },
+    {
       "include": "#notation-declaration"
     },
     {
@@ -531,6 +534,43 @@
           "captures": {
             "1": {
               "name": "keyword.other.qvr"
+            }
+          }
+        }
+      ]
+    },
+    "linking-statement": {
+      "patterns": [
+        {
+          "match": "^\\s*(hole)\\s+([A-Za-z_][A-Za-z0-9_.]*)\\s*(:)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            },
+            "2": {
+              "name": "entity.name.namespace.qvr"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(link)\\s+([A-Za-z_][A-Za-z0-9_.]*)\\s*(=)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.import.qvr"
+            },
+            "2": {
+              "name": "entity.name.namespace.qvr"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(share)\\s+([A-Za-z_][A-Za-z0-9_.$]*)\\s+(with)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            },
+            "3": {
+              "name": "keyword.declaration.qvr"
             }
           }
         }
