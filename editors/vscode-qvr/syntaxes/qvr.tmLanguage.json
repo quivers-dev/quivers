@@ -355,7 +355,7 @@
     },
     "keyword-deduction": {
       "name": "keyword.declaration.deduction.qvr",
-      "match": "\\b(atoms|lexicon)\\b"
+      "match": "\\b(atoms|lexicon|extends|Deduction)\\b"
     },
     "keyword-parser": {
       "name": "keyword.other.parser.qvr",
