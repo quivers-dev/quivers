@@ -60,6 +60,7 @@ from quivers.qiec.entries import HostValue, invoke_entry
 from quivers.qiec.execution import RuntimeConfiguration
 from quivers.qiec.identifiers import QIEC_ABI
 from quivers.qiec.module import QiecModule
+from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.serialization import JsonValue
 
 
@@ -612,6 +613,7 @@ class FitCache:
         runtime: RuntimeConfiguration | None = None,
         fuel: int | None = None,
         seed: int | None = None,
+        numbers: NumberDomain | None = None,
     ) -> FitKey:
         """The key of an `invoke_entry` run.
 
@@ -635,6 +637,9 @@ class FitCache:
             The step budget.
         seed : int or None
             The reference generator's seed.
+        numbers : NumberDomain or None
+            The number domain the reference machine computes in; the
+            default floating domain when None.
 
         Returns
         -------
@@ -708,6 +713,7 @@ class FitCache:
                         json.loads(json.dumps(configuration.to_data(), sort_keys=True)),
                         sorted(static_arguments),
                         fuel,
+                        json.loads((numbers or NumberDomain()).model_dump_json()),
                     ],
                 ),
             ),
@@ -727,6 +733,7 @@ class FitCache:
         runtime: RuntimeConfiguration | None = None,
         fuel: int | None = None,
         seed: int | None = None,
+        numbers: NumberDomain | None = None,
     ) -> CachedRun:
         """Invoke an entry, reusing a stored run with the same key.
 
@@ -750,6 +757,9 @@ class FitCache:
             The step budget.
         seed : int or None
             The reference generator's seed; required.
+        numbers : NumberDomain or None
+            The number domain the reference machine computes in; the
+            default floating domain when None.
 
         Returns
         -------
@@ -775,6 +785,7 @@ class FitCache:
             runtime=runtime,
             fuel=fuel,
             seed=seed,
+            numbers=numbers,
         ).digest()
         stored = self.store.get("run", key)
         if stored is not None:
@@ -790,6 +801,7 @@ class FitCache:
             runtime=runtime,
             fuel=fuel,
             seed=seed,
+            numbers=numbers,
         )
         text = json.dumps(result.to_data(), sort_keys=True)
         self.store.put("run", key, text.encode(), label=f"run {name}")

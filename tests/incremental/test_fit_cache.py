@@ -17,6 +17,7 @@ from quivers.inference import MCMC, NUTSKernel
 from quivers.modeling import MCMCMethod, Model, ModelFit, VariationalMethod
 from quivers.qiec.content_hash import module_hashes
 from quivers.qiec.families import FAMILIES
+from quivers.qiec.numbers import NumberDomain
 
 SOURCE = """\
 define scale_by(b : Real, k : Real) : Real !{} =
@@ -204,3 +205,12 @@ def test_an_unknown_site_is_refused(cache: FitCache) -> None:
     module = check_source(SOURCE.encode(), module_name="m", file_path="m.qvr")
     with pytest.raises(FitCacheError, match="no site"):
         cache.run_key(module, "regression", sites={"nope": torch.tensor(0.0)}, seed=0)
+
+
+def test_the_number_domain_is_part_of_a_run_key(cache: FitCache) -> None:
+    module = check_source(SOURCE.encode(), module_name="m", file_path="m.qvr")
+    floating = cache.run_key(module, "scale_by", [1.5, 2.0], seed=0)
+    exact = cache.run_key(
+        module, "scale_by", [1.5, 2.0], seed=0, numbers=NumberDomain.exact()
+    )
+    assert floating.digest() != exact.digest()
