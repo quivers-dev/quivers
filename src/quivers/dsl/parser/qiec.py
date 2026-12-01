@@ -529,7 +529,7 @@ def _walk_effect_law(
     ParseError
         If the options do not describe one valid claim.
     """
-    keys = ("instance", "operations", "left", "right", "handlers")
+    keys = ("instance", "operations", "left", "right")
     derivative_keys = ("primal", "jvp", "vjp")
     completion_keys = ("completion", "sites", "probabilities")
     options: dict[str, OptionEntry] = {}
@@ -538,6 +538,7 @@ def _walk_effect_law(
             *keys,
             *derivative_keys,
             *completion_keys,
+            "handlers",
             "method",
             "interchange",
             "residual",
@@ -713,7 +714,7 @@ def _walk_effect_law(
         operations=names("operations"),
         left=name("left"),
         right=name("right"),
-        handlers=names("handlers"),
+        handlers=names("handlers") if "handlers" in options else (),
         docs=docs,
         line=line,
         col=col,
@@ -1615,7 +1616,9 @@ def _walk_pattern(t: _Tree, vid: str) -> QiecPattern:
             fields.append(
                 QiecRecordFieldPattern(
                     label=_field_text(t, child, "label"),
-                    pattern=None if pattern_vid is None else _walk_pattern(t, pattern_vid),
+                    pattern=None
+                    if pattern_vid is None
+                    else _walk_pattern(t, pattern_vid),
                     line=field_line,
                     col=field_col,
                 )
