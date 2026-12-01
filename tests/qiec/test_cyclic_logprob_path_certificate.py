@@ -263,8 +263,8 @@ def test_native_closure_identity_ownership_and_target_refusal():
 def test_acyclic_certificate_wire_and_handler_remain_verbatim():
     acyclic, _, _ = _acyclic_fixture()
     assert sha256(dumps(acyclic).encode()).hexdigest() == (
-        "39d472896fbb9841741b39389609eff55a7e392e0fd98fdf5060ca7abf971f51"
+        "629a4298c6e3e58ccd81ec2c5f2e39941009ae08189eae8b6a9814ba37134cfa"
     )
     assert acyclic.handler_name == (
-        "__logprob_path_certificate_fbc458d59de013066ea495281bd83ec90e827a1a08063df7e8c744fe522ac5b0"
+        "__logprob_path_certificate_1dfaf5cd7b85b2c503f48345c90bf6a46a2aefce5abc552e6b276cb1a596111f"
     )

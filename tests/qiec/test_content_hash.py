@@ -13,6 +13,7 @@ import pytest
 
 from quivers.incremental.identity import check_source
 from quivers.qiec.content_hash import (
+    DeclarationKind,
     ContentHashError,
     ModuleContent,
     ModuleHashes,
@@ -464,3 +465,179 @@ def test_changing_a_closure_or_local_definition_changes_a_hash(
     source: str, old: str, new: str
 ) -> None:
     assert multiset(hashes(source.replace(old, new))) != multiset(hashes(source))
+
+
+# ---------------------------------------------------------------------------
+# Structure declarations: what the runtime reads beside the computations
+# ---------------------------------------------------------------------------
+
+STRUCTURES = """\
+object Resp : FinSet 4
+object Rows : FinSet 6
+
+program prog : Resp -> Resp
+    let theta <- sample Beta(concentration1=2.0, concentration0=2.0)
+    observe y <- Bernoulli(probs=theta)
+    return theta
+
+loss negloglik [weight=1.0, on=program(prog)]
+    -log_prob_sum
+
+export prog
+"""
+
+RELATION = """\
+object Letters : FinSet 2
+
+relation edit [algebra=markov, states=2]
+    input Letters
+    output Letters
+    initial 0 [weight=one]
+    arc 0 -> 1 [labels=(0, 0), weight=same]
+    arc 0 -> 1 [labels=(0, 1), weight=different]
+    arc 0 -> 1 [labels=(1, 1), weight=same]
+    final 1 [weight=one]
+"""
+
+SYNTAX = """\
+syntax LF
+    sorts
+        Term : object [dim=16]
+    constructors
+        App : Term, Term -> Term
+encoder enc : LF
+    dim Term = 16
+decoder dec : LF [depth=4]
+    body |-> recursive
+object Resp : FinSet 4
+program prog : Resp -> Resp
+    let x <- sample Bernoulli(probs=0.5)
+    return x
+export prog
+"""
+
+CATEGORIAL = """\
+category S, NP, VP
+rule fwd_app[X, Y] : NP, VP |- S
+rule bwd_app[X, Y] : VP, NP |- S
+bundle CCG_rules : [fwd_app, bwd_app]
+schema Arrow[X, Y : S] : NP -> VP
+object A : FinSet 3
+object B : FinSet 4
+object D : FinSet 5
+contraction op_apply (arg1 : A -> B, kernel : B -> D) : A -> D [rule=product_fuzzy]
+object Resp : FinSet 4
+program prog : Resp -> Resp
+    let x <- sample Bernoulli(probs=0.5)
+    return x
+export prog
+"""
+
+
+@pytest.mark.parametrize(
+    ("source", "old", "new", "kind", "name"),
+    [
+        # A deduction rule's learnability, which only the deduction records.
+        (
+            GRAMMAR,
+            "rule vp_v : span(I, J, V) |- span(I, J, VP) #[learnable]",
+            "rule vp_v : span(I, J, V) |- span(I, J, VP)",
+            "deduction",
+            "PCFG",
+        ),
+        # The objects a deduction and a program map between.
+        (
+            GRAMMAR,
+            "object Term : FinSet 16",
+            "object Term : FinSet 17",
+            "object",
+            "Term",
+        ),
+        (
+            GRAMMAR,
+            "object Term : FinSet 16",
+            "object Term : FinSet 17",
+            "deduction",
+            "PCFG",
+        ),
+        (STRUCTURES, "FinSet 4", "FinSet 5", "program", "prog"),
+        (STRUCTURES, "prog : Resp -> Resp", "prog : Resp -> Rows", "program", "prog"),
+        (STRUCTURES, "prog : Resp -> Resp", "prog : Rows -> Resp", "export", "0"),
+        # Relation states, arcs, and labels.
+        (RELATION, "states=2", "states=3", "relation", "edit"),
+        (RELATION, "labels=(0, 1)", "labels=(1, 0)", "relation", "edit"),
+        (
+            RELATION,
+            "arc 0 -> 1 [labels=(1, 1)",
+            "arc 1 -> 1 [labels=(1, 1)",
+            "relation",
+            "edit",
+        ),
+        (RELATION, "FinSet 2", "FinSet 3", "relation", "edit"),
+        # Losses, encoders, decoders, syntax declarations, and the
+        # categorial declarations.
+        (STRUCTURES, "weight=1.0", "weight=1.75", "loss", "negloglik"),
+        (STRUCTURES, "-log_prob_sum", "-log_prob_mean", "loss", "negloglik"),
+        (SYNTAX, "dim Term = 16", "dim Term = 17", "encoder", "enc"),
+        (SYNTAX, "[depth=4]", "[depth=5]", "decoder", "dec"),
+        (SYNTAX, "object [dim=16]", "object [dim=17]", "syntax", "LF"),
+        (
+            CATEGORIAL,
+            "object D : FinSet 5",
+            "object D : FinSet 6",
+            "contraction",
+            "op_apply",
+        ),
+        (CATEGORIAL, "rule=product_fuzzy", "rule=godel", "contraction", "op_apply"),
+        (CATEGORIAL, "[fwd_app, bwd_app]", "[fwd_app]", "bundle", "CCG_rules"),
+        (CATEGORIAL, "NP, VP |- S", "NP, NP |- S", "rule", "fwd_app"),
+        (
+            CATEGORIAL,
+            "schema Arrow[X, Y : S] : NP -> VP",
+            "schema Arrow[X, Y : S] : VP -> NP",
+            "schema",
+            "Arrow",
+        ),
+    ],
+)
+def test_structure_edits_change_their_declaration_hash(
+    source: str, old: str, new: str, kind: DeclarationKind, name: str
+) -> None:
+    assert old in source
+    before = hashes(source)
+    after = hashes(source.replace(old, new, 1))
+    assert after.declaration(kind, name).hash != before.declaration(kind, name).hash
+    assert after.module != before.module
+
+
+@pytest.mark.parametrize(
+    ("source", "mapping"),
+    [
+        (STRUCTURES, {"prog": "model", "Resp": "Rows2", "negloglik": "nll"}),
+        (STRUCTURES, {"theta": "p", "y": "observed"}),
+        (RELATION, {"Letters": "Alphabet"}),
+        (SYNTAX, {"LF": "Lang", "prog": "main", "Resp": "Rows"}),
+        (CATEGORIAL, {"fwd_app": "f", "bwd_app": "b", "CCG_rules": "rules", "X": "P"}),
+        (CATEGORIAL, {"A": "Left", "B": "Middle", "D": "Right", "arg1": "first"}),
+    ],
+)
+def test_renaming_structure_declarations_preserves_hashes(
+    source: str, mapping: dict[str, str]
+) -> None:
+    before = hashes(source)
+    after = hashes(rename(source, mapping))
+    assert multiset(after) == multiset(before)
+    assert after.module == before.module
+
+
+def test_reordering_exports_changes_the_primary_entry() -> None:
+    second = """
+program other : Rows -> Rows
+    let theta <- sample Beta(concentration1=1.0, concentration0=3.0)
+    return theta
+"""
+    source = STRUCTURES + second + "export other\n"
+    swapped = source.replace("export prog\n", "", 1) + "export prog\n"
+    assert swapped != source
+    assert swapped != source
+    assert hashes(swapped).module != hashes(source).module

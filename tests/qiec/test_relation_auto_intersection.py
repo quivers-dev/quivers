@@ -130,9 +130,9 @@ def _restricted_original_powers(p, q):
 def test_existing_unary_cascade_and_fixed_query_wire_bytes_are_unchanged():
     primitive, _, _ = _fixture()
     old_hashes = (
-        "d419ebb51c6f4431260ebc4be43efc69473eb5daca25c1353ea2f97c4cc96ddc",
-        "34dc2085e9a3573fa3ef364c3cd019cb761a64194965b101eb62c6405f364c94",
-        "fb46d266a5a8666283cda5b4cf7d33cddb1ad1cc69a1fb3fcb7eac61a40f4c9c",
+        "1164bea83d6162170c61284f909b1ad2bffc2244483464d0fba360cf256b07fb",
+        "9e378757aabc4d47f4507b79f3556b038f0ecee5422df90d1ef7a4ef9f3d7eb2",
+        "4bc768ccfb2b891d0b212f3ee413ce4367a3c180624d85cc59a7a8eb9a8f4547",
     )
     for request, digest in zip(_legacy_requests(primitive), old_hashes, strict=True):
         encoded = dumps(request)

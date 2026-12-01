@@ -110,8 +110,8 @@ def test_join_rejects_same_size_nominal_mismatch_distinct_id_alias_and_work_limi
 @pytest.mark.parametrize(
     "algebra, original_sha",
     (
-        (MARKOV, "33e12b515cfdd00881e9c7f52c695cb30461014fc30c4814a939cdab85749d3b"),
-        (LOG_PROB, "a3e8c270dc2a7149f29033c996c0aa7467cc1ad97038b41e4d0f3d4218123841"),
+        (MARKOV, "f6d986b58e115d52a6dae9ae7364e25eb8834719b6d1951bd2983a0053209eaa"),
+        (LOG_PROB, "505501095433aac5a4712f3e6126b2497ec9d11c425e961f70668242f7bc9b3f"),
     ),
 )
 def test_unary_request_wire_bytes_are_preserved(algebra, original_sha):

@@ -55,6 +55,18 @@ from quivers.dsl.let_expr_traversal import (
     substitute_let_expr,
     walk_let_expr,
 )
+from quivers.dsl.structure_terms import (
+    NOMINAL_KINDS,
+    STRUCTURE_STATEMENT_TYPES,
+    StructureEncodingError,
+    StructureLayer,
+    StructureStatement,
+    decode_structures,
+    module_structure_layer,
+    split_statement,
+    structure_layer,
+    structured_module,
+)
 from quivers.dsl.modules import (
     FlatProgram,
     MappingLoader,
@@ -280,4 +292,16 @@ __all__ += [
     "TypeScheme",
     "expression_of",
     "principal_type",
+]
+__all__ += [
+    "NOMINAL_KINDS",
+    "STRUCTURE_STATEMENT_TYPES",
+    "StructureEncodingError",
+    "StructureLayer",
+    "StructureStatement",
+    "decode_structures",
+    "module_structure_layer",
+    "split_statement",
+    "structure_layer",
+    "structured_module",
 ]

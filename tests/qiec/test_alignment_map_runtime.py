@@ -544,9 +544,9 @@ def test_original_graph_and_solver_wires_are_frozen():
     request, _ = _fixture()
     assert (
         sha256(dumps(request.graph).encode()).hexdigest()
-        == "4a6e4d2b6c83bb5be3e4b5c50104df6422f5e4303438b2903ef2328cd11c4f01"
+        == "bb31d49a74d6afad94225732d23e5a4585e5e8b97cd48826651a88a5ba206bba"
     )
     assert (
         sha256(dumps(request.solver).encode()).hexdigest()
-        == "dd0701367dab7d4f46f14a6ab4c13c1539008ebcfd896a19eca7b4aa4bb10ca1"
+        == "22896f5e897c72e2449161ce8526f856fef54cd8a4625f787c06984a8ea2744f"
     )

@@ -651,7 +651,9 @@ def _static_binder_names(root: QiecDatum) -> frozenset[str]:
     for value in _walk(root):
         if isinstance(value, TypeBinder | IndexBinder | EffectBinder):
             found.add(value.name)
-        elif isinstance(value, TermBinder):
+        elif isinstance(value, TermBinder) or (
+            isinstance(value, TermName) and value.bound
+        ):
             found.add(value.spelling)
     return frozenset(found)
 

@@ -51,12 +51,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
-from quivers.qiec.identifiers import (
-    ComputationId,
-    ConstructorId,
-    FamilyId,
-    StableId,
-)
+from quivers.qiec.identifiers import StableId
 
 
 class StructureId(StableId):
@@ -115,9 +110,11 @@ STRUCTURE_KINDS: tuple[StructureKind, ...] = (
 )
 """Every structure kind, in the order a module lists them."""
 
-type StructureTarget = StructureId | ComputationId | FamilyId | ConstructorId
-"""What a structure term may refer to: another structure declaration, or a
-computation, family, or constructor the module declares."""
+type StructureTarget = StructureId
+"""What a structure term may refer to: another structure declaration of the
+module. Computations, families, and constructors are named by content, since
+a module derived from a checked one (a target's selected scope, its
+first-order translation) may drop computations its structures mention."""
 
 _SPELLING = re.compile(r"[^\s]+")
 
@@ -224,9 +221,14 @@ class TermName(QiecModel):
     ----------
     spelling : str
         The name.
+    bound : bool
+        Whether the declaration binds the name. A deduction rule's schematic
+        variables are bound by occurring in the rule, with no separate
+        binding occurrence, so a bound name need not have a `TermBinder`.
     """
 
     spelling: str
+    bound: bool = False
     tag: Literal["name"] = "name"
 
     @dx.model_validator()
@@ -526,11 +528,7 @@ def structure_references(term: StructureTerm) -> tuple[StructureTarget, ...]:
     return tuple(item.target for item in walk_term(term) if isinstance(item, TermRef))
 
 
-def validate_structures(
-    module: str,
-    structures: tuple[StructureDecl, ...],
-    declared: frozenset[StableId],
-) -> None:
+def validate_structures(module: str, structures: tuple[StructureDecl, ...]) -> None:
     """Check a module's structure declarations against the module.
 
     Parameters
@@ -539,9 +537,6 @@ def validate_structures(
         The module's name.
     structures : tuple of StructureDecl
         Its structure declarations, in source order.
-    declared : frozenset of StableId
-        The computation, family, and constructor identities the module
-        declares.
 
     Raises
     ------
@@ -549,7 +544,7 @@ def validate_structures(
         If an identity repeats or was not derived from the module, a kind
         and name occur in an order other than the identities record, the
         exports are not numbered in order from zero, or a reference names a
-        declaration the module does not have.
+        structure declaration the module does not have.
     """
     identities = {item.id for item in structures}
     if len(identities) != len(structures):
@@ -569,10 +564,9 @@ def validate_structures(
             if item.order != exports:
                 raise ValueError("exports must be numbered in order from zero")
             exports += 1
-    known = identities | declared
     for item in structures:
         for target in structure_references(item.term):
-            if target not in known:
+            if target not in identities:
                 raise ValueError(
                     f"structure {item.kind} {item.name!r} refers to {target}, "
                     "which the module does not declare"

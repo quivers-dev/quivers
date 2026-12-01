@@ -277,6 +277,9 @@ def test_custom_contract_wire_roundtrip_and_strict_versioned_fields():
     with pytest.raises(SerializationError, match="wire format"):
         from_data(envelope)
     envelope["$schema"] = "qiec-json/v2"
+    with pytest.raises(SerializationError, match="wire format"):
+        from_data(envelope)
+    envelope["$schema"] = "qiec-json/v3"
     with pytest.raises(SerializationError, match="fields"):
         from_data(envelope)
     root["fields"] = [item for item in root["fields"] if item["name"] != "entries"]

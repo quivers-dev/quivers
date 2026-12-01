@@ -440,6 +440,7 @@ nav:
       - Parser: api/dsl/parser.md
       - Modules: api/dsl/modules.md
       - Meta phase: api/dsl/meta.md
+      - Structure terms: api/dsl/structure_terms.md
       - AST Nodes: api/dsl/ast_nodes.md
       - Family schemas: api/dsl/family_schemas.md
       - Let-expression traversal: api/dsl/let_expr_traversal.md
@@ -593,6 +594,7 @@ nav:
       - Structural runtime: api/qiec/structural_runtime.md
       - Entry points: api/qiec/entries.md
       - Content hashes: api/qiec/content_hash.md
+      - Structure declarations: api/qiec/structures.md
   - Develop:
     - Overview: developer/contributing.md
     - Public API and Exports: developer/public-api.md

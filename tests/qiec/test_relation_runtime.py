@@ -257,32 +257,32 @@ def _ambiguous_request(algebra):
         (
             "pair_weight",
             MARKOV,
-            "f539f1d825bce9d348daad5d06ae30ad2699fffed41ae6d0fdca7972743e231f",
+            "7ab3a5fe283a2b7700e45fc071a2f6c0204972f54a0376aaf1d35d571f870c39",
         ),
         (
             "pair_weight",
             LOG_PROB,
-            "58b4dff5098f8ed0650ea073953008d5be5b7b7b8bdf9939fd8f9be104f0968a",
+            "c6ab976d68f8b755b9f675bd2c124de7452c4dbf814b2a0183beffcc1709ca3f",
         ),
         (
             "conditional_log_prob",
             MARKOV,
-            "1e185248bcc86239b5f15feb83cd479eac3934b70e3c1f48672da1621068c46c",
+            "85093aa240f74d0506d4dd6aaa75023a40376edd392204927e91218f33cad48d",
         ),
         (
             "conditional_log_prob",
             LOG_PROB,
-            "bc0a1302bd4fac3d9b71d639e8fad1204ce64e13f9e31cfbf80ed3906197dd46",
+            "029a88d9420910761cff3a501576e7266c2d5201029f0be5ab5acfb719d63754",
         ),
         (
             "path_entropy",
             MARKOV,
-            "c16aa7bfa78c7cd395ef10b0e17813376d4bf6f606370a9ed16ff13b576b9b09",
+            "4e36459f4e4aac6a8751d59d0c1ff0ec57f66c837292c95c77da324935a93c4a",
         ),
         (
             "path_entropy",
             LOG_PROB,
-            "4298073db80a1f57929cf5f582525f1051618b7b43a58b15a159ab4613b1c0c2",
+            "0f2a045238265ce569f1f0c57ccaa4a53e7a49adf0e1dce2ac965a2a4189907d",
         ),
     ),
 )
@@ -422,8 +422,8 @@ def test_serialized_shared_cyclic_cost_reuses_checked_closure():
 @pytest.mark.parametrize(
     "algebra, original_sha",
     (
-        (MARKOV, "0fe3b5eb27cb2d8edb3da6c029c334eed27ceb64af278674f92627fb2a5b053b"),
-        (LOG_PROB, "b8af7fe4d234e8bacde0bce917a6ce74bba460325609c1ffc5bbbedd3aa745bf"),
+        (MARKOV, "259ff7a11d15346c53a69eaabb2e82c66a5409e1669f85597c492f1eab763858"),
+        (LOG_PROB, "5c73372ce9766ccf6e67d312c1f7967d457bd08f281a07dc5ddc586de2057c50"),
     ),
 )
 def test_signed_cost_requests_keep_their_original_wire_bytes(algebra, original_sha):

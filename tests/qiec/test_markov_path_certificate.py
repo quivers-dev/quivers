@@ -114,7 +114,7 @@ def _decode(value):
 def test_existing_fixed_markov_pair_bytes_are_unchanged():
     encoded = dumps(_observation())
     assert sha256(encoded.encode()).hexdigest() == (
-        "5a2a10c60786a337ce54f9f05500bd4be52af4e6edea80ea4f8ea8f28d3a6ffc"
+        "a39462afa9543170be9dee420a340332bce1d4d1dc9af3a29d7cb6ab8415f8e1"
     )
     assert dumps(loads(encoded)) == encoded
 

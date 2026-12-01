@@ -414,17 +414,7 @@ class QiecModule(QiecModel):
                 raise ValueError("source origin belongs to another QIEC module")
             if item.origin.source_protocol != self.source_protocol:
                 raise ValueError("source origin uses another source protocol")
-        validate_structures(
-            self.module,
-            self.structures,
-            frozenset(
-                (
-                    *(computation.id for computation in self.computations),
-                    *family_ids,
-                    *declared_constructors,
-                )
-            ),
-        )
+        validate_structures(self.module, self.structures)
 
 
 def _children(node: object) -> tuple[object, ...]:

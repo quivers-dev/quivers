@@ -78,8 +78,8 @@ def _fixture(mode):
         sha256(dumps(item).encode()).hexdigest() for item in (fixed, graph)
     )
     assert old_wires == (
-        "eb9e2a244439a3563b4609d52b1fcbc37d59eed6f212e338eec95094a414be0a",
-        "6ae20d875e723ec0ddafb5c143a53225c4486edaa6fba08ca9d51dc42958348b",
+        "1327ad7d56f0f155f76a23b652e1f9a450b69b289f001966ce5af6034f8675b4",
+        "eed52616d430c4f73e10c1a179474d47d17fbd2c31420306d977b36bca9abc0b",
     )
     request = CenteredStringLogProbRequest(
         observation=fixed if mode == "conditional" else graph,
@@ -116,10 +116,10 @@ define likelihood : {report} !{{}} =
     assert isinstance(module, QiecModule)
     old_names = {item.name: str(item.id) for item in module.handlers}
     assert old_names["__relation_score_conditional"] == (
-        "qiec:handler:47a76f8767a6a902e33644d96d8321aa8900b72b1239fcf3f12bb674e5af5cac"
+        "qiec:handler:af16f757e55563c9c13753920f0e8d5aa7d6bf98b86c0c65c8b711696715643f"
     )
     assert old_names["__string_graph_score_posterior"] == (
-        "qiec:handler:b89b9ff53995576f0f1975ba334eecb82f60a1c1083edea8ce5601966f1fe819"
+        "qiec:handler:a10ff42644e9b49b3d1fe39357e71b9eed1f986c38934caf65fed29c7ef59d53"
     )
     return module
 

@@ -315,6 +315,6 @@ def test_existing_fixed_pair_wire_remains_byte_stable():
     encoded = dumps(_observation())
     assert (
         sha256(encoded.encode()).hexdigest()
-        == "6b7ed2c3ff856fe8b3b0f92ef0be5ee7eeee9c7b76c2fb2931f6f3b63664ed0e"
+        == "6bec05b47f7369b031f31ac45c8afa26ffc3e3ecc90a37c921dd3417b18f5b52"
     )
     assert dumps(loads(encoded)) == encoded

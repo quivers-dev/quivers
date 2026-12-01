@@ -357,19 +357,19 @@ def test_a_provider_cannot_attach_to_the_isolated_handler():
     [
         (
             ResumptionGrade.ZERO,
-            "d802ea6024560a7272f08754bac51fd785b996021209dfffd63d6de3a8c800c2",
+            "fc099b455e11f5319d438bad0a5be5bdcd74f00d109ccd6c041d59f5032389ce",
         ),
         (
             ResumptionGrade.AFFINE,
-            "6ac5f1591d837eade868f332b6185c6c5693e3a34334f6c7b5d7edb532e989cc",
+            "3f58073e2022e3cde3786d13714ab2c5e3d6bbea3727be94038b9479f6a28011",
         ),
         (
             ResumptionGrade.LINEAR,
-            "0717977e9fb5ffc12e988abb3292d54b242ad3a7423156ed35221b82a906d14b",
+            "ac0d89a8bdc58909882b649ae71c5bc8cfcd0366f2d4f65f5710c77a840ac218",
         ),
         (
             ResumptionGrade.UNRESTRICTED,
-            "6cd949013fe9948bbd45beed2924cb49f08a16df740fe56ddd97442ebb700e90",
+            "10f9267152b98d22c663cbc8175aa9b2e00a07cd5509d225b576b2e1db6bf9ce",
         ),
     ],
 )

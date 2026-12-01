@@ -134,11 +134,11 @@ def test_actual_checked_pruned_rows_are_certified_and_refit_with_live_owners():
     request, parameters, owner = _fixture()
     legacy = request.query
     assert sha256(dumps(legacy).encode()).hexdigest() == (
-        "84168dc6e03ae8d3437fe88374d1fd2db9464a74ad801e6a2b093b952f9696b6"
+        "5492edf84219e651cf476cbcbe7ddb6c69d95b722507c9b64cda53213cd08564"
     )
     assert legacy.handler_name == (
         "__string_graph_pruned_"
-        "470017f1f4c3ef38e4fb1b3a798aabac052ab7ffb21a9aacab3016cedc48c5fc"
+        "f0b9a9aa0a13ef2e2efb2c9fde46041b79e5c09da90073ee5305b25793dbfc2a"
     )
     wire = dumps(request)
     decoded = loads(wire)

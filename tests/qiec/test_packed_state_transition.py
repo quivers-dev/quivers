@@ -557,7 +557,7 @@ def test_distinct_abort_helpers_retain_only_written_coordinate_reads():
         (
             False,
             "pyro",
-            "a6ae6509e4c49088d37f5a563473d178bfa473488ccf567d313eaa397e486203",
+            "a1740b4ba35d0f3974d770ef70fefe5860d26b78ba7d7ab8fc0cde7173e10aa7",
         ),
         (
             False,
@@ -567,7 +567,7 @@ def test_distinct_abort_helpers_retain_only_written_coordinate_reads():
         (
             True,
             "pyro",
-            "33537cb5d3a8c388b95522f263ae2e855da60c856612d6e8ad499321faaadd2d",
+            "e732e06dc844a899cb4bb4c0f0331490532a38ef31a6eda3658dd060e62d50f0",
         ),
         (
             True,

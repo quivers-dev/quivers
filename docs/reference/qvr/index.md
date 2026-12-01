@@ -29,6 +29,7 @@ and diagnostic codes.
 | map, traverse, fold, or normalize a tensor of fixed shape | [Finite collection expressions](collection-expressions.md) |
 | write a model with draws, observations, calls, [marginalization](probabilistic-programs.md#exact-marginalization), groups, or scans | [Probabilistic programs](probabilistic-programs.md) |
 | see what parsers, deductions, and structural models elaborate to | [Generated computation graphs](generated-computations.md) |
+| declare a language of terms with binding, its equations and normal forms, or a typing judgment over it | [Object languages: syntax, equations, and judgments](object-languages.md) |
 | split a program across files, import, open, export, or name a generated declaration | [Modules](modules.md) |
 | list and run entry points, attach providers, inspect [execution traces](../../guides/inference-foundations.md#trace-and-sample-sites), use the language server, or check a target | [Execution and tooling](execution-and-tooling.md) |
 | state tests, properties, and examples beside the code, check values exactly, or find the mutants a suite misses | [Tests, properties, and examples](testing.md) |
@@ -187,8 +188,8 @@ flowchart TB
     end
     subgraph CORE["Checked interchange boundary"]
         direction LR
-        A -->|elaborate + check| Q["QIEC module<br/><small>qiec-core/v1alpha1</small>"]
-        Q -->|serialize| J["qiec-json/v2"]
+        A -->|elaborate + check| Q["QIEC module<br/><small>qiec-core/v1alpha2</small>"]
+        Q -->|serialize| J["qiec-json/v3"]
     end
     subgraph CONSUMERS["Consumers"]
         direction LR

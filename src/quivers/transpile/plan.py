@@ -98,7 +98,12 @@ from quivers.qiec.terms import (
     Var,
     WeightSum,
 )
-from quivers.dsl.program_elaboration import GAP_CODE
+from quivers.dsl.program_elaboration import GAP_CODE, LATENT_WEIGHT_HEADS
+from quivers.dsl.latent_weights import expand_latent_weights
+from quivers.dsl.structure_terms import (
+    module_structure_layer,
+    structured_module,
+)
 from quivers.qiec.elimination import EliminationError, first_order_module
 from quivers.dsl.qiec_lowering import (
     QiecDiagnosticError,
@@ -3263,6 +3268,7 @@ class Lower(dx.Mapping[Module, IRProgram]):
             # report the established precise ``program:absent`` error.
             pick_program(module)
             raise UnsupportedConstruct(f"qvr-{target}", ["program:absent"])
+        module = _core_source(qiec_module, module)
         preparation = _TargetPreparation(qiec_module, module, target)
         if not any(
             isinstance(statement, ProgramDecl) for statement in module.statements
@@ -3384,6 +3390,12 @@ def program_plan(
     IRProgram
         The plan.
     """
+    source = _core_source(module, source)
+    program = next(
+        statement
+        for statement in source.statements
+        if isinstance(statement, ProgramDecl) and statement.name == program.name
+    )
     return _Planner(
         _TargetPreparation(module, source, target, selected=program.name), source
     ).plan(program)
@@ -3418,7 +3430,46 @@ def checked_program_plan(
         If the program falls in an elaboration gap or its checked computation
         cannot be represented by the target plan.
     """
-    return _TargetPreparation(module, source, target).checked_program_plan()
+    return _TargetPreparation(
+        module, _core_source(module, source), target
+    ).checked_program_plan()
+
+
+def _core_source(module: QiecModule, source: Module) -> Module:
+    """The source a plan reads, with its structure statements from the checked core.
+
+    Every object, program, morphism, and other structure statement a plan
+    reads is the statement the checked module's structure declaration
+    decodes to, so a plan is derived from the checked core and nothing
+    else; the source contributes only its QIEC declarations, which the
+    checked module elaborates itself.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module lowered from ``source``.
+    source : Module
+        The parsed source.
+
+    Returns
+    -------
+    Module
+        The source, with its latent-weight heads expanded as the checked
+        module expands them, and each structure statement replaced by its
+        decoded structure declarations.
+
+    Raises
+    ------
+    LatentWeightsError
+        If a latent-weight head does not expand, which the checked module's
+        own lowering would already have refused.
+    StructureEncodingError
+        If the checked module's structure declarations do not decode to the
+        source's structure statements, so the module was not lowered from
+        this source.
+    """
+    expanded = expand_latent_weights(source, LATENT_WEIGHT_HEADS)
+    return structured_module(expanded, module_structure_layer(module))
 
 
 __all__ = [

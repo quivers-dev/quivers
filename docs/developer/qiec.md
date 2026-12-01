@@ -22,7 +22,7 @@ declarations through the public `GADT` API of [didactic](https://github.com/panp
 the library whose `Model` types hold the data values of quivers, and didactic checks that
 projection against its compiled first-order theory. The module finally lowers along the route
 from the source protocol `QVR_SOURCE_VERSION` (in `quivers.dsl.qiec_lowering`) to
-`qiec-core/v1alpha1`, the identifier of the core's
+`qiec-core/v1alpha2`, the identifier of the core's
 [application binary interface](https://en.wikipedia.org/wiki/Application_binary_interface) (ABI),
 and the result is held to the deterministic serialization contract of the Python core.
 
@@ -98,6 +98,91 @@ language can each interpret those requests in their own way while the checked st
 the same. Serializing the term keeps each operation's identity and argument types. A process
 that loads the module must obtain the implementations from a matching provider.
 
+## Structure declarations {#structure-declarations}
+
+A module says more than its computations. It declares the objects its programs
+map between and their sizes, the domain and codomain of every program and
+deduction, the rules of a deduction with their weights and learnability, the
+states, arcs, and labels of a weighted relation, losses, encoders, decoders,
+contractions, categories, schemas, bundles, and syntax declarations. The
+compiled runtime and every transpile plan read these declarations, so the
+checked module records each of them as a
+[`StructureDecl`](../api/qiec/structures.md#quivers.qiec.structures.StructureDecl)
+in `QiecModule.structures`, in source order.
+
+A structure declaration has a stable
+[`StructureId`](../api/qiec/structures.md#quivers.qiec.structures.StructureId)
+derived from the module, its kind, its name, and the number of earlier
+declarations of the same kind and name; its kind and name; and a *structure
+term* holding its whole content. An export declares no name: it is named by
+its position among the module's exports and records that position as content,
+since the first export is the module's primary entry. A statement that declares
+several independent names (`object A, B : FinSet 3`) declares each separately.
+
+A structure term is a first-order tree over twelve forms:
+
+| Form | Meaning |
+|---|---|
+| `TermNode(head, fields, metadata)` | a record of the declaration language: its form, labelled content fields, and labelled source positions and documentation |
+| `TermRef(target)` | a reference to another structure declaration, by identity |
+| `TermBinder(spelling)` | a name the declaration binds |
+| `TermName(spelling)` | an occurrence of a bound name, or a free data name of a program |
+| `TermSelf()` | the declaration's own name |
+| `TermText`, `TermInt`, `TermReal`, `TermBool`, `TermNone` | literal content |
+| `TermSequence(items)`, `TermMapping(entries)` | ordered sequences and key-sorted mappings |
+
+A record omits a field equal to its form's default, so one declaration has one
+term. The encoding ([`quivers.dsl.structure_terms`](../api/dsl/structure_terms.md))
+is total and exact: every field of every record a statement holds is content or
+metadata, and decoding a term gives back the statement it encodes. The ordinary
+compiler builds the runtime from the decoded statements, and a transpile plan
+reads the decoded statements of the checked module it plans; neither reads the
+source a second time. A compiled program refuses a checked module whose
+structure declarations differ from the ones it was built from.
+
+The core checks every structure declaration with its module:
+
+- identities are distinct and derive from the module, the kind, the name, and
+  the occurrence;
+- exports are numbered in order from zero, and only exports carry an order;
+- every reference names a structure declaration of the module;
+- a record's field labels are distinct, a mapping's keys are distinct and
+  sorted, reals are finite, and every name is a single non-blank token.
+
+Computations, families, and constructors are not referenced by identity from
+a structure term: a module derived from a checked one, such as a target's
+selected scope or its first-order translation, may drop computations a
+structure mentions, so a structure names them by content.
+
+How each string of a statement enters its term follows its role. Source
+positions and documentation are metadata. A statement's own name is `TermSelf`,
+so two declarations with the same content are the same declaration, except for
+the *nominal* kinds: a category is an atom distinct from every other atom by
+its name alone, and a morphism, deduction, encoder, decoder, or relation owns
+learned parameters that fit state keys by its name, so their name is content.
+A binder (a deduction's atoms and rule names, the schematic variables of its
+rules, a rule's variables, a program's parameters and the names its steps bind,
+the variables of encoder and decoder rules, a syntax declaration's sorts and
+constructors) is a `TermBinder`, and every occurrence of the bound name in the
+declaration a `TermName`. Every other identifier is a reference when it names
+another structure declaration and content otherwise (a builtin family, a
+semiring, an operator), except that a free variable of a program is one of its
+data names, a `TermName` like the program parameters of its entry. String
+literals, labels, and keyword-argument names are content.
+
+### Deductions in the core
+
+A deduction is a structure declaration and a set of computations. The
+computations (`G.run`, `G.derive`, the chart operations, and one computation per
+rule instance) are how the reference machine searches the deduction; the
+structure declaration records the deduction as written: its domain and
+codomain, its options, its atoms, and its rules, each with the weighting the
+rule declares (`#[learnable]`, `#[weight = e]`, `#[parent = r]`). A rule's
+weighting is a field of the rule's record, so a weighting that the computations
+do not read (under a semiring with no learned weights) is still part of the
+deduction's meaning, and its learned parameters are still allocated by the
+runtime built from the declaration.
+
 ## The static checker {#static-kernel}
 
 The checker separates family parameters from refinable indices. A `FamilyDecl` fixes both
@@ -142,19 +227,22 @@ handler that declares forwarding passes operations it does not cover to an outer
 ## Stable serialization
 
 [`quivers.qiec.dumps`](../api/qiec/serialization.md) and `quivers.qiec.loads` encode the
-stable core in the `qiec-json/v2` envelope under the ABI identifier `qiec-core/v1alpha1`. The
+stable core in the `qiec-json/v3` envelope under the ABI identifier `qiec-core/v1alpha2`. The
 codec is an allowlist over QIEC records, identifiers, enums, tuples, bytes, and JSON scalars. It
 rejects unknown node tags, malformed records, non-finite floats, runtime attachments, and Python
 callables. Encoding is deterministic: the same core graph yields the same JSON text, and thus
 the same UTF-8 bytes.
 
-Version 2 records compilation-local custom distribution contracts on the module.
-The contracts reuse the checked family parameter and dependent-shape records;
-native factories remain runtime bindings and never enter the wire graph. This
-metadata extension preserves the existing ABI and stable identifiers. Readers require version 2 and every declared field. Older or future wire
-versions, missing or unknown fields, and incompatible ABIs are errors. Regenerate
-checked JSON from its authored source when upgrading; decoding never adds
-missing contracts or invents a native implementation from a family name.
+The envelope records the module's compilation-local custom distribution
+contracts and its [structure declarations](#structure-declarations). The
+contracts reuse the checked family parameter and dependent-shape records;
+native factories remain runtime bindings and never enter the wire graph.
+Readers require version 3 and every declared field. Other wire versions,
+missing or unknown fields, and incompatible ABIs are errors, so checked JSON
+is regenerated from its authored source rather than read across versions;
+decoding never adds missing contracts or invents a native implementation from
+a family name. Every stable identifier mixes in the ABI identifier, so a
+module checked against another kernel shares no identity with this one.
 
 The format and ABI identifiers belong to the serialized format. An authored effect
 declaration contains only its name, its static telescope, and its operation signatures.

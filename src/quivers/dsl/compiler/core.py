@@ -45,6 +45,13 @@ from quivers.dsl.ast_nodes import (
     ObjectExpr,
 )
 from quivers.dsl.latent_weights import LatentWeightsError, expand_latent_weights
+from quivers.dsl.structure_terms import (
+    StructureEncodingError,
+    StructureLayer,
+    module_structure_layer,
+    structure_layer,
+    structured_module,
+)
 from quivers.dsl.program_elaboration import LATENT_WEIGHT_HEADS
 from quivers.dsl.compiler._prelude import (
     CompileError,
@@ -211,6 +218,7 @@ class Compiler(
         self._qiec_source: Module | None = None
         self._qiec_module_name = module_name
         self._qiec_file_path = file_path
+        self._structures = StructureLayer()
         for statement in module.statements:
             if isinstance(statement, ImportDecl | OpenDecl):
                 raise CompileError(
@@ -224,9 +232,12 @@ class Compiler(
             module = expand_latent_weights(module, LATENT_WEIGHT_HEADS)
         except LatentWeightsError as error:
             raise CompileError(str(error), error.line, error.col) from error
+        structured = self._read_structures(module)
         if lower_qiec and has_qiec_surface(module):
             self._qiec_source = module
-            module = non_qiec_projection(module)
+            module = non_qiec_projection(structured)
+        else:
+            module = structured
         self._module = module
         self._algebra: Algebra = PRODUCT_FUZZY
         self._categories: list[str] = []
@@ -471,11 +482,36 @@ class Compiler(
         """
         from quivers.dsl._string_graph_specs import authored_string_graph_specs
 
-        if self._qiec_source is None:
+        source = self._checked_structures()
+        if source is None:
             return {}
         return authored_string_graph_specs(
-            self._qiec_source, self._authored_relation_specs(), self._qiec_file_path
+            source, self._authored_relation_specs(), self._qiec_file_path
         )
+
+    def _checked_structures(self) -> Module | None:
+        """The source with its structure statements read from the checked module.
+
+        Returns
+        -------
+        Module or None
+            The source whose relations, objects, and other structure
+            statements are those the checked module records, or None when
+            the source has no checked module.
+
+        Raises
+        ------
+        CompileError
+            If the checked module's structure terms do not decode to the
+            source's structure statements.
+        """
+        module = self.qiec_module
+        if self._qiec_source is None or module is None:
+            return None
+        try:
+            return structured_module(self._qiec_source, module_structure_layer(module))
+        except StructureEncodingError as error:
+            raise CompileError(str(error), 0, 0) from error
 
     def _authored_relation_specs(
         self,
@@ -489,14 +525,13 @@ class Compiler(
     ]:
         from quivers.dsl._relation_specs import authored_relation_specs
 
-        if self._qiec_source is None:
+        source = self._checked_structures()
+        if source is None:
             return {}
         module_name = self._qiec_module_name
         if module_name is None:
             module_name = _module_name(self._qiec_file_path)
-        return authored_relation_specs(
-            self._qiec_source, module_name, self._qiec_file_path
-        )
+        return authored_relation_specs(source, module_name, self._qiec_file_path)
 
     def entry_points(self) -> tuple[EntryPoint, ...]:
         """The executable entry points of the checked module.
@@ -922,6 +957,16 @@ class Compiler(
             self._compile_statement(stmt)
         self._finish_object_languages(tuple(self._module.statements))
         qiec_module = self.qiec_module
+        if (
+            qiec_module is not None
+            and qiec_module.structures != self._structures.structures
+        ):
+            raise CompileError(
+                "the compiled structure declarations differ from the checked "
+                "module's: the runtime must be built from the checked core",
+                0,
+                0,
+            )
         program = self._compile_exports()
         # Attach the compiler's deduction and posterior registries to
         # the Program so downstream callers can reach them after
@@ -1025,9 +1070,42 @@ class Compiler(
         self._packed_interpretations = ()
         if self._qiec_source is not None:
             self._qiec_source = resolved
-            self._module = non_qiec_projection(resolved)
+            self._module = non_qiec_projection(self._read_structures(resolved))
         else:
-            self._module = resolved
+            self._module = self._read_structures(resolved)
+
+    def _read_structures(self, module: Module) -> Module:
+        """Read a module's structure statements through their structure terms.
+
+        The runtime is built from the statements the structure layer
+        decodes to, which is the layer the checked module records, so every
+        object, program, deduction, relation, and loss the runtime builds
+        is a function of the checked core.
+
+        Parameters
+        ----------
+        module : Module
+            The module, with its latent-weight heads expanded.
+
+        Returns
+        -------
+        Module
+            The module with each structure statement replaced by its decoded
+            structure declarations.
+
+        Raises
+        ------
+        CompileError
+            If a statement holds a value no structure term represents.
+        """
+        module_name = self._qiec_module_name
+        if module_name is None:
+            module_name = _module_name(self._qiec_file_path)
+        try:
+            self._structures = structure_layer(module, module_name=module_name)
+            return structured_module(module, self._structures)
+        except StructureEncodingError as error:
+            raise CompileError(str(error), 0, 0) from error
 
     def _reuse_checked_source(
         self,

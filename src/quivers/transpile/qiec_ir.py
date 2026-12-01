@@ -2180,7 +2180,10 @@ class IRQiecObstacle(dx.Model):
 
 
 class IRQiecModule(dx.Model):
-    """Lossless structural projection of one checked :class:`QiecModule`.
+    """Lossless structural projection of the kernel of one checked :class:`QiecModule`.
+
+    The module's structure declarations are not mirrored: a target's plan
+    reads the statements they decode to.
 
     ``obstacles`` records, for a target that renders no handler, why each
     computation that still installs one does.
@@ -2808,10 +2811,12 @@ def lower_qiec_ir(module: QiecModule) -> IRQiecModule:
         if not module.entries
         else set()
     )
+    # The structure declarations reach a target through its plan, which
+    # reads the statements they decode to; the mirror holds the kernel.
     values = {
         name: _convert(getattr(module, name))
         for name in type(module).__field_specs__
-        if name not in ("tag", "computations")
+        if name not in ("tag", "computations", "structures")
     }
     # A deduction's computations serve the reference machine; a target
     # carries them only when a program the module transpiles calls one,

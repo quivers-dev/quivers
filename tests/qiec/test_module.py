@@ -104,7 +104,7 @@ def test_module_rejects_abi_guessing() -> None:
             module="example", source_protocol=SOURCE_PROTOCOL, abi="qiec-core/v99"
         )
 
-    assert QIEC_ABI == "qiec-core/v1alpha1"
+    assert QIEC_ABI == "qiec-core/v1alpha2"
 
 
 def test_module_rejects_origin_from_another_route() -> None:

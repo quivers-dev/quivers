@@ -415,11 +415,11 @@ def test_higher_order_resource_caps_apply_after_nominal_observation():
 def test_higher_order_binds_exact_order_and_warm_basis_and_preserves_unigram_wire():
     legacy, _, _ = _fixture()
     assert sha256(dumps(legacy).encode()).hexdigest() == (
-        "54b480b80fbb90d778b7494677279c594dcf4a949c1d828fdedc46069df243ee"
+        "e13bc3e3f95a34ead6c2e34fa5a72f5ecc988000160092ebcbbc365e4d17fb67"
     )
     assert legacy.handler_name == (
         "__string_graph_finite_ep_"
-        "9ba340f9c771ac4a9924fd0c21c9dbb70d0b9fe3509869eef4aab4745d0aa765"
+        "93fb5fab73ff75bf88afc32e06b5c872d7b6a5eb67659ea6686f8213bb80a919"
     )
     request, parameters, _, source = _higher_order_fixture(((0, 1), (1, 0)), (0, 1))
     module = _module(request, source)

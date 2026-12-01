@@ -21,7 +21,9 @@ enters the term and so its content identity:
 
 - **metadata**: source positions and documentation, kept for diagnostics,
   never content;
-- **declared**: the statement's own name, the structure declaration's name;
+- **declared**: the statement's own name, the structure declaration's name,
+  which is metadata, except for the kinds in `NOMINAL_KINDS`, whose name is
+  content;
 - **binder**: a name the declaration binds (a deduction's atoms and rule
   names, a rule's schematic variables, a program's locals and parameters,
   an encoder rule's variables), which scopes over the whole declaration;
@@ -42,7 +44,7 @@ deduction's atoms binds as a schematic variable of the deduction.
 from __future__ import annotations
 
 import typing
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from functools import cache
 from typing import Literal, cast
 
@@ -73,15 +75,12 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.ast_nodes.judgments import JudgmentDecl
 from quivers.dsl.ast_nodes.qiec import (
-    QiecComputationDecl,
-    QiecFamilyDecl,
     QiecRelationComposeDecl,
     QiecRelationDecl,
     QiecRelationTransformDecl,
     QiecStringGraphDecl,
 )
 from quivers.qiec._models import field_types
-from quivers.qiec.identifiers import ComputationId, ConstructorId, FamilyId
 from quivers.qiec.module import QiecModule
 from quivers.qiec.structures import (
     StructureDecl,
@@ -166,6 +165,18 @@ _MULTI_NAME: frozenset[type[Statement]] = frozenset(
     {ObjectDecl, MorphismDecl, CategoryDecl}
 )
 """Statement classes whose ``names`` field declares several independent names."""
+
+NOMINAL_KINDS: frozenset[StructureKind] = frozenset(
+    {"category", "morphism", "deduction", "encoder", "decoder", "relation"}
+)
+"""Structure kinds whose name is part of their meaning.
+
+A category is an atom of a categorial calculus, distinct from every other
+atom by its name alone; a morphism, deduction, encoder, decoder, or relation
+owns learned parameters, which fit state keys by the declaration's name. Two
+such declarations with the same content are still different declarations,
+so their name is content. Every other declaration is identified by its
+content, and its name is metadata."""
 
 _METADATA_FIELDS = frozenset({"line", "col", "docs"})
 """Fields of every record that only locate or document it."""
@@ -413,6 +424,8 @@ class _Encoder:
     data_names : bool
         Whether a free variable is a data name of the declaration, as in a
         program.
+    nominal : bool
+        Whether the declaration's own name is content.
     """
 
     def __init__(
@@ -421,10 +434,12 @@ class _Encoder:
         name: str,
         *,
         data_names: bool,
+        nominal: bool,
     ) -> None:
         self._environment = environment
         self._name = name
         self._data_names = data_names
+        self._nominal = nominal
         self._bound: frozenset[str] = frozenset()
 
     def statement(self, statement: Statement, declared: str | None) -> StructureTerm:
@@ -594,13 +609,13 @@ class _Encoder:
             The term the role gives it.
         """
         if role == "declared":
-            return TermSelf()
+            return TermText(value=value) if self._nominal else TermSelf()
         if role == "binder":
             return TermBinder(spelling=value)
         if role in ("literal", "metadata"):
             return TermText(value=value)
         if value in self._bound:
-            return TermName(spelling=value)
+            return TermName(spelling=value, bound=True)
         target = self._environment.get(value)
         if target is not None:
             return TermRef(target=target)
@@ -675,39 +690,6 @@ def split_statement(statement: Statement) -> tuple[Statement, ...]:
     return (statement,)
 
 
-def _qiec_environment(
-    statements: Iterable[Statement], module_name: str
-) -> dict[str, list[StructureTarget]]:
-    """The computations, families, and constructors a module declares by name.
-
-    Parameters
-    ----------
-    statements : Iterable[Statement]
-        The module's statements.
-    module_name : str
-        The name its identities derive from.
-
-    Returns
-    -------
-    dict[str, list[StructureTarget]]
-        Each declared name with the identities it could denote.
-    """
-    found: dict[str, list[StructureTarget]] = {}
-    for statement in statements:
-        if isinstance(statement, QiecComputationDecl):
-            found.setdefault(statement.name, []).append(
-                ComputationId.derive(module_name, "computation", statement.name)
-            )
-        elif isinstance(statement, QiecFamilyDecl):
-            family = FamilyId.derive(module_name, "family", statement.name)
-            found.setdefault(statement.name, []).append(family)
-            for constructor in statement.constructors:
-                found.setdefault(constructor.name, []).append(
-                    ConstructorId.derive(family, "constructor", constructor.name)
-                )
-    return found
-
-
 class StructureLayer(dx.Model):
     """A module's structure declarations with the names their references use.
 
@@ -776,15 +758,15 @@ def structure_layer(module: Module, *, module_name: str) -> StructureLayer:
         if kind != "export" and counts[name] == 1:
             identity = StructureDecl.identity(module_name, kind, name, occurrence)
             environment[name] = identity
-    for name, targets in _qiec_environment(module.statements, module_name).items():
-        if name not in counts and len(targets) == 1:
-            environment[name] = targets[0]
     names.update({target: name for name, target in environment.items()})
     structures: list[StructureDecl] = []
     order = 0
     for statement, kind, name, occurrence in identities:
         encoder = _Encoder(
-            environment, name, data_names=isinstance(statement, ProgramDecl)
+            environment,
+            name,
+            data_names=isinstance(statement, ProgramDecl),
+            nominal=kind in NOMINAL_KINDS,
         )
         term = encoder.statement(statement, _DECLARED_FIELD.get(type(statement)))
         structures.append(
@@ -925,19 +907,12 @@ def module_structure_layer(module: QiecModule) -> StructureLayer:
     Returns
     -------
     StructureLayer
-        Its structure declarations, and the name of every structure,
-        computation, family, and constructor it declares.
+        Its structure declarations, and the name of each.
     """
-    names: dict[StructureTarget, str] = {}
-    for item in module.structures:
-        names[item.id] = item.name
-    for computation in module.computations:
-        names[computation.id] = computation.name
-    for family in module.families:
-        names[family.id] = family.name
-    for constructor in module.constructors:
-        names[constructor.id] = constructor.name
-    return StructureLayer(structures=module.structures, names=names)
+    return StructureLayer(
+        structures=module.structures,
+        names={item.id: item.name for item in module.structures},
+    )
 
 
 def structured_module(source: Module, layer: StructureLayer) -> Module:
@@ -986,6 +961,7 @@ def structured_module(source: Module, layer: StructureLayer) -> Module:
 
 
 __all__ = [
+    "NOMINAL_KINDS",
     "STRUCTURE_STATEMENT_TYPES",
     "StructureEncodingError",
     "StructureLayer",
