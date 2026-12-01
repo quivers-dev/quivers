@@ -406,30 +406,6 @@ class QiecProductType(QiecTypeExpr):
     kind: Literal["qiec_product_type"] = "qiec_product_type"
 
 
-class QiecFunctionType(QiecTypeExpr):
-    """A function type between value types.
-
-    Parameters
-    ----------
-    parameter
-        The parameter type.
-    result
-        The result type.
-    line
-        The 1-based source line, or 0 when unknown.
-    col
-        The 0-based source column, or 0 when unknown.
-    kind
-        The discriminator; always ``"qiec_function_type"``.
-    """
-
-    parameter: QiecTypeExpr
-    result: QiecTypeExpr
-    line: int = 0
-    col: int = 0
-    kind: Literal["qiec_function_type"] = "qiec_function_type"
-
-
 class DerivingClass(dx.Model):
     """One class of a ``deriving (...)`` clause, as in ``Quote[Term via q]``.
 
@@ -485,6 +461,34 @@ class QiecEffectRow(dx.Model):
     lacks: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
+
+
+class QiecFunctionType(QiecTypeExpr):
+    """A function type between value types.
+
+    Parameters
+    ----------
+    parameter
+        The parameter type.
+    result
+        The result type.
+    row
+        The effect row an application performs, or None for a pure
+        function.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    kind
+        The discriminator; always ``"qiec_function_type"``.
+    """
+
+    parameter: QiecTypeExpr
+    result: QiecTypeExpr
+    row: QiecEffectRow | None = None
+    line: int = 0
+    col: int = 0
+    kind: Literal["qiec_function_type"] = "qiec_function_type"
 
 
 class QiecValueParameter(dx.Model):
@@ -1862,6 +1866,9 @@ class QiecComputationDecl(Statement):
         The 0-based source column, or 0 when unknown.
     kind
         The discriminator; always ``"computation_decl"``.
+    locals
+        The local definitions of its ``where`` block, which its body and
+        each other may call and use as function values.
     """
 
     name: str
@@ -1874,6 +1881,7 @@ class QiecComputationDecl(Statement):
     line: int = 0
     col: int = 0
     kind: Literal["computation_decl"] = "computation_decl"
+    locals: tuple[QiecComputationDecl, ...] = ()
 
 
 class QiecInterpretationClause(dx.Model):

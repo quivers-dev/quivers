@@ -1087,6 +1087,28 @@ def _rows_in(type_: TypeExpr) -> tuple[TypeRow, ...]:
     return tuple(found)
 
 
+def row_theory(
+    types: tuple[TypeExpr, ...], predicates: tuple[RowPredicate, ...]
+) -> RowTheory:
+    """The row theory a signature's types and predicates give a body.
+
+    Parameters
+    ----------
+    types : tuple[TypeExpr, ...]
+        The parameter types and the result type.
+    predicates : tuple[RowPredicate, ...]
+        The stated predicates.
+
+    Returns
+    -------
+    RowTheory
+        The predicates, and the absences the types prove: a parameter of
+        type ``{a : T | r}`` proves that ``r`` lacks ``a``.
+    """
+    rows = [row for type_ in types for row in _rows_in(type_)]
+    return RowTheory().extended(predicates, rows)
+
+
 def signature_row_theory(computation: NamedComputation) -> RowTheory:
     """The row theory a computation's body is checked under.
 
@@ -1099,18 +1121,15 @@ def signature_row_theory(computation: NamedComputation) -> RowTheory:
     -------
     RowTheory
         Its stated predicates, and the absences its parameter and result
-        types prove: a parameter of type ``{a : T | r}`` proves that
-        ``r`` lacks ``a``.
+        types prove.
     """
-    rows = [
-        row
-        for type_ in (
+    return row_theory(
+        (
             *(parameter.type for parameter in computation.parameters),
             computation.type.result,
-        )
-        for row in _rows_in(type_)
-    ]
-    return RowTheory().extended(computation.predicates, rows)
+        ),
+        computation.predicates,
+    )
 
 
 def computation_type_conforms(

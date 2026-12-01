@@ -1932,7 +1932,16 @@ def _computation_static_scopes(computation: Computation) -> tuple[StaticScopeId,
             for branch in reversed(term.branches):
                 pending.append(branch.body)
                 scopes.append(branch.scope)
-        else:
+        elif isinstance(term, VariantCase):
+            pending.extend(branch.body for branch in term.branches)
+            if term.rest is not None:
+                pending.append(term.rest.body)
+        elif isinstance(term, VariantSplit):
+            pending.extend((term.left.body, term.right.body))
+        elif isinstance(term, LetRec):
+            pending.append(term.body)
+            pending.extend(binding.function.body for binding in term.bindings)
+        elif not isinstance(term, Apply):
             raise KernelError(f"unknown computation term {term!r}")
     return tuple(scopes)
 
@@ -4316,9 +4325,10 @@ def _infer_lambda(
             f"where its type takes {render_static(type_.parameter)}",
             "qiec-function",
         )
-    body = _infer_computation(
-        function.body, registry, context.extend(function.parameter)
-    )
+    # A resumption is not a value: a function built in a handler clause
+    # cannot capture the clause's continuation.
+    inner = context.extend(function.parameter).with_(resumption=None)
+    body = _infer_computation(function.body, registry, inner)
     if body.result != type_.result:
         raise KernelError(
             f"function {function.name!r} returns {render_static(body.result)}, "
@@ -4757,6 +4767,22 @@ def resumption_use(computation: Computation) -> ResumptionUse:
         result = uses[0]
         for use in uses[1:]:
             result = result.join(use)
+        return result
+    if isinstance(computation, Apply):
+        # A function's body cannot resume, so applying one resumes nothing.
+        return NEVER
+    if isinstance(computation, LetRec):
+        return resumption_use(computation.body)
+    if isinstance(computation, VariantCase | VariantSplit):
+        bodies = (
+            [branch.body for branch in computation.branches]
+            + ([] if computation.rest is None else [computation.rest.body])
+            if isinstance(computation, VariantCase)
+            else [computation.left.body, computation.right.body]
+        )
+        result = resumption_use(bodies[0])
+        for body in bodies[1:]:
+            result = result.join(resumption_use(body))
         return result
     raise KernelError(f"unknown computation term {computation!r}")
 

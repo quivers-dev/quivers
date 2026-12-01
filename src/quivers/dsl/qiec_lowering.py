@@ -109,6 +109,11 @@ from quivers.dsl._deduction_outcomes import (
 )
 from quivers.dsl.structural_elaboration import _StructuralElaboration
 from quivers.dsl.patterns.elaboration import _PatternElaboration
+from quivers.dsl._row_elaboration import _RowElaboration
+from quivers.dsl.ast_nodes.rows import QiecRecordDecl, QiecRowKind, QiecRowPredicate
+from quivers.qiec.kinds import DATA_ROW
+from quivers.qiec.module import row_theory
+from quivers.qiec.types import RecordType, VariantType
 from quivers.dsl.latent_weights import LatentWeightsError, expand_latent_weights
 from quivers.dsl.program_elaboration import (
     LATENT_WEIGHT_HEADS,
@@ -270,6 +275,7 @@ QIEC_STATEMENT_TYPES = (
     surface.QiecHandlerInterchangeDecl,
     surface.QiecHandlerDecl,
     surface.QiecComputationDecl,
+    QiecRecordDecl,
     surface.QiecInterpretationDecl,
     surface.QiecRelationDecl,
     surface.QiecRelationComposeDecl,
@@ -1800,6 +1806,7 @@ class _Elaborator(
     _DeductionElaboration,
     _StructuralElaboration,
     _PatternElaboration,
+    _RowElaboration,
 ):
     """Lower one parsed source to a checked kernel module.
 
@@ -1871,6 +1878,7 @@ class _Elaborator(
         self._weighted_totals: list[
             tuple[surface.QiecWeightedTotal, tuple[ComputationId, ComputationId]]
         ] = []
+        self._init_rows()
 
     def declare_data_layer(self) -> None:
         """Declare every family, constructor, effect, and instance of the source.
@@ -1926,6 +1934,7 @@ class _Elaborator(
         """
         self.declare_data_layer()
         scoped_interpretations = declare_scoped_types(self)
+        self._declare_records()
         self._declare_computation_signatures()
         interpretations = declare_interpretations(self, scoped_interpretations)
         relation_routes = declare_relation_scores(self)
@@ -2989,6 +2998,7 @@ class _Elaborator(
             if declaration.name in self._deduction_guard_bodies:
                 continue
             telescope = self._lower_telescope(declaration.binders)
+            self._arrow_row_path = ("computations", declaration.name, "effects")
             parameters = tuple(
                 self._lower_type(parameter.type_expr, telescope)
                 for parameter in declaration.parameters
@@ -3007,6 +3017,7 @@ class _Elaborator(
                     declaration.effects,
                     ("computations", declaration.name, "effects"),
                 ),
+                predicates=self._lower_row_predicates(declaration.binders, telescope),
             )
             try:
                 self.registry.register_computation(signature)
@@ -3065,6 +3076,7 @@ class _Elaborator(
                         f"{parameter.name!r} as a parameter",
                     )
                 parameter_names.add(parameter.name)
+            self._arrow_row_path = ("computations", declaration.name, "effects")
             parameters = tuple(
                 Local(
                     name=parameter.name,
@@ -3072,10 +3084,17 @@ class _Elaborator(
                 )
                 for parameter in declaration.parameters
             )
-            context = CheckContext(locals=parameters)
+            predicates = self._lower_row_predicates(declaration.binders, telescope)
+            result_type = self._lower_type(declaration.result_type, telescope)
+            context = CheckContext(locals=parameters).with_rows(
+                row_theory(
+                    (*(parameter.type for parameter in parameters), result_type),
+                    predicates,
+                )
+            )
             path = ("computations", declaration.name, "body")
-            self._expected_result = self._lower_type(declaration.result_type, telescope)
-            body = self._lower_computation(declaration.body, telescope, context, path)
+            self._expected_result = result_type
+            body = self._lower_computation_body(declaration, telescope, context, path)
             self._expected_result = None
             computation = NamedComputation(
                 id=ComputationId.derive(
@@ -3099,6 +3118,7 @@ class _Elaborator(
                     ("computations", declaration.name),
                     "computation",
                 ),
+                predicates=predicates,
             )
             try:
                 actual = infer_computation(body, self.registry, context)
@@ -3149,6 +3169,8 @@ class _Elaborator(
         lowered: list[TelescopeBinder] = []
         seen: set[str] = set()
         for binder in binders:
+            if isinstance(binder, QiecRowPredicate):
+                continue
             name = cast(str, binder.name)
             if name in seen:
                 self._fail(
@@ -3161,6 +3183,8 @@ class _Elaborator(
                 kind = (
                     TYPE
                     if isinstance(binder.binder_kind, surface.QiecTypeKind)
+                    else DATA_ROW
+                    if isinstance(binder.binder_kind, QiecRowKind)
                     else EFFECT
                 )
                 lowered.append(TypeBinder(name=name, kind=kind, refinable=refinable))
@@ -3236,11 +3260,20 @@ class _Elaborator(
         QiecDiagnosticError
             If the type is malformed, or names an unknown constructor or an unbound variable.
         """
+        rows = self._lower_row_type(authored, scope, static_bindings)
+        if rows is not None:
+            return rows
         if isinstance(authored, surface.QiecTypeName):
             bound = (static_bindings or {}).get(authored.name)
             if bound is not None:
                 if isinstance(
-                    bound, TypeVariable | TypeApplication | FunctionType | EqualityType
+                    bound,
+                    TypeVariable
+                    | TypeApplication
+                    | FunctionType
+                    | EqualityType
+                    | RecordType
+                    | VariantType,
                 ):
                     return bound
                 self._fail(
@@ -3341,11 +3374,6 @@ class _Elaborator(
                     self._lower_type(item, scope, static_bindings)
                     for item in authored.components
                 )
-            )
-        if isinstance(authored, surface.QiecFunctionType):
-            return FunctionType(
-                parameter=self._lower_type(authored.parameter, scope, static_bindings),
-                result=self._lower_type(authored.result, scope, static_bindings),
             )
         self._fail(authored, "unknown type expression", code="qiec-kind")
 
@@ -3487,6 +3515,8 @@ class _Elaborator(
                     code="qiec-kind",
                 )
             return self._lower_index(authored, binder.sort, scope, static_bindings)
+        if isinstance(binder, TypeBinder) and binder.kind == DATA_ROW:
+            return self._lower_row_argument(authored, scope, static_bindings)
         if isinstance(binder, TypeBinder):
             return self._lower_type(authored, scope, static_bindings)
         if isinstance(binder, IndexBinder):
@@ -3824,7 +3854,7 @@ class _Elaborator(
         except (ValueError, dx.ValidationError) as error:
             self._fail(authored, str(error), code="qiec-row")
 
-    def _lower_value(
+    def _lower_value_head(
         self,
         authored: surface.QiecValue,
         scope: Telescope,
@@ -6815,7 +6845,7 @@ class _Elaborator(
         """
         return render_static(type_)
 
-    def _lower_computation(
+    def _lower_computation_head(
         self,
         authored: surface.QiecComputation,
         scope: Telescope,
@@ -7451,6 +7481,11 @@ class _Elaborator(
         """
         if authored.callee == "traverse":
             return self._lower_traverse(authored, scope, context, path, static_bindings)
+        owned = self._lower_call_with_functions(
+            authored, scope, context, path, static_bindings
+        )
+        if owned is not None:
+            return owned
         signature = self.computation_signatures.get(authored.callee)
         if signature is None and authored.callee in _CONTEXTUAL_LIFTS:
             return self._lower_contextual_rule(
@@ -7667,10 +7702,30 @@ class _Elaborator(
             function = function_arg
         elif isinstance(function_arg, surface.LetExprVar):
             function = self._lambda_macros.get(function_arg.name)
+            if function is None and (
+                self._function_value(function_arg.name, context) is not None
+                or function_arg.name in self.computation_signatures
+            ):
+                item = self._fresh_anf_name("item", context)
+                function = surface.LetExprLambda(
+                    param=item,
+                    body=surface.LetExprCall(
+                        func=function_arg.name,
+                        args=(
+                            surface.LetExprVar(
+                                name=item, line=function_arg.line, col=function_arg.col
+                            ),
+                        ),
+                        line=function_arg.line,
+                        col=function_arg.col,
+                    ),
+                    line=function_arg.line,
+                    col=function_arg.col,
+                )
             if function is None:
                 self._fail(
                     function_arg,
-                    f"unknown lambda macro {function_arg.name!r}",
+                    f"{function_arg.name!r} is neither a lambda nor a function",
                     code="qiec-primitive",
                 )
         else:
