@@ -1,0 +1,69 @@
+# Semirings as theories, and the instances deductions run in.
+#
+# A deduction's weights live in a commutative semiring: derivations of an
+# item are summed and the weights along one derivation are multiplied.
+# `Semiring` states the laws that make that sum independent of evaluation
+# order. `ClosedSemiring` adds a closure `star(x)`, the sum of all powers
+# of `x`, and `OmegaContinuousSemiring` the identities of the closure that
+# hold when every increasing chain has a least upper bound; a deduction
+# whose rules may derive an item from itself runs only in an instance of
+# one of the two, or under a declared stopping rule.
+
+#! The carrier of a semiring.
+export theory Carrier
+    sorts W
+
+#! A commutative semiring: the laws a chart's sums and products rely on.
+export theory Semiring
+    include Carrier
+    operations
+        zero : -> W
+        one : -> W
+        plus : W, W -> W
+        times : W, W -> W
+    equations
+        plus_assoc : plus(plus(x, y), z) = plus(x, plus(y, z))
+        plus_comm : plus(x, y) = plus(y, x)
+        plus_unit : plus(zero, x) = x
+        times_assoc : times(times(x, y), z) = times(x, times(y, z))
+        times_comm : times(x, y) = times(y, x)
+        times_unit : times(one, x) = x
+        distrib : times(x, plus(y, z)) = plus(times(x, y), times(x, z))
+        annihilate : times(zero, x) = zero
+
+#! A semiring with a closure: `star(x)` solves `w = 1 + x w`.
+export theory ClosedSemiring
+    include Semiring
+    operations
+        star : W -> W
+    equations
+        star_unfold : star(x) = plus(one, times(x, star(x)))
+
+#! A closed semiring whose closure is the least upper bound of the powers
+#! of its argument; it satisfies the Conway identities.
+export theory OmegaContinuousSemiring
+    include ClosedSemiring
+    equations
+        sum_star : star(plus(x, y)) = times(star(times(star(x), y)), star(x))
+        product_star : star(times(x, y)) = plus(one, times(x, times(star(times(y, x)), y)))
+
+#! The log semiring: log-sum-exp and addition of log weights.
+export semiring LogProb : Semiring = algebra LogProb on LogWeight
+
+#! The max-plus semiring of best derivations over log weights.
+export semiring Viterbi : Semiring = algebra MaxPlus on LogWeight
+
+#! The Boolean semiring of recognition.
+export semiring Boolean : OmegaContinuousSemiring = algebra Boolean on Bool
+
+#! The counting semiring of derivation counts.
+export semiring Counting : Semiring = algebra Counting on Int
+
+#! The tropical semiring of least costs over the nonnegative reals with
+#! infinity.
+export semiring Tropical : OmegaContinuousSemiring = algebra Tropical on Real
+    assume sum_star, product_star
+
+#! The Goedel semiring of the unit interval under maximum and minimum.
+export semiring Godel : OmegaContinuousSemiring = algebra Godel on Real
+    assume sum_star, product_star

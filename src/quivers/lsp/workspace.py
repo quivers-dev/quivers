@@ -28,6 +28,7 @@ from quivers.dsl.modules import (
     ModuleSource,
     Resolution,
     SourceModule,
+    StandardLibraryLoader,
     Symbol,
     load_graph,
     parse_module_path,
@@ -210,7 +211,9 @@ class Workspace:
             text=self.text_of(resolved),
             file=str(resolved),
         )
-        loader = ChainLoader((_OverlayLoader(roots, self.overlay), files))
+        loader = ChainLoader(
+            (StandardLibraryLoader(), _OverlayLoader(roots, self.overlay), files)
+        )
         return load_graph(root, loader)
 
     def module_files(self) -> tuple[Path, ...]:
@@ -259,7 +262,9 @@ class Workspace:
         for region in names.regions:
             try:
                 found.extend(
-                    system.checked(RegionRef(file=graph.root, vid=region.vid)).resolutions
+                    system.checked(
+                        RegionRef(file=graph.root, vid=region.vid)
+                    ).resolutions
                 )
             except ModuleError:
                 continue
@@ -438,7 +443,7 @@ def _nested_declaration(graph: ModuleGraph, symbol: Symbol) -> SpanLocation | No
             owner = system.parameter_signature(owner).identity
         context = system.context(owner)
         checked = system.checked(context.region)
-    except (ModuleError, TypeError):
+    except ModuleError, TypeError:
         return None
     file = graph.loaded[context.region.file].source.file
     if file is None:

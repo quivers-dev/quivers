@@ -220,6 +220,61 @@ class FileSystemLoader:
         )
 
 
+STANDARD_LIBRARY_NAME = "std"
+"""The first segment of every module path of the shipped standard library."""
+
+STANDARD_LIBRARY_ROOT = Path(__file__).resolve().parents[2] / "stdlib"
+"""The directory the standard library's modules live in, as ``std/...``."""
+
+
+class StandardLibraryLoader:
+    """Find the modules of the standard library that ships with quivers.
+
+    It answers exactly the paths whose first segment is ``std``, from the
+    package's own directory, so a module path ``std.semiring`` names the
+    shipped module wherever the program is loaded from.
+
+    Parameters
+    ----------
+    root : Path
+        The directory holding ``std/``; the shipped one by default.
+    """
+
+    def __init__(self, root: Path = STANDARD_LIBRARY_ROOT) -> None:
+        self.files = FileSystemLoader((root,))
+
+    def find(self, path: tuple[str, ...]) -> tuple[ModuleSource, ...]:
+        """The shipped source of a standard library module path.
+
+        Parameters
+        ----------
+        path : tuple[str, ...]
+            The module path's segments.
+
+        Returns
+        -------
+        tuple[ModuleSource, ...]
+            The module's source, or nothing for a path outside ``std``.
+        """
+        if not path or path[0] != STANDARD_LIBRARY_NAME:
+            return ()
+        return self.files.find(path)
+
+    def available(self) -> tuple[str, ...]:
+        """Every module of the standard library.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The dotted paths below ``std``, sorted.
+        """
+        return tuple(
+            path
+            for path in self.files.available()
+            if path.split(".")[0] == STANDARD_LIBRARY_NAME
+        )
+
+
 class MappingLoader:
     """Hold module sources in memory, keyed by dotted module path.
 

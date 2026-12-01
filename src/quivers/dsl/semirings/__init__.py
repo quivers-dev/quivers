@@ -1,0 +1,75 @@
+"""Semirings as theory parameters of deductions.
+
+``std.semiring`` declares the semiring theories (``Semiring``,
+``ClosedSemiring``, ``OmegaContinuousSemiring``) and the shipped
+instances. A ``semiring`` declaration names an instance realized by an
+algebra of `quivers.core.algebras`, checked against its theory's laws
+(`check_instance`); a deduction header names the instance it runs in, or
+the theory it is generic over (`deduction_semiring`); a deduction whose
+rules may derive an item from itself needs a semiring whose theory
+guarantees the fixpoint (`require_convergence`). The free instance of a
+deduction is its derivation forest, computed once and specialized to any
+instance along the unique homomorphism (`free_chart`, `specialize`).
+"""
+
+from quivers.dsl.semirings.convergence import (
+    STOP_OPTION,
+    cycle_reason,
+    require_convergence,
+    unifiable,
+)
+from quivers.dsl.semirings.instances import (
+    ALGEBRAS,
+    CARRIERS,
+    CUT_OPTION,
+    DeductionSemiringChoice,
+    LOG_SEMIRING,
+    SemiringError,
+    declared_instances,
+    deduction_semiring,
+    kernel_of,
+    refuse_option,
+)
+from quivers.dsl.semirings.laws import (
+    CATALOGUE,
+    CLOSED_THEORY,
+    CONVERGENT_THEORIES,
+    CheckedSemiring,
+    LawRecord,
+    MAX_ASSIGNMENTS,
+    OMEGA_CONTINUOUS_THEORY,
+    SEMIRING_THEORY,
+    SPREAD,
+    STANDARD_MODULE,
+    check_instance,
+    convergent,
+)
+
+__all__ = [
+    "ALGEBRAS",
+    "CARRIERS",
+    "CATALOGUE",
+    "CLOSED_THEORY",
+    "CONVERGENT_THEORIES",
+    "CUT_OPTION",
+    "CheckedSemiring",
+    "DeductionSemiringChoice",
+    "LOG_SEMIRING",
+    "LawRecord",
+    "MAX_ASSIGNMENTS",
+    "OMEGA_CONTINUOUS_THEORY",
+    "SEMIRING_THEORY",
+    "SPREAD",
+    "STANDARD_MODULE",
+    "STOP_OPTION",
+    "SemiringError",
+    "check_instance",
+    "convergent",
+    "cycle_reason",
+    "declared_instances",
+    "deduction_semiring",
+    "kernel_of",
+    "refuse_option",
+    "require_convergence",
+    "unifiable",
+]

@@ -51,9 +51,12 @@ import torch
 from quivers.core.algebras import (
     BooleanAlgebra,
     CountingAlgebra,
+    GodelAlgebra,
     LogProbAlgebra,
+    MarkovAlgebra,
     MaxPlusAlgebra,
     Semiring,
+    TropicalAlgebra,
 )
 
 
@@ -192,6 +195,34 @@ class CountingSemiring(ChartSemiring, CountingAlgebra):
     tested = CountingAlgebra.tested
 
 
+class TropicalSemiring(ChartSemiring, TropicalAlgebra):
+    """Tropical semiring: (min, +, ∞, 0) over the nonnegative reals.
+
+    Finds the least total cost of a derivation.
+    """
+
+    proof = TropicalAlgebra.proof
+    tested = TropicalAlgebra.tested
+
+
+class GodelSemiring(ChartSemiring, GodelAlgebra):
+    """Gödel semiring: (max, min, 0, 1) over the unit interval.
+
+    Scores a derivation by its weakest weight and an item by its best
+    derivation.
+    """
+
+    proof = GodelAlgebra.proof
+    tested = GodelAlgebra.tested
+
+
+class MarkovSemiring(ChartSemiring, MarkovAlgebra):
+    """Probability semiring: (+, ×, 0, 1) over the nonnegative reals."""
+
+    proof = MarkovAlgebra.proof
+    tested = MarkovAlgebra.tested
+
+
 LOG_PROB = LogProbSemiring()
 """The log-probability semiring singleton, the default for chart parsing."""
 
@@ -204,9 +235,61 @@ BOOLEAN = BooleanSemiring()
 COUNTING = CountingSemiring()
 """The counting (sum-product over naturals) semiring singleton."""
 
+TROPICAL = TropicalSemiring()
+"""The tropical (min-plus) semiring singleton."""
+
+GODEL = GodelSemiring()
+"""The Gödel (max-min) semiring singleton."""
+
+MARKOV = MarkovSemiring()
+"""The probability (sum-product over the nonnegative reals) semiring singleton."""
+
+CHART_SEMIRINGS: tuple[ChartSemiring, ...] = (
+    LOG_PROB,
+    VITERBI,
+    BOOLEAN,
+    COUNTING,
+    TROPICAL,
+    GODEL,
+    MARKOV,
+)
+"""The chart semirings, one per shipped algebra a deduction may run in."""
+
+
+def chart_semiring(member: Semiring) -> ChartSemiring:
+    """The chart semiring that is a shipped algebra read through the chart vocabulary.
+
+    Parameters
+    ----------
+    member : Semiring
+        An algebra of `quivers.core.algebras`.
+
+    Returns
+    -------
+    ChartSemiring
+        The chart semiring whose class is that algebra's class.
+
+    Raises
+    ------
+    ValueError
+        If no chart semiring is that algebra.
+    """
+    for chart in CHART_SEMIRINGS:
+        if isinstance(chart, type(member)):
+            return chart
+    raise ValueError(f"{member.name} has no chart semiring")
+
 
 __all__ = [
+    "CHART_SEMIRINGS",
     "ChartSemiring",
+    "GODEL",
+    "GodelSemiring",
+    "MARKOV",
+    "MarkovSemiring",
+    "TROPICAL",
+    "TropicalSemiring",
+    "chart_semiring",
     "LogProbSemiring",
     "ViterbiSemiring",
     "BooleanSemiring",

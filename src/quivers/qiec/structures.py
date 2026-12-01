@@ -85,6 +85,7 @@ type StructureKind = Literal[
     "theory",
     "view",
     "model",
+    "semiring",
 ]
 """What a structure declaration declares."""
 
@@ -113,6 +114,7 @@ STRUCTURE_KINDS: tuple[StructureKind, ...] = (
     "theory",
     "view",
     "model",
+    "semiring",
 )
 """Every structure kind, in the order a module lists them."""
 

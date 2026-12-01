@@ -93,6 +93,9 @@ from quivers.dsl.modules.loader import (
     MappingLoader,
     ModuleLoader,
     ModuleSource,
+    STANDARD_LIBRARY_NAME,
+    STANDARD_LIBRARY_ROOT,
+    StandardLibraryLoader,
 )
 from quivers.dsl.modules.resolve import (
     CheckedModule,
@@ -106,7 +109,8 @@ from quivers.dsl.modules.resolve import (
 
 def _loader(roots: tuple[Path, ...], extra: ModuleLoader | None) -> ModuleLoader:
     files = FileSystemLoader(roots)
-    return files if extra is None else ChainLoader((extra, files))
+    loaders: tuple[ModuleLoader, ...] = (StandardLibraryLoader(),)
+    return ChainLoader((*loaders, files) if extra is None else (*loaders, extra, files))
 
 
 def load_file_graph(
@@ -349,6 +353,9 @@ __all__ = [
     "ModuleInterface",
     "ModuleLoader",
     "ModuleSource",
+    "STANDARD_LIBRARY_NAME",
+    "STANDARD_LIBRARY_ROOT",
+    "StandardLibraryLoader",
     "ROOT_MODULE_NAME",
     "Resolution",
     "ResolutionRole",
