@@ -1,0 +1,17 @@
+# The readouts the experiments use.
+
+import discourse as D
+
+export module Event : D.Readout
+    export define respond(t : Bool) : Real !{} =
+        if t then
+            return 1.0
+        else
+            return 0.0
+
+export module Slider : D.Readout
+    export define respond(t : Bool) : Real !{} =
+        if t then
+            return 0.9
+        else
+            return 0.1

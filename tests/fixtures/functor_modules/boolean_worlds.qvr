@@ -1,0 +1,8 @@
+# A world model in which a fact holds when its number is even.
+
+import discourse as D
+
+export module Parity : D.WorldModel
+    export define holds(n : Int) : Bool !{} =
+        let half = n / 2
+        return 2 * half == n

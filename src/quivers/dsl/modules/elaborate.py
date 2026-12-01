@@ -36,11 +36,13 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
+    MODULE_STATEMENT_TYPES,
     QiecBinder,
     QiecEffectBinder,
     QiecEffectDecl,
     QiecIndexBinder,
     QiecTypeBinder,
+    QiecTypeKind,
     DeductionDecl,
     DeductionSpec,
     ExportDecl,
@@ -719,6 +721,8 @@ class ModuleSystem:
         self.witnesses: list[Witness] = []
         self.tests: tuple[TestDecl, ...] = ()
         self._solved: dict[str, ModuleIdentity] = {}
+        self._solutions: dict[ModuleIdentity, dict[str, QiecTypeExpr]] = {}
+        self._binder_skolems: dict[ModuleIdentity, dict[str, QiecTypeExpr]] = {}
         self._template_stack: list[AppliedModule] = []
 
     # -- regions ----------------------------------------------------------
@@ -2167,9 +2171,14 @@ class ModuleSystem:
             )
         constraint = signature.constraint(name)
         if constraint is not None:
-            return self.realize_type(
+            realized = self.realize_type(
                 constraint.type_vid, constraint.written_in, constraint, mode
             )
+            if isinstance(module, ParameterModule) and self._is_template(module.functor):
+                rigid = self.binder_skolems(module.functor)
+                if rigid:
+                    return _substitute_names(realized, rigid)
+            return realized
         item = signature.item(name)
         if item is not None and item.form == "alias":
             context = self.signature_context(signature, module)
@@ -2227,14 +2236,23 @@ class ModuleSystem:
             The type, as a name when it is one.
         """
         tree = self.tree(context.region)
-        view = self.view(context, mode)
+        consts = tree.consts(vid)
+        view = self.view(
+            context, mode, span=(int(consts["start-byte"]), int(consts["end-byte"]))
+        )
         tree.set_view(view)
         walked = _walk_type(tree, vid)
         return _type_realization(self.expand_type(walked), ())
 
     # -- views and walks ------------------------------------------------------
 
-    def view(self, context: Context, mode: Mode) -> NameView:
+    def view(
+        self,
+        context: Context,
+        mode: Mode,
+        *,
+        span: tuple[int, int] | None = None,
+    ) -> NameView:
         """How the walkers read a region instance's names.
 
         Parameters
@@ -2243,6 +2261,10 @@ class ModuleSystem:
             The region instance.
         mode : Mode
             The program being built.
+        span : tuple[int, int] | None
+            Read only the tokens inside this byte span (a type being
+            realized), so realizing one name never realizes the rest of
+            the region.
 
         Returns
         -------
@@ -2250,7 +2272,7 @@ class ModuleSystem:
             Each resolved token's flat name.
         """
         key = (context.identity, context.region, mode)
-        found = self._views.get(key)
+        found = self._views.get(key) if span is None else None
         if found is not None:
             return found
         uses: list[NameUse] = []
@@ -2258,13 +2280,18 @@ class ModuleSystem:
         for resolution in self.checked(context.region).resolutions:
             if resolution.role == "import":
                 continue
+            if span is not None and not (
+                span[0] <= resolution.start and resolution.end <= span[1]
+            ):
+                continue
             use = self._name_use(resolution, context, mode, tree)
             if use is not None:
                 uses.append(use)
         view = NameView(
             uses=tuple(uses), line_offset=self.offsets.get(context.region.file, 0)
         )
-        self._views[key] = view
+        if span is None:
+            self._views[key] = view
         return view
 
     def _name_use(
@@ -2294,11 +2321,19 @@ class ModuleSystem:
         if "signature" in symbol.kinds and not path:
             return None
         if "module" in symbol.kinds and not path:
+            if resolution.role == "declaration":
+                return None
             module = self.value(NestedModule(parent=symbol.module, name=symbol.name))
             return NameUse(
                 start=resolution.start,
                 end=resolution.end,
                 reference=self.module_marker(module.identity),
+            )
+        if resolution.role == "declaration" and self._declares_alias(symbol):
+            return NameUse(
+                start=resolution.start,
+                end=resolution.end,
+                reference=flat_name(symbol.module, symbol.name),
             )
         realization = self.realize(symbol, mode)
         if isinstance(realization, TypeRealization):
@@ -2323,6 +2358,31 @@ class ModuleSystem:
             reference=reference,
             members=resolution.members,
         )
+
+    def _declares_alias(self, symbol: Symbol) -> bool:
+        """Whether a declaration token declares a name for a type.
+
+        Such a declaration is never walked into a program (its uses read
+        the type), so its own token needs no realization; realizing it
+        would read the type it is being realized for.
+        """
+        module = symbol.module
+        if isinstance(module, ParameterModule | SealedModule):
+            signature = (
+                self.parameter_signature(module)
+                if isinstance(module, ParameterModule)
+                else self._seals[module].signature
+            )
+            item = signature.item(symbol.name)
+            return signature.constraint(symbol.name) is not None or (
+                item is not None and item.form == "alias"
+            )
+        try:
+            context = self.context(module)
+        except TypeError:
+            return False
+        vid = self.declaring_statement(context.region, symbol.name)
+        return vid is not None and self.tree(context.region).kind(vid) == "family_spec"
 
     def module_marker(self, identity: ModuleIdentity) -> str:
         """The name a token reads as when it names a whole module.
@@ -2647,6 +2707,8 @@ class ModuleSystem:
             return
         is_root = context.identity == self.root
         for statement in self.walk_region(context, mode, chunk):
+            if isinstance(statement, MODULE_STATEMENT_TYPES):
+                continue
             if isinstance(statement, ExportDecl) and not is_root:
                 continue
             specialized = self.specialize(statement, context, mode, out, emitted)
@@ -2768,9 +2830,16 @@ class ModuleSystem:
                 reference=flat_name(context.identity, info.name),
             ),
         )
+        solution = (
+            self.binder_solution(context.identity)
+            if isinstance(context.identity, AppliedModule)
+            else self.binder_skolems(context.identity)
+        )
         for statement in self.walk_region(context, mode, ((0, info.vid),), uses):
             if isinstance(statement, QiecComputationDecl):
                 statement = statement.with_(module_parameters=())
+                if solution:
+                    statement = _solve_binders(statement, solution)
             specialized = self.specialize(statement, context, mode, out, emitted)
             self.check_markers(specialized, context)
             out.append(specialized)
@@ -2822,19 +2891,25 @@ class ModuleSystem:
                 template = self._templates.get(node.callee)
                 if template is None:
                     return None
-                instance, values = self.template_call(
-                    template, node.arguments, node.static_arguments, node.line, node.col, context
+                instance, values, statics = self.template_call(
+                    template,
+                    node.arguments,
+                    node.static_arguments,
+                    node.line,
+                    node.col,
+                    context,
                 )
                 pending.append(instance)
                 return node.with_(
                     callee=flat_name(instance, template_name(template)),
                     arguments=values,
+                    static_arguments=statics,
                 )
             if isinstance(node, LetExprCall):
                 template = self._templates.get(node.func)
                 if template is None:
                     return None
-                instance, values = self.template_call(
+                instance, values, _ = self.template_call(
                     template, node.args, (), node.line, node.col, context
                 )
                 pending.append(instance)
@@ -2919,7 +2994,7 @@ class ModuleSystem:
         line: int,
         column: int,
         context: Context,
-    ) -> tuple[AppliedModule, tuple[LetExprNode, ...]]:
+    ) -> tuple[AppliedModule, tuple[LetExprNode, ...], tuple[QiecStaticArgument, ...]]:
         """The instance one call of a computation with module parameters needs.
 
         Parameters
@@ -2937,8 +3012,9 @@ class ModuleSystem:
 
         Returns
         -------
-        tuple[AppliedModule, tuple[LetExprNode, ...]]
-            The instance and the call's value arguments.
+        tuple[AppliedModule, tuple[LetExprNode, ...], tuple[QiecStaticArgument, ...]]
+            The instance, the call's value arguments, and its static
+            arguments for the binders the module arguments leave open.
 
         Raises
         ------
@@ -3016,7 +3092,170 @@ class ModuleSystem:
                 parameter=parameter.name,
                 binders=binders,
             )
-        return instance, tuple(values)
+        solution = self.binder_solution(instance)
+        statics = static_arguments
+        if solution and static_arguments:
+            names = self._binder_order(template_context)
+            kept: list[QiecStaticArgument] = []
+            for name, argument in zip(names, static_arguments, strict=False):
+                solved = solution.get(name)
+                if solved is None:
+                    kept.append(argument)
+                    continue
+                if isinstance(argument, QiecTypeExpr) and comparable(
+                    argument
+                ) != comparable(solved):
+                    raise module_error(
+                        "signature-mismatch",
+                        f"static argument {name} of {display} is "
+                        f"{_display_type(argument)}, and the module arguments make it "
+                        f"{_display_type(solved)}",
+                        location,
+                    )
+            statics = tuple(kept)
+        return instance, tuple(values), statics
+
+    def _is_template(self, identity: ModuleIdentity) -> bool:
+        """Whether an identity names a computation with module parameters."""
+        try:
+            info = self.info(self.context(identity).region)
+        except (TypeError, ModuleError):
+            return False
+        return info is not None and info.kind == "template"
+
+    def _binder_order(self, context: Context) -> tuple[str, ...]:
+        """The static binder names of a template, in order."""
+        info = self.info(context.region)
+        if info is None:
+            return ()
+        tree = self.tree(context.region)
+        telescope = tree.field(info.vid, "binders")
+        return tuple(
+            _raw(tree, name)
+            for binder in (tree.fields(telescope, "binders") if telescope else [])
+            for name in [tree.field(binder, "name")]
+            if name is not None
+        )
+
+    def binder_solution(self, instance: ModuleIdentity) -> dict[str, QiecTypeExpr]:
+        """The static binders a template instance's module arguments determine.
+
+        A module parameter ``{module M : S with family T = A}`` makes the
+        binder ``A`` whatever ``T`` is in the argument, so the instance is
+        specialized at it and calls of the instance drop that static
+        argument.
+
+        Parameters
+        ----------
+        instance : ModuleIdentity
+            A template applied to its module arguments.
+
+        Returns
+        -------
+        dict[str, QiecTypeExpr]
+            Each determined binder and its type.
+
+        Raises
+        ------
+        ModuleError
+            If two arguments determine a binder differently.
+        """
+        if not isinstance(instance, AppliedModule):
+            return {}
+        found = self._solutions.get(instance)
+        if found is not None:
+            return found
+        template_context = self.context(instance.functor)
+        names = frozenset(self._binder_order(template_context))
+        solution: dict[str, QiecTypeExpr] = {}
+        if names:
+            info = self.info(template_context.region)
+            declared = {item.name: item for item in (info.parameters if info else ())}
+            instance_context = self.context(instance)
+            metavariables = {name: (name, name) for name in names}
+            for argument in instance.arguments:
+                parameter = declared.get(argument.parameter)
+                if parameter is None:
+                    continue
+                signature = self.signature_expr(parameter.signature, instance_context)
+                value = self.value(argument.module)
+                for constraint in signature.constraints:
+                    required = _as_type(
+                        self.realize_type(
+                            constraint.type_vid, constraint.written_in, constraint, "checking"
+                        )
+                    )
+                    entry = value.interface.get(constraint.name)
+                    if entry is None or not (
+                        _type_names(_type_realization(required, ())) & names
+                    ):
+                        continue
+                    actual = _as_type(
+                        self.realize(
+                            Symbol(
+                                module=entry.origin,
+                                name=entry.origin_name,
+                                kinds=entry.kinds,
+                            ),
+                            "checking",
+                        )
+                    )
+                    if not _unify(required, actual, metavariables, solution):
+                        raise module_error(
+                            "signature-mismatch",
+                            f"module {module_display(argument.module)} makes family "
+                            f"{constraint.name} {_display_type(actual)}, which does not "
+                            f"fit {_display_type(required)} in "
+                            f"{module_display(instance.functor)}",
+                            self._identity_location(instance.functor),
+                        )
+        self._solutions[instance] = solution
+        return solution
+
+    def binder_skolems(self, template: ModuleIdentity) -> dict[str, QiecTypeExpr]:
+        """The rigid types a template's generic check takes its fixed binders at.
+
+        A static binder that a module parameter's constraint mentions is
+        determined by the module argument, so the generic check takes it at
+        a fresh abstract family of its own, as it takes the parameter's
+        abstract families; every other binder stays a binder.
+
+        Parameters
+        ----------
+        template : ModuleIdentity
+            A computation with module parameters.
+
+        Returns
+        -------
+        dict[str, QiecTypeExpr]
+            Each such binder and the family that stands for it.
+        """
+        found = self._binder_skolems.get(template)
+        if found is not None:
+            return found
+        context = self.context(template)
+        names = frozenset(self._binder_order(context))
+        info = self.info(context.region)
+        mentioned: set[str] = set()
+        if names and info is not None:
+            tree = self.tree(context.region)
+            for parameter in info.parameters:
+                for constraint in tree.fields(parameter.signature, "constraints"):
+                    type_vid = tree.field(constraint, "type")
+                    if type_vid is None:
+                        continue
+                    stack = [type_vid]
+                    while stack:
+                        node = stack.pop()
+                        if tree.kind(node) == "identifier" and _raw(tree, node) in names:
+                            mentioned.add(_raw(tree, node))
+                        stack.extend(edge.tgt for edge in tree.children.get(node, []))
+        result: dict[str, QiecTypeExpr] = {
+            name: QiecTypeName(name=f"{module_display(template)}#{name}:type")
+            for name in sorted(mentioned)
+        }
+        self._binder_skolems[template] = result
+        return result
 
     def _static_substitution(
         self, context: Context, static_arguments: tuple[QiecStaticArgument, ...]
@@ -3092,7 +3331,12 @@ class ModuleSystem:
             item as stated. Families equal to a type and shared families
             are not declared: their names stand for the type.
         """
-        out: list[Statement] = []
+        out: list[Statement] = [
+            QiecFamilyDecl(name=rigid.name, result_kind=QiecTypeKind(), constructors=())
+            for rigids in self._binder_skolems.values()
+            for rigid in rigids.values()
+            if isinstance(rigid, QiecTypeName)
+        ]
         done: set[ModuleIdentity] = set()
         while True:
             pending = [module for module in self.skolems if module not in done]
@@ -3658,3 +3902,27 @@ def _raw(tree: _Tree, vid: str) -> str:
     return tree.source[int(consts["start-byte"]) : int(consts["end-byte"])].decode(
         "utf-8"
     )
+
+
+def _solve_binders(
+    statement: QiecComputationDecl, solution: Mapping[str, QiecTypeExpr]
+) -> QiecComputationDecl:
+    """Specialize a computation at the static binders its module arguments fix."""
+
+    def replace(node: dx.Model) -> dx.Model | None:
+        if isinstance(node, QiecTypeName) and node.name in solution:
+            return solution[node.name]
+        return None
+
+    kept = tuple(
+        binder
+        for binder in statement.binders
+        if not (
+            isinstance(binder, QiecTypeBinder | QiecIndexBinder | QiecEffectBinder)
+            and binder.name in solution
+        )
+    )
+    specialized = map_statement(statement.with_(binders=()), replace)
+    if not isinstance(specialized, QiecComputationDecl):
+        raise TypeError("a specialized computation stays a computation")
+    return specialized.with_(binders=kept)

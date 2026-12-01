@@ -1,0 +1,35 @@
+# A generic discourse model, written once against two signatures: the
+# world model that decides which facts hold, and the readout that turns a
+# truth value into a response. Experiments apply the functor to their own
+# world model and readout.
+
+export family Sentence : Type
+    constructor Fact : Int -> Sentence
+    constructor Not : Sentence -> Sentence
+    constructor And : Sentence * Sentence -> Sentence
+
+#! What a world model provides: whether the fact numbered n holds.
+export signature WorldModel
+    define holds(n : Int) : Bool !{}
+
+#! What a readout provides: the response to a truth value.
+export signature Readout
+    define respond(t : Bool) : Real !{}
+
+#! The discourse model over a world model and a readout.
+export module Discourse(W : WorldModel, R : Readout)
+    export define truth(s : Sentence) : Bool !{} =
+        case s motive => Bool
+            Fact(n) =>
+                W.holds(n)
+            Not(p) =>
+                let b <- truth(p)
+                return not b
+            And(p, q) =>
+                let a <- truth(p)
+                let b <- truth(q)
+                return a && b
+
+    export define judgment(s : Sentence) : Real !{} =
+        let t <- truth(s)
+        R.respond(t)

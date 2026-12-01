@@ -1,0 +1,42 @@
+# The same model in one file, with the world model and the readout passed
+# as flags and branched on, as generic code must without modules.
+family Sentence : Type
+    constructor Fact : Int -> Sentence
+    constructor Not : Sentence -> Sentence
+    constructor And : Sentence * Sentence -> Sentence
+
+define holds(world_kind : Int, cut : Int, n : Int) : Bool !{} =
+    if world_kind == 0 then
+        let half = n / 2
+        return 2 * half == n
+    else
+        return n > cut
+
+define truth(world_kind : Int, cut : Int, s : Sentence) : Bool !{} =
+    case s motive => Bool
+        Fact(n) =>
+            holds(world_kind, cut, n)
+        Not(p) =>
+            let b <- truth(world_kind, cut, p)
+            return not b
+        And(p, q) =>
+            let a <- truth(world_kind, cut, p)
+            let b <- truth(world_kind, cut, q)
+            return a && b
+
+define respond(readout_kind : Int, t : Bool) : Real !{} =
+    if readout_kind == 0 then
+        if t then
+            return 1.0
+        else
+            return 0.0
+    else
+        if t then
+            return 0.9
+        else
+            return 0.1
+
+define rate(world_kind : Int, cut : Int, readout_kind : Int, a : Int, b : Int) : Real !{} =
+    let s = And(Fact(a), Not(Fact(b)))
+    let t <- truth(world_kind, cut, s)
+    respond(readout_kind, t)

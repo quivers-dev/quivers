@@ -1,0 +1,7 @@
+# A world model in which a fact holds when its number exceeds a threshold.
+
+import discourse as D
+
+export module Above : D.WorldModel
+    export define holds(n : Int) : Bool !{} =
+        return n > 2
