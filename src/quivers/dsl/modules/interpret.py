@@ -49,11 +49,7 @@ from quivers.dsl.modules.resolve import CheckedModule, Symbol
 from quivers.dsl.parser._registry import NameUse, NameView
 from quivers.dsl.ast_nodes.notation import OpenNotationDecl
 from quivers.dsl.notation.elaborate import has_notation_surface
-from quivers.dsl.notation.scoping import (
-    ModuleNotations,
-    root_spellings,
-    scope_module_notation,
-)
+from quivers.dsl.notation.scoping import ModuleNotations, scope_module_notation
 from quivers.dsl.parser.core import walk_tree
 from quivers.qiec.names import member_name
 
@@ -428,9 +424,6 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
             statements.append(statement)
         if is_root:
             tests = walked.tests
-    spellings = root_spellings(statements, graph.checked[graph.root])
-    if spellings is not None:
-        statements.append(spellings)
     return FlatProgram(
         module=Module(statements=tuple(statements), tests=tests),
         root=graph.root,
