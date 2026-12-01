@@ -25,6 +25,7 @@ exceptions with typed detail.
 
 from __future__ import annotations
 
+import itertools
 import json
 from collections.abc import Callable, Mapping, Sequence
 
@@ -225,6 +226,31 @@ def _int(value: Json, what: str) -> int:
     """
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(f"{what} is not an integer: {value!r}")
+    return value
+
+
+def _bool(value: Json, what: str) -> bool:
+    """Require a JSON boolean.
+
+    Parameters
+    ----------
+    value : Json
+        The value.
+    what : str
+        What it is, named in the diagnostic.
+
+    Returns
+    -------
+    bool
+        The boolean.
+
+    Raises
+    ------
+    ValueError
+        If the value is not a boolean.
+    """
+    if not isinstance(value, bool):
+        raise ValueError(f"{what} is not a boolean: {value!r}")
     return value
 
 
@@ -1662,6 +1688,29 @@ def model_native(model: FiniteModel) -> panproto.Model:
     )
 
 
+def _input_sort_head(entry: Json) -> str:
+    """The head sort of one serialized operation input.
+
+    Parameters
+    ----------
+    entry : Json
+        An input as panproto serializes it: ``[name, sort, implicit]``.
+
+    Returns
+    -------
+    str
+        The input sort's head, which names its carrier.
+
+    Raises
+    ------
+    ValueError
+        If the entry is not a serialized input.
+    """
+    if not isinstance(entry, list | tuple) or len(entry) != 3:
+        raise ValueError(f"not an operation input: {entry!r}")
+    return _str(entry[1], "input sort").split("(", 1)[0].strip()
+
+
 def model_record(model: panproto.Model, theory: panproto.Theory) -> FiniteModel:
     """Read panproto's model into a finite model record.
 
@@ -1670,36 +1719,44 @@ def model_record(model: panproto.Model, theory: panproto.Theory) -> FiniteModel:
     model : panproto.Model
         The native model.
     theory : panproto.Theory
-        The theory it interprets, which gives each operation's arity.
+        The theory it interprets, which gives each operation's input sorts.
 
     Returns
     -------
     FiniteModel
-        Its carriers and the tables of its operations over them,
-        carriers and tables ascending by name.
+        Its carriers and the tables of its operations over the product of
+        their input carriers, carriers and tables ascending by name.
 
     Raises
     ------
     ModelRefused
         If evaluating an operation fails.
+    ValueError
+        If the model interprets an operation the theory does not declare.
     """
     carriers = model.carriers
     tables: list[OperationTable] = []
+    signatures = {
+        _str(_field(op, "name", "op"), "op name"): _list(
+            _field(op, "inputs", "op"), "inputs"
+        )
+        for op in theory.ops
+    }
     try:
         for op in sorted(model.op_names):
-            rows = model.table(op, theory)
-            tables.append(
-                OperationTable(
-                    op=op,
-                    entries=tuple(
-                        TableEntry(
-                            args=tuple(value_record(a) for a in args),
-                            result=value_record(result),
-                        )
-                        for args, result in rows.items()
-                    ),
+            if op not in signatures:
+                raise ValueError(
+                    f"model interprets {op!r}, which theory {theory.name!r} lacks"
                 )
+            domains = [carriers[_input_sort_head(i)] for i in signatures[op]]
+            entries = tuple(
+                TableEntry(
+                    args=tuple(value_record(a) for a in args),
+                    result=value_record(model.eval(op, list(args))),
+                )
+                for args in itertools.product(*domains)
             )
+            tables.append(OperationTable(op=op, entries=entries))
     except panproto.ModelError as error:
         raise ModelRefused(_kind(error), str(error)) from error
     return FiniteModel(
@@ -1824,8 +1881,9 @@ def sigma_model(
     Raises
     ------
     ModelRefused
-        With reason ``"budget_exhausted"`` when the construction does not
-        close within ``max_elements``, or ``"unsupported_theory"`` when a
+        With reason ``"model_budget_exhausted"`` when the construction does
+        not close within ``max_elements``, or
+        ``"model_construction_unsupported"`` when a
         theory has dependent sorts or terms the construction cannot
         evaluate.
     """
@@ -1885,8 +1943,8 @@ def pi_model(
     Raises
     ------
     ModelRefused
-        With reason ``"unsupported_theory"`` naming a non-unary operation,
-        or ``"budget_exhausted"``.
+        With reason ``"model_construction_unsupported"`` naming a
+        non-unary operation, or ``"model_budget_exhausted"``.
     """
     try:
         result = panproto.pi_model(
@@ -1923,8 +1981,8 @@ def classify_change(old: panproto.Theory, new: panproto.Theory) -> TheoryChangeR
     """
     report = panproto.classify_theory_change(old, new)
     classifications: tuple[ChangeClassification, ...] = (
-        "fully_compatible",
-        "backward_compatible",
+        "fully-compatible",
+        "backward-compatible",
         "breaking",
     )
     return TheoryChangeReport(
@@ -1939,8 +1997,12 @@ def classify_change(old: panproto.Theory, new: panproto.Theory) -> TheoryChangeR
                     _field(c, "kind", "change"), CHANGE_KINDS, "change kind"
                 ),
                 name=_str(_field(c, "name", "change"), "change name"),
-                breaking=bool(_field(c, "breaking", "change")),
-                detail=_str(_field(c, "detail", "change"), "change detail"),
+                breaks_clients=_bool(
+                    _field(c, "breaks_clients", "change"), "breaks_clients"
+                ),
+                breaks_models=_bool(
+                    _field(c, "breaks_models", "change"), "breaks_models"
+                ),
             )
             for c in report.changes
         ),

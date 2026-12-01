@@ -5,7 +5,6 @@ from __future__ import annotations
 import panproto
 
 from quivers.gat import classify_change, normalize, rewrite_system_report
-from tests.gat._theories import monoid
 
 
 def _peano() -> panproto.Theory:
@@ -61,59 +60,59 @@ def test_a_growing_rule_is_not_lpo_terminating() -> None:
     assert [v.rule for v in report.termination_violations] == ["grow"]
 
 
-def test_adding_an_operation_is_backward_compatible() -> None:
-    old = monoid()
-    new = (
-        panproto.TheoryBuilder("Monoid")
-        .sort("M")
-        .op("mul", ["M", "M"], "M", input_names=["a", "b"])
-        .op("e", [], "M")
-        .op("inv", ["M"], "M", input_names=["a"])
-        .eq("associativity", "mul(mul(x, y), z)", "mul(x, mul(y, z))")
-        .eq("left_identity", "mul(e(), x)", "x")
-        .eq("right_identity", "mul(x, e())", "x")
-        .build()
+def _commuting(*extra_ops: str, laws: bool = True, var: str = "x") -> panproto.Theory:
+    """Two commuting endomaps; laws avoid bare-variable sides on purpose.
+
+    A law with a bare-variable side together with others can make
+    deciding equation preservation expensive, so these theories keep to
+    laws between applications.
+    """
+    builder = (
+        panproto.TheoryBuilder("Commuting")
+        .sort("S")
+        .op("f", ["S"], "S", input_names=["a"])
+        .op("g", ["S"], "S", input_names=["a"])
     )
-    report = classify_change(old, new)
-    assert report.classification == "backward_compatible"
+    for op in extra_ops:
+        builder = builder.op(op, ["S"], "S", input_names=["a"])
+    if laws:
+        builder = builder.eq("commute", f"f(g({var}))", f"g(f({var}))")
+    return builder.build()
+
+
+def test_adding_an_operation_is_backward_compatible() -> None:
+    report = classify_change(_commuting(), _commuting("h"))
+    assert report.classification == "backward-compatible"
     assert report.clients == "passed"
     assert report.models == "failed"
-    assert [(c.change, c.name, c.breaking) for c in report.changes] == [
-        ("added_op", "inv", False)
-    ]
+    assert [
+        (c.change, c.name, c.breaks_clients, c.breaks_models) for c in report.changes
+    ] == [("added_op", "h", False, True)]
 
 
 def test_dropping_a_law_breaks_clients_but_keeps_models() -> None:
-    old = monoid()
-    new = (
-        panproto.TheoryBuilder("Monoid")
-        .sort("M")
-        .op("mul", ["M", "M"], "M", input_names=["a", "b"])
-        .op("e", [], "M")
-        .eq("associativity", "mul(mul(x, y), z)", "mul(x, mul(y, z))")
-        .eq("left_identity", "mul(e(), x)", "x")
-        .build()
-    )
-    report = classify_change(old, new)
+    report = classify_change(_commuting(), _commuting(laws=False))
     assert report.classification == "breaking"
-    assert report.clients != "passed"
+    assert report.clients == "failed"
     assert report.models == "passed"
-    assert ("removed_equation", "right_identity", True) in [
-        (c.change, c.name, c.breaking) for c in report.changes
-    ]
+    assert [
+        (c.change, c.name, c.breaks_clients, c.breaks_models) for c in report.changes
+    ] == [("removed_equation", "commute", True, False)]
+
+
+def test_adding_a_law_keeps_clients_but_breaks_models() -> None:
+    report = classify_change(_commuting(laws=False), _commuting())
+    assert report.classification == "backward-compatible"
+    assert report.clients == "passed"
+    assert report.models == "failed"
+    assert [
+        (c.change, c.name, c.breaks_clients, c.breaks_models) for c in report.changes
+    ] == [("added_equation", "commute", False, True)]
 
 
 def test_renaming_bound_variables_changes_nothing() -> None:
-    renamed = (
-        panproto.TheoryBuilder("Monoid")
-        .sort("M")
-        .op("mul", ["M", "M"], "M", input_names=["p", "q"])
-        .op("e", [], "M")
-        .eq("associativity", "mul(mul(u, v), w)", "mul(u, mul(v, w))")
-        .eq("left_identity", "mul(e(), u)", "u")
-        .eq("right_identity", "mul(u, e())", "u")
-        .build()
-    )
-    report = classify_change(monoid(), renamed)
-    assert report.classification == "fully_compatible"
+    report = classify_change(_commuting(), _commuting(var="y"))
+    assert report.classification == "fully-compatible"
+    assert report.clients == "passed"
+    assert report.models == "passed"
     assert report.changes == ()

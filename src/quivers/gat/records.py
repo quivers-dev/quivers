@@ -46,7 +46,7 @@ type CheckStatus = Literal["passed", "failed", "incomplete"]
 """The verdict of a check: established, refuted, or neither."""
 
 type ChangeClassification = Literal[
-    "fully_compatible", "backward_compatible", "breaking"
+    "fully-compatible", "backward-compatible", "breaking"
 ]
 """How a change of theory affects its dependents."""
 
@@ -1533,16 +1533,18 @@ class TheoryChange(dx.Model):
         What changed.
     name : str
         The symbol it concerns.
-    breaking : bool
-        Whether it breaks clients of the old theory.
-    detail : str
-        A description.
+    breaks_clients : bool
+        Whether it breaks clients of the old theory: terms and views over
+        it no longer transport along the inclusion into the new one.
+    breaks_models : bool
+        Whether it breaks models of the old theory: they are no longer
+        models of the new one.
     """
 
     change: ChangeKind
     name: str
-    breaking: bool
-    detail: str
+    breaks_clients: bool
+    breaks_models: bool
 
 
 class TheoryChangeReport(dx.Model):
@@ -1551,8 +1553,8 @@ class TheoryChangeReport(dx.Model):
     Parameters
     ----------
     classification : ChangeClassification
-        ``"fully_compatible"`` when both inclusions are morphisms,
-        ``"backward_compatible"`` when the old theory includes into the
+        ``"fully-compatible"`` when both inclusions are morphisms,
+        ``"backward-compatible"`` when the old theory includes into the
         new one, ``"breaking"`` otherwise.
     clients : CheckStatus
         Whether the identity-on-names inclusion old into new is a theory

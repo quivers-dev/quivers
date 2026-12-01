@@ -177,7 +177,7 @@ def test_the_free_monoid_on_one_generator_exhausts_the_budget() -> None:
     generators = finite_model("Carrier", "M", [7], {}, {})
     with pytest.raises(ModelRefused) as caught:
         sigma_model(inclusion, domain, monoid(), generators, max_elements=50)
-    assert caught.value.reason == "budget_exhausted"
+    assert caught.value.reason == "model_budget_exhausted"
 
 
 def test_pi_refuses_a_binary_operation() -> None:
@@ -188,7 +188,7 @@ def test_pi_refuses_a_binary_operation() -> None:
     generators = finite_model("Carrier", "M", [7], {}, {})
     with pytest.raises(ModelRefused) as caught:
         pi_model(inclusion, domain, monoid(), generators)
-    assert caught.value.reason == "unsupported_theory"
+    assert caught.value.reason == "model_construction_unsupported"
     assert "mul" in caught.value.message
 
 

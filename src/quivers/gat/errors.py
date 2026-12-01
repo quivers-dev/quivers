@@ -70,8 +70,8 @@ class ModelRefused(GatRefusal):
     Parameters
     ----------
     reason : str
-        The engine's variant name, such as ``"budget_exhausted"`` or
-        ``"unsupported_theory"``.
+        The engine's variant name: ``"derived_term_needs_domain"``,
+        ``"model_budget_exhausted"``, or ``"model_construction_unsupported"``.
     message : str
         The engine's rendered message.
     """
