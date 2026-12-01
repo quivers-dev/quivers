@@ -5,9 +5,11 @@ representative objects or morphisms, then asserts that the relevant
 laws hold to within numerical tolerance by comparing the tensors of
 the two sides of each equation.
 
-The same laws are recorded as equations in the theories of
-[`quivers.monadic.theories`][quivers.monadic.theories], so a law is
-stated once as a Python predicate and once as a theory equation.
+The same laws are equations of the theories in
+[`quivers.monadic.theories`][quivers.monadic.theories], stated there
+first-order over a universe of combinators, so a law is stated once as
+a Python predicate on tensors and once as a theory equation that
+panproto composes, transports along views, and checks in finite models.
 
 References
 ----------

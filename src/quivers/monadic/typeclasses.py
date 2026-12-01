@@ -22,10 +22,14 @@ schema-lifting machinery dispatches on which classes an effect
 inhabits, never on the effect's identity, so user-defined effects
 extend the framework automatically.
 
-Each typeclass is also mirrored by a `panproto.Theory` in
-[`quivers.monadic.theories`][quivers.monadic.theories]; class-extension is realized there as
-theory inclusion via `panproto.colimit`, recording the equations an instance is expected to satisfy. Registration
-alone does not prove that its operations satisfy those equations.
+Each typeclass also has a theory in
+[`quivers.monadic.theories`][quivers.monadic.theories], which states the
+equations an instance is expected to satisfy. Class extension is realized
+there as theory inclusion: a class's theory is the colimit, computed by
+panproto, of a diagram of its own laws and those of every class it
+extends, glued along the inclusions of their shared ancestors.
+Registering an instance does not prove that its operations satisfy those
+equations.
 
 References
 ----------
