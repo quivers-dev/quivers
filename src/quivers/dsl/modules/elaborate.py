@@ -101,7 +101,7 @@ from quivers.dsl.parser._registry import NameUse, NameView, _Tree
 from quivers.dsl.parser.core import walk_statements
 from quivers.dsl.parser.object_terms import walk_syntax_equations
 from quivers.dsl.ast_nodes.notation import NotationDecl, OpenNotationDecl
-from quivers.dsl.notation.scoping import ModuleNotations, _scope_quotations
+from quivers.dsl.notation.scoping import ModuleNotations, scope_statement, scope_test
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.parser.qiec import _walk_type
 from quivers.dsl.parser.scopes import FileNames, Region
@@ -2994,7 +2994,7 @@ class ModuleSystem:
                 chunk.append((index, vid))
         active = self._flush(context, mode, tuple(chunk), out, emitted, active)
         if context.identity == self.root and mode == "runtime":
-            self.tests = tuple(_scoped_test(test, active) for test in self.tests)
+            self.tests = tuple(scope_test(test, active) for test in self.tests)
 
     def _flush(
         self,
@@ -3075,7 +3075,7 @@ class ModuleSystem:
                 ),
                 active,
             )
-        return _scoped_statement(statement, active), active
+        return scope_statement(statement, active), active
 
     def _emit_nested(
         self,
@@ -4589,19 +4589,3 @@ def _surface_environment(statement: Statement) -> dict[str, QiecTypeExpr]:
                 found.setdefault(binder.name, node.value.type_expr)
         stack.extend(ast_children(node))
     return found
-
-
-def _scoped_statement(statement: Statement, active: tuple[str, ...]) -> Statement:
-    """A statement with the active notations recorded on its quotations."""
-    result = _scope_quotations(statement, active)
-    if not isinstance(result, Statement):
-        raise TypeError("scoping a statement's quotations keeps a statement")
-    return result
-
-
-def _scoped_test(test: TestDecl, active: tuple[str, ...]) -> TestDecl:
-    """A test with the active notations recorded on its quotations."""
-    result = _scope_quotations(test, active)
-    if not isinstance(result, TestDecl):
-        raise TypeError("scoping a test's quotations keeps a test")
-    return result

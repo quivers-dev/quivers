@@ -248,6 +248,46 @@ def _scope_quotations(node: SyntaxValue, active: tuple[str, ...]) -> SyntaxValue
     return node.with_(**changes) if changes else node
 
 
+def scope_statement(statement: Statement, active: tuple[str, ...]) -> Statement:
+    """A statement with the active notations recorded on its quotations.
+
+    Parameters
+    ----------
+    statement : Statement
+        A statement of a module or of a module body.
+    active : tuple[str, ...]
+        The flat names of the notations active where it stands.
+
+    Returns
+    -------
+    Statement
+        The statement, each quotation (value or pattern) naming ``active``.
+    """
+    result = _scope_quotations(statement, active)
+    assert isinstance(result, Statement)
+    return result
+
+
+def scope_test(test: TestDecl, active: tuple[str, ...]) -> TestDecl:
+    """A test with the active notations recorded on its quotations.
+
+    Parameters
+    ----------
+    test : TestDecl
+        A ``test``, ``property``, or ``example`` declaration.
+    active : tuple[str, ...]
+        The flat names of the notations active at the end of its module.
+
+    Returns
+    -------
+    TestDecl
+        The declaration, each quotation naming ``active``.
+    """
+    result = _scope_quotations(test, active)
+    assert isinstance(result, TestDecl)
+    return result
+
+
 def scope_module_notation(
     statements: Sequence[Statement],
     tests: Sequence[TestDecl],
@@ -290,14 +330,8 @@ def scope_module_notation(
                 )
             )
             continue
-        result = _scope_quotations(statement, active)
-        assert isinstance(result, Statement)
-        scoped.append(result)
-    scoped_tests: list[TestDecl] = []
-    for test in tests:
-        result = _scope_quotations(test, active)
-        assert isinstance(result, TestDecl)
-        scoped_tests.append(result)
+        scoped.append(scope_statement(statement, active))
+    scoped_tests = [scope_test(test, active) for test in tests]
     return tuple(scoped), tuple(scoped_tests)
 
 

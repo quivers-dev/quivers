@@ -91,6 +91,8 @@ from quivers.dsl.notation.scoping import (
     ModuleNotations,
     NOTATION_KIND,
     scope_module_notation,
+    scope_statement,
+    scope_test,
 )
 
 from quivers.dsl.notation.show import (
@@ -237,6 +239,8 @@ __all__ = [
     "render_core",
     "scope_local_notation",
     "scope_module_notation",
+    "scope_statement",
+    "scope_test",
     "shown_value",
     "syntax_infos",
     "variable_sorts",
