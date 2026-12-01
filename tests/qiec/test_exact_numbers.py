@@ -9,6 +9,7 @@ agreement to float error.
 
 from __future__ import annotations
 
+import argparse
 from fractions import Fraction
 from pathlib import Path
 
@@ -25,6 +26,8 @@ from quivers.qiec.exact import (
     exact_value,
     rational,
 )
+import quivers.cli.run as run_command
+from quivers.qiec.entries import invoke_entry
 from quivers.qiec.execution import ExecutionFailure, run_named
 from quivers.qiec.numbers import NumberDomain, host_value, machine_value
 from quivers.qiec.types import INT, REAL
@@ -305,3 +308,54 @@ def test_gallery_finite_models_agree_exactly_and_in_floating_point(
     assert exact_value(exact.value) == expected
     floating = run_named(module, computation, tuple(float(item) for item in arguments))
     assert abs(float(floating.value) - float(expected)) <= FLOAT_ERROR * float(expected)
+
+
+def test_an_entry_runs_exactly_and_a_program_refuses_to(finite_model) -> None:
+    run = invoke_entry(
+        finite_model,
+        "posterior",
+        (0.25, 0.6, 0.2),
+        numbers=NumberDomain.exact(),
+    )
+    assert exact_value(run.value) == Fraction(1, 2)
+    assert run.to_data()["value"] == "1/2"
+    program = Compiler(
+        parse(
+            "object Item : FinSet 2\nobject Score : Real 1\n\n"
+            "program draw(mean : Real) : Item -> Score\n"
+            "    let x <- sample Normal(loc=mean, scale=1.0)\n"
+            "    return x\n\nexport draw\n"
+        ),
+        module_name="draw",
+    ).qiec_module
+    with pytest.raises(ExecutionFailure, match="floating point"):
+        invoke_entry(program, "draw", (0.5,), numbers=NumberDomain.exact(), seed=0)
+
+
+def test_qvr_run_exact_prints_the_rational(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = tmp_path / "finite.qvr"
+    module.write_text(_FINITE_MODEL)
+    arguments = argparse.Namespace(
+        file=str(module),
+        computation="posterior",
+        arguments=["0.25", "0.6", "0.2"],
+        list=False,
+        static=[],
+        data=[],
+        site=[],
+        seed=None,
+        runtime=None,
+        fuel=None,
+        trace=False,
+        json=False,
+        exact=True,
+    )
+    assert run_command.main(arguments) == 0
+    assert capsys.readouterr().out == "posterior = 1/2 : Real\n"
+    arguments.computation = "truth"
+    arguments.arguments = ["0.25", "0.6"]
+    arguments.json = True
+    assert run_command.main(arguments) == 0
+    assert '"value": "103/200"' in capsys.readouterr().out

@@ -23,7 +23,7 @@ import sys
 
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.testing.cache import ResultCache
-from quivers.testing.mutation import MutationReport, mutate_module
+from quivers.testing.mutation import OPERATORS, MutationReport, Operator, mutate_module
 from quivers.testing.runner import TestReport, discover, run_paths
 
 
@@ -92,6 +92,35 @@ def _print_mutations(reports: list[MutationReport]) -> None:
             )
 
 
+def _operators(text: str | None) -> tuple[Operator, ...] | None:
+    """Read ``--operators``.
+
+    Parameters
+    ----------
+    text : str | None
+        A comma-separated list of operator names, or ``None`` for all.
+
+    Returns
+    -------
+    tuple[Operator, ...] | None
+        The operators, or ``None`` after reporting an unknown one.
+    """
+    if text is None:
+        return OPERATORS
+    names = [name.strip() for name in text.split(",") if name.strip()]
+    chosen: tuple[Operator, ...] = tuple(
+        operator for operator in OPERATORS if operator in names
+    )
+    unknown = sorted(set(names) - set(OPERATORS))
+    if unknown or not chosen:
+        sys.stderr.write(
+            f"error: unknown mutation operator(s) {', '.join(unknown) or '(none)'}; "
+            f"the operators are {', '.join(OPERATORS)}\n"
+        )
+        return None
+    return chosen
+
+
 def main(args: argparse.Namespace) -> int:
     """Run ``qvr test``.
 
@@ -112,7 +141,10 @@ def main(args: argparse.Namespace) -> int:
         sys.stderr.write(f"error: {error}\n")
         return 1
     if args.mutate:
-        reports = [mutate_module(path) for path in modules]
+        chosen = _operators(args.operators)
+        if chosen is None:
+            return 1
+        reports = [mutate_module(path, chosen) for path in modules]
         if args.json:
             sys.stdout.write(
                 json.dumps(

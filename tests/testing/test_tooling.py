@@ -17,7 +17,9 @@ WORDS = ("test", "property", "example", "expect", "exactly", "within", "forall")
 
 def test_the_lexer_reads_each_test_word_as_a_keyword_in_a_test() -> None:
     source = (FIXTURES / "exact_models.qvr").read_text()
-    kinds = {value: token for token, value in QvrLexer().get_tokens(source) if value in WORDS}
+    kinds = {
+        value: token for token, value in QvrLexer().get_tokens(source) if value in WORDS
+    }
     assert set(kinds) == set(WORDS)
     assert all(token in Keyword for token in kinds.values())
 
@@ -28,14 +30,20 @@ def test_the_lexer_reads_the_same_words_as_names_elsewhere() -> None:
         "    let within = expect * exactly\n"
         "    return within\n"
     )
-    tokens = [(token, value) for token, value in QvrLexer().get_tokens(source) if value in WORDS]
+    tokens = [
+        (token, value)
+        for token, value in QvrLexer().get_tokens(source)
+        if value in WORDS
+    ]
     assert tokens
     assert not any(token in Keyword for token, _ in tokens)
 
 
 def _patterns() -> dict[str, re.Pattern[str]]:
     grammar = json.loads(
-        (REPOSITORY / "editors" / "vscode-qvr" / "syntaxes" / "qvr.tmLanguage.json").read_text()
+        (
+            REPOSITORY / "editors" / "vscode-qvr" / "syntaxes" / "qvr.tmLanguage.json"
+        ).read_text()
     )
     return {
         name: re.compile(grammar["repository"][name]["match"])

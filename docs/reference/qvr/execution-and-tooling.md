@@ -84,6 +84,17 @@ qvr run vectors.qvr total 1.0 2.0 3.0 --static n=3
 A static value is a closed type, index, effect application, or, for a `Nat` binder, an integer. No
 source variable may remain free in it.
 
+`--exact` runs a computation over the rationals instead of `float64`. A float argument is the
+decimal it spells, and the result is exact:
+
+```bash
+qvr run --exact model.qvr posterior 0.25 0.6 0.2
+# posterior = 1/2 : Real
+```
+
+An operation whose result is in general irrational, such as `exp`, `log`, `sqrt`, or `sigmoid`,
+stops an exact run with an error that names it ([exact evaluation](../../semantics/testing.md#the-exact-number-domain)).
+
 ### Program data and sites
 
 A program's parameters are given as positional JSON arguments or as named `--data` bindings. Each

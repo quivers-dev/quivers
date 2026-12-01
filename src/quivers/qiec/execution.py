@@ -13,6 +13,8 @@ or ambient attachment registry is consulted by ``run_named``.
 
 from __future__ import annotations
 
+from fractions import Fraction
+
 from collections.abc import Callable, Mapping
 from importlib.metadata import entry_points
 import json
@@ -2898,13 +2900,16 @@ def _json_value(value: object) -> object:
     Returns
     -------
     object
-        JSON scalars unchanged; bytes as a hex object; tuples and lists as
+        JSON scalars unchanged; an exact rational as its ``p/q`` text, so it
+        is never rounded; bytes as a hex object; tuples and lists as
         lists; mappings with string keys; runtime constructors as objects
         naming their constructor, static arguments, fields, and result type;
         and anything else as its Python type name and ``repr``.
     """
     if value is None or isinstance(value, bool | int | float | str):
         return value
+    if isinstance(value, Fraction):
+        return str(value)
     if isinstance(value, torch.Tensor):
         return host_value(value)
     if isinstance(value, bytes):

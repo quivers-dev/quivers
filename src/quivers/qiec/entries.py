@@ -33,7 +33,7 @@ from quivers.qiec.execution import (
     run_named,
 )
 from quivers.qiec.distributions import seed_reference_rng
-from quivers.qiec.numbers import host_value
+from quivers.qiec.numbers import NumberDomain, host_value
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.kinds import IndexBinder
 from quivers.qiec.program_runtime import (
@@ -320,6 +320,7 @@ def invoke_entry(
     fuel: int | None = None,
     seed: int | None = None,
     observer: TraceObserver | None = None,
+    numbers: NumberDomain | None = None,
 ) -> EntryRun:
     """Invoke an entry point.
 
@@ -358,6 +359,11 @@ def invoke_entry(
         generator's current state.
     observer : TraceObserver | None
         A callback receiving every trace event as it is emitted.
+    numbers : NumberDomain | None
+        The number domain of a computation's run: ``float64`` when
+        ``None``, or `NumberDomain.exact` to compute its reals exactly as
+        rationals. A program's draws and densities are floating, so a
+        program takes only the default.
 
     Returns
     -------
@@ -390,12 +396,19 @@ def invoke_entry(
             runtime=runtime,
             observer=observer,
             fuel=fuel,
+            numbers=numbers,
         )
         return EntryRun(
             entry=entry,
             value=result.value,
             log_joint=None,
             result=result,
+        )
+    if numbers is not None and numbers.is_exact:
+        _refuse(
+            name,
+            "a program draws and scores in floating point; an exact run "
+            "evaluates a computation",
         )
     statics = (
         parse_static_arguments(module, name, tuple(static_arguments))

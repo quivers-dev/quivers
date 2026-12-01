@@ -287,6 +287,14 @@ def main() -> int:
         "grammar revisions.",
     )
     migrate.add_argument(
+    run.add_argument(
+        "--exact",
+        action="store_true",
+        help=(
+            "Compute a computation's reals exactly, as rationals; an operation "
+            "the rationals are not closed under (exp, log, sqrt, ...) is refused."
+        ),
+    )
         "--from",
         dest="from_ref",
         default=None,
@@ -494,6 +502,15 @@ def main() -> int:
         return check_main(args.files, json_output=args.json, target=args.target)
     module_name = _COMMAND_MODULES.get(args.cmd)
     if module_name is not None:
+    test.add_argument(
+        "--operators",
+        default=None,
+        metavar="NAMES",
+        help=(
+            "With --mutate, the comma-separated mutation operators to run: "
+            "drop-rule, drop-entry, swap-category, constant (all by default)."
+        ),
+    )
         command: Callable[[argparse.Namespace], int] = importlib.import_module(
             module_name
         ).main

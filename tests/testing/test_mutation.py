@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
 
 import pytest
 
@@ -13,21 +14,22 @@ from quivers.dsl import parse
 from quivers.testing.mutation import mutants_of, mutate_module
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
+REPOSITORY = Path(__file__).resolve().parents[2]
 
 
 def test_constants_are_mutated_and_survivors_listed() -> None:
     report = mutate_module(FIXTURES / "weak_suite.qvr")
     assert not report.error, report.error
     described = {(item.description, item.status) for item in report.mutants}
-    assert ("constant 1.0 -> 0.0", "killed") in described
-    assert ("constant 1.0 -> 2.0", "killed") in described
-    assert ("constant 7 -> 8", "survived") in described
-    assert ("constant 9 -> 10", "survived") in described
+    assert ("1.0 -> 0.0", "killed") in described
+    assert ("1.0 -> 2.0", "killed") in described
+    assert ("7 -> 8", "survived") in described
+    assert ("9 -> 10", "survived") in described
     assert {item.description for item in report.survivors} == {
-        "constant 7 -> 8",
-        "constant 7 -> 6",
-        "constant 9 -> 10",
-        "constant 9 -> 8",
+        "7 -> 8",
+        "7 -> 6",
+        "9 -> 10",
+        "9 -> 8",
     }
     assert not report.ok
     data = report.to_data()
@@ -71,6 +73,7 @@ def test_the_command_line_fails_on_a_survivor(
         no_cache=True,
         match=None,
         mutate=True,
+        operators=None,
     )
     assert cli_test.main(arguments) == 1
     data = json.loads(capsys.readouterr().out)
@@ -80,18 +83,41 @@ def test_the_command_line_fails_on_a_survivor(
 
 @pytest.mark.slow
 def test_a_real_grammar_kills_every_rule_and_entry_removal() -> None:
-    report = mutate_module(FIXTURES / "ccg_suite.qvr")
+    """The gallery CCG's showcase sentences reject the removal of every
+    combinator and of every lexical entry: no mutant of its rule set or its
+    lexicon survives."""
+    report = mutate_module(FIXTURES / "ccg_suite.qvr", ("drop-rule", "drop-entry"))
     assert not report.error, report.error
     rules = [item for item in report.mutants if item.operator == "drop-rule"]
     entries = [item for item in report.mutants if item.operator == "drop-entry"]
     assert len(rules) == 6 and len(entries) == 13
-    assert all(item.status == "killed" for item in rules), [
-        item.description for item in rules if item.status != "killed"
-    ]
-    assert all(item.status == "killed" for item in entries)
-    swaps = [item for item in report.mutants if item.operator == "swap-category"]
-    assert len(swaps) == 13
-    survivors = {item.description for item in report.survivors}
-    assert survivors == {
-        item.description for item in swaps if item.status == "survived"
-    }
+    assert report.survivors == ()
+    assert all(item.status == "killed" for item in report.mutants)
+
+
+def test_the_reference_page_prints_the_mutation_report_it_shows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    page = (REPOSITORY / "docs" / "reference" / "qvr" / "testing.md").read_text()
+    source = next(
+        block
+        for block in re.findall(r"^```qvr\n(.*?)^```", page, re.M | re.S)
+        if "unchecked(flag" in block
+    )
+    shown = next(
+        block
+        for block in re.findall(r"^```text\n(.*?)^```", page, re.M | re.S)
+        if "mutants killed" in block
+    )
+    (tmp_path / "suite.qvr").write_text(source)
+    monkeypatch.chdir(tmp_path)
+    arguments = argparse.Namespace(
+        paths=["suite.qvr"],
+        json=False,
+        no_cache=True,
+        match=None,
+        mutate=True,
+        operators=None,
+    )
+    assert cli_test.main(arguments) == 1
+    assert capsys.readouterr().out == shown

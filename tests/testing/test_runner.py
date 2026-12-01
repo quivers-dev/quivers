@@ -267,6 +267,7 @@ def test_the_command_line_exit_status_and_json(
         no_cache=True,
         match=None,
         mutate=False,
+        operators=None,
     )
     assert cli_test.main(arguments) == 0
     report = json.loads(capsys.readouterr().out)
@@ -277,6 +278,7 @@ def test_the_command_line_exit_status_and_json(
         no_cache=True,
         match="doubling",
         mutate=False,
+        operators=None,
     )
     assert cli_test.main(arguments) == 1
     output = capsys.readouterr().out
@@ -299,7 +301,7 @@ def test_the_reference_page_examples_run_as_documented(tmp_path: Path) -> None:
         for block in _FENCE.findall(page)
         if re.search(r"^(test|property|example) |^#! example", block, re.M)
     ]
-    assert len(blocks) == 6
+    assert len(blocks) == 7
     failing: list[TestResult] = []
     for index, block in enumerate(blocks):
         module = tmp_path / f"block{index}.qvr"
@@ -325,5 +327,7 @@ def test_emitting_a_module_keeps_its_tests_and_doc_examples(fixture: str) -> Non
     assert [declaration_digest(test) for test in again.tests] == [
         declaration_digest(test) for test in original.tests
     ]
-    assert [test.subject for test in again.tests] == [test.subject for test in original.tests]
+    assert [test.subject for test in again.tests] == [
+        test.subject for test in original.tests
+    ]
     assert module_to_source(again) == emitted

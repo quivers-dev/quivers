@@ -25,6 +25,7 @@ from quivers.qiec import (
     render_entry,
 )
 from quivers.qiec.entries import json_value
+from quivers.qiec.numbers import NumberDomain
 
 
 def _argument(text: str) -> object:
@@ -157,6 +158,7 @@ def main(args: object) -> int:
         if fuel is not None and fuel <= 0:
             raise ValueError("--fuel must be a positive number of steps")
         seed = getattr(args, "seed", None)
+        numbers = NumberDomain.exact() if bool(getattr(args, "exact", False)) else None
         run = invoke_entry(
             module,
             name,
@@ -167,6 +169,7 @@ def main(args: object) -> int:
             runtime=runtime,
             fuel=fuel,
             seed=int(seed) if seed is not None else None,
+            numbers=numbers,
         )
     except ExecutionFailure as error:
         return _emit_failure(error.diagnostic, json_output=json_output)
@@ -192,7 +195,9 @@ def main(args: object) -> int:
     if json_output:
         sys.stdout.write(json.dumps(payload, indent=2) + "\n")
     else:
-        line = f"{run.entry.name} = {payload['value']!r} : {payload['result_type']}"
+        value = payload["value"]
+        shown = value if isinstance(value, str) and numbers is not None else repr(value)
+        line = f"{run.entry.name} = {shown} : {payload['result_type']}"
         if "log_joint" in payload:
             line += f"  log_joint = {payload['log_joint']!r}"
         sys.stdout.write(line + "\n")

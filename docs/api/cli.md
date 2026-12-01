@@ -132,6 +132,11 @@ Flags:
 - `--runtime FILE.json`: select runtime providers and their options through a
   non-executable JSON configuration.
 - `--fuel STEPS`: bound the number of evaluation steps.
+- `--exact`: compute a computation's reals exactly, as rationals
+  ([`NumberDomain.exact`][quivers.qiec.numbers.NumberDomain.exact]); the result prints as `p/q`,
+  a float argument is read as the decimal it spells, and an operation the rationals are not closed
+  under (`exp`, `log`, `sqrt`, `sigmoid`, ...) stops the run with an error naming it. A program
+  draws and scores in floating point, so it takes no `--exact`.
 - `--trace`: write stable execution events to stderr in human-readable mode.
 - `--json`: emit the result, runtime label, and complete trace as JSON, with
   the entry's kind and a program's log joint. A failure instead emits a JSON

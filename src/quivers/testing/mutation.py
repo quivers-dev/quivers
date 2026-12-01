@@ -434,20 +434,33 @@ def mutants_of(module: Module) -> Iterator[tuple[Operator, str, int, int, Module
             mutated = _replace(code, location, replacement)
             yield (
                 "constant",
-                f"constant {description}",
+                description,
                 line,
                 col,
                 _with_code(module, mutated),
             )
 
 
-def mutate_module(path: Path) -> MutationReport:
+OPERATORS: tuple[Operator, ...] = (
+    "drop-rule",
+    "drop-entry",
+    "swap-category",
+    "constant",
+)
+"""Every mutation operator, in the order mutants are made."""
+
+
+def mutate_module(
+    path: Path, operators: tuple[Operator, ...] = OPERATORS
+) -> MutationReport:
     """Run a module's tests against every mutant of its code.
 
     Parameters
     ----------
     path : Path
         The module file.
+    operators : tuple[Operator, ...]
+        The operators whose mutants run; every operator by default.
 
     Returns
     -------
@@ -487,9 +500,8 @@ def mutate_module(path: Path) -> MutationReport:
             error="the module's tests do not pass as written, so no mutant can be judged",
         )
     mutants: list[Mutant] = []
-    for index, (operator, description, line, col, mutated) in enumerate(
-        mutants_of(parsed)
-    ):
+    selected = (item for item in mutants_of(parsed) if item[0] in operators)
+    for index, (operator, description, line, col, mutated) in enumerate(selected):
         mutants.append(
             _judge(index, operator, description, line, col, mutated, str(path))
         )
@@ -550,6 +562,7 @@ def _judge(
 
 
 __all__ = [
+    "OPERATORS",
     "Mutant",
     "MutantStatus",
     "MutationReport",

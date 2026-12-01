@@ -248,13 +248,40 @@ tell from the original: a behavior the suite does not check, or a change that do
 module's meaning. The module's tests must pass before any mutant runs.
 
 ```bash
-qvr test --mutate grammar.qvr
-qvr test --mutate --json grammar.qvr
+qvr test --mutate suite.qvr
+qvr test --mutate --operators drop-rule,drop-entry grammar.qvr
+qvr test --mutate --json suite.qvr
 ```
 
+`--operators` runs the mutants of the named operators only. For the module
+
+```qvr
+define posterior(prior : Real, hit : Real, false_alarm : Real) : Real !{} =
+    let joint = prior * hit
+    return joint / (joint + (1.0 - prior) * false_alarm)
+
+define unchecked(flag : Bool) : Int !{} =
+    if flag then
+        return 7
+    else
+        return 9
+
+test "posterior at a quarter" =
+    expect posterior(1/4, 3/5, 1/5) == 1/2 exactly
+
+test "unchecked runs" =
+    expect unchecked(true) > 0
+```
+
+the exact test kills both mutants of the constant `1.0`, while the second test is too weak to
+notice a change to `7` and nothing runs the `else` branch:
+
 ```text
-grammar.qvr: 31/34 mutants killed (2 rejected by the compiler)
-  SURVIVED grammar.qvr:52:4 drop-rule: remove rule 'bwd_xcomp'
+suite.qvr: 2/6 mutants killed (0 rejected by the compiler)
+  SURVIVED suite.qvr:7:15 constant: 7 -> 8
+  SURVIVED suite.qvr:7:15 constant: 7 -> 6
+  SURVIVED suite.qvr:9:15 constant: 9 -> 10
+  SURVIVED suite.qvr:9:15 constant: 9 -> 8
 ```
 
 The exit status is 1 when any mutant survives. The JSON report lists every mutant with its
