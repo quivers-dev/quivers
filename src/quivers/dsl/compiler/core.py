@@ -38,7 +38,7 @@ from quivers.dsl.ast_nodes import (
     QiecComputationDecl,
     RuleDecl,
     SchemaDecl,
-    SignatureDecl,
+    SyntaxDecl,
     JudgmentDecl,
     Statement,
     ObjectDecl,
@@ -352,8 +352,8 @@ class Compiler(
         return dict(getattr(self, "_deductions", {}))
 
     @property
-    def signatures(self) -> dict:
-        """Declared signatures (``signature NAME``)."""
+    def syntaxes(self) -> dict:
+        """Declared binding signatures (``syntax NAME``)."""
         return dict(getattr(self, "_signatures", {}))
 
     @property
@@ -973,7 +973,7 @@ class Compiler(
         # `quivers.dsl.load(...)`.
         program.deductions = getattr(self, "_deductions", {})
         program.posteriors = getattr(self, "_posteriors", {})
-        program.signatures = getattr(self, "_signatures", {})
+        program.syntaxes = getattr(self, "_signatures", {})
         program.theories = getattr(self, "_theories", {})
         program.judgments = getattr(self, "_judgments", {})
         program.encoders = getattr(self, "_encoders", {})
@@ -1431,7 +1431,7 @@ class Compiler(
             self._compile_export(stmt)
         elif isinstance(stmt, DeductionDecl):
             self._compile_deduction(stmt)
-        elif isinstance(stmt, SignatureDecl):
+        elif isinstance(stmt, SyntaxDecl):
             self._compile_signature(stmt)
         elif isinstance(stmt, JudgmentDecl):
             self._compile_judgment(stmt)

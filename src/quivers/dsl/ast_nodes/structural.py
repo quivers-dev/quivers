@@ -1,7 +1,7 @@
 """Structural-compression helper AST nodes.
 
 These are the non-Statement support models used by
-`SignatureDecl`, `EncoderDecl`, `DecoderDecl`, and
+`SyntaxDecl`, `EncoderDecl`, `DecoderDecl`, and
 `LossDecl`. The four Statement subclasses themselves live in
 ``declarations.py`` because they participate in the top-level
 `Statement` tagged union.

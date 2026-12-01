@@ -1,5 +1,107 @@
 [
   {
+    "type": "antiquotation",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "let_binop",
+            "named": true
+          },
+          {
+            "type": "let_bool",
+            "named": true
+          },
+          {
+            "type": "let_call",
+            "named": true
+          },
+          {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
+            "type": "let_factor",
+            "named": true
+          },
+          {
+            "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "argument_variable",
     "named": true,
     "fields": {
@@ -674,6 +776,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       },
@@ -797,6 +903,116 @@
         "multiple": true,
         "required": false,
         "types": [
+          {
+            "type": "qiec_implicit_module_parameter",
+            "named": true
+          },
+          {
+            "type": "qiec_module_parameter",
+            "named": true
+          },
+          {
+            "type": "qiec_value_parameter",
+            "named": true
+          }
+        ]
+      },
+      "result": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_type_application",
+            "named": true
+          },
+          {
+            "type": "qiec_type_name",
+            "named": true
+          },
+          {
+            "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
+            "named": true
+          }
+        ]
+      },
+      "row": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_effect_row",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "computation_spec",
+    "named": true,
+    "fields": {
+      "binders": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_static_telescope",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_implicit_module_parameter",
+            "named": true
+          },
+          {
+            "type": "qiec_module_parameter",
+            "named": true
+          },
           {
             "type": "qiec_value_parameter",
             "named": true
@@ -1451,6 +1667,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       }
@@ -1677,6 +1897,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       }
@@ -1775,6 +1999,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       }
@@ -1872,6 +2100,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -2207,6 +2439,108 @@
           },
           {
             "type": "object_slash",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "deduction_spec",
+    "named": true,
+    "fields": {
+      "codomain": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "continuous_constructor",
+            "named": true
+          },
+          {
+            "type": "discrete_constructor",
+            "named": true
+          },
+          {
+            "type": "object_atom",
+            "named": true
+          },
+          {
+            "type": "object_coproduct",
+            "named": true
+          },
+          {
+            "type": "object_effect_apply",
+            "named": true
+          },
+          {
+            "type": "object_paren",
+            "named": true
+          },
+          {
+            "type": "object_product",
+            "named": true
+          },
+          {
+            "type": "object_slash",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "domain": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "continuous_constructor",
+            "named": true
+          },
+          {
+            "type": "discrete_constructor",
+            "named": true
+          },
+          {
+            "type": "object_atom",
+            "named": true
+          },
+          {
+            "type": "object_coproduct",
+            "named": true
+          },
+          {
+            "type": "object_effect_apply",
+            "named": true
+          },
+          {
+            "type": "object_paren",
+            "named": true
+          },
+          {
+            "type": "object_product",
+            "named": true
+          },
+          {
+            "type": "object_slash",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]
@@ -2910,6 +3244,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       },
@@ -3023,6 +3361,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -3152,6 +3494,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       },
@@ -3270,6 +3616,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       }
@@ -3357,6 +3707,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -3485,6 +3839,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -3774,6 +4132,10 @@
             "named": true
           },
           {
+            "type": "computation_spec",
+            "named": true
+          },
+          {
             "type": "contraction_decl",
             "named": true
           },
@@ -3783,6 +4145,10 @@
           },
           {
             "type": "deduction_decl",
+            "named": true
+          },
+          {
+            "type": "deduction_spec",
             "named": true
           },
           {
@@ -3810,7 +4176,15 @@
             "named": true
           },
           {
+            "type": "family_spec",
+            "named": true
+          },
+          {
             "type": "handler_decl",
+            "named": true
+          },
+          {
+            "type": "implicit_decl",
             "named": true
           },
           {
@@ -3842,7 +4216,19 @@
             "named": true
           },
           {
+            "type": "model_decl",
+            "named": true
+          },
+          {
+            "type": "module_decl",
+            "named": true
+          },
+          {
             "type": "morphism_decl",
+            "named": true
+          },
+          {
+            "type": "notation_decl",
             "named": true
           },
           {
@@ -3895,6 +4281,18 @@
           },
           {
             "type": "string_graph_decl",
+            "named": true
+          },
+          {
+            "type": "syntax_decl",
+            "named": true
+          },
+          {
+            "type": "theory_decl",
+            "named": true
+          },
+          {
+            "type": "view_decl",
             "named": true
           }
         ]
@@ -4049,6 +4447,100 @@
         "types": [
           {
             "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "family_spec",
+    "named": true,
+    "fields": {
+      "definition": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_type_application",
+            "named": true
+          },
+          {
+            "type": "qiec_type_name",
+            "named": true
+          },
+          {
+            "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "indices": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_index_telescope",
+            "named": true
+          }
+        ]
+      },
+      "kind": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_type_kind",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_static_telescope",
             "named": true
           }
         ]
@@ -4378,6 +4870,42 @@
     }
   },
   {
+    "type": "hole_decl",
+    "named": true,
+    "fields": {
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "path": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "signature": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "ident_list",
     "named": true,
     "fields": {},
@@ -4402,6 +4930,32 @@
         "types": [
           {
             "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "implicit_decl",
+    "named": true,
+    "fields": {
+      "declaration": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "module_decl",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
             "named": true
           }
         ]
@@ -5020,6 +5574,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       },
@@ -5168,6 +5726,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       }
@@ -5264,6 +5826,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -5372,6 +5938,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -5496,6 +6066,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -5659,6 +6233,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       }
@@ -5756,6 +6334,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -5899,6 +6481,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       },
@@ -5996,6 +6582,10 @@
         },
         {
           "type": "qiec_constructor_value",
+          "named": true
+        },
+        {
+          "type": "quotation",
           "named": true
         }
       ]
@@ -6113,6 +6703,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       }
@@ -6201,6 +6795,10 @@
         {
           "type": "qiec_constructor_value",
           "named": true
+        },
+        {
+          "type": "quotation",
+          "named": true
         }
       ]
     }
@@ -6287,6 +6885,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -6396,6 +6998,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       }
@@ -6493,6 +7099,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -6597,6 +7207,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       }
@@ -6690,6 +7304,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -6840,6 +7458,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       },
@@ -6883,6 +7505,42 @@
           },
           {
             "type": "pragma_entry",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "link_decl",
+    "named": true,
+    "fields": {
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "hole": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "module": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]
@@ -7006,6 +7664,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -7347,6 +8009,583 @@
           {
             "type": "trace",
             "named": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "model_construction",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "model_decl",
+    "named": true,
+    "fields": {
+      "construction": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "model_construction",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "interpretations": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "model_interpretation",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "source": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "theory": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "view": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "model_interpretation",
+    "named": true,
+    "fields": {
+      "symbol": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "module_application",
+    "named": true,
+    "fields": {
+      "arguments": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "module_application",
+            "named": true
+          },
+          {
+            "type": "module_paren",
+            "named": true
+          },
+          {
+            "type": "module_path",
+            "named": true
+          },
+          {
+            "type": "module_seal",
+            "named": true
+          }
+        ]
+      },
+      "functor": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "module_decl",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "bundle_decl",
+            "named": true
+          },
+          {
+            "type": "category_decl",
+            "named": true
+          },
+          {
+            "type": "composition_decl",
+            "named": true
+          },
+          {
+            "type": "computation_decl",
+            "named": true
+          },
+          {
+            "type": "computation_spec",
+            "named": true
+          },
+          {
+            "type": "contraction_decl",
+            "named": true
+          },
+          {
+            "type": "decoder_decl",
+            "named": true
+          },
+          {
+            "type": "deduction_decl",
+            "named": true
+          },
+          {
+            "type": "deduction_spec",
+            "named": true
+          },
+          {
+            "type": "define_decl",
+            "named": true
+          },
+          {
+            "type": "deriving_decl",
+            "named": true
+          },
+          {
+            "type": "effect_decl",
+            "named": true
+          },
+          {
+            "type": "effect_instance_decl",
+            "named": true
+          },
+          {
+            "type": "effect_law_decl",
+            "named": true
+          },
+          {
+            "type": "effect_law_owner_decl",
+            "named": true
+          },
+          {
+            "type": "encoder_decl",
+            "named": true
+          },
+          {
+            "type": "example_decl",
+            "named": true
+          },
+          {
+            "type": "export_decl",
+            "named": true
+          },
+          {
+            "type": "exported_decl",
+            "named": true
+          },
+          {
+            "type": "family_spec",
+            "named": true
+          },
+          {
+            "type": "handler_decl",
+            "named": true
+          },
+          {
+            "type": "hole_decl",
+            "named": true
+          },
+          {
+            "type": "implicit_decl",
+            "named": true
+          },
+          {
+            "type": "import_decl",
+            "named": true
+          },
+          {
+            "type": "index_decl",
+            "named": true
+          },
+          {
+            "type": "indexed_family_decl",
+            "named": true
+          },
+          {
+            "type": "interpretation_decl",
+            "named": true
+          },
+          {
+            "type": "judgment_decl",
+            "named": true
+          },
+          {
+            "type": "link_decl",
+            "named": true
+          },
+          {
+            "type": "loss_decl",
+            "named": true
+          },
+          {
+            "type": "meta_decl",
+            "named": true
+          },
+          {
+            "type": "model_decl",
+            "named": true
+          },
+          {
+            "type": "module_decl",
+            "named": true
+          },
+          {
+            "type": "morphism_decl",
+            "named": true
+          },
+          {
+            "type": "notation_decl",
+            "named": true
+          },
+          {
+            "type": "object_decl",
+            "named": true
+          },
+          {
+            "type": "open_decl",
+            "named": true
+          },
+          {
+            "type": "open_notation_decl",
+            "named": true
+          },
+          {
+            "type": "pattern_synonym_decl",
+            "named": true
+          },
+          {
+            "type": "pragma_inner",
+            "named": true
+          },
+          {
+            "type": "pragma_outer",
+            "named": true
+          },
+          {
+            "type": "program_decl",
+            "named": true
+          },
+          {
+            "type": "property_decl",
+            "named": true
+          },
+          {
+            "type": "record_decl",
+            "named": true
+          },
+          {
+            "type": "relation_compose_decl",
+            "named": true
+          },
+          {
+            "type": "relation_decl",
+            "named": true
+          },
+          {
+            "type": "relation_transform_decl",
+            "named": true
+          },
+          {
+            "type": "rule_decl",
+            "named": true
+          },
+          {
+            "type": "schema_decl",
+            "named": true
+          },
+          {
+            "type": "scoped_operation_decl",
+            "named": true
+          },
+          {
+            "type": "score_binding_decl",
+            "named": true
+          },
+          {
+            "type": "share_decl",
+            "named": true
+          },
+          {
+            "type": "signature_decl",
+            "named": true
+          },
+          {
+            "type": "splice_decl",
+            "named": true
+          },
+          {
+            "type": "static_assert_decl",
+            "named": true
+          },
+          {
+            "type": "string_graph_decl",
+            "named": true
+          },
+          {
+            "type": "syntax_decl",
+            "named": true
+          },
+          {
+            "type": "test_decl",
+            "named": true
+          },
+          {
+            "type": "theory_decl",
+            "named": true
+          },
+          {
+            "type": "view_decl",
+            "named": true
+          }
+        ]
+      },
+      "definition": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "module_application",
+            "named": true
+          },
+          {
+            "type": "module_paren",
+            "named": true
+          },
+          {
+            "type": "module_path",
+            "named": true
+          },
+          {
+            "type": "module_seal",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "module_parameter",
+            "named": true
+          }
+        ]
+      },
+      "sealed": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "signature_expr",
+            "named": true
+          }
+        ]
+      },
+      "signature": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "signature_expr",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "module_parameter",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "signature": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "signature_expr",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "module_paren",
+    "named": true,
+    "fields": {
+      "module": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "module_application",
+            "named": true
+          },
+          {
+            "type": "module_paren",
+            "named": true
+          },
+          {
+            "type": "module_path",
+            "named": true
+          },
+          {
+            "type": "module_seal",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "module_path",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "module_seal",
+    "named": true,
+    "fields": {
+      "module": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "module_application",
+            "named": true
+          },
+          {
+            "type": "module_paren",
+            "named": true
+          },
+          {
+            "type": "module_path",
+            "named": true
+          },
+          {
+            "type": "module_seal",
+            "named": true
+          }
+        ]
+      },
+      "signature": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "signature_expr",
+            "named": true
           }
         ]
       }
@@ -7818,6 +9057,199 @@
           },
           {
             "type": "signed_number",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "notation_decl",
+    "named": true,
+    "fields": {
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "productions": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "notation_production",
+            "named": true
+          }
+        ]
+      },
+      "relations": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "notation_relation",
+            "named": true
+          }
+        ]
+      },
+      "syntax": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "notation_group",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "antiquotation",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "integer",
+          "named": true
+        },
+        {
+          "type": "notation_group",
+          "named": true
+        },
+        {
+          "type": "notation_symbol",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "notation_production",
+    "named": true,
+    "fields": {
+      "items": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "options": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "option_block",
+            "named": true
+          }
+        ]
+      },
+      "template": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "object_term_application",
+            "named": true
+          },
+          {
+            "type": "object_term_instantiation",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "notation_relation",
+    "named": true,
+    "fields": {
+      "looser": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "same": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "tighter": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]
@@ -8578,6 +10010,22 @@
     }
   },
   {
+    "type": "open_notation_decl",
+    "named": true,
+    "fields": {
+      "notation": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "option_block",
     "named": true,
     "fields": {},
@@ -8870,6 +10318,10 @@
           },
           {
             "type": "qiec_wildcard_pattern",
+            "named": true
+          },
+          {
+            "type": "quotation_pattern",
             "named": true
           }
         ]
@@ -9189,6 +10641,14 @@
         "required": false,
         "types": [
           {
+            "type": "qiec_implicit_module_parameter",
+            "named": true
+          },
+          {
+            "type": "qiec_module_parameter",
+            "named": true
+          },
+          {
             "type": "qiec_value_parameter",
             "named": true
           }
@@ -9427,6 +10887,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       }
@@ -9476,6 +10940,10 @@
           },
           {
             "type": "qiec_wildcard_pattern",
+            "named": true
+          },
+          {
+            "type": "quotation_pattern",
             "named": true
           }
         ]
@@ -9639,6 +11107,10 @@
           {
             "type": "qiec_wildcard_pattern",
             "named": true
+          },
+          {
+            "type": "quotation_pattern",
+            "named": true
           }
         ]
       }
@@ -9726,6 +11198,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -9885,6 +11361,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       },
@@ -9926,6 +11406,10 @@
           },
           {
             "type": "qiec_wildcard_pattern",
+            "named": true
+          },
+          {
+            "type": "quotation_pattern",
             "named": true
           }
         ]
@@ -10034,6 +11518,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -10247,6 +11735,10 @@
           {
             "type": "qiec_wildcard_pattern",
             "named": true
+          },
+          {
+            "type": "quotation_pattern",
+            "named": true
           }
         ]
       },
@@ -10364,6 +11856,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -10514,6 +12010,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -10878,6 +12378,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -11295,6 +12799,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       },
@@ -11394,6 +12902,32 @@
           },
           {
             "type": "qiec_sequence_computation",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "qiec_implicit_module_parameter",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "signature": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "signature_expr",
             "named": true
           }
         ]
@@ -11745,6 +13279,32 @@
     }
   },
   {
+    "type": "qiec_module_parameter",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "signature": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "signature_expr",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "qiec_name_pattern",
     "named": true,
     "fields": {
@@ -11927,6 +13487,10 @@
           {
             "type": "qiec_wildcard_pattern",
             "named": true
+          },
+          {
+            "type": "quotation_pattern",
+            "named": true
           }
         ]
       }
@@ -11974,6 +13538,10 @@
           },
           {
             "type": "qiec_wildcard_pattern",
+            "named": true
+          },
+          {
+            "type": "quotation_pattern",
             "named": true
           }
         ]
@@ -12241,6 +13809,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       }
@@ -12298,6 +13870,10 @@
           },
           {
             "type": "qiec_wildcard_pattern",
+            "named": true
+          },
+          {
+            "type": "quotation_pattern",
             "named": true
           }
         ]
@@ -12439,6 +14015,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       },
@@ -12520,6 +14100,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -12639,6 +14223,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -12998,6 +14586,10 @@
           {
             "type": "qiec_wildcard_pattern",
             "named": true
+          },
+          {
+            "type": "quotation_pattern",
+            "named": true
           }
         ]
       }
@@ -13340,9 +14932,83 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       }
+    }
+  },
+  {
+    "type": "quotation",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "antiquotation",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "integer",
+          "named": true
+        },
+        {
+          "type": "notation_group",
+          "named": true
+        },
+        {
+          "type": "notation_symbol",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "quotation_pattern",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "antiquotation",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "integer",
+          "named": true
+        },
+        {
+          "type": "notation_group",
+          "named": true
+        },
+        {
+          "type": "notation_symbol",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -14825,28 +16491,17 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       }
     }
   },
   {
-    "type": "signature_constructors",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "constructor_decl",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "signature_decl",
+    "type": "share_decl",
     "named": true,
     "fields": {
       "docs": {
@@ -14855,6 +16510,352 @@
         "types": [
           {
             "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "site": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "target": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "sharing_constraint",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_type_application",
+            "named": true
+          },
+          {
+            "type": "qiec_type_name",
+            "named": true
+          },
+          {
+            "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "signature_decl",
+    "named": true,
+    "fields": {
+      "definition": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "signature_expr",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "items": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "bundle_decl",
+            "named": true
+          },
+          {
+            "type": "category_decl",
+            "named": true
+          },
+          {
+            "type": "composition_decl",
+            "named": true
+          },
+          {
+            "type": "computation_decl",
+            "named": true
+          },
+          {
+            "type": "computation_spec",
+            "named": true
+          },
+          {
+            "type": "contraction_decl",
+            "named": true
+          },
+          {
+            "type": "decoder_decl",
+            "named": true
+          },
+          {
+            "type": "deduction_decl",
+            "named": true
+          },
+          {
+            "type": "deduction_spec",
+            "named": true
+          },
+          {
+            "type": "define_decl",
+            "named": true
+          },
+          {
+            "type": "deriving_decl",
+            "named": true
+          },
+          {
+            "type": "effect_decl",
+            "named": true
+          },
+          {
+            "type": "effect_instance_decl",
+            "named": true
+          },
+          {
+            "type": "effect_law_decl",
+            "named": true
+          },
+          {
+            "type": "effect_law_owner_decl",
+            "named": true
+          },
+          {
+            "type": "encoder_decl",
+            "named": true
+          },
+          {
+            "type": "example_decl",
+            "named": true
+          },
+          {
+            "type": "export_decl",
+            "named": true
+          },
+          {
+            "type": "exported_decl",
+            "named": true
+          },
+          {
+            "type": "family_spec",
+            "named": true
+          },
+          {
+            "type": "handler_decl",
+            "named": true
+          },
+          {
+            "type": "hole_decl",
+            "named": true
+          },
+          {
+            "type": "implicit_decl",
+            "named": true
+          },
+          {
+            "type": "import_decl",
+            "named": true
+          },
+          {
+            "type": "index_decl",
+            "named": true
+          },
+          {
+            "type": "indexed_family_decl",
+            "named": true
+          },
+          {
+            "type": "interpretation_decl",
+            "named": true
+          },
+          {
+            "type": "judgment_decl",
+            "named": true
+          },
+          {
+            "type": "link_decl",
+            "named": true
+          },
+          {
+            "type": "loss_decl",
+            "named": true
+          },
+          {
+            "type": "meta_decl",
+            "named": true
+          },
+          {
+            "type": "model_decl",
+            "named": true
+          },
+          {
+            "type": "module_decl",
+            "named": true
+          },
+          {
+            "type": "morphism_decl",
+            "named": true
+          },
+          {
+            "type": "notation_decl",
+            "named": true
+          },
+          {
+            "type": "object_decl",
+            "named": true
+          },
+          {
+            "type": "open_decl",
+            "named": true
+          },
+          {
+            "type": "open_notation_decl",
+            "named": true
+          },
+          {
+            "type": "pattern_synonym_decl",
+            "named": true
+          },
+          {
+            "type": "pragma_inner",
+            "named": true
+          },
+          {
+            "type": "pragma_outer",
+            "named": true
+          },
+          {
+            "type": "program_decl",
+            "named": true
+          },
+          {
+            "type": "property_decl",
+            "named": true
+          },
+          {
+            "type": "record_decl",
+            "named": true
+          },
+          {
+            "type": "relation_compose_decl",
+            "named": true
+          },
+          {
+            "type": "relation_decl",
+            "named": true
+          },
+          {
+            "type": "relation_transform_decl",
+            "named": true
+          },
+          {
+            "type": "rule_decl",
+            "named": true
+          },
+          {
+            "type": "schema_decl",
+            "named": true
+          },
+          {
+            "type": "scoped_operation_decl",
+            "named": true
+          },
+          {
+            "type": "score_binding_decl",
+            "named": true
+          },
+          {
+            "type": "share_decl",
+            "named": true
+          },
+          {
+            "type": "signature_decl",
+            "named": true
+          },
+          {
+            "type": "splice_decl",
+            "named": true
+          },
+          {
+            "type": "static_assert_decl",
+            "named": true
+          },
+          {
+            "type": "string_graph_decl",
+            "named": true
+          },
+          {
+            "type": "syntax_decl",
+            "named": true
+          },
+          {
+            "type": "test_decl",
+            "named": true
+          },
+          {
+            "type": "theory_decl",
+            "named": true
+          },
+          {
+            "type": "view_decl",
             "named": true
           }
         ]
@@ -14868,124 +16869,33 @@
             "named": true
           }
         ]
-      },
-      "params": {
-        "multiple": true,
-        "required": false,
+      }
+    }
+  },
+  {
+    "type": "signature_expr",
+    "named": true,
+    "fields": {
+      "base": {
+        "multiple": false,
+        "required": true,
         "types": [
           {
             "type": "identifier",
             "named": true
           }
         ]
-      }
-    },
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "signature_constructors",
-          "named": true
-        },
-        {
-          "type": "signature_edge_kinds",
-          "named": true
-        },
-        {
-          "type": "signature_equations",
-          "named": true
-        },
-        {
-          "type": "signature_sorts",
-          "named": true
-        },
-        {
-          "type": "signature_vertex_kinds",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "signature_edge_kinds",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "edge_kind_decl",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "signature_equations",
-    "named": true,
-    "fields": {
-      "assumptions": {
+      },
+      "constraints": {
         "multiple": true,
         "required": false,
         "types": [
           {
-            "type": "termination_assumption",
-            "named": true
-          }
-        ]
-      },
-      "equations": {
-        "multiple": true,
-        "required": false,
-        "types": [
-          {
-            "type": "equation_decl",
-            "named": true
-          }
-        ]
-      },
-      "options": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "option_block",
+            "type": "sharing_constraint",
             "named": true
           }
         ]
       }
-    }
-  },
-  {
-    "type": "signature_sorts",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "sort_decl",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "signature_vertex_kinds",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "vertex_kind_decl",
-          "named": true
-        }
-      ]
     }
   },
   {
@@ -15074,6 +16984,10 @@
           "named": true
         },
         {
+          "type": "computation_spec",
+          "named": true
+        },
+        {
           "type": "contraction_decl",
           "named": true
         },
@@ -15083,6 +16997,10 @@
         },
         {
           "type": "deduction_decl",
+          "named": true
+        },
+        {
+          "type": "deduction_spec",
           "named": true
         },
         {
@@ -15126,7 +17044,19 @@
           "named": true
         },
         {
+          "type": "family_spec",
+          "named": true
+        },
+        {
           "type": "handler_decl",
+          "named": true
+        },
+        {
+          "type": "hole_decl",
+          "named": true
+        },
+        {
+          "type": "implicit_decl",
           "named": true
         },
         {
@@ -15150,6 +17080,10 @@
           "named": true
         },
         {
+          "type": "link_decl",
+          "named": true
+        },
+        {
           "type": "loss_decl",
           "named": true
         },
@@ -15158,7 +17092,19 @@
           "named": true
         },
         {
+          "type": "model_decl",
+          "named": true
+        },
+        {
+          "type": "module_decl",
+          "named": true
+        },
+        {
           "type": "morphism_decl",
+          "named": true
+        },
+        {
+          "type": "notation_decl",
           "named": true
         },
         {
@@ -15167,6 +17113,10 @@
         },
         {
           "type": "open_decl",
+          "named": true
+        },
+        {
+          "type": "open_notation_decl",
           "named": true
         },
         {
@@ -15222,6 +17172,10 @@
           "named": true
         },
         {
+          "type": "share_decl",
+          "named": true
+        },
+        {
           "type": "signature_decl",
           "named": true
         },
@@ -15238,7 +17192,19 @@
           "named": true
         },
         {
+          "type": "syntax_decl",
+          "named": true
+        },
+        {
           "type": "test_decl",
+          "named": true
+        },
+        {
+          "type": "theory_decl",
+          "named": true
+        },
+        {
+          "type": "view_decl",
           "named": true
         }
       ]
@@ -15326,6 +17292,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -15525,6 +17495,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       },
@@ -15667,6 +17641,164 @@
           }
         ]
       }
+    }
+  },
+  {
+    "type": "syntax_constructors",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "constructor_decl",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "syntax_decl",
+    "named": true,
+    "fields": {
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "params": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "syntax_constructors",
+          "named": true
+        },
+        {
+          "type": "syntax_edge_kinds",
+          "named": true
+        },
+        {
+          "type": "syntax_equations",
+          "named": true
+        },
+        {
+          "type": "syntax_sorts",
+          "named": true
+        },
+        {
+          "type": "syntax_vertex_kinds",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "syntax_edge_kinds",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "edge_kind_decl",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "syntax_equations",
+    "named": true,
+    "fields": {
+      "assumptions": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "termination_assumption",
+            "named": true
+          }
+        ]
+      },
+      "equations": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "equation_decl",
+            "named": true
+          }
+        ]
+      },
+      "options": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "option_block",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "syntax_sorts",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "sort_decl",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "syntax_vertex_kinds",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "vertex_kind_decl",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -16035,6 +18167,10 @@
           {
             "type": "qiec_constructor_value",
             "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
           }
         ]
       },
@@ -16116,6 +18252,10 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -16214,6 +18354,502 @@
           },
           {
             "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "theory_argument",
+    "named": true,
+    "fields": {
+      "parameter": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "theory": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "view": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "theory_decl",
+    "named": true,
+    "fields": {
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "equations": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "syntax_equations",
+            "named": true
+          }
+        ]
+      },
+      "includes": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "theory_include",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "operations": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "theory_operations",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "theory_parameter",
+            "named": true
+          }
+        ]
+      },
+      "sorts": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "theory_sorts",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "(",
+            "named": false
+          },
+          {
+            "type": ")",
+            "named": false
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "theory_hiding",
+            "named": true
+          },
+          {
+            "type": "theory_instantiation",
+            "named": true
+          },
+          {
+            "type": "theory_renaming",
+            "named": true
+          },
+          {
+            "type": "theory_sum",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "theory_hiding",
+    "named": true,
+    "fields": {
+      "names": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "theory": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "(",
+            "named": false
+          },
+          {
+            "type": ")",
+            "named": false
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "theory_hiding",
+            "named": true
+          },
+          {
+            "type": "theory_instantiation",
+            "named": true
+          },
+          {
+            "type": "theory_renaming",
+            "named": true
+          },
+          {
+            "type": "theory_sum",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "theory_include",
+    "named": true,
+    "fields": {
+      "options": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "option_block",
+            "named": true
+          }
+        ]
+      },
+      "theory": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "(",
+            "named": false
+          },
+          {
+            "type": ")",
+            "named": false
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "theory_hiding",
+            "named": true
+          },
+          {
+            "type": "theory_instantiation",
+            "named": true
+          },
+          {
+            "type": "theory_renaming",
+            "named": true
+          },
+          {
+            "type": "theory_sum",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "theory_instantiation",
+    "named": true,
+    "fields": {
+      "arguments": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "theory_argument",
+            "named": true
+          }
+        ]
+      },
+      "theory": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "theory_operation",
+    "named": true,
+    "fields": {
+      "inputs": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "output": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "theory_operations",
+    "named": true,
+    "fields": {
+      "operations": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "theory_operation",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "theory_parameter",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "theory": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "theory_rename",
+    "named": true,
+    "fields": {
+      "source": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "target": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "theory_renaming",
+    "named": true,
+    "fields": {
+      "renames": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "theory_rename",
+            "named": true
+          }
+        ]
+      },
+      "theory": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "(",
+            "named": false
+          },
+          {
+            "type": ")",
+            "named": false
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "theory_hiding",
+            "named": true
+          },
+          {
+            "type": "theory_instantiation",
+            "named": true
+          },
+          {
+            "type": "theory_renaming",
+            "named": true
+          },
+          {
+            "type": "theory_sum",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "theory_sorts",
+    "named": true,
+    "fields": {
+      "names": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "theory_sum",
+    "named": true,
+    "fields": {
+      "shared": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "summands": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "(",
+            "named": false
+          },
+          {
+            "type": ")",
+            "named": false
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "theory_hiding",
+            "named": true
+          },
+          {
+            "type": "theory_instantiation",
+            "named": true
+          },
+          {
+            "type": "theory_renaming",
+            "named": true
+          },
+          {
+            "type": "theory_sum",
             "named": true
           }
         ]
@@ -16456,6 +19092,134 @@
     }
   },
   {
+    "type": "view_assumption",
+    "named": true,
+    "fields": {
+      "equations": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "view_decl",
+    "named": true,
+    "fields": {
+      "assumptions": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "view_assumption",
+            "named": true
+          }
+        ]
+      },
+      "codomain": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "domain": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "mappings": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "view_mapping",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "view_mapping",
+    "named": true,
+    "fields": {
+      "source": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "object_term_application",
+            "named": true
+          }
+        ]
+      },
+      "target": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "object_term_application",
+            "named": true
+          },
+          {
+            "type": "object_term_instantiation",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "!",
     "named": false
   },
@@ -16537,6 +19301,14 @@
   },
   {
     "type": ":",
+    "named": false
+  },
+  {
+    "type": ":=",
+    "named": false
+  },
+  {
+    "type": ":>",
     "named": false
   },
   {
@@ -16660,6 +19432,10 @@
     "named": false
   },
   {
+    "type": "[|",
+    "named": false
+  },
+  {
     "type": "\\",
     "named": false
   },
@@ -16673,6 +19449,10 @@
   },
   {
     "type": "algebra",
+    "named": false
+  },
+  {
+    "type": "along",
     "named": false
   },
   {
@@ -16949,6 +19729,10 @@
     "named": false
   },
   {
+    "type": "free",
+    "named": false
+  },
+  {
     "type": "freeze",
     "named": false
   },
@@ -16973,6 +19757,10 @@
     "named": false
   },
   {
+    "type": "hole",
+    "named": false
+  },
+  {
     "type": "identifier",
     "named": true
   },
@@ -16989,11 +19777,19 @@
     "named": false
   },
   {
+    "type": "implicit",
+    "named": false
+  },
+  {
     "type": "import",
     "named": false
   },
   {
     "type": "in",
+    "named": false
+  },
+  {
+    "type": "include",
     "named": false
   },
   {
@@ -17086,6 +19882,10 @@
     "extra": true
   },
   {
+    "type": "link",
+    "named": false
+  },
+  {
     "type": "logprob",
     "named": false
   },
@@ -17114,6 +19914,14 @@
     "named": false
   },
   {
+    "type": "model",
+    "named": false
+  },
+  {
+    "type": "module",
+    "named": false
+  },
+  {
     "type": "morphism",
     "named": false
   },
@@ -17130,6 +19938,14 @@
     "named": false
   },
   {
+    "type": "notation",
+    "named": false
+  },
+  {
+    "type": "notation_symbol",
+    "named": true
+  },
+  {
     "type": "object",
     "named": false
   },
@@ -17142,6 +19958,10 @@
     "named": false
   },
   {
+    "type": "of",
+    "named": false
+  },
+  {
     "type": "omega",
     "named": false
   },
@@ -17151,6 +19971,10 @@
   },
   {
     "type": "open",
+    "named": false
+  },
+  {
+    "type": "operations",
     "named": false
   },
   {
@@ -17167,6 +19991,10 @@
   },
   {
     "type": "outputs",
+    "named": false
+  },
+  {
+    "type": "over",
     "named": false
   },
   {
@@ -17274,7 +20102,15 @@
     "named": false
   },
   {
+    "type": "reduct",
+    "named": false
+  },
+  {
     "type": "relation",
+    "named": false
+  },
+  {
+    "type": "renaming",
     "named": false
   },
   {
@@ -17322,6 +20158,10 @@
     "named": false
   },
   {
+    "type": "share",
+    "named": false
+  },
+  {
     "type": "signature",
     "named": false
   },
@@ -17358,6 +20198,10 @@
     "named": false
   },
   {
+    "type": "syntax",
+    "named": false
+  },
+  {
     "type": "terminal",
     "named": false
   },
@@ -17375,6 +20219,10 @@
   },
   {
     "type": "then",
+    "named": false
+  },
+  {
+    "type": "theory",
     "named": false
   },
   {
@@ -17438,6 +20286,10 @@
     "named": false
   },
   {
+    "type": "view",
+    "named": false
+  },
+  {
     "type": "weight",
     "named": false
   },
@@ -17467,6 +20319,10 @@
   },
   {
     "type": "|->",
+    "named": false
+  },
+  {
+    "type": "|]",
     "named": false
   },
   {

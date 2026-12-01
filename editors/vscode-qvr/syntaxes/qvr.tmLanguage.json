@@ -49,6 +49,9 @@
       "include": "#meta-phase"
     },
     {
+      "include": "#theory-declaration"
+    },
+    {
       "include": "#test-declaration"
     },
     {
@@ -322,7 +325,7 @@
     },
     "keyword-declaration": {
       "name": "keyword.declaration.qvr",
-      "match": "\\b(composition|contraction|category|object|morphism|schema|rule|bundle|program|deduction|signature|encoder|decoder|loss|define|index|family|constructor|effect|instance|handler|interpret|relation|compose|string_graph|variable|observed|operation|pair_weight|conditional_log_prob|path_entropy|expected_path_cost|tree_partition|tree_log_prob|axiom)\\b"
+      "match": "\\b(composition|contraction|category|object|morphism|schema|rule|bundle|program|deduction|syntax|judgment|encoder|decoder|loss|define|index|family|constructor|effect|instance|handler|interpret|relation|compose|string_graph|variable|observed|operation|pair_weight|conditional_log_prob|path_entropy|expected_path_cost|tree_partition|tree_log_prob|axiom)\\b"
     },
     "keyword-qiec-modifier": {
       "comment": "QIEC kinds, handler coverage, forwarding, and resumption grades.",
@@ -498,6 +501,37 @@
           "name": "storage.type.qvr"
         }
       }
+    },
+    "theory-declaration": {
+      "patterns": [
+        {
+          "match": "^\\s*(theory|view|model)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*(\\[|=|:|of\\b|$))",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            },
+            "2": {
+              "name": "entity.name.type.qvr"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(include|operations|sorts|assume)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            }
+          }
+        },
+        {
+          "match": "\\b(over|renaming|hiding|along|reduct|free|of)\\b(?=\\s+[A-Za-z_(])",
+          "captures": {
+            "1": {
+              "name": "keyword.other.qvr"
+            }
+          }
+        }
+      ]
     },
     "meta-phase": {
       "patterns": [

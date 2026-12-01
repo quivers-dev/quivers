@@ -51,6 +51,7 @@ from quivers.dsl.compiler._deduction_productions import (
 )
 from quivers.dsl.compiler._deduction_terms import (
     LET_BOUND_VARIABLES_KEY,
+    LET_BINDERS_KEY,
     LET_CONSTRUCTORS_KEY,
     RESERVED_TERM_TAGS,
     TERM_ATOM_TAG,
@@ -756,6 +757,7 @@ class _DeductionsMixin:
         # ``atom`` and ``var`` are the reserved leaf tags; every other
         # constructor symbol remains under the user's control.
         globals_[LET_CONSTRUCTORS_KEY] = frozenset(decl.atoms)
+        globals_[LET_BINDERS_KEY] = frozenset(decl.binders)
 
         if decl.name in self._deductions or decl.name in self._morphisms:
             raise CompileError(

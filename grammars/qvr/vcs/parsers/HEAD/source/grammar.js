@@ -82,6 +82,7 @@ module.exports = grammar({
     [$._program_static_arguments, $.option_entry],
     [$._program_static_arguments, $.object_atom],
     [$.qiec_constructor_value, $.let_var],
+    [$._theory_term, $.theory_instantiation],
   ],
 
 
@@ -90,7 +91,7 @@ module.exports = grammar({
     // top level
     // -----------------------------------------------------------------
 
-    source_file: $ => seq(repeat($._top), $._eof),
+    source_file: $ => seq(repeat($._top), optional($._dedent), $._eof),
 
     _list_newlines: $ => repeat1($._newline),
 
@@ -122,7 +123,7 @@ module.exports = grammar({
 
     _judgment_schematic: $ => bracketedList($, '[', field('schematic', $.identifier), ']'),
 
-    _signature_params: $ => bracketedList($, '(', field('params', $.identifier), ')'),
+    _syntax_params: $ => bracketedList($, '(', field('params', $.identifier), ')'),
 
     _constructor_binds: $ => bracketedList($, '(', field('binds', $.argument_variable), ')'),
 
@@ -146,6 +147,10 @@ module.exports = grammar({
       $.exported_decl,
       $.import_decl,
       $.open_decl,
+      $.open_notation_decl,
+      $.hole_decl,
+      $.link_decl,
+      $.share_decl,
       $.test_decl,
       $.property_decl,
       $.example_decl,
@@ -188,11 +193,21 @@ module.exports = grammar({
       $.define_decl,
       $.deduction_decl,
       $.judgment_decl,
-      $.signature_decl,
+      $.syntax_decl,
       $.encoder_decl,
       $.decoder_decl,
       $.loss_decl,
       $.meta_decl,
+      $.notation_decl,
+      $.signature_decl,
+      $.family_spec,
+      $.computation_spec,
+      $.deduction_spec,
+      $.module_decl,
+      $.implicit_decl,
+      $.theory_decl,
+      $.view_decl,
+      $.model_decl,
     ),
 
     // -----------------------------------------------------------------
@@ -790,7 +805,11 @@ module.exports = grammar({
       $._newline,
     ),
 
-    _qiec_value_parameters: $ => parenthesizedList($, field('parameters', $.qiec_value_parameter)),
+    _qiec_value_parameters: $ => parenthesizedList($, field('parameters', choice(
+      $.qiec_value_parameter,
+      $.qiec_module_parameter,
+      $.qiec_implicit_module_parameter,
+    ))),
 
     qiec_value_parameter: $ => seq(
       field('name', $.identifier),
@@ -1262,6 +1281,7 @@ module.exports = grammar({
       $.qiec_tuple_pattern,
       $.qiec_record_pattern,
       $.qiec_paren_pattern,
+      $.quotation_pattern,
     ),
 
     /* The heads a ``let`` may destructure with. A bare name is the
@@ -1750,12 +1770,18 @@ module.exports = grammar({
       ),
     )),
 
+    /* A word that starts a declaration (``judgment``, ``syntax``) is a
+     * keyword only where that declaration can start; after ``export`` it
+     * is still the exported name, an ``expr_ident``, when the line ends
+     * there. */
     export_decl: $ => seq(
       optional(field('docs', $.doc_comment_group)),
       'export',
-      field('value', $._expr),
+      field('value', choice($._expr, alias($._declaration_word, $.expr_ident))),
       $._newline,
     ),
+
+    _declaration_word: $ => alias(choice('judgment', 'notation', 'syntax', 'theory', 'view', 'model'), $.identifier),
 
     /* ``export`` before a declaration makes it part of the module's public
      * interface; ``export import M`` re-exports what the import brings in.
@@ -1765,6 +1791,96 @@ module.exports = grammar({
       'export',
       field('declaration', choice($._declaration, $.import_decl)),
     ),
+
+    // -----------------------------------------------------------------
+    // notation: scoped mixfix notation and typed quotation
+    // -----------------------------------------------------------------
+
+    /* ``notation N for Sig`` declares mixfix productions over the terms of
+     * a binding signature. A production names its shape (quoted tokens and
+     * holes) and the term it stands for; a hole bound by an abstraction in
+     * the template is a binder hole. ``a > b`` makes ``a`` bind tighter
+     * than ``b``; ``a = b`` puts them at one precedence level. The words
+     * ``notation`` and ``for`` are contextual. */
+    notation_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'notation',
+      field('name', $.identifier),
+      'for',
+      field('syntax', $.identifier),
+      $._newline,
+      $._indent,
+      repeat1(choice(
+        field('productions', $.notation_production),
+        field('relations', $.notation_relation),
+        $._newline,
+      )),
+      $._dedent,
+    ),
+
+    notation_production: $ => seq(
+      field('name', $.identifier),
+      ':',
+      repeat1(field('items', choice($.string, $.identifier))),
+      optional(field('options', $.option_block)),
+      '=>',
+      field('template', $._object_term),
+      $._newline,
+    ),
+
+    notation_relation: $ => seq(
+      choice(
+        seq(field('tighter', $.identifier), '>', field('looser', $.identifier)),
+        seq(field('same', $.identifier), '=', field('same', $.identifier)),
+      ),
+      $._newline,
+    ),
+
+    /* ``open notation N`` makes a notation (or every notation a module
+     * exports) active in the rest of the module. */
+    open_notation_decl: $ => seq(
+      'open',
+      'notation',
+      field('notation', $.identifier),
+      $._newline,
+    ),
+
+    /* ``[| ... |]`` quotes a term in the active notations. Its contents are
+     * a token tree the front end enforests against the active precedence
+     * DAG; ``$x`` and ``$(e)`` antiquote a value (or bind a pattern
+     * variable). */
+    quotation: $ => seq('[|', repeat($._notation_token), '|]'),
+
+    quotation_pattern: $ => seq('[|', repeat($._notation_token), '|]'),
+
+    _notation_token: $ => choice(
+      $.identifier,
+      $.integer,
+      $.string,
+      $.notation_symbol,
+      $.antiquotation,
+      $.notation_group,
+    ),
+
+    notation_group: $ => choice(
+      seq('(', repeat($._notation_token), ')'),
+      seq('[', repeat($._notation_token), ']'),
+      seq('{', repeat($._notation_token), '}'),
+    ),
+
+    antiquotation: $ => seq(
+      '$',
+      choice(
+        field('name', $.identifier),
+        seq('(', field('value', $._let_arith), ')'),
+      ),
+    ),
+
+    notation_symbol: _ => token(prec(-1, choice(
+      /[^\sA-Za-z0-9_()\[\]{}"$#|,]+/,
+      '|',
+      ',',
+    ))),
 
     // -----------------------------------------------------------------
     // modules: import / open
@@ -1798,6 +1914,209 @@ module.exports = grammar({
         seq('hiding', field('hidden', $.import_list)),
       )),
       $._newline,
+    ),
+
+    // -----------------------------------------------------------------
+    // mixin linking and site sharing
+    // -----------------------------------------------------------------
+
+    /* ``hole P : S`` declares the module path ``P`` a hole of the package
+     * with signature ``S``: every module of the package that imports ``P``
+     * is checked against ``S`` and is generic in what fills it. ``link P =
+     * M`` fills the hole with module ``M``. ``share x with y`` ties the
+     * sample sites and learnable parameters at path ``x`` to those at
+     * ``y``. The words ``hole``, ``link``, and ``share`` are contextual. */
+    hole_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'hole',
+      field('path', $.identifier),
+      ':',
+      field('signature', $.identifier),
+      $._newline,
+    ),
+
+    link_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'link',
+      field('hole', $.identifier),
+      '=',
+      field('module', $.identifier),
+      $._newline,
+    ),
+
+    share_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'share',
+      field('site', $.identifier),
+      'with',
+      field('target', $.identifier),
+      $._newline,
+    ),
+
+    // -----------------------------------------------------------------
+    // module language: signatures, structures, functors, instances
+    // -----------------------------------------------------------------
+
+    /* ``signature S`` declares a module type: its items are declarations,
+     * and a family without constructors, a ``define`` without a body, or a
+     * deduction header without rules specifies an item abstractly.
+     * ``signature S = T with family A = B`` names a refined signature. */
+    signature_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'signature',
+      field('name', $.identifier),
+      choice(
+        seq('=', field('definition', $.signature_expr), $._newline),
+        seq(
+          $._newline,
+          $._indent,
+          repeat1(choice(field('items', $._statement), $._newline)),
+          choice($._dedent, $._eof),
+        ),
+      ),
+    ),
+
+    /* A family specified by its kind alone (abstract), or by a type it
+     * equals (manifest): ``family T : Type`` / ``family T : Type = Real``. */
+    family_spec: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'family',
+      field('name', $.identifier),
+      optional(field('parameters', $.qiec_static_telescope)),
+      optional(field('indices', $.qiec_index_telescope)),
+      ':',
+      field('kind', $.qiec_type_kind),
+      optional(seq('=', field('definition', $._qiec_type_expr))),
+      $._newline,
+    ),
+
+    /* A computation specified by its type and effect row alone. */
+    computation_spec: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'define',
+      field('name', $.identifier),
+      optional(field('binders', $.qiec_static_telescope)),
+      optional($._qiec_value_parameters),
+      ':',
+      field('result', $._qiec_type_expr),
+      field('row', $.qiec_effect_row),
+      $._newline,
+    ),
+
+    /* A deduction specified by its header alone. */
+    deduction_spec: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'deduction',
+      field('name', $.identifier),
+      ':',
+      field('domain', $._object_expr),
+      '->',
+      field('codomain', $._object_expr),
+      $._newline,
+    ),
+
+    /* ``S with family T = U``: a signature, refined by type equations. */
+    signature_expr: $ => seq(
+      field('base', $.identifier),
+      repeat(field('constraints', $.sharing_constraint)),
+    ),
+
+    sharing_constraint: $ => seq(
+      'with',
+      'family',
+      field('name', $.identifier),
+      '=',
+      field('type', $._qiec_type_expr),
+    ),
+
+    /* ``module M`` with an indented body declares a structure; parameters
+     * make it a functor; ``= E`` binds a module expression. ``: S``
+     * ascribes a signature transparently and ``:> S`` seals. */
+    module_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'module',
+      field('name', $.identifier),
+      optional($._module_parameters),
+      optional($._module_ascription),
+      choice($._module_definition, $._module_body),
+    ),
+
+    _module_parameters: $ => bracketedList($, '(', field('parameters', $.module_parameter), ')'),
+
+    module_parameter: $ => seq(
+      field('name', $.identifier),
+      ':',
+      field('signature', $.signature_expr),
+    ),
+
+    _module_ascription: $ => choice(
+      seq(':', field('signature', $.signature_expr)),
+      seq(':>', field('sealed', $.signature_expr)),
+    ),
+
+    _module_definition: $ => seq('=', field('definition', $._module_expr), $._newline),
+
+    /* A body ends at its dedent; the grammar also lets the end of input
+     * close it, and lets a dedent precede the end of the file, so that a
+     * statement is followed by the same tokens at the top level and in a
+     * body and the two share their parse states. The scanner emits a
+     * dedent for every open block before the end of input and none at
+     * the top level, so neither alternative is ever taken. */
+    _module_body: $ => seq(
+      $._newline,
+      $._indent,
+      repeat1(choice(field('body', $._statement), $._newline)),
+      choice($._dedent, $._eof),
+    ),
+
+    _module_expr: $ => choice(
+      $.module_path,
+      $.module_application,
+      $.module_seal,
+      $.module_paren,
+    ),
+
+    module_path: $ => field('name', $.identifier),
+
+    module_application: $ => seq(
+      field('functor', $.identifier),
+      $._module_arguments,
+    ),
+
+    _module_arguments: $ => bracketedList($, '(', field('arguments', $._module_expr), ')'),
+
+    module_seal: $ => prec.left(seq(
+      field('module', $._module_expr),
+      ':>',
+      field('signature', $.signature_expr),
+    )),
+
+    module_paren: $ => seq('(', field('module', $._module_expr), ')'),
+
+    /* ``implicit module I : S = E`` makes a module a candidate for the
+     * implicit module parameters of signature ``S`` in its scope. */
+    implicit_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'implicit',
+      field('declaration', $.module_decl),
+    ),
+
+    /* ``module D : S`` among a computation's parameters binds a module;
+     * ``{module D : S}`` binds one that calls leave to resolution. */
+    qiec_module_parameter: $ => seq(
+      'module',
+      field('name', $.identifier),
+      ':',
+      field('signature', $.signature_expr),
+    ),
+
+    qiec_implicit_module_parameter: $ => seq(
+      '{',
+      'module',
+      field('name', $.identifier),
+      ':',
+      field('signature', $.signature_expr),
+      '}',
     ),
 
     // -----------------------------------------------------------------
@@ -1947,28 +2266,238 @@ module.exports = grammar({
     ),
 
     // -----------------------------------------------------------------
-    // signature
+    // theories, views, and models
     // -----------------------------------------------------------------
 
-    signature_decl: $ => seq(
+    /* ``theory T`` declares a presentation: the theories it includes, its
+     * sorts and operations, and its equations and rules. ``theory T = e``
+     * names a theory expression: a sum ``A + B over C`` (the colimit over
+     * the declared shared theories), an instantiation ``G[P := X via v]``
+     * (a pushout along a fitting view), a renaming, or a hiding; a body
+     * after it extends the expression. A bracketed parameter list makes
+     * the theory generic. The words ``theory``, ``view``, ``model``,
+     * ``include``, ``operations``, ``over``, ``renaming``, ``hiding``,
+     * ``of``, ``along``, ``reduct``, and ``free`` are contextual. */
+    theory_decl: $ => seq(
       optional(field('docs', $.doc_comment_group)),
-      'signature',
+      'theory',
       field('name', $.identifier),
-      optional($._signature_params),      $._newline,
+      optional($._theory_parameters),
+      optional($._theory_definition),
+      $._newline,
+      optional($._theory_body),
+    ),
+
+    _theory_parameters: $ => seq(
+      '[',
+      commaSep1(field('parameters', $.theory_parameter)),
+      ']',
+    ),
+
+    theory_parameter: $ => seq(
+      field('name', $.identifier),
+      ':',
+      field('theory', $.identifier),
+    ),
+
+    _theory_definition: $ => seq('=', field('value', $._theory_expr)),
+
+    _theory_body: $ => seq(
       $._indent,
-      repeat1(choice($._signature_body_entry, $._newline)),
+      repeat1(choice(
+        field('includes', $.theory_include),
+        field('sorts', $.theory_sorts),
+        field('operations', $.theory_operations),
+        field('equations', $.syntax_equations),
+        $._newline,
+      )),
       $._dedent,
     ),
 
-    _signature_body_entry: $ => choice(
-      $.signature_sorts,
-      $.signature_constructors,
-      $.signature_equations,
-      $.signature_vertex_kinds,
-      $.signature_edge_kinds,
+    theory_include: $ => seq(
+      'include',
+      field('theory', $._theory_expr),
+      optional(field('options', $.option_block)),
+      $._newline,
     ),
 
-    signature_sorts: $ => seq(
+    theory_sorts: $ => seq(
+      'sorts',
+      commaSep1(field('names', $.identifier)),
+      $._newline,
+    ),
+
+    theory_operations: $ => seq(
+      'operations',
+      $._newline,
+      $._indent,
+      repeat1(choice(field('operations', $.theory_operation), $._newline)),
+      $._dedent,
+    ),
+
+    /* ``mul : M, M -> M``; a constant is ``unit : -> M``. */
+    theory_operation: $ => seq(
+      field('name', $.identifier),
+      ':',
+      optional(commaSep1(field('inputs', $.identifier))),
+      '->',
+      field('output', $.identifier),
+      $._newline,
+    ),
+
+    _theory_expr: $ => choice($._theory_term, $.theory_sum),
+
+    _theory_term: $ => choice(
+      $.identifier,
+      $.theory_instantiation,
+      $.theory_renaming,
+      $.theory_hiding,
+      seq('(', $._theory_expr, ')'),
+    ),
+
+    theory_sum: $ => seq(
+      field('summands', $._theory_term),
+      repeat1(seq('+', field('summands', $._theory_term))),
+      optional(seq('over', commaSep1(field('shared', $.identifier)))),
+    ),
+
+    theory_instantiation: $ => seq(
+      field('theory', $.identifier),
+      '[',
+      commaSep1(field('arguments', $.theory_argument)),
+      ']',
+    ),
+
+    theory_argument: $ => seq(
+      field('parameter', $.identifier),
+      ':=',
+      field('theory', $.identifier),
+      optional(seq('via', field('view', $.identifier))),
+    ),
+
+    theory_renaming: $ => prec.left(seq(
+      field('theory', $._theory_term),
+      'renaming',
+      '(',
+      commaSep1(field('renames', $.theory_rename)),
+      ')',
+    )),
+
+    theory_rename: $ => seq(
+      field('source', $.identifier),
+      '=>',
+      field('target', $.identifier),
+    ),
+
+    theory_hiding: $ => prec.left(seq(
+      field('theory', $._theory_term),
+      'hiding',
+      '(',
+      commaSep1(field('names', $.identifier)),
+      ')',
+    )),
+
+    /* ``view v : S -> T`` sends each sort and operation of ``S`` into
+     * ``T``: ``M => S`` renames, ``mul(x, y) => plus(x, y)`` sends an
+     * operation to a derived term. Every equation of ``S`` becomes an
+     * obligation in ``T``, and ``assume e`` records one the checker does
+     * not establish. */
+    view_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'view',
+      field('name', $.identifier),
+      ':',
+      field('domain', $.identifier),
+      '->',
+      field('codomain', $.identifier),
+      $._newline,
+      optional($._view_body),
+    ),
+
+    _view_body: $ => seq(
+      $._indent,
+      repeat1(choice(
+        field('mappings', $.view_mapping),
+        field('assumptions', $.view_assumption),
+        $._newline,
+      )),
+      $._dedent,
+    ),
+
+    view_mapping: $ => seq(
+      field('source', choice($.identifier, $.object_term_application)),
+      '=>',
+      field('target', $._object_term),
+      $._newline,
+    ),
+
+    view_assumption: $ => seq(
+      'assume',
+      commaSep1(field('equations', $.identifier)),
+      $._newline,
+    ),
+
+    /* ``model M of T`` interprets each sort of ``T`` by a finite QIEC type
+     * and each operation by a computation. ``model N = reduct M along v``
+     * is the reduct of a model of the codomain of ``v``, and ``model N =
+     * free M along v`` the free extension of a model of its domain. */
+    model_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'model',
+      field('name', $.identifier),
+      choice($._model_interpretations, $._model_construction),
+    ),
+
+    _model_interpretations: $ => seq(
+      'of',
+      field('theory', $.identifier),
+      $._newline,
+      $._indent,
+      repeat1(choice(field('interpretations', $.model_interpretation), $._newline)),
+      $._dedent,
+    ),
+
+    model_interpretation: $ => seq(
+      field('symbol', $.identifier),
+      '=',
+      field('value', $.identifier),
+      $._newline,
+    ),
+
+    _model_construction: $ => seq(
+      '=',
+      field('construction', $.model_construction),
+      field('source', $.identifier),
+      'along',
+      field('view', $.identifier),
+      $._newline,
+    ),
+
+    model_construction: $ => choice('reduct', 'free'),
+
+    // -----------------------------------------------------------------
+    // syntax: second-order binding signatures
+    // -----------------------------------------------------------------
+
+    syntax_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'syntax',
+      field('name', $.identifier),
+      optional($._syntax_params),      $._newline,
+      $._indent,
+      repeat1(choice($._syntax_body_entry, $._newline)),
+      $._dedent,
+    ),
+
+    _syntax_body_entry: $ => choice(
+      $.syntax_sorts,
+      $.syntax_constructors,
+      $.syntax_equations,
+      $.syntax_vertex_kinds,
+      $.syntax_edge_kinds,
+    ),
+
+    syntax_sorts: $ => seq(
       'sorts',      $._newline,
       $._indent,
       repeat1(choice($.sort_decl, $._newline)),
@@ -1985,7 +2514,7 @@ module.exports = grammar({
 
     sort_kind: $ => choice('object', 'index', 'data'),
 
-    signature_constructors: $ => seq(
+    syntax_constructors: $ => seq(
       'constructors',      $._newline,
       $._indent,
       repeat1(choice($.constructor_decl, $._newline)),
@@ -2028,7 +2557,7 @@ module.exports = grammar({
      * ``name : lhs = rhs`` and oriented rules ``name : lhs ~> rhs``
      * over the signature's terms, with ``assume terminating`` to
      * record termination as an assumed law. */
-    signature_equations: $ => seq(
+    syntax_equations: $ => seq(
       'equations',
       optional(field('options', $.option_block)),
       $._newline,
@@ -2105,7 +2634,7 @@ module.exports = grammar({
       field('type', $._object_term),
     ),
 
-    signature_vertex_kinds: $ => seq(
+    syntax_vertex_kinds: $ => seq(
       'vertex_kinds',      $._newline,
       $._indent,
       repeat1(choice($.vertex_kind_decl, $._newline)),
@@ -2120,7 +2649,7 @@ module.exports = grammar({
       $._newline,
     ),
 
-    signature_edge_kinds: $ => seq(
+    syntax_edge_kinds: $ => seq(
       'edge_kinds',      $._newline,
       $._indent,
       repeat1(choice($.edge_kind_decl, $._newline)),
@@ -2942,6 +3471,7 @@ module.exports = grammar({
       $.let_unit,
       $.let_var,
       $.let_literal,
+      $.quotation,
     ),
 
     /* ``(a, b)`` builds a finite product; a parenthesized single

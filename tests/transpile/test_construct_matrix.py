@@ -87,7 +87,7 @@ def _expected_unsupported_kinds(fixture: _load.Fixture, backend: str) -> set[str
     effective_tier = tier | QIEC_SURFACE
     if has_program:
         effective_tier |= CATEGORICAL_METADATA_IGNORABLE
-    if "signature_decl" in kinds and kinds & {"encoder_decl", "decoder_decl"}:
+    if "syntax_decl" in kinds and kinds & {"encoder_decl", "decoder_decl"}:
         effective_tier |= STRUCTURAL_QIEC
     return {k for k in kinds if k not in effective_tier}
 
@@ -547,7 +547,7 @@ for _category, _fixture in (
     ("statements", "object_decl_finset"),
     ("statements", "rule_decl"),
     ("statements", "schema_decl"),
-    ("statements", "signature_decl"),
+    ("statements", "syntax_decl"),
     ("steps", "sample_bernoulli_logits"),
 ):
     _EXPECTED_ORTHOGONAL_RAISES[("stan", _category, _fixture)] = (

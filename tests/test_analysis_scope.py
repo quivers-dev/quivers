@@ -300,7 +300,7 @@ def test_scope_for_signature_exposes_sorts_constructors_binders():
         """
         composition product_fuzzy [level=algebra]
 
-        signature LF
+        syntax LF
             sorts
                 Term : object [dim=64]
                 Type : object [dim=32]
@@ -324,7 +324,7 @@ def test_resolve_scoped_path_walks_into_signature_sorts():
         """
         composition product_fuzzy [level=algebra]
 
-        signature LF
+        syntax LF
             sorts
                 Term : object [dim=64]
             constructors
@@ -387,7 +387,7 @@ def test_factory_encoder_has_no_user_named_children():
         """
         composition product_fuzzy [level=algebra]
 
-        signature seq
+        syntax seq
             sorts
                 Seq : object [dim=64]
                 L   : data   [dim=64]
@@ -411,7 +411,7 @@ def test_loss_is_a_leaf_in_the_scope_graph():
         """
         composition product_fuzzy [level=algebra]
 
-        signature LF
+        syntax LF
             sorts
                 Term : object [dim=64]
             constructors

@@ -29,7 +29,7 @@ from quivers.dsl.compiler._prelude import CompileError
 
 
 SEQ_SIG = """
-signature seq
+syntax seq
     sorts
         Seq : object [dim=64]
         L   : data   [dim=64]

@@ -55,7 +55,7 @@ from quivers.dsl.ast_nodes import (
     SchemaDecl,
     SchemaParameter,
     SequentRule,
-    SignatureDecl,
+    SyntaxDecl,
     SortDecl,
     SortDim,
     Statement,
@@ -75,13 +75,9 @@ from quivers.dsl.parser._helpers import (
 )
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_expr, _walk_let_arith, _walk_type
-from quivers.dsl.parser.module_language import (
-    MODULE_LANGUAGE_KINDS,
-    walk_module_language_statement,
-)
 from quivers.dsl.parser.object_terms import (
     walk_judgment_decl,
-    walk_signature_equations,
+    walk_syntax_equations,
 )
 from quivers.dsl.parser.options import _walk_option_block, _walk_option_value
 from quivers.dsl.parser.program_steps import (
@@ -133,8 +129,6 @@ def _walk_statement(t: _Tree, vid: str) -> Statement | list[Statement]:
         return _walk_qiec_statement(t, vid)
     if k in META_STATEMENT_KINDS:
         return walk_meta_statement(t, vid)
-    if k in MODULE_LANGUAGE_KINDS:
-        return walk_module_language_statement(t, vid, _walk_statement)
     if k == "composition_decl":
         return _walk_composition_decl(t, vid, line, col)
     if k == "category_decl":
@@ -166,8 +160,8 @@ def _walk_statement(t: _Tree, vid: str) -> Statement | list[Statement]:
         return _walk_export_decl(t, vid, line, col)
     if k == "deduction_decl":
         return _walk_deduction_decl(t, vid, line, col)
-    if k == "signature_decl":
-        return _walk_signature_decl(t, vid, line, col)
+    if k == "syntax_decl":
+        return _walk_syntax_decl(t, vid, line, col)
     if k == "judgment_decl":
         return walk_judgment_decl(
             t,
@@ -680,14 +674,14 @@ def _walk_lexicon_pragma(
 
 
 # ---------------------------------------------------------------------------
-# signature
+# syntax
 # ---------------------------------------------------------------------------
 
 
-def _walk_signature_decl(t: _Tree, vid: str, line: int, col: int) -> SignatureDecl:
+def _walk_syntax_decl(t: _Tree, vid: str, line: int, col: int) -> SyntaxDecl:
     name_vid = t.field(vid, "name")
     if name_vid is None:
-        raise ParseError(f"signature_decl missing name at {vid}")
+        raise ParseError(f"syntax_decl missing name at {vid}")
     name = t.text(name_vid)
     params = tuple(t.text(c) for c in t.fields(vid, "params"))
     sorts: list[SortDecl] = []
@@ -699,28 +693,28 @@ def _walk_signature_decl(t: _Tree, vid: str, line: int, col: int) -> SignatureDe
     edge_kinds: list[EdgeKindDecl] = []
     for child in t.positional(vid):
         ck = t.kind(child)
-        if ck == "signature_sorts":
+        if ck == "syntax_sorts":
             for s in t.positional(child):
                 if t.kind(s) == "sort_decl":
                     sorts.append(_walk_sort_decl(t, s))
-        elif ck == "signature_constructors":
+        elif ck == "syntax_constructors":
             for c in t.positional(child):
                 if t.kind(c) == "constructor_decl":
                     constructors.append(_walk_constructor_decl(t, c))
-        elif ck == "signature_equations":
-            found, equation_options, assumed = walk_signature_equations(t, child)
+        elif ck == "syntax_equations":
+            found, equation_options, assumed = walk_syntax_equations(t, child)
             equations.extend(found)
             options_found.extend(equation_options)
             assume_terminating = assume_terminating or assumed
-        elif ck == "signature_vertex_kinds":
+        elif ck == "syntax_vertex_kinds":
             for v in t.positional(child):
                 if t.kind(v) == "vertex_kind_decl":
                     vertex_kinds.append(_walk_vertex_kind_decl(t, v))
-        elif ck == "signature_edge_kinds":
+        elif ck == "syntax_edge_kinds":
             for e in t.positional(child):
                 if t.kind(e) == "edge_kind_decl":
                     edge_kinds.append(_walk_edge_kind_decl(t, e))
-    return SignatureDecl(
+    return SyntaxDecl(
         name=name,
         params=params,
         sorts=tuple(sorts),

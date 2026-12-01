@@ -454,7 +454,7 @@ def test_native_scoped_fold_keeps_lexical_values_multiplicity_and_effects() -> N
 def test_authored_structural_signature_supplies_the_same_scoped_proof() -> None:
     authored = loads_qvr(
         """\
-signature Binders
+syntax Binders
     sorts
         Expr : object
     constructors
@@ -464,7 +464,7 @@ signature Binders
         Inner : (inner : Expr).Expr -> Expr
 """
     )
-    signature = authored.signatures["Binders"]
+    signature = authored.syntaxes["Binders"]
     ordered = presentation_of(signature)
     with pytest.raises(RuleError, match="Cartesian structural permissions"):
         scoped_proof_types(ordered)

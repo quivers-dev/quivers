@@ -100,7 +100,7 @@ class SignatureTheory:
         self.saturated_laws = tuple(law for law in laws if law.name not in typed)
         if not self.structure.empty and typing is None:
             raise RewriteError(
-                f"signature {signature.name!r}: laws {sorted(typed)} are type "
+                f"syntax {signature.name!r}: laws {sorted(typed)} are type "
                 "directed and need the typing judgment; declare it with "
                 "`equations [typing=J]`"
             )
@@ -109,7 +109,7 @@ class SignatureTheory:
             if cost is None:
                 names = sorted(law.name for law in self.saturated_laws)
                 raise RewriteError(
-                    f"signature {signature.name!r}: laws {names} cannot be "
+                    f"syntax {signature.name!r}: laws {names} cannot be "
                     "oriented and are decided by equality saturation, which "
                     "extracts by a declared cost; declare it with "
                     "`equations [cost=size]` or `[cost=depth]`"
@@ -135,7 +135,7 @@ class SignatureTheory:
         system = judgments.get(self.typing)
         if system is None:
             raise RewriteError(
-                f"signature {self.signature.name!r}: typing judgment "
+                f"syntax {self.signature.name!r}: typing judgment "
                 f"{self.typing!r} is not declared"
             )
         structure = attach_types(self.structure, system, self.typing)
@@ -159,7 +159,7 @@ class SignatureTheory:
             return None
         if self._normalizer is None:
             raise RewriteError(
-                f"signature {self.signature.name!r}: the typing judgment is not "
+                f"syntax {self.signature.name!r}: the typing judgment is not "
                 "bound; call attach_judgments"
             )
         return self._normalizer
@@ -201,7 +201,7 @@ class SignatureTheory:
                 return current
             current = following
         raise RewriteError(
-            f"signature {self.signature.name!r}: normalization did not settle in "
+            f"syntax {self.signature.name!r}: normalization did not settle in "
             f"{max_rounds} rounds"
         )
 

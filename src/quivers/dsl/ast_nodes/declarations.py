@@ -17,7 +17,7 @@ Sixteen Statement subclasses:
 * `DefineDecl`
 * `ExportDecl`
 * `DeductionDecl`
-* `SignatureDecl`
+* `SyntaxDecl`
 * `EncoderDecl`
 * `DecoderDecl`
 * `LossDecl`
@@ -523,8 +523,12 @@ class DeductionDecl(Statement):
 # ---------------------------------------------------------------------------
 
 
-class SignatureDecl(Statement):
-    """``signature NAME[(params)] : body``."""
+class SyntaxDecl(Statement):
+    """``syntax NAME[(params)]``: a second-order binding signature.
+
+    Its body declares sorts, constructors with per-argument binding
+    arities, equations, and vertex and edge kinds.
+    """
 
     name: str
     params: tuple[str, ...] = ()
@@ -538,7 +542,7 @@ class SignatureDecl(Statement):
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
-    kind: Literal["signature_decl"] = "signature_decl"
+    kind: Literal["syntax_decl"] = "syntax_decl"
 
 
 # ---------------------------------------------------------------------------
@@ -724,7 +728,7 @@ __all__ = [
     "SchemaDecl",
     "SchemaParameter",
     "SequentRule",
-    "SignatureDecl",
+    "SyntaxDecl",
     "Statement",
     "ObjectDecl",
     "TypeEnumSet",

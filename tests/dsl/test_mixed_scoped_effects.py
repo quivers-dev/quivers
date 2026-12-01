@@ -41,7 +41,7 @@ handler scale_by for Scale : Real -> Real with (multiplier : Real) [coverage=tot
     scale(value : Real) resumes 1 =>
         resume(multiplier * value)
 
-signature MixedScope
+syntax MixedScope
     sorts
         Expr : object
         Atom : object

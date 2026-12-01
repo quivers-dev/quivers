@@ -28,7 +28,7 @@ from quivers.transpile import UnsupportedConstruct, transpile
 
 
 SOURCE = """\
-signature Tiny
+syntax Tiny
     sorts
         Term : object [dim=2]
     constructors
@@ -228,7 +228,7 @@ def test_sampled_structural_terms_feed_the_encoder_and_observation() -> None:
     observed = 1.75
     law = run_named(restored, "D.law", (code,), runtime=runtime).value
     values = {point.constructor: point for point, _ in law.weighted_support()}
-    families = signature_families(compiled.signatures["Tiny"], restored.module)
+    families = signature_families(compiled.syntaxes["Tiny"], restored.module)
     ids = {name: families.constructors[name].id for name in ("Red", "Blue")}
     assert values.keys() == set(ids.values())
 
@@ -300,7 +300,7 @@ def test_family_values_reach_the_encoder_in_source_order_and_forgery_is_refused(
     None
 ):
     source = """\
-signature Mixed
+syntax Mixed
     sorts
         Term : object [dim=2]
         Atom : object [dim=2]
@@ -324,7 +324,7 @@ decoder D : Mixed [depth=2, max_candidates=2]
     (first, _), (second, _) = law.weighted_support()
     assert isinstance(first, RuntimeConstructor)
     assert isinstance(second, RuntimeConstructor)
-    families = signature_families(compiled.signatures["Mixed"], module.module)
+    families = signature_families(compiled.syntaxes["Mixed"], module.module)
     assert first.constructor == second.constructor == families.constructors["Tagged"].id
     count, child, word = first.fields
     assert isinstance(child, RuntimeConstructor)

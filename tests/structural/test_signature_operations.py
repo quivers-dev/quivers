@@ -39,7 +39,7 @@ SEED = 4791
 SAMPLES = 60
 
 SOURCE = """\
-signature Lambda
+syntax Lambda
     sorts
         Term : object
         Type : object
@@ -68,7 +68,7 @@ def compiled():  # type: ignore[no-untyped-def]
     """
     program = loads(SOURCE)
     module = program.qiec
-    signature = program.signatures["Lambda"]
+    signature = program.syntaxes["Lambda"]
     return program, module, signature, signature_families(signature, module.module)
 
 
@@ -250,7 +250,7 @@ def test_program_run_converts_structural_terms(compiled) -> None:  # type: ignor
 
 
 TRANSPILED = """\
-signature Lambda
+syntax Lambda
     sorts
         Term : object
         Name : data [vocab=["a", "b"]]

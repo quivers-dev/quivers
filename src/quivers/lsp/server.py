@@ -1063,7 +1063,7 @@ def _render_hover(
                 (
                     "object ",
                     "space ",
-                    "signature ",
+                    "syntax ",
                     "category ",
                     "index ",
                     "family ",

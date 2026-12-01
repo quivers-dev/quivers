@@ -1,5 +1,5 @@
 # Exercises EncoderDecl (PYTHON_DEEP tier construct).
-signature LF
+syntax LF
     sorts
         Term : object [dim=16]
     constructors

@@ -89,7 +89,7 @@ _CASES: list[tuple[str, str, list[tuple[str, str]]]] = [
     (
         "sort without a dim",
         """
-        signature S
+        syntax S
             sorts
                 Term : object
             constructors
@@ -100,12 +100,12 @@ _CASES: list[tuple[str, str, list[tuple[str, str]]]] = [
         [
             (
                 "Term : object [dim=64]",
-                "signature S\n    sorts\n        {s}\n    constructors\n"
+                "syntax S\n    sorts\n        {s}\n    constructors\n"
                 "        App : Term, Term -> Term\n",
             ),
             (
                 "dim Term = 64",
-                "signature S\n    sorts\n        Term : object\n    constructors\n"
+                "syntax S\n    sorts\n        Term : object\n    constructors\n"
                 "        App : Term, Term -> Term\nencoder E : S\n    {s}\n",
             ),
         ],

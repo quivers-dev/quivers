@@ -24,7 +24,7 @@ from quivers.dsl.ast_nodes import (
     OptionName,
     OptionNumber,
     OptionString,
-    SignatureDecl,
+    SyntaxDecl,
     SortVocabLiteral,
 )
 from quivers.dsl.compiler._options import (
@@ -86,7 +86,7 @@ def _decode_vocab_option(
     v = entry.value
     if not isinstance(v, OptionList):
         raise CompileError(
-            f"signature {sig_name!r}: sort {sort_name!r}: vocab option "
+            f"syntax {sig_name!r}: sort {sort_name!r}: vocab option "
             f"must be a list, got {type(v).__name__}",
             line,
             col,
@@ -108,7 +108,7 @@ def _decode_vocab_option(
                 lits.append(SortVocabLiteral(kind="float", text=repr(value)))
         else:
             raise CompileError(
-                f"signature {sig_name!r}: sort {sort_name!r}: vocab entries "
+                f"syntax {sig_name!r}: sort {sort_name!r}: vocab entries "
                 f"must be string, integer, or float literals; got "
                 f"{type(item).__name__}",
                 line,
@@ -321,7 +321,7 @@ def _build_encoder_from_factory(decl: "EncoderDecl", sig) -> "Encoder":
     return factory(**kwargs)
 
 
-def _signature_from_declaration(decl: SignatureDecl) -> Signature:
+def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
     """Build the shared structural signature from an authored declaration.
 
     Parameters
@@ -344,7 +344,7 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
     for s in decl.sorts:
         if s.name in sorts:
             raise CompileError(
-                f"signature {decl.name!r}: duplicate sort {s.name!r}",
+                f"syntax {decl.name!r}: duplicate sort {s.name!r}",
                 s.line,
                 s.col,
             )
@@ -364,7 +364,7 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
         )
         if s_vocab_lits and s.kind != "data":
             raise CompileError(
-                f"signature {decl.name!r}: vocab clause is only valid "
+                f"syntax {decl.name!r}: vocab clause is only valid "
                 f"on `data` sorts; sort {s.name!r} has kind {s.kind!r}",
                 s.line,
                 s.col,
@@ -375,7 +375,7 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
             value = _decode_vocab_literal(decl.name, s.name, lit)
             if value in seen_vals:
                 raise CompileError(
-                    f"signature {decl.name!r}: sort {s.name!r} vocabulary "
+                    f"syntax {decl.name!r}: sort {s.name!r} vocabulary "
                     f"contains duplicate entry {value!r}",
                     s.line,
                     s.col,
@@ -394,7 +394,7 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
     for v in decl.vertex_kinds:
         if v.name in vertex_kinds:
             raise CompileError(
-                f"signature {decl.name!r}: duplicate vertex_kind {v.name!r}",
+                f"syntax {decl.name!r}: duplicate vertex_kind {v.name!r}",
                 v.line,
                 v.col,
             )
@@ -410,20 +410,20 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
     for e in decl.edge_kinds:
         if e.name in edge_kinds:
             raise CompileError(
-                f"signature {decl.name!r}: duplicate edge_kind {e.name!r}",
+                f"syntax {decl.name!r}: duplicate edge_kind {e.name!r}",
                 e.line,
                 e.col,
             )
         if e.src not in vertex_kinds:
             raise CompileError(
-                f"signature {decl.name!r}: edge_kind {e.name!r} has "
+                f"syntax {decl.name!r}: edge_kind {e.name!r} has "
                 f"unknown source vertex_kind {e.src!r}",
                 e.line,
                 e.col,
             )
         if e.tgt not in vertex_kinds:
             raise CompileError(
-                f"signature {decl.name!r}: edge_kind {e.name!r} has "
+                f"syntax {decl.name!r}: edge_kind {e.name!r} has "
                 f"unknown target vertex_kind {e.tgt!r}",
                 e.line,
                 e.col,
@@ -446,21 +446,21 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
     for c in decl.constructors:
         if c.name in _RESERVED_OP_NAMES:
             raise CompileError(
-                f"signature {decl.name!r}: constructor name {c.name!r} "
+                f"syntax {decl.name!r}: constructor name {c.name!r} "
                 f"is reserved by the framework",
                 c.line,
                 c.col,
             )
         if c.name in constructors:
             raise CompileError(
-                f"signature {decl.name!r}: duplicate constructor {c.name!r}",
+                f"syntax {decl.name!r}: duplicate constructor {c.name!r}",
                 c.line,
                 c.col,
             )
         for s in c.domain:
             if s not in sorts:
                 raise CompileError(
-                    f"signature {decl.name!r}: constructor {c.name!r} "
+                    f"syntax {decl.name!r}: constructor {c.name!r} "
                     f"references undeclared sort {s!r}; declare it in "
                     f"the signature's `sorts` block",
                     c.line,
@@ -468,7 +468,7 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
                 )
         if c.codomain not in sorts:
             raise CompileError(
-                f"signature {decl.name!r}: constructor {c.name!r} has "
+                f"syntax {decl.name!r}: constructor {c.name!r} has "
                 f"unknown codomain sort {c.codomain!r}",
                 c.line,
                 c.col,
@@ -479,7 +479,7 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
                 continue
             if argument.label in labels:
                 raise CompileError(
-                    f"signature {decl.name!r}: constructor {c.name!r} labels "
+                    f"syntax {decl.name!r}: constructor {c.name!r} labels "
                     f"two arguments {argument.label!r}",
                     c.line,
                     c.col,
@@ -492,14 +492,14 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
                 declared = sorts.get(variable.sort)
                 if declared is None:
                     raise CompileError(
-                        f"signature {decl.name!r}: constructor {c.name!r} binds "
+                        f"syntax {decl.name!r}: constructor {c.name!r} binds "
                         f"{variable.name!r} of undeclared sort {variable.sort!r}",
                         c.line,
                         c.col,
                     )
                 if declared.kind == "data":
                     raise CompileError(
-                        f"signature {decl.name!r}: constructor {c.name!r} binds "
+                        f"syntax {decl.name!r}: constructor {c.name!r} binds "
                         f"{variable.name!r} of data sort {variable.sort!r}; a "
                         "bound variable has an object or index sort",
                         c.line,
@@ -510,7 +510,7 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
                     annotation = labels.get(variable.annotation)
                     if annotation is None or annotation >= position:
                         raise CompileError(
-                            f"signature {decl.name!r}: constructor {c.name!r} "
+                            f"syntax {decl.name!r}: constructor {c.name!r} "
                             f"annotates {variable.name!r} by "
                             f"{variable.annotation!r}, which does not label an "
                             "earlier argument; write the annotation as "
@@ -520,7 +520,7 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
                         )
                     if c.arguments[annotation].binds:
                         raise CompileError(
-                            f"signature {decl.name!r}: constructor {c.name!r} "
+                            f"syntax {decl.name!r}: constructor {c.name!r} "
                             f"annotates {variable.name!r} by an argument that "
                             "binds variables",
                             c.line,
@@ -535,7 +535,7 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
                 )
             if len({v.name for v in scope}) != len(scope):
                 raise CompileError(
-                    f"signature {decl.name!r}: constructor {c.name!r} binds one "
+                    f"syntax {decl.name!r}: constructor {c.name!r} binds one "
                     f"name twice at argument {position + 1}",
                     c.line,
                     c.col,
@@ -583,7 +583,7 @@ class _StructuralMixin:
         """Provided by `_ProgramsMixin`."""
         raise NotImplementedError
 
-    def _compile_signature(self, decl: SignatureDecl) -> None:
+    def _compile_signature(self, decl: SyntaxDecl) -> None:
         """Register a signature declaration.
 
         Builds a runtime [`quivers.structural.Signature`][quivers.structural.Signature] from
@@ -596,7 +596,7 @@ class _StructuralMixin:
 
         if decl.name in self._signatures:
             raise CompileError(
-                f"signature {decl.name!r} already declared",
+                f"syntax {decl.name!r} already declared",
                 decl.line,
                 decl.col,
             )
@@ -707,7 +707,7 @@ class _StructuralMixin:
 
         if decl.signature not in self._signatures:
             raise CompileError(
-                f"encoder {decl.name!r}: unknown signature {decl.signature!r}",
+                f"encoder {decl.name!r}: unknown syntax {decl.signature!r}",
                 decl.line,
                 decl.col,
             )
@@ -764,7 +764,7 @@ class _StructuralMixin:
                 domain = sig.constructors[op].domain
             else:
                 raise CompileError(
-                    f"encoder {decl.name!r}: op {op!r} is not in signature "
+                    f"encoder {decl.name!r}: op {op!r} is not in syntax "
                     f"{sig.name!r}",
                     rule.line,
                     rule.col,
@@ -1022,7 +1022,7 @@ class _StructuralMixin:
 
         if decl.signature not in self._signatures:
             raise CompileError(
-                f"decoder {decl.name!r}: unknown signature {decl.signature!r}",
+                f"decoder {decl.name!r}: unknown syntax {decl.signature!r}",
                 decl.line,
                 decl.col,
             )

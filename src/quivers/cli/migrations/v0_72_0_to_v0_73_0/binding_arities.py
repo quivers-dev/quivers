@@ -1,4 +1,9 @@
-"""Per-argument binding arities replace signature ``binders`` blocks.
+"""Binding signatures are ``syntax`` declarations with per-argument arities.
+
+The declaration keyword ``signature`` is now ``syntax`` (``syntax Lambda``),
+which leaves ``signature`` to module signatures; every released signature
+declaration is respelled, and nothing else about it changes.
+
 
 A released signature declared binders in their own block, each binding one
 variable list across all of its scoped arguments:
@@ -28,12 +33,21 @@ ordered constructors before binders whatever the source order), so a
 last one, keeping the order of the decoder's choices and of parameter
 initialization.
 
-Probe: a signature without binders parses at v0.72.0 and at HEAD to the
-same declaration; ``constructor_decl`` is a reshaped survivor whose domain
-sorts are now wrapped in ``constructor_argument`` nodes (recorded below).
-The deduction ``binders`` entry keeps its syntax.
+Probe: a signature without binders parses at v0.72.0 and, respelled
+``syntax``, at HEAD to the same declaration (the rewrite example
+``first_order_signature``); ``constructor_decl`` is a reshaped survivor
+whose domain sorts are now wrapped in ``constructor_argument`` nodes, with
+the same sorts, order, and codomain. The rules ``signature_decl``,
+``signature_sorts``, ``signature_constructors``,
+``signature_vertex_kinds``, and ``signature_edge_kinds`` are renamed
+``syntax_*`` with unchanged bodies. The deduction ``binders`` entry keeps
+its syntax.
 
-Keywords: none new (``binds`` is no longer a keyword).
+Keywords: ``syntax`` (contextual: a keyword only where a declaration
+starts; keyword_collisions.py finds 0 hits in the corpus, and the probe
+``syntax_as_a_name`` uses it as a program, parameter, atom, and exported
+name). ``binds`` is no
+longer a keyword.
 
 The structural generated names change with the families: a signature's
 finite decoder family ``Sig__SValue`` is its sort family ``Sig.S``, whose
@@ -58,6 +72,7 @@ from quivers.cli.migrations._features import (
     Edit,
     Feature,
     IdentityProbe,
+    Keyword,
     RewriteExample,
     refusal,
     token_edit,
@@ -179,7 +194,7 @@ def _binder_lines(view: SchemaView, block: str) -> str:
 
 
 def _collect_signature(view: SchemaView, vid: str) -> Iterable[Edit]:
-    """Rewrite every ``binders`` block of one signature.
+    """Respell one signature ``syntax`` and rewrite its ``binders`` blocks.
 
     Parameters
     ----------
@@ -199,7 +214,7 @@ def _collect_signature(view: SchemaView, vid: str) -> Iterable[Edit]:
         (i for i, kind in enumerate(kinds) if kind == "signature_constructors"),
         default=-1,
     )
-    edits: list[Edit] = []
+    edits: list[Edit] = [token_edit(view, vid, "signature", "syntax")]
     moved: list[str] = []
     for position, (child, kind) in enumerate(zip(children, kinds, strict=True)):
         if kind != "signature_binders":
@@ -328,6 +343,25 @@ deduction Logic : Term -> Term [semiring=Boolean, start=S, depth=3]
         "dog" : S = dog
 """
 
+_NAMED_SYNTAX = b"""object Q : FinSet 2
+
+program syntax(rate : Real) : Q -> Q
+    let syntax_rate = rate * 2.0
+    let x <- sample Bernoulli(probs=0.5)
+    return x
+
+define syntax_weight(syntax : Real) : Real !{} =
+    return syntax
+
+deduction Parse : Q -> Q [semiring=Boolean, start=S, depth=2]
+    atoms S, NP, syntax
+    rule app : span(I, K, NP), span(K, J, S) |- span(I, J, S)
+    lexicon
+        "x" : NP = syntax
+
+export syntax
+"""
+
 _ANNOTATED = b"""signature STLC
     sorts
         Term : object
@@ -340,7 +374,7 @@ _ANNOTATED = b"""signature STLC
         Lam : binds (x : Term : ty : Type) in (body : Term) -> Term
 """
 
-_ANNOTATED_AFTER = b"""signature STLC
+_ANNOTATED_AFTER = b"""syntax STLC
     sorts
         Term : object
         Type : object
@@ -363,7 +397,7 @@ _SEVERAL = b"""signature Pairs
         Exists : binds (x : T) in (body : T) -> T
 """
 
-_SEVERAL_AFTER = b"""signature Pairs
+_SEVERAL_AFTER = b"""syntax Pairs
     sorts
         T : object
         U : object
@@ -383,7 +417,7 @@ _BEFORE = b"""signature Q
         Not : F -> F
 """
 
-_BEFORE_AFTER = b"""signature Q
+_BEFORE_AFTER = b"""syntax Q
     sorts
         F : object
     constructors
@@ -419,7 +453,7 @@ define score(point : Tiny__TermValue) : Real !{} =
             return encoded[1]
 """
 
-_GENERATED_AFTER = b"""signature Tiny
+_GENERATED_AFTER = b"""syntax Tiny
     sorts
         Term : object [dim=2]
     constructors
@@ -460,21 +494,28 @@ FEATURE = Feature(
     vertex_collectors={"signature_decl": _collect_signature},
     file_collectors=(_collect_generated_names,),
     source_rule_coverage=frozenset(
-        {"signature_binders", "binder_decl", "binder_var_decl", "binder_arg_decl"}
+        {
+            "signature_decl",
+            "signature_sorts",
+            "signature_constructors",
+            "signature_vertex_kinds",
+            "signature_edge_kinds",
+            "signature_binders",
+            "binder_decl",
+            "binder_var_decl",
+            "binder_arg_decl",
+        }
     ),
     probes=(
-        IdentityProbe(
-            name="first_order_signature",
-            source=_PLAIN,
-            reshaped=(
-                "constructor_decl wraps each domain sort in a constructor_argument "
-                "node with no bound variables; the sorts, their order, and the "
-                "codomain are the same, so the declaration means the same"
-            ),
-        ),
         IdentityProbe(name="deduction_binders", source=_DEDUCTION_BINDERS),
+        IdentityProbe(name="syntax_as_a_name", source=_NAMED_SYNTAX),
     ),
     rewrites=(
+        RewriteExample(
+            name="first_order_signature",
+            source=_PLAIN,
+            expected=b"syntax" + _PLAIN.removeprefix(b"signature"),
+        ),
         RewriteExample(name="annotated", source=_ANNOTATED, expected=_ANNOTATED_AFTER),
         RewriteExample(name="several", source=_SEVERAL, expected=_SEVERAL_AFTER),
         RewriteExample(name="before", source=_BEFORE, expected=_BEFORE_AFTER),
@@ -482,6 +523,7 @@ FEATURE = Feature(
             name="generated_names", source=_GENERATED, expected=_GENERATED_AFTER
         ),
     ),
+    keywords=(Keyword(word="syntax", policy="contextual"),),
     cuts=(
         Cut(
             name="comment_in_lists",
@@ -492,3 +534,5 @@ FEATURE = Feature(
         ),
     ),
 )
+
+__all__: list[str] = []

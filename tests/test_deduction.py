@@ -459,3 +459,42 @@ def test_lambda_body_occurrence_matches_its_binder():
             f"lambda binds {bound!r} but its body references {occurrence!r}; "
             f"the occurrence is unbound"
         )
+
+
+def test_subst_is_capture_avoiding_on_level_canonical_terms():
+    """Substitution under a deduction's binders shadows, renames apart, and
+    returns a level-canonical term."""
+    from quivers.dsl.compiler._deduction_terms import substitute
+
+    binders = frozenset({"Lam"})
+
+    def var(level):
+        return ("var", f"#v{level}")
+
+    def lam(level, body):
+        return ("Lam", var(level), body)
+
+    def app(f, a):
+        return ("App", f, a)
+
+    # (\x. \y. y x) applied to (\u. \v. v u), then to b: every lexical
+    # form uses the same level names, so a naive replacement of the
+    # second redex's variable would capture the inner `v` of the argument.
+    outer = lam(0, lam(1, app(var(1), var(0))))
+    argument = lam(0, lam(1, app(var(1), var(0))))
+    body = outer[2]
+    first = substitute(body, var(0), argument, binders)
+    assert first == lam(0, app(var(0), lam(1, lam(2, app(var(2), var(1))))))
+    second = substitute(first[2], first[1], ("atom", "b"), binders)
+    assert second == app(("atom", "b"), lam(0, lam(1, app(var(1), var(0)))))
+    # A binder of the substituted name shadows it.
+    shadowed = app(var(0), lam(0, var(0)))
+    assert substitute(shadowed, var(0), ("atom", "c"), binders) == app(
+        ("atom", "c"), lam(0, var(0))
+    )
+    # A binder whose variable is free in the value is renamed apart.
+    open_value = ("Pred", ("var", "#v1"))
+    captured = lam(1, app(var(2), var(1)))
+    result = substitute(captured, var(2), open_value, binders)
+    assert result[0] == "Lam" and result[1] != ("var", "#v1")
+    assert result[2] == ("App", open_value, result[1])

@@ -31,6 +31,9 @@ from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.compiler._prelude import CompileError
+from quivers.dsl._object_languages import compile_theory
+from quivers.structural.theory import SignatureTheory
+from quivers.dsl._signature_normalizer import NormalizerRefusal, SignatureNormalizer
 from quivers.dsl._signature_operations import SignatureOperations
 from quivers.dsl.compiler.structural import (
     _decoder_support_limit,
@@ -95,9 +98,11 @@ class _StructuralSignature(QiecModel):
         The index sort of the vertex kinds of a graph signature.
     operations
         The generated term operations of a term signature.
+    normalizer
+        The generated normalizer of its oriented rules, if it has any.
     """
 
-    declaration: surface.SignatureDecl = dx.field(
+    declaration: surface.SyntaxDecl = dx.field(
         opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     root: str
@@ -111,6 +116,9 @@ class _StructuralSignature(QiecModel):
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
     operations: SignatureOperations | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    normalizer: SignatureNormalizer | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
@@ -179,7 +187,7 @@ def _option_number(options: tuple[surface.OptionEntry, ...], key: str) -> int | 
     return None
 
 
-def _root_sort(declaration: surface.SignatureDecl) -> str:
+def _root_sort(declaration: surface.SyntaxDecl) -> str:
     """Return a signature's principal object sort."""
 
     for sort in declaration.sorts:
@@ -194,7 +202,7 @@ def _root_sort(declaration: surface.SignatureDecl) -> str:
 
 def _component_dim(
     declaration: surface.EncoderDecl | surface.DecoderDecl,
-    signature: surface.SignatureDecl,
+    signature: surface.SyntaxDecl,
     root: str,
 ) -> int:
     """Resolve the fixed code width visible at the QIEC boundary."""
@@ -264,7 +272,7 @@ class _StructuralElaboration:
         """Declare indexed term families and host-computation instances."""
 
         signatures: dict[str, _StructuralSignature] = {}
-        for declaration in self._items(surface.SignatureDecl):
+        for declaration in self._items(surface.SyntaxDecl):
             if declaration.vertex_kinds or declaration.edge_kinds:
                 signatures[declaration.name] = self._declare_graph_signature(
                     declaration
@@ -342,7 +350,7 @@ class _StructuralElaboration:
         self._structural_components = components
 
     def _declare_term_signature(
-        self: _Elaborator, declaration: surface.SignatureDecl
+        self: _Elaborator, declaration: surface.SyntaxDecl
     ) -> _StructuralSignature:
         """Declare a term signature's sort families and their constructors.
 
@@ -381,6 +389,26 @@ class _StructuralElaboration:
             self.constructors[key] = constructor
         self.constructor_bindings.update(families.bindings)
         operations = SignatureOperations(self, families, declaration)
+        # The rule normalizer is generated for the rule sets its matching
+        # covers (`SignatureNormalizer`); the host theory decides the rest,
+        # and their syntax declares no `normalize` computation.
+        normalizer: SignatureNormalizer | None = None
+        theory: SignatureTheory | None = None
+        try:
+            theory = compile_theory(declaration, runtime)
+        except CompileError as error:
+            self._fail(declaration, error.args[0], code="qiec-kind")
+        if theory is not None and theory.rules.rules and operations.comparable:
+            try:
+                normalizer = SignatureNormalizer(operations, theory)
+            except NormalizerRefusal:
+                normalizer = None
+        if normalizer is not None:
+            for sort in operations.sorts:
+                step = normalizer.step_family(sort)
+                self.families[step.name] = step
+                for constructor in normalizer.step_constructors(sort):
+                    self.constructors[constructor.name] = constructor
         if operations.printable:
             names = operations.names_family
             self.families[names.name] = names
@@ -391,10 +419,11 @@ class _StructuralElaboration:
             root=_root_sort(declaration),
             families=families,
             operations=operations,
+            normalizer=normalizer,
         )
 
     def _declare_graph_signature(
-        self: _Elaborator, declaration: surface.SignatureDecl
+        self: _Elaborator, declaration: surface.SyntaxDecl
     ) -> _StructuralSignature:
         """Declare a graph signature's opaque family over its vertex kinds.
 
@@ -538,6 +567,8 @@ class _StructuralElaboration:
             if operations is None:
                 continue
             operations.declare_all()
+            if structural.normalizer is not None:
+                structural.normalizer.declare_all()
             for signature in operations.signatures.values():
                 if signature.name in self.computation_signatures:
                     self._fail(

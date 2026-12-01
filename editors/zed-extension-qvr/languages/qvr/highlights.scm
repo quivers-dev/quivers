@@ -19,6 +19,7 @@
 [
   "aff"
   "algebra"
+  "along"
   "arc"
   "as"
   "assert"
@@ -79,15 +80,19 @@
   "forall"
   "foreign"
   "forwards"
+  "free"
   "freeze"
   "from"
   "handle"
   "handler"
   "hiding"
+  "hole"
   "if"
   "implementation"
+  "implicit"
   "import"
   "in"
+  "include"
   "init"
   "initial"
   "input"
@@ -106,6 +111,7 @@
   "let"
   "lex"
   "lexicon"
+  "link"
   "logprob"
   "loss"
   "marginalize"
@@ -113,19 +119,24 @@
   "max_length"
   "message"
   "meta"
+  "model"
+  "module"
   "morphism"
   "motive"
   "none"
   "not"
   "observe"
   "observed"
+  "of"
   "omega"
   "op"
   "open"
+  "operations"
   "ops"
   "out"
   "output"
   "outputs"
+  "over"
   "pair_weight"
   "partial"
   "path_entropy"
@@ -139,7 +150,9 @@
   "record"
   "recurrent"
   "recursive"
+  "reduct"
   "relation"
+  "renaming"
   "resume"
   "resumes"
   "return"
@@ -149,6 +162,7 @@
   "schema"
   "scoped_operation"
   "score"
+  "share"
   "signature"
   "sorts"
   "start"
@@ -156,10 +170,12 @@
   "static"
   "string_graph"
   "structure"
+  "syntax"
   "terminal"
   "terminating"
   "test"
   "then"
+  "theory"
   "total"
   "trace"
   "tree_log_prob"
@@ -175,6 +191,7 @@
   "variable"
   "vertex_kinds"
   "via"
+  "view"
   "weight"
   "where"
   "with"
@@ -429,6 +446,8 @@
   "."
   "/"
   ":"
+  ":="
+  ":>"
   "<"
   "<-"
   "<<"
@@ -606,8 +625,8 @@
 (lexicon_entry    words: (string) @string)
 
 ; Structural-compression declarations.
-(signature_decl   name: (identifier) @type)
-(signature_decl   params: (identifier) @type.parameter)
+(syntax_decl      name: (identifier) @type)
+(syntax_decl      params: (identifier) @type.parameter)
 (sort_decl        name: (identifier) @type)
 (constructor_decl name: (identifier) @constructor)
 (constructor_decl codomain: (identifier) @type)
@@ -625,6 +644,33 @@
 (judgment_sort    name: (identifier) @type)
 (judgment_sort    argument: (identifier) @type)
 (judgment_rule    name: (identifier) @function)
+; Theories, views, and models.
+(theory_decl      name: (identifier) @type)
+(theory_parameter name: (identifier) @variable.parameter)
+(theory_parameter theory: (identifier) @type)
+(theory_sorts     names: (identifier) @type)
+(theory_operation name: (identifier) @function)
+(theory_operation inputs: (identifier) @type)
+(theory_operation output: (identifier) @type)
+(theory_include   theory: (identifier) @type)
+(theory_sum       summands: (identifier) @type)
+(theory_sum       shared: (identifier) @type)
+(theory_instantiation theory: (identifier) @type)
+(theory_argument  parameter: (identifier) @variable.parameter)
+(theory_argument  theory: (identifier) @type)
+(theory_argument  view: (identifier) @function)
+(theory_renaming  theory: (identifier) @type)
+(theory_hiding    theory: (identifier) @type)
+(view_decl        name: (identifier) @function)
+(view_decl        domain: (identifier) @type)
+(view_decl        codomain: (identifier) @type)
+(view_assumption  equations: (identifier) @function)
+(model_decl       name: (identifier) @type)
+(model_decl       theory: (identifier) @type)
+(model_decl       source: (identifier) @type)
+(model_decl       view: (identifier) @function)
+(model_construction) @keyword
+(model_interpretation symbol: (identifier) @property)
 (vertex_kind_decl name: (identifier) @type)
 (edge_kind_decl   name: (identifier) @type)
 (edge_kind_decl   src: (identifier) @type)

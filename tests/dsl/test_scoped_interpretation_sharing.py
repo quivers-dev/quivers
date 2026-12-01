@@ -18,7 +18,7 @@ effect Experiment
 
 instance events : Experiment
 
-signature Scope
+syntax Scope
     sorts
         Expr : object
     constructors

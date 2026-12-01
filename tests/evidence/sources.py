@@ -238,7 +238,7 @@ export recursive
 """A program that calls a recursive computation."""
 
 STRUCTURED = """
-signature Trees
+syntax Trees
     sorts
         T : object [dim=2]
     constructors

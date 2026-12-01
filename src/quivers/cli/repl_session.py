@@ -308,7 +308,7 @@ class ReplSession:
                 kinds[name] = "function"
             for name in self._compiler.deductions:
                 kinds[name] = "namespace"
-            for name in self._compiler.signatures:
+            for name in self._compiler.syntaxes:
                 kinds[name] = "type"
             for name in self._compiler.encoders:
                 kinds[name] = "function"
@@ -865,8 +865,8 @@ class ReplSession:
             return f"object {bare} : {_pretty_object(obj)}"
         if bare in c.spaces:
             return f"space {bare} : {_pretty_object(c.spaces[bare])}"
-        if bare in c.signatures:
-            return f"signature {bare}"
+        if bare in c.syntaxes:
+            return f"syntax {bare}"
         if bare in c.categories:
             return f"category {bare}"
         return None
@@ -878,7 +878,7 @@ class ReplSession:
         return (
             bare in c.objects
             or bare in c.spaces
-            or bare in c.signatures
+            or bare in c.syntaxes
             or bare in c.categories
         )
 
@@ -1150,8 +1150,8 @@ class ReplSession:
                     f"{_pretty_object(dom)} -> {_pretty_object(cod)}"
                 )
             return f"deduction {ref.name}"
-        if kind == "signature":
-            return f"signature {ref.name}"
+        if kind == "syntax":
+            return f"syntax {ref.name}"
         if kind == "encoder":
             sig = getattr(node, "signature", "?")
             return f"encoder {ref.name} : {sig}"
@@ -1768,7 +1768,7 @@ class ReplSession:
             "rules": [],
             "programs": [],
             "deductions": [],
-            "signatures": [],
+            "syntaxes": [],
             "encoders": [],
             "decoders": [],
             "losses": [],
@@ -1795,7 +1795,7 @@ class ReplSession:
             ("rules", compiler.rules, _children_for_rule),
             ("programs", compiler.programs, _children_for_program),
             ("deductions", compiler.deductions, _children_for_deduction),
-            ("signatures", compiler.signatures, _children_for_signature),
+            ("syntaxes", compiler.syntaxes, _children_for_signature),
             ("encoders", compiler.encoders, _children_for_encoder),
             ("decoders", compiler.decoders, _children_for_decoder),
             ("losses", compiler.losses, _children_for_loss),
@@ -2765,7 +2765,7 @@ _VALUE_REF_KINDS: frozenset[str] = frozenset(
         "encoder",
         "decoder",
         "loss",
-        "signature",
+        "syntax",
         "bundle",
         "rule",
         "contraction",

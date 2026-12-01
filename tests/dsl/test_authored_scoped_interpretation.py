@@ -44,7 +44,7 @@ _TWO = f"{_FRAME}[{_ONE}, Real]"
 _PREFIX = "Binders.Scoped"
 
 SOURCE = f"""\
-signature Binders
+syntax Binders
     sorts
         Expr : object
     constructors

@@ -484,7 +484,7 @@ class TestEncoderBodyEndToEnd:
         # learnable embedding (dim 4) plus the broadcast recurrent
         # state.
         src = """
-        signature Seq
+        syntax Seq
             sorts
                 Seq : object [dim=4]
                 A : data [dim=4]
@@ -507,7 +507,7 @@ class TestEncoderBodyEndToEnd:
 
     def test_chained_activations_in_rule_body(self):
         src = """
-        signature Seq
+        syntax Seq
             sorts
                 Seq : object [dim=4]
                 A : data [dim=4]
@@ -529,7 +529,7 @@ class TestEncoderBodyEndToEnd:
 
     def test_layer_norm_in_recurrent_body(self):
         src = """
-        signature Seq
+        syntax Seq
             sorts
                 Seq : object [dim=8]
                 A : data [dim=8]
@@ -551,7 +551,7 @@ class TestEncoderBodyEndToEnd:
 
     def test_softmax_then_sum_in_body(self):
         src = """
-        signature Seq
+        syntax Seq
             sorts
                 Seq : object [dim=8]
                 A : data [dim=8]

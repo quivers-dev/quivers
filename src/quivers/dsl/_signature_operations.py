@@ -108,7 +108,7 @@ class SignatureOperations:
         The elaborator, for primitives, origins, registration, and checking.
     families : SignatureFamilies
         The signature's families.
-    declaration : surface.SignatureDecl
+    declaration : surface.SyntaxDecl
         The source declaration, where diagnostics point.
     """
 
@@ -116,7 +116,7 @@ class SignatureOperations:
         self,
         elaborator: _Elaborator,
         families: SignatureFamilies,
-        declaration: surface.SignatureDecl,
+        declaration: surface.SyntaxDecl,
     ) -> None:
         self.elaborator = elaborator
         self.families = families

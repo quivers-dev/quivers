@@ -1565,7 +1565,7 @@ def check_theory(theory: EquationalTheory, max_steps: int = 10_000) -> TheoryRep
                 law=TERMINATION,
                 subject=subject,
                 evidence=Assumed(
-                    declared_by=f"signature {theory.signature.name}",
+                    declared_by=f"syntax {theory.signature.name}",
                     reason="declared with `assume terminating`",
                 ),
             )
@@ -1575,7 +1575,7 @@ def check_theory(theory: EquationalTheory, max_steps: int = 10_000) -> TheoryRep
         if isinstance(found, TerminationFailure):
             names = ", ".join(repr(r) for r in found.rules)
             raise NonTerminating(
-                f"signature {theory.signature.name!r}: termination of rule(s) "
+                f"syntax {theory.signature.name!r}: termination of rule(s) "
                 f"{names} is not established: {found.reason}; declare "
                 "`assume terminating` to record it as an assumption"
             )
@@ -1595,7 +1595,7 @@ def check_theory(theory: EquationalTheory, max_steps: int = 10_000) -> TheoryRep
     if failing:
         listed = "; ".join(pair.describe() for pair in failing)
         raise NonConfluent(
-            f"signature {theory.signature.name!r}: {len(failing)} critical "
+            f"syntax {theory.signature.name!r}: {len(failing)} critical "
             f"pair(s) do not join: {listed}"
         )
     if proof is not None:
@@ -1605,7 +1605,7 @@ def check_theory(theory: EquationalTheory, max_steps: int = 10_000) -> TheoryRep
         )
     else:
         evidence = Assumed(
-            declared_by=f"signature {theory.signature.name}",
+            declared_by=f"syntax {theory.signature.name}",
             reason=(
                 "every critical pair joins, and confluence follows by Newman's "
                 "lemma from the assumed termination"

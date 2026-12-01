@@ -227,7 +227,7 @@ _DECLARATION_KEYWORD: dict[str, str] = {
     "relation_score_decl": "define",
     "string_graph_decl": "string_graph",
     "string_graph_score_decl": "define",
-    "signature_decl": "signature",
+    "syntax_decl": "syntax",
     "encoder_decl": "encoder",
     "decoder_decl": "decoder",
     "loss_decl": "loss",
@@ -304,7 +304,7 @@ _DECLARATION_MEANING: dict[str, str] = {
         "declares a checked string-graph scoring operation, whose "
         "fixed request and weights are supplied by a runtime provider"
     ),
-    "signature_decl": (
+    "syntax_decl": (
         "declares a term signature: the sorts, constructors and "
         "binders of an algebraic term language"
     ),
@@ -360,7 +360,7 @@ _DECLARATION_GAP: dict[str, str] = {
     "relation_score_decl": "this relation score and its runtime provider",
     "string_graph_decl": "this finite-state string factor graph",
     "string_graph_score_decl": "this string-graph score and its runtime provider",
-    "signature_decl": (
+    "syntax_decl": (
         "an algebraic term signature: sorts and constructors are not "
         "things its model block can declare"
     ),
@@ -438,7 +438,7 @@ _DECLARATION_REMEDY: dict[str, str] = {
     "string_graph_score_decl": (
         "Run the checked score in Quivers with its string-graph runtime provider."
     ),
-    "signature_decl": (
+    "syntax_decl": (
         "A term signature has no counterpart to emit. Encode the "
         "terms you need as indices into a declared finite object and "
         "score those with an ordinary family."

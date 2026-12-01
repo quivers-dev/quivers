@@ -1,12 +1,13 @@
-"""Equations on signatures: an ``equations`` block and the ``~>`` token.
+"""Equations on syntax declarations: an ``equations`` block and ``~>``.
 
-A signature body may end in an ``equations`` block of second-order
+A ``syntax`` body may contain an ``equations`` block of second-order
 equations ``name : lhs = rhs`` and oriented rules ``name : lhs ~> rhs``,
 with an optional ``assume terminating`` line and an option block.
 
-Hop kind: identity. The block is a new alternative of the signature body
-and starts with the word ``equations``, which a released signature body
-never contains; ``~>`` is a new token, and no released rule accepts ``~``
+Hop kind: identity. The block is a new alternative of the declaration
+body and starts with the word ``equations``, which a released signature
+body never contains (the ``binding_arities`` feature respells released
+signatures ``syntax``); ``~>`` is a new token, and no released rule accepts ``~``
 followed by ``>``.
 
 Probe: ``equations``, ``assume``, and ``terminating`` used as names (a
@@ -42,27 +43,11 @@ deduction Words : Term -> Term [semiring=Boolean, start=S, depth=2]
         "y" : S = assume
 """
 
-_SIGNATURE = b"""signature Peano
-    sorts
-        N : object
-    constructors
-        Z : -> N
-        S : N -> N
-"""
-
 FEATURE = Feature(
     name="equations",
     probes=(
         IdentityProbe(name="computation", source=_COMPUTATION),
         IdentityProbe(name="deduction", source=_DEDUCTION),
-        IdentityProbe(
-            name="signature_without_equations",
-            source=_SIGNATURE,
-            reshaped=(
-                "constructor_decl wraps each domain sort in a constructor_argument "
-                "node; the sorts, their order, and the codomain are the same"
-            ),
-        ),
     ),
     keywords=(
         Keyword(word="equations", policy="contextual"),
@@ -70,3 +55,5 @@ FEATURE = Feature(
         Keyword(word="terminating", policy="contextual"),
     ),
 )
+
+__all__: list[str] = []

@@ -40,7 +40,7 @@ from quivers.structural.shapes.seq import list_to_term, term_to_list
 
 def test_signature_block_parses_and_compiles():
     src = """
-    signature LF
+    syntax LF
         sorts
             Term : object [dim=32]
             Type : object [dim=16]
@@ -53,8 +53,8 @@ def test_signature_block_parses_and_compiles():
             Lam : (ty : Type).Term -> Term
     """
     prog = loads(textwrap.dedent(src))
-    assert "LF" in prog.signatures
-    sig = prog.signatures["LF"]
+    assert "LF" in prog.syntaxes
+    sig = prog.syntaxes["LF"]
     assert set(sig.sorts) == {"Term", "Type", "Name"}
     assert sig.sorts["Term"].kind == "object"
     assert sig.sorts["Name"].kind == "data"
@@ -66,7 +66,7 @@ def test_signature_block_parses_and_compiles():
 
 def test_encoder_default_scaffold_compiles():
     src = """
-    signature S
+    syntax S
         sorts
             Term : object [dim=16]
         constructors
@@ -86,7 +86,7 @@ def test_encoder_default_scaffold_compiles():
 
 def test_decoder_default_scaffold_samples_and_scores():
     src = """
-    signature S
+    syntax S
         sorts
             Term : object [dim=16]
         constructors
@@ -113,7 +113,7 @@ def test_decoder_default_scaffold_samples_and_scores():
 
 def test_loss_decl_registers_and_evaluates():
     src = """
-    signature S
+    syntax S
         sorts
             Term : object [dim=8]
         constructors
@@ -142,7 +142,7 @@ def test_loss_decl_registers_and_evaluates():
 
 def test_rule_attached_loss_fires_on_each_rule_application():
     src = """
-    signature Items
+    syntax Items
         sorts
             Item : object [dim=4]
         constructors
@@ -171,7 +171,7 @@ def test_rule_attached_loss_fires_on_each_rule_application():
 
 def test_chart_attached_loss_fires_after_deduction_completes():
     src = """
-    signature Items
+    syntax Items
         sorts
             Item : object [dim=4]
         constructors
@@ -197,7 +197,7 @@ def test_chart_attached_loss_fires_after_deduction_completes():
 
 def test_multiple_losses_attached_at_different_sites():
     src = """
-    signature S
+    syntax S
         sorts
             Term : object [dim=8]
         constructors
@@ -236,7 +236,7 @@ def test_undeclared_sort_in_constructor_domain_raises():
     """Strict rule: constructors may only mention sorts already
     declared in the signature's `sorts` block."""
     src = """
-    signature S
+    syntax S
         sorts
             Term : object [dim=16]
         constructors
@@ -250,7 +250,7 @@ def test_undeclared_binder_var_sort_raises():
     """Strict rule: a binder's introduced variable sort must be
     declared in the signature's `sorts` block."""
     src = """
-    signature S
+    syntax S
         sorts
             Term : object [dim=16]
         constructors
@@ -266,7 +266,7 @@ def test_data_sort_vocab_declared_in_signature_block():
     Python values in declaration order, and the decoder samples
     from exactly those tokens."""
     src = """
-    signature LM
+    syntax LM
         sorts
             Tok    : data   [dim=16, vocab=["a", "b", "c", "d"]]
             Phrase : object [dim=16]
@@ -281,7 +281,7 @@ def test_data_sort_vocab_declared_in_signature_block():
         body |-> recursive
     """
     prog = loads(textwrap.dedent(src))
-    sig = prog.signatures["LM"]
+    sig = prog.syntaxes["LM"]
     # The vocab survives the parser → compiler → runtime pipeline.
     assert sig.sorts["Tok"].vocab_values == ("a", "b", "c", "d")
     # The decoder's data_vocab is non-empty, so sampling a Word
@@ -307,7 +307,7 @@ def test_data_sort_vocab_supports_integer_and_float_literals():
     """A vocabulary may mix string, integer, and float literals,
     each decoded into its canonical Python value."""
     src = """
-    signature S
+    syntax S
         sorts
             Item : object [dim=8]
             Tag  : data   [dim=8, vocab=["ok", 0, 1, 3.14]]
@@ -315,13 +315,13 @@ def test_data_sort_vocab_supports_integer_and_float_literals():
             Mark : Tag -> Item
     """
     prog = loads(textwrap.dedent(src))
-    sig = prog.signatures["S"]
+    sig = prog.syntaxes["S"]
     assert sig.sorts["Tag"].vocab_values == ("ok", 0, 1, 3.14)
 
 
 def test_vocab_clause_only_valid_on_data_sorts():
     src = """
-    signature S
+    syntax S
         sorts
             Term : object [dim=8, vocab=["x"]]
     """
@@ -331,7 +331,7 @@ def test_vocab_clause_only_valid_on_data_sorts():
 
 def test_duplicate_vocab_entry_rejected():
     src = """
-    signature S
+    syntax S
         sorts
             Tok : data [dim=8, vocab=["a", "b", "a"]]
     """
@@ -342,7 +342,7 @@ def test_duplicate_vocab_entry_rejected():
 def test_reserved_op_name_rejected():
     """Strict rule: `BoundVar` and `Data` are framework-reserved."""
     src = """
-    signature S
+    syntax S
         sorts
             Term : object [dim=8]
         constructors
@@ -354,7 +354,7 @@ def test_reserved_op_name_rejected():
 
 def test_recurrent_mode_binds_state_to_recursive_child():
     src = """
-    signature Seq
+    syntax Seq
         sorts
             Seq : object [dim=8]
             A   : data   [dim=8]
@@ -380,7 +380,7 @@ def test_recurrent_mode_binds_state_to_recursive_child():
 
 def test_attention_mode_threads_prefix_list():
     src = """
-    signature Seq
+    syntax Seq
         sorts
             Seq : object [dim=8]
             A   : data   [dim=8]
@@ -411,7 +411,7 @@ def test_attention_mode_threads_prefix_list():
 
 def test_per_pair_var_init_overrides():
     src = """
-    signature S
+    syntax S
         sorts
             Term : object [dim=16]
             Type : object [dim=8]
@@ -437,7 +437,7 @@ def test_per_pair_var_init_overrides():
 
 def test_binder_threads_de_bruijn_context():
     src = """
-    signature STLC
+    syntax STLC
         sorts
             Term : object [dim=16]
             Type : object [dim=8]
@@ -456,7 +456,7 @@ def test_binder_threads_de_bruijn_context():
     """
     prog = loads(textwrap.dedent(src))
     C = prog.encoders["C"]
-    sig = prog.signatures["STLC"]
+    sig = prog.syntaxes["STLC"]
     # Verify the bound variable's annotation plumbing.
     lam = sig.constructors["Lam"]
     variable = lam.bound_at(1)[0]
@@ -561,7 +561,7 @@ def test_gnn_compresses_a_graph():
 
 def test_deduction_with_attached_encoder_exposes_embeddings():
     src = """
-    signature Items
+    syntax Items
         sorts
             Item : object [dim=8]
         constructors
@@ -751,7 +751,7 @@ def test_term_rejects_arguments_outside_term_arg(args):
 def test_rule_attachment_needs_the_rule_and_its_deduction():
     """``on=rule(R)`` without the deduction is refused with the accepted form."""
     src = """
-    signature Items
+    syntax Items
         sorts
             Item : object [dim=4]
         constructors

@@ -45,7 +45,7 @@ handler scale_by for Scale : Real -> Real with (multiplier : Real) [coverage=tot
     scale(value : Real) resumes 1 =>
         resume(multiplier * value)
 
-signature MixedScope
+syntax MixedScope
     sorts
         Expr : object
         Atom : object
@@ -228,7 +228,7 @@ def test_nonroot_judgment_requires_a_producer_for_carrier_inference() -> None:
     ):
         load_source(
             """\
-signature Incomplete
+syntax Incomplete
     sorts
         Expr : object
         Missing : object
@@ -254,7 +254,7 @@ def test_carrier_inference_requires_a_closed_codomain() -> None:
 family Pack[A : Type] : Type
     constructor empty : Pack[A]
 
-signature Incomplete
+syntax Incomplete
     sorts
         Expr : object
         Atom : object

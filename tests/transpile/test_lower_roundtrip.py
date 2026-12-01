@@ -40,7 +40,7 @@ from quivers.dsl.ast_nodes import (
     ReturnStep,
     SampleStep,
     ScoreStep,
-    SignatureDecl,
+    SyntaxDecl,
 )
 from quivers.dsl.ast_nodes.declarations import ExportDecl
 from quivers.dsl.parser import parse
@@ -90,7 +90,7 @@ def _gallery_paths() -> list[pathlib.Path]:
             )
             or isinstance(
                 statement,
-                (SignatureDecl, EncoderDecl, DecoderDecl, LossDecl),
+                (SyntaxDecl, EncoderDecl, DecoderDecl, LossDecl),
             )
             for statement in module.statements
         ):

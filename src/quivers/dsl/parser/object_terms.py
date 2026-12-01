@@ -104,7 +104,7 @@ def walk_object_term(t: _Tree, vid: str) -> PatternSyntax:
     raise ParseError(f"line {line}, col {col}: {kind} is not a term")
 
 
-def walk_signature_equations(
+def walk_syntax_equations(
     t: _Tree, vid: str
 ) -> tuple[tuple[EquationDecl, ...], tuple[OptionEntry, ...], bool]:
     """Read a signature's ``equations`` block.
@@ -114,7 +114,7 @@ def walk_signature_equations(
     t : _Tree
         The parse tree.
     vid : str
-        The ``signature_equations`` vertex.
+        The ``syntax_equations`` vertex.
 
     Returns
     -------
@@ -256,4 +256,4 @@ def walk_judgment_decl(
     )
 
 
-__all__ = ["walk_judgment_decl", "walk_object_term", "walk_signature_equations"]
+__all__ = ["walk_judgment_decl", "walk_object_term", "walk_syntax_equations"]

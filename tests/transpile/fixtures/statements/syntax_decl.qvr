@@ -1,5 +1,5 @@
-# Exercises SignatureDecl (declares an inductive algebra).
-signature LF
+# Exercises SyntaxDecl (declares an inductive algebra).
+syntax LF
     sorts
         Term : object [dim=16]
     constructors

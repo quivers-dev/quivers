@@ -58,7 +58,7 @@ class _ScopedAction:
     result: TypeExpr
 
 
-def _scoped_presentation(source: surface.SignatureDecl) -> RulePresentation:
+def _scoped_presentation(source: surface.SyntaxDecl) -> RulePresentation:
     """Apply the explicit Cartesian contract to a structural source signature."""
     return presentation_of(_signature_from_declaration(source)).with_(
         structure=CARTESIAN
@@ -366,7 +366,7 @@ def selected_scoped_interpretations(
     scopes = {
         declaration.name: declaration
         for declaration in source.statements
-        if isinstance(declaration, surface.SignatureDecl)
+        if isinstance(declaration, surface.SyntaxDecl)
     }
     if reached is None:
         reached, _ = _execution_reachability(module, selected)

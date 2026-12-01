@@ -165,11 +165,13 @@ from quivers.dsl.compiler._options import (
 )
 from quivers.dsl.compiler._deduction_terms import (
     LET_BOUND_VARIABLES_KEY,
+    LET_BINDERS_KEY,
     LET_CONSTRUCTORS_KEY,
     LET_INTERNAL_KEYS,
     LET_FAMILIES_KEY,
     atom_term,
     variable_term,
+    substitute,
 )
 from quivers.dsl.compiler._call_lowering import lower_calls, has_structural_lets
 from quivers.transpile._pure_calls import (
@@ -8558,44 +8560,25 @@ class _ProgramsMixin:
                 if func_name == "parse":
                     return _compile_parse_call(node, arg_fns)(env)
                 if func_name == "subst":
-                    # subst(term, var, value) — capture-avoiding
-                    # substitution on a structural LF term. Walks the
-                    # term tree, replacing every subterm equal to
-                    # ``var`` with ``value``. Bound variables are
-                    # tagged ``("var", name)`` with a fresh ``#vN``
-                    # canonical name after lexicon alpha-renaming;
-                    # nullary constants are tagged ``("atom", name)``.
-                    # Because every binder has already been
-                    # alpha-renamed to a unique canonical symbol,
-                    # structural substitution is capture-avoiding.
+                    # subst(term, var, value): capture-avoiding
+                    # substitution on a structural term. Inside a
+                    # deduction the binder constructors are known, so a
+                    # binder shadows its own variable, binders are
+                    # renamed apart from the value's free variables,
+                    # and the result is level-canonical; elsewhere no
+                    # constructor binds and every subterm equal to
+                    # ``var`` is replaced.
                     if len(arg_fns) != 3:
                         raise CompileError(
                             "subst() takes exactly three arguments: term, var, value"
                         )
+                    subst_binders = frozenset(
+                        (globals_ or {}).get(LET_BINDERS_KEY, frozenset())
+                    )
                     term = arg_fns[0](env)
                     var = arg_fns[1](env)
                     value = arg_fns[2](env)
-
-                    # Structural-equality substitution: the
-                    # ``var`` argument is matched against every
-                    # subterm by ``==``; matching subterms are
-                    # replaced wholesale by ``value``. This handles
-                    # tagged variables ``("var", name)``, tagged
-                    # constants ``("atom", name)``, and wrapped
-                    # forms ``("Var", ("var", name))`` uniformly.
-                    # Capture avoidance is automatic because the
-                    # lexicon-LF compiler has already alpha-renamed
-                    # every binder's bound variable to a fresh
-                    # canonical symbol, so no two distinct variables
-                    # share a name.
-                    def _subst(t, _v=var, _r=value):
-                        if t == _v:
-                            return _r
-                        if isinstance(t, tuple):
-                            return tuple(_subst(c) for c in t)
-                        return t
-
-                    return _subst(term)
+                    return substitute(term, var, value, subst_binders)
                 if func_name == "compose":
                     # compose(D1, D2) — build a deduction system
                     # whose ``axiom_injector`` chains the goal items

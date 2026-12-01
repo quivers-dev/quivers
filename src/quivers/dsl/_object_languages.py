@@ -84,13 +84,13 @@ def _option_name(entry: surface.OptionEntry, owner: str) -> str:
 
 
 def compile_theory(
-    declaration: surface.SignatureDecl, signature: Signature
+    declaration: surface.SyntaxDecl, signature: Signature
 ) -> SignatureTheory | None:
     """Check a signature's equations and build its theory.
 
     Parameters
     ----------
-    declaration : SignatureDecl
+    declaration : SyntaxDecl
         The source signature.
     signature : Signature
         Its runtime form.
@@ -110,13 +110,13 @@ def compile_theory(
     if not declaration.equations:
         if declaration.assume_terminating or declaration.equation_options:
             raise CompileError(
-                f"signature {declaration.name!r}: an equations block declares at "
+                f"syntax {declaration.name!r}: an equations block declares at "
                 "least one equation",
                 declaration.line,
                 declaration.col,
             )
         return None
-    owner = f"signature {declaration.name!r}"
+    owner = f"syntax {declaration.name!r}"
     strategy = Strategy.INNERMOST
     cost: CostModel | None = None
     typing: str | None = None
@@ -473,7 +473,7 @@ def logical_form(
             return Term(op=node.name)
         raise JudgmentFailure(
             f"{node.name!r} is neither a bound variable nor a nullary constructor of "
-            f"signature {signature.name!r}"
+            f"syntax {signature.name!r}"
         )
     if isinstance(node, surface.LetExprCall):
         constructor = signature.constructors.get(node.func)

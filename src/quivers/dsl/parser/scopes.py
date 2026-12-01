@@ -38,15 +38,14 @@ from quivers.dsl.parser._registry import ParseError, _Tree
 type Role = Literal["declaration", "binder", "reference", "label", "module"]
 """What an identifier token is, by its grammar position."""
 
-type Position = Literal["morphism", "value", "request", "module", "other"]
+type Position = Literal["morphism", "value", "request", "other"]
 """How trailing segments of a dotted reference are read.
 
 In a ``morphism`` position (a morphism expression) segments after a value
 are postfix forms; in a ``value`` position (a pure expression) they are
 method calls or projections; in a ``request`` position (``perform``) the
-last segment is the operation; in a ``module`` position (a module
-expression) the whole name may name a module; anywhere else a dotted name
-is a qualified reference.
+last segment is the operation; anywhere else a dotted name is a qualified
+reference.
 """
 
 # ---------------------------------------------------------------------------
@@ -63,7 +62,7 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("score_binding_decl", "name"): "computation",
     ("program_decl", "name"): "program",
     ("deduction_decl", "name"): "deduction",
-    ("signature_decl", "name"): "signature",
+    ("syntax_decl", "name"): "syntax",
     ("constructor_decl", "name"): "constructor",
     ("encoder_decl", "name"): "encoder",
     ("decoder_decl", "name"): "decoder",
@@ -90,11 +89,6 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("judgment_decl", "name"): "judgment",
     ("pattern_synonym_decl", "name"): "pattern",
     ("record_decl", "name"): "record",
-    ("signature_decl", "name"): "signature",
-    ("family_spec", "name"): "family",
-    ("computation_spec", "name"): "computation",
-    ("deduction_spec", "name"): "deduction",
-    ("module_decl", "name"): "module",
 }
 
 #: Declaration kinds whose values support member access: a morphism takes
@@ -132,7 +126,7 @@ BINDER_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("schema_parameter", "names"),
         ("contraction_input", "name"),
         ("composition_rule_entry", "params"),
-        ("signature_decl", "params"),
+        ("syntax_decl", "params"),
         ("argument_variable", "name"),
         ("encoder_op_rule", "args"),
         ("encoder_op_rule", "state"),
@@ -162,8 +156,6 @@ BINDER_POSITIONS: frozenset[tuple[str, str]] = frozenset(
 LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
     {
         ("option_entry", "key"),
-        # A sharing constraint names an item of the signature it refines.
-        ("sharing_constraint", "name"),
         ("pragma_entry", "key"),
         ("pragma_entry", "value"),
         ("constructor_kwarg", "key"),
@@ -220,11 +212,6 @@ MODULE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("import_decl", "alias"),
         ("import_list", "names"),
         ("open_decl", "module"),
-        # A module parameter is a module name in the scope it opens, like
-        # an import alias.
-        ("module_parameter", "name"),
-        ("qiec_module_parameter", "name"),
-        ("qiec_implicit_module_parameter", "name"),
     }
 )
 
@@ -236,8 +223,6 @@ REFERENCE_POSITIONS: dict[tuple[str, str], Position] = {
     ("let_var", "<child>"): "value",
     ("let_call", "func"): "value",
     ("qiec_effect_request", "target"): "request",
-    ("module_path", "name"): "module",
-    ("module_application", "functor"): "module",
 }
 
 #: The remaining reference positions: each token names something in scope
@@ -248,7 +233,6 @@ REFERENCE_POSITIONS: dict[tuple[str, str], Position] = {
 OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
     {
         ("bracket_index_arg", "name"),
-        ("signature_expr", "base"),
         ("bundle_decl", "rules"),
         ("cap_expr", "object"),
         ("composition_rule_entry", "key"),
@@ -412,7 +396,7 @@ WHOLE_SCOPES: dict[str, frozenset[str]] = {
     "schema_decl": frozenset({"parameters"}),
     "contraction_decl": frozenset({"inputs"}),
     "composition_rule_entry": frozenset({"params"}),
-    "signature_decl": frozenset({"params"}),
+    "syntax_decl": frozenset({"params"}),
     "constructor_argument": frozenset({"binds"}),
     "encoder_op_rule": frozenset({"args", "state", "prefix"}),
     "encoder_init_rule": frozenset({"arg"}),
@@ -441,21 +425,7 @@ SEQUENTIAL_SCOPES: dict[str, str] = {
 }
 
 #: Wrappers around a top-level declaration.
-WRAPPER_KINDS: frozenset[str] = frozenset(
-    {"exported_decl", "meta_decl", "implicit_decl"}
-)
-
-#: Nodes that open a scope of module-level names of their own: a module
-#: or signature body, and a computation with module parameters.
-REGION_KINDS: frozenset[str] = frozenset({"module_decl", "signature_decl"})
-
-#: The fields holding the statements of a region's body.
-REGION_BODY_FIELDS: frozenset[str] = frozenset({"body", "items"})
-
-#: The parameter kinds that make a computation a region.
-MODULE_PARAMETER_KINDS: frozenset[str] = frozenset(
-    {"qiec_module_parameter", "qiec_implicit_module_parameter"}
-)
+WRAPPER_KINDS: frozenset[str] = frozenset({"exported_decl", "meta_decl"})
 
 _COMMENT_KINDS = frozenset({"line_comment", "block_comment"})
 
@@ -488,10 +458,6 @@ class Occurrence(dx.Model):
         For a declaration, its kind.
     line, column : int
         The token's 1-based line and 0-based column.
-    region : str
-        The region node the token belongs to (a module or signature
-        body, or a computation with module parameters), ``""`` for the
-        file.
     """
 
     start: int
@@ -506,7 +472,6 @@ class Occurrence(dx.Model):
     declaration_kind: str = ""
     line: int = 0
     column: int = 0
-    region: str = ""
 
     @property
     def segments(self) -> tuple[str, ...]:
@@ -539,8 +504,6 @@ class Declared(dx.Model):
         Its 1-based line and 0-based column.
     docs : tuple[str, ...]
         The declaration's doc-comment lines.
-    region : str
-        The region node whose body declares it, ``""`` for the file.
     """
 
     name: str
@@ -552,7 +515,6 @@ class Declared(dx.Model):
     line: int = 0
     column: int = 0
     docs: tuple[str, ...] = ()
-    region: str = ""
 
 
 class ImportedName(dx.Model):
@@ -645,7 +607,6 @@ class ModuleOpen(dx.Model):
     end: int = 0
     line: int = 0
     column: int = 0
-    region: str = ""
 
 
 class ExportedName(dx.Model):
@@ -673,86 +634,6 @@ class ExportedName(dx.Model):
     line: int = 0
     column: int = 0
     is_name: bool = True
-    region: str = ""
-
-
-class RegionParameter(dx.Model):
-    """A module parameter of a region: a functor's, or a computation's.
-
-    Attributes
-    ----------
-    name : str
-        The parameter's name.
-    vid : str
-        The parameter node.
-    signature : str
-        Its ``signature_expr`` node.
-    implicit : bool
-        Whether calls leave the argument to instance resolution.
-    start, end : int
-        The byte span of the name.
-    line, column : int
-        Its location.
-    """
-
-    name: str
-    vid: str
-    signature: str
-    implicit: bool = False
-    start: int = 0
-    end: int = 0
-    line: int = 0
-    column: int = 0
-
-
-class Region(dx.Model):
-    """A node that opens a scope of module-level names of its own.
-
-    A module body, a signature body, and a computation with module
-    parameters each declare names, bind module parameters, or both, and
-    resolve every other name in the scope around them.
-
-    Attributes
-    ----------
-    vid : str
-        The region node.
-    kind : Literal["module", "signature", "template"]
-        A module (structure or functor), a signature, or a computation
-        with module parameters.
-    name : str
-        The declared name.
-    parent : str
-        The enclosing region node, ``""`` for the file.
-    statements : tuple[str, ...]
-        The statements of its body, in order (the computation itself for
-        a template).
-    parameters : tuple[RegionParameter, ...]
-        Its module parameters, in order.
-    implicit : bool
-        Whether ``implicit`` precedes the module.
-    exported : bool
-        Whether ``export`` precedes it.
-    statement : int
-        The index of the declaring statement in the parent region.
-    start, end : int
-        The byte span of the name.
-    line, column : int
-        The location of the name.
-    """
-
-    vid: str
-    kind: Literal["module", "signature", "template"]
-    name: str
-    parent: str = ""
-    statements: tuple[str, ...] = ()
-    parameters: tuple[RegionParameter, ...] = ()
-    implicit: bool = False
-    exported: bool = False
-    statement: int = 0
-    start: int = 0
-    end: int = 0
-    line: int = 0
-    column: int = 0
 
 
 class FileNames(dx.Model):
@@ -770,18 +651,6 @@ class FileNames(dx.Model):
         The ``open`` statements.
     exported_names : tuple[ExportedName, ...]
         The names of ``export NAME`` statements.
-    regions : tuple[Region, ...]
-        Every module, signature, and module-parameterized computation of
-        the file, outermost first; the other fields hold the file's own
-        names, and `region` gives a region's.
-    nested : tuple[Occurrence, ...]
-        The occurrences inside regions.
-    nested_declarations : tuple[Declared, ...]
-        The declarations of region bodies.
-    nested_opens : tuple[ModuleOpen, ...]
-        The ``open`` statements of region bodies.
-    nested_exports : tuple[ExportedName, ...]
-        The ``export NAME`` statements of region bodies.
     statement_count : int
         The number of top-level statements.
     first_declaration : int
@@ -794,85 +663,8 @@ class FileNames(dx.Model):
     imports: tuple[ModuleImport, ...] = ()
     opens: tuple[ModuleOpen, ...] = ()
     exported_names: tuple[ExportedName, ...] = ()
-    regions: tuple[Region, ...] = ()
-    nested: tuple[Occurrence, ...] = ()
-    nested_declarations: tuple[Declared, ...] = ()
-    nested_opens: tuple[ModuleOpen, ...] = ()
-    nested_exports: tuple[ExportedName, ...] = ()
     statement_count: int = 0
     first_declaration: int = 0
-
-    def region_info(self, vid: str) -> Region:
-        """The record of one region.
-
-        Parameters
-        ----------
-        vid : str
-            The region node.
-
-        Returns
-        -------
-        Region
-            Its record.
-
-        Raises
-        ------
-        KeyError
-            If the file has no region at ``vid``.
-        """
-        for region in self.regions:
-            if region.vid == vid:
-                return region
-        raise KeyError(vid)
-
-    def region(self, vid: str) -> FileNames:
-        """The names of one region, as a file's names are.
-
-        Parameters
-        ----------
-        vid : str
-            The region node, ``""`` for the file itself.
-
-        Returns
-        -------
-        FileNames
-            The region's occurrences, declarations, opens, and exports;
-            its regions are the whole file's.
-        """
-        if not vid:
-            return self
-        info = self.region_info(vid)
-        return FileNames(
-            occurrences=tuple(item for item in self.nested if item.region == vid),
-            declarations=tuple(
-                item for item in self.nested_declarations if item.region == vid
-            ),
-            opens=tuple(item for item in self.nested_opens if item.region == vid),
-            exported_names=tuple(
-                item for item in self.nested_exports if item.region == vid
-            ),
-            regions=self.regions,
-            nested=self.nested,
-            nested_declarations=self.nested_declarations,
-            nested_opens=self.nested_opens,
-            nested_exports=self.nested_exports,
-            statement_count=len(info.statements),
-        )
-
-    def children_of(self, vid: str) -> tuple[Region, ...]:
-        """The regions directly inside a region.
-
-        Parameters
-        ----------
-        vid : str
-            The region node, ``""`` for the file.
-
-        Returns
-        -------
-        tuple[Region, ...]
-            The regions whose parent it is, in source order.
-        """
-        return tuple(region for region in self.regions if region.parent == vid)
 
     def declared_names(self) -> frozenset[str]:
         """The module-level names the file declares.
@@ -924,9 +716,6 @@ class _Walk:
         self.exported_names: list[ExportedName] = []
         self.statement = 0
         self.closed_depth = 0
-        self.region = ""
-        self.regions: list[Region] = []
-        self.region_names: set[str] = set()
 
     # -- helpers ----------------------------------------------------------
 
@@ -984,14 +773,11 @@ class _Walk:
         return names
 
     def record(self, vid: str, env: frozenset[str], *, wrapper_exported: bool) -> None:
-        if vid in self.region_names:
-            return
         kind, field = self.position_of(vid)
         start, end = self.span(vid)
         text = self.tree.text(vid)
         line, column = self.tree.line_col_at(start)
         common = {
-            "region": self.region,
             "start": start,
             "end": end,
             "text": text,
@@ -1029,7 +815,6 @@ class _Walk:
                     end=end,
                     line=line,
                     column=column,
-                    region=self.region,
                 )
             )
             return
@@ -1056,13 +841,11 @@ class _Walk:
         parent, _ = self.parents.get(vid, ("", ""))
         current = parent
         while current:
-            above, edge = self.parents.get(current, ("", ""))
+            above, _ = self.parents.get(current, ("", ""))
             if not above:
                 return False
             above_kind = self.tree.kind(above)
             if above_kind == "source_file" or above_kind in WRAPPER_KINDS:
-                return True
-            if above_kind in REGION_KINDS and edge in REGION_BODY_FIELDS:
                 return True
             if (
                 self.tree.kind(current) in ("define_decl",)
@@ -1080,9 +863,6 @@ class _Walk:
             self.record(vid, env, wrapper_exported=exported)
             return
         if kind in _COMMENT_KINDS:
-            return
-        if vid != self.region and self.region_kind(vid) is not None:
-            self.enter_region(vid, env, exported=exported)
             return
         if kind in CLOSED_KINDS:
             self.closed_depth += 1
@@ -1138,105 +918,6 @@ class _Walk:
                 names |= self.binder_names(child)
         return names
 
-    # -- regions ------------------------------------------------------------
-
-    def region_kind(self, vid: str) -> Literal["module", "signature", "template"] | None:
-        """Whether a node opens a region, and which kind."""
-        kind = self.tree.kind(vid)
-        if kind == "module_decl":
-            return "module"
-        if kind == "signature_decl":
-            return "signature"
-        if kind == "computation_decl" and any(
-            self.tree.kind(item) in MODULE_PARAMETER_KINDS
-            for item in self.tree.fields(vid, "parameters")
-        ):
-            return "template"
-        return None
-
-    def region_parameter(self, vid: str) -> RegionParameter:
-        name_vid = self.tree.field(vid, "name")
-        signature = self.tree.field(vid, "signature")
-        if name_vid is None or signature is None:
-            raise ParseError(f"module parameter without a name or signature at {vid}")
-        start, end = self.span(name_vid)
-        line, column = self.tree.line_col_at(start)
-        name = self.tree.text(name_vid)
-        if "." in name:
-            raise ParseError(
-                f"line {line}, col {column}: a module parameter's name is a single "
-                f"identifier, not {name!r}"
-            )
-        return RegionParameter(
-            name=name,
-            vid=vid,
-            signature=signature,
-            implicit=self.tree.kind(vid) == "qiec_implicit_module_parameter",
-            start=start,
-            end=end,
-            line=line,
-            column=column,
-        )
-
-    def enter_region(self, vid: str, env: frozenset[str], *, exported: bool) -> None:
-        """Visit a region: its name in the enclosing scope, the rest in its own."""
-        kind = self.region_kind(vid)
-        if kind is None:
-            raise ParseError(f"{self.tree.kind(vid)} at {vid} opens no region")
-        name_vid = self.tree.field(vid, "name")
-        if name_vid is None:
-            raise ParseError(f"{self.tree.kind(vid)} without a name at {vid}")
-        self.record(name_vid, env, wrapper_exported=exported)
-        self.region_names.add(name_vid)
-        start, end = self.span(name_vid)
-        line, column = self.tree.line_col_at(start)
-        parameters = tuple(
-            self.region_parameter(item)
-            for item in self.tree.fields(vid, "parameters")
-            if self.tree.kind(item) in MODULE_PARAMETER_KINDS
-            or self.tree.kind(item) == "module_parameter"
-        )
-        body = tuple(
-            child
-            for edge, child in self.children(vid)
-            if edge in REGION_BODY_FIELDS and self.tree.kind(child) not in _COMMENT_KINDS
-        )
-        wrapper, _ = self.parents.get(vid, ("", ""))
-        self.regions.append(
-            Region(
-                vid=vid,
-                kind=kind,
-                name=self.tree.text(name_vid),
-                parent=self.region,
-                statements=(vid,) if kind == "template" else body,
-                parameters=parameters,
-                implicit=bool(wrapper) and self.tree.kind(wrapper) == "implicit_decl",
-                exported=exported,
-                statement=self.statement,
-                start=start,
-                end=end,
-                line=line,
-                column=column,
-            )
-        )
-        parent, statement, closed = self.region, self.statement, self.closed_depth
-        self.region = vid
-        self.closed_depth = 0
-        try:
-            if kind == "template":
-                self.statement = 0
-                self.visit(vid, env, exported=exported)
-                return
-            for edge, child in self.children(vid):
-                if child == name_vid or edge in REGION_BODY_FIELDS:
-                    continue
-                self.visit(child, frozenset(), exported=False)
-            for index, child in enumerate(body):
-                self.statement = index
-                self.statement_node(child, exported=False)
-        finally:
-            self.region, self.statement, self.closed_depth = parent, statement, closed
-
     # -- statements ---------------------------------------------------------
 
     def statement_node(self, vid: str, *, exported: bool, meta: bool = False) -> None:
@@ -1252,13 +933,6 @@ class _Walk:
             )
             return
         if kind == "import_decl":
-            if self.region:
-                line, column = self.tree.line_col(vid)
-                raise ParseError(
-                    f"line {line}, col {column}: `import` belongs at the top of "
-                    "a file, before its declarations, not inside a module or "
-                    "signature body"
-                )
             self.imports.append(self.import_record(vid, reexport=exported, meta=meta))
         elif kind == "open_decl":
             if exported:
@@ -1267,7 +941,7 @@ class _Walk:
                     f"line {line}, col {column}: `export open` is not a "
                     "declaration; re-export a module with `export import`"
                 )
-            self.opens.append(self.open_record(vid).with_(region=self.region))
+            self.opens.append(self.open_record(vid))
         elif kind == "export_decl":
             value = self.tree.field(vid, "value")
             # ``export (name)`` exports a name spelled like a declaration
@@ -1292,7 +966,6 @@ class _Walk:
                         line=line,
                         column=column,
                         is_name=is_name,
-                        region=self.region,
                     )
                 )
         self.visit(vid, frozenset(), exported=exported)
@@ -1495,32 +1168,12 @@ def analyze_names(
             first_declaration = index
         walk.statement_node(vid, exported=False)
     occurrences = sorted(walk.occurrences, key=lambda item: item.start)
-    nested_declarations: list[Declared] = []
-    for region in walk.regions:
-        nested_declarations.extend(
-            _attach_docs(
-                tree,
-                list(region.statements),
-                [item for item in walk.declarations if item.region == region.vid],
-            )
-        )
     return FileNames(
-        occurrences=tuple(item for item in occurrences if not item.region),
-        declarations=_attach_docs(
-            tree,
-            statements,
-            [item for item in walk.declarations if not item.region],
-        ),
+        occurrences=tuple(occurrences),
+        declarations=_attach_docs(tree, statements, walk.declarations),
         imports=tuple(walk.imports),
-        opens=tuple(item for item in walk.opens if not item.region),
-        exported_names=tuple(item for item in walk.exported_names if not item.region),
-        regions=tuple(walk.regions),
-        nested=tuple(item for item in occurrences if item.region),
-        nested_declarations=tuple(
-            sorted(nested_declarations, key=lambda item: item.start)
-        ),
-        nested_opens=tuple(item for item in walk.opens if item.region),
-        nested_exports=tuple(item for item in walk.exported_names if item.region),
+        opens=tuple(walk.opens),
+        exported_names=tuple(walk.exported_names),
         statement_count=len(statements),
         first_declaration=first_declaration,
     )
@@ -1537,11 +1190,6 @@ __all__ = [
     "LABEL_POSITIONS",
     "MODULE_POSITIONS",
     "OTHER_REFERENCE_POSITIONS",
-    "MODULE_PARAMETER_KINDS",
-    "REGION_BODY_FIELDS",
-    "REGION_KINDS",
-    "Region",
-    "RegionParameter",
     "ModuleImport",
     "ModuleOpen",
     "Occurrence",

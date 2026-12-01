@@ -9,7 +9,6 @@ import pytest
 import torch
 
 from quivers.dsl import loads as load_source
-from quivers.qiec import structural_runtime
 from quivers.qiec import FiniteDecoderSupport
 from quivers.qiec.builtins import (
     RANDOM,
@@ -34,10 +33,11 @@ from quivers.qiec.programs import ProgramEntry, ProgramParameter, ProgramSite
 from quivers.qiec.serialization import dumps, loads
 from quivers.qiec.terms import Local, LogDensity, Perform, Return, SiteValue, Var
 from quivers.structural import Decoder, make_term
+from quivers.structural import decoder as decoder_module
 
 
 SIG = """\
-signature Example
+syntax Example
     sorts
         Tree : object [dim=4]
         Other : object [dim=4]
@@ -51,7 +51,7 @@ signature Example
 
 
 def _decoder(source: str = SIG) -> Decoder:
-    signature = load_source(source).signatures["Example"]
+    signature = load_source(source).syntaxes["Example"]
     return Decoder(
         name="finite-test",
         signature=signature,
@@ -66,7 +66,7 @@ def _decoder(source: str = SIG) -> Decoder:
 
 
 def _checked_module(support: FiniteDecoderSupport) -> QiecModule:
-    module = support.presentation.to_module()
+    module = support.families.to_module()
     origin = SourceOrigin(
         module=module.module,
         source_protocol=module.source_protocol,
@@ -273,7 +273,7 @@ def test_complete_bounded_support_counts_before_building_terms(monkeypatch) -> N
     def cannot_materialize(*_args):
         pytest.fail("term materialization must follow the checked cap")
 
-    monkeypatch.setattr(structural_runtime, "make_term", cannot_materialize)
+    monkeypatch.setattr(decoder_module, "Term", cannot_materialize)
     with pytest.raises(ValueError, match="exceeds the 11 candidate limit"):
         FiniteDecoderSupport.complete(decoder, sort="Tree", max_candidates=11)
 
@@ -296,7 +296,7 @@ def test_complete_bounded_support_validates_only_reachable_sort_depth_pairs() ->
 @pytest.mark.parametrize("words", [("up", "down"), (1, 2)])
 def test_complete_bounded_support_uses_the_closed_data_vocabulary(words) -> None:
     source = f"""\
-signature Example
+syntax Example
     sorts
         Tree : object [dim=4]
         Word : data [dim=4, vocab={json.dumps(words)}]

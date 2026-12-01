@@ -109,7 +109,7 @@ CATEGORICAL_METADATA_IGNORABLE: frozenset[str] = frozenset(
         "bundle_decl",
         "rule_decl",
         "contraction_decl",
-        "signature_decl",
+        "syntax_decl",
         "deduction_decl",
     }
 )
@@ -136,7 +136,7 @@ QIEC_SURFACE: frozenset[str] = frozenset(
         "computation_decl",
         "interpretation_decl",
         "site_estimators_decl",
-        "signature_decl",
+        "syntax_decl",
     }
 )
 """QIEC declaration kinds admitted once the shared boundary has checked the module.
@@ -149,7 +149,7 @@ computations.
 """
 
 STRUCTURAL_QIEC: frozenset[str] = frozenset(
-    {"signature_decl", "encoder_decl", "decoder_decl", "loss_decl"}
+    {"syntax_decl", "encoder_decl", "decoder_decl", "loss_decl"}
 )
 """Structural declarations elaborated as host-backed QIEC computations."""
 

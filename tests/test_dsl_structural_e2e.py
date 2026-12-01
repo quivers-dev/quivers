@@ -26,7 +26,7 @@ from quivers.dsl.ast_nodes import (
     DecoderDecl,
     EncoderDecl,
     LossDecl,
-    SignatureDecl,
+    SyntaxDecl,
 )
 from quivers.program import Program
 from quivers.qiec import QiecModule, dumps, loads as load_qiec
@@ -90,7 +90,7 @@ def _example_term() -> Term:
 
 
 def test_example_compiles_and_registers_artifacts(program: Program) -> None:
-    signatures = program.signatures
+    signatures = program.syntaxes
     assert isinstance(signatures, dict)
     assert set(signatures) == {"STLC"}
     sig = cast("dict[str, Signature]", signatures)["STLC"]
@@ -119,7 +119,7 @@ def test_doc_comments_attach_to_every_declaration() -> None:
     structural = [
         stmt
         for stmt in module.statements
-        if isinstance(stmt, (SignatureDecl, EncoderDecl, DecoderDecl, LossDecl))
+        if isinstance(stmt, (SyntaxDecl, EncoderDecl, DecoderDecl, LossDecl))
     ]
     assert len(structural) == 4
     for decl in structural:
@@ -339,7 +339,7 @@ def test_structural_attachment_result_is_runtime_checked() -> None:
 # ---------------------------------------------------------------------------
 
 _BASE = """
-signature S
+syntax S
     sorts
         Term : object [dim=8]
     constructors
@@ -397,7 +397,7 @@ def test_unresolved_sort_dim_is_rejected() -> None:
     # A sort with no dim on the signature and no ``dim`` override in
     # the decoder block has no resolvable embedding width.
     src = """
-signature S2
+syntax S2
     sorts
         Term : object
     constructors

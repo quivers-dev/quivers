@@ -996,7 +996,7 @@ def test_coverage_counts_a_guarded_clause_as_covering_nothing() -> None:
 # ---------------------------------------------------------------------------
 
 _SIGNATURE = """\
-signature Lambda
+syntax Lambda
     sorts
         Term : object [dim=8]
     constructors

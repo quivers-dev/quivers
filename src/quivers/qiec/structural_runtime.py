@@ -565,7 +565,7 @@ def module_families(
     """
     found: dict[TypeId, tuple[SignatureFamilies, str]] = {}
     declared = {family.type_constructor.id for family in module.families}
-    for signature in getattr(program, "signatures", {}).values():
+    for signature in getattr(program, "syntaxes", {}).values():
         if not isinstance(signature, Signature) or signature.is_graph():
             continue
         families = signature_families(signature, module.module)
@@ -595,7 +595,7 @@ def _graph_types(
     """
     names = {
         member_name(name, "Graph")
-        for name, signature in getattr(program, "signatures", {}).items()
+        for name, signature in getattr(program, "syntaxes", {}).items()
         if isinstance(signature, Signature) and signature.is_graph()
     }
     return frozenset(
@@ -915,7 +915,7 @@ def _component_function(
     if role == "loss":
         signatures = [
             s
-            for s in getattr(program, "signatures", {}).values()
+            for s in getattr(program, "syntaxes", {}).values()
             if isinstance(s, Signature)
         ]
         families = families_of(signatures[0]) if signatures else None

@@ -80,7 +80,7 @@ def unsupported_for(target: str, module: Module, *, allow: frozenset[str]) -> No
     [`CATEGORICAL_METADATA_IGNORABLE`][quivers.transpile.CATEGORICAL_METADATA_IGNORABLE]
     kinds (``composition_decl``, ``category_decl``, ``schema_decl``,
     ``bundle_decl``, ``rule_decl``, ``contraction_decl``,
-    ``signature_decl``, ``deduction_decl``) are accepted ALONGSIDE a
+    ``syntax_decl``, ``deduction_decl``) are accepted ALONGSIDE a
     ``program_decl``. The QIEC forms in
     [`QIEC_SURFACE`][quivers.transpile.QIEC_SURFACE]
     are always admitted because the caller has already lowered and checked the
@@ -110,7 +110,7 @@ def unsupported_for(target: str, module: Module, *, allow: frozenset[str]) -> No
         and str(getattr(getattr(statement, "expr", None), "kind", "")) == "expr_parser"
         for statement in module.statements
     )
-    has_structural = "signature_decl" in kinds and bool(
+    has_structural = "syntax_decl" in kinds and bool(
         kinds & {"encoder_decl", "decoder_decl", "interpretation_decl"}
     )
     effective_allow = allow | QIEC_SURFACE

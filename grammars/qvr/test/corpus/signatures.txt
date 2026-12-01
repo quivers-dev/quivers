@@ -1,8 +1,8 @@
 ==================
-signature with all body sections
+syntax with all body sections
 ==================
 
-signature Lam (E, T)
+syntax Lam (E, T)
     sorts
         term : object
         pos : index
@@ -22,11 +22,11 @@ signature Lam (E, T)
 ---
 
 (source_file
-  (signature_decl
+  (syntax_decl
     (identifier)
     (identifier)
     (identifier)
-    (signature_sorts
+    (syntax_sorts
       (sort_decl
         (identifier)
         (sort_kind))
@@ -41,7 +41,7 @@ signature Lam (E, T)
             (identifier)
             (signed_number
               (integer))))))
-    (signature_constructors
+    (syntax_constructors
       (constructor_decl
         (identifier)
         (constructor_argument
@@ -73,7 +73,7 @@ signature Lam (E, T)
             (identifier))
           (identifier))
         (identifier)))
-    (signature_vertex_kinds
+    (syntax_vertex_kinds
       (vertex_kind_decl
         (identifier)
         (sort_kind))
@@ -85,7 +85,7 @@ signature Lam (E, T)
             (identifier)
             (signed_number
               (integer))))))
-    (signature_edge_kinds
+    (syntax_edge_kinds
       (edge_kind_decl
         (identifier)
         (identifier)
@@ -98,28 +98,28 @@ signature Lam (E, T)
         (identifier)))))
 
 ==================
-signature without parameters
+syntax without parameters
 ==================
 
-signature Sig
+syntax Sig
     sorts
         E : object
 
 ---
 
 (source_file
-  (signature_decl
+  (syntax_decl
     (identifier)
-    (signature_sorts
+    (syntax_sorts
       (sort_decl
         (identifier)
         (sort_kind)))))
 
 ==================
-signature with per-argument binding arities
+syntax with per-argument binding arities
 ==================
 
-signature Lambda
+syntax Lambda
     sorts
         Term : object
         Type : object
@@ -132,16 +132,16 @@ signature Lambda
 ---
 
 (source_file
-  (signature_decl
+  (syntax_decl
     (identifier)
-    (signature_sorts
+    (syntax_sorts
       (sort_decl
         (identifier)
         (sort_kind))
       (sort_decl
         (identifier)
         (sort_kind)))
-    (signature_constructors
+    (syntax_constructors
       (constructor_decl
         (identifier)
         (constructor_argument
@@ -183,10 +183,10 @@ signature Lambda
         (identifier)))))
 
 ==================
-signature equations and oriented rules
+syntax equations and oriented rules
 ==================
 
-signature Lambda
+syntax Lambda
     sorts
         Term : object
     constructors
@@ -205,13 +205,13 @@ signature Lambda
 ---
 
 (source_file
-  (signature_decl
+  (syntax_decl
     (identifier)
-    (signature_sorts
+    (syntax_sorts
       (sort_decl
         (identifier)
         (sort_kind)))
-    (signature_constructors
+    (syntax_constructors
       (constructor_decl
         (identifier)
         (constructor_argument
@@ -252,7 +252,7 @@ signature Lambda
             (identifier))
           (identifier))
         (identifier)))
-    (signature_equations
+    (syntax_equations
       (option_block
         (option_entry
           (identifier)
@@ -419,3 +419,20 @@ judgment Ty(ctx : Context[Type] in, t : Term in, ty : Type out)
           (identifier)
           (signed_number
             (float)))))))
+
+==================
+declaration keywords exported as names
+==================
+
+export judgment
+export syntax
+
+---
+
+(source_file
+  (export_decl
+    value: (expr_ident
+      (identifier)))
+  (export_decl
+    value: (expr_ident
+      (identifier))))

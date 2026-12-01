@@ -77,7 +77,7 @@ from quivers.dsl.ast_nodes.declarations import (
     ScalarParam,
     SchemaDecl,
     SequentRule,
-    SignatureDecl,
+    SyntaxDecl,
     Statement,
     TypeEnumSet,
     TypeFreeMonoid,
@@ -1292,8 +1292,8 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         return _with_docs(stmt.docs, indent, f"export {_emit_expr(stmt.expr)}")
     if isinstance(stmt, DeductionDecl):
         return _emit_deduction(stmt, indent)
-    if isinstance(stmt, SignatureDecl):
-        return _emit_signature(stmt, indent)
+    if isinstance(stmt, SyntaxDecl):
+        return _emit_syntax(stmt, indent)
     if isinstance(stmt, JudgmentDecl):
         return _emit_judgment(stmt, indent)
     if isinstance(stmt, EncoderDecl):
@@ -2235,13 +2235,13 @@ def _emit_lexicon_category(category: LexiconCategory) -> str:
 
 
 # ---------------------------------------------------------------------------
-# signature
+# syntax
 # ---------------------------------------------------------------------------
 
 
-def _emit_signature(decl: SignatureDecl, indent: int) -> str:
+def _emit_syntax(decl: SyntaxDecl, indent: int) -> str:
     lines = _doc_lines(decl.docs, indent)
-    head = f"signature {decl.name}"
+    head = f"syntax {decl.name}"
     if decl.params:
         head = f"{head}(" + ", ".join(decl.params) + ")"
     lines.append(f"{_pad(indent)}{head}")
@@ -2275,7 +2275,7 @@ def _emit_signature(decl: SignatureDecl, indent: int) -> str:
         for ek in decl.edge_kinds:
             lines.append(_emit_edge_kind_decl(ek, indent + 2))
     if len(lines) == body_start:
-        raise EmitError(f"emit: signature {decl.name!r} has an empty body")
+        raise EmitError(f"emit: syntax {decl.name!r} has an empty body")
     return "\n".join(lines)
 
 
