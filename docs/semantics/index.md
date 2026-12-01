@@ -64,6 +64,9 @@ quivers, which has indexed families, effect rows, and effect handlers.
 17. **[Tests and exact evaluation](testing.md):** what a `test`, `property`, or `example` means,
     the exact rational number domain of the reference machine, generation and shrinking, and what
     a mutation run establishes.
+18. **[Theories, views, and models](theories.md):** presentations composed by colimit over
+    theories shared by origin, views and their obligations, models with their reducts and free
+    extensions, and the classification of an inclusion as definitional, conservative, or neither.
 
 ## Declaration syntax
 

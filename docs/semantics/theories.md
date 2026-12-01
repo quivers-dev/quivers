@@ -1,0 +1,211 @@
+# Theories, views, and models
+
+This page states what a theory denotes, how theories compose, what a view
+and a model are, and what the checker guarantees about each. The surface
+is described in the [theories reference](../reference/qvr/theories.md);
+the module system the declarations live in is described in
+[modules and static interpretation](modules.md).
+
+## Presentations
+
+A *presentation* $T = (\Sigma_T, E_T, R_T)$ consists of a many-sorted
+signature $\Sigma_T$ (sorts and operations $f : s_1 \times \cdots \times
+s_n \to s$), a set $E_T$ of equations $l = r$ between terms of one sort
+over $\Sigma_T$ and variables, and a set $R_T$ of rules $l \leadsto r$,
+which are equations with an orientation. These are the
+[generalized algebraic theories](https://ncatlab.org/nlab/show/generalized+algebraic+theory)
+of [@cartmell1986generalised] whose sorts take no parameters, as panproto
+represents them [@lynch2024gatlab].
+
+Every symbol and every law of a presentation has an *origin*: the theory
+declaration, or the theory expression, that declares it. A presentation is
+therefore a pair $(T, o)$ of the presentation above and a map $o$ from its
+symbols and laws to origins. Two symbols are the same symbol exactly when
+they have the same origin and the same name; two symbols of one name and
+different origins are different symbols, and a presentation that would
+contain both is refused.
+
+The equations and rules of a theory declaration are checked by the
+equation checker of [binding signatures](equations.md): both sides are
+terms of one sort, a bare name is an operation when the signature declares
+one and a variable otherwise, and every variable of a rule's right side
+occurs on its left. The rules must be locally confluent (every critical
+pair joins) and terminating (oriented by panproto's lexicographic path
+ordering), or the theory records termination as assumed.
+
+## The category of presentations
+
+A *theory morphism* $\sigma : S \to T$ sends each sort of $S$ to a sort of
+$T$ and each operation $f : s_1 \times \cdots \times s_n \to s$ of $S$ to a
+term $\sigma(f)$ of $T$ of sort $\sigma(s)$ in variables
+$x_i : \sigma(s_i)$, such that for every equation $l = r$ of $S$ the
+translated equation $\sigma(l) = \sigma(r)$ holds in $T$. Composition
+substitutes terms into terms, and theories with their morphisms form a
+category $\mathbf{Pres}$. An *inclusion* is a morphism that sends every
+symbol of $S$ to the symbol of $T$ with the same origin and name.
+
+## Composition by colimit
+
+A theory declaration with includes $I_1, \ldots, I_k$ and its own sorts,
+operations, and laws $L$ denotes the
+[colimit](https://ncatlab.org/nlab/show/colimit) of a diagram in
+$\mathbf{Pres}$ built from its *include closure* $C$, the origins its
+includes reach. The diagram has
+
+* a node $N_X$ for each $X \in C$, holding the signature of $X$ and only
+  the laws whose origin is $X$;
+* a node $\Sigma_X$, the signature of $X$ without laws, for each $X$ that
+  some member of $C$ includes, with an inclusion into $N_X$ and into
+  $N_Y$ for every $Y$ that includes $X$;
+* a node for $L$, holding the symbols of the includes that $L$ mentions
+  and the symbols and laws of $L$ itself, with an inclusion from the part
+  of each direct include that $L$ mentions.
+
+panproto computes the colimit in explicit-identity mode
+[@burstall1977putting]: two symbols are identified exactly when a chain of
+the diagram's morphisms relates them, so symbols are identified by origin,
+and a colimit that would give two distinct symbols one name is refused
+with both sources named. Each law enters the colimit once, from the node of
+its origin; two laws of one presentation that state the same equation are
+one law of the colimit.
+
+The operations of the module algebra [@sannella2012foundations;
+@duran2007maude] are built on the same construction. Each result is a new
+origin, named by the text of its expression, so the same expression
+denotes the same theory wherever it is written.
+
+| Expression | Denotes |
+| --- | --- |
+| `A + B over C` | The colimit of the include closures of $A$ and $B$. The theories both reach are shared by origin, and `over` must declare them: a theory both reach that `over` does not declare is refused, and so is a declared theory fewer than two summands reach. |
+| `e renaming (a => b)` | A copy of $e$ with $a$ renamed to $b$. A theory $e$ includes keeps its origin when the renaming leaves all of its symbols alone; every other symbol and law becomes the copy's own. The renaming is checked as a theory morphism $e \to e'$ that sends every law to a law. |
+| `e hiding (a)` | The symbols of $e$ other than $a$ (hiding a sort hides every operation over it), with the laws of $e$ that do not mention a hidden symbol. |
+| `G[P := X via v]` | The pushout of $G \leftarrow S_P \to X$ along the parameter's inclusion and the fitting view $v : S_P \to X$ [@astesiano2002casl]. Without `via`, $X$ must include $S_P$, and the leg is the inclusion. |
+
+A generic theory `theory G[P : S]` includes $S$ as its parameter. The
+includes of $G$ that do not reach $S_P$ keep their origin in an
+instantiation; the rest of $G$ becomes the instantiation's own
+presentation, its laws translated along the pushout.
+
+## Views and obligations
+
+A view `view v : S -> T` is a theory morphism. A symbol of $S$ that the
+view does not map is sent to the symbol of $T$ with the same origin and
+name, when $T$ reaches that origin; any other unmapped symbol is refused,
+so a view never relates symbols by coincidence of names. panproto checks
+that the assignment is a morphism of signatures and, equation by equation,
+whether $\sigma(l) = \sigma(r)$ is derivable in $T$
+[@goguen1992institutions]. Derivability is undecidable, and the check is
+sound and incomplete: it never accepts an image it cannot derive.
+
+Each equation of $S$ is an *obligation*, which records the law status of
+the indexed rule presentations: whether the law is established, numerically
+checked, or assumed.
+
+* **established**: panproto derives the image, and the view keeps the
+  derivation as a witness;
+* **assumed**: the view writes `assume e`, and the checker does not derive
+  the image.
+
+Either way, the obligation lists the checked models of $T$ its image was
+checked in, at every assignment of their carriers.
+
+An obligation that is not established and not assumed is refused, with the
+equation and its image. An assumption is refuted, and the view refused,
+when the image fails in a checked model of $T$; the refusal gives the
+model, the assignment, and the two sides' values. A view may not assume
+an obligation the checker establishes.
+
+## Models
+
+A *model* $M$ of $T$ assigns each sort $s$ a set $M_s$ and each operation
+$f$ a function $M_{s_1} \times \cdots \times M_{s_n} \to M_s$, such that
+every law of $T$ holds at every assignment. `model M of T` interprets each
+sort by a finite QIEC type and each operation by a pure computation of the
+module. The checker lists the carriers, runs each computation on every
+tuple of arguments on the reference machine, refuses a result outside its
+carrier, and has panproto check every law of $T$ at every assignment.
+
+Models of a theory form a category $\mathbf{Mod}(T)$, and a view
+$\sigma : S \to T$ induces the *reduct*
+$\Delta_\sigma : \mathbf{Mod}(T) \to \mathbf{Mod}(S)$, which interprets
+each symbol of $S$ by its image. This makes $\mathbf{Mod}$ a functor
+$\mathbf{Pres}^{\mathrm{op}} \to \mathbf{Cat}$ satisfying the
+*satisfaction condition*
+
+$$
+M' \models \sigma(\varphi) \iff \Delta_\sigma M' \models \varphi,
+$$
+
+so a property proved of every model of a theory holds of the reduct of
+every model of an extension [@goguen1992institutions]. `model N = reduct
+M along v` is $\Delta_v M$. The reduct has a left adjoint
+$\Sigma_\sigma \dashv \Delta_\sigma$, the *free extension*: $\Sigma_\sigma
+M$ is the model of $T$ generated by the elements of $M$, subject to the
+laws of $T$ and the relations the operations of $M$ impose
+[@spivak2012functorial; @schultz2017algebraic]. `model N = free M along v`
+is $\Sigma_v M$, with its unit $\eta : M \to \Delta_v \Sigma_v M$. panproto
+computes both, and the result is checked against its theory like any other
+model.
+
+## Extension classification
+
+An inclusion $\iota : S \to T$ is, after CASL's annotations
+[@astesiano2002casl; @mossakowski2007hets],
+
+* **definitional** when every model of $S$ has exactly one expansion to a
+  model of $T$;
+* **conservative** when every model of $S$ has an expansion;
+* **neither** when some model of $S$ has none.
+
+Every inclusion of a theory declaration (a parameter, the theory it is
+defined as, and each `include`) and every hiding (the hidden theory into
+the visible part) is classified. The checker establishes a classification
+by sufficient conditions on the presentations and refutes one with a
+model:
+
+1. If $T$ adds no sorts, each operation it adds has exactly one law
+   $f(x_1, \ldots, x_n) = t$ with distinct variables and $t$ built from
+   the operations of $S$ and of definitions earlier in a well-founded
+   order, and panproto derives every other law $T$ adds in $S$ extended by
+   those definitions, then $\iota$ is definitional.
+2. If every operation $T$ adds without such a definition has a result sort
+   $T$ adds, and every other law $T$ adds is derived as in 1 or relates
+   terms of a sort $T$ adds, then $\iota$ is conservative: the elements of
+   the sorts of $S$ are built only from the operations of $S$ and the
+   definitions, so the new sorts can be interpreted freely over any model
+   of $S$ without changing it.
+3. If a checked model $M$ of $S$ has a free extension $\Sigma_\iota M$
+   whose unit identifies two distinct elements of $M$, then $M$ has no
+   expansion, since an expansion $M'$ would factor the identity of $M$
+   through the unit; $\iota$ is neither, with $M$ and the two elements as
+   witness.
+
+Anything else is *undetermined*. An inclusion may declare
+`[conservative]` or `[definitional]`; the declaration is refused when the
+checker refutes it, recorded as assumed when it adds `assumed`, and refused
+otherwise.
+
+## Guarantees
+
+* No two symbols are identified unless the diagram relates them; a
+  colimit that would merge symbols by name is refused with both sources.
+* Every law of every included theory is a law of the including theory.
+* A view is a theory morphism, and each of its obligations is established
+  or assumed in its declaration, and holds in every checked model of its
+  codomain; none passes silently.
+* A model satisfies every law of its theory at every assignment of its
+  finite carriers.
+* A declared classification is established, recorded as assumed, or
+  refused.
+
+Every theory, view, and model is a declaration of the
+[checked core](content-identity.md), recorded as a structure declaration
+and hashed by content; a theory's name is part of its content, since it is
+its origin.
+
+The limits: theories are many-sorted, with sorts that take no parameters
+and operations that bind no variables. A model's carriers are finite, so a
+theory whose only models are infinite has no model the checker can check,
+and the classification of its extensions rests on the syntactic
+conditions. The theories of [binding signatures](equations.md), which
+bind variables, are checked by their own rewriting machinery.
