@@ -17,12 +17,16 @@ import didactic.api as dx
 from quivers.dsl.modules import (
     FlatProgram,
     ModuleError,
+    interpret,
     interpret_file,
     interpret_module,
     module_display,
 )
 from quivers.dsl.modules.errors import SourceLocation
 from quivers.dsl.modules.loader import MODULE_SUFFIXES
+from quivers.packages.lockfile import read_lockfile
+from quivers.packages.manifest import find_package_root
+from quivers.packages.workspace import Workspace
 
 MODULE_PATH_HINT = "a .qvr file or a dotted module path below --root"
 """How a program argument is described in help text."""
@@ -86,6 +90,35 @@ def search_roots(roots: list[str] | None) -> tuple[Path, ...] | None:
     return tuple(Path(root) for root in roots) if roots else None
 
 
+def _package_module(
+    target: ProgramTarget, roots: tuple[Path, ...] | None
+) -> tuple[Workspace, str] | None:
+    """The package build and module path a program argument names, if any.
+
+    Without ``--root``, a file that is a module of a package (a ``.qvr`` file
+    in the package's namespace below its module root) and a module path
+    given inside a package are read in the package's build.
+    """
+    if roots is not None:
+        return None
+    start = Path(target.text) if target.is_file else Path.cwd()
+    directory = find_package_root(start)
+    if directory is None:
+        return None
+    workspace = Workspace(directory)
+    package = workspace.sources.root_package()
+    if not target.is_file:
+        return workspace, target.text
+    file = Path(target.text).resolve()
+    module_root = package.module_root().resolve()
+    if not file.is_relative_to(module_root) or not file.name.endswith(".qvr"):
+        return None
+    parts = file.relative_to(module_root).with_suffix("").parts
+    if not parts or parts[0] != package.name:
+        return None
+    return workspace, ".".join(parts)
+
+
 def interpret_target(
     target: ProgramTarget, roots: tuple[Path, ...] | None
 ) -> FlatProgram:
@@ -93,7 +126,10 @@ def interpret_target(
 
     A file's imports are found below ``roots``, or below the file's own
     directory when none is given; a module path is found below ``roots``,
-    or below the working directory.
+    or below the working directory. Without ``--root``, a module of a
+    package (a file in its namespace, or a module path given inside it) is
+    read in the package's build: the build its ``qvr.lock`` records, or the
+    one its manifest resolves to when it has no lockfile.
 
     Parameters
     ----------
@@ -112,10 +148,21 @@ def interpret_target(
     OSError
         If a file cannot be read.
     ValueError
-        If a file lies below none of the roots.
+        If a file lies below none of the roots, or a package's manifest,
+        lockfile, or build is refused.
     ModuleError
         If the graph does not load or resolve.
     """
+    packaged = _package_module(target, roots)
+    if packaged is not None:
+        workspace, module = packaged
+        locked = read_lockfile(workspace.root)
+        build = (
+            workspace.locked_build(locked)
+            if locked is not None
+            else workspace.resolve()
+        )
+        return interpret(workspace.load(module, build))
     if target.is_file:
         return interpret_file(target.text, roots=roots)
     return interpret_module(target.text, roots=roots or (Path("."),))

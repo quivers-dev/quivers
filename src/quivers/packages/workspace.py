@@ -30,7 +30,10 @@ import didactic.api as dx
 
 from quivers.dsl.compiler import Compiler
 from quivers.dsl.modules import (
+    ChainLoader,
     FileSystemLoader,
+    MappingLoader,
+    ModuleLoader,
     FlatProgram,
     HoleModule,
     ModuleGraph,
@@ -58,11 +61,13 @@ from quivers.packages.manifest import (
     ManifestError,
     find_package_root,
 )
-from quivers.packages.resolve import Resolution, Resolver
+from quivers.packages.index import PackageIndex
+from quivers.packages.resolve import Edge, Resolution, Resolver
 from quivers.packages.sources import (
     STANDARD_LIBRARY_ROOT,
     Package,
     PackageSources,
+    standard_library,
 )
 from quivers.qiec.content_hash import module_hashes, tagged_digest
 from quivers.qiec.module import QiecModule
@@ -332,6 +337,85 @@ class Workspace:
             standard_library_root=self.standard_library_root,
         ).resolve()
 
+    def locked_build(self, locked: Lockfile) -> Resolution:
+        """The build a lockfile records, read from the lockfile alone.
+
+        The manifest is not consulted beyond the root package itself: each
+        package is materialized from its pinned source (a directory, a git
+        commit, the index entry at the locked index commit, or the standard
+        library), so the build migrated *from* stays reachable after the
+        manifest has moved on.
+
+        Parameters
+        ----------
+        locked : Lockfile
+            The lockfile.
+
+        Returns
+        -------
+        Resolution
+            The locked build.
+
+        Raises
+        ------
+        PackageError
+            If a locked package no longer has the version the lockfile
+            records.
+        GitError
+            If a pinned commit cannot be read.
+        """
+        root = self.sources.root_package()
+        packages: list[Package] = []
+        for pinned in locked.packages:
+            if pinned.source == "builtin":
+                package = standard_library(self.standard_library_root)
+            elif pinned.source == "path":
+                package = self.sources.directory(self.root / pinned.location)
+            elif pinned.source == "git":
+                package = self.sources.git(
+                    pinned.location, pinned.commit, revision=pinned.revision
+                )
+            else:
+                index_record = next(
+                    (item for item in locked.indexes if item.url == pinned.location),
+                    None,
+                )
+                if index_record is None:
+                    raise PackageError(
+                        "package-lock-stale",
+                        f"qvr.lock pins {pinned.name} from the index {pinned.location}, "
+                        "which it records no commit of",
+                    )
+                index = PackageIndex.open(
+                    index_record.name,
+                    index_record.url,
+                    self.cache,
+                    commit=index_record.commit,
+                )
+                entry = index.entry(pinned.name, pinned.version)
+                package = self.sources.git(entry.url, entry.commit, source="index")
+                package = package.with_(
+                    location=pinned.location, published=entry.modules
+                )
+            if package.version != pinned.version:
+                raise PackageError(
+                    "package-lock-stale",
+                    f"qvr.lock pins {pinned.name} {pinned.version.render()}, but its "
+                    f"source now holds {package.describe()}",
+                )
+            packages.append(package)
+        edges = [Edge(package=root.name, dependencies=locked.dependencies)]
+        edges.extend(
+            Edge(package=pinned.name, dependencies=pinned.dependencies)
+            for pinned in locked.packages
+        )
+        return Resolution(
+            root=root,
+            packages=tuple(sorted(packages, key=lambda item: item.name)),
+            edges=tuple(sorted(edges, key=lambda item: item.package)),
+            indexes=locked.indexes,
+        )
+
     def loader(self, resolution: Resolution) -> PackageLoader:
         """The loader of a resolved build.
 
@@ -394,6 +478,7 @@ class Workspace:
         resolution: Resolution,
         *,
         extra_links: Mapping[str, str] | None = None,
+        overlay: Mapping[str, str] | None = None,
     ) -> ModuleGraph:
         """Load the module graph rooted at one module of the build.
 
@@ -405,6 +490,9 @@ class Workspace:
             The build.
         extra_links : Mapping[str, str] | None
             Links beyond the build's (an experiment's), which win.
+        overlay : Mapping[str, str] | None
+            Module texts, by path, read instead of the packages' files (an
+            editor's buffers, a migration's output).
 
         Returns
         -------
@@ -421,20 +509,25 @@ class Workspace:
             If the graph does not load or resolve.
         """
         loader = self.loader(resolution)
+        finder: ModuleLoader = (
+            ChainLoader((MappingLoader(dict(overlay), label="<overlay>"), loader))
+            if overlay
+            else loader
+        )
         path = parse_module_path(module)
-        found = loader.find(path)
+        found = finder.find(path)
         if not found:
             raise PackageError(
                 "package-module-missing",
                 f"no package of the build provides module {module}",
             )
         source = found[0]
-        unlinked = load_graph(source, loader)
+        unlinked = load_graph(source, finder)
         links = dict(self.links(resolution))
         links.update(extra_links or {})
         holes = {".".join(hole.path) for hole in unlinked.holes}
         relevant = {hole: filler for hole, filler in links.items() if hole in holes}
-        graph = load_graph(source, loader, links=relevant) if relevant else unlinked
+        graph = load_graph(source, finder, links=relevant) if relevant else unlinked
         self._check_visibility(graph, resolution, loader)
         return graph
 
@@ -512,6 +605,7 @@ class Workspace:
         resolution: Resolution,
         *,
         extra_links: Mapping[str, str] | None = None,
+        overlay: Mapping[str, str] | None = None,
     ) -> BuiltModule:
         """Check one module of the build as a root.
 
@@ -523,6 +617,8 @@ class Workspace:
             The build.
         extra_links : Mapping[str, str] | None
             Links beyond the build's.
+        overlay : Mapping[str, str] | None
+            Module texts read instead of the packages' files.
 
         Returns
         -------
@@ -540,7 +636,7 @@ class Workspace:
         CompileError
             If the module does not compile.
         """
-        graph = self.load(module, resolution, extra_links=extra_links)
+        graph = self.load(module, resolution, extra_links=extra_links, overlay=overlay)
         flat = interpret(graph)
         label = graph.loaded[graph.root].source.label
         checking = check_module_language(flat, module_name=module, file_path=label)
@@ -627,6 +723,41 @@ class Workspace:
         self._check_holes(package, built)
         return built
 
+    def pinned_modules(
+        self, package: Package, resolution: Resolution
+    ) -> tuple[BuiltModule, ...]:
+        """The checked modules a lockfile pins for one dependency.
+
+        The standard library ships with quivers, so its version (the
+        release it ships with) identifies its content: it is not checked
+        or pinned module by module. Every other dependency's exposed
+        modules are.
+
+        Parameters
+        ----------
+        package : Package
+            A dependency of the build.
+        resolution : Resolution
+            The build.
+
+        Returns
+        -------
+        tuple[BuiltModule, ...]
+            Its pinned modules, by path.
+
+        Raises
+        ------
+        PackageError
+            If a module violates a package rule.
+        ModuleError
+            If a module does not load or resolve.
+        CompileError
+            If a module does not compile.
+        """
+        if package.source == "builtin":
+            return ()
+        return self.build_package(package, resolution)
+
     @staticmethod
     def _check_holes(package: Package, built: tuple[BuiltModule, ...]) -> None:
         listed = {hole.path for hole in package.manifest.holes}
@@ -677,7 +808,7 @@ class Workspace:
     def _lockfile(self, resolution: Resolution) -> Lockfile:
         packages: list[LockedPackage] = []
         for package in resolution.packages:
-            built = self.build_package(package, resolution)
+            built = self.pinned_modules(package, resolution)
             pins = tuple(module.pin() for module in built)
             if package.source == "index":
                 _compare_pins(
@@ -738,7 +869,7 @@ class Workspace:
         for package in resolution.packages:
             pinned = locked.package(package.name)
             assert pinned is not None
-            built = self.build_package(package, resolution)
+            built = self.pinned_modules(package, resolution)
             _compare_pins(
                 package, pinned.modules, tuple(m.pin() for m in built), "qvr.lock pins"
             )
