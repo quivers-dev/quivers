@@ -388,7 +388,16 @@ class _StructuralElaboration:
                 key = member_name(owner.name, name)
             self.constructors[key] = constructor
         self.constructor_bindings.update(families.bindings)
-        operations = SignatureOperations(self, families, declaration)
+        operations = SignatureOperations(
+            self,
+            families,
+            declaration,
+            provided=frozenset(
+                statement.name
+                for statement in self.statements
+                if isinstance(statement, surface.QiecComputationDecl)
+            ),
+        )
         # The rule normalizer is generated for the rule sets its matching
         # covers (`SignatureNormalizer`); the host theory decides the rest,
         # and their syntax declares no `normalize` computation.

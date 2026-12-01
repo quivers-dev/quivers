@@ -77,6 +77,7 @@ from quivers.dsl.notation.table import (
     describe_notation,
     fail,
 )
+from quivers.dsl.notation.show import printer_statements
 from quivers.dsl.notation.syntax_values import SyntaxValue
 from quivers.dsl.notation.tokens import read_quotation
 from quivers.dsl.parser.core import parse
@@ -705,7 +706,12 @@ def expand_notation(module: Module, *, file_path: str) -> Module:
             rewriter.refuse_hoist(sink)
         assert isinstance(rewritten, TestDecl)
         tests.append(rewritten)
-    return module.with_(statements=tuple(statements), tests=tuple(tests))
+    printers = (
+        printer_statements(program.table(active, file=file_path, line=0, col=0))
+        if active
+        else ()
+    )
+    return module.with_(statements=(*statements, *printers), tests=tuple(tests))
 
 
 def describe_active(active: Sequence[str]) -> str:

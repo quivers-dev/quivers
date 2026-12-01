@@ -110,6 +110,11 @@ class SignatureOperations:
         The signature's families.
     declaration : surface.SyntaxDecl
         The source declaration, where diagnostics point.
+    provided : frozenset[str]
+        The computations the program declares itself. An operation of one
+        of these names is not generated: the program's own declaration is
+        it, as the ``Show`` instance a program's open notations generate
+        is its sorts' ``show``.
     """
 
     def __init__(
@@ -117,7 +122,10 @@ class SignatureOperations:
         elaborator: _Elaborator,
         families: SignatureFamilies,
         declaration: surface.SyntaxDecl,
+        *,
+        provided: frozenset[str] = frozenset(),
     ) -> None:
+        self.provided = provided
         self.elaborator = elaborator
         self.families = families
         self.signature = families.signature
@@ -647,6 +655,8 @@ class SignatureOperations:
         hints : tuple of str
             The parameters' names.
         """
+        if name in self.provided:
+            return
         signature = ComputationSignature(
             id=ComputationId.derive(self.module, "computation", name),
             name=name,

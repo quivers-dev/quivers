@@ -427,6 +427,33 @@ class Production(dx.Model):
         )
 
 
+def piece_edges(item: ShapeItem) -> tuple[bool, bool]:
+    """Whether a printed shape item starts and ends like a name.
+
+    Two printed pieces are separated by a space exactly when the first ends
+    like a name and the second starts like one, so a name, a literal, or
+    an operand never runs into its neighbour; a symbol token and declared
+    printing space need none.
+
+    Parameters
+    ----------
+    item : ShapeItem
+        The item.
+
+    Returns
+    -------
+    tuple[bool, bool]
+        Whether its printing starts like a name, and whether it ends like
+        one.
+    """
+    if item.role == "space":
+        return False, False
+    if item.role == "token":
+        word = is_word(item.text)
+        return word and not item.before, word and not item.after
+    return True, True
+
+
 class SyntaxInfo(dx.Model):
     """A binding signature as notation reads it.
 
@@ -1408,6 +1435,7 @@ __all__ = [
     "fail",
     "is_symbol",
     "is_word",
+    "piece_edges",
     "read_production",
     "syntax_infos",
 ]

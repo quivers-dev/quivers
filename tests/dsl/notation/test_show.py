@@ -1,0 +1,67 @@
+"""The generated ``Show`` instances print through the active notations.
+
+A program that opens notations gets ``Sig.S.show`` generated from them:
+ordinary QIEC code that runs on the reference machine and prints exactly
+what the host printer prints (with bound variables named by level). The
+differential test compares the two on seeded random terms of every
+constructor; the generated text also reads back to the term it printed.
+"""
+
+from __future__ import annotations
+
+import random
+
+import pytest
+
+from quivers.dsl import parse
+from quivers.dsl.notation import print_term
+from quivers.dsl.notation.elaborate import notation_program, quote
+from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
+from quivers.qiec.execution import run_named
+from quivers.qiec.module import QiecModule
+from quivers.structural.families import signature_families
+from tests.dsl.notation._support import ACTIVE, LAMBDA_SOURCE, T, V, random_term
+
+SEED = 4822
+SAMPLES = 60
+DEPTH = 4
+
+SOURCE = LAMBDA_SOURCE + "\nopen notation LambdaNotation\n"
+PROGRAM = notation_program(parse(SOURCE).statements, file="s.qvr")
+TABLE = PROGRAM.table(ACTIVE, file="s.qvr", line=0, col=0)
+FAMILIES = signature_families(PROGRAM.syntaxes["Lambda"].signature, "shown")
+
+
+@pytest.fixture(scope="module")
+def module() -> QiecModule:
+    return lower_qvr_to_qiec(parse(SOURCE), module_name="shown", file_path="s.qvr")
+
+
+def _show(module: QiecModule, term: object) -> str:
+    value = run_named(module, "Lambda.Term.show", (FAMILIES.value(term, "Term"),)).value
+    assert isinstance(value, str)
+    return value
+
+
+def test_the_generated_show_prints_in_the_notation(module: QiecModule) -> None:
+    term = T("Lam", T("Lam", T("App", V(1), T("App", V(1), V(0)))))
+    assert _show(module, term) == "λx0. λx1. x0 (x0 x1)"
+
+
+def test_the_generated_show_agrees_with_the_host_printer(module: QiecModule) -> None:
+    rng = random.Random(SEED)
+    for _ in range(SAMPLES):
+        term = random_term(rng, DEPTH, 0)
+        expected = print_term(term, TABLE, "Lambda", "Term", naming="level")
+        shown = _show(module, term)
+        assert shown == expected
+        assert quote(PROGRAM, ACTIVE, shown).term() == term
+
+
+def test_without_an_open_notation_the_signature_show_is_generated() -> None:
+    module = lower_qvr_to_qiec(
+        parse(LAMBDA_SOURCE), module_name="shown", file_path="s.qvr"
+    )
+    term = T("Lam", T("App", V(0), V(0)))
+    value = run_named(module, "Lambda.Term.show", (FAMILIES.value(term, "Term"),)).value
+    assert value == "Lam(x0. App(x0, x0))"

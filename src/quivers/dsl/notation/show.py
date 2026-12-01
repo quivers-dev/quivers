@@ -1,0 +1,631 @@
+"""Printing through notation inside the language: generated ``Show`` instances.
+
+When a program opens notations, each sort of a signature they cover gets
+its ``Show`` instance, ``Sig.S.show``, generated from those notations
+instead of from the signature alone. The instance is ordinary QIEC code:
+one computation per production tries the production's template against a
+term (case analysis on its constructors, the generated ``occurs`` and
+``subst`` operations to strengthen a subterm past a binder the template
+introduces, and ``equal`` for a hole the template uses twice), and one
+computation per sort tries the productions most specific first and falls
+back to the constructor application ``Op(...)``. Parentheses follow the
+precedence DAG exactly as the host printer's do, and a bound variable is
+named ``x`` followed by its de Bruijn level, so names are fresh by
+construction. Derived instances and every diagnostic that renders a value
+through its family's ``show`` then display the user's notation.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Mapping
+
+import didactic.api as dx
+
+from quivers.dsl.ast_nodes import Module, Statement
+from quivers.dsl.notation.syntax_values import SyntaxValue
+from quivers.dsl.notation.table import (
+    NotationTable,
+    Production,
+    SyntaxInfo,
+    TemplateAbstraction,
+    TemplateApply,
+    TemplateHole,
+    TemplateLeaf,
+    TemplateNode,
+    TemplateVariable,
+    piece_edges,
+)
+from quivers.dsl.notation.hygiene import variable_sorts
+from quivers.dsl.parser.core import parse
+from quivers.qiec.names import member_name, split_module
+from quivers.structural.families import family_name, variable_name
+
+_PAD = "    "
+
+_QUOTE_TEXT = "__notation_quote__"
+"""A string the generated source spells for a quotation mark, which QVR
+string literals cannot contain; it is replaced after parsing."""
+
+_QUOTE = f'"{_QUOTE_TEXT}"'
+
+
+def _text(value: str) -> str:
+    """A QVR string literal.
+
+    Parameters
+    ----------
+    value : str
+        The text.
+
+    Returns
+    -------
+    str
+        The literal.
+    """
+    return json.dumps(value, ensure_ascii=False)
+
+
+class _Names:
+    """Placeholders for flat names, which QVR source cannot spell."""
+
+    def __init__(self) -> None:
+        self.flat: dict[str, str] = {}
+        self.placeholders: dict[str, str] = {}
+
+    def __call__(self, name: str) -> str:
+        found = self.placeholders.get(name)
+        if found is None:
+            found = f"__notation_name_{len(self.placeholders)}"
+            self.placeholders[name] = found
+            self.flat[found] = name
+        return found
+
+
+class _Generator:
+    """Generate the printers of one notation table."""
+
+    def __init__(self, table: NotationTable) -> None:
+        self.table = table
+        self.names = _Names()
+        self.sorts: dict[tuple[str, str], int] = {}
+        for info in table.syntaxes:
+            for sort in info.signature.sorts_t:
+                if sort.kind == "object":
+                    self.sorts[(info.name, sort.name)] = len(self.sorts)
+        self.productions = list(table.productions)
+        self.fresh = 0
+
+    # -- naming ----------------------------------------------------------
+
+    def local(self, stem: str) -> str:
+        self.fresh += 1
+        return f"__{stem}_{self.fresh}"
+
+    def family(self, syntax: str, sort: str) -> str:
+        return self.names(family_name(syntax, sort))
+
+    def show(self, syntax: str, sort: str) -> str:
+        return f"__notation_show_{self.sorts[(syntax, sort)]}"
+
+    def operation(self, syntax: str, sort: str, *members: str) -> str:
+        return self.names(member_name(family_name(syntax, sort), *members))
+
+    # -- source ----------------------------------------------------------
+
+    def source(self) -> str:
+        parts = [self.parens(), self.name_function()]
+        for index, production in enumerate(self.productions):
+            parts.append(self.attempt(index, production))
+        for (syntax, sort), _ in self.sorts.items():
+            parts.append(self.printer(self.table.syntax(syntax), sort))
+            parts.append(
+                f"define {self.operation(syntax, sort, 'show')}"
+                f"(t : {self.family(syntax, sort)}) : String !{{}} =\n"
+                f"{_PAD}let s <- {self.show(syntax, sort)}(t, 0, 0)\n"
+                f"{_PAD}return s\n"
+            )
+        return "\n".join(parts)
+
+    def parens(self) -> str:
+        conditions: list[str] = []
+        for parent_index, parent in enumerate(self.productions):
+            for side, code in (
+                ("lead", 2 * parent_index + 1),
+                ("trail", 2 * parent_index + 2),
+            ):
+                for child_index, child in enumerate(self.productions):
+                    if not self.allowed(parent, side, child):
+                        conditions.append(f"(ctx == {code} && child == {child_index})")
+        body = " || ".join(conditions) if conditions else "false"
+        return (
+            "define __notation_parens(ctx : Int, child : Int) : Bool !{} =\n"
+            f"{_PAD}return {body}\n"
+        )
+
+    def allowed(self, parent: Production, side: str, child: Production) -> bool:
+        if child.fixity == "closed":
+            return True
+        first = side == "lead"
+        elements = parent.elements
+        position = 0 if first else len(elements) - 1
+        if elements[position].role != "operand":
+            return True
+        parent_level = self.table.level(parent)
+        child_level = self.table.level(child)
+        if child_level in self.table.tighter_sets[parent_level]:
+            return True
+        if child_level != parent_level:
+            return False
+        if first and (
+            parent.fixity == "postfix"
+            or (parent.fixity == "infix" and parent.assoc == "left")
+        ):
+            return child.fixity == "postfix" or (
+                child.fixity == "infix" and child.assoc == "left"
+            )
+        if not first and (
+            parent.fixity == "prefix"
+            or (parent.fixity == "infix" and parent.assoc == "right")
+        ):
+            return child.fixity == "prefix" or (
+                child.fixity == "infix" and child.assoc == "right"
+            )
+        return False
+
+    @staticmethod
+    def name_function() -> str:
+        return (
+            "define __notation_variable(depth : Int, index : Int) : String !{} =\n"
+            f"{_PAD}if index < depth then\n"
+            f'{_PAD * 2}return "x" + string(depth - 1 - index)\n'
+            f"{_PAD}else\n"
+            f'{_PAD * 2}return "#" + string(index - depth)\n'
+        )
+
+    # -- one production --------------------------------------------------
+
+    def attempt(self, index: int, production: Production) -> str:
+        family = self.family(production.syntax, production.sort)
+        header = (
+            f"define __notation_try_{index}(t : {family}, depth : Int, ctx : Int) "
+            ": Bool * String !{} =\n"
+        )
+        holes: dict[str, tuple[str, int]] = {}
+        binders: dict[str, int] = {}
+        lines = self.match(
+            production.template,
+            "t",
+            production,
+            (),
+            holes,
+            binders,
+            1,
+            lambda depth: self.emit(index, production, holes, binders, depth),
+        )
+        return header + "\n".join(lines) + "\n"
+
+    def fail(self, depth: int) -> list[str]:
+        return [f'{_PAD * depth}return (false, "")']
+
+    def match(
+        self,
+        template: TemplateNode,
+        value: str,
+        production: Production,
+        stack: tuple[tuple[str, bool], ...],
+        holes: dict[str, tuple[str, int]],
+        binders: dict[str, int],
+        depth: int,
+        then: _Continuation,
+    ) -> list[str]:
+        pad = _PAD * depth
+        info = self.table.syntax(production.syntax)
+        if isinstance(template, TemplateApply):
+            constructor = info.signature.constructors[template.op]
+            fields = [self.local("field") for _ in template.args]
+            pattern = self.names(template.op)
+            if fields:
+                pattern = f"{pattern}({', '.join(fields)})"
+            lines = [f"{pad}case {value}", f"{pad}{_PAD}{pattern} =>"]
+            lines.extend(
+                self.arguments(
+                    list(zip(template.args, fields, strict=True)),
+                    constructor.domain,
+                    production,
+                    stack,
+                    holes,
+                    binders,
+                    depth + 2,
+                    then,
+                )
+            )
+            lines.append(f"{pad}{_PAD}_ =>")
+            lines.extend(self.fail(depth + 2))
+            return lines
+        if isinstance(template, TemplateVariable):
+            position = next(
+                i
+                for i, (name, _) in enumerate(reversed(stack))
+                if name == template.name
+            )
+            sort = self.variable_sort(production, template.name)
+            index = self.local("index")
+            lines = [
+                f"{pad}case {value}",
+                f"{pad}{_PAD}{self.names(variable_name(production.syntax, sort))}({index}) =>",
+                f"{pad}{_PAD * 2}if {index} == {position} then",
+            ]
+            lines.extend(then(depth + 3))
+            lines.append(f"{pad}{_PAD * 2}else")
+            lines.extend(self.fail(depth + 3))
+            lines.append(f"{pad}{_PAD}_ =>")
+            lines.extend(self.fail(depth + 2))
+            return lines
+        if isinstance(template, TemplateLeaf):
+            literal = _text(template.text) if template.is_text else str(template.number)
+            lines = [f"{pad}if {value} == {literal} then"]
+            lines.extend(then(depth + 1))
+            lines.append(f"{pad}else")
+            lines.extend(self.fail(depth + 1))
+            return lines
+        assert isinstance(template, TemplateHole)
+        item = production.hole(template.name)
+        if item.role == "data":
+            holes[template.name] = (value, 0)
+            return then(depth)
+        return self.operand(
+            template.name, value, item.sort, production, stack, holes, depth, then
+        )
+
+    def arguments(
+        self,
+        pairs: list[tuple[TemplateNode, str]],
+        domain: tuple[str, ...],
+        production: Production,
+        stack: tuple[tuple[str, bool], ...],
+        holes: dict[str, tuple[str, int]],
+        binders: dict[str, int],
+        depth: int,
+        then: _Continuation,
+    ) -> list[str]:
+        if not pairs:
+            return then(depth)
+        (argument, field), rest = pairs[0], pairs[1:]
+
+        def following(inner: int) -> list[str]:
+            return self.arguments(
+                rest, domain, production, stack, holes, binders, inner, then
+            )
+
+        if isinstance(argument, TemplateAbstraction):
+            visible = sum(1 for _, seen in stack if seen)
+            extended = stack
+            for name in argument.names:
+                is_hole = name in production.binder_holes
+                if is_hole:
+                    binders[name] = visible
+                    visible += 1
+                extended = (*extended, (name, is_hole))
+            return self.match(
+                argument.body,
+                field,
+                production,
+                extended,
+                holes,
+                binders,
+                depth,
+                following,
+            )
+        return self.match(
+            argument, field, production, stack, holes, binders, depth, following
+        )
+
+    def operand(
+        self,
+        hole: str,
+        value: str,
+        sort: str,
+        production: Production,
+        stack: tuple[tuple[str, bool], ...],
+        holes: dict[str, tuple[str, int]],
+        depth: int,
+        then: _Continuation,
+    ) -> list[str]:
+        pad = _PAD * depth
+        lines: list[str] = []
+        current = value
+        kept = 0
+        info = self.table.syntax(production.syntax)
+        for name, visible in reversed(stack):
+            if visible:
+                kept += 1
+                continue
+            variable = self.variable_sort(production, name)
+            occurs = self.local("occurs")
+            lines.append(
+                f"{pad}let {occurs} <- "
+                f"{self.operation(production.syntax, sort, 'occurs')}({current}, {kept})"
+            )
+            lines.append(f"{pad}if {occurs} then")
+            lines.extend(self.fail(depth + 1))
+            lines.append(f"{pad}else")
+            depth += 1
+            pad = _PAD * depth
+            strengthened = self.local("strengthened")
+            dummy = f"{self.names(variable_name(production.syntax, variable))}(0)"
+            lines.append(
+                f"{pad}let {strengthened} <- "
+                f"{self.operation(production.syntax, sort, 'subst', variable)}"
+                f"({current}, {kept}, {dummy})"
+            )
+            current = strengthened
+        del info
+        visible_count = sum(1 for _, seen in stack if seen)
+        previous = holes.get(hole)
+        if previous is None:
+            holes[hole] = (current, visible_count)
+            lines.extend(then(depth))
+            return lines
+        equal = self.local("equal")
+        lines.append(
+            f"{pad}let {equal} <- "
+            f"{self.operation(production.syntax, sort, 'equal')}({previous[0]}, {current})"
+        )
+        lines.append(f"{pad}if {equal} then")
+        lines.extend(then(depth + 1))
+        lines.append(f"{pad}else")
+        lines.extend(self.fail(depth + 1))
+        return lines
+
+    def variable_sort(self, production: Production, name: str) -> str:
+        info = self.table.syntax(production.syntax)
+        found = _binder_sort(production.template, name, info)
+        assert found is not None
+        return found
+
+    def emit(
+        self,
+        index: int,
+        production: Production,
+        holes: Mapping[str, tuple[str, int]],
+        binders: Mapping[str, int],
+        depth: int,
+    ) -> list[str]:
+        pad = _PAD * depth
+        lines: list[str] = []
+        pieces: list[str] = []
+        trailing = False
+        count = len(production.elements)
+        position = -1
+        for item in production.items:
+            if item.role != "space":
+                position += 1
+            leading, ending = piece_edges(item)
+            if trailing and leading:
+                pieces.append('" "')
+            trailing = ending
+            if item.role == "space":
+                pieces.append(_text(item.text))
+            elif item.role == "token":
+                pieces.append(_text(item.before + item.text + item.after))
+            elif item.role == "binder":
+                pieces.append(f'"x" + string(depth + {binders[item.text]})')
+            elif item.role == "data":
+                field, _ = holes[item.text]
+                if self.data_is_text(production, item.sort):
+                    pieces.append(f"{_QUOTE} + {field} + {_QUOTE}")
+                else:
+                    pieces.append(f"string({field})")
+            else:
+                field, visible = holes[item.text]
+                code = 0
+                if position == 0:
+                    code = 2 * index + 1
+                elif position == count - 1:
+                    code = 2 * index + 2
+                printed = self.local("printed")
+                lines.append(
+                    f"{pad}let {printed} <- {self.show(production.syntax, item.sort)}"
+                    f"({field}, depth + {visible}, {code})"
+                )
+                pieces.append(printed)
+        text = " + ".join(pieces) if pieces else '""'
+        wrap = self.local("wrap")
+        lines.append(f"{pad}let {wrap} <- __notation_parens(ctx, {index})")
+        lines.append(f"{pad}if {wrap} then")
+        lines.append(f'{pad}{_PAD}return (true, "(" + {text} + ")")')
+        lines.append(f"{pad}else")
+        lines.append(f"{pad}{_PAD}return (true, {text})")
+        return lines
+
+    def data_is_text(self, production: Production, sort: str) -> bool:
+        info = self.table.syntax(production.syntax)
+        declared = info.signature.sorts[sort]
+        if declared.kind == "index":
+            return False
+        return not declared.vocab or all(
+            entry.kind == "string" for entry in declared.vocab
+        )
+
+    # -- one sort --------------------------------------------------------
+
+    def printer(self, info: SyntaxInfo, sort: str) -> str:
+        family = self.family(info.name, sort)
+        header = (
+            f"define {self.show(info.name, sort)}(t : {family}, depth : Int, ctx : Int) "
+            ": String !{} =\n"
+        )
+        ranked = sorted(
+            (
+                (index, production)
+                for index, production in enumerate(self.productions)
+                if production.syntax == info.name and production.sort == sort
+            ),
+            key=lambda pair: (-_size(pair[1].template), pair[1].order),
+        )
+        lines: list[str] = []
+        depth = 1
+        for index, _ in ranked:
+            result = self.local("attempt")
+            pad = _PAD * depth
+            lines.append(f"{pad}let {result} <- __notation_try_{index}(t, depth, ctx)")
+            lines.append(f"{pad}if {result}[0] then")
+            lines.append(f"{pad}{_PAD}return {result}[1]")
+            lines.append(f"{pad}else")
+            depth += 1
+        lines.extend(self.fallback(info, sort, depth))
+        return header + "\n".join(lines) + "\n"
+
+    def fallback(self, info: SyntaxInfo, sort: str, depth: int) -> list[str]:
+        pad = _PAD * depth
+        lines = [f"{pad}case t"]
+        if sort in variable_sorts(info):
+            index = self.local("index")
+            name = self.local("name")
+            lines.append(
+                f"{pad}{_PAD}{self.names(variable_name(info.name, sort))}({index}) =>"
+            )
+            lines.append(
+                f"{pad}{_PAD * 2}let {name} <- __notation_variable(depth, {index})"
+            )
+            lines.append(f"{pad}{_PAD * 2}return {name}")
+        for constructor in info.signature.constructors_t:
+            if constructor.codomain != sort:
+                continue
+            local = split_module(constructor.name)[1]
+            fields = [self.local("field") for _ in constructor.domain]
+            pattern = self.names(constructor.name)
+            if fields:
+                pattern = f"{pattern}({', '.join(fields)})"
+            lines.append(f"{pad}{_PAD}{pattern} =>")
+            inner = _PAD * (depth + 2)
+            if not fields:
+                lines.append(f"{inner}return {_text(local)}")
+                continue
+            parts: list[str] = []
+            for position, field in enumerate(fields):
+                argument_sort = constructor.domain[position]
+                bound = constructor.bound_at(position)
+                declared = info.signature.sorts[argument_sort]
+                if declared.kind != "object":
+                    if declared.kind == "index" or (
+                        declared.vocab
+                        and not all(e.kind == "string" for e in declared.vocab)
+                    ):
+                        parts.append(f"string({field})")
+                    else:
+                        parts.append(f"{_QUOTE} + {field} + {_QUOTE}")
+                    continue
+                printed = self.local("printed")
+                lines.append(
+                    f"{inner}let {printed} <- {self.show(info.name, argument_sort)}"
+                    f"({field}, depth + {len(bound)}, 0)"
+                )
+                if bound:
+                    names = ' + " " + '.join(
+                        f'"x" + string(depth + {k})' for k in range(len(bound))
+                    )
+                    parts.append(f'{names} + ". " + {printed}')
+                else:
+                    parts.append(printed)
+            joined = ' + ", " + '.join(parts)
+            lines.append(f'{inner}return {_text(local + "(")} + {joined} + ")"')
+        return lines
+
+
+type _Continuation = Callable[[int], list[str]]
+
+
+def _binder_sort(template: TemplateNode, name: str, info: SyntaxInfo) -> str | None:
+    if isinstance(template, TemplateApply):
+        constructor = info.signature.constructors[template.op]
+        for position, argument in enumerate(template.args):
+            if isinstance(argument, TemplateAbstraction):
+                if name in argument.names:
+                    variable = constructor.bound_at(position)[
+                        argument.names.index(name)
+                    ]
+                    return variable.sort
+                found = _binder_sort(argument.body, name, info)
+            else:
+                found = _binder_sort(argument, name, info)
+            if found is not None:
+                return found
+    return None
+
+
+def _size(template: TemplateNode) -> int:
+    if isinstance(template, TemplateApply):
+        return 1 + sum(_size(argument) for argument in template.args)
+    if isinstance(template, TemplateAbstraction):
+        return _size(template.body)
+    if isinstance(template, TemplateHole):
+        return 0
+    return 1
+
+
+def printer_statements(table: NotationTable) -> tuple[Statement, ...]:
+    """The generated ``Show`` instances of the sorts a table covers.
+
+    Parameters
+    ----------
+    table : NotationTable
+        The program's active notations at the end of its root module.
+
+    Returns
+    -------
+    tuple[Statement, ...]
+        The computations, ``Sig.S.show`` for every object sort of every
+        signature the table covers, and their helpers.
+    """
+    generator = _Generator(table)
+    source = generator.source()
+    module = parse(source, file_path="<notation printer>")
+    flat = {**generator.names.flat, _QUOTE_TEXT: '"'}
+    return tuple(_rename(statement, flat) for statement in module.statements)
+
+
+def _rename(statement: Statement, flat: Mapping[str, str]) -> Statement:
+    renamed = _rename_value(statement, flat)
+    assert isinstance(renamed, Statement)
+    return renamed
+
+
+def _rename_value(node: SyntaxValue, flat: Mapping[str, str]) -> SyntaxValue:
+    if isinstance(node, str):
+        return flat.get(node, node)
+    if isinstance(node, tuple):
+        return tuple(_rename_value(item, flat) for item in node)
+    if not isinstance(node, dx.Model):
+        return node
+    changes: dict[str, SyntaxValue] = {}
+    for name in type(node).__field_specs__:
+        value = getattr(node, name)
+        renamed = _rename_value(value, flat)
+        if renamed != value:
+            changes[name] = renamed
+    return node.with_(**changes) if changes else node
+
+
+def with_printers(module: Module, table: NotationTable | None) -> Module:
+    """A module with the ``Show`` instances of its active notations.
+
+    Parameters
+    ----------
+    module : Module
+        The program, without notation statements.
+    table : NotationTable | None
+        Its root module's active notations at the end, or ``None``.
+
+    Returns
+    -------
+    Module
+        The module, with the generated instances appended.
+    """
+    if table is None:
+        return module
+    return module.with_(statements=(*module.statements, *printer_statements(table)))
+
+
+__all__ = ["printer_statements", "with_printers"]

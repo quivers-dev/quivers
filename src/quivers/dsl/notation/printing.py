@@ -16,6 +16,7 @@ matches prints as ``Op(...)``, which quotations also read.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Literal
 
 import didactic.api as dx
 
@@ -33,6 +34,7 @@ from quivers.dsl.notation.table import (
     TemplateNode,
     TemplateVariable,
     is_word,
+    piece_edges,
 )
 from quivers.qiec.names import split_module
 from quivers.structural.binding import BOUND_VAR
@@ -208,44 +210,12 @@ class _Printed(dx.Model):
     production: str = ""
 
 
-_IDENTIFIER_CHARS = frozenset(
-    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
-)
-_GROUPING = frozenset('()[]{}" ')
-
-
-def _join(left: str, right: str) -> str:
-    """Concatenate two pieces, spaced when they would read as one token.
-
-    Parameters
-    ----------
-    left, right : str
-        The pieces.
-
-    Returns
-    -------
-    str
-        ``left + right``, with a space between two name characters or two
-        symbol characters.
-    """
-    if not left or not right:
-        return left + right
-    a, b = left[-1], right[0]
-    if a.isspace() or b.isspace():
-        return left + right
-    if a in _IDENTIFIER_CHARS and b in _IDENTIFIER_CHARS:
-        return f"{left} {right}"
-    if a not in _IDENTIFIER_CHARS and b not in _IDENTIFIER_CHARS:
-        if a not in _GROUPING and b not in _GROUPING and a != "," and a != ".":
-            return f"{left} {right}"
-    return left + right
-
-
 class _Printer:
     """Print terms through one notation table."""
 
-    def __init__(self, table: NotationTable) -> None:
+    def __init__(self, table: NotationTable, *, level: bool = False) -> None:
         self.table = table
+        self.level = level
         self.reserved = set(table.word_tokens)
         for info in table.syntaxes:
             for constructor in info.signature.constructors_t:
@@ -291,47 +261,45 @@ class _Printer:
     ) -> _Printed:
         chosen: dict[str, str] = {}
         taken = list(names)
+        outside = binder_levels(production.template, production.binder_holes)
         for item in production.items:
             if item.role == "binder":
-                name = self.fresh(item.text, taken)
+                if self.level:
+                    name = f"x{len(names) + outside[item.text]}"
+                else:
+                    name = self.fresh(item.text, taken)
                 chosen[item.text] = name
                 taken.append(name)
         text = ""
+        trailing = False
         count = len(production.elements)
         position = -1
-        previous_role = ""
         for item in production.items:
             if item.role != "space":
                 position += 1
+            leading, ending = piece_edges(item)
             if item.role == "space":
-                text += item.text
-                previous_role = "space"
-                continue
-            if item.role == "token":
-                text = _join(text, item.before + item.text + item.after)
-                previous_role = "token"
-                continue
-            if item.role == "binder":
-                text = _join(text, chosen[item.text])
-                previous_role = "binder"
-                continue
-            if item.role == "data":
-                text = _join(text, found.leaves[item.text])
-                previous_role = "data"
-                continue
-            operand = found.operands[item.text]
-            scope = names + tuple(chosen[name] for name in operand.binders)
-            printed = self.print(operand.term, info, item.sort, scope)
-            piece = printed.text
-            outer = (position == 0, position == count - 1)
-            if printed.production and not self.allowed(
-                production, outer, printed.production
-            ):
-                piece = f"({piece})"
-            if previous_role == "operand":
+                piece = item.text
+            elif item.role == "token":
+                piece = item.before + item.text + item.after
+            elif item.role == "binder":
+                piece = chosen[item.text]
+            elif item.role == "data":
+                piece = found.leaves[item.text]
+            else:
+                operand = found.operands[item.text]
+                scope = names + tuple(chosen[name] for name in operand.binders)
+                printed = self.print(operand.term, info, item.sort, scope)
+                piece = printed.text
+                outer = (position == 0, position == count - 1)
+                if printed.production and not self.allowed(
+                    production, outer, printed.production
+                ):
+                    piece = f"({piece})"
+            if trailing and leading:
                 text += " "
-            text = _join(text, piece)
-            previous_role = "operand"
+            text += piece
+            trailing = ending
         return _Printed(text=text, production=production.qualified)
 
     def allowed(
@@ -389,7 +357,11 @@ class _Printer:
                 taken = list(names)
                 fresh: list[str] = []
                 for variable in bound:
-                    name = self.fresh(variable.name, taken)
+                    name = (
+                        f"x{len(taken)}"
+                        if self.level
+                        else self.fresh(variable.name, taken)
+                    )
                     taken.append(name)
                     fresh.append(name)
                 body = self.print(
@@ -403,12 +375,47 @@ class _Printer:
         return _Printed(text=f"{local}({', '.join(parts)})")
 
 
+def binder_levels(template: TemplateNode, holes: frozenset[str]) -> dict[str, int]:
+    """How many binder holes enclose each binder hole of a template.
+
+    Parameters
+    ----------
+    template : TemplateNode
+        A production's template.
+    holes : frozenset[str]
+        Its binder holes.
+
+    Returns
+    -------
+    dict[str, int]
+        For each binder hole, the binder holes of abstractions around it.
+    """
+    found: dict[str, int] = {}
+
+    def visit(node: TemplateNode, outside: int) -> None:
+        if isinstance(node, TemplateApply):
+            for argument in node.args:
+                visit(argument, outside)
+        elif isinstance(node, TemplateAbstraction):
+            inner = outside
+            for name in node.names:
+                if name in holes:
+                    found[name] = inner
+                    inner += 1
+            visit(node.body, inner)
+
+    visit(template, 0)
+    return found
+
+
 def print_term(
     term: Term,
     table: NotationTable,
     syntax: str,
     sort: str,
     context: Sequence[str] = (),
+    *,
+    naming: Literal["fresh", "level"] = "fresh",
 ) -> str:
     """The text of a term in the active notations.
 
@@ -425,6 +432,10 @@ def print_term(
     context : Sequence[str]
         Names of the term's free variables, outermost first. When it is
         not empty the text starts with the quotation context ``x, y ⊢``.
+    naming : Literal["fresh", "level"]
+        ``"fresh"`` names a bound variable by its binder hole, renamed
+        apart from every name in scope; ``"level"`` names it ``x`` followed
+        by its de Bruijn level, as the generated ``Show`` instances do.
 
     Returns
     -------
@@ -432,7 +443,8 @@ def print_term(
         The text, which a quotation reads back to the same term.
     """
     info = table.syntax(syntax)
-    printed = _Printer(table).print(term, info, sort, tuple(context)).text
+    printer = _Printer(table, level=naming == "level")
+    printed = printer.print(term, info, sort, tuple(context)).text
     if context:
         return f"{', '.join(context)} ⊢ {printed}"
     return printed
@@ -457,4 +469,4 @@ def printable_sorts(table: NotationTable) -> frozenset[tuple[str, str]]:
     return frozenset(found)
 
 
-__all__ = ["print_term", "printable_sorts"]
+__all__ = ["binder_levels", "print_term", "printable_sorts"]
