@@ -24,7 +24,7 @@ from quivers.dsl.ast_nodes import (
     ObjectSlash,
 )
 from quivers.monadic.distributive_laws import DistributiveLaw
-from quivers.monadic.typeclasses import Alternative, Applicative, Monad
+from quivers.monadic.typeclasses import Alternative, Applicative, Monad, implements
 
 
 def _wrap_with_effect(type_expr, effect_name: str):
@@ -196,14 +196,14 @@ def class_directed_lifts(
     """
     lifts: list[SchemaDecl] = []
 
-    if isinstance(effect, Applicative):
+    if isinstance(effect, Applicative) and implements(effect, Applicative):
         lifts.append(_make_pure_schema(effect, base_schema))
         lifts.append(_make_apply_schema(effect, base_schema))
 
-    if isinstance(effect, Monad):
+    if isinstance(effect, Monad) and implements(effect, Monad):
         lifts.append(_make_bind_schema(effect, base_schema))
 
-    if isinstance(effect, Alternative):
+    if isinstance(effect, Alternative) and implements(effect, Alternative):
         lifts.append(_make_alt_schema(effect, base_schema))
 
     return tuple(lifts)

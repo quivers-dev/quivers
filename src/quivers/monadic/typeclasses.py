@@ -42,11 +42,25 @@ developed in the forthcoming book [Bumford and Charlow (forthcoming)](<https://w
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
+
+import didactic.api as dx
 
 from quivers.core.morphisms import Morphism
 from quivers.core.morphisms import identity as id_morph
 from quivers.core.objects import SetObject
 from quivers.monadic._function_spaces import _curry, _function_space
+from quivers.monadic.theories import (
+    ThAlternative,
+    ThApplicative,
+    ThFoldable,
+    ThFunctor,
+    ThMonad,
+    ThMonadPlus,
+    ThMonadTrans,
+    ThTraversable,
+    TypeclassTheory,
+)
 
 
 class Functor(ABC):
@@ -285,7 +299,360 @@ class MonadTrans(ABC):
         """``m(A) → T(m)(A)``."""
 
 
+# ---------------------------------------------------------------------------
+# classes as signatures, instances as matching modules
+# ---------------------------------------------------------------------------
+
+type Typeclass = type[Functor] | type[Foldable] | type[MonadTrans]
+"""One of the classes of the hierarchy, or a user class extending one."""
+
+_THEORIES: dict[str, TypeclassTheory] = {
+    "Functor": ThFunctor,
+    "Applicative": ThApplicative,
+    "Monad": ThMonad,
+    "Alternative": ThAlternative,
+    "MonadPlus": ThMonadPlus,
+    "Foldable": ThFoldable,
+    "Traversable": ThTraversable,
+    "MonadTrans": ThMonadTrans,
+}
+
+
+class ClassSignature(dx.Model):
+    """A typeclass read as a signature, as QVR reads ``signature S``.
+
+    A class states operations and laws, as a QVR signature states
+    computations and effect laws; an instance is an object that matches the
+    signature, as a module is. QVR's implicit module parameters and the
+    Python classes therefore share one notion of instance: a match, checked
+    item by item, found by coherent tabled resolution.
+
+    Attributes
+    ----------
+    name : str
+        The class's name.
+    operations : tuple[str, ...]
+        Every operation an instance must implement: the class's own
+        abstract operations and those of every class it extends, sorted.
+    extends : tuple[str, ...]
+        The classes it extends directly.
+    laws : tuple[str, ...]
+        The laws of its theory (`quivers.monadic.theories`), which an
+        instance's operations are expected to satisfy; a match records
+        them as obligations, assumed rather than checked.
+    """
+
+    name: str
+    operations: tuple[str, ...] = ()
+    extends: tuple[str, ...] = ()
+    laws: tuple[str, ...] = ()
+
+
+class InstanceError(ValueError):
+    """A refused match or resolution, with the code QVR uses for the same refusal.
+
+    Parameters
+    ----------
+    code : str
+        ``signature-mismatch``, ``implicit-ambiguous``, or
+        ``implicit-missing``.
+    message : str
+        What was refused, naming the operation, the candidates, or the
+        requirement.
+    """
+
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(f"[{code}] {message}")
+
+
+def signature_of(typeclass: Typeclass) -> ClassSignature:
+    """The signature a typeclass states.
+
+    Parameters
+    ----------
+    typeclass : Typeclass
+        The class.
+
+    Returns
+    -------
+    ClassSignature
+        Its operations, the classes it extends, and its theory's laws.
+    """
+    theory = _THEORIES.get(typeclass.__name__)
+    laws: tuple[str, ...] = ()
+    if theory is not None:
+        laws = tuple(
+            item.name for spec in (theory, *theory.extends) for item in spec.equations
+        )
+    return ClassSignature(
+        name=typeclass.__name__,
+        operations=tuple(sorted(typeclass.__abstractmethods__)),
+        extends=tuple(
+            base.__name__
+            for base in typeclass.__bases__
+            if base is not ABC and issubclass(base, ABC)
+        ),
+        laws=laws,
+    )
+
+
+def implements(candidate: Functor | Foldable | MonadTrans, typeclass: Typeclass) -> bool:
+    """Whether an object matches a typeclass's signature.
+
+    Parameters
+    ----------
+    candidate : Functor | Foldable | MonadTrans
+        The object.
+    typeclass : Typeclass
+        The class.
+
+    Returns
+    -------
+    bool
+        Whether it implements every operation the class states.
+    """
+    return not missing_operations(candidate, typeclass)
+
+
+def missing_operations(
+    candidate: Functor | Foldable | MonadTrans, typeclass: Typeclass
+) -> tuple[str, ...]:
+    """The operations of a class an object does not implement.
+
+    An operation is implemented when the object has a callable of that
+    name that is not the class's own abstract declaration.
+
+    Parameters
+    ----------
+    candidate : Functor | Foldable | MonadTrans
+        The object.
+    typeclass : Typeclass
+        The class.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The missing operations, sorted.
+    """
+    missing: list[str] = []
+    for name in signature_of(typeclass).operations:
+        implementation = getattr(type(candidate), name, None)
+        if implementation is None or getattr(
+            implementation, "__isabstractmethod__", False
+        ):
+            missing.append(name)
+    return tuple(missing)
+
+
+def match_instance(
+    candidate: Functor | Foldable | MonadTrans, typeclass: Typeclass
+) -> ClassSignature:
+    """Check that an object matches a typeclass, as a module matches a signature.
+
+    Parameters
+    ----------
+    candidate : Functor | Foldable | MonadTrans
+        The object.
+    typeclass : Typeclass
+        The class.
+
+    Returns
+    -------
+    ClassSignature
+        The class's signature, whose laws the instance now owes.
+
+    Raises
+    ------
+    InstanceError
+        With code ``signature-mismatch`` naming the first missing
+        operation.
+    """
+    missing = missing_operations(candidate, typeclass)
+    if missing:
+        raise InstanceError(
+            "signature-mismatch",
+            f"{type(candidate).__name__} does not match class {typeclass.__name__}: "
+            f"it implements no operation {missing[0]!r}",
+        )
+    return signature_of(typeclass)
+
+
+type Carrier = str
+"""What an instance is an instance *at*: the name of the structure it acts on."""
+
+type InstanceBuilder = Callable[..., Functor | Foldable | MonadTrans]
+"""Builds an instance from the instances its requirements resolved to."""
+
+
+def _key(typeclass: Typeclass, carrier: Carrier) -> tuple[str, str]:
+    """The table key of a requirement."""
+    return (typeclass.__name__, carrier)
+
+
+class InstanceScope:
+    """Implicit instances, resolved as QVR resolves implicit module parameters.
+
+    A scope holds instances, each matched against its class when it is
+    added, and rules that build an instance from other instances (the
+    counterpart of an implicit functor). `resolve` is coherent (two
+    solutions are an error, never a choice), tabled (a requirement met
+    again while it is being solved has no solution along that path, so a
+    rule that requires itself terminates), and scoped: a scope sees its
+    own instances and those of the scopes it imports.
+
+    Parameters
+    ----------
+    imports : tuple[InstanceScope, ...]
+        The scopes whose instances this one sees.
+    """
+
+    def __init__(self, imports: tuple[InstanceScope, ...] = ()) -> None:
+        self.imports = imports
+        self._instances: list[tuple[str, Typeclass, Carrier, Functor | Foldable | MonadTrans]] = []
+        self._rules: list[
+            tuple[str, Typeclass, Carrier, tuple[tuple[Typeclass, Carrier], ...], InstanceBuilder]
+        ] = []
+
+    def implicit(
+        self,
+        name: str,
+        typeclass: Typeclass,
+        carrier: Carrier,
+        instance: Functor | Foldable | MonadTrans,
+    ) -> None:
+        """Add an instance, after matching it against its class.
+
+        Parameters
+        ----------
+        name : str
+            The instance's name, used in diagnostics.
+        typeclass : Typeclass
+            The class it is an instance of.
+        carrier : Carrier
+            What it is an instance at.
+        instance : Functor | Foldable | MonadTrans
+            The instance.
+
+        Raises
+        ------
+        InstanceError
+            If the instance does not match the class.
+        """
+        match_instance(instance, typeclass)
+        self._instances.append((name, typeclass, carrier, instance))
+
+    def implicit_rule(
+        self,
+        name: str,
+        typeclass: Typeclass,
+        carrier: Carrier,
+        requires: tuple[tuple[Typeclass, Carrier], ...],
+        build: InstanceBuilder,
+    ) -> None:
+        """Add a rule that builds an instance from the instances it requires.
+
+        Parameters
+        ----------
+        name : str
+            The rule's name, used in diagnostics.
+        typeclass : Typeclass
+            The class of the instance it builds.
+        carrier : Carrier
+            What the built instance is an instance at.
+        requires : tuple[tuple[Typeclass, Carrier], ...]
+            The requirements, resolved in the same scope.
+        build : InstanceBuilder
+            Called with the resolved instances, in order.
+        """
+        self._rules.append((name, typeclass, carrier, requires, build))
+
+    def _visible(self) -> tuple[InstanceScope, ...]:
+        seen: list[InstanceScope] = [self]
+        for scope in self.imports:
+            if scope not in seen:
+                seen.append(scope)
+        return tuple(seen)
+
+    def resolve(
+        self, typeclass: Typeclass, carrier: Carrier
+    ) -> Functor | Foldable | MonadTrans:
+        """The unique instance of a class at a carrier.
+
+        Parameters
+        ----------
+        typeclass : Typeclass
+            The class required.
+        carrier : Carrier
+            What the instance must be an instance at.
+
+        Returns
+        -------
+        Functor | Foldable | MonadTrans
+            The instance; one of a class that extends ``typeclass`` also
+            solves the requirement.
+
+        Raises
+        ------
+        InstanceError
+            With code ``implicit-ambiguous`` naming two solutions, or
+            ``implicit-missing`` naming the requirement.
+        """
+        return self._solve(typeclass, carrier, ())
+
+    def _solve(
+        self,
+        typeclass: Typeclass,
+        carrier: Carrier,
+        chain: tuple[tuple[str, str], ...],
+    ) -> Functor | Foldable | MonadTrans:
+        goal = _key(typeclass, carrier)
+        requirement = f"{typeclass.__name__} at {carrier}"
+        solutions: dict[str, Functor | Foldable | MonadTrans] = {}
+        for scope in self._visible():
+            for name, declared, at, instance in scope._instances:
+                if at == carrier and issubclass(declared, typeclass):
+                    solutions.setdefault(name, instance)
+            for name, declared, at, requires, build in scope._rules:
+                if at != carrier or not issubclass(declared, typeclass):
+                    continue
+                if any(_key(need, need_at) in (*chain, goal) for need, need_at in requires):
+                    continue
+                try:
+                    built = build(
+                        *(
+                            self._solve(need, need_at, (*chain, goal))
+                            for need, need_at in requires
+                        )
+                    )
+                except InstanceError as error:
+                    if error.code == "implicit-missing":
+                        continue
+                    raise
+                match_instance(built, typeclass)
+                solutions.setdefault(name, built)
+        if not solutions:
+            raise InstanceError(
+                "implicit-missing", f"no implicit instance matches the requirement {requirement}"
+            )
+        if len(solutions) > 1:
+            first, second = sorted(solutions)[:2]
+            raise InstanceError(
+                "implicit-ambiguous",
+                f"the requirement {requirement} is ambiguous: both {first} and {second} "
+                "match it; resolution never chooses",
+            )
+        return next(iter(solutions.values()))
+
+
 __all__ = [
+    "ClassSignature",
+    "InstanceError",
+    "InstanceScope",
+    "implements",
+    "match_instance",
+    "missing_operations",
+    "signature_of",
     "Functor",
     "Applicative",
     "Monad",
