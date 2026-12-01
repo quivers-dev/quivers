@@ -1030,6 +1030,10 @@ from quivers.qiec.elimination import (
     substitute_locals,
 )
 
+from quivers.qiec.terms import (
+    HoleValue,
+)
+
 __all__ = [
     "WeightedValueCost",
     "WeightedValueProjection",
@@ -1889,4 +1893,7 @@ __all__ += [
     "term_children",
     "validate_structures",
     "walk_term",
+]
+__all__ += [
+    "HoleValue",
 ]
