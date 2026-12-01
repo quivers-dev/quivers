@@ -255,7 +255,11 @@ class ParseTree:
                 for edge in edges
             }
         parent = self._parents.get(vid)
-        if parent is None or self.kind(parent) not in ("exported_decl", "meta_decl"):
+        if parent is None or self.kind(parent) not in (
+            "exported_decl",
+            "meta_decl",
+            "implicit_decl",
+        ):
             return None
         return self.field(parent, "docs")
 

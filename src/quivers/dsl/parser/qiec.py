@@ -71,6 +71,8 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecIndexSort,
     QiecLiteralPattern,
     QiecLocalBinding,
+    QiecModuleBinder,
+    QiecModuleSharing,
     QiecNamePattern,
     QiecNatSort,
     QiecOrPattern,
@@ -389,11 +391,14 @@ def _walk_qiec_statement(t: _Tree, vid: str):
             name=_field_text(t, vid, "name"),
             binders=_walk_telescope_field(t, vid, "binders"),
             parameters=tuple(
-                _walk_value_parameter(t, child) for child in t.fields(vid, "parameters")
+                _walk_value_parameter(t, child)
+                for child in t.fields(vid, "parameters")
+                if t.kind(child) not in _MODULE_PARAMETER_KINDS
             ),
             result_type=_walk_type(t, _required_field(t, vid, "result")),
             effects=_walk_effect_row(t, _required_field(t, vid, "row")),
             body=_walk_computation(t, _required_field(t, vid, "body")),
+            module_parameters=walk_module_binders(t, vid),
             docs=docs,
             line=line,
             col=col,
@@ -1304,8 +1309,67 @@ def _walk_weighted_total(
     )
 
 
+_MODULE_PARAMETER_KINDS = frozenset(
+    {"qiec_module_parameter", "qiec_implicit_module_parameter"}
+)
+
+
+def walk_module_binders(t: _Tree, vid: str) -> tuple[QiecModuleBinder, ...]:
+    """Walk the module parameters among a declaration's parameters.
+
+    Parameters
+    ----------
+    t : _Tree
+        The tree.
+    vid : str
+        The declaration.
+
+    Returns
+    -------
+    tuple[QiecModuleBinder, ...]
+        Each module parameter, with its position among all parameters.
+
+    Raises
+    ------
+    ParseError
+        If a module parameter lacks its name or signature.
+    """
+    binders: list[QiecModuleBinder] = []
+    for position, child in enumerate(t.fields(vid, "parameters")):
+        if t.kind(child) not in _MODULE_PARAMETER_KINDS:
+            continue
+        line, col = t.line_col(child)
+        signature = _required_field(t, child, "signature")
+        binders.append(
+            QiecModuleBinder(
+                name=_field_text(t, child, "name"),
+                signature=_field_text(t, signature, "base"),
+                constraints=tuple(
+                    QiecModuleSharing(
+                        name=_field_text(t, item, "name"),
+                        type_expr=_walk_type(t, _required_field(t, item, "type")),
+                        line=t.line_col(item)[0],
+                        col=t.line_col(item)[1],
+                    )
+                    for item in t.fields(signature, "constraints")
+                ),
+                implicit=t.kind(child) == "qiec_implicit_module_parameter",
+                position=position,
+                line=line,
+                col=col,
+            )
+        )
+    return tuple(binders)
+
+
 def _walk_value_parameter(t: _Tree, vid: str) -> QiecValueParameter:
     line, col = t.line_col(vid)
+    if t.kind(vid) in _MODULE_PARAMETER_KINDS:
+        raise ParseError(
+            f"line {line}, col {col}: a module parameter belongs to a computation "
+            "(`define`), which static interpretation specializes at each module "
+            "argument"
+        )
     return QiecValueParameter(
         name=_field_text(t, vid, "name"),
         type_expr=_walk_type(t, _required_field(t, vid, "type")),

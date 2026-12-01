@@ -512,6 +512,57 @@ class QiecValueParameter(dx.Model):
     col: int = 0
 
 
+class QiecModuleSharing(dx.Model):
+    """``with family T = U`` on a module parameter's signature.
+
+    Parameters
+    ----------
+    name
+        The family item of the signature.
+    type_expr
+        The type it equals.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    """
+
+    name: str
+    type_expr: QiecTypeExpr
+    line: int = 0
+    col: int = 0
+
+
+class QiecModuleBinder(dx.Model):
+    """A module parameter of a computation.
+
+    Parameters
+    ----------
+    name
+        The parameter's name.
+    signature
+        The signature's name, as name resolution reads it.
+    constraints
+        Its ``with family`` constraints.
+    implicit
+        Whether calls leave the argument to instance resolution.
+    position
+        Its index among all the computation's parameters.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    """
+
+    name: str
+    signature: str
+    constraints: tuple[QiecModuleSharing, ...] = ()
+    implicit: bool = False
+    position: int = 0
+    line: int = 0
+    col: int = 0
+
+
 class QiecFamilyConstructor(dx.Model):
     """A GADT constructor with a local telescope and refined result."""
 
@@ -1871,6 +1922,11 @@ class QiecComputationDecl(Statement):
     locals
         The local definitions of its ``where`` block, which its body and
         each other may call and use as function values.
+    module_parameters
+        Its module parameters (``module D : S`` and ``{module D : S}``),
+        each with its position among all parameters. Static interpretation
+        specializes the computation at every module argument and removes
+        them, so no compiled computation has one.
     """
 
     name: str
@@ -1884,6 +1940,7 @@ class QiecComputationDecl(Statement):
     col: int = 0
     kind: Literal["computation_decl"] = "computation_decl"
     locals: tuple[QiecComputationDecl, ...] = ()
+    module_parameters: tuple[QiecModuleBinder, ...] = ()
 
 
 class QiecInterpretationClause(dx.Model):
@@ -2188,6 +2245,8 @@ __all__ = [
     "QiecBinder",
     "QiecTypeBinder",
     "QiecIndexBinder",
+    "QiecModuleBinder",
+    "QiecModuleSharing",
     "QiecEffectBinder",
     "QiecIndexConstructor",
     "QiecTypeExpr",
