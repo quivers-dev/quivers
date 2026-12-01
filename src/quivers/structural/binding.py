@@ -409,6 +409,26 @@ def strengthen(term: Term, drop: frozenset[int], signature: Signature) -> Term |
     return rename(term, targets, signature, shift=kept)
 
 
+def level_name(level: int) -> str:
+    """The canonical name of the variable bound at a de Bruijn level.
+
+    Naming every bound variable by its level (the number of binders
+    outside it) makes alpha-equivalent named terms identical, which is how
+    a deduction's ``binders`` identify alpha-equivalent logical forms.
+
+    Parameters
+    ----------
+    level : int
+        The level, counted from the outermost binder.
+
+    Returns
+    -------
+    str
+        ``#v<level>``, which no source name can spell.
+    """
+    return f"#v{level}"
+
+
 # ---------------------------------------------------------------------------
 # equality, hashing, ordering
 
@@ -1346,6 +1366,7 @@ __all__ = [
     "free_variables",
     "from_named",
     "instantiate",
+    "level_name",
     "rebuild",
     "rename",
     "render",

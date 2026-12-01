@@ -184,7 +184,8 @@ def test_nuts_program_is_well_shaped():
 def test_binders_alpha_rename_lexicon_lfs():
     """A ``binders`` block + bound-variable pre-pass should let
     lexicon LFs use lambda terms with un-declared variable names;
-    each occurrence becomes a fresh canonical symbol."""
+    each bound variable is renamed to the canonical name of its de
+    Bruijn level, so alpha-equivalent forms are one term."""
     src = """
     object Term : FinSet 4
     deduction LamTest : Term -> Term [semiring=LogProb, start=S]
@@ -193,25 +194,18 @@ def test_binders_alpha_rename_lexicon_lfs():
         rule bwd_app : span(I, K, Y, A), span(K, J, Bwd(X, Y), F) |- span(I, J, X, App(F, A))
         lexicon
             "barks" : Bwd(S, NP) = Lam(x, App(bark, Var(x)))
-            "walks" : Bwd(S, NP) = Lam(x, App(walk, Var(x)))
+            "yaps" : Bwd(S, NP) = Lam(y, App(bark, Var(y)))
+            "walks" : Bwd(S, NP) = Lam(x, Lam(y, App(walk, Var(x))))
     """
     mod = parse(textwrap.dedent(src))
     prog = Compiler(mod).compile()
     ded = prog.deductions["LamTest"]
-    items = list(ded(["barks", "walks"]).chart.items())
-    lfs = [it[4] for it in (k for k, _ in items)]
-    # Each lexicon entry's bound var should be a *distinct*
-    # canonical name despite both using ``x`` in source.
-    canon_per_lex = []
-    for lf in lfs:
-        # lf is ("Lam", ("var", canon),
-        #        ("App", ..., ("Var", ("var", canon))))
-        assert lf[0] == "Lam"
-        assert lf[1][0] == "var"
-        canon_per_lex.append(lf[1][1])
-    assert canon_per_lex[0] != canon_per_lex[1], (
-        f"binders failed to alpha-rename: both entries got {canon_per_lex[0]!r}"
-    )
+    items = {k[1]: k[4] for k, _ in ded(["barks", "yaps", "walks"]).chart.items()}
+    barks, yaps, walks = (items[i] for i in (0, 1, 2))
+    assert barks == yaps, "alpha-equivalent forms must be one term"
+    assert barks[1] == ("var", "#v0")
+    assert walks[1] == ("var", "#v0") and walks[2][1] == ("var", "#v1")
+    assert walks[2][2][2] == ("Var", ("var", "#v0"))
 
 
 def test_compose_chains_deduction_systems():

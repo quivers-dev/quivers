@@ -67,6 +67,7 @@ from quivers.dsl.compiler._options import (
     get_option_int,
     get_option_name,
 )
+from quivers.structural.binding import level_name
 from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.compiler.programs import _ProgramsMixin
 from quivers.stochastic.agenda import (
@@ -1173,37 +1174,32 @@ class _DeductionsMixin:
             globals_[LET_BOUND_VARIABLES_KEY] = frozenset(bound_var_names)
             # The LF compiler treats binder-applied terms specially:
             # the first argument of any constructor listed in
-            # ``binders`` is the bound variable. We alpha-rename it
-            # to a fresh canonical symbol per term construction so
-            # the chart's structural identity collapses
-            # alpha-equivalent terms. Implementation lives in
-            # `_normalise_binders` below; the lexicon LF value
-            # is the post-normalised tree.
-            fresh_counter = {"n": 0}
+            # ``binders`` is the bound variable. It is renamed to the
+            # canonical name of its de Bruijn level
+            # (`quivers.structural.binding.level_name`), so
+            # alpha-equivalent logical forms are one term and the chart
+            # identifies them.
 
-            def _fresh() -> str:
-                fresh_counter["n"] += 1
-                return f"#v{fresh_counter['n']}"
-
-            def _normalise_binders(term, env: dict):
-                # Apply alpha-renaming of bound variables to fresh
-                # canonical symbols. ``env`` maps original variable
-                # names to their canonical replacements; tagged
-                # variable references are substituted. Tagged
-                # constants are never rewritten.
+            def _normalise_binders(term, env: dict, depth: int = 0):
+                # Rename bound variables to the canonical names of their
+                # levels. ``env`` maps source variable names to canonical
+                # names; tagged variable references are substituted and
+                # tagged constants are never rewritten.
                 if isinstance(term, tuple) and term:
                     head = term[0]
                     if head in binders_set and len(term) >= 3:
-                        var_term = term[1]
-                        var_name = variable_name(var_term)
+                        var_name = variable_name(term[1])
                         if var_name is None:
-                            # Malformed binder; pass through.
-                            return tuple(_normalise_binders(x, env) for x in term)
-                        canonical = _fresh()
+                            raise CompileError(
+                                f"binder {head!r} takes a variable name as its "
+                                "first argument"
+                            )
+                        canonical = level_name(depth)
                         new_env = dict(env)
                         new_env[var_name] = canonical
                         body_norm = tuple(
-                            _normalise_binders(x, new_env) for x in term[2:]
+                            _normalise_binders(x, new_env, depth + 1)
+                            for x in term[2:]
                         )
                         return (head, variable_term(canonical), *body_norm)
                     name = variable_name(term)
@@ -1215,7 +1211,7 @@ class _DeductionsMixin:
                         raise CompileError(
                             f"logical form has unbound variable {name!r}"
                         )
-                    return tuple(_normalise_binders(x, env) for x in term)
+                    return tuple(_normalise_binders(x, env, depth) for x in term)
                 return term
 
             for entry in decl.lexicon:
