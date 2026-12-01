@@ -63,6 +63,14 @@ define index_copies(indices : Seq[SynBinder], operands : Seq[String]) : Seq[SynB
             let both <- seq_append[SynBinder](here, rest)
             return both
 
+#! The value parameters of a derived instance: an instance function for each
+#! type parameter of the family, then one operand per name.
+define instance_header(method : String, arity : Int, result : SynType, family : String, parameters : Seq[SynBinder], indices : Seq[SynBinder], operands : Seq[String]) : Seq[SynParam] !{} =
+    let functions <- instance_parameters(method, arity, result, parameters)
+    let values <- operand_parameters(family, parameters, indices, operands)
+    let all <- seq_append[SynParam](functions, values)
+    return all
+
 define operand_parameters(family : String, parameters : Seq[SynBinder], indices : Seq[SynBinder], operands : Seq[String]) : Seq[SynParam] !{} =
     case operands
         SeqNil =>
@@ -100,15 +108,16 @@ define Eq(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
         Desc(family, parameters, indices, constructors) =>
             let operands = SeqCons("x", SeqCons("y", SeqNil))
             let binders <- operand_binders(parameters, indices, operands)
-            let params <- operand_parameters(family, parameters, indices, operands)
+            let params <- instance_header("eq", 2, TypeName("Bool"), family, parameters, indices, operands)
+            let names <- type_parameter_names(parameters)
             let count <- seq_length[CtorDesc](constructors)
-            let branches <- eq_branches(instances, constructors, count)
+            let branches <- eq_branches(instances, names, constructors, count)
             let name <- instance_name(family, "eq")
-            let main : SynDecl = DeclComputation(name, binders, params, TypeName("Bool"), SeqNil, CompMatch(ValueVar("x"), branches))
+            let main : SynDecl = DeclComputation(name, binders, params, TypeName("Bool"), RowClosed(SeqNil), CompMatch(ValueVar("x"), branches))
             let builtins <- builtin_instances("eq", d)
             return SeqCons(main, builtins)
 
-define eq_branches(instances : Seq[String], constructors : Seq[CtorDesc], count : Int) : Seq[SynBranch] !{refusal} =
+define eq_branches(instances : Seq[String], names : Seq[String], constructors : Seq[CtorDesc], count : Int) : Seq[SynBranch] !{refusal} =
     case constructors
         SeqNil =>
             return SeqNil
@@ -119,18 +128,18 @@ define eq_branches(instances : Seq[String], constructors : Seq[CtorDesc], count 
             let py <- constructor_pattern(name, telescope, "_cy", ys)
             let txs <- branch_field_types(telescope, "_cx", fields)
             let tys <- branch_field_types(telescope, "_cy", fields)
-            let compare <- eq_fields(instances, name, fields, xs, ys, txs, tys)
+            let compare <- eq_fields(instances, names, name, fields, xs, ys, txs, tys)
             let inner <- second_branches(Branch(py, compare), count, CompReturn(ValueBool(false)))
-            let rest <- eq_branches(instances, tail, count)
+            let rest <- eq_branches(instances, names, tail, count)
             return SeqCons(Branch(px, CompMatch(ValueVar("y"), inner)), rest)
 
-define eq_fields(instances : Seq[String], owner : String, fields : Seq[FieldDesc], xs : Seq[String], ys : Seq[String], txs : Seq[SynType], tys : Seq[SynType]) : SynComp !{refusal} =
+define eq_fields(instances : Seq[String], names : Seq[String], owner : String, fields : Seq[FieldDesc], xs : Seq[String], ys : Seq[String], txs : Seq[SynType], tys : Seq[SynType]) : SynComp !{refusal} =
     case (fields, xs, ys, txs, tys)
         (SeqCons(FieldDesc(field, _, _), ftail), SeqCons(x, xtail), SeqCons(y, ytail), SeqCons(tx, txtail), SeqCons(ty, tytail)) =>
-            let rest <- eq_fields(instances, owner, ftail, xtail, ytail, txtail, tytail)
+            let rest <- eq_fields(instances, names, owner, ftail, xtail, ytail, txtail, tytail)
             let result = "same_" + x
             let then = CompIf(ValueVar(result), rest, CompReturn(ValueBool(false)))
-            let comparison <- apply_instance(instances, "eq", owner, field, SeqCons(tx, SeqCons(ty, SeqNil)), SeqCons(ValueVar(x), SeqCons(ValueVar(y), SeqNil)), result, then)
+            let comparison <- apply_instance(instances, "eq", 2, names, owner, field, SeqCons(tx, SeqCons(ty, SeqNil)), SeqCons(ValueVar(x), SeqCons(ValueVar(y), SeqNil)), result, then)
             return comparison
         _ =>
             return CompReturn(ValueBool(true))
@@ -149,17 +158,18 @@ define Ord(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
             let index_name <- instance_name(family, "constructor_index")
             let operands = SeqCons("x", SeqCons("y", SeqNil))
             let binders <- operand_binders(parameters, indices, operands)
-            let params <- operand_parameters(family, parameters, indices, operands)
+            let params <- instance_header("ord", 2, TypeName("Int"), family, parameters, indices, operands)
+            let names <- type_parameter_names(parameters)
             let tx <- operand_type(family, parameters, indices, "x")
             let ty <- operand_type(family, parameters, indices, "y")
             let sx <- instance_statics(SeqCons(tx, SeqNil))
             let sy <- instance_statics(SeqCons(ty, SeqNil))
             let count <- seq_length[CtorDesc](constructors)
-            let branches <- ord_branches(instances, constructors, count)
+            let branches <- ord_branches(instances, names, constructors, count)
             let differ = CompReturn(ValueCall("select", SeqCons(ValueBinary("<", ValueVar("index_x"), ValueVar("index_y")), SeqCons(ValueInt(-1), SeqCons(ValueInt(1), SeqNil)))))
             let body = CompBind("index_x", CompCall(index_name, sx, SeqCons(ValueVar("x"), SeqNil)), CompBind("index_y", CompCall(index_name, sy, SeqCons(ValueVar("y"), SeqNil)), CompIf(ValueBinary("!=", ValueVar("index_x"), ValueVar("index_y")), differ, CompMatch(ValueVar("x"), branches))))
             let name <- instance_name(family, "ord")
-            let main : SynDecl = DeclComputation(name, binders, params, TypeName("Int"), SeqNil, body)
+            let main : SynDecl = DeclComputation(name, binders, params, TypeName("Int"), RowClosed(SeqNil), body)
             let builtins <- builtin_instances("ord", d)
             return SeqCons(index, SeqCons(main, builtins))
 
@@ -173,7 +183,7 @@ define constructor_index_decl(d : Desc) : SynDecl !{} =
             let params <- operand_parameters(family, parameters, indices, operands)
             let branches <- index_branches(constructors, 0)
             let name <- instance_name(family, "constructor_index")
-            return DeclComputation(name, binders, params, TypeName("Int"), SeqNil, CompMatch(ValueVar("x"), branches))
+            return DeclComputation(name, binders, params, TypeName("Int"), RowClosed(SeqNil), CompMatch(ValueVar("x"), branches))
 
 define index_branches(constructors : Seq[CtorDesc], position : Int) : Seq[SynBranch] !{} =
     case constructors
@@ -192,7 +202,7 @@ define field_wildcards(fields : Seq[FieldDesc]) : Seq[SynPattern] !{} =
             let rest <- field_wildcards(tail)
             return SeqCons(PatternWildcard, rest)
 
-define ord_branches(instances : Seq[String], constructors : Seq[CtorDesc], count : Int) : Seq[SynBranch] !{refusal} =
+define ord_branches(instances : Seq[String], names : Seq[String], constructors : Seq[CtorDesc], count : Int) : Seq[SynBranch] !{refusal} =
     case constructors
         SeqNil =>
             return SeqNil
@@ -203,18 +213,18 @@ define ord_branches(instances : Seq[String], constructors : Seq[CtorDesc], count
             let py <- constructor_pattern(name, telescope, "_cy", ys)
             let txs <- branch_field_types(telescope, "_cx", fields)
             let tys <- branch_field_types(telescope, "_cy", fields)
-            let compare <- ord_fields(instances, name, fields, xs, ys, txs, tys)
+            let compare <- ord_fields(instances, names, name, fields, xs, ys, txs, tys)
             let inner <- second_branches(Branch(py, compare), count, CompReturn(ValueInt(0)))
-            let rest <- ord_branches(instances, tail, count)
+            let rest <- ord_branches(instances, names, tail, count)
             return SeqCons(Branch(px, CompMatch(ValueVar("y"), inner)), rest)
 
-define ord_fields(instances : Seq[String], owner : String, fields : Seq[FieldDesc], xs : Seq[String], ys : Seq[String], txs : Seq[SynType], tys : Seq[SynType]) : SynComp !{refusal} =
+define ord_fields(instances : Seq[String], names : Seq[String], owner : String, fields : Seq[FieldDesc], xs : Seq[String], ys : Seq[String], txs : Seq[SynType], tys : Seq[SynType]) : SynComp !{refusal} =
     case (fields, xs, ys, txs, tys)
         (SeqCons(FieldDesc(field, _, _), ftail), SeqCons(x, xtail), SeqCons(y, ytail), SeqCons(tx, txtail), SeqCons(ty, tytail)) =>
-            let rest <- ord_fields(instances, owner, ftail, xtail, ytail, txtail, tytail)
+            let rest <- ord_fields(instances, names, owner, ftail, xtail, ytail, txtail, tytail)
             let result = "order_" + x
             let then = CompIf(ValueBinary("!=", ValueVar(result), ValueInt(0)), CompReturn(ValueVar(result)), rest)
-            let comparison <- apply_instance(instances, "ord", owner, field, SeqCons(tx, SeqCons(ty, SeqNil)), SeqCons(ValueVar(x), SeqCons(ValueVar(y), SeqNil)), result, then)
+            let comparison <- apply_instance(instances, "ord", 2, names, owner, field, SeqCons(tx, SeqCons(ty, SeqNil)), SeqCons(ValueVar(x), SeqCons(ValueVar(y), SeqNil)), result, then)
             return comparison
         _ =>
             return CompReturn(ValueInt(0))
@@ -231,14 +241,15 @@ define Hash(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
         Desc(family, parameters, indices, constructors) =>
             let operands = SeqCons("x", SeqNil)
             let binders <- operand_binders(parameters, indices, operands)
-            let params <- operand_parameters(family, parameters, indices, operands)
-            let branches <- hash_branches(instances, constructors, 0)
+            let params <- instance_header("hash", 1, TypeName("Int"), family, parameters, indices, operands)
+            let names <- type_parameter_names(parameters)
+            let branches <- hash_branches(instances, names, constructors, 0)
             let name <- instance_name(family, "hash")
-            let main : SynDecl = DeclComputation(name, binders, params, TypeName("Int"), SeqNil, CompMatch(ValueVar("x"), branches))
+            let main : SynDecl = DeclComputation(name, binders, params, TypeName("Int"), RowClosed(SeqNil), CompMatch(ValueVar("x"), branches))
             let builtins <- builtin_instances("hash", d)
             return SeqCons(main, builtins)
 
-define hash_branches(instances : Seq[String], constructors : Seq[CtorDesc], position : Int) : Seq[SynBranch] !{refusal} =
+define hash_branches(instances : Seq[String], names : Seq[String], constructors : Seq[CtorDesc], position : Int) : Seq[SynBranch] !{refusal} =
     case constructors
         SeqNil =>
             return SeqNil
@@ -246,17 +257,17 @@ define hash_branches(instances : Seq[String], constructors : Seq[CtorDesc], posi
             let xs <- field_locals("x", fields)
             let px <- constructor_pattern(name, telescope, "_cx", xs)
             let txs <- branch_field_types(telescope, "_cx", fields)
-            let body <- hash_fields(instances, name, fields, xs, txs, ValueInt(position))
-            let rest <- hash_branches(instances, tail, position + 1)
+            let body <- hash_fields(instances, names, name, fields, xs, txs, ValueInt(position))
+            let rest <- hash_branches(instances, names, tail, position + 1)
             return SeqCons(Branch(px, body), rest)
 
-define hash_fields(instances : Seq[String], owner : String, fields : Seq[FieldDesc], xs : Seq[String], txs : Seq[SynType], accumulated : SynValue) : SynComp !{refusal} =
+define hash_fields(instances : Seq[String], names : Seq[String], owner : String, fields : Seq[FieldDesc], xs : Seq[String], txs : Seq[SynType], accumulated : SynValue) : SynComp !{refusal} =
     case (fields, xs, txs)
         (SeqCons(FieldDesc(field, _, _), ftail), SeqCons(x, xtail), SeqCons(tx, txtail)) =>
             let result = "hash_" + x
             let combined = ValueBinary("%", ValueBinary("+", ValueBinary("*", accumulated, ValueInt(31)), ValueVar(result)), ValueInt(2147483647))
-            let rest <- hash_fields(instances, owner, ftail, xtail, txtail, combined)
-            let hashed <- apply_instance(instances, "hash", owner, field, SeqCons(tx, SeqNil), SeqCons(ValueVar(x), SeqNil), result, rest)
+            let rest <- hash_fields(instances, names, owner, ftail, xtail, txtail, combined)
+            let hashed <- apply_instance(instances, "hash", 1, names, owner, field, SeqCons(tx, SeqNil), SeqCons(ValueVar(x), SeqNil), result, rest)
             return hashed
         _ =>
             return CompReturn(accumulated)
@@ -272,14 +283,15 @@ define Show(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
         Desc(family, parameters, indices, constructors) =>
             let operands = SeqCons("x", SeqNil)
             let binders <- operand_binders(parameters, indices, operands)
-            let params <- operand_parameters(family, parameters, indices, operands)
-            let branches <- show_branches(instances, constructors)
+            let params <- instance_header("show", 1, TypeName("String"), family, parameters, indices, operands)
+            let names <- type_parameter_names(parameters)
+            let branches <- show_branches(instances, names, constructors)
             let name <- instance_name(family, "show")
-            let main : SynDecl = DeclComputation(name, binders, params, TypeName("String"), SeqNil, CompMatch(ValueVar("x"), branches))
+            let main : SynDecl = DeclComputation(name, binders, params, TypeName("String"), RowClosed(SeqNil), CompMatch(ValueVar("x"), branches))
             let builtins <- builtin_instances("show", d)
             return SeqCons(main, builtins)
 
-define show_branches(instances : Seq[String], constructors : Seq[CtorDesc]) : Seq[SynBranch] !{refusal} =
+define show_branches(instances : Seq[String], names : Seq[String], constructors : Seq[CtorDesc]) : Seq[SynBranch] !{refusal} =
     case constructors
         SeqNil =>
             return SeqNil
@@ -288,21 +300,21 @@ define show_branches(instances : Seq[String], constructors : Seq[CtorDesc]) : Se
             let px <- constructor_pattern(name, telescope, "_cx", xs)
             let txs <- branch_field_types(telescope, "_cx", fields)
             let count <- seq_length[FieldDesc](fields)
-            let shown <- show_fields(instances, name, fields, xs, txs, ValueString(name + "("), true)
-            let rest <- show_branches(instances, tail)
+            let shown <- show_fields(instances, names, name, fields, xs, txs, ValueString(name + "("), true)
+            let rest <- show_branches(instances, names, tail)
             if count == 0 then
                 return SeqCons(Branch(px, CompReturn(ValueString(name))), rest)
             else
                 return SeqCons(Branch(px, shown), rest)
 
-define show_fields(instances : Seq[String], owner : String, fields : Seq[FieldDesc], xs : Seq[String], txs : Seq[SynType], accumulated : SynValue, first : Bool) : SynComp !{refusal} =
+define show_fields(instances : Seq[String], names : Seq[String], owner : String, fields : Seq[FieldDesc], xs : Seq[String], txs : Seq[SynType], accumulated : SynValue, first : Bool) : SynComp !{refusal} =
     case (fields, xs, txs)
         (SeqCons(FieldDesc(field, _, _), ftail), SeqCons(x, xtail), SeqCons(tx, txtail)) =>
             let result = "shown_" + x
             let separated <- show_separator(accumulated, first)
             let extended = ValueBinary("+", separated, ValueVar(result))
-            let rest <- show_fields(instances, owner, ftail, xtail, txtail, extended, false)
-            let shown <- apply_instance(instances, "show", owner, field, SeqCons(tx, SeqNil), SeqCons(ValueVar(x), SeqNil), result, rest)
+            let rest <- show_fields(instances, names, owner, ftail, xtail, txtail, extended, false)
+            let shown <- apply_instance(instances, "show", 1, names, owner, field, SeqCons(tx, SeqNil), SeqCons(ValueVar(x), SeqNil), result, rest)
             return shown
         _ =>
             return CompReturn(ValueBinary("+", accumulated, ValueString(")")))
@@ -336,7 +348,7 @@ define Quote(d : Desc, instances : Seq[String], target : SynType, q : Morph) : S
                     let params <- operand_parameters(family, parameters, indices, operands)
                     let name <- instance_name(family, "quote")
                     let branches <- quote_branches(name, constructors, clauses)
-                    let main : SynDecl = DeclComputation(name, binders, params, target, SeqNil, CompMatch(ValueVar("x"), branches))
+                    let main : SynDecl = DeclComputation(name, binders, params, target, RowClosed(SeqNil), CompMatch(ValueVar("x"), branches))
                     return SeqCons(main, SeqNil)
 
 #! The clause names that are not constructor names, as at most one name.
@@ -399,5 +411,417 @@ define quote_fields(quote : String, fields : Seq[FieldDesc], xs : Seq[String], t
                     return CompBind(field, CompCall(quote, statics, SeqCons(ValueVar(x), SeqNil)), rest)
                 _ =>
                     return CompLet(field, ValueVar(x), rest)
+        _ =>
+            return body
+
+# ----------------------------------------------------------------------
+# shared by Map, Traverse, and Fold
+# ----------------------------------------------------------------------
+
+#! Whether a type mentions a name, as a type or as an index variable.
+define type_mentions(t : SynType, name : String) : Bool !{} =
+    case t
+        TypeName(head) =>
+            return head == name
+        TypeApply(_, statics, indices) =>
+            let in_statics <- statics_mention(statics, name)
+            let in_indices <- indices_mention(indices, name)
+            return in_statics || in_indices
+        TypeProduct(components) =>
+            let found <- types_mention(components, name)
+            return found
+        TypeFunction(parameter, result) =>
+            let left <- type_mentions(parameter, name)
+            let right <- type_mentions(result, name)
+            return left || right
+        TypeEffectful(parameter, result, _) =>
+            let left <- type_mentions(parameter, name)
+            let right <- type_mentions(result, name)
+            return left || right
+
+define types_mention(ts : Seq[SynType], name : String) : Bool !{} =
+    case ts
+        SeqNil =>
+            return false
+        SeqCons(t, tail) =>
+            let here <- type_mentions(t, name)
+            if here then
+                return true
+            else
+                let rest <- types_mention(tail, name)
+                return rest
+
+define statics_mention(ss : Seq[SynStatic], name : String) : Bool !{} =
+    case ss
+        SeqNil =>
+            return false
+        SeqCons(StaticType(t), tail) =>
+            let here <- type_mentions(t, name)
+            let rest <- statics_mention(tail, name)
+            return here || rest
+        SeqCons(StaticIndex(i), tail) =>
+            let here <- index_mentions(i, name)
+            let rest <- statics_mention(tail, name)
+            return here || rest
+
+define index_mentions(i : SynIndex, name : String) : Bool !{} =
+    case i
+        IndexName(n) =>
+            return n == name
+        IndexLiteral(_) =>
+            return false
+        IndexApply(_, arguments) =>
+            let found <- indices_mention(arguments, name)
+            return found
+        IndexShape(dimensions) =>
+            let found <- indices_mention(dimensions, name)
+            return found
+
+define indices_mention(is : Seq[SynIndex], name : String) : Bool !{} =
+    case is
+        SeqNil =>
+            return false
+        SeqCons(i, tail) =>
+            let here <- index_mentions(i, name)
+            let rest <- indices_mention(tail, name)
+            return here || rest
+
+#! Whether a type mentions any of the names.
+define type_mentions_any(t : SynType, names : Seq[String]) : Bool !{} =
+    case names
+        SeqNil =>
+            return false
+        SeqCons(name, tail) =>
+            let here <- type_mentions(t, name)
+            if here then
+                return true
+            else
+                let rest <- type_mentions_any(t, tail)
+                return rest
+
+#! A type binder name not among the given names: the base, extended by
+#! underscores until it is fresh.
+define fresh_type_name(base : String, taken : Seq[String]) : String !{} =
+    let used <- seq_contains(taken, base)
+    if used then
+        let fresh <- fresh_type_name(base + "_", taken)
+        return fresh
+    else
+        return base
+
+#! The family's last type parameter, which Map and Traverse act on.
+define last_type_parameter(family : String, parameters : Seq[SynBinder]) : String !{refusal} =
+    let names <- type_parameter_names(parameters)
+    let reversed <- reverse_strings(names, (SeqNil : Seq[String]))
+    case reversed
+        SeqCons(last, _) =>
+            return last
+        SeqNil =>
+            let refused <- refuse[String]("family " + family + " has no type parameter to map over")
+            return refused
+
+define reverse_strings(xs : Seq[String], done : Seq[String]) : Seq[String] !{} =
+    case xs
+        SeqNil =>
+            return done
+        SeqCons(x, tail) =>
+            let rest <- reverse_strings(tail, (SeqCons(x, done) : Seq[String]))
+            return rest
+
+#! The family's parameters with one type parameter renamed.
+define rename_parameter(parameters : Seq[SynBinder], old : String, new : String) : Seq[SynBinder] !{} =
+    case parameters
+        SeqNil =>
+            return SeqNil
+        SeqCons(BindType(name), tail) =>
+            let rest <- rename_parameter(tail, old, new)
+            if name == old then
+                return SeqCons(BindType(new), rest)
+            else
+                return SeqCons(BindType(name), rest)
+        SeqCons(binder, tail) =>
+            let rest <- rename_parameter(tail, old, new)
+            return SeqCons(binder, rest)
+
+#! The static arguments of a recursive or functorial call at a field type,
+#! with one extra type inserted after the field type's own type arguments.
+define mapped_statics(t : SynType, extra : String) : Seq[SynStatic] !{} =
+    let statics <- type_statics(t)
+    let indices <- type_indices(t)
+    let index_part <- index_statics(indices)
+    let with_extra <- seq_append[SynStatic](statics, SeqCons(StaticType(TypeName(extra)), SeqNil))
+    let all <- seq_append[SynStatic](with_extra, index_part)
+    return all
+
+#! The constructor value a map or traversal returns: the constructor at the
+#! image parameters and its renamed telescope, applied to the image fields.
+define image_value(family : String, image_parameters : Seq[SynBinder], name : String, telescope : Seq[SynBinder], results : Seq[SynIndex], locals : Seq[String]) : SynValue !{} =
+    let olds <- binder_names(telescope, "")
+    let news <- binder_names(telescope, "_cx")
+    let renamed_telescope <- renamed_binders(telescope, "_cx")
+    let parameter_statics <- binder_statics(image_parameters)
+    let telescope_statics <- binder_statics(renamed_telescope)
+    let statics <- seq_append[SynStatic](parameter_statics, telescope_statics)
+    let renamed_results <- rename_indices(results, olds, news)
+    let result_type <- family_type(family, image_parameters, renamed_results)
+    let fields <- vars(locals)
+    return ValueConstruct(name, statics, fields, result_type)
+
+# ----------------------------------------------------------------------
+# Map: the functor action on the last type parameter, `F.map(f, x)`
+# ----------------------------------------------------------------------
+
+#! Derive the functor action on the family's last type parameter `A`:
+#! `F.map[.., A, A_to](f : A -> A_to, x : F[.., A]) : F[.., A_to]` applies `f`
+#! to every field of type `A`, maps recursive fields, and maps a field of
+#! another family whose last type argument is `A` with that family's map.
+define Map(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
+    let declaration <- mapping(d, instances, "map", false)
+    return SeqCons(declaration, SeqNil)
+
+#! Derive the effectful traversal: `F.traverse(f : A -> A_to !{| rho}, x)`
+#! maps like `Map`, running `f` on the fields in order and passing on
+#! whatever effects `f` performs.
+define Traverse(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
+    let declaration <- mapping(d, instances, "traverse", true)
+    return SeqCons(declaration, SeqNil)
+
+define mapping(d : Desc, instances : Seq[String], method : String, effectful : Bool) : SynDecl !{refusal} =
+    case d
+        Desc(family, parameters, indices, constructors) =>
+            let source <- last_type_parameter(family, parameters)
+            let names <- binder_names(parameters, "")
+            let target <- fresh_type_name(source + "_to", names)
+            let ix <- renamed_binders(indices, "_ix")
+            let terms <- binder_indices(ix)
+            let source_type <- family_type(family, parameters, terms)
+            let image_parameters <- rename_parameter(parameters, source, target)
+            let target_type <- family_type(family, image_parameters, terms)
+            let with_target <- seq_append[SynBinder](parameters, SeqCons(BindType(target), SeqNil))
+            let binders <- seq_append[SynBinder](with_target, ix)
+            let row <- mapping_row(effectful)
+            let function_type <- mapping_function_type(source, target, effectful)
+            let params = SeqCons(Param("f", function_type), SeqCons(Param("x", source_type), SeqNil))
+            let name <- instance_name(family, method)
+            let branches <- mapping_branches(instances, method, family, image_parameters, source, target, constructors)
+            let motive_binders <- renamed_binders(indices, "_im")
+            let motive_terms <- binder_indices(motive_binders)
+            let motive_type <- family_type(family, image_parameters, motive_terms)
+            let body <- dependent_case(ValueVar("x"), motive_binders, motive_type, branches)
+            return DeclComputation(name, binders, params, target_type, row, body)
+
+#! A case whose result type depends on the scrutinee's indices: with a
+#! motive binding them when the family has indices, and without one
+#! otherwise.
+define dependent_case(scrutinee : SynValue, binders : Seq[SynBinder], result : SynType, branches : Seq[SynBranch]) : SynComp !{} =
+    case binders
+        SeqNil =>
+            return CompMatch(scrutinee, branches)
+        _ =>
+            return CompCase(scrutinee, Motive(binders, result), branches)
+
+define mapping_row(effectful : Bool) : SynRow !{} =
+    if effectful then
+        return RowOpen(SeqNil, "rho")
+    else
+        return RowClosed(SeqNil)
+
+define mapping_function_type(source : String, target : String, effectful : Bool) : SynType !{} =
+    if effectful then
+        return TypeEffectful(TypeName(source), TypeName(target), RowOpen(SeqNil, "rho"))
+    else
+        return TypeFunction(TypeName(source), TypeName(target))
+
+define mapping_branches(instances : Seq[String], method : String, family : String, image_parameters : Seq[SynBinder], source : String, target : String, constructors : Seq[CtorDesc]) : Seq[SynBranch] !{refusal} =
+    case constructors
+        SeqNil =>
+            return SeqNil
+        SeqCons(CtorDesc(name, telescope, fields, results), tail) =>
+            let xs <- field_locals("x", fields)
+            let ms <- field_locals("m", fields)
+            let px <- constructor_pattern(name, telescope, "_cx", xs)
+            let txs <- branch_field_types(telescope, "_cx", fields)
+            let image <- image_value(family, image_parameters, name, telescope, results, ms)
+            let body <- mapping_fields(instances, method, family, name, source, target, fields, xs, ms, txs, CompReturn(image))
+            let rest <- mapping_branches(instances, method, family, image_parameters, source, target, tail)
+            return SeqCons(Branch(px, body), rest)
+
+define mapping_fields(instances : Seq[String], method : String, family : String, owner : String, source : String, target : String, fields : Seq[FieldDesc], xs : Seq[String], ms : Seq[String], txs : Seq[SynType], body : SynComp) : SynComp !{refusal} =
+    case (fields, xs, ms, txs)
+        (SeqCons(FieldDesc(field, _, _), ftail), SeqCons(x, xtail), SeqCons(m, mtail), SeqCons(t, ttail)) =>
+            let rest <- mapping_fields(instances, method, family, owner, source, target, ftail, xtail, mtail, ttail, body)
+            let step <- mapping_field(instances, method, family, owner, field, source, target, x, m, t, rest)
+            return step
+        _ =>
+            return body
+
+#! Map one field: apply `f` to a field of the parameter's type, map a field
+#! of a family whose last type argument is the parameter, and keep a field
+#! that does not mention the parameter.
+define mapping_field(instances : Seq[String], method : String, family : String, owner : String, field : String, source : String, target : String, x : String, m : String, t : SynType, rest : SynComp) : SynComp !{refusal} =
+    let mentions <- type_mentions(t, source)
+    if mentions then
+        case t
+            TypeName(_) =>
+                return CompBind(m, CompCall("f", SeqNil, SeqCons(ValueVar(x), SeqNil)), rest)
+            TypeApply(head, statics, _) =>
+                let arguments <- static_types(statics)
+                let functorial <- last_argument_is(arguments, source)
+                let leading <- leading_arguments(arguments)
+                let elsewhere <- types_mention(leading, source)
+                let instance <- instance_name(head, method)
+                let available <- seq_contains(instances, instance)
+                if functorial && (not elsewhere) && available then
+                    let call_statics <- mapped_statics(t, target)
+                    return CompBind(m, CompCall(instance, call_statics, SeqCons(ValueVar("f"), SeqCons(ValueVar(x), SeqNil))), rest)
+                else
+                    let refused <- refuse[SynComp]("field " + field + " of constructor " + owner + " has type " + head + " in which " + source + " is not the last type argument of a family with a " + method + " instance")
+                    return refused
+            _ =>
+                let refused <- refuse[SynComp]("field " + field + " of constructor " + owner + " mentions " + source + " inside a product or function type, which " + method + " cannot reach")
+                return refused
+    else
+        return CompLet(m, ValueVar(x), rest)
+
+define last_argument_is(arguments : Seq[SynType], name : String) : Bool !{} =
+    let reversed <- reverse_types(arguments, (SeqNil : Seq[SynType]))
+    case reversed
+        SeqCons(TypeName(last), _) =>
+            return last == name
+        _ =>
+            return false
+
+define leading_arguments(arguments : Seq[SynType]) : Seq[SynType] !{} =
+    let reversed <- reverse_types(arguments, (SeqNil : Seq[SynType]))
+    case reversed
+        SeqCons(_, rest) =>
+            let leading <- reverse_types(rest, (SeqNil : Seq[SynType]))
+            return leading
+        SeqNil =>
+            return SeqNil
+
+define reverse_types(xs : Seq[SynType], done : Seq[SynType]) : Seq[SynType] !{} =
+    case xs
+        SeqNil =>
+            return done
+        SeqCons(x, tail) =>
+            let rest <- reverse_types(tail, (SeqCons(x, done) : Seq[SynType]))
+            return rest
+
+# ----------------------------------------------------------------------
+# Fold: the catamorphism, `F.fold(algebra0, ..., x)`
+# ----------------------------------------------------------------------
+
+#! Derive the fold out of the family's initial algebra into any carrier `R`:
+#! `F.fold[.., R](algebra0, ..., x) : R` takes one function per constructor,
+#! from the constructor's fields with every recursive field replaced by `R`
+#! (a tuple of them for several fields, `Unit` for none) to `R`, and is the
+#! unique map that commutes with them.
+define Fold(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
+    case d
+        Desc(family, parameters, indices, constructors) =>
+            let names <- binder_names(parameters, "")
+            let carrier <- fresh_type_name("R", names)
+            let ix <- renamed_binders(indices, "_ix")
+            let terms <- binder_indices(ix)
+            let source_type <- family_type(family, parameters, terms)
+            let with_carrier <- seq_append[SynBinder](parameters, SeqCons(BindType(carrier), SeqNil))
+            let binders <- seq_append[SynBinder](with_carrier, ix)
+            let algebras <- algebra_parameters(family, carrier, constructors, 0)
+            let algebra_names <- algebra_locals(constructors, 0)
+            let params <- seq_append[SynParam](algebras, SeqCons(Param("x", source_type), SeqNil))
+            let name <- instance_name(family, "fold")
+            let branches <- fold_branches(name, carrier, constructors, algebra_names, 0)
+            return SeqCons(DeclComputation(name, binders, params, TypeName(carrier), RowClosed(SeqNil), CompMatch(ValueVar("x"), branches)), SeqNil)
+
+define algebra_locals(constructors : Seq[CtorDesc], position : Int) : Seq[String] !{} =
+    case constructors
+        SeqNil =>
+            return SeqNil
+        SeqCons(_, tail) =>
+            let rest <- algebra_locals(tail, position + 1)
+            return SeqCons("algebra" + string(position), rest)
+
+define algebra_parameters(family : String, carrier : String, constructors : Seq[CtorDesc], position : Int) : Seq[SynParam] !{refusal} =
+    case constructors
+        SeqNil =>
+            return SeqNil
+        SeqCons(CtorDesc(name, telescope, fields, _), tail) =>
+            let binder_list <- binder_names(telescope, "")
+            let argument_types <- algebra_argument_types(name, carrier, binder_list, fields)
+            let argument <- argument_type(argument_types)
+            let rest <- algebra_parameters(family, carrier, tail, position + 1)
+            return SeqCons(Param("algebra" + string(position), TypeFunction(argument, TypeName(carrier))), rest)
+
+#! The types an algebra receives for a constructor's fields: the carrier for
+#! a recursive field, and the field's own type otherwise, which must not
+#! depend on the constructor's own binders.
+define algebra_argument_types(owner : String, carrier : String, binder_list : Seq[String], fields : Seq[FieldDesc]) : Seq[SynType] !{refusal} =
+    case fields
+        SeqNil =>
+            return SeqNil
+        SeqCons(FieldDesc(field, t, role), tail) =>
+            let rest <- algebra_argument_types(owner, carrier, binder_list, tail)
+            case role
+                RoleRecursive =>
+                    return SeqCons(TypeName(carrier), rest)
+                _ =>
+                    let dependent <- type_mentions_any(t, binder_list)
+                    if dependent then
+                        let refused <- refuse[Seq[SynType]]("field " + field + " of constructor " + owner + " has a type that depends on the constructor's own static binders, which an algebra cannot receive")
+                        return refused
+                    else
+                        return SeqCons(t, rest)
+
+#! The single argument type of an algebra: `Unit`, the one type, or the
+#! product of several.
+define argument_type(types : Seq[SynType]) : SynType !{} =
+    case types
+        SeqNil =>
+            return TypeName("Unit")
+        SeqCons(only, SeqNil) =>
+            return only
+        _ =>
+            return TypeProduct(types)
+
+#! The single argument value of an algebra: `unit`, the one value, or the
+#! tuple of several.
+define argument_value(values : Seq[SynValue]) : SynValue !{} =
+    case values
+        SeqNil =>
+            return ValueUnit
+        SeqCons(only, SeqNil) =>
+            return only
+        _ =>
+            return ValueTuple(values)
+
+define fold_branches(fold : String, carrier : String, constructors : Seq[CtorDesc], algebras : Seq[String], position : Int) : Seq[SynBranch] !{} =
+    case constructors
+        SeqNil =>
+            return SeqNil
+        SeqCons(CtorDesc(name, telescope, fields, _), tail) =>
+            let xs <- field_locals("x", fields)
+            let rs <- field_locals("r", fields)
+            let px <- constructor_pattern(name, telescope, "_cx", xs)
+            let txs <- branch_field_types(telescope, "_cx", fields)
+            let values <- vars(rs)
+            let argument <- argument_value(values)
+            let apply = CompBind("folded", CompCall("algebra" + string(position), SeqNil, SeqCons(argument, SeqNil)), CompReturn(ValueVar("folded")))
+            let algebra_values <- vars(algebras)
+            let body <- fold_fields(fold, carrier, algebra_values, fields, xs, rs, txs, apply)
+            let rest <- fold_branches(fold, carrier, tail, algebras, position + 1)
+            return SeqCons(Branch(px, body), rest)
+
+define fold_fields(fold : String, carrier : String, algebras : Seq[SynValue], fields : Seq[FieldDesc], xs : Seq[String], rs : Seq[String], txs : Seq[SynType], body : SynComp) : SynComp !{} =
+    case (fields, xs, rs, txs)
+        (SeqCons(FieldDesc(_, _, role), ftail), SeqCons(x, xtail), SeqCons(r, rtail), SeqCons(t, ttail)) =>
+            let rest <- fold_fields(fold, carrier, algebras, ftail, xtail, rtail, ttail, body)
+            case role
+                RoleRecursive =>
+                    let statics <- mapped_statics(t, carrier)
+                    let arguments <- seq_append[SynValue](algebras, SeqCons(ValueVar(x), SeqNil))
+                    return CompBind(r, CompCall(fold, statics, arguments), rest)
+                _ =>
+                    return CompLet(r, ValueVar(x), rest)
         _ =>
             return body

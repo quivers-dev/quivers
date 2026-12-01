@@ -22,7 +22,9 @@ refused with the code ``qiec-phase``.
 
 from __future__ import annotations
 
+import hashlib
 import re
+from collections import OrderedDict
 from collections.abc import Iterable, Mapping, Sequence
 
 import didactic.api as dx
@@ -373,15 +375,11 @@ class _MetaPhase:
         wrappers.extend(assertion_wrappers)
         wrappers.extend(splice_wrappers)
         wrappers.extend(deriving_wrappers)
+        module_part = (*phase_one, *self.meta_declarations, *wrappers)
         meta_module = Module(
-            statements=(
-                *self.library.statements,
-                *phase_one,
-                *self.meta_declarations,
-                *wrappers,
-            )
+            statements=(*self._library_part(module_part), *module_part)
         )
-        checked = lowering.lower_qvr_to_qiec(
+        checked = _check_meta_module(
             meta_module,
             module_name=member_name(self.module_name, "meta"),
             file_path=self.file_path,
@@ -435,6 +433,54 @@ class _MetaPhase:
             module=Module(statements=tuple(statements)),
             generated=tuple(generated),
             assertions=outcomes,
+        )
+
+    def _library_part(self, module_part: Sequence[Statement]) -> tuple[Statement, ...]:
+        """The library declarations a meta module needs.
+
+        Every library declaration other than a computation is kept, since
+        the prelude's families, effect instance, and handler are the
+        vocabulary of the meta phase. A library computation is kept when
+        the module's own meta code reaches it through calls.
+
+        Parameters
+        ----------
+        module_part : Sequence[Statement]
+            The module's phase-one data, meta declarations, and the
+            computations the meta phase evaluates.
+
+        Returns
+        -------
+        tuple[Statement, ...]
+            The library declarations, in library order.
+        """
+        computations = {
+            statement.name: statement
+            for statement in self.library.statements
+            if isinstance(statement, QiecComputationDecl)
+        }
+        reached: set[str] = set()
+        pending = [
+            name
+            for statement in module_part
+            for node in _nodes(statement)
+            if (name := _called_name(node)) is not None
+        ]
+        while pending:
+            name = pending.pop()
+            if name in reached or name not in computations:
+                continue
+            reached.add(name)
+            pending.extend(
+                called
+                for node in _nodes(computations[name])
+                if (called := _called_name(node)) is not None
+            )
+        return tuple(
+            statement
+            for statement in self.library.statements
+            if not isinstance(statement, QiecComputationDecl)
+            or statement.name in reached
         )
 
     # ------------------------------------------------------------------
@@ -1599,6 +1645,73 @@ def _referenced_name(node: HeldValue) -> str | None:
     if isinstance(node, QiecConstructorValue | QiecConstructorPattern):
         return node.constructor
     return None
+
+
+def _called_name(node: HeldValue) -> str | None:
+    """The computation a syntax node calls, if it calls one.
+
+    Parameters
+    ----------
+    node : HeldValue
+        A syntax node.
+
+    Returns
+    -------
+    str | None
+        A call's callee, or a value-level call's function name; ``None``
+        otherwise.
+    """
+    if isinstance(node, QiecCallComputation):
+        return node.callee
+    if isinstance(node, LetExprCall):
+        return node.func
+    return None
+
+
+_CHECKED_META: OrderedDict[str, QiecModule] = OrderedDict()
+"""Checked meta modules by the digest of their source, most recent last."""
+
+_CHECKED_META_LIMIT = 32
+"""How many checked meta modules a process keeps."""
+
+
+def _check_meta_module(
+    module: Module, *, module_name: str, file_path: str
+) -> QiecModule:
+    """Check a meta module, reusing the result for identical source.
+
+    Checking is a function of the module's syntax, its name, and the path
+    its diagnostics carry, so a process that checks the same file again,
+    as an editor does, checks its meta phase once.
+
+    Parameters
+    ----------
+    module : Module
+        The meta module.
+    module_name : str
+        The name its identities derive from.
+    file_path : str
+        The path its diagnostics carry.
+
+    Returns
+    -------
+    QiecModule
+        The checked meta module.
+    """
+    key = hashlib.sha256(
+        "\0".join((module_name, file_path, canonical_syntax(module))).encode("utf-8")
+    ).hexdigest()
+    cached = _CHECKED_META.get(key)
+    if cached is not None:
+        _CHECKED_META.move_to_end(key)
+        return cached
+    checked = lowering.lower_qvr_to_qiec(
+        module, module_name=module_name, file_path=file_path
+    )
+    _CHECKED_META[key] = checked
+    while len(_CHECKED_META) > _CHECKED_META_LIMIT:
+        _CHECKED_META.popitem(last=False)
+    return checked
 
 
 def _type_names(family: QiecFamilyDecl) -> frozenset[str]:

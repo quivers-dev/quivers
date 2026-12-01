@@ -33,12 +33,18 @@ family SynIndex : Type
     constructor IndexApply : String * Seq[SynIndex] -> SynIndex
     constructor IndexShape : Seq[SynIndex] -> SynIndex
 
+#! An effect row: its instances, and the row variable of an open row.
+family SynRow : Type
+    constructor RowClosed : Seq[String] -> SynRow
+    constructor RowOpen : Seq[String] * String -> SynRow
+
 #! A value type.
 family SynType : Type
     constructor TypeName : String -> SynType
     constructor TypeApply : String * Seq[SynStatic] * Seq[SynIndex] -> SynType
     constructor TypeProduct : Seq[SynType] -> SynType
     constructor TypeFunction : SynType * SynType -> SynType
+    constructor TypeEffectful : SynType * SynType * SynRow -> SynType
 
 #! A static argument: a type, or an index term.
 family SynStatic : Type
@@ -59,6 +65,7 @@ family SynValue : Type
     constructor ValueTuple : Seq[SynValue] -> SynValue
     constructor ValueProject : SynValue * Int -> SynValue
     constructor ValueConstruct : String * Seq[SynStatic] * Seq[SynValue] * SynType -> SynValue
+    constructor ValueLambda : String * SynValue -> SynValue
 
 #! A pattern of a case branch.
 family SynPattern : Type
@@ -95,7 +102,7 @@ family SynConstructor : Type
 
 #! A quoted declaration, spliced and then checked like a hand-written one.
 family SynDecl : Type
-    constructor DeclComputation : String * Seq[SynBinder] * Seq[SynParam] * SynType * Seq[String] * SynComp -> SynDecl
+    constructor DeclComputation : String * Seq[SynBinder] * Seq[SynParam] * SynType * SynRow * SynComp -> SynDecl
     constructor DeclFamily : String * Seq[SynBinder] * Seq[SynBinder] * Seq[SynConstructor] -> SynDecl
 
 #! How a constructor field relates to its family: a recursive occurrence,
@@ -333,6 +340,9 @@ define type_head(t : SynType) : String !{refusal} =
         TypeFunction(_, _) =>
             let refused <- refuse[String]("a function type has no instances")
             return refused
+        TypeEffectful(_, _, _) =>
+            let refused <- refuse[String]("a function type has no instances")
+            return refused
 
 #! The bracketed static arguments of a type.
 define type_statics(t : SynType) : Seq[SynStatic] !{} =
@@ -383,6 +393,10 @@ define rename_type(t : SynType, olds : Seq[String], news : Seq[String]) : SynTyp
             let parameter2 <- rename_type(parameter, olds, news)
             let result2 <- rename_type(result, olds, news)
             return TypeFunction(parameter2, result2)
+        TypeEffectful(parameter, result, row) =>
+            let parameter2 <- rename_type(parameter, olds, news)
+            let result2 <- rename_type(result, olds, news)
+            return TypeEffectful(parameter2, result2, row)
 
 define rename_types(ts : Seq[SynType], olds : Seq[String], news : Seq[String]) : Seq[SynType] !{} =
     case ts
@@ -466,26 +480,173 @@ define index_statics(is : Seq[SynIndex]) : Seq[SynStatic] !{} =
 # instances
 # ----------------------------------------------------------------------
 
+#! The name of the function a derived instance receives for one of its
+#! family's type parameters: the method, an underscore, and the parameter.
+define parameter_instance(method : String, parameter : String) : String !{} =
+    return method + "_" + parameter
+
+#! The operands of a method as one argument: the operand itself for a unary
+#! method, and the tuple of the operands otherwise.
+define operand_argument(operands : Seq[SynValue]) : SynValue !{} =
+    case operands
+        SeqCons(only, SeqNil) =>
+            return only
+        _ =>
+            return ValueTuple(operands)
+
+#! The type of the function a derived instance receives for one type
+#! parameter: from the parameter, or from a tuple of `arity` of them, to the
+#! method's result.
+define parameter_instance_type(parameter : String, arity : Int, result : SynType) : SynType !{} =
+    if arity == 1 then
+        return TypeFunction(TypeName(parameter), result)
+    else
+        let components <- repeated_type(TypeName(parameter), arity)
+        return TypeFunction(TypeProduct(components), result)
+
+define repeated_type(t : SynType, count : Int) : Seq[SynType] !{} =
+    if count <= 0 then
+        return SeqNil
+    else
+        let rest <- repeated_type(t, count - 1)
+        return SeqCons(t, rest)
+
+#! The instance-function parameters of a derived instance: one per type
+#! parameter of the family, in order.
+define instance_parameters(method : String, arity : Int, result : SynType, parameters : Seq[SynBinder]) : Seq[SynParam] !{} =
+    case parameters
+        SeqNil =>
+            return SeqNil
+        SeqCons(BindType(name), tail) =>
+            let local <- parameter_instance(method, name)
+            let t <- parameter_instance_type(name, arity, result)
+            let rest <- instance_parameters(method, arity, result, tail)
+            return SeqCons(Param(local, t), rest)
+        SeqCons(_, tail) =>
+            let rest <- instance_parameters(method, arity, result, tail)
+            return rest
+
+#! The names of a family's type parameters.
+define type_parameter_names(parameters : Seq[SynBinder]) : Seq[String] !{} =
+    case parameters
+        SeqNil =>
+            return SeqNil
+        SeqCons(BindType(name), tail) =>
+            let rest <- type_parameter_names(tail)
+            return SeqCons(name, rest)
+        SeqCons(_, tail) =>
+            let rest <- type_parameter_names(tail)
+            return rest
+
+#! The bracketed type arguments of a type, in order.
+define type_arguments(t : SynType) : Seq[SynType] !{} =
+    let statics <- type_statics(t)
+    let types <- static_types(statics)
+    return types
+
+define static_types(statics : Seq[SynStatic]) : Seq[SynType] !{} =
+    case statics
+        SeqNil =>
+            return SeqNil
+        SeqCons(StaticType(t), tail) =>
+            let rest <- static_types(tail)
+            return SeqCons(t, rest)
+        SeqCons(_, tail) =>
+            let rest <- static_types(tail)
+            return rest
+
+#! Projections of a tuple variable: `p[0]`, ..., `p[arity - 1]`, or the
+#! variable itself for arity one.
+define operand_projections(name : String, arity : Int) : Seq[SynValue] !{} =
+    if arity == 1 then
+        return SeqCons(ValueVar(name), SeqNil)
+    else
+        let projections <- projections_from(name, 0, arity)
+        return projections
+
+define projections_from(name : String, position : Int, arity : Int) : Seq[SynValue] !{} =
+    if position >= arity then
+        return SeqNil
+    else
+        let rest <- projections_from(name, position + 1, arity)
+        return SeqCons(ValueProject(ValueVar(name), position), rest)
+
+#! Whether an instance of the method at a type head is available: derived
+#! or defined in the module, or builtin.
+define instance_available(instances : Seq[String], head : String, method : String) : Bool !{} =
+    let instance <- instance_name(head, method)
+    let available <- seq_contains(instances, instance)
+    let builtin <- builtin_instance(head, method)
+    return available || builtin
+
+#! The missing-instance refusal, naming the field and the instance.
+define missing_instance[A : Type](owner : String, field : String, head : String, method : String) : A !{refusal} =
+    let instance <- instance_name(head, method)
+    let refused <- refuse[A]("field " + field + " of constructor " + owner + " has type " + head + ", which has no " + method + " instance (no computation " + instance + ")")
+    return refused
+
+#! The method at a type, as a function value: a type parameter's instance
+#! function, or a function calling the type's instance with the instance
+#! functions of its own type arguments.
+define instance_value(instances : Seq[String], method : String, arity : Int, params : Seq[String], owner : String, field : String, t : SynType, depth : Int) : SynValue !{refusal} =
+    let head <- type_head(t)
+    let is_param <- seq_contains(params, head)
+    if is_param then
+        let local <- parameter_instance(method, head)
+        return ValueVar(local)
+    else
+        let available <- instance_available(instances, head, method)
+        if available then
+            let instance <- instance_name(head, method)
+            let arguments <- type_arguments(t)
+            let functions <- instance_values(instances, method, arity, params, owner, field, arguments, depth + 1)
+            let name = "instance_operands" + string(depth)
+            let projections <- operand_projections(name, arity)
+            let call_arguments <- seq_append[SynValue](functions, projections)
+            return ValueLambda(name, ValueCall(instance, call_arguments))
+        else
+            let refused <- missing_instance[SynValue](owner, field, head, method)
+            return refused
+
+define instance_values(instances : Seq[String], method : String, arity : Int, params : Seq[String], owner : String, field : String, types : Seq[SynType], depth : Int) : Seq[SynValue] !{refusal} =
+    case types
+        SeqNil =>
+            return SeqNil
+        SeqCons(t, tail) =>
+            let value <- instance_value(instances, method, arity, params, owner, field, t, depth)
+            let rest <- instance_values(instances, method, arity, params, owner, field, tail, depth)
+            return SeqCons(value, rest)
+
 #! Bind `result` to the class method applied to the operands at their
-#! types, then continue. The instance is the method's member of the first
-#! type's head; it must be among the available instances or be a builtin
-#! type's, otherwise this refuses, naming the field and the missing instance.
-define apply_instance(instances : Seq[String], method : String, owner : String, field : String, types : Seq[SynType], operands : Seq[SynValue], result : String, then : SynComp) : SynComp !{refusal} =
+#! types, then continue. At a type parameter of the family the method is
+#! the instance function the derived instance received; at any other type
+#! it is the type's instance, applied to the instance functions of the
+#! type's arguments. A type with no instance is refused, naming the field
+#! and the missing instance.
+define apply_instance(instances : Seq[String], method : String, arity : Int, params : Seq[String], owner : String, field : String, types : Seq[SynType], operands : Seq[SynValue], result : String, then : SynComp) : SynComp !{refusal} =
     case types
         SeqNil =>
             let refused <- refuse[SynComp]("an instance needs an operand")
             return refused
         SeqCons(first, _) =>
             let head <- type_head(first)
-            let instance <- instance_name(head, method)
-            let available <- seq_contains(instances, instance)
-            let builtin <- builtin_instance(head, method)
-            if available || builtin then
-                let statics <- instance_statics(types)
-                return CompBind(result, CompCall(instance, statics, operands), then)
+            let is_param <- seq_contains(params, head)
+            if is_param then
+                let local <- parameter_instance(method, head)
+                let argument <- operand_argument(operands)
+                return CompBind(result, CompCall(local, SeqNil, SeqCons(argument, SeqNil)), then)
             else
-                let refused <- refuse[SynComp]("field " + field + " of constructor " + owner + " has type " + head + ", which has no " + method + " instance (no computation " + instance + ")")
-                return refused
+                let available <- instance_available(instances, head, method)
+                if available then
+                    let instance <- instance_name(head, method)
+                    let statics <- instance_statics(types)
+                    let arguments <- type_arguments(first)
+                    let functions <- instance_values(instances, method, arity, params, owner, field, arguments, 0)
+                    let call_arguments <- seq_append[SynValue](functions, operands)
+                    return CompBind(result, CompCall(instance, statics, call_arguments), then)
+                else
+                    let refused <- missing_instance[SynComp](owner, field, head, method)
+                    return refused
 
 #! Whether the method has a builtin instance at a builtin type.
 define builtin_instance(head : String, method : String) : Bool !{} =
@@ -524,22 +685,40 @@ define field_builtin_instances(method : String, owner : String, fields : Seq[Fie
     case fields
         SeqNil =>
             return found
-        SeqCons(FieldDesc(field, t, role), tail) =>
-            let head <- type_head(t)
+        SeqCons(FieldDesc(field, t, _), tail) =>
+            let here <- type_builtin_instances(method, owner, field, SeqCons(t, SeqNil), found)
+            let rest <- field_builtin_instances(method, owner, tail, here)
+            return rest
+
+#! The builtin instances the types and their type arguments need.
+define type_builtin_instances(method : String, owner : String, field : String, types : Seq[SynType], found : Seq[SynDecl]) : Seq[SynDecl] !{refusal} =
+    case types
+        SeqNil =>
+            return found
+        SeqCons(t, tail) =>
+            let arguments <- type_arguments(t)
+            let inner <- type_builtin_instances(method, owner, field, arguments, found)
+            let here <- builtin_instance_of(method, owner, field, t, inner)
+            let rest <- type_builtin_instances(method, owner, field, tail, here)
+            return rest
+
+define builtin_instance_of(method : String, owner : String, field : String, t : SynType, found : Seq[SynDecl]) : Seq[SynDecl] !{refusal} =
+    case t
+        TypeName(head) =>
             let primitive <- is_builtin_type(head)
             if primitive then
                 let attempt <- try_builtin_instance(head, method)
                 case attempt
                     Produced(declaration) =>
                         let more <- decls_union(found, (SeqCons(declaration, SeqNil) : Seq[SynDecl]))
-                        let rest <- field_builtin_instances(method, owner, tail, more)
-                        return rest
+                        return more
                     Refused(reason) =>
                         let refused <- refuse[Seq[SynDecl]]("field " + field + " of constructor " + owner + " has type " + head + ", which has no " + method + " instance (" + reason + ")")
                         return refused
             else
-                let rest <- field_builtin_instances(method, owner, tail, found)
-                return rest
+                return found
+        _ =>
+            return found
 
 #! Whether a type name is one of the builtin scalar types.
 define is_builtin_type(head : String) : Bool !{} =
@@ -548,12 +727,12 @@ define is_builtin_type(head : String) : Bool !{} =
 #! A one-parameter computation declaration of a builtin type.
 define unary_instance(head : String, method : String, result : String, body : SynComp) : SynDecl !{} =
     let name <- instance_name(head, method)
-    return DeclComputation(name, SeqNil, SeqCons(Param("a", TypeName(head)), SeqNil), TypeName(result), SeqNil, body)
+    return DeclComputation(name, SeqNil, SeqCons(Param("a", TypeName(head)), SeqNil), TypeName(result), RowClosed(SeqNil), body)
 
 #! A two-parameter computation declaration of a builtin type.
 define binary_instance(head : String, method : String, result : String, body : SynComp) : SynDecl !{} =
     let name <- instance_name(head, method)
-    return DeclComputation(name, SeqNil, SeqCons(Param("a", TypeName(head)), SeqCons(Param("b", TypeName(head)), SeqNil)), TypeName(result), SeqNil, body)
+    return DeclComputation(name, SeqNil, SeqCons(Param("a", TypeName(head)), SeqCons(Param("b", TypeName(head)), SeqNil)), TypeName(result), RowClosed(SeqNil), body)
 
 #! The builtin instance of a method at a builtin type: equality `eq`, the
 #! three-way comparison `ord`, the hash `hash`, and the rendering `show`.

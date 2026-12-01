@@ -24,6 +24,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprBool,
     LetExprCall,
     LetExprIndex,
+    LetExprLambda,
     LetExprLiteral,
     LetExprNode,
     LetExprString,
@@ -360,13 +361,18 @@ def syn_type_of_kernel(universe: MetaUniverse, type_: TypeExpr) -> RuntimeConstr
     if isinstance(type_, TypeVariable):
         return universe.make("TypeName", (type_.name,))
     if isinstance(type_, FunctionType):
-        return universe.make(
-            "TypeFunction",
-            (
-                syn_type_of_kernel(universe, type_.parameter),
-                syn_type_of_kernel(universe, type_.result),
-            ),
-        )
+        parameter = syn_type_of_kernel(universe, type_.parameter)
+        result = syn_type_of_kernel(universe, type_.result)
+        row = type_.effects
+        if not row.entries and row.tail is None:
+            return universe.make("TypeFunction", (parameter, result))
+        if row.entries or row.tail is None:
+            raise ReflectionError(
+                "a field whose type is a function performing named instances has "
+                "no quoted form"
+            )
+        quoted_row = universe.make("RowOpen", (universe.strings(()), row.tail.name))
+        return universe.make("TypeEffectful", (parameter, result, quoted_row))
     if isinstance(type_, TypeApplication):
         constructor = type_.constructor
         components = tuple(
@@ -582,10 +588,17 @@ def syn_type(universe: MetaUniverse, type_: QiecTypeExpr) -> RuntimeConstructor:
             ),
         )
     if isinstance(type_, QiecFunctionType):
-        return universe.make(
-            "TypeFunction",
-            (syn_type(universe, type_.parameter), syn_type(universe, type_.result)),
+        parameter = syn_type(universe, type_.parameter)
+        result = syn_type(universe, type_.result)
+        if type_.row is None:
+            return universe.make("TypeFunction", (parameter, result))
+        entries = universe.strings(tuple(entry.instance for entry in type_.row.entries))
+        quoted_row = (
+            universe.make("RowClosed", (entries,))
+            if type_.row.tail is None
+            else universe.make("RowOpen", (entries, type_.row.tail))
         )
+        return universe.make("TypeEffectful", (parameter, result, quoted_row))
     raise ReflectionError(f"type {type_!r} has no quoted form")
 
 
@@ -765,14 +778,7 @@ class _Reader:
                 binders=tuple(self.binder(b) for b in self.seq(binders)),
                 parameters=tuple(self.parameter(p) for p in self.seq(parameters)),
                 result_type=self.type_(result),
-                effects=QiecEffectRow(
-                    entries=tuple(
-                        QiecRowEntry(instance=entry, line=self.line, col=self.col)
-                        for entry in self.strings(row)
-                    ),
-                    line=self.line,
-                    col=self.col,
-                ),
+                effects=self.row(row),
                 body=self.computation(body),
                 line=self.line,
                 col=self.col,
@@ -795,6 +801,40 @@ class _Reader:
                 col=self.col,
             )
         raise ReflectionError(f"{name} is not a declaration")
+
+    def row(self, value: object) -> QiecEffectRow:
+        """Read one ``SynRow``.
+
+        Parameters
+        ----------
+        value : object
+            The row value.
+
+        Returns
+        -------
+        QiecEffectRow
+            The effect row, closed or with its row variable.
+
+        Raises
+        ------
+        ReflectionError
+            If the value is not a row.
+        """
+        name, fields = self._case(value)
+        entries = tuple(
+            QiecRowEntry(instance=entry, line=self.line, col=self.col)
+            for entry in self.strings(fields[0])
+        )
+        if name == "RowClosed":
+            return QiecEffectRow(entries=entries, line=self.line, col=self.col)
+        if name == "RowOpen":
+            return QiecEffectRow(
+                entries=entries,
+                tail=read_string(fields[1]),
+                line=self.line,
+                col=self.col,
+            )
+        raise ReflectionError(f"{name} is not an effect row")
 
     def constructor(self, value: object) -> QiecFamilyConstructor:
         """Read one ``SynConstructor``.
@@ -1002,6 +1042,14 @@ class _Reader:
                 line=self.line,
                 col=self.col,
             )
+        if name == "TypeEffectful":
+            return QiecFunctionType(
+                parameter=self.type_(fields[0]),
+                result=self.type_(fields[1]),
+                row=self.row(fields[2]),
+                line=self.line,
+                col=self.col,
+            )
         raise ReflectionError(f"{name} is not a type")
 
     def static(self, value: object) -> QiecStaticArgument:
@@ -1118,6 +1166,10 @@ class _Reader:
                 ),
                 type_expr=self.type_(result),
                 **at,
+            )
+        if name == "ValueLambda":
+            return LetExprLambda(
+                param=read_string(fields[0]), body=self.value(fields[1]), **at
             )
         raise ReflectionError(f"{name} is not a value")
 
