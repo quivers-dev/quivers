@@ -857,7 +857,7 @@ def canonical_dimensions(dimensions: tuple[IndexTerm, ...]) -> tuple[IndexTerm, 
     return tuple(sorted(dimensions, key=_axis_key))
 
 
-def canonical_order(dimensions: tuple[IndexTerm, ...]) -> tuple[int, ...]:
+def canonical_axis_order(dimensions: tuple[IndexTerm, ...]) -> tuple[int, ...]:
     """The source position of each axis in canonical order.
 
     Parameters
@@ -983,7 +983,7 @@ def named_dimensions(dimensions: tuple[IndexTerm, ...]) -> bool:
     return any(isinstance(dimension, AxisExtent) for dimension in dimensions)
 
 
-def positional(dimension: IndexTerm) -> IndexTerm:
+def positional_dimension(dimension: IndexTerm) -> IndexTerm:
     """One dimension with its name forgotten.
 
     Parameters
@@ -1058,17 +1058,46 @@ def erase_axes[T](root: T) -> T:
         the root itself when it names no axis.
     """
     if isinstance(root, QiecModel):
-        cached = _ERASED.get(root)
-        if cached is not None:
-            return cast(T, cached)
+        key = id(root)
+        entry = _ERASED.get(key)
+        if entry is not None and entry[0]() is root:
+            return cast(T, entry[1])
         erased = _erase(root, {})
-        _ERASED[root] = erased
+
+        def forget(
+            reference: weakref.ref[QiecModel],
+            key: int = key,
+            cache: dict[int, tuple[weakref.ref[QiecModel], object]] = _ERASED,
+        ) -> None:
+            """Drop the entry of a collected root, unless already replaced.
+
+            Parameters
+            ----------
+            reference : weakref.ref[QiecModel]
+                The dead reference.
+            key : int
+                The identity it was stored under.
+            cache : dict[int, tuple[weakref.ref[QiecModel], object]]
+                The cache, bound when the entry is made, since module
+                globals may already be gone at interpreter shutdown.
+            """
+            current = cache.get(key)
+            if current is not None and current[0] is reference:
+                del cache[key]
+
+        _ERASED[key] = (weakref.ref(root, forget), erased)
         return cast(T, erased)
     return cast(T, _erase(root, {}))
 
 
-_ERASED: weakref.WeakKeyDictionary[QiecModel, object] = weakref.WeakKeyDictionary()
-"""The erasure of each module already erased, so repeated readers share it."""
+_ERASED: dict[int, tuple[weakref.ref[QiecModel], object]] = {}
+"""The erasure of each live root already erased, keyed by the root's identity.
+
+Two equal modules are distinct objects whose readers may compare what they
+are given by identity, so an erasure is never shared between them: the key
+is ``id(root)``, guarded by a weak reference that must still be the root,
+and dropped when the root is collected.
+"""
 
 
 __all__ = [
@@ -1082,7 +1111,7 @@ __all__ = [
     "axis_extent",
     "axis_name",
     "canonical_dimensions",
-    "canonical_order",
+    "canonical_axis_order",
     "check_axes",
     "constructor_field_types",
     "check_axis_extent",
@@ -1093,7 +1122,7 @@ __all__ = [
     "is_canonical",
     "named_dimensions",
     "named_extents",
-    "positional",
+    "positional_dimension",
     "product_components",
     "tensor_axes",
 ]

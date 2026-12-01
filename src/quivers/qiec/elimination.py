@@ -2152,7 +2152,7 @@ def first_order_module(module: QiecModule) -> QiecModule:
         erased (`erase_axes`), so compiled and exported readers see
         positional arrays in canonical order.
     """
-    return erase_axes(eliminate(module).module)
+    return eliminate(erase_axes(module)).module
 
 
 def _reachable(

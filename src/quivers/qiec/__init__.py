@@ -165,6 +165,39 @@ from quivers.qiec.discharge import (
     discharge_computation,
     discharge_module,
 )
+from quivers.qiec.effect_theories import (
+    TheoryDecision,
+    decide_local_theory,
+    installed_handlers_of,
+)
+from quivers.qiec.evidence_passing import (
+    ContinuationCapture,
+    EvidenceObstacle,
+    EvidencePassing,
+    EvidenceRewrite,
+    continuation_captures,
+    evidence_obstacle,
+    is_tail_resumptive,
+    pass_evidence,
+    resumes_in_tail,
+)
+from quivers.qiec.hefty import (
+    HigherOrderElaboration,
+    elaborate_higher_order,
+    elaborator_obstacle,
+)
+from quivers.qiec.linearity import (
+    LinearityViolation,
+    control_flow_violations,
+    is_multi_shot,
+    is_one_shot,
+    unspent_requests,
+)
+from quivers.qiec.tunneling import (
+    check_tunneling,
+    declared_lacks,
+    tunnel_body,
+)
 from quivers.qiec.differentiation import (
     ExactGradient,
     ExactImplicitCertificate,
@@ -458,9 +491,12 @@ from quivers.qiec.effects import (
     RowSubstitution,
     RowUnification,
     RowVariable,
+    elaborated_row,
     instantiate_effect,
     render_instance,
     render_row,
+    restore_tunneled,
+    tunneled_instance,
     unify_effect_rows,
 )
 from quivers.qiec.entries import (
@@ -505,6 +541,9 @@ from quivers.qiec.evaluator import (
     TailResume,
     UnhandledEffectError,
     UnknownComputationError,
+    HoleClosure,
+    Indeterminate,
+    Suspension,
 )
 from quivers.qiec.evidence import (
     BranchGiven,
@@ -529,6 +568,21 @@ from quivers.qiec.execution import (
     register_runtime_provider,
     run_named,
     runtime_configuration_from_data,
+    HoleRun,
+    resume_run,
+)
+from quivers.qiec.goals import HoleGoal, check_filling, hole_goals, type_hole_names
+from quivers.qiec.holes import (
+    HOLE_SIGIL,
+    HoleError,
+    HoleSite,
+    has_holes,
+    hole_sites,
+    holes_in,
+    is_type_hole,
+    refuse_holes,
+    type_hole_name,
+    type_holes_in,
 )
 from quivers.qiec.families import (
     DistributionFamily,
@@ -636,9 +690,11 @@ from quivers.qiec.module import (
     called_computations,
     computation_type_conforms,
     inferred_computation_type,
+    module_linearity,
     program_computations,
     reachable_computations,
     render_computation_type,
+    require_control_flow_linearity,
     validate_module,
 )
 from quivers.qiec.primitives import (
@@ -1054,6 +1110,33 @@ from quivers.qiec.elimination import (
     nodes,
     rewrite,
     substitute_locals,
+)
+from quivers.qiec.types import AxisExtent, AxisType, render_axis
+from quivers.qiec.axes import (
+    AxisElement,
+    Declarations,
+    ElementTree,
+    FiniteAxisError,
+    TensorAxis,
+    axis_cardinality,
+    axis_elements,
+    axis_extent,
+    axis_name,
+    canonical_dimensions,
+    canonical_axis_order,
+    check_axes,
+    check_axis_extent,
+    constructor_field_types,
+    element_label,
+    element_ordinal,
+    erase_axes,
+    family_of,
+    is_canonical,
+    named_dimensions,
+    named_extents,
+    positional_dimension,
+    product_components,
+    tensor_axes,
 )
 
 from quivers.qiec.terms import (
@@ -1948,4 +2031,86 @@ __all__ += [
     "module_hashes",
     "normal_form",
     "tagged_digest",
+]
+
+__all__ += [
+    "AxisExtent",
+    "AxisType",
+    "render_axis",
+    "AxisElement",
+    "Declarations",
+    "ElementTree",
+    "FiniteAxisError",
+    "TensorAxis",
+    "axis_cardinality",
+    "axis_elements",
+    "axis_extent",
+    "axis_name",
+    "canonical_dimensions",
+    "canonical_axis_order",
+    "check_axes",
+    "check_axis_extent",
+    "constructor_field_types",
+    "element_label",
+    "element_ordinal",
+    "erase_axes",
+    "family_of",
+    "is_canonical",
+    "named_dimensions",
+    "named_extents",
+    "positional_dimension",
+    "product_components",
+    "tensor_axes",
+]
+
+__all__ += [
+    "ContinuationCapture",
+    "EvidenceObstacle",
+    "EvidencePassing",
+    "EvidenceRewrite",
+    "HigherOrderElaboration",
+    "LinearityViolation",
+    "TheoryDecision",
+    "check_tunneling",
+    "continuation_captures",
+    "control_flow_violations",
+    "decide_local_theory",
+    "declared_lacks",
+    "elaborate_higher_order",
+    "elaborated_row",
+    "elaborator_obstacle",
+    "evidence_obstacle",
+    "installed_handlers_of",
+    "is_multi_shot",
+    "is_one_shot",
+    "is_tail_resumptive",
+    "module_linearity",
+    "pass_evidence",
+    "require_control_flow_linearity",
+    "restore_tunneled",
+    "resumes_in_tail",
+    "tunnel_body",
+    "tunneled_instance",
+    "unspent_requests",
+]
+__all__ += [
+    "HOLE_SIGIL",
+    "HoleClosure",
+    "HoleError",
+    "HoleGoal",
+    "HoleRun",
+    "HoleSite",
+    "Indeterminate",
+    "Suspension",
+    "check_filling",
+    "has_holes",
+    "hole_goals",
+    "hole_sites",
+    "holes_in",
+    "is_type_hole",
+    "refuse_holes",
+    "resume_run",
+    "type_hole_name",
+    "type_hole_names",
+    "type_holes_in",
 ]

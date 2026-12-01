@@ -52,7 +52,7 @@ from quivers.qiec.axes import (
     axis_extent,
     axis_name,
     canonical_dimensions,
-    canonical_order,
+    canonical_axis_order,
     constructor_field_types,
     element_ordinal,
     family_of,
@@ -282,7 +282,62 @@ class _AxisElaboration:
             return not (*family.parameters, *family.indices)
         if name in self.record_types:
             return not self.record_types[name][0]
-        return name in _PRIMITIVE_TYPES and name not in BUILTIN_TYPE_CONSTRUCTORS
+        builtin = BUILTIN_TYPE_CONSTRUCTORS.get(name)
+        if builtin is not None:
+            return not builtin.telescope
+        return name in _PRIMITIVE_TYPES
+
+    def _written_axis_names(
+        self: _Elaborator,
+        authored: surface.QiecTypeExpr,
+        lowered: TypeExpr,
+    ) -> tuple[str | None, ...] | None:
+        """The names a written tensor type gives its axes, in canonical order.
+
+        Parameters
+        ----------
+        authored : surface.QiecTypeExpr
+            A type as written.
+        lowered : TypeExpr
+            Its lowering.
+
+        Returns
+        -------
+        tuple[str | None, ...] or None
+            For each dimension of the lowered tensor: a named axis's
+            rendering, the extent's name for ``Fin n`` written with a name,
+            and None for a positional axis written with another extent;
+            None when the type is not a tensor written with its axes.
+        """
+        split = tensor_shape(lowered)
+        if split is None:
+            return None
+        if isinstance(authored, QiecTensorType):
+            written: tuple[surface.QiecTypeExpr, ...] = authored.axes
+        elif isinstance(authored, surface.QiecTypeApplication) and all(
+            not isinstance(argument, surface.QiecIndexLiteral)
+            for argument in authored.static_arguments
+        ):
+            written = cast(tuple[surface.QiecTypeExpr, ...], authored.static_arguments)
+        else:
+            return None
+        dimensions = tuple(split[1])
+        if len(written) != len(dimensions):
+            return None
+        positional = iter(
+            axis.extent.name
+            if isinstance(axis, QiecFinType)
+            and isinstance(axis.extent, surface.QiecIndexName)
+            else None
+            for axis in written
+            if isinstance(axis, QiecFinType)
+        )
+        return tuple(
+            axis_name(dimension)
+            if isinstance(dimension, AxisExtent)
+            else next(positional, None)
+            for dimension in dimensions
+        )
 
     def _tensor_over(
         self: _Elaborator,
@@ -619,7 +674,7 @@ class _AxisElaboration:
         if split is None:
             return value
         element, dimensions = split
-        order = canonical_order(tuple(dimensions))
+        order = canonical_axis_order(tuple(dimensions))
         if order == tuple(range(len(dimensions))):
             return value
         source = self._shared_local("axes_source", value_type, context)

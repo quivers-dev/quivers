@@ -125,7 +125,7 @@ _NAMES = b"""define pattern(x : Int) : Int !{} =
 _UNDERSCORE_EXTENT = b"""object Row : FinSet _
 object Out : Real 1
 
-program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program regression(x : Real, y : Real) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)

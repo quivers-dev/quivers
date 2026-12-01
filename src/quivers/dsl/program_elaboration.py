@@ -85,9 +85,6 @@ from quivers.dsl.ast_nodes import (
     ProgramStep,
     ReturnStep,
     QiecTypeName,
-    QiecTypeApplication,
-    QiecShapeIndex,
-    QiecIndexName,
     QiecValueParameter,
     QiecIndexLiteral,
     QiecIndexBinder,
@@ -103,6 +100,7 @@ from quivers.dsl.ast_nodes import (
     TypeFromExpr,
     TypeName,
 )
+from quivers.qiec.axes import axis_name
 from quivers.qiec.canonical import (
     LOG_WEIGHT,
     sampleable_type,
@@ -205,6 +203,7 @@ from quivers.qiec.types import (
     BOOL,
     INT,
     REAL,
+    AxisExtent,
     STRING,
     UNIT,
     IndexLiteral,
@@ -239,10 +238,12 @@ from quivers.dsl.deduction_elaboration import PARAMS_INSTANCE
 from quivers.continuous.deterministic import learned_function_draw_message
 from quivers.continuous.param_source import attention_draw_message
 from quivers.dsl.draw_args import bind_family_arguments, kernel_argument_refusal
+from quivers.dsl.modules.sites import ShareError, SiteTies, site_ties
 from quivers.dsl.program_templates import (
     TemplateError,
     TemplateBindings,
     instantiate_program,
+    instantiate_tied,
     runtime_program_parameters,
     static_program_parameters,
     template_bindings,
@@ -2585,6 +2586,28 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     raise
         return tuple(computations)
 
+    def site_ties(self: _Elaborator) -> SiteTies:
+        """The sharing the program's ``share`` statements declare.
+
+        Returns
+        -------
+        SiteTies
+            The tied sample sites and parameter owners.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-share`` at a ``share`` whose sides do not
+            correspond.
+        """
+        if self._site_ties is None:
+            try:
+                self._site_ties = site_ties(self.source.syntax)
+            except ShareError as error:
+                self._fail(error.statement, str(error), code="qiec-share")
+        assert self._site_ties is not None
+        return self._site_ties
+
     def _refuse_kernel_arguments(self: _Elaborator) -> None:
         """Refuse a kernel declaration whose family arguments read values.
 
@@ -3120,19 +3143,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 )
             )
             axes = self._axes_of_type(declared_type)
-            if (
-                isinstance(step.type_expr, QiecTypeApplication)
-                and step.type_expr.constructor == "Tensor"
-                and len(step.type_expr.indices) == 1
-                and isinstance(step.type_expr.indices[0], QiecShapeIndex)
-            ):
+            written = self._written_axis_names(step.type_expr, declared_type)
+            if written is not None:
                 # Lowering closed dimensions replaces their names by sizes.
                 # Keep the authored nominal axes beside the checked type;
                 # equal cardinalities do not identify different objects.
-                dimensions = step.type_expr.indices[0].dimensions
                 axes = tuple(
-                    dimension.name if isinstance(dimension, QiecIndexName) else inferred
-                    for dimension, inferred in zip(dimensions, axes, strict=True)
+                    name if name is not None else inferred
+                    for name, inferred in zip(written, axes, strict=True)
                 )
             self._declare_parameter(
                 step.name,
@@ -3383,6 +3401,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             return ()
         names: list[str] = []
         for index, size in enumerate(shape[1]):
+            if isinstance(size, AxisExtent):
+                names.append(axis_name(size))
+                continue
             if isinstance(size, IndexVariable):
                 names.append(size.name)
                 continue
@@ -3930,10 +3951,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             try:
                 from quivers.dsl.program_templates import _is_standalone_application
 
-                steps = instantiate_program(
+                steps = instantiate_tied(
                     template,
                     binders,
                     bindings,
+                    self.site_ties(),
+                    state.drawn,
                     preserve_names=(
                         _is_standalone_application(state.declaration)
                         and node in state.declaration.draws
@@ -11852,6 +11875,9 @@ class _ProgramState(QiecModel):
     )
     sites: list[ProgramSite] = dx.field(
         default_factory=list, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    drawn: dict[tuple[str, str], tuple[str, tuple[str, str]]] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     helpers: list[NamedComputation] = dx.field(
         default_factory=list, opaque=True, extras=OPAQUE_BY_IDENTITY

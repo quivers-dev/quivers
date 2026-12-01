@@ -467,7 +467,7 @@ decoder D : Tiny [depth=1, max_candidates=2]
 
 instance random : Random
 
-define draw(code : Tensor[Real]([2])) : Tiny.Term !{random} =
+define draw(code : Real[Fin 2]) : Tiny.Term !{random} =
     let law <- D.law(code)
     perform random.sample[Tiny.Term](site("decoded"), law)
 
