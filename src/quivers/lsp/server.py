@@ -115,7 +115,7 @@ from quivers.lsp.workspace import (
     file_of_uri,
     line_column,
 )
-from quivers.dsl.modules import ModuleError, Symbol
+from quivers.dsl.modules import ModuleError, Symbol, module_display
 from quivers.dsl.parser import ParseError
 
 SERVER_NAME = "qvr-lsp"
@@ -334,6 +334,8 @@ def build_server(*, target: str | None = None) -> LanguageServer:
             line=position.line,
             col=position.character,
         )
+        if body is None:
+            body = module_language_hover(workspace, doc, position)
         if body is None:
             return None
         return lsp.Hover(
@@ -712,6 +714,55 @@ def workspace_symbol(
         return workspace.symbol_at(file, offset)
     except ModuleError, ParseError, ValueError, OSError:
         return None
+
+
+def module_language_hover(
+    workspace: Workspace, doc: DocumentState, position: lsp.Position
+) -> str | None:
+    """Hover Markdown for a name that resolves through the module system.
+
+    A name declared in a module body, a functor's parameter item, or a
+    declaration of another module shows its qualified name and its
+    declaring line.
+
+    Parameters
+    ----------
+    workspace : Workspace
+        The session's workspace.
+    doc : DocumentState
+        The document hovered in.
+    position : lsp.Position
+        The position, in Python string columns.
+
+    Returns
+    -------
+    str | None
+        The Markdown, or ``None`` when the position names nothing the
+        module system resolves.
+    """
+    file = file_of_uri(doc.uri)
+    if file is None:
+        return None
+    offset = byte_offset(doc.source, position.line, position.character)
+    try:
+        graph = workspace.graph_for(file)
+        resolution = workspace.resolution_at(graph, offset)
+        if resolution is None or resolution.symbol is None:
+            return None
+        span = workspace.declaration_of(graph, resolution.symbol)
+    except (ModuleError, ParseError, ValueError, OSError):
+        return None
+    symbol = resolution.symbol
+    qualified = f"{module_display(symbol.module)}.{symbol.name}"
+    kinds = ", ".join(symbol.kinds) or "name"
+    lines = [f"**{kinds}** `{qualified}`"]
+    if span is not None:
+        text = workspace.text_of(Path(span.file)).encode("utf-8")
+        start = text.rfind(b"\n", 0, span.start) + 1
+        end = text.find(b"\n", span.start)
+        declaring = text[start : end if end >= 0 else len(text)].decode("utf-8").strip()
+        lines.extend(["", "```qvr", declaring, "```"])
+    return "\n".join(lines)
 
 
 def cross_module_definition(

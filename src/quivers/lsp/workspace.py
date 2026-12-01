@@ -32,6 +32,8 @@ from quivers.dsl.modules import (
     load_graph,
     parse_module_path,
 )
+from quivers.dsl.modules.elaborate import ModuleSystem, RegionRef
+from quivers.dsl.modules.identity import ParameterModule
 from quivers.dsl.parser import ParseError
 
 
@@ -230,8 +232,42 @@ class Workspace:
     # -- navigation -------------------------------------------------------
 
     @staticmethod
-    def resolution_at(graph: ModuleGraph, offset: int) -> Resolution | None:
-        """The resolution of the root module whose name spans a byte offset.
+    def file_resolutions(graph: ModuleGraph) -> tuple[Resolution, ...]:
+        """Every resolution of the root file, its module bodies included.
+
+        A module, signature, or functor declared in the file, and a
+        computation with module parameters, resolve their names in scopes
+        of their own (`quivers.dsl.modules.elaborate`); their resolutions
+        join the file's own. A body whose names do not resolve contributes
+        nothing.
+
+        Parameters
+        ----------
+        graph : ModuleGraph
+            A graph rooted at the file.
+
+        Returns
+        -------
+        tuple[Resolution, ...]
+            The resolutions, the file's first.
+        """
+        found = list(graph.checked[graph.root].resolutions)
+        names = graph.loaded[graph.root].names
+        if not names.regions:
+            return tuple(found)
+        system = ModuleSystem(graph, {})
+        for region in names.regions:
+            try:
+                found.extend(
+                    system.checked(RegionRef(file=graph.root, vid=region.vid)).resolutions
+                )
+            except ModuleError:
+                continue
+        return tuple(found)
+
+    @classmethod
+    def resolution_at(cls, graph: ModuleGraph, offset: int) -> Resolution | None:
+        """The resolution of the root file whose name spans a byte offset.
 
         Parameters
         ----------
@@ -243,9 +279,10 @@ class Workspace:
         Returns
         -------
         Resolution | None
-            The resolution whose own-name segment covers the offset.
+            The resolution whose own-name segment covers the offset, in the
+            file or in a module body declared in it.
         """
-        for resolution in graph.checked[graph.root].resolutions:
+        for resolution in cls.file_resolutions(graph):
             if (
                 resolution.symbol is not None
                 and resolution.name_start <= offset < resolution.name_end
@@ -271,7 +308,9 @@ class Workspace:
             module has no file.
         """
         checked = graph.checked.get(symbol.module)
-        if checked is None or checked.source.file is None:
+        if checked is None:
+            return _nested_declaration(graph, symbol)
+        if checked.source.file is None:
             return None
         for resolution in checked.resolutions:
             if (
@@ -363,14 +402,57 @@ class Workspace:
                 graph = self.graph_for(file)
             except ModuleError, ParseError, ValueError, OSError:
                 continue
-            checked = graph.checked[graph.root]
-            for resolution in checked.resolutions:
+            for resolution in self.file_resolutions(graph):
                 if resolution.symbol is not None and _same(resolution.symbol, symbol):
                     found.add((str(file), resolution.name_start, resolution.name_end))
         return tuple(
             SpanLocation(file=file, start=start, end=end)
             for file, start, end in sorted(found)
         )
+
+
+def _nested_declaration(graph: ModuleGraph, symbol: Symbol) -> SpanLocation | None:
+    """Where a name declared in a module body, or a parameter's item, is declared.
+
+    A name of a module declared inside a file is declared in that module's
+    body; an item of a functor's parameter is declared in the parameter's
+    signature.
+
+    Parameters
+    ----------
+    graph : ModuleGraph
+        A graph containing the declaring file.
+    symbol : Symbol
+        The name.
+
+    Returns
+    -------
+    SpanLocation | None
+        The declaring token, or ``None`` when no body or signature of the
+        graph's files declares it.
+    """
+    system = ModuleSystem(graph, {})
+    owner = symbol.module
+    try:
+        if isinstance(owner, ParameterModule):
+            owner = system.parameter_signature(owner).identity
+        context = system.context(owner)
+        checked = system.checked(context.region)
+    except (ModuleError, TypeError):
+        return None
+    file = graph.loaded[context.region.file].source.file
+    if file is None:
+        return None
+    for resolution in checked.resolutions:
+        if (
+            resolution.role == "declaration"
+            and resolution.symbol is not None
+            and resolution.symbol.name == symbol.name
+        ):
+            return SpanLocation(
+                file=file, start=resolution.name_start, end=resolution.name_end
+            )
+    return None
 
 
 def _same(left: Symbol, right: Symbol) -> bool:
