@@ -221,7 +221,7 @@ HOLE_OBSERVER: ContextVar[HoleObserver | None] = ContextVar(
 
 A hole checks at its type without consulting the observer; the observer
 only learns where each hole is and what is in scope there, which is how
-[`hole_goals`][quivers.qiec.holes.hole_goals] reports goals.
+[`hole_goals`][quivers.qiec.goals.hole_goals] reports goals.
 """
 
 

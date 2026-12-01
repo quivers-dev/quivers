@@ -111,6 +111,7 @@ from quivers.dsl.ast_nodes._shared import (
     OptionNumber,
     OptionString,
 )
+from quivers.dsl.ast_nodes.holes import LetExprHole, QiecTypeHole
 from quivers.dsl.ast_nodes.rows import (
     LetExprCaseBranch,
     LetExprCaseValue,
@@ -143,6 +144,7 @@ _QIEC_STATEMENT_KINDS = frozenset(
         "scoped_operation_decl",
         "handler_decl",
         "computation_decl",
+        "typed_hole_decl",
         "record_decl",
         "pattern_synonym_decl",
         "interpretation_decl",
@@ -407,6 +409,35 @@ def _walk_qiec_statement(t: _Tree, vid: str):
                 cast(QiecComputationDecl, _walk_qiec_statement(t, child))
                 for child in t.fields(vid, "locals")
             ),
+        )
+    if kind == "typed_hole_decl":
+        # A declaration hole is the define whose body returns the hole of
+        # the declaration's own name; its row defaults to the empty one.
+        name = _hole_name(t, vid)
+        row = t.field(vid, "row")
+        return QiecComputationDecl(
+            name=name,
+            binders=_walk_telescope_field(t, vid, "binders"),
+            parameters=tuple(
+                _walk_value_parameter(t, child)
+                for child in t.fields(vid, "parameters")
+                if t.kind(child) not in _MODULE_PARAMETER_KINDS
+            ),
+            result_type=_walk_type(t, _required_field(t, vid, "result")),
+            effects=(
+                QiecEffectRow(line=line, col=col)
+                if row is None
+                else _walk_effect_row(t, row)
+            ),
+            body=QiecReturnComputation(
+                value=LetExprHole(name=name, line=line, col=col),
+                line=line,
+                col=col,
+            ),
+            module_parameters=walk_module_binders(t, vid),
+            docs=docs,
+            line=line,
+            col=col,
         )
     if kind == "record_decl":
         return QiecRecordDecl(
@@ -1024,9 +1055,74 @@ def _walk_static_arguments(
     return tuple(result)
 
 
+def _hole_name(t: _Tree, vid: str) -> str:
+    """Read the name of a typed hole, which is one identifier segment.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        A ``let_hole``, ``qiec_type_hole``, or ``typed_hole_decl`` vertex.
+
+    Returns
+    -------
+    str
+        The name, without the ``?``.
+
+    Raises
+    ------
+    ParseError
+        If the name is dotted: a hole is named, not qualified.
+    """
+    name = _field_text(t, vid, "name")
+    if "." in name:
+        line, col = t.line_col(vid)
+        raise ParseError(
+            f"line {line}, col {col}: hole name {name!r} is qualified; a hole "
+            "is named by one identifier, as in ?" + name.replace(".", "_")
+        )
+    return name
+
+
+def _walk_hole_value(t: _Tree, vid: str) -> LetExprHole:
+    """Walk ``?name`` or ``?name : T``.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The ``let_hole`` vertex.
+
+    Returns
+    -------
+    LetExprHole
+        The hole, with its written goal type if any.
+    """
+    line, col = t.line_col(vid)
+    type_vid = t.field(vid, "type")
+    return LetExprHole(
+        name=_hole_name(t, vid),
+        type_expr=None if type_vid is None else _walk_type(t, type_vid),
+        line=line,
+        col=col,
+    )
+
+
+_QIEC_TYPE_WALKERS: dict[str, Callable[[_Tree, str], QiecTypeExpr]] = {}
+"""Walkers for type forms whose parser modules register them on import,
+such as the tensor axis forms of `quivers.dsl.parser.axes`."""
+
+
 def _walk_type(t: _Tree, vid: str) -> QiecTypeExpr:
     line, col = t.line_col(vid)
     kind = t.kind(vid)
+    registered = _QIEC_TYPE_WALKERS.get(kind)
+    if registered is not None:
+        return registered(t, vid)
+    if kind == "qiec_type_hole":
+        return QiecTypeHole(name=_hole_name(t, vid), line=line, col=col)
     if kind == "qiec_type_paren":
         return _walk_type(t, _required_field(t, vid, "type"))
     if kind == "qiec_type_name":
@@ -1581,6 +1677,7 @@ def _walk_case_value(t: _Tree, vid: str) -> LetExprCaseValue:
 
 _QIEC_VALUE_WALKERS["qiec_constructor_value"] = _walk_constructor_value
 _QIEC_VALUE_WALKERS["qiec_annotated_value"] = _walk_annotated_value
+_QIEC_VALUE_WALKERS["let_hole"] = _walk_hole_value
 _QIEC_VALUE_WALKERS["let_record"] = _walk_record_value
 _QIEC_VALUE_WALKERS["let_injection"] = _walk_injection_value
 _QIEC_VALUE_WALKERS["let_case_value"] = _walk_case_value

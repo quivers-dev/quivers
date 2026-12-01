@@ -32,6 +32,8 @@ from quivers.qiec.evaluator import (
     EvaluationError,
     Evaluator,
     FuelExhaustedError,
+    HoleClosure,
+    Indeterminate,
     RuntimeAttachments,
     RuntimeClosure,
     RuntimeConstructor,
@@ -88,7 +90,8 @@ from quivers.qiec.kinds import (
     UserIndexSort,
 )
 from quivers.qiec.distributions import DistributionBackend
-from quivers.qiec.checking import KernelRegistry
+from quivers.qiec.checking import KernelError, KernelRegistry
+from quivers.qiec.goals import check_filling, hole_goals
 from quivers.qiec.module import NamedComputation, QiecModule, validate_module
 from quivers.qiec.numbers import (
     NumberDomain,
@@ -103,10 +106,12 @@ from quivers.qiec.substitution import (
     instantiate_telescope,
     substitute_computation,
     substitute_type,
+    substitute_value,
 )
 from quivers.qiec.terms import (
     Computation,
     Local,
+    Value,
 )
 from quivers.qiec.types import (
     STRING,
@@ -1661,6 +1666,44 @@ def parse_static_arguments(
         )
 
 
+class HoleRun(QiecModel):
+    """What continuing an indeterminate run needs.
+
+    Parameters
+    ----------
+    evaluator
+        The evaluator that ran it, which holds the suspension and the
+        fillings so far.
+    module
+        The module run.
+    registry
+        Its resolved declarations, against which fillings are checked.
+    computation
+        The computation run.
+    substitution
+        The static specialization of the run, applied to each filling.
+    result_type
+        The specialized result type the run's value is validated against.
+    providers
+        The runtime providers whose validators cover the result.
+    recorder
+        The trace of the run so far, which a resumption extends.
+    """
+
+    evaluator: Evaluator = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    module: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    registry: KernelRegistry = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    computation: NamedComputation = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    substitution: StaticSubstitution = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    providers: tuple[RuntimeProvider, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    recorder: ExecutionTraceRecorder = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+
 class ExecutionResult(QiecModel):
     """The checked value and trace produced by one named invocation.
 
@@ -1680,6 +1723,10 @@ class ExecutionResult(QiecModel):
     trace
         Every event the invocation emitted, in order; empty for a run that
         does not record them.
+    continuation
+        For a run whose value is `Indeterminate` because it needs a typed
+        hole, what `resume_run` needs to fill holes and continue it; None
+        for a determinate run.
     """
 
     computation: str
@@ -1689,6 +1736,20 @@ class ExecutionResult(QiecModel):
     trace: tuple[ExecutionTraceEvent, ...] = dx.field(
         opaque=True, extras=OPAQUE_BY_VALUE
     )
+    continuation: HoleRun | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+    @property
+    def indeterminate(self) -> bool:
+        """Whether the run's value depends on a typed hole with no filling.
+
+        Returns
+        -------
+        bool
+            True when the value is an `Indeterminate`.
+        """
+        return isinstance(self.value, Indeterminate)
 
     def to_data(self) -> dict[str, object]:
         """Render the result as JSON-compatible data.
@@ -1967,12 +2028,67 @@ def run_named(
             selected.name,
             selected.origin,
         )
-    validator = _validator_for(specialized_result, providers)
+    if isinstance(value, Indeterminate):
+        emit("run.indeterminate", {"holes": list(value.holes())})
+        return ExecutionResult(
+            computation=selected.name,
+            value=value,
+            result_type=specialized_result,
+            runtime=config.label,
+            trace=tuple(recorder.events),
+            continuation=HoleRun(
+                evaluator=evaluator,
+                module=module,
+                registry=registry,
+                computation=selected,
+                substitution=substitution,
+                result_type=specialized_result,
+                providers=tuple(providers),
+                recorder=recorder,
+            ),
+        )
+    _validate_result(value, specialized_result, providers, selected)
+    emit("run.completed", {"result_type": _render_type(specialized_result)})
+    return ExecutionResult(
+        computation=selected.name,
+        value=value,
+        result_type=specialized_result,
+        runtime=config.label,
+        trace=tuple(recorder.events),
+    )
+
+
+def _validate_result(
+    value: object,
+    result_type: TypeExpr,
+    providers: tuple[RuntimeProvider, ...] | list[RuntimeProvider],
+    selected: NamedComputation,
+) -> None:
+    """Hold a run's determinate value to its specialized result type.
+
+    Parameters
+    ----------
+    value : object
+        The value the run produced.
+    result_type : TypeExpr
+        The specialized result type.
+    providers : tuple[RuntimeProvider, ...] or list[RuntimeProvider]
+        The providers whose validators cover the type.
+    selected : NamedComputation
+        The computation run, named in a failure.
+
+    Raises
+    ------
+    ExecutionFailure
+        With code ``qiec-run-validator`` when no provider covers the type,
+        and ``qiec-run-result`` when the value fails validation.
+    """
+    validator = _validator_for(result_type, providers)
     if validator is None:
         _fail(
             "qiec-run-validator",
             f"no configured runtime provider can validate result type "
-            f"{_render_type(specialized_result)}",
+            f"{_render_type(result_type)}",
             selected.name,
             selected.origin,
         )
@@ -1988,17 +2104,102 @@ def run_named(
     if accepted is False:
         _fail(
             "qiec-run-result",
-            f"result does not inhabit {_render_type(specialized_result)}: {value!r}",
+            f"result does not inhabit {_render_type(result_type)}: {value!r}",
             selected.name,
             selected.origin,
         )
-    emit("run.completed", {"result_type": _render_type(specialized_result)})
+
+
+def resume_run(result: ExecutionResult, fills: Mapping[str, Value]) -> ExecutionResult:
+    """Fill typed holes of an indeterminate run and continue it.
+
+    Each filling is checked against the goal of every hole of its name
+    (its type, in the context of bindings the hole sees), then the run
+    continues where it stopped: a run suspended at a step that needed a
+    hole replays that step and goes on; a run that finished with holes in
+    its value has them replaced. Nothing that ran before the suspension
+    runs again, so effects already performed are not repeated.
+
+    Parameters
+    ----------
+    result : ExecutionResult
+        An indeterminate result of `run_named` or of an earlier resumption.
+    fills : Mapping[str, Value]
+        A filling per hole name. A filling may mention the bindings the
+        hole sees, and may itself contain holes.
+
+    Returns
+    -------
+    ExecutionResult
+        The continued run's result, indeterminate again if it needs a hole
+        that is still open.
+
+    Raises
+    ------
+    ExecutionFailure
+        With code ``qiec-run-resume`` when ``result`` is not an
+        indeterminate run, ``qiec-hole-fill`` when a filling names no hole
+        of the module or does not check against a goal, and the codes of
+        `run_named` when the continued run fails.
+    """
+    continuation = result.continuation
+    value = result.value
+    if continuation is None or not isinstance(value, Indeterminate):
+        _fail(
+            "qiec-run-resume",
+            f"the run of {result.computation!r} is not indeterminate; there is "
+            "nothing to resume",
+            result.computation,
+        )
+    selected = continuation.computation
+    goals = hole_goals(continuation.module)
+    specialized: dict[str, Value] = {}
+    for name, filling in fills.items():
+        matching = tuple(goal for goal in goals if goal.name == name)
+        if not matching:
+            _fail(
+                "qiec-hole-fill",
+                f"module {continuation.module.module!r} has no hole ?{name}",
+                selected.name,
+                selected.origin,
+            )
+        for goal in matching:
+            try:
+                check_filling(goal, filling, continuation.registry)
+            except KernelError as error:
+                _fail("qiec-hole-fill", str(error), selected.name, goal.origin)
+        specialized[name] = substitute_value(filling, continuation.substitution)
+    try:
+        continued = continuation.evaluator.resume(value, specialized)
+    except ExecutionFailure, ContractNotMet, PositionDependentControl:
+        raise
+    except FuelExhaustedError as error:
+        _fail(
+            "qiec-run-fuel",
+            f"computation {selected.name!r} did not finish within {error.steps} steps",
+            selected.name,
+            selected.origin,
+        )
+    except EvaluationError as error:
+        _fail(
+            "qiec-run-evaluation",
+            f"computation {selected.name!r} failed: {error}",
+            selected.name,
+            selected.origin,
+        )
+    if isinstance(continued, Indeterminate):
+        return result.with_(
+            value=continued, trace=tuple(continuation.recorder.events)
+        )
+    _validate_result(
+        continued, continuation.result_type, continuation.providers, selected
+    )
     return ExecutionResult(
         computation=selected.name,
-        value=value,
-        result_type=specialized_result,
-        runtime=config.label,
-        trace=tuple(recorder.events),
+        value=continued,
+        result_type=continuation.result_type,
+        runtime=result.runtime,
+        trace=tuple(continuation.recorder.events),
     )
 
 
@@ -2920,6 +3121,21 @@ def _json_value(value: object) -> object:
         return [_json_value(item) for item in value]
     if isinstance(value, Mapping):
         return {str(key): _json_value(item) for key, item in value.items()}
+    if isinstance(value, Indeterminate):
+        return {
+            "indeterminate": {
+                "holes": [f"?{name}" for name in value.holes()],
+                "needed": (
+                    None if value.needed is None else f"?{value.needed.hole.name}"
+                ),
+                "value": None if value.value is None else _json_value(value.value),
+            }
+        }
+    if isinstance(value, HoleClosure):
+        return {
+            "hole": f"?{value.hole.name}",
+            "type": _render_type(value.hole.type),
+        }
     if isinstance(value, RuntimeConstructor):
         return {
             "constructor": str(value.constructor),
@@ -2938,6 +3154,7 @@ __all__ = [
     "ExecutionDiagnostic",
     "ExecutionFailure",
     "ExecutionResult",
+    "HoleRun",
     "ExecutionTraceEvent",
     "ExecutionTraceRecorder",
     "RuntimeConfiguration",
@@ -2949,6 +3166,7 @@ __all__ = [
     "load_runtime_configuration",
     "parse_static_arguments",
     "register_runtime_provider",
+    "resume_run",
     "run_named",
     "runtime_configuration_from_data",
 ]

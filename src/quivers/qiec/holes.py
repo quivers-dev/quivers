@@ -222,6 +222,22 @@ def hole_sites(datum: object) -> tuple[HoleSite, ...]:
     return tuple(sites)
 
 
+def has_holes(datum: object) -> bool:
+    """Whether a QIEC datum contains a typed hole of either kind.
+
+    Parameters
+    ----------
+    datum : object
+        A module or any part of one.
+
+    Returns
+    -------
+    bool
+        True when a value hole occurs in it or it declares a type hole.
+    """
+    return bool(holes_in(datum) or type_holes_in(datum))
+
+
 class HoleError(ValueError):
     """An export path was given a module that contains typed holes.
 
@@ -281,6 +297,7 @@ __all__ = [
     "HOLE_SIGIL",
     "HoleError",
     "HoleSite",
+    "has_holes",
     "hole_sites",
     "holes_in",
     "is_type_hole",

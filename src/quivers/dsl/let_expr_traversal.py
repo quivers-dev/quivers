@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterator, Mapping
 from typing import Protocol
 
 from quivers.dsl import ast_nodes as surface
+from quivers.dsl.ast_nodes.holes import LetExprHole
 from quivers.dsl.ast_nodes.rows import (
     LetExprCaseValue,
     LetExprInjection,
@@ -96,7 +97,8 @@ def let_expr_children(
         | surface.LetExprBool
         | surface.LetExprUnit
         | surface.LetExprVar
-        | surface.LetExprString,
+        | surface.LetExprString
+        | LetExprHole,
     ):
         return ()
     if isinstance(expr, surface.LetExprBinOp):
@@ -223,7 +225,8 @@ def map_let_expr(
             | surface.LetExprBool
             | surface.LetExprUnit
             | surface.LetExprVar
-            | surface.LetExprString,
+            | surface.LetExprString
+            | LetExprHole,
         ):
             return transform(node)
         if isinstance(node, surface.LetExprBinOp):
@@ -570,7 +573,8 @@ def substitute_let_expr(
             surface.LetExprLiteral
             | surface.LetExprBool
             | surface.LetExprUnit
-            | surface.LetExprString,
+            | surface.LetExprString
+            | LetExprHole,
         ):
             return node
         if isinstance(node, surface.LetExprBinOp):

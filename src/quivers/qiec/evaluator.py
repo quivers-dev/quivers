@@ -635,9 +635,7 @@ class _HoleNeededInHost(BaseException):
         self.closure = closure
 
 
-_HOLE_PRESENCE: weakref.WeakKeyDictionary[QiecModel, bool] = (
-    weakref.WeakKeyDictionary()
-)
+_HOLE_PRESENCE: weakref.WeakKeyDictionary[QiecModel, bool] = weakref.WeakKeyDictionary()
 """Whether each module or term a run was given contains a typed hole."""
 
 
@@ -3803,12 +3801,18 @@ class Evaluator:
                 self._determinate(cast(HeldValue, current.value))
             return
         operands: tuple[Value, ...] = ()
-        if isinstance(current, If):
+        held: tuple[Value, ...] = ()
+        if isinstance(current, Return):
+            held = (current.value,)
+        elif isinstance(current, Call | ApplyPure):
+            held = current.arguments
+        elif isinstance(current, If):
             operands = (current.condition,)
         elif isinstance(current, Case):
             self._head(self._held(current.scrutinee, env))
         elif isinstance(current, Apply):
             self._head(self._held(current.function, env))
+            held = (current.argument,)
         elif isinstance(current, VariantCase | VariantSplit):
             operands = (current.scrutinee,)
         elif isinstance(current, Handle):
@@ -3826,6 +3830,10 @@ class Evaluator:
             )
         for operand in operands:
             self._value(operand, env)
+        # A held position keeps a hole as its closure, but an operation
+        # inside it (``x + ?h``) still inspects its operands.
+        for operand in held:
+            self._held(operand, env)
 
     def _suspend(
         self,
@@ -3869,9 +3877,7 @@ class Evaluator:
             resumption_path=resumption_path,
         )
         self._suspension = suspension
-        return Indeterminate(
-            needed=closure, closures=(closure,), suspension=suspension
-        )
+        return Indeterminate(needed=closure, closures=(closure,), suspension=suspension)
 
     def resume(
         self, indeterminate: Indeterminate, fills: Mapping[str, Value]
@@ -5901,9 +5907,7 @@ class Suspension(QiecModel):
     """
 
     evaluator: Evaluator = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
-    current: Computation | _Returned = dx.field(
-        opaque=True, extras=OPAQUE_BY_IDENTITY
-    )
+    current: Computation | _Returned = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     environment: Mapping[Local, HeldValue] = dx.field(
         opaque=True, extras=OPAQUE_BY_IDENTITY
     )

@@ -61,6 +61,7 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("morphism_decl", "names"): "morphism",
     ("define_decl", "name"): "define",
     ("computation_decl", "name"): "computation",
+    ("typed_hole_decl", "name"): "computation",
     ("score_binding_decl", "name"): "computation",
     ("program_decl", "name"): "program",
     ("deduction_decl", "name"): "deduction",
@@ -179,6 +180,9 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("notation_relation", "same"),
         ("open_notation_decl", "notation"),
         ("option_entry", "key"),
+        # A typed hole's name names the hole, not anything in scope.
+        ("let_hole", "name"),
+        ("qiec_type_hole", "name"),
         # A sharing constraint names an item of the signature it refines.
         ("sharing_constraint", "name"),
         ("pragma_entry", "key"),
@@ -466,6 +470,7 @@ TREE_SCOPES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
 WHOLE_SCOPES: dict[str, frozenset[str]] = {
     "notation_production": frozenset({"items"}),
     "computation_decl": frozenset({"binders", "parameters"}),
+    "typed_hole_decl": frozenset({"binders", "parameters"}),
     "handler_decl": frozenset({"binders", "parameters"}),
     "indexed_family_decl": frozenset({"parameters", "indices"}),
     "qiec_constructor_decl": frozenset({"binders"}),

@@ -112,6 +112,9 @@ from quivers.dsl._deduction_outcomes import (
 from quivers.dsl.structural_elaboration import _StructuralElaboration
 from quivers.dsl.patterns.elaboration import _PatternElaboration
 from quivers.dsl._row_elaboration import _RowElaboration
+from quivers.dsl._hole_elaboration import _HoleElaboration, qualify_holes
+from quivers.qiec.holes import has_holes
+from quivers.dsl.ast_nodes.holes import LetExprHole, QiecTypeHole
 from quivers.dsl.ast_nodes.rows import QiecRecordDecl, QiecRowKind, QiecRowPredicate
 from quivers.qiec.kinds import DATA_ROW
 from quivers.qiec.module import row_theory
@@ -762,6 +765,10 @@ class QvrQiecLowerer:
             the other side of the boundary.
         """
         validate_module(target)
+        if has_holes(target):
+            # A module with typed holes checks but has no stable form; every
+            # export path refuses it, so there is no round trip to confirm.
+            return
         decoded = loads(dumps(target))
         if decoded != target:
             raise KernelError("QIEC module changed during canonical serialization")
@@ -1246,7 +1253,7 @@ def _lower_qvr_with_companions(
     module = expand_notation(module, file_path=file_path)
     structures = _checked_structure_layer(module, module_name, file_path)
     expansion = expand_meta(module, module_name=module_name, file_path=file_path)
-    module = expansion.module
+    module = qualify_holes(expansion.module)
     try:
         module = expand_latent_weights(module, LATENT_WEIGHT_HEADS)
     except LatentWeightsError as error:
@@ -1891,6 +1898,7 @@ class _Elaborator(
     _StructuralElaboration,
     _PatternElaboration,
     _RowElaboration,
+    _HoleElaboration,
 ):
     """Lower one parsed source to a checked kernel module.
 
@@ -1989,6 +1997,7 @@ class _Elaborator(
         """
         self._declare_index_sorts()
         self._declare_family_headers()
+        self._declare_type_holes()
         self._declare_effect_headers()
         self._declare_effect_operations()
         self._declare_constructors()
@@ -3449,6 +3458,8 @@ class _Elaborator(
             If the type is malformed, or names an unknown constructor or an unbound variable.
         """
         static_bindings = self._with_instance(static_bindings)
+        if isinstance(authored, QiecTypeHole):
+            return self._lower_type_hole(authored, scope, static_bindings)
         rows = self._lower_row_type(authored, scope, static_bindings)
         if rows is not None:
             return rows
@@ -4110,6 +4121,10 @@ class _Elaborator(
             )
         if isinstance(authored, surface.QiecAnnotatedValue):
             return self._lower_annotated_value(
+                authored, scope, context, static_bindings, path, expected
+            )
+        if isinstance(authored, LetExprHole):
+            return self._lower_hole_value(
                 authored, scope, context, static_bindings, path, expected
             )
         if isinstance(authored, surface.LetExprVar):
