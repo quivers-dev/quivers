@@ -222,6 +222,7 @@ nav:
         - Probabilistic programs: reference/qvr/probabilistic-programs.md
         - Effects and handlers: reference/qvr/effects-and-handlers.md
         - Generated computation graphs: reference/qvr/generated-computations.md
+        - "Object languages: syntax, equations, and judgments": reference/qvr/object-languages.md
         - The meta phase and deriving: reference/qvr/meta-and-deriving.md
       - Modules:
         - Modules, imports, and visibility: reference/qvr/modules.md
@@ -241,6 +242,8 @@ nav:
     - Weighted deduction: semantics/grammar.md
     - Categorial types, rules, schemas, and bundles: semantics/schemas.md
     - Tree and graph autoencoders: semantics/structural.md
+    - Equations and normalization: semantics/equations.md
+    - Judgments: semantics/judgments.md
     - Effects and type classes: semantics/effects.md
     - Rows and functions: semantics/rows-and-functions.md
     - The program-shape protocol: semantics/program-theory.md
@@ -462,6 +465,14 @@ nav:
       - QIEC tooling: api/dsl/qiec_tooling.md
     - Structural:
       - Overview: api/structural/signature.md
+      - Binding operations: api/structural/binding.md
+      - Signature families: api/structural/families.md
+      - Second-order patterns: api/structural/patterns.md
+      - Rewriting: api/structural/rewriting.md
+      - Normalization by evaluation: api/structural/nbe.md
+      - Slotted e-graphs: api/structural/egraph.md
+      - Equational theories: api/structural/theory.md
+      - Judgments: api/structural/judgments.md
       - Encoders: api/structural/encoder.md
       - Decoders: api/structural/decoder.md
       - Loss registry: api/structural/losses.md

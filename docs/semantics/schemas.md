@@ -201,8 +201,8 @@ passing the list `[r_1, ..., r_n]` give the same parser.
 
 ## 8. Vertex and edge kinds in graph signatures
 
-A `signature` may declare kinds of vertices and edges for graphs, beside its sorts, constructors, and
-binders:
+A `syntax` declaration may declare kinds of vertices and edges for graphs, beside its sorts and
+constructors:
 
 ```
 signature Mol

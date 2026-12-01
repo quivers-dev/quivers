@@ -39,8 +39,10 @@ quivers, which has indexed families, effect rows, and effect handlers.
    their chart denotation, and the conditions under which agenda evaluation computes it.
 9. **[Categorial types, rules, schemas, and bundles](schemas.md):** syntactic categories,
    rule declarations, rule schemata, and bundles of rules.
-10. **[Tree and graph autoencoders](structural.md):** signatures, encoders as folds over terms,
-    decoders as kernels into terms, and losses.
+10. **[Tree and graph autoencoders](structural.md):** `syntax` declarations as second-order binding
+    signatures, encoders as folds over terms, decoders as kernels into terms, and losses; with
+    **[Equations and normalization](equations.md)**, the equational theory of a syntax and its
+    decision procedures, and **[Judgments](judgments.md)**, moded relations over its terms.
 11. **[Effects and type classes](effects.md):** the type classes of `quivers.monadic`, algebraic
     effects and handlers, and how a parser lifts rules into a type class.
 12. **[The program-shape protocol](program-theory.md):** the panproto schema extracted from a
@@ -72,8 +74,8 @@ KIND NAME : SIGNATURE [k = v, ...] [~ INIT] [BODY]
 ```
 
 - `KIND` is one of `composition`, `category`, `object`, `morphism`, `bundle`, `program`,
-  `contraction`, `export`, `deduction`, `signature`, `encoder`, `decoder`, `loss`, `schema`, or
-  `rule`. A `define` declaration introduces a QIEC computation or names an expression such as a
+  `contraction`, `export`, `deduction`, `syntax`, `judgment`, `encoder`, `decoder`, `loss`,
+  `schema`, or `rule`. A `define` declaration introduces a QIEC computation or names an expression such as a
   parser or a composed morphism. `let` binds a deterministic value inside a computation or a
   program body.
 - `SIGNATURE` follows the colon: an object value for `object`, a `dom -> cod` arrow for a
@@ -85,7 +87,7 @@ KIND NAME : SIGNATURE [k = v, ...] [~ INIT] [BODY]
   accepts depends on its `role` option
   ([QVR reference](../reference/qvr/index.md)).
 - `BODY` is an optional indented block: a rule list for `composition`, `deduction`, or
-  `signature`, a step list for `program`, and the body the grammar fixes for each other kind.
+  `judgment`, the sorts, constructors, and equations of a `syntax`, a step list for `program`, and the body the grammar fixes for each other kind.
 
 The QIEC declarations `index`, `family` with its constructors, `effect` with its operations,
 `instance`, `handler`, and `define` have their own forms, given in

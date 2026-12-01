@@ -14,7 +14,8 @@ to the source line.
 | `deduction` | a family of items, a recursive derivation, `Search`, `Settle`, `Weight[K]`, `Param`, the search, collection, and settlement handlers, and a run entry | the core search, semiring, and parameter providers |
 | `interpret` | a checked case fold over a lexical deduction's indexed proof family | the named effects of the rule and axiom operations |
 | `define p = parser(...)` | a finite family of items and a [deduction](../../guides/deduction.md#the-framework) instantiated from rule schemata and bundles, searched from the goal | the search runtime of a deduction |
-| `signature` | an opaque family of terms indexed by the declared sorts | structural term values held in the Python process |
+| `syntax` | a checked family per object sort, its term operations, and, with oriented equations, its normalizer ([Object languages](object-languages.md)) | none: the families and operations are ordinary checked code |
+| `judgment` | a checker, inferencer, and chart over the syntax's terms, run on the host ([Object languages](object-languages.md#judgments)) | the agenda engine of the deduction runtime |
 | `encoder` | a typed `Compute[Term, Code]` request and a named computation | an attached PyTorch [encoder](../../guides/structural-compression-signatures-and-encoders.md#encoder-blocks) |
 | `decoder` | a typed `Compute[Code, Term]` request and computations for the negative log-likelihood | an attached PyTorch [decoder](../../guides/structural-compression-decoders-and-losses.md#decoder-blocks) |
 | `loss` | a named computation that calls its encoder and decoder | the attachments the loss reaches |
@@ -124,10 +125,14 @@ an *attachment descriptor*, a typed reference to an implementation, and a runtim
 PyTorch object when the module runs. Saving the checked module thus saves neither the learned
 parameters nor a runnable Python module, and both are given at invocation.
 
-A `signature` declares typed terms: data leaves, recursive constructors, binders, and variables
-written as [de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index). It lowers to an opaque
-family, because the core tracks a term's sort but does not serialize the Python object that holds
-it.
+A `syntax` declares typed terms: data leaves, recursive constructors whose arguments may bind
+variables, and variables written as [de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index).
+Each object sort `S` of a syntax `Σ` lowers to an ordinary checked family `Σ.S` with the variable
+constructor `Σ.S.var`, together with the generated term operations (`Σ.S.shift`, `Σ.S.subst.V`,
+`Σ.S.instantiate.V`, `Σ.S.occurs`, `Σ.S.equal`, `Σ.S.compare`, `Σ.S.hash`, `Σ.S.show`) and, when its
+equations have oriented rules in the supported fragment, `Σ.S.rewrite`, `Σ.S.normalize`, and
+`Σ.S.equal_modulo` ([Object languages](object-languages.md#generated-term-operations)). These are
+checked computations like any `define`, so every target that runs the core runs them.
 
 An encoder or a decoder becomes a `Compute` instance and a named computation. For the term
 autoencoder:
@@ -135,7 +140,7 @@ autoencoder:
 ```text
 reconstruct(term)
   -> Enc.apply(term)
-  -> Dec__nll.apply((term, code))
+  -> Dec.nll.apply((term, code))
   -> LogWeight
 ```
 

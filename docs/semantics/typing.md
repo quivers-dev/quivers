@@ -59,8 +59,8 @@ object Probability : Simplex 4
 constructors denote spaces ([Types and spaces](types-and-spaces.md)). Products use `*`. Coproducts and
 categorial types are allowed in the contexts given on [Types and spaces](types-and-spaces.md) and
 [Schemas](schemas.md). There is no separate `space` declaration, and `atom`, `sort`, and `binder` do not
-declare objects: atomic syntactic categories come from `category` or a deduction, and sorts and binders
-belong inside a `signature`.
+declare objects: atomic syntactic categories come from `category` or a deduction, and sorts and binding
+constructors belong inside a `syntax`.
 
 The type of a declared morphism is fixed by its domain and codomain:
 

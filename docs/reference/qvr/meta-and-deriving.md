@@ -244,8 +244,8 @@ one there (`qiec-meta-name`).
 The prelude and the deriving handlers are checked once per process. Inside a
 [`persisting_meta_library`][quivers.dsl.meta.persisting_meta_library] block, the checked library is
 also kept in an [artifact store](../../api/incremental/store.md), under the namespace `meta-library`
-and a key that digests the library's sources and the
-[engine identity][quivers.incremental.engine.engine_identity], so a later process with the same
+and a key that digests the library's sources and the engine the block names (the
+[engine identity][quivers.incremental.engine.engine_identity]), so a later process with the same
 store reads it instead of checking it again, and an edited library or a different engine misses.
 A [`ModuleBuild`][quivers.incremental.pipeline.ModuleBuild] with a store persists it in that store.
 

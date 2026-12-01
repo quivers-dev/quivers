@@ -138,7 +138,7 @@ One minimal program per surface construct, so a `no` here isolates the construct
 | `statements/qiec_weight_primitives`     | no   | yes    | yes     | yes | no   | yes     | yes  | yes  | no   | yes    | yes    |
 | `statements/rule_decl`                  | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | no   | yes    | yes    |
 | `statements/schema_decl`                | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | no   | yes    | yes    |
-| `statements/signature_decl`             | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | no   | yes    | yes    |
+| `statements/syntax_decl`                | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | no   | yes    | yes    |
 
 #### 1.2.2 Program steps
 
@@ -3545,7 +3545,7 @@ stan cannot emit this `sample` step: Stan has no discrete parameters, so a Categ
 
 **`sample:discrete-latent:x`**
 
-Refused for: `options/option_flag`, `statements/bundle_decl`, `statements/category_decl`, `statements/composition_decl`, `statements/contraction_decl`, `statements/deduction_decl`, `statements/export_decl`, `statements/object_decl_finset`, `statements/rule_decl`, `statements/schema_decl`, `statements/signature_decl`.
+Refused for: `options/option_flag`, `statements/bundle_decl`, `statements/category_decl`, `statements/composition_decl`, `statements/contraction_decl`, `statements/deduction_decl`, `statements/export_decl`, `statements/object_decl_finset`, `statements/rule_decl`, `statements/schema_decl`, `statements/syntax_decl`.
 
 Renders on: `bugs`, `church`, `edward2`, `gen`, `jags`, `numpyro`, `pymc`, `pyro`, `turing`, `webppl`.
 

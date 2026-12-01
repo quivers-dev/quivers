@@ -11,7 +11,7 @@ $\mathrm{Vec}_D \to \mathcal G(T_\Sigma)$ from vectors to terms, an arrow of the
 ## Decoder blocks
 
 A decoder grows a term from the top down. At a position of sort $s$ it scores the
-choices available there: every constructor and binder that builds an $s$, and, when
+choices available there: every constructor that builds an $s$, and, when
 a variable of sort $s$ is in scope, `BoundVar`. For the chosen constructor it splits
 the parent vector into one vector per child and decodes each child in the same way.
 This repeated expansion is [corecursion](https://en.wikipedia.org/wiki/Corecursion),
@@ -224,9 +224,9 @@ calls on a prepared support, while code and learned parameters can change.
 
 An authored decoder can declare `max_candidates` to prepare its complete
 support before execution. This exposes the checked computation
-`D.law(code)` for decoder `D`. Its term type uses the signature name
-and the root object sort, for instance `Colors__TermValue`. Its
-constructors use the signature's prefix. The checked law uses the
+`D.law(code)` for decoder `D`. Its term type is the family of the
+root object sort, for instance `Colors.Term`, and its constructors are
+the syntax's constructors. The checked law uses the
 same neural heads as the decoder and keeps their gradients.
 
 <!-- compile: qiec -->
@@ -266,8 +266,8 @@ program measure(code : Tensor[Real]([2])) : Input -> Out
 export measure
 ```
 
-An encoder `E` over the same signature can consume the sampled value through
-`E__encode_value(color)`. The argument has the decoder’s nominal checked term
+An encoder `E` over the same syntax consumes the sampled value directly,
+as `E(color)`. The argument has the decoder’s nominal checked term
 type, and the result has the ordinary encoder’s code type. The attachment checks
 each constructor and puts object and scalar fields back in the order declared
 by the signature before invoking the existing encoder. Validation and
@@ -276,7 +276,7 @@ retains the original typed term.
 The tensor distribution backend differentiates a downstream observation through
 both the encoder computation and the decoder’s log probability.
 
-The call takes one code and returns a `Sampleable[Colors__TermValue]`,
+The call takes one code and returns a `Sampleable[Colors.Term]`,
 which also admits `log_prob(law, color)` and replay at the same site.
 The bound is carried in the checked request. Running serialized QIEC
 requires the compiled decoder attachment with the same carrier and

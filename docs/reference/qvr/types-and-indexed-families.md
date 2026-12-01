@@ -299,11 +299,11 @@ define both(x : Bool, y : Bool, n : Int) : Int !{} =
 ```
 
 A record pattern names labels of a record type, and a binder pattern opens a field that a
-[signature](../../guides/structural-compression-signatures-and-encoders.md) declares binding, giving its bound variable a name:
+[syntax](object-languages.md#syntax-declarations) declares binding, giving its bound variable a name:
 
 <!-- compile: qiec -->
 ```qvr
-signature Lambda
+syntax Lambda
     sorts
         Term : object [dim=8]
     constructors

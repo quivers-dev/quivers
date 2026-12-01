@@ -200,34 +200,37 @@ deduction D : A -> B
     ...
 ```
 
-For $c \in \mathsf{binders}(D)$, the items $c(x, t)$ and $c(y, t[x := y])$ for a fresh $y$ are
+For $c \in \mathsf{binders}(D)$, the items $c(x, t)$ and $c(y, t[x := y])$ are
 [alpha-equivalent](https://en.wikipedia.org/wiki/Lambda_calculus#Alpha_equivalence): they differ
 only in the name of the bound variable. The compiler renames every bound variable of a lexicon
-logical form to a fresh symbol when it builds the form,
+logical form to the canonical name of its [de Bruijn level](https://en.wikipedia.org/wiki/De_Bruijn_index),
+the number of binders outside it,
 
 $$
-c(x, t) \longmapsto c(\mathsf{fresh}, t[x := \mathsf{fresh}]),
+c(x, t) \longmapsto c(\mathsf{v}_k, t[x := \mathsf{v}_k]) \qquad \text{at level } k,
 $$
 
-with $\mathsf{fresh}$ drawn from a pool owned by the deduction. Two lexicon entries that both write
-`Lam(x, body)` thus build items with different bound names, and equality of items in the chart
-agrees with alpha-equivalence of the source terms. The bound names of the lexicon are added to the
-symbols of the deduction while its logical forms are compiled, so they need not be listed in
-`atoms`. A use of a bound name outside its binder is rejected, unless the same name is also a
-declared constant.
+where $\mathsf{v}_k$ is a name no source identifier can spell. Two logical forms that differ only in
+the names of their bound variables thus build the same item, and equality of items in the chart is
+alpha-equivalence of the source terms. Nested binders get distinct levels, so an inner variable is
+never confused with an outer one. The bound names of the lexicon are added to the symbols of the
+deduction while its logical forms are compiled, so they need not be listed in `atoms`. A use of a
+bound name outside its binder is rejected, unless the same name is also a declared constant, and a
+binder whose first argument is not a variable is rejected.
 
 The runtime represents the two kinds of leaf differently:
 
 | Source term | Runtime term |
 |--------------|--------------|
 | constant `dog_p` or `dog_p()` | `("atom", "dog_p")` |
-| bound variable `x` | `("var", "#v1")` after renaming |
+| bound variable `x` | `("var", "#v0")` after renaming, at level 0 |
 | application `App(f, x)` | `("App", f_term, x_term)` |
 
 A rule pattern that mentions `dog_p` has the same runtime shape as `dog_p` in a lexicon, inline or
-read from a file. The tags `atom` and `var` are reserved and cannot be declared in `atoms`. Since
-every bound variable has a name of its own, substituting by structure,
-[`subst(t, v, w)`](#93-let-expression-builtins), does not capture variables.
+read from a file. The tags `atom` and `var` are reserved and cannot be declared in `atoms`. Because
+bound variables are named by level, different forms reuse the same names, and
+[`subst(t, v, w)`](#93-let-expression-builtins) thus renames binders apart wherever a name would
+otherwise be captured (§9.3).
 
 ### 4.2 The shape of span items {#3b-item-shape-and-pattern-arity}
 
@@ -459,9 +462,11 @@ length.
 | `compose(D_1, D_2)` | `(DeductionSystem, DeductionSystem) -> DeductionSystem` | §9.1 |
 | `subst(t, v, w)` | `(Term, Term, Term) -> Term` | $t$ with each subterm equal to $v$ replaced by $w$ |
 
-`subst` replaces subterms by structure. Because every binder of a lexicon logical form has been renamed
-to a fresh symbol (§4.1), no two different bound variables share a name, and the replacement does not
-capture a variable.
+Inside a deduction, `subst` is capture-avoiding substitution with respect to the declared `binders`
+(§4.1): when `v` is a variable, a binder of the same variable shadows it, a binder whose variable is
+free in `w` is renamed apart before `w` is placed under it, and the result is renamed back to level
+names, so alpha-equivalent results are identical. Another `v` is replaced at every subterm equal to
+it. Outside a deduction no constructor binds, and `subst` replaces subterms by structure.
 
 ### 9.4 Checked weighted outcomes {#94-checked-weighted-outcomes}
 

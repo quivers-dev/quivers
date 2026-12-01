@@ -75,7 +75,7 @@ normalization to a morphism's weights, and a program's `marginalize` step
 [sums a discrete latent variable out](tutorials/qvr/04-marginalize.md#a-two-component-gaussian-mixture)
 of the likelihood. Probabilistic programs, weighted deduction systems declared
 with `deduction` (for instance a [CKY](https://en.wikipedia.org/wiki/CYK_algorithm)
-parser), and tree autoencoders declared with `signature` elaborate to the same
+parser), and tree autoencoders declared with `syntax` elaborate to the same
 core language.
 
 ## Fitting and inspecting models

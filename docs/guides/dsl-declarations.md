@@ -1035,14 +1035,17 @@ written in QVR (`[implementation=authored]`, each clause a `=>` body that may
 [effects and handlers](../reference/qvr/effects-and-handlers.md), and
 [computations](../reference/qvr/computations.md) specify these forms.
 
-## Tree and graph autoencoders: `signature`, `encoder`, `decoder`, `loss` {#structural-compression-signature-encoder-decoder-loss}
+## Tree and graph autoencoders: `syntax`, `encoder`, `decoder`, `loss` {#structural-compression-signature-encoder-decoder-loss}
 
-These four declarations define autoencoders over terms. A `signature` declares sorts
-and constructors, an `encoder` folds a term into a vector with one learnable function
+These four declarations define autoencoders over terms. A `syntax` declares sorts
+and constructors, with the variables each argument binds, an `encoder` folds a term into a vector with one learnable function
 per constructor, a `decoder` defines a distribution over terms given a vector, and a
 `loss` attaches a training objective to part of the module.
 [Signatures and Encoders](structural-compression-signatures-and-encoders.md) and
-[Decoders and Losses](structural-compression-decoders-and-losses.md) describe them.
+[Decoders and Losses](structural-compression-decoders-and-losses.md) describe them. A
+`syntax` may also state equations between its terms, and a `judgment` declares a relation
+over them, such as a typing relation
+([Object languages](../reference/qvr/object-languages.md)).
 
 ## Export
 

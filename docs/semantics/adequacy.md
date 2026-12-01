@@ -18,7 +18,7 @@ structural components, and exports. What a phrase computes depends on its runtim
 | family `morphism` | `ContinuousMorphism` | `.rsample` to draw, `.log_prob` to score |
 | `program` | `MonadicProgram` | drawing, and `.log_joint`, the log joint density |
 | `deduction` | `DeductionSystem` | evaluation of the chart by the agenda |
-| `signature`, `encoder`, `decoder`, `loss` | the component's class | the component's methods |
+| `syntax`, `encoder`, `decoder`, `loss` | the component's class | the component's methods |
 
 ## 2. Direct correspondences {#2-direct-correspondences}
 

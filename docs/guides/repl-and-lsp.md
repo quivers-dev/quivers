@@ -757,7 +757,7 @@ What each container kind exposes as named children:
 | `program` | static and runtime header parameters + body steps (sample / observe / let / marginalize / score / return), and every program is a scope, with or without typed parameters |
 | `marginalize` | the same kinds of program step, nested inside the marginalize block |
 | `deduction` | rules + atoms + lexicon entries |
-| `signature` | sorts + constructors + binders + vertex_kinds + edge_kinds |
+| `syntax` | sorts + constructors + vertex_kinds + edge_kinds |
 | `encoder` (inline body) | op_rules + init_rules + message_rules + update_rules + var_inits |
 | `decoder` | one head per constructor |
 | `bundle` | member rule names |

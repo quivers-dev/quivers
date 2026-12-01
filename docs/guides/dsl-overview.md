@@ -174,7 +174,7 @@ statement      := index_decl | family_decl | effect_decl | instance_decl
                 | composition_decl | category_decl | rule_decl | schema_decl
                 | object_decl | morphism_decl | bundle_decl | program_decl
                 | contraction_decl | define_decl | export_decl
-                | deduction_decl | signature_decl | encoder_decl
+                | deduction_decl | syntax_decl | judgment_decl | encoder_decl
                 | decoder_decl | loss_decl
                 | pragma_outer | pragma_inner
 
@@ -245,8 +245,29 @@ deduction_body_entry
                := deduction_atoms | deduction_binders | deduction_rule
                 | deduction_lexicon | deduction_lexicon_from_file
 
-signature_decl := 'signature' IDENT ['(' IDENT (',' IDENT)* ')']
-                  INDENT signature_body_entry+ DEDENT
+syntax_decl    := 'syntax' IDENT ['(' IDENT (',' IDENT)* ')']
+                  INDENT syntax_body_entry+ DEDENT
+syntax_body_entry
+               := 'sorts' INDENT sort_decl+ DEDENT
+                | 'constructors' INDENT constructor_decl+ DEDENT
+                | 'equations' [option_block] INDENT equation_entry+ DEDENT
+                | 'vertex_kinds' INDENT vertex_kind_decl+ DEDENT
+                | 'edge_kinds' INDENT edge_kind_decl+ DEDENT
+constructor_decl
+               := IDENT ':' [argument (',' argument)*] '->' IDENT
+argument       := IDENT | '(' IDENT ':' IDENT ')'
+                | '(' bound (',' bound)* ')' '.' IDENT
+bound          := IDENT ':' IDENT [':' IDENT]
+equation_entry := IDENT ':' term ('=' | '~>') term | 'assume' 'terminating'
+term           := IDENT | STRING | INT | IDENT '(' [term_arg (',' term_arg)*] ')'
+                | IDENT '[' term (',' term)* ']'
+term_arg       := term | IDENT+ '.' term | '(' term ',' entry (',' entry)* ')'
+entry          := IDENT ':' term
+judgment_decl  := 'judgment' IDENT '(' judgment_arg (',' judgment_arg)* ')'
+                  [option_block] INDENT judgment_rule+ DEDENT
+judgment_arg   := IDENT ':' IDENT ['[' IDENT ']'] ('in' | 'out')
+judgment_rule  := 'rule' IDENT ['[' IDENT (',' IDENT)* ']'] ':'
+                  [term (',' term)*] '|-' term [pragma]
 encoder_decl   := 'encoder' IDENT ':' IDENT ['(' IDENT (',' IDENT)* ')']
                   [option_block] [INDENT encoder_body_entry+ DEDENT]
 decoder_decl   := 'decoder' IDENT ':' IDENT ['(' IDENT (',' IDENT)* ')']
