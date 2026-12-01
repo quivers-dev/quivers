@@ -41,10 +41,7 @@ from quivers.packages.versions import Version, VersionError, parse_requirement
 class PackageIndexError(ValueError):
     """An index entry that is malformed or missing.
 
-    Parameters
-    ----------
-    message : str
-        What is wrong, naming the index and the entry.
+    Its message says what is wrong, naming the index and the entry.
     """
 
 

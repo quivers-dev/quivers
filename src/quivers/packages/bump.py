@@ -58,11 +58,7 @@ type ChangeCategory = Literal[
 class BumpError(ValueError):
     """A proposed version that understates its interface change.
 
-    Parameters
-    ----------
-    message : str
-        The proposed and required versions, and the changes that require
-        more.
+    Its message says the proposed and required versions, and the changes that require more.
     """
 
 

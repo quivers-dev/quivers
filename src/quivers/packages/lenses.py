@@ -45,10 +45,7 @@ _USE = "#use"
 class LensError(ValueError):
     """A lens that cannot be built or applied.
 
-    Parameters
-    ----------
-    message : str
-        What failed.
+    Its message says what failed.
     """
 
 

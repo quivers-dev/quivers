@@ -33,10 +33,7 @@ CHANGE_LEVELS: tuple[ChangeLevel, ...] = ("none", "patch", "minor", "major")
 class VersionError(ValueError):
     """A version or a requirement that does not parse.
 
-    Parameters
-    ----------
-    message : str
-        What is malformed, quoting the text.
+    Its message says what is malformed, quoting the text.
     """
 
 

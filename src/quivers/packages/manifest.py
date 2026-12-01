@@ -61,10 +61,7 @@ type TomlValue = str | int | float | bool | list[TomlValue] | dict[str, TomlValu
 class ManifestError(ValueError):
     """A manifest that does not describe a package.
 
-    Parameters
-    ----------
-    message : str
-        What is wrong, naming the file and the key.
+    Its message says what is wrong, naming the file and the key.
     """
 
 

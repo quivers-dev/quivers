@@ -48,10 +48,7 @@ _VERSION_LINE = re.compile(r'(?m)^(\s*version\s*=\s*")([^"]*)(")')
 class ReleaseError(ValueError):
     """A release that cannot be made.
 
-    Parameters
-    ----------
-    message : str
-        What prevents it.
+    Its message says what prevents it.
     """
 
 

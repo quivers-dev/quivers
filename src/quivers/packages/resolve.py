@@ -47,10 +47,7 @@ from quivers.packages.versions import Version
 class ResolutionError(ValueError):
     """Requirements no build satisfies.
 
-    Parameters
-    ----------
-    message : str
-        The explanation, one derivation step per line.
+    Its message says the explanation, one derivation step per line.
     """
 
 

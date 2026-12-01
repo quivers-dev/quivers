@@ -41,10 +41,7 @@ type SourceKind = Literal["path", "git", "index", "builtin"]
 class LockfileError(ValueError):
     """A lockfile that cannot be read, or a build that disagrees with it.
 
-    Parameters
-    ----------
-    message : str
-        What is wrong, naming the package and module.
+    Its message says what is wrong, naming the package and module.
     """
 
 

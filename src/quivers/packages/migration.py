@@ -74,10 +74,7 @@ _MIGRATION_REVISION = "HEAD"
 class DependencyMigrationError(ValueError):
     """A dependency migration that cannot start.
 
-    Parameters
-    ----------
-    message : str
-        Why.
+    Its message says why.
     """
 
 

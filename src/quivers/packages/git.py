@@ -29,10 +29,7 @@ CACHE_DIRECTORY = Path(".qvr") / "packages"
 class GitError(OSError):
     """A git command that failed, or a revision that names no commit.
 
-    Parameters
-    ----------
-    message : str
-        The command and what git reported.
+    Its message says the command and what git reported.
     """
 
 
