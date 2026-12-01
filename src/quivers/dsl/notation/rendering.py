@@ -9,7 +9,6 @@ diagnostic displays it the way the program prints it.
 
 from __future__ import annotations
 
-from quivers._values import HeldValue
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.execution import run_named
 from quivers.qiec.module import QiecModule
@@ -20,24 +19,22 @@ SHOW_MEMBER = "show"
 """The member name of a family's ``Show`` instance."""
 
 
-def shown_value(module: QiecModule, value: HeldValue) -> str | None:
+def shown_value(module: QiecModule, value: RuntimeConstructor) -> str | None:
     """A value printed by its family's ``Show`` instance, when it has one.
 
     Parameters
     ----------
     module : QiecModule
         The checked module the value belongs to.
-    value : HeldValue
-        A value of the reference machine.
+    value : RuntimeConstructor
+        A family value of the reference machine.
 
     Returns
     -------
     str | None
-        The instance's text, or ``None`` when the value is not a family
-        value or its family declares no ``show`` taking just the value.
+        The instance's text, or ``None`` when the value's family declares
+        no ``show`` taking just the value.
     """
-    if not isinstance(value, RuntimeConstructor):
-        return None
     result = value.result_type
     if not isinstance(result, TypeApplication) or result.arguments:
         return None

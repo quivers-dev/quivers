@@ -22,6 +22,12 @@ from quivers.lsp.holes import (
     hole_span,
     render_goal,
 )
+from quivers.lsp.notation import (
+    NotationTarget,
+    notation_definition,
+    notation_hover,
+    quotation_at,
+)
 from quivers.lsp.server import SERVER_NAME, SERVER_VERSION, build_server
 from quivers.lsp.workspace import (
     SpanLocation,
@@ -34,6 +40,7 @@ from quivers.lsp.workspace import (
 __all__ = [
     "HoleFill",
     "HoleSpan",
+    "NotationTarget",
     "SERVER_NAME",
     "SERVER_VERSION",
     "fill_candidates",
@@ -42,6 +49,9 @@ __all__ = [
     "goals_of",
     "hole_diagnostics",
     "hole_span",
+    "notation_definition",
+    "notation_hover",
+    "quotation_at",
     "render_goal",
     "SpanLocation",
     "Workspace",

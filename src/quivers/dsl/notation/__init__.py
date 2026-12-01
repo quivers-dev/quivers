@@ -5,48 +5,237 @@ binding signature; ``open notation`` activates notations for the rest of a
 module; a quotation ``[| ... |]`` is read against the active notations'
 precedence DAG, expanded hygienically by sets of scopes into the de Bruijn
 term it means, and elaborated to the constructor tree (or pattern) of that
-term. Terms print back through the active notations.
+term. Terms print back through the active notations, on the host and in the
+generated ``Show`` instances; a quotation annotated with a quoted-syntax
+family of the meta phase quotes QVR itself.
 """
+
+from quivers.dsl.notation.code import (
+    CODE_FAMILIES,
+    code_quotation,
+)
 
 from quivers.dsl.notation.elaborate import (
     NotationProgram,
     Quoted,
+    core_pattern,
+    core_value,
+    describe_active,
     expand_notation,
     has_notation_surface,
     notation_program,
+    parse_quotation,
+    quote,
     read_quoted,
+    render_core,
+    scope_local_notation,
 )
-from quivers.dsl.notation.enforest import Reading, enforest
-from quivers.dsl.notation.hygiene import CoreNode, core_term, expand_reading
-from quivers.dsl.notation.printing import print_term, printable_sorts
+
+from quivers.dsl.notation.enforest import (
+    ArgumentAbstraction,
+    ArgumentLiteral,
+    ArgumentTerm,
+    FillBinder,
+    FillData,
+    FillOperand,
+    FillToken,
+    ParseAntiquote,
+    ParseArgument,
+    ParseConstructor,
+    ParseFill,
+    ParseName,
+    ParseNode,
+    ParseUse,
+    Reading,
+    SortKey,
+    enforest,
+    node_key,
+    production_of,
+)
+
+from quivers.dsl.notation.hygiene import (
+    CoreAntiquote,
+    CoreApply,
+    CoreBinding,
+    CoreLeaf,
+    CoreNode,
+    CoreShift,
+    CoreVariable,
+    Syntax,
+    SyntaxAbstraction,
+    SyntaxAntiquote,
+    SyntaxApply,
+    SyntaxLeaf,
+    SyntaxName,
+    core_term,
+    definition_scope,
+    expand_reading,
+    fresh_scope,
+    variable_sorts,
+)
+
+from quivers.dsl.notation.printing import (
+    binder_levels,
+    print_term,
+    printable_sorts,
+)
+
+from quivers.dsl.notation.rendering import (
+    SHOW_MEMBER,
+    shown_value,
+)
+
+from quivers.dsl.notation.scoping import (
+    ModuleNotations,
+    NOTATION_KIND,
+    scope_module_notation,
+)
+
+from quivers.dsl.notation.show import (
+    printer_statements,
+    with_printers,
+)
+
+from quivers.dsl.notation.syntax_values import (
+    SyntaxValue,
+)
+
 from quivers.dsl.notation.table import (
+    Associativity,
+    CONTEXT_TURNSTILE,
+    Fixity,
+    Level,
     NOTATION_CODE,
     NotationTable,
     Production,
+    ReferenceResolver,
+    ShapeItem,
     SyntaxInfo,
+    TemplateAbstraction,
+    TemplateApply,
+    TemplateHole,
+    TemplateLeaf,
+    TemplateNode,
+    TemplateVariable,
     build_table,
+    describe_notation,
+    fail,
+    is_symbol,
+    is_word,
+    piece_edges,
+    read_production,
+    syntax_infos,
 )
-from quivers.dsl.notation.tokens import QuotationText, read_quotation
+
+from quivers.dsl.notation.tokens import (
+    Located,
+    QuotationText,
+    ReadToken,
+    TokenAntiquote,
+    TokenGroup,
+    TokenLiteral,
+    TokenName,
+    TokenWord,
+    read_quotation,
+    read_tokens,
+)
 
 __all__ = [
-    "NOTATION_CODE",
+    "ArgumentAbstraction",
+    "ArgumentLiteral",
+    "ArgumentTerm",
+    "Associativity",
+    "CODE_FAMILIES",
+    "CONTEXT_TURNSTILE",
+    "CoreAntiquote",
+    "CoreApply",
+    "CoreBinding",
+    "CoreLeaf",
     "CoreNode",
+    "CoreShift",
+    "CoreVariable",
+    "FillBinder",
+    "FillData",
+    "FillOperand",
+    "FillToken",
+    "Fixity",
+    "Level",
+    "Located",
+    "ModuleNotations",
+    "NOTATION_CODE",
+    "NOTATION_KIND",
     "NotationProgram",
     "NotationTable",
+    "ParseAntiquote",
+    "ParseArgument",
+    "ParseConstructor",
+    "ParseFill",
+    "ParseName",
+    "ParseNode",
+    "ParseUse",
     "Production",
     "QuotationText",
     "Quoted",
+    "ReadToken",
     "Reading",
+    "ReferenceResolver",
+    "SHOW_MEMBER",
+    "ShapeItem",
+    "SortKey",
+    "Syntax",
+    "SyntaxAbstraction",
+    "SyntaxAntiquote",
+    "SyntaxApply",
     "SyntaxInfo",
+    "SyntaxLeaf",
+    "SyntaxName",
+    "SyntaxValue",
+    "TemplateAbstraction",
+    "TemplateApply",
+    "TemplateHole",
+    "TemplateLeaf",
+    "TemplateNode",
+    "TemplateVariable",
+    "TokenAntiquote",
+    "TokenGroup",
+    "TokenLiteral",
+    "TokenName",
+    "TokenWord",
+    "binder_levels",
     "build_table",
+    "code_quotation",
+    "core_pattern",
     "core_term",
+    "core_value",
+    "definition_scope",
+    "describe_active",
+    "describe_notation",
     "enforest",
     "expand_notation",
     "expand_reading",
+    "fail",
+    "fresh_scope",
     "has_notation_surface",
+    "is_symbol",
+    "is_word",
+    "node_key",
     "notation_program",
+    "parse_quotation",
+    "piece_edges",
     "print_term",
     "printable_sorts",
+    "printer_statements",
+    "production_of",
+    "quote",
+    "read_production",
     "read_quotation",
     "read_quoted",
+    "read_tokens",
+    "render_core",
+    "scope_local_notation",
+    "scope_module_notation",
+    "shown_value",
+    "syntax_infos",
+    "variable_sorts",
+    "with_printers",
 ]
