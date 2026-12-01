@@ -470,7 +470,7 @@ def first_order_signature(
     )
 
 
-def render_pattern(pattern: PatternArgument, where: str, line: int, col: int) -> str:
+def _render_pattern(pattern: PatternArgument, where: str, line: int, col: int) -> str:
     """Render a checked first-order pattern in panproto's term syntax.
 
     Parameters
@@ -495,7 +495,9 @@ def render_pattern(pattern: PatternArgument, where: str, line: int, col: int) ->
         a bound variable, or a literal.
     """
     if isinstance(pattern, PatternApplication):
-        arguments = ", ".join(render_pattern(a, where, line, col) for a in pattern.args)
+        arguments = ", ".join(
+            _render_pattern(a, where, line, col) for a in pattern.args
+        )
         return f"{pattern.op}({arguments})"
     if isinstance(pattern, Metavariable):
         if pattern.args:
@@ -586,8 +588,8 @@ def check_laws(
         laws.append(
             LocalLaw(
                 local=equation.name,
-                lhs=render_pattern(left, where, equation.line, equation.col),
-                rhs=render_pattern(right, where, equation.line, equation.col),
+                lhs=_render_pattern(left, where, equation.line, equation.col),
+                rhs=_render_pattern(right, where, equation.line, equation.col),
                 oriented=equation.oriented,
                 line=equation.line,
                 col=equation.col,
@@ -640,7 +642,7 @@ def _term_tokens(term: str) -> list[str]:
     Parameters
     ----------
     term : str
-        The term, built by `render_pattern`.
+        The term, built by `_render_pattern`.
 
     Returns
     -------
@@ -1116,7 +1118,6 @@ __all__ = [
     "law_name",
     "operation_signature",
     "operations_of",
-    "render_pattern",
     "restricted",
     "signature_of",
     "sorts_of",

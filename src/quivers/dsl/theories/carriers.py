@@ -18,7 +18,7 @@ import torch
 
 from quivers._values import HeldValue
 from quivers.gat import BoolValue, ConstructorValue, ListValue, Value
-from quivers.gat.records import IntValue, StrValue
+from quivers.gat.records import IntValue, MapValue, NullValue, StrValue
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.identifiers import ConstructorId
@@ -27,6 +27,37 @@ from quivers.qiec.types import BOOL, UNIT, TypeApplication, TypeExpr
 
 type HostValue = bool | tuple[HostValue, ...] | RuntimeConstructor
 """A value of a finite type as the reference machine holds it."""
+
+type ResultValue = (
+    torch.Tensor | bool | int | str | RuntimeConstructor | tuple[ResultValue, ...]
+)
+"""A value the reference machine returns from a model's operation."""
+
+
+def _result_value(value: HeldValue) -> ResultValue:
+    """Narrow a value the machine holds to the forms a model reads.
+
+    Parameters
+    ----------
+    value : HeldValue
+        A run's result, or a field of a data value.
+
+    Returns
+    -------
+    ResultValue
+        The value itself.
+
+    Raises
+    ------
+    CarrierError
+        If it is none of a tensor, a boolean, an integer, a string, a data
+        value, or a tuple of these.
+    """
+    if isinstance(value, torch.Tensor | bool | int | str | RuntimeConstructor):
+        return value
+    if isinstance(value, tuple):
+        return tuple(_result_value(item) for item in value)
+    raise CarrierError(f"a model value is not finite data: {value!r}")
 
 
 class CarrierError(ValueError):
@@ -191,12 +222,12 @@ def _family_values(
     return tuple(values)
 
 
-def value_record(value: HeldValue, module: QiecModule) -> Value:
+def value_record(value: ResultValue, module: QiecModule) -> Value:
     """A machine value as panproto's value record.
 
     Parameters
     ----------
-    value : HeldValue
+    value : ResultValue
         A value of a finite type, or a result of an operation.
     module : QiecModule
         The checked module, for constructor names.
@@ -235,7 +266,9 @@ def value_record(value: HeldValue, module: QiecModule) -> Value:
         names = {c.id: c.name for c in module.constructors}
         return ConstructorValue(
             tag=names[value.constructor],
-            args=tuple(value_record(field, module) for field in value.fields),
+            args=tuple(
+                value_record(_result_value(field), module) for field in value.fields
+            ),
         )
     raise CarrierError(f"a model value is not finite data: {value!r}")
 
@@ -251,8 +284,14 @@ def render_value(value: Value) -> str:
     Returns
     -------
     str
-        ``true``/``false``, a constructor applied to its fields, or a
-        tuple.
+        ``true``/``false``, a number, a string, a constructor applied to
+        its fields, a tuple, a map ``{k = v}`` (an element of a right
+        Kan extension), or ``null``.
+
+    Raises
+    ------
+    CarrierError
+        If the record is not a value variant.
     """
     if isinstance(value, BoolValue):
         return "true" if value.value else "false"
@@ -266,12 +305,18 @@ def render_value(value: Value) -> str:
         if not value.args:
             return value.tag
         return f"{value.tag}(" + ", ".join(render_value(v) for v in value.args) + ")"
-    return repr(value)
+    if isinstance(value, MapValue):
+        entries = ", ".join(f"{e.key} = {render_value(e.value)}" for e in value.entries)
+        return "{" + entries + "}"
+    if isinstance(value, NullValue):
+        return "null"
+    raise CarrierError(f"not a model value: {value!r}")
 
 
 __all__ = [
     "CarrierError",
     "HostValue",
+    "ResultValue",
     "finite_values",
     "named_type",
     "render_value",

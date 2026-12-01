@@ -20,7 +20,6 @@ from itertools import product
 
 import panproto
 
-from quivers._values import HeldValue
 from quivers.gat import (
     Carrier,
     FiniteModel,
@@ -37,9 +36,11 @@ from quivers.dsl.ast_nodes import ModelDecl
 from quivers.dsl.theories.carriers import (
     CarrierError,
     HostValue,
+    ResultValue,
     finite_values,
     named_type,
     render_value,
+    _result_value,
     value_record,
 )
 from quivers.dsl.theories.presentation import operations_of, sorts_of
@@ -341,7 +342,7 @@ def _run(
     arguments: tuple[HostValue, ...],
     line: int,
     col: int,
-) -> HeldValue:
+) -> ResultValue:
     """Run an operation's computation on one tuple of arguments.
 
     Parameters
@@ -361,7 +362,7 @@ def _run(
 
     Returns
     -------
-    HeldValue
+    ResultValue
         The result.
 
     Raises
@@ -383,7 +384,12 @@ def _run(
             line,
             col,
         ) from failure
-    return result.value
+    try:
+        return _result_value(result.value)
+    except CarrierError as error:
+        raise TheoryError(
+            f"{where}: operation {op!r} returns {result.value!r}: {error}", line, col
+        ) from error
 
 
 def check_laws_hold(
