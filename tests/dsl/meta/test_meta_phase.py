@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from quivers.cli.check import check_file
 from quivers.dsl import parse
 from quivers.dsl.emit import module_to_source
 from quivers.dsl.meta import expand_meta
@@ -206,3 +207,14 @@ deriving (Show) for Term
     assert '$gen[Int](1, "x")' in emitted
     assert "deriving (Show) for Term" in emitted
     assert module_to_source(parse(emitted)) == emitted
+
+
+def test_qvr_check_reports_a_false_assertion_with_its_code(tmp_path) -> None:
+    path = tmp_path / "assertions.qvr"
+    path.write_text(SQUARE + "\nstatic assert square(3) == 10\n")
+    (diagnostic,) = check_file(path)
+    assert (diagnostic.line, diagnostic.col) == (4, 0)
+    assert diagnostic.code == "qiec-static-assert"
+    assert "left side 9" in diagnostic.message
+    path.write_text(SQUARE + "\nstatic assert square(3) == 9\n")
+    assert check_file(path) == []
