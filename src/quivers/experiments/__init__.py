@@ -11,6 +11,16 @@ compares a run against stored reference results within pinned tolerances.
 
 from __future__ import annotations
 
+from quivers.experiments.check import (
+    REFERENCE_FORMAT,
+    CheckReport,
+    Comparison,
+    PointCheck,
+    Statistic,
+    check_experiment,
+    reference_data,
+    write_reference,
+)
 from quivers.experiments.data import (
     PIN_ALGORITHM,
     DataReader,
@@ -47,6 +57,17 @@ from quivers.experiments.plan import (
     point_hash,
     swhid,
 )
+from quivers.experiments.provenance import (
+    COMPUTATIONAL_WORKFLOW_PROFILE,
+    CRATE_PROFILES,
+    FORMAL_PARAMETER_PROFILE,
+    PROV_NAMESPACE,
+    RO_CRATE_CONTEXT,
+    RUN_NAMESPACE,
+    outputs_digest,
+    prov_document,
+    write_crate,
+)
 from quivers.experiments.runner import (
     RECORD_FORMAT,
     RECORD_NAMESPACE,
@@ -58,6 +79,23 @@ from quivers.experiments.runner import (
 )
 
 __all__ = [
+    "COMPUTATIONAL_WORKFLOW_PROFILE",
+    "CRATE_PROFILES",
+    "CheckReport",
+    "Comparison",
+    "FORMAL_PARAMETER_PROFILE",
+    "PROV_NAMESPACE",
+    "PointCheck",
+    "REFERENCE_FORMAT",
+    "RO_CRATE_CONTEXT",
+    "RUN_NAMESPACE",
+    "Statistic",
+    "check_experiment",
+    "outputs_digest",
+    "prov_document",
+    "reference_data",
+    "write_crate",
+    "write_reference",
     "DataReader",
     "EXPERIMENT_FORMAT",
     "ExperimentError",

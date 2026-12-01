@@ -287,8 +287,8 @@ def _record(
         },
         "outputs": outputs,
         "log": list(log),
-        "started": started.isoformat(),
-        "ended": ended.isoformat(),
+        "started": started.isoformat(timespec="seconds"),
+        "ended": ended.isoformat(timespec="seconds"),
     }
 
 

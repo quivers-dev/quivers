@@ -40,6 +40,8 @@ from quivers.testing.mutation import (
     mutants_of,
     mutate_module,
 )
+from quivers.dsl.literate.tangle import LITERATE_SUFFIX
+from quivers.literate.examples import literate_source
 from quivers.testing.runner import (
     CheckedModule,
     ExpectationResult,
@@ -128,3 +130,7 @@ __all__ = [
     "to_json",
     "values_equal",
 ]
+
+# A literate ``.qvr.md`` module is tested as the module it tangles to, with
+# the examples its ``qvr example`` fences declare.
+register_source_loader(LITERATE_SUFFIX, literate_source)
