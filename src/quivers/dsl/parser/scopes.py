@@ -63,10 +63,7 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("program_decl", "name"): "program",
     ("deduction_decl", "name"): "deduction",
     ("signature_decl", "name"): "signature",
-    ("sort_decl", "name"): "sort",
     ("constructor_decl", "name"): "constructor",
-    ("vertex_kind_decl", "name"): "sort",
-    ("edge_kind_decl", "name"): "sort",
     ("encoder_decl", "name"): "encoder",
     ("decoder_decl", "name"): "decoder",
     ("loss_decl", "name"): "loss",
@@ -182,6 +179,32 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("deduction_rule", "name"),
         ("deduction_atoms", "atoms"),
         ("deduction_binders", "binders"),
+        # A signature's sorts and graph kinds are members of the signature
+        # (its sort ``S`` is the family ``Sig.S``), named bare inside the
+        # signature and inside an encoder or decoder of it.
+        ("sort_decl", "name"),
+        ("vertex_kind_decl", "name"),
+        ("edge_kind_decl", "name"),
+        ("edge_kind_decl", "src"),
+        ("edge_kind_decl", "tgt"),
+        ("constructor_decl", "domain"),
+        ("constructor_decl", "codomain"),
+        ("constructor_argument", "sort"),
+        ("argument_variable", "sort"),
+        ("argument_variable", "annotation"),
+        ("binder_decl", "codomain"),
+        ("binder_var_decl", "sort"),
+        ("binder_var_decl", "annot"),
+        ("binder_var_decl", "annot_sort"),
+        ("binder_arg_decl", "sort"),
+        ("encoder_dim", "sort"),
+        ("decoder_dim", "sort"),
+        ("encoder_init_rule", "kind"),
+        ("encoder_message_rule", "edge_kind"),
+        ("encoder_update_rule", "vertex_kind"),
+        ("encoder_var_init", "var_sort"),
+        ("encoder_var_init", "annot_sort"),
+        ("encoder_var_init", "ty"),
     }
 )
 
@@ -927,10 +950,12 @@ def _attach_docs(
     docs_by_statement: dict[int, tuple[str, ...]] = {}
     for index, vid in enumerate(statements):
         lines: list[str] = []
+        seen: set[str] = set()
         current: str | None = vid
         while current is not None:
             group = tree.field(current, "docs")
-            if group is not None:
+            if group is not None and group not in seen:
+                seen.add(group)
                 for line_vid in tree.positional(group):
                     if tree.kind(line_vid) != "doc_comment":
                         continue

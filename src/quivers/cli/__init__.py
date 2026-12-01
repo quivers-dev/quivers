@@ -5,15 +5,19 @@ in ``pyproject.toml``.
 
 Subcommands:
 
-- ``qvr check FILES...``: parse and compile every supplied ``.qvr``
-  file, emitting structured diagnostics. Exits 0 on full success,
-  non-zero when any file produces an error.
+- ``qvr check MODULES...``: load, resolve, and compile every supplied
+  ``.qvr`` file or dotted module path with the modules it imports,
+  emitting structured diagnostics. Exits 0 on full success, non-zero
+  when any module produces an error.
 - ``qvr migrate --from VER --to VER PATHS...``: lower ``.qvr``
   source files from one tagged grammar revision to another, via
   panproto migrations composed from the in-tree
   ``grammars/qvr/vcs`` chain.
-- ``qvr run FILE COMPUTATION [ARGS...]``: execute one checked QIEC
-  computation with JSON value arguments and an explicit runtime configuration.
+- ``qvr run MODULE[:ENTRY] [ENTRY] [ARGS...]``: execute one checked QIEC
+  computation or program of a file or a module path
+  (``qvr run pkg.experiments.boolean:fit``) with JSON value arguments and
+  an explicit runtime configuration.
+- ``qvr doc MODULES...``: render each module's public interface.
 - ``qvr test PATHS...``: run the ``test``, ``property`` and ``example``
   declarations of ``.qvr`` modules and packages; ``--mutate`` reports the
   mutants of a module's code that its tests do not reject.
@@ -52,6 +56,7 @@ from typing import TYPE_CHECKING, Callable
 
 from quivers.cli.check import CheckDiagnostic, CheckSeverity, check_file
 from quivers.cli.check import main as check_main
+from quivers.cli._targets import search_roots
 from quivers.cli.repl_complete import (
     Completion,
     all_completions,
@@ -117,6 +122,7 @@ _COMMAND_MODULES: dict[str, str] = {
     "migrate": "quivers.cli.migrate",
     "kernel": "quivers.kernel.install",
     "transpile": "quivers.cli.transpile",
+    "doc": "quivers.cli.doc",
     "test": "quivers.cli.test",
     "hash": "quivers.cli.hash",
     "cache": "quivers.cli.cache",
@@ -142,7 +148,22 @@ def main() -> int:
         "check",
         help="Parse + compile .qvr files and report diagnostics.",
     )
-    check.add_argument("files", nargs="+", help="Paths to .qvr files.")
+    check.add_argument(
+        "files",
+        nargs="+",
+        help=".qvr files or dotted module paths (resolved below --root).",
+    )
+    check.add_argument(
+        "--root",
+        action="append",
+        default=None,
+        metavar="DIR",
+        help=(
+            "A directory module paths are relative to; repeatable. A file's "
+            "own directory, or the working directory for a module path, by "
+            "default."
+        ),
+    )
     check.add_argument(
         "--json",
         action="store_true",
@@ -183,7 +204,20 @@ def main() -> int:
         "run",
         help="Execute one entry point: a `define` computation or a `program`.",
     )
-    run.add_argument("file", help="Path to the .qvr source file.")
+    run.add_argument(
+        "file",
+        help=(
+            "The .qvr file or dotted module path, optionally followed by "
+            ":ENTRY (pkg.experiments.boolean:fit)."
+        ),
+    )
+    run.add_argument(
+        "--root",
+        action="append",
+        default=None,
+        metavar="DIR",
+        help="A directory module paths are relative to; repeatable.",
+    )
     run.add_argument(
         "computation",
         nargs="?",
@@ -254,6 +288,14 @@ def main() -> int:
         ),
     )
     run.add_argument(
+        "--exact",
+        action="store_true",
+        help=(
+            "Compute a computation's reals exactly, as rationals; an operation "
+            "the rationals are not closed under (exp, log, sqrt, ...) is refused."
+        ),
+    )
+    run.add_argument(
         "--trace",
         action="store_true",
         help="Write stable execution trace events to stderr.",
@@ -287,14 +329,6 @@ def main() -> int:
         "grammar revisions.",
     )
     migrate.add_argument(
-    run.add_argument(
-        "--exact",
-        action="store_true",
-        help=(
-            "Compute a computation's reals exactly, as rationals; an operation "
-            "the rationals are not closed under (exp, log, sqrt, ...) is refused."
-        ),
-    )
         "--from",
         dest="from_ref",
         default=None,
@@ -369,7 +403,42 @@ def main() -> int:
         "file",
         nargs="?",
         default=None,
-        help="Path to the .qvr source file.",
+        help="The .qvr file or dotted module path.",
+    )
+    transpile_sub.add_argument(
+        "--root",
+        action="append",
+        default=None,
+        metavar="DIR",
+        help="A directory module paths are relative to; repeatable.",
+    )
+
+    doc = sub.add_parser(
+        "doc",
+        help="Render the public interface of each module.",
+    )
+    doc.add_argument(
+        "modules",
+        nargs="+",
+        help=".qvr files or dotted module paths (resolved below --root).",
+    )
+    doc.add_argument(
+        "--root",
+        action="append",
+        default=None,
+        metavar="DIR",
+        help="A directory module paths are relative to; repeatable.",
+    )
+    doc.add_argument(
+        "--format",
+        choices=("markdown", "json"),
+        default="markdown",
+        help="Markdown pages (default) or the interface artifacts as JSON.",
+    )
+    doc.add_argument(
+        "--imports",
+        action="store_true",
+        help="Also render every module the named modules import.",
     )
     transpile_sub.add_argument(
         "--to",
@@ -431,6 +500,15 @@ def main() -> int:
         help=(
             "Run each module's tests against every mutant of its rules, "
             "lexical entries, and constants, and report the survivors."
+        ),
+    )
+    test.add_argument(
+        "--operators",
+        default=None,
+        metavar="NAMES",
+        help=(
+            "With --mutate, the comma-separated mutation operators to run: "
+            "drop-rule, drop-entry, swap-category, constant (all by default)."
         ),
     )
 
@@ -499,18 +577,14 @@ def main() -> int:
 
     args = parser.parse_args()
     if args.cmd == "check":
-        return check_main(args.files, json_output=args.json, target=args.target)
+        return check_main(
+            args.files,
+            json_output=args.json,
+            target=args.target,
+            roots=search_roots(args.root),
+        )
     module_name = _COMMAND_MODULES.get(args.cmd)
     if module_name is not None:
-    test.add_argument(
-        "--operators",
-        default=None,
-        metavar="NAMES",
-        help=(
-            "With --mutate, the comma-separated mutation operators to run: "
-            "drop-rule, drop-entry, swap-category, constant (all by default)."
-        ),
-    )
         command: Callable[[argparse.Namespace], int] = importlib.import_module(
             module_name
         ).main

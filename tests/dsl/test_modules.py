@@ -1,0 +1,504 @@
+"""Files as modules: imports, opens, visibility, re-exports, and the flat program.
+
+Each test builds a small module graph in memory (or on disk) and checks
+what static interpretation does with it: which names resolve, to which
+declaration, what the resolver refuses and where, and that the compiled
+flat program computes what the single-file program computes.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from quivers.dsl import CompileError, Compiler, load, loads, parse
+from quivers.dsl.modules import (
+    MappingLoader,
+    ModuleError,
+    interpret_file,
+    interpret_module,
+    interpret_source,
+    source_module,
+)
+from quivers.dsl.parser import ParseError
+from quivers.qiec import entry_points, invoke_entry
+
+ARITH = """\
+#! Doubles its argument.
+export define double(x : Real) : Real !{} =
+    return x + x
+
+define secret(x : Real) : Real !{} =
+    return x * 3.0
+
+export define quad(x : Real) : Real !{} =
+    let y <- double(x)
+    let z <- double(y)
+    return z
+
+export define shift(x : Real) : Real !{} =
+    return x + 1.0
+"""
+
+SCALE = """\
+export define double(x : Real) : Real !{} =
+    return x * 2.0
+
+export define halve(x : Real) : Real !{} =
+    return x / 2.0
+"""
+
+
+def _value(program, name: str, *arguments: float) -> float:
+    run = invoke_entry(program.qiec, name, arguments)
+    return float(run.value)
+
+
+def _refusal(source: str, modules: dict[str, str]) -> ModuleError:
+    with pytest.raises(ModuleError) as caught:
+        interpret_source(source, loader=MappingLoader(modules))
+    return caught.value
+
+
+# ---------------------------------------------------------------------------
+# what resolves, and to what
+# ---------------------------------------------------------------------------
+
+
+def test_aliased_import_reaches_public_names_by_qualified_path() -> None:
+    program = loads(
+        "import arith.basic as A\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let y <- A.quad(x)\n"
+        "    return y\n",
+        modules={"arith.basic": ARITH},
+    )
+    assert _value(program, "go", 1.5) == pytest.approx(6.0, abs=0.0)
+
+
+def test_unaliased_import_reaches_names_by_full_path() -> None:
+    program = loads(
+        "import arith.basic\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let y <- arith.basic.double(x)\n"
+        "    return y\n",
+        modules={"arith.basic": ARITH},
+    )
+    assert _value(program, "go", 2.0) == pytest.approx(4.0, abs=0.0)
+
+
+def test_selection_and_hiding_bring_names_into_unqualified_scope() -> None:
+    selected = loads(
+        "import arith.basic (quad)\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let y <- quad(x)\n"
+        "    return y\n",
+        modules={"arith.basic": ARITH},
+    )
+    assert _value(selected, "go", 1.0) == pytest.approx(4.0, abs=0.0)
+    hidden = loads(
+        "import arith.basic hiding (shift)\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let y <- double(x)\n"
+        "    return y\n",
+        modules={"arith.basic": ARITH},
+    )
+    assert _value(hidden, "go", 1.0) == pytest.approx(2.0, abs=0.0)
+
+
+def test_open_brings_an_imported_module_into_unqualified_scope() -> None:
+    program = loads(
+        "import arith.basic as A\nopen A\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let y <- shift(x)\n"
+        "    let z <- A.double(y)\n"
+        "    return z\n",
+        modules={"arith.basic": ARITH},
+    )
+    assert _value(program, "go", 1.0) == pytest.approx(4.0, abs=0.0)
+
+
+def test_own_declaration_shadows_an_opened_name() -> None:
+    program = loads(
+        "import arith.basic as A\nopen A\n\n"
+        "define double(x : Real) : Real !{} =\n"
+        "    return x * 10.0\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let y <- double(x)\n"
+        "    return y\n",
+        modules={"arith.basic": ARITH},
+    )
+    assert _value(program, "go", 1.0) == pytest.approx(10.0, abs=0.0)
+
+
+def test_a_local_binder_shadows_an_opened_name() -> None:
+    flat = interpret_source(
+        "import arith.basic as A\nopen A\n\n"
+        "define go(shift : Real) : Real !{} =\n"
+        "    let y <- double(shift)\n"
+        "    return y\n",
+        loader=MappingLoader({"arith.basic": ARITH}),
+    )
+    (go,) = [
+        item for item in flat.module.statements if getattr(item, "name", "") == "go"
+    ]
+    text = go.model_dump_json()
+    assert '"arith.basic:double"' in text
+    assert '"arith.basic:shift"' not in text
+
+
+def test_imported_declarations_carry_module_qualified_flat_names() -> None:
+    flat = interpret_source(
+        "import arith.basic as A\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let y <- A.quad(x)\n"
+        "    return y\n",
+        loader=MappingLoader({"arith.basic": ARITH}),
+    )
+    names = [getattr(item, "name", None) for item in flat.module.statements]
+    assert names == [
+        "arith.basic:double",
+        "arith.basic:secret",
+        "arith.basic:quad",
+        "arith.basic:shift",
+        "go",
+    ]
+
+
+def test_two_modules_declaring_one_name_never_clash() -> None:
+    program = loads(
+        "import arith.basic as A\nimport arith.scale as S\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let y <- A.double(x)\n"
+        "    let z <- S.double(x)\n"
+        "    return y + z\n",
+        modules={"arith.basic": ARITH, "arith.scale": SCALE},
+    )
+    assert _value(program, "go", 3.0) == pytest.approx(12.0, abs=0.0)
+
+
+def test_a_diamond_reaches_one_declaration_and_does_not_clash() -> None:
+    base = "export define unit_of(x : Real) : Real !{} =\n    return x\n"
+    left = "export import shapes.base\n"
+    right = "export import shapes.base\n"
+    loader = MappingLoader(
+        {"shapes.base": base, "shapes.left": left, "shapes.right": right}
+    )
+    flat = interpret_source(
+        "import shapes.left as L\nimport shapes.right as R\nopen L\nopen R\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let y <- unit_of(x)\n"
+        "    let z <- L.unit_of(y)\n"
+        "    let w <- R.unit_of(z)\n"
+        "    return w\n",
+        loader=loader,
+    )
+    declared = [getattr(item, "name", None) for item in flat.module.statements]
+    assert declared.count("shapes.base:unit_of") == 1
+    left_entry = flat.interface(source_module("shapes.left")).get("unit_of")
+    right_entry = flat.interface(source_module("shapes.right")).get("unit_of")
+    assert left_entry is not None and right_entry is not None
+    assert left_entry.origin == right_entry.origin == source_module("shapes.base")
+    program = loads(
+        "import shapes.left as L\nimport shapes.right as R\nopen L\nopen R\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let y <- unit_of(x)\n"
+        "    return y\n",
+        modules={"shapes.base": base, "shapes.left": left, "shapes.right": right},
+    )
+    assert _value(program, "go", 7.0) == pytest.approx(7.0, abs=0.0)
+
+
+def test_a_reexported_name_keeps_its_origin_through_an_export_by_name() -> None:
+    facade = "import arith.basic (double)\nexport double\n"
+    flat = interpret_source(
+        "import arith.facade as F\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let y <- F.double(x)\n"
+        "    return y\n",
+        loader=MappingLoader({"arith.basic": ARITH, "arith.facade": facade}),
+    )
+    entry = flat.interface(source_module("arith.facade")).get("double")
+    assert entry is not None
+    assert entry.origin == source_module("arith.basic")
+    assert "arith.basic:double" in flat.module.model_dump_json()
+
+
+def test_generated_declarations_are_qualified_through_their_module() -> None:
+    grammar = """\
+object Term : FinSet 16
+
+export deduction AB : Term -> Term [semiring=LogProb, start=S, depth=6]
+    atoms S, NP, N, Fwd, Bwd, span, the, dog, runs
+    rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
+    rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X)
+    lexicon
+        "the" : Fwd(NP, N) = the
+        "dog" : N = dog
+        "runs" : Bwd(S, NP) = runs
+
+export define same(item : AB.Item) : Bool !{} =
+    let ok <- AB.eq(item, item)
+    return ok
+"""
+    program = loads(
+        "import grammars.ab as G\n\n"
+        "define check(item : G.AB.Item) : Bool !{} =\n"
+        "    let first <- G.same(item)\n"
+        "    let second <- G.AB.eq(item, item)\n"
+        "    return first && second\n",
+        modules={"grammars.ab": grammar},
+    )
+    names = {point.name for point in entry_points(program.qiec)}
+    assert {
+        "grammars.ab:AB.eq",
+        "grammars.ab:AB.run",
+        "grammars.ab:same",
+        "check",
+    } <= names
+    families = {family.name for family in program.qiec.families}
+    assert "grammars.ab:AB.Item" in families
+
+
+def test_root_only_source_compiles_as_before() -> None:
+    program = loads(
+        "define double(x : Real) : Real !{} =\n    return x + x\n",
+    )
+    assert _value(program, "double", 4.0) == pytest.approx(8.0, abs=0.0)
+    assert {point.name for point in entry_points(program.qiec)} == {"double"}
+
+
+# ---------------------------------------------------------------------------
+# what the resolver refuses
+# ---------------------------------------------------------------------------
+
+
+def test_unknown_qualified_name_is_refused_with_a_near_miss() -> None:
+    error = _refusal(
+        "import arith.basic as A\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let y <- A.dobule(x)\n"
+        "    return y\n",
+        {"arith.basic": ARITH},
+    )
+    assert error.code == "name-unknown"
+    assert error.diagnostic.suggestions == ("double",)
+    assert (error.diagnostic.location.line, error.diagnostic.location.column) == (4, 15)
+    assert "module arith.basic exports no 'dobule'" in str(error)
+
+
+def test_unknown_selected_name_and_unknown_module_are_refused_with_near_misses() -> (
+    None
+):
+    selected = _refusal("import arith.basic (qaud)\n", {"arith.basic": ARITH})
+    assert selected.code == "name-unknown"
+    assert selected.diagnostic.suggestions == ("quad",)
+    assert (selected.diagnostic.location.line, selected.diagnostic.location.column) == (
+        1,
+        20,
+    )
+    module = _refusal("import arith.basci\n", {"arith.basic": ARITH})
+    assert module.code == "module-unknown"
+    assert module.diagnostic.suggestions == ("arith.basic",)
+    assert (module.diagnostic.location.line, module.diagnostic.location.column) == (
+        1,
+        7,
+    )
+
+
+def test_a_private_name_used_from_another_module_is_refused() -> None:
+    qualified = _refusal(
+        "import arith.basic as A\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let y <- A.secret(x)\n"
+        "    return y\n",
+        {"arith.basic": ARITH},
+    )
+    assert qualified.code == "name-private"
+    assert "'secret' is private to module arith.basic" in str(qualified)
+    assert (
+        qualified.diagnostic.location.line,
+        qualified.diagnostic.location.column,
+    ) == (4, 15)
+    selected = _refusal("import arith.basic (secret)\n", {"arith.basic": ARITH})
+    assert selected.code == "name-private"
+
+
+def test_a_name_an_import_excludes_is_refused_by_qualified_path() -> None:
+    error = _refusal(
+        "import arith.basic as A hiding (shift)\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let y <- A.shift(x)\n"
+        "    return y\n",
+        {"arith.basic": ARITH},
+    )
+    assert error.code == "name-not-imported"
+    assert "not imported by `import arith.basic`" in str(error)
+
+
+def test_an_import_cycle_is_refused_with_its_path() -> None:
+    loader = MappingLoader(
+        {
+            "cyc.a": "import cyc.b\n",
+            "cyc.b": "import cyc.c\n",
+            "cyc.c": "\nimport cyc.a\n",
+        }
+    )
+    with pytest.raises(ModuleError) as caught:
+        interpret_source("import cyc.a\n", loader=loader)
+    error = caught.value
+    assert error.code == "module-cycle"
+    assert "import cycle: cyc.a -> cyc.b -> cyc.c -> cyc.a" in str(error)
+    assert error.diagnostic.location.file.endswith("cyc.c")
+    assert error.diagnostic.location.line == 2
+    related = [(item.file.split()[-1], item.line) for item in error.diagnostic.related]
+    assert related == [("cyc.a", 1), ("cyc.b", 1), ("cyc.c", 2)]
+
+
+def test_a_module_importing_itself_is_a_cycle() -> None:
+    error = _refusal("import loop.self\n", {"loop.self": "import loop.self\n"})
+    assert error.code == "module-cycle"
+    assert "loop.self -> loop.self" in str(error)
+
+
+def test_an_unqualified_name_two_opens_provide_is_ambiguous() -> None:
+    error = _refusal(
+        "import arith.basic as A\nimport arith.scale as S\nopen A\nopen S\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let y <- double(x)\n"
+        "    return y\n",
+        {"arith.basic": ARITH, "arith.scale": SCALE},
+    )
+    assert error.code == "name-ambiguous"
+    assert "open A (arith.basic.double)" in str(error)
+    assert "open S (arith.scale.double)" in str(error)
+    assert (error.diagnostic.location.line, error.diagnostic.location.column) == (7, 13)
+    assert [item.line for item in error.diagnostic.related] == [3, 4]
+
+
+def test_ambiguity_is_resolved_by_hiding_one_source() -> None:
+    program = loads(
+        "import arith.basic as A\nimport arith.scale as S\n"
+        "open A hiding (double)\nopen S\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let y <- double(x)\n"
+        "    return y\n",
+        modules={"arith.basic": ARITH, "arith.scale": SCALE},
+    )
+    assert _value(program, "go", 3.0) == pytest.approx(6.0, abs=0.0)
+
+
+def test_an_open_of_no_imported_module_is_refused() -> None:
+    error = _refusal("import arith.basic as A\nopen B\n", {"arith.basic": ARITH})
+    assert error.code == "open-unknown"
+    assert error.diagnostic.suggestions == ()
+    near = _refusal("import arith.basic as Arith\nopen Arth\n", {"arith.basic": ARITH})
+    assert near.diagnostic.suggestions == ("Arith",)
+
+
+def test_an_alias_clashing_with_a_declaration_is_refused() -> None:
+    error = _refusal(
+        "import arith.basic as go\n\ndefine go(x : Real) : Real !{} =\n    return x\n",
+        {"arith.basic": ARITH},
+    )
+    assert error.code == "module-alias-clash"
+
+
+def test_exports_are_checked() -> None:
+    unknown = _refusal(
+        "define compute(x : Real) : Real !{} =\n    return x\n\nexport compte\n", {}
+    )
+    assert unknown.code == "export-unknown"
+    assert unknown.diagnostic.suggestions == ("compute",)
+    expression = _refusal(
+        "object A : FinSet 2\nmorphism f : A -> A\nmorphism g : A -> A\n\nexport f >> g\n",
+        {},
+    )
+    assert expression.code == "export-expression"
+    assert (
+        expression.diagnostic.location.line,
+        expression.diagnostic.location.column,
+    ) == (5, 7)
+    clash = _refusal(
+        "import arith.basic (double)\nexport import arith.scale\n\nexport double\n",
+        {"arith.basic": ARITH, "arith.scale": SCALE},
+    )
+    assert clash.code == "export-clash"
+
+
+def test_imports_follow_no_declaration() -> None:
+    with pytest.raises(ParseError, match="follows a declaration"):
+        interpret_source(
+            "define go(x : Real) : Real !{} =\n    return x\n\nimport arith.basic\n",
+            loader=MappingLoader({"arith.basic": ARITH}),
+        )
+
+
+def test_a_declaration_name_is_never_qualified() -> None:
+    with pytest.raises(ParseError, match="a declaration's name is a single identifier"):
+        loads("define a.b(x : Real) : Real !{} =\n    return x\n")
+
+
+def test_an_unflattened_import_is_refused_by_the_compiler() -> None:
+    with pytest.raises(CompileError, match="interpret its module graph"):
+        Compiler(parse("import arith.basic\n"))
+
+
+# ---------------------------------------------------------------------------
+# files, roots, and diagnostics
+# ---------------------------------------------------------------------------
+
+
+def _write(root: Path, path: str, text: str) -> Path:
+    file = root.joinpath(*path.split("."))
+    file = file.with_name(file.name + ".qvr")
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(text, encoding="utf-8")
+    return file
+
+
+def test_module_paths_follow_the_directory_layout(tmp_path: Path) -> None:
+    _write(tmp_path, "arith.basic", ARITH)
+    main = _write(
+        tmp_path,
+        "experiments.run",
+        "import arith.basic as A\n\n"
+        "export define go(x : Real) : Real !{} =\n"
+        "    let y <- A.double(x)\n"
+        "    return y\n",
+    )
+    program = load(main, roots=(tmp_path,))
+    assert _value(program, "go", 2.5) == pytest.approx(5.0, abs=0.0)
+    by_path = interpret_module("experiments.run", roots=(tmp_path,))
+    assert by_path.root == source_module("experiments.run")
+    assert by_path.root_interface.names() == ("go",)
+    by_file = interpret_file(main, roots=(tmp_path,))
+    assert by_file.root == source_module("experiments.run")
+
+
+def test_a_module_two_roots_provide_is_refused(tmp_path: Path) -> None:
+    first, second = tmp_path / "one", tmp_path / "two"
+    _write(first, "arith.basic", ARITH)
+    _write(second, "arith.basic", SCALE)
+    _write(first, "main", "import arith.basic\n")
+    with pytest.raises(ModuleError) as caught:
+        interpret_module("main", roots=(first, second))
+    assert caught.value.code == "module-ambiguous-path"
+
+
+def test_an_error_in_an_imported_module_names_that_module(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "lib.broken",
+        "object A : FinSet 2\n\nexport morphism f : A -> Missing\n",
+    )
+    main = _write(tmp_path, "main", "import lib.broken as B\n\nobject C : FinSet 3\n")
+    flat = interpret_file(main, roots=(tmp_path,))
+    location = flat.source_map.locate(flat.source_map.spans[1].first_line + 2)
+    assert location is not None
+    assert location.file.endswith("broken.qvr") and location.line == 3
+    with pytest.raises(CompileError) as caught:
+        load(main, roots=(tmp_path,))
+    assert "broken.qvr" in str(caught.value)
+    assert caught.value.line == 3

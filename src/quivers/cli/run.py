@@ -13,7 +13,9 @@ import json
 from pathlib import Path
 import sys
 
-from quivers.dsl import Compiler, ParseError, parse
+from quivers.cli._targets import interpret_target, parse_target, search_roots
+from quivers.dsl import Compiler, ParseError
+from quivers.dsl.modules import ModuleError
 from quivers.qiec import (
     ExecutionDiagnostic,
     ExecutionFailure,
@@ -26,6 +28,7 @@ from quivers.qiec import (
 )
 from quivers.qiec.entries import json_value
 from quivers.qiec.numbers import NumberDomain
+from quivers.qiec.names import MODULE_SEPARATOR
 
 
 def _argument(text: str) -> object:
@@ -109,14 +112,20 @@ def main(args: object) -> int:
         The exit status: 0 on success, 1 on any failure.
     """
 
-    path = Path(str(getattr(args, "file")))
+    target = parse_target(str(getattr(args, "file")))
+    path = Path(target.text)
     json_output = bool(getattr(args, "json", False))
     computation = getattr(args, "computation", None)
+    positional = list(getattr(args, "arguments", ()) or ())
+    if target.entry is not None:
+        # ``module:entry`` names the entry, so the next word is an argument.
+        if computation is not None:
+            positional.insert(0, str(computation))
+        computation = target.entry
     name = str(computation) if computation is not None else ""
     try:
-        source = path.read_bytes()
-        parsed = parse(source, file_path=str(path))
-        compiler = Compiler(parsed, module_name=path.stem, file_path=str(path))
+        flat = interpret_target(target, search_roots(getattr(args, "root", None)))
+        compiler = Compiler(flat.module, module_name=path.stem, file_path=str(path))
         module = compiler.qiec_module
         if module is None:
             raise ExecutionFailure(
@@ -127,7 +136,13 @@ def main(args: object) -> int:
                 )
             )
         if computation is None or bool(getattr(args, "list", False)):
-            points = entry_points(module)
+            # A root module's entries are its own declarations; an imported
+            # module's are listed by running that module.
+            points = tuple(
+                point
+                for point in entry_points(module)
+                if MODULE_SEPARATOR not in point.name
+            )
             if json_output:
                 sys.stdout.write(
                     json.dumps(
@@ -151,7 +166,7 @@ def main(args: object) -> int:
             if runtime_path
             else RuntimeConfiguration()
         )
-        arguments = tuple(_argument(item) for item in getattr(args, "arguments", ()))
+        arguments = tuple(_argument(item) for item in positional)
         data = parse_bindings(tuple(getattr(args, "data", ()) or ()))
         sites = parse_bindings(tuple(getattr(args, "site", ()) or ()))
         fuel = getattr(args, "fuel", None)
@@ -176,6 +191,11 @@ def main(args: object) -> int:
     except ParseError as error:
         return _emit_failure(
             ExecutionDiagnostic(code="parse", message=str(error), computation=name),
+            json_output=json_output,
+        )
+    except ModuleError as error:
+        return _emit_failure(
+            ExecutionDiagnostic(code=error.code, message=str(error), computation=name),
             json_output=json_output,
         )
     except (OSError, ValueError, KeyError) as error:

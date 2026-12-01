@@ -3,10 +3,13 @@
 Implementation
 --------------
 
-For each input file:
+Each input is a ``.qvr`` file or a dotted module path resolved below the
+``--root`` directories. For each:
 
-1. ``parse(source)`` is invoked; ``ParseError`` produces a
-   ``code="parse"`` diagnostic.
+1. The module graph it roots is loaded and interpreted into one flat
+   program (`quivers.dsl.modules`); ``ParseError`` produces a
+   ``code="parse"`` diagnostic and a refused import or name a diagnostic
+   with the module system's code (``module-cycle``, ``name-private``...).
 2. ``Compiler(module).compile()`` is invoked; ``CompileError``
    produces a ``code="compile"`` diagnostic.
 3. The constraint solver in [`quivers.dsl.constraints`][quivers.dsl.constraints] walks the
@@ -34,11 +37,12 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers.cli._targets import interpret_target, parse_target
 from quivers.dsl import (
     ParseError,
     non_qiec_projection,
-    parse,
 )
+from quivers.dsl.modules import FlatProgram, ModuleError
 from quivers.dsl.compiler._validate import validate_family_arg_shapes
 from quivers.dsl.constraints import check_constraints
 from quivers.dsl.qiec_tooling import (
@@ -96,8 +100,35 @@ def _normalize_severity(value: str) -> CheckSeverity:
     raise ValueError(f"unknown severity {value!r}")
 
 
-def check_file(path: Path, *, target: str | None = None) -> list[CheckDiagnostic]:
-    """Parse, constraint-check, and compile one ``.qvr`` file.
+def _located(flat: FlatProgram, diagnostic: CheckDiagnostic) -> CheckDiagnostic:
+    """Point a diagnostic of the flat program at its module's file and line.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The program the diagnostic is about.
+    diagnostic : CheckDiagnostic
+        A diagnostic whose line is a flat-program line.
+
+    Returns
+    -------
+    CheckDiagnostic
+        The diagnostic at the file and line the flat line comes from; a
+        root-module line keeps its file and line.
+    """
+    location = flat.source_map.locate(diagnostic.line, diagnostic.col)
+    if location is None or flat.source_map.module_at(diagnostic.line) == flat.root:
+        return diagnostic
+    return diagnostic.with_(file=location.file, line=location.line)
+
+
+def check_file(
+    path: Path | str,
+    *,
+    target: str | None = None,
+    roots: tuple[Path, ...] | None = None,
+) -> list[CheckDiagnostic]:
+    """Parse, resolve, constraint-check, and compile one module and its imports.
 
     This is the per-file pipeline behind ``qvr check``. It reports
     failures as diagnostics rather than raising, so an unreadable file
@@ -105,11 +136,16 @@ def check_file(path: Path, *, target: str | None = None) -> list[CheckDiagnostic
 
     Parameters
     ----------
-    path : Path
-        The ``.qvr`` file to check.
+    path : Path | str
+        The ``.qvr`` file to check, or a dotted module path below
+        ``roots``.
     target : str or None
         A transpile target whose missing capabilities are also
         reported, as ``qvr check --target`` does; ``None`` for none.
+    roots : tuple[Path, ...] | None
+        The directories module paths are relative to; for a file, its
+        own directory when omitted, and for a module path the working
+        directory.
 
     Returns
     -------
@@ -117,9 +153,11 @@ def check_file(path: Path, *, target: str | None = None) -> list[CheckDiagnostic
         Every diagnostic the file produces, empty when it checks
         cleanly.
     """
+    program = parse_target(str(path))
+    diags: list[CheckDiagnostic] = []
     try:
-        source = path.read_bytes()
-    except OSError as e:
+        flat = interpret_target(program, roots)
+    except (OSError, ValueError) as e:
         return [
             CheckDiagnostic(
                 file=str(path),
@@ -130,11 +168,6 @@ def check_file(path: Path, *, target: str | None = None) -> list[CheckDiagnostic
                 message=f"could not read file: {e}",
             )
         ]
-
-    diags: list[CheckDiagnostic] = []
-
-    try:
-        module = parse(source, file_path=str(path))
     except ParseError as e:
         match = _PARSE_POSITION.search(str(e))
         line = int(match.group(1)) if match is not None else 0
@@ -150,6 +183,25 @@ def check_file(path: Path, *, target: str | None = None) -> list[CheckDiagnostic
             )
         )
         return diags
+    except ModuleError as e:
+        location = e.diagnostic.location
+        suggestions = e.diagnostic.suggestions
+        hint = (
+            "; did you mean " + " or ".join(repr(name) for name in suggestions) + "?"
+            if suggestions
+            else ""
+        )
+        return [
+            CheckDiagnostic(
+                file=location.file,
+                line=location.line,
+                col=location.column,
+                severity="error",
+                code=e.code,
+                message=e.diagnostic.message + hint,
+            )
+        ]
+    module = flat.module
 
     compiler_module = non_qiec_projection(module)
     # Constraint solver runs before compile so users see structural
@@ -233,7 +285,7 @@ def check_file(path: Path, *, target: str | None = None) -> list[CheckDiagnostic
             for diagnostic in target_diagnostics(analysis.qiec_module, module, target)
         )
 
-    return diags
+    return [_located(flat, diagnostic) for diagnostic in diags]
 
 
 def main(
@@ -241,17 +293,22 @@ def main(
     *,
     json_output: bool = False,
     target: str | None = None,
+    roots: tuple[Path, ...] | None = None,
 ) -> int:
     """Run ``qvr check`` on a list of paths.
 
     Parameters
     ----------
     files : list of str
-        Paths to ``.qvr`` files.
+        ``.qvr`` files or dotted module paths.
     json_output : bool
         When True, emit a single JSON document on stdout containing
         the full diagnostic list. When False (default), emit
         human-readable lines.
+    target : str | None
+        A transpile target whose missing capabilities are also reported.
+    roots : tuple[Path, ...] | None
+        The directories module paths are relative to.
 
     Returns
     -------
@@ -261,7 +318,7 @@ def main(
     paths = [Path(f) for f in files]
     all_diags: list[CheckDiagnostic] = []
     for p in paths:
-        all_diags.extend(check_file(p, target=target))
+        all_diags.extend(check_file(p, target=target, roots=roots))
 
     has_error = any(d.severity == "error" for d in all_diags)
 

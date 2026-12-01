@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from didactic.codegen._emitter import lookup_emitter
 
-from quivers.dsl.parser import parse
+from quivers.cli._targets import interpret_target, parse_target, search_roots
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 
 if TYPE_CHECKING:
@@ -24,13 +24,14 @@ def main(args: argparse.Namespace) -> int:
             print(target)
         return 0
 
-    file_path = Path(args.file)
-    if not file_path.is_file():
+    program = parse_target(str(args.file))
+    file_path = Path(program.text)
+    if program.is_file and not file_path.is_file():
         print(f"qvr transpile: {file_path}: no such file", flush=True)
         return 2
 
     try:
-        module = parse(file_path.read_text())
+        module = interpret_target(program, search_roots(getattr(args, "root", None))).module
     except Exception as e:  # noqa: BLE001
         print(f"qvr transpile: parse failed: {e}", flush=True)
         return 1
