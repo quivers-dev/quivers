@@ -116,7 +116,7 @@ class _Memo[V]:
         The last revision it was known to be current at.
     changed_at : int
         The revision its fingerprint last changed at.
-    dependencies : tuple[tuple[_Table, str], ...]
+    dependencies : tuple[tuple[QueryTable, str], ...]
         What it read, in reading order.
     """
 
@@ -126,7 +126,7 @@ class _Memo[V]:
         fingerprint: str,
         verified_at: int,
         changed_at: int,
-        dependencies: tuple[tuple[_Table, str], ...],
+        dependencies: tuple[tuple[QueryTable, str], ...],
     ) -> None:
         self.value = value
         self.fingerprint = fingerprint
@@ -135,7 +135,7 @@ class _Memo[V]:
         self.dependencies = dependencies
 
 
-class _Table(ABC):
+class QueryTable(ABC):
     """An input or query table of an engine.
 
     Parameters
@@ -166,7 +166,7 @@ class _Table(ABC):
         """
 
 
-class Input[V](_Table):
+class Input[V](QueryTable):
     """A table of values set from outside the engine.
 
     Parameters
@@ -288,7 +288,7 @@ class Input[V](_Table):
         return memo.changed_at, memo.fingerprint
 
 
-class Query[V](_Table):
+class Query[V](QueryTable):
     """A memoized function of a key.
 
     Parameters
@@ -542,7 +542,7 @@ class Query[V](_Table):
         if raw is None:
             return None
         record = json.loads(raw)
-        reads: list[tuple[_Table, str]] = []
+        reads: list[tuple[QueryTable, str]] = []
         for table_name, dependency, fingerprint in record["dependencies"]:
             table = self.engine.table(table_name)
             try:
@@ -585,8 +585,8 @@ class QueryEngine:
         self.namespace = namespace
         self.revision = 0
         self.log: list[QueryEvent] = []
-        self._tables: dict[str, _Table] = {}
-        self._frames: list[list[tuple[_Table, str]]] = []
+        self._tables: dict[str, QueryTable] = {}
+        self._frames: list[list[tuple[QueryTable, str]]] = []
         self._active: list[tuple[str, str]] = []
 
     def input[V](self, name: str, fingerprint: Callable[[V], str]) -> Input[V]:
@@ -648,12 +648,12 @@ class QueryEngine:
         self._register(table)
         return table
 
-    def _register(self, table: _Table) -> None:
+    def _register(self, table: QueryTable) -> None:
         """Add a table.
 
         Parameters
         ----------
-        table : _Table
+        table : QueryTable
             The table.
 
         Raises
@@ -665,7 +665,7 @@ class QueryEngine:
             raise QueryError(f"a query or input named {table.name!r} already exists")
         self._tables[table.name] = table
 
-    def table(self, name: str) -> _Table:
+    def table(self, name: str) -> QueryTable:
         """A table by name.
 
         Parameters
@@ -675,7 +675,7 @@ class QueryEngine:
 
         Returns
         -------
-        _Table
+        QueryTable
             The table.
 
         Raises
@@ -716,12 +716,12 @@ class QueryEngine:
             QueryEvent(revision=self.revision, action=action, query=query, key=key)
         )
 
-    def read(self, table: _Table, key: str) -> None:
+    def read(self, table: QueryTable, key: str) -> None:
         """Record a read as a dependency of the running query, if any.
 
         Parameters
         ----------
-        table : _Table
+        table : QueryTable
             The table read.
         key : str
             The key read.
@@ -732,13 +732,13 @@ class QueryEngine:
                 frame.append((table, key))
 
     def run[V](
-        self, table: _Table, key: str, compute: Callable[[], V]
-    ) -> tuple[V, tuple[tuple[_Table, str], ...]]:
+        self, table: QueryTable, key: str, compute: Callable[[], V]
+    ) -> tuple[V, tuple[tuple[QueryTable, str], ...]]:
         """Run a query body, collecting what it reads.
 
         Parameters
         ----------
-        table : _Table
+        table : QueryTable
             The query.
         key : str
             Its key.
@@ -747,7 +747,7 @@ class QueryEngine:
 
         Returns
         -------
-        tuple[V, tuple[tuple[_Table, str], ...]]
+        tuple[V, tuple[tuple[QueryTable, str], ...]]
             The result and its dependencies in reading order.
 
         Raises
@@ -818,5 +818,6 @@ __all__ = [
     "QueryEngine",
     "QueryError",
     "QueryEvent",
+    "QueryTable",
     "bytes_fingerprint",
 ]

@@ -24,6 +24,7 @@ from quivers.incremental.queries import (
     QueryEngine,
     QueryError,
     QueryEvent,
+    QueryTable,
     bytes_fingerprint,
 )
 from quivers.incremental.store import (
@@ -35,6 +36,12 @@ from quivers.incremental.store import (
     StoreUsage,
     default_cache_directory,
     find_project_root,
+)
+
+from quivers.incremental.store import (
+    CACHE_FORMAT,
+    PROJECT_MARKERS,
+    NamespaceUsage,
 )
 
 __all__ = [
@@ -55,4 +62,10 @@ __all__ = [
     "default_cache_directory",
     "engine_identity",
     "find_project_root",
+]
+__all__ += [
+    "CACHE_FORMAT",
+    "PROJECT_MARKERS",
+    "NamespaceUsage",
+    "QueryTable",
 ]
