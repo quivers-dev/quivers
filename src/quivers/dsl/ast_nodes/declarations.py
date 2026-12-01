@@ -53,6 +53,7 @@ from quivers.dsl.ast_nodes.deduction_parts import (
     SymbolOrigin,
 )
 from quivers.dsl.ast_nodes.expressions import Expr
+from quivers.dsl.ast_nodes.semirings import DeductionSemiring
 from quivers.dsl.ast_nodes.qiec import DerivingClass, QiecBinder, QiecValueParameter
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.program_steps import DrawArg, ProgramStep
@@ -510,10 +511,12 @@ class DeductionDecl(Statement):
     """``deduction NAME : DOM -> COD [options] : body``.
 
     Body is an indented block of ``atoms``, ``rule``, ``lexicon``
-    entries. The option block carries ``semiring=...``, ``start=...``,
-    ``depth=...``, ``axioms=...``, ``signature=...``, ``encoder=...``.
-    ``deriving`` holds the classes of the header's ``deriving (...)``
-    clause, derived for the deduction's generated item family.
+    entries. ``semiring`` is the header's semiring parameter
+    (``[S = I]`` or ``[S : T]``), ``None`` for the log semiring. The
+    option block carries ``start=...``, ``depth=...``, ``axioms=...``,
+    ``signature=...``, ``encoder=...``. ``deriving`` holds the classes of
+    the header's ``deriving (...)`` clause, derived for the deduction's
+    generated item family.
 
     ``extends``, ``lexicons``, and ``instantiations`` are the
     signatures, lexicon modules, and schema instantiations the body
@@ -542,6 +545,7 @@ class DeductionDecl(Statement):
     instantiations: tuple[RuleInstantiation, ...] = ()
     origins: tuple[SymbolOrigin, ...] = ()
     cores: tuple[DeductionCore, ...] = ()
+    semiring: DeductionSemiring | None = None
     kind: Literal["deduction_decl"] = "deduction_decl"
 
 
