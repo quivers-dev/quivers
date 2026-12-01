@@ -64,7 +64,7 @@ from quivers.qiec.rows import (
     concatenated,
     entails_containment,
     overlapping_labels,
-    render_row,
+    render_type_row,
     without_labels,
 )
 from quivers.qiec.substitution import (
@@ -2379,7 +2379,7 @@ class _RowElaboration:
         if combined is None:
             self._fail(
                 authored,
-                f"{render_row(added)} cannot extend {render_row(base_type.row)}: "
+                f"{render_type_row(added)} cannot extend {render_type_row(base_type.row)}: "
                 "its tail is not known to lack the new fields",
                 code="qiec-row",
             )
@@ -2843,14 +2843,14 @@ class _RowElaboration:
             self._fail(
                 authored,
                 f"`++` combines rows that both have the label(s) {', '.join(shared)}: "
-                f"{render_row(left)} and {render_row(right)}",
+                f"{render_type_row(left)} and {render_type_row(right)}",
                 code="qiec-row-overlap",
             )
         combined = concatenated(left, right, context.rows)
         if combined is None:
             self._fail(
                 authored,
-                f"`++` cannot combine {render_row(left)} and {render_row(right)}: "
+                f"`++` cannot combine {render_type_row(left)} and {render_type_row(right)}: "
                 "state the combination as a predicate, `r ++ s ~ t`",
                 code="qiec-row",
             )

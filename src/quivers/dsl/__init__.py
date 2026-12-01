@@ -71,6 +71,12 @@ from quivers.dsl.program_theory import (
 )
 from quivers.dsl.pygments_lexer import QvrLexer
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.row_inference import (
+    InferenceError,
+    TypeScheme,
+    expression_of,
+    principal_type,
+)
 from quivers.dsl.qiec_lowering import (
     QIEC_STATEMENT_TYPES,
     QVR_SOURCE_VERSION,
@@ -268,4 +274,10 @@ __all__ = [
     "static_argument_to_source",
     "substitute_let_expr",
     "walk_let_expr",
+]
+__all__ += [
+    "InferenceError",
+    "TypeScheme",
+    "expression_of",
+    "principal_type",
 ]

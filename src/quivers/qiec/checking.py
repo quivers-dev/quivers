@@ -97,7 +97,7 @@ from quivers.qiec.rows import (
     RowTheory,
     entails,
     render_predicate,
-    render_row as render_type_row,
+    render_type_row,
 )
 from quivers.qiec.terms import (
     Apply,

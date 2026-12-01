@@ -359,7 +359,7 @@ def extend_row(row: TypeRow, tail: TypeRow) -> TypeRow:
     return TypeRow(fields=(*row.fields, *tail.fields), tail=tail.tail)
 
 
-def render_row(row: TypeRow) -> str:
+def render_type_row(row: TypeRow) -> str:
     """Render a row in braces, as a predicate operand is written.
 
     Parameters
@@ -393,10 +393,10 @@ def render_predicate(predicate: RowPredicate) -> str:
         combination.
     """
     if isinstance(predicate, RowContainment):
-        return f"{render_row(predicate.smaller)} <= {render_row(predicate.larger)}"
+        return f"{render_type_row(predicate.smaller)} <= {render_type_row(predicate.larger)}"
     return (
-        f"{render_row(predicate.left)} ++ {render_row(predicate.right)} ~ "
-        f"{render_row(predicate.result)}"
+        f"{render_type_row(predicate.left)} ++ {render_type_row(predicate.right)} ~ "
+        f"{render_type_row(predicate.result)}"
     )
 
 
@@ -658,7 +658,7 @@ def _require_closed(*rows: TypeRow) -> None:
     for row in rows:
         if not row.closed:
             raise ValueError(
-                f"evidence needs closed rows; {render_row(row)} is open until "
+                f"evidence needs closed rows; {render_type_row(row)} is open until "
                 "it is specialized"
             )
 
@@ -686,7 +686,7 @@ def containment_evidence(smaller: TypeRow, larger: TypeRow) -> ContainmentEviden
     _require_closed(smaller, larger)
     if not entails_containment(smaller, larger):
         raise ValueError(
-            f"{render_row(smaller)} is not contained in {render_row(larger)}"
+            f"{render_type_row(smaller)} is not contained in {render_type_row(larger)}"
         )
     return ContainmentEvidence(
         positions=tuple(larger.position(label) for label in smaller.labels)
@@ -720,8 +720,8 @@ def combination_evidence(
     _require_closed(left, right, result)
     if not entails_combination(left, right, result):
         raise ValueError(
-            f"{render_row(left)} and {render_row(right)} do not combine into "
-            f"{render_row(result)}"
+            f"{render_type_row(left)} and {render_type_row(right)} do not combine into "
+            f"{render_type_row(result)}"
         )
     return CombinationEvidence(
         left=tuple(result.position(label) for label in left.labels),
@@ -824,7 +824,7 @@ __all__ = [
     "extend_row",
     "overlapping_labels",
     "render_predicate",
-    "render_row",
+    "render_type_row",
     "row_of",
     "row_variable",
     "without_labels",

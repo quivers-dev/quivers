@@ -292,6 +292,21 @@ from quivers.dsl.ast_nodes.objects import (
     ObjectSlash,
 )
 
+from quivers.dsl.ast_nodes.rows import (
+    LetExprCaseBranch,
+    LetExprCaseValue,
+    LetExprInjection,
+    LetExprProjection,
+    LetExprRecord,
+    LetExprRecordField,
+    QiecRecordDecl,
+    QiecRecordType,
+    QiecRowField,
+    QiecRowKind,
+    QiecRowPredicate,
+    QiecVariantType,
+)
+
 __all__ = [
     "TestBinder",
     "TestDecl",
@@ -543,4 +558,18 @@ __all__ = [
     "ObjectSlash",
     "VectorisedObserveStep",
     "VertexKindDecl",
+]
+__all__ += [
+    "LetExprCaseBranch",
+    "LetExprCaseValue",
+    "LetExprInjection",
+    "LetExprProjection",
+    "LetExprRecord",
+    "LetExprRecordField",
+    "QiecRecordDecl",
+    "QiecRecordType",
+    "QiecRowField",
+    "QiecRowKind",
+    "QiecRowPredicate",
+    "QiecVariantType",
 ]
