@@ -24,7 +24,7 @@ IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 # Every character class the spelling distinguishes: a letter, a digit, the
 # underscore, the separators, and the punctuation of instantiation paths.
-ALPHABET = ("a", "7", "_", ".", ":", "$", "(", ")", ",", "=", "#", "*", " ", "é")
+ALPHABET = ("a", "7", "_", ".", ":", "$", "(", ")", ",", "=", "#", ">", " ", "é")
 EXHAUSTIVE_LENGTH = 5
 SAMPLE_SIZE = 20000
 SEED = 505
@@ -55,6 +55,8 @@ def _module_path(rng: random.Random, depth: int) -> str:
         path += f"({arguments})"
         if rng.random() < 0.3:
             path += f"#{rng.randint(0, 9)}"
+    if depth < 2 and rng.random() < 0.1:
+        path = f"({path}:>{_segment(rng)})#{rng.randint(0, 9)}"
     return path
 
 

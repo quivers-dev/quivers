@@ -245,6 +245,8 @@ _ESCAPE_CODES: dict[str, str] = {
     "[": "b",
     "]": "k",
     "/": "q",
+    ">": "g",
+    "<": "t",
 }
 _ESCAPE_DECODING: dict[str, str] = {code: char for char, code in _ESCAPE_CODES.items()}
 _HEX_OPEN = "U"
@@ -282,8 +284,9 @@ def target_identifier(name: str) -> str:
       character (``u`` for ``_``, ``d`` for ``.``, ``m`` for ``:``, ``s``
       for ``$``, ``l`` and ``r`` for the parentheses, ``c`` for ``,``,
       ``e`` for ``=``, ``h`` for ``#``, ``a`` for ``*``, ``p`` for a
-      space, ``b`` and ``k`` for the brackets, ``q`` for ``/``, and
-      ``U<hex>Z`` for any other character), and ``_____`` again.
+      space, ``b`` and ``k`` for the brackets, ``q`` for ``/``, ``g`` and
+      ``t`` for ``>`` and ``<``, and ``U<hex>Z`` for any other character),
+      and ``_____`` again.
 
     Every underscore run of the result therefore has a length that says
     what it is, so `source_name` reads the name back and two distinct names
