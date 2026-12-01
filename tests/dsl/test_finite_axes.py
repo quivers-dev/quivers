@@ -9,6 +9,7 @@ import torch
 
 from quivers.dsl import Compiler, loads, parse
 from quivers.dsl.compiler import CompileError
+from quivers.dsl.emit import module_to_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import AxisExtent, render_static, run_named
 from quivers.qiec.canonical import tensor_shape
@@ -250,3 +251,28 @@ def test_from_data_refuses_a_missing_element() -> None:
     }
     with pytest.raises(CompileError, match="axis Color is missing coordinate 'blue'"):
         loads(FROM_DATA, data={"H": missing})
+
+
+ROUND_TRIP = """index Subject = Ann | Bo | Cy
+record World {linguist : Bool, knows : Bool}
+
+define forms(t : Real[World, Fin 3], u : (Real[Fin 2])[Subject], v : Real[Fin n]) : Real[Subject] !{} =
+    let a = for w : World, i : Fin 3. t[w, i] * 2.0
+    let b = logsumexp over w : World. t[w, 0]
+    let c = (sum over s : Subject. select(s == Bo, 1.0, 0.0)) + b
+    return for s : Subject. c + u[s, 1]
+"""
+
+
+def test_the_axis_forms_emit_to_a_fixed_point() -> None:
+    emitted = module_to_source(parse(ROUND_TRIP))
+    assert module_to_source(parse(emitted)) == emitted
+    for fragment in (
+        "Real[World, Fin 3]",
+        "(Real[Fin 2])[Subject]",
+        "Real[Fin n]",
+        "for w : World, i : Fin 3. ",
+        "logsumexp over w : World. ",
+        "sum over s : Subject. ",
+    ):
+        assert fragment in emitted
