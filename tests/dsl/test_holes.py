@@ -13,6 +13,7 @@ modules.
 from __future__ import annotations
 
 import pytest
+import torch
 
 from quivers.dsl import check_module_language, loads
 from quivers.dsl.compiler import Compiler
@@ -94,7 +95,12 @@ def _run(flat, n: int) -> float:
     check_module_language(flat)
     module = Compiler(flat.module, module_name="main").qiec_module
     assert module is not None
-    return float(invoke_entry(module, "run", (n,)).value)
+    return _number(invoke_entry(module, "run", (n,)).value)
+
+
+def _number(value: object) -> float:
+    assert isinstance(value, int | float | torch.Tensor)
+    return float(value)
 
 
 def test_a_package_with_a_hole_checks_without_a_filling() -> None:
@@ -180,7 +186,7 @@ def test_each_filling_equals_its_explicit_functor_application() -> None:
     assert module is not None
     for n in (0, 3, 7):
         explicit = {
-            name: float(invoke_entry(module, name, (n,)).value)
+            name: _number(invoke_entry(module, name, (n,)).value)
             for name in ("run_boolean", "run_graded")
         }
         assert _run(_flat("link Worlds = worlds.boolean\n"), n) == pytest.approx(

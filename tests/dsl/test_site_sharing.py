@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import math
 
+import didactic.api as dx
 import pytest
+import torch
 
 from quivers.dsl import loads
 from quivers.dsl.compiler import Compiler
@@ -227,7 +229,7 @@ def _owners(source: str) -> set[str]:
             owners.add(current.owner)
         elif isinstance(current, tuple):
             stack.extend(current)
-        elif hasattr(type(current), "__field_specs__"):
+        elif isinstance(current, dx.Model):
             stack.extend(
                 getattr(current, name) for name in type(current).__field_specs__
             )
@@ -260,8 +262,9 @@ def test_a_deduction_shares_its_parameters_only_as_a_whole() -> None:
 
 def test_the_compiled_runtime_draws_a_shared_site_once() -> None:
     def steps(source: str) -> list[str]:
-        program = loads(source)
-        return [name for name, _ in program.morphism.named_children()]
+        morphism = loads(source).morphism
+        assert isinstance(morphism, torch.nn.Module)
+        return [name for name, _ in morphism.named_children()]
 
     assert steps(_source()) == [
         "_step_a$prior",
