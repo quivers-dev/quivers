@@ -281,7 +281,7 @@ class _Tunnel:
         Computation
             The term with its function values' bodies masked.
         """
-        changes: dict[str, QiecModel | tuple[QiecModel, ...]] = {}
+        changes: dict[str, QiecModel | tuple[QiecModel, ...] | str | int | None] = {}
         for name in type(term).__field_specs__:
             value = getattr(term, name)
             if isinstance(value, Computation.__value__):

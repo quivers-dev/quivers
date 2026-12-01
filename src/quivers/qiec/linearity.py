@@ -26,6 +26,7 @@ analysis reports it.
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
+from typing import cast
 
 import didactic.api as dx
 
@@ -269,7 +270,7 @@ def unspent_requests(body: Computation) -> frozenset[_Request]:
             continue
         for child in _children(term):
             if isinstance(child, Computation.__value__):
-                pending.append(child)
+                pending.append(cast(Computation, child))
             else:
                 found.update(_requests(child))
     return frozenset(found)

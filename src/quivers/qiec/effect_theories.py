@@ -89,7 +89,7 @@ def installed_handlers_of(
     """
     found: dict[HandlerId, None] = {}
     for computation in module.computations:
-        pending = [computation.body]
+        pending: list[QiecModel] = [computation.body]
         ordered: list[HandlerId] = []
         while pending:
             node = pending.pop()
