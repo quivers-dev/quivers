@@ -900,3 +900,128 @@ def test_coverage_counts_a_guarded_clause_as_covering_nothing() -> None:
     )
     assert report.witnesses == ("Red",)
     assert report.redundant == ()
+
+
+# ---------------------------------------------------------------------------
+# Binder patterns over a signature with binding arities.
+# ---------------------------------------------------------------------------
+
+_SIGNATURE = """\
+signature Lambda
+    sorts
+        Term : object [dim=8]
+    constructors
+        Lam : (x : Term).Term -> Term
+        App : Term, Term -> Term
+"""
+
+
+def _signature_module(body: str) -> QiecModule:
+    """Lower a signature and a body.
+
+    Parameters
+    ----------
+    body : str
+        Computations over the signature's ``Lambda.Term`` family.
+
+    Returns
+    -------
+    QiecModule
+        The checked module.
+    """
+    return lower_qvr_to_qiec(
+        parse(_SIGNATURE + "\n" + body), module_name="binders", file_path="b.qvr"
+    )
+
+
+def test_a_binder_pattern_names_the_bound_variable() -> None:
+    module = _signature_module(
+        """\
+define bound(t : Lambda.Term) : Lambda.Term !{} =
+    case t
+        Lam(x. App(f, Lambda.Term.var(0))) =>
+            return x
+        Lam(x. b) =>
+            return b
+        other =>
+            return other
+
+define probe(k : Int) : Lambda.Term !{} =
+    let r <- bound(Lam(App(Lambda.Term.var(k), Lambda.Term.var(0))))
+    return r
+"""
+    )
+    value = run_named(module, "probe", (torch.tensor(3),)).value
+    assert isinstance(value, RuntimeConstructor)
+    variable = next(c for c in module.constructors if c.name == "Lambda.Term.var")
+    assert value.constructor == variable.id
+    assert int(value.fields[0]) == 0
+
+
+def test_a_binder_pattern_must_name_as_many_variables_as_the_field_binds() -> None:
+    with pytest.raises(QiecDiagnosticError, match="binds 1 variable") as caught:
+        _signature_module(
+            """\
+define f(t : Lambda.Term) : Int !{} =
+    case t
+        Lam(x y. b) =>
+            return 1
+        _ =>
+            return 0
+"""
+        )
+    assert caught.value.line == _SIGNATURE.count("\n") + 4
+
+
+def test_binder_patterns_are_covered_like_any_other() -> None:
+    with pytest.raises(QiecDiagnosticError, match="no branch matches App") as caught:
+        _signature_module(
+            """\
+define f(t : Lambda.Term) : Int !{} =
+    case t
+        Lam(x. b) =>
+            return 1
+        Lambda.Term.var(_) =>
+            return 0
+"""
+        )
+    assert caught.value.code == "qiec-coverage"
+
+
+def test_record_patterns_match_labelled_components() -> None:
+    module = lower_qvr_to_qiec(
+        parse(
+            """\
+define f(r : {a : Int, b : Bool}) : Int !{} =
+    case r
+        {a = 0, b} =>
+            return 100
+        {a = n, b = true} =>
+            return n
+        {a, ..} =>
+            return -a
+
+define probe(k : Int) : Int !{} =
+    let x <- f({a = k, b = true})
+    let y <- f({a = k, b = false})
+    let z <- f({a = 0, b = false})
+    return x * 10000 + y * 100 + z
+"""
+        ),
+        module_name="records",
+        file_path="r.qvr",
+    )
+    assert int(run_named(module, "probe", (torch.tensor(3),)).value) == 29800
+
+
+def test_a_closed_record_pattern_must_name_every_label() -> None:
+    with pytest.raises(QiecDiagnosticError, match="leaves out b; match them"):
+        lower_qvr_to_qiec(
+            parse(
+                "define f(r : {a : Int, b : Bool}) : Int !{} =\n    case r\n"
+                "        {a} =>\n            return a\n"
+            ),
+            module_name="records",
+            file_path="r.qvr",
+        )
+
