@@ -3060,7 +3060,7 @@ class _DeductionElaboration:
         closure, and the entry with its convergence) take one more
         argument, the table of the log-probabilities of every production
         in a group of several, and read their weights from it instead of
-        the ``Param`` store. They are named ``<D>__weighted_<suffix>``
+        the ``Param`` store. They are named ``<D>.weighted_<suffix>``
         and share the item family, the instances, the handlers, and the
         pure computations of the deduction.
 

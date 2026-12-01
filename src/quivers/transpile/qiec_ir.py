@@ -3792,7 +3792,7 @@ def _host_runtime_root_ids(module: IRQiecModule) -> frozenset[str]:
     Program modules retain every structural declaration because those
     declarations are independently executable. Standalone structural modules
     diagnose their loss entries, falling back to their components when no loss
-    exists. Standalone deductions diagnose only their public ``__run`` entry.
+    exists. Standalone deductions diagnose only their public ``.run`` entry.
     """
 
     structural = {
