@@ -17,7 +17,9 @@ import pytest
 import quivers.cli.test as cli_test
 from quivers.dsl import ParseError, parse
 from quivers.dsl.emit import module_to_source
-from quivers.testing import ResultCache, run_module, run_paths
+from quivers.dsl.ast_nodes.testing import TestDecl
+from quivers.testing import ResultCache, register_source_loader, run_module, run_paths
+from quivers.testing import runner
 from quivers.testing.cache import code_digest, declaration_digest
 from quivers.testing.runner import ModuleReport, TestResult, check_module
 
@@ -331,3 +333,49 @@ def test_emitting_a_module_keeps_its_tests_and_doc_examples(fixture: str) -> Non
         test.subject for test in original.tests
     ]
     assert module_to_source(again) == emitted
+
+
+def test_a_module_generator_draws_the_values_and_shrinking_stays_structural() -> None:
+    results = _results(run_module(FIXTURES / "derived.qvr"))
+    every = results["a generated word has every bit set"]
+    assert (every.status, every.cases, every.exhaustive) == ("passed", 30, False)
+    short = results["generated words stay short"]
+    assert short.status == "failed"
+    assert short.counterexample == {
+        "xs": "Push(false, Push(false, Push(false, Push(false, Empty))))"
+    }
+
+
+_LITERATE_SUFFIX = ".qvrlit"
+
+
+def _literate(path: Path) -> tuple[bytes, tuple[TestDecl, ...]]:
+    """A toy literate format: indented lines are code, ``>>> `` lines a checked example."""
+    lines = path.read_text().splitlines()
+    code = "\n".join(line[4:] for line in lines if line.startswith("    ")) + "\n"
+    checks = [line[4:] for line in lines if line.startswith(">>> ")]
+    example = parse(
+        'example "prose" =\n' + "".join(f"    {check}\n" for check in checks)
+    )
+    return code.encode("utf-8"), example.tests
+
+
+def test_a_literate_format_contributes_its_examples(tmp_path: Path) -> None:
+    if _LITERATE_SUFFIX not in runner._LOADERS:
+        register_source_loader(_LITERATE_SUFFIX, _literate)
+    with pytest.raises(ValueError, match="already registered"):
+        register_source_loader(_LITERATE_SUFFIX, _literate)
+    with pytest.raises(ValueError, match="already registered"):
+        register_source_loader(".qvr", _literate)
+    document = tmp_path / "notes.qvrlit"
+    document.write_text(
+        "Doubling is addition to itself.\n\n"
+        "    define double(n : Int) : Int !{} =\n"
+        "        return n + n\n\n"
+        ">>> expect double(21) == 42\n"
+    )
+    report = run_paths([tmp_path])
+    (module,) = report.modules
+    assert [(item.kind, item.name, item.status) for item in module.results] == [
+        ("example", "prose", "passed")
+    ]

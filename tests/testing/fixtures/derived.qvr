@@ -1,0 +1,38 @@
+# A family whose module declares its own generator.
+
+family Bits : Type
+    constructor Empty : Bits
+    constructor Push : Bool * Bits -> Bits
+
+#! Words of the requested size whose every bit is set.
+define Bits__arbitrary(size : Int) : Bits !{} =
+    if size <= 0 then
+        return (Empty() : Bits)
+    else
+        let rest <- Bits__arbitrary(size - 1)
+        return (Push(true, rest) : Bits)
+
+define size(xs : Bits) : Int !{} =
+    case xs motive => Int
+        Empty =>
+            return 0
+        Push(bit, rest) =>
+            let tail <- size(rest)
+            return 1 + tail
+
+define ones(xs : Bits) : Int !{} =
+    case xs motive => Int
+        Empty =>
+            return 0
+        Push(bit, rest) =>
+            let tail <- ones(rest)
+            if bit then
+                return 1 + tail
+            else
+                return tail
+
+property "a generated word has every bit set" [cases=30, seed=2] forall (xs : Bits) =
+    expect ones(xs) == size(xs)
+
+property "generated words stay short" [cases=30, seed=2, size=10] forall (xs : Bits) =
+    expect size(xs) < 4
