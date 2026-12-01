@@ -271,12 +271,139 @@ though the inner name shadows the outer.
 
 ## Named static operations
 
-A `scoped_operation` names a checked authored handler, the effect instance
+A `scoped_operation` is a scoped operation in the sense of hefty algebras
+[@poulsen2023hefty]: a computation argument and an elaboration into an algebraic
+handler. It names a checked authored handler, the effect instance
 it handles, and the closed row of its inline computation argument. At a use,
 brackets list the local scalar values the body may read, and parentheses pass
 values to the handler. The result row retains the other declared instances.
 The [Reader example](../../api/qiec/effects.md#static-scoped-operations)
 runs the same body with two nominal instances of one effect.
+
+## Generic code and open rows
+
+A computation whose row ends in a row variable does not know which instances the variable stands
+for. When such a computation installs a handler for an instance around a call or a function
+application whose row reaches that instance only through the variable, the request does not belong
+to it: it *tunnels* past the handler to the next handler of the instance outside
+[@biernacki2020binders; @zhang2019abstraction]. Generic code cannot handle an instance it was not
+given:
+
+<!-- compile: qiec -->
+```qvr
+effect Robust
+    shrink : Real -> Real
+
+instance robust : Robust
+
+handler half_weight for Robust : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    shrink(x : Real) resumes 1 =>
+        resume(0.5 * x)
+
+handler tenth for Robust : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    shrink(x : Real) resumes 1 =>
+        resume(0.1 * x)
+
+define generic(f : Real -> Real !{| rho}) : Real !{| rho} =
+    handle robust with half_weight in
+        let own <- perform robust.shrink(8.0)
+        let theirs <- f(10.0)
+        return own + theirs
+
+define shrunk(x : Real) : Real !{robust} =
+    perform robust.shrink(x)
+
+define caller() : Real !{} =
+    handle robust with tenth in
+        generic(shrunk)
+```
+
+`caller()` returns `5.0`. The request `generic` makes itself reaches `half_weight` (`8.0` becomes
+`4.0`), and the request `shrunk` makes reaches `tenth` (`10.0` becomes `1.0`), although
+`half_weight` was installed between them. Elaboration wraps the application `f(10.0)` in a *mask*
+of `robust`, a term that routes the requests of its body past the innermost handler of that
+instance, once per handler of the instance the computation installs around it. The kernel rejects
+a body in which a handler could intercept such a request without a mask (`qiec-tunnel`).
+
+A row variable declared `lacks` an instance cannot carry it, so a computation typed
+`!{| rho lacks robust}` needs no mask, and a caller cannot instantiate `rho` with `robust`. A call
+that is given an instance explicitly and may also reach it through a variable that does not lack
+it is refused, since a handler could not tell the two requests apart; declare the variable `lacks`
+the instance.
+
+## Effects across modules
+
+An effect interface, its instances, and its handlers are ordinary declarations, so a module can
+export them. A generic module declares the interfaces and instances it performs on, and an
+experiment module exports *handler bundles* for them. Linking the two is installation: the module
+that runs the experiment installs the experiment's handlers on the generic module's instances.
+
+<!-- compile: false -->
+```qvr
+import discourse as D
+import boolean_worlds as B
+import readouts as R
+
+export define rate(a : Int, b : Int) : Real !{} =
+    let s = D.And(D.Fact(a), D.Not(D.Fact(b)))
+    handle D.readout with R.event in
+        handle D.world with B.parity in
+            D.judgment(s)
+```
+
+A downstream module adds a readout by exporting another handler for `D.Readout`; the generic
+module is not edited. A module can install a handler only for an instance it can name, so code
+cannot intercept another module's instance that module does not export.
+
+## Laws as local theories
+
+An `effect_law` without `handlers` is a *local theory* of its instance [@luksic2020local]: it states
+an equation that the code using the instance relies on, and every handler installed for the
+instance, in this module or in any module linked to it, is checked against it.
+
+<!-- compile: qiec -->
+```qvr
+effect World
+    holds : Bool -> Bool
+
+instance world : World
+
+define read_twice(f : Bool) : Bool !{world} =
+    let first <- perform world.holds(f)
+    let second <- perform world.holds(f)
+    if first then
+        return second
+    else
+        if second then
+            return false
+        else
+            return true
+
+define agreed(f : Bool) : Bool !{} =
+    return true
+
+effect_law stable_reading [instance=world, operations=[holds], left=read_twice, right=agreed]
+
+handler identity_world for World : Bool -> Bool [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    holds(f : Bool) resumes 1 =>
+        resume(f)
+
+define judge(f : Bool) : Bool !{} =
+    handle world with identity_world in
+        read_twice(f)
+```
+
+`identity_world` answers every read of a fact the same way, so the law is checked for it. A handler
+that answered the second read differently from the first would be refused at compile time with
+`qiec-effect-law` and the counterexample. The `method` option selects the finite, polynomial, or
+rational check, as for a law with `handlers`. A law the method cannot decide for a handler is
+recorded as assumed for that handler, never as checked.
 
 ## Discharged handlers
 
@@ -288,8 +415,18 @@ program that calls `counted` is [fit](probabilistic-programs.md#which-calls-are-
 Stan, BUGS, and JAGS. The checked module keeps the handler, the reference machine runs it, and the
 targets that render handlers render it.
 
-Every grade is discharged by one rule, which puts the continuation in place of each `resume`. A
-grade `0` clause under an `if` becomes a choice between the clause's answer and the rest of the
+A *tail-resumptive* handler is compiled first, by *evidence passing* [@xie2020evidently;
+@xie2021generalized]. Its clauses resume once, in tail position, keep the handler's parameters,
+and perform nothing, and its return clause makes no request, as with `identity_world`, `reading`,
+and `half_weight` above. Each request it answers becomes the clause's code at the request site, and
+each computation the request is reached through is specialized to the handler, receiving its
+parameters as arguments. No continuation is captured, so recursion, a `case` on a value known only
+at run time, and loops compile alike. A specialized computation that makes requests of its own
+outside the handler keeps the ordinary discharge below, since its call frame would carry a new
+name in their addresses.
+
+Every other grade is discharged by one rule, which puts the continuation in place of each `resume`.
+A grade `0` clause under an `if` becomes a choice between the clause's answer and the rest of the
 computation, and a clause that resumes once per entry of a tensor becomes the tensor of the answers.
 Where the branches of an `if` change a handler's parameters, the changed values become conditional
 values.
@@ -299,16 +436,29 @@ A computation keeps its handlers, and the diagnostic names the handler and the c
 - it installs a foreign handler;
 - it makes a request that every handler of the instance forwards and no outer handler of the
   computation answers;
-- it makes a handled request in a recursive call, so that how often a clause resumes depends on the
-  values of the run;
+- it makes a request to a handler that is not tail-resumptive in a recursive call, so that how often
+  a clause resumes depends on the values of the run;
 - it analyzes a family value known only at run time with `case`, and the branches do not continue
   alike;
+- it keeps a mask over a handler that evidence passing does not compile; no target routes a request
+  past a handler, so the targets refuse it with `qiec:capability:tunnel`;
 - the rewritten computation would have more than 2048 statements. A clause that resumes $m$ times
   copies the rest of the computation $m$ times, so $n$ such requests in sequence make $m^n$ copies,
   and a conditional whose branches differ in $k$ values is stated $k$ times.
 
 The [semantics](../../semantics/effects.md#82-static-discharge) states the rewriting and why it keeps
 the value of the computation.
+
+## One-shot clauses under multi-shot handlers
+
+A clause of grade `1` or `aff` holds a one-shot resumption until it resumes. If it makes a request
+before then that a multi-shot handler answers, each shot runs the rest of the clause with the same
+resumption, and the reference machine refuses the second use. The
+[control-flow linearity](../../api/qiec/effects.md) analysis, `module_linearity`, reports every
+multi-shot installation such a clause can reach, before anything runs, and
+`require_control_flow_linearity` refuses a module that has one [@tang2024soundly]. The analysis is
+sound and incomplete: a shot that aborts before it resumes spends nothing, so a module it reports
+can still run.
 
 ## Foreign handlers and providers
 
@@ -343,6 +493,10 @@ modules.
 - **Grade violation.** Make the number of `resume` calls agree with the declared grade.
 - **Missing provider.** Attach a provider that implements the foreign handler, or write an authored
   handler.
+- **Interception through an open row (`qiec-tunnel`).** Declare the row variable `lacks` the
+  instance, or pass the instance explicitly instead of through the variable.
+- **Law refuted by an installed handler (`qiec-effect-law`).** Change the handler so the law holds
+  at the reported counterexample, or remove the law if the code does not rely on it.
 
 The [effects tutorial](../../tutorials/qvr/10-effects-and-handlers.md) builds and traces an authored
 handler.

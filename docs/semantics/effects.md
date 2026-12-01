@@ -847,7 +847,99 @@ versions [@ackerman2019computability]. For an explicit finite table and
 a positive normalizer, the checked conditional calculation in §8.6 uses
 finite summation and division.
 
-### 8.11 Open proof obligations
+### 8.11 Evidence passing
+
+A clause $\mathsf{op}(\bar x) \Rightarrow c_{\mathsf{op}}$ of a handler $h$ with parameters
+$\bar p$ is *tail-resumptive* when $c_{\mathsf{op}}$ has grade $1$, performs no request, and every
+path through it ends in $\mathsf{resume}(u)$ with the parameters unchanged; write
+$\hat c_{\mathsf{op}}$ for $c_{\mathsf{op}}$ with each such $\mathsf{resume}(u)$ replaced by
+$\mathsf{return}\ u$. A handler is tail-resumptive when all its clauses are and its return clause
+makes no request [@xie2020evidently; @xie2021generalized].
+
+**Proposition.** Let $h$ be tail-resumptive, and let $\mathcal{E}$ contain no handler of $i$ with a
+clause for $\mathsf{op}$. Then
+
+$$
+\mathsf{handle}\ i\ \mathsf{with}\ h(\bar v)\ \mathsf{in}\ \mathcal{E}[\mathsf{perform}\ i.\mathsf{op}(\bar w)]
+= \mathsf{handle}\ i\ \mathsf{with}\ h(\bar v)\ \mathsf{in}\ \mathcal{E}[\hat c_{\mathsf{op}}[\bar v/\bar p,\ \bar w/\bar x]].
+$$
+
+*Proof sketch.* By the second rule of §8.2 the left side reduces to
+$c_{\mathsf{op}}[\bar v/\bar p, \bar w/\bar x]$ with the resumption bound to
+$\mathsf{handle}\ i\ \mathsf{with}\ h(\bar v)\ \mathsf{in}\ \mathcal{E}[\mathsf{return}\ -]$. The clause
+performs no request, so it reduces to a value $u$ by pure steps that do not depend on where it runs,
+and it then resumes exactly once in tail position with $\bar v$, which yields
+$\mathsf{handle}\ i\ \mathsf{with}\ h(\bar v)\ \mathsf{in}\ \mathcal{E}[\mathsf{return}\ u]$. The right
+side reaches the same term by the same pure steps inside $\mathcal{E}$. $\square$
+
+Applying the proposition at every request the handler answers, including the requests in the
+bodies of called computations, gives a computation with no request to $i$; the installation then
+reduces to binding $\bar p$ and applying the return clause. A called computation is specialized to
+the handler: its copy takes $\bar v$ as extra arguments, so the rewriting needs no unrolling and
+terminates on recursive and data-dependent control. No continuation is captured. The inlined code
+allocates no call address, as a clause activation allocates none, and its calls advance the call
+counter as the clause's own calls do, so the outward requests of the installing computation keep
+their addresses. A specialized copy is entered under its own name, so the rewriting specializes only
+computations that make no outward request.
+
+### 8.12 Lexically scoped instances and tunneling
+
+Let $g$ be a computation whose row has a tail $\rho$ not declared to lack $i$, and let $g$ install a
+handler of $i$ around a call or application $c$ whose row reaches $i$ only through $\rho$. Under the
+rules of §8.2 that handler would answer a request $c$ makes when a caller instantiates $\rho$ with
+$i$, so $g$ would intercept a request it was not given. QIEC adds a term
+$\mathsf{mask}\ i\ \mathsf{in}\ c$, under which a request to $i$ skips the innermost handler of $i$
+installed outside the mask [@biernacki2020binders; @zhang2019abstraction]:
+
+$$
+\mathsf{handle}\ i\ \mathsf{with}\ h\ \mathsf{in}\ \mathcal{E}[\mathsf{mask}\ i\ \mathsf{in}\ \mathcal{E}'[\mathsf{perform}\ i.\mathsf{op}(\bar w)]]
+$$
+
+is stuck at $h$ and passes the request to the next handler of $i$ outside, where $\mathcal{E}'$
+contains no mask of $i$. Elaboration wraps $c$ in one mask of $i$ per handler of $i$ that $g$
+installs around it. A mask's row records the explicit requests of its body under a derived
+identity $i^{\uparrow}$, which the handler it skips does not discharge and which that handler's
+installation renames back to $i$; a request through the tail stays in the tail.
+
+**Proposition (abstraction safety).** Let $g$ be well typed with masks inserted as above, and let
+two callers instantiate $\rho$ with rows that differ only in requests to $i$. Then no handler that
+$g$ installs answers a request that reaches $g$ through $\rho$.
+
+*Proof sketch.* A request reaching $g$ through $\rho$ is made inside some call or application $c$
+whose row reaches $i$ only through $\rho$. Every handler of $i$ that $g$ installs around $c$ is
+matched by one mask of $i$ around $c$ inside it, and each mask skips exactly one handler, so the
+search from the request passes all of them. $\square$
+
+The kernel rejects a body in which a handler of $i$ surrounds such a $c$ without a matching mask,
+and a call whose row names $i$ explicitly and also reaches it through a tail that does not lack
+$i$, where the two requests cannot be separated. Evidence passing pops one evidence frame per mask,
+so a mask over a tail-resumptive handler compiles away.
+
+### 8.13 Local theories
+
+An equation $c_1 = c_2$ over an instance $i$ declared without handlers is a *local theory* of $i$
+[@luksic2020local]: it is a premise of the code that performs on $i$, and every handler installed
+for $i$ in the program must satisfy it. Each installed handler is checked by the method of §8.3.
+A counterexample refutes the handler at compile time; an equation outside the decidable fragment,
+or a check that exhausts its budget, is recorded as assumed for that handler. Handler correctness
+is undecidable in general [@plotkin2013handling], so an assumed law is a claim and not a result of
+the checker.
+
+### 8.14 Control-flow linearity
+
+A clause of grade $1$ or $\mathsf{aff}$ holds a one-shot resumption from the request it answers
+until it resumes. If, in that interval, it makes a request that a clause of grade $\omega$ (or an
+interval with upper bound at least two) answers, that clause may resume the rest of the one-shot
+clause more than once, and each copy holds the same resumption. Following Tang et al.
+[@tang2024soundly], the analysis computes for each one-shot clause the requests it can make before
+it resumes, and reports every installation of a multi-shot handler of such a request whose extent,
+lexically or through calls, installs the one-shot handler. The analysis is sound: if no
+installation is reported, no one-shot resumption is copied. It is incomplete in two ways: an
+intervening handler of the same instance may answer the request first, and a copy that aborts
+before it resumes spends nothing. It is therefore a report and an opt-in requirement; the
+reference machine enforces the grade of each resumption at run time.
+
+### 8.15 Open proof obligations
 
 The following claims remain open for the implemented system.
 
@@ -857,7 +949,7 @@ The following claims remain open for the implemented system.
   data-dependent loops, and domination conditions for arbitrary registered
   families.
 - First-class resumptions stored in values, scoped operations forwarded without
-  elaboration, and differentiation of transdimensional kernels or of
+  elaboration, scoped operations whose computation arguments are function values, and differentiation of transdimensional kernels or of
   superpositions with different site sets.
 - General rounding bounds for reverse logarithmic elimination and optimal
   interval ordering for noncommutative answers.

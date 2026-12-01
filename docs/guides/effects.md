@@ -195,6 +195,51 @@ times it may resume the computation.
 source forms, and [Transpiler support](../transpile-support.md) lists which targets
 accept which effects.
 
+## Effects as module boundaries
+
+A part of a model that varies between experiments, such as the world model that decides which
+facts hold or the readout that turns a truth value into a response, can be an effect interface
+rather than a value that generic code branches on. The generic module declares the interface and
+an instance, and performs on the instance; each experiment module exports a handler for it; the
+module that runs an experiment installs that handler around the generic code
+([effects across modules](../reference/qvr/effects-and-handlers.md#effects-across-modules)).
+
+<!-- compile: false -->
+```qvr
+export effect World
+    holds : Int -> Bool
+
+export instance world : World
+
+export define truth(s : Sentence) : Bool !{world} =
+    case s motive => Bool
+        Fact(n) =>
+            perform world.holds(n)
+        Not(p) =>
+            let b <- truth(p)
+            return not b
+        And(p, q) =>
+            let a <- truth(p)
+            let b <- truth(q)
+            return a && b
+```
+
+Three properties make this safe and cheap.
+
+- Generic code cannot handle an instance it was not given. A request that reaches it through an
+  open row tunnels past the handlers it installs
+  ([generic code and open rows](../reference/qvr/effects-and-handlers.md#generic-code-and-open-rows)).
+- The equations the generic code relies on are declared once, as a
+  [local theory](../reference/qvr/effects-and-handlers.md#laws-as-local-theories) of the instance,
+  and every handler an experiment installs is checked against them.
+- A world model that answers a lookup by computing a reply and resuming is tail-resumptive, so it
+  is compiled by evidence passing: the compiled `truth` calls the lookup's code directly, captures
+  no continuation, and is fit and exported like any first-order computation
+  ([discharged handlers](../reference/qvr/effects-and-handlers.md#discharged-handlers)).
+
+A downstream module adds a readout by exporting one more handler for the readout interface, without
+editing the generic module.
+
 ## Bridges between monads and arrows {#bridges-between-the-two-towers}
 
 `quivers.monadic.bridges` converts between the two kinds of interface:

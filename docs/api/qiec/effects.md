@@ -3959,3 +3959,20 @@ assert (result.value, result.tangent) == (Fraction(1, 2), Fraction(-3, 4))
 ::: quivers.qiec.derivative_rule_schema.RationalDerivativeDeclaration
 
 ::: quivers.qiec.derivative_rules
+
+## Tunneling
+
+A request that reaches generic code only through an open row tunnels past the handlers that code
+installs for its instance ([reference](../../reference/qvr/effects-and-handlers.md#generic-code-and-open-rows)).
+Elaboration inserts the [`Mask`][quivers.qiec.terms.Mask] terms, and the kernel rejects a body in
+which a handler could intercept such a request.
+
+::: quivers.qiec.tunneling
+
+## Control-flow linearity
+
+::: quivers.qiec.linearity
+
+## Local effect theories
+
+::: quivers.qiec.effect_theories
