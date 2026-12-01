@@ -86,6 +86,10 @@ from quivers.dsl.parser.program_steps import (
     _walk_return_pattern,
 )
 from quivers.dsl.parser.meta import META_STATEMENT_KINDS, walk_meta_statement
+from quivers.dsl.parser.notation import (
+    NOTATION_STATEMENT_KINDS,
+    walk_notation_statement,
+)
 from quivers.dsl.parser.qiec import (
     _QIEC_STATEMENT_KINDS,
     _walk_qiec_statement,
@@ -129,6 +133,8 @@ def _walk_statement(t: _Tree, vid: str) -> Statement | list[Statement]:
         return _walk_qiec_statement(t, vid)
     if k in META_STATEMENT_KINDS:
         return walk_meta_statement(t, vid)
+    if k in NOTATION_STATEMENT_KINDS:
+        return walk_notation_statement(t, vid)
     if k == "composition_decl":
         return _walk_composition_decl(t, vid, line, col)
     if k == "category_decl":

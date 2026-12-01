@@ -54,6 +54,7 @@ reference.
 
 #: Positions declaring a module-level name, mapped to the declaration kind.
 DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
+    ("notation_decl", "name"): "notation",
     ("category_decl", "names"): "category",
     ("object_decl", "names"): "object",
     ("morphism_decl", "names"): "morphism",
@@ -102,6 +103,8 @@ VALUE_DECLARATION_KINDS: frozenset[str] = frozenset(
 #: Positions binding a local name.
 BINDER_POSITIONS: frozenset[tuple[str, str]] = frozenset(
     {
+        # A production's holes bind the names its template uses.
+        ("notation_production", "items"),
         ("qiec_value_parameter", "name"),
         ("qiec_type_binder", "name"),
         ("qiec_index_binder", "name"),
@@ -155,6 +158,17 @@ BINDER_POSITIONS: frozenset[tuple[str, str]] = frozenset(
 #: Positions whose token names nothing in a scope.
 LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
     {
+        # A quotation's tokens are object-language names, read by the
+        # notation front end; production names, precedence relations, and
+        # `open notation` targets are resolved by it too.
+        ("quotation", "<child>"),
+        ("quotation_pattern", "<child>"),
+        ("notation_group", "<child>"),
+        ("notation_production", "name"),
+        ("notation_relation", "tighter"),
+        ("notation_relation", "looser"),
+        ("notation_relation", "same"),
+        ("open_notation_decl", "notation"),
         ("option_entry", "key"),
         ("pragma_entry", "key"),
         ("pragma_entry", "value"),
@@ -232,6 +246,11 @@ REFERENCE_POSITIONS: dict[tuple[str, str], Position] = {
 #: ``tests/dsl/test_name_positions.py`` checks against the grammar.
 OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
     {
+        ("notation_decl", "syntax"),
+        ("notation_production", "template"),
+        # An antiquotation refers to a local; in a quotation pattern it
+        # binds one (`is_pattern_binder`).
+        ("antiquotation", "name"),
         ("bracket_index_arg", "name"),
         ("bundle_decl", "rules"),
         ("cap_expr", "object"),
@@ -385,6 +404,7 @@ TREE_SCOPES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
 #: Nodes whose binders (found anywhere in the listed fields) are visible in
 #: the whole node.
 WHOLE_SCOPES: dict[str, frozenset[str]] = {
+    "notation_production": frozenset({"items"}),
     "computation_decl": frozenset({"binders", "parameters"}),
     "handler_decl": frozenset({"binders", "parameters"}),
     "indexed_family_decl": frozenset({"parameters", "indices"}),
@@ -760,10 +780,28 @@ class _Walk:
         is in scope and binds a fresh variable otherwise; a qualified name
         always names a constructor.
         """
+        if (kind, field) == ("antiquotation", "name"):
+            return self.in_quotation_pattern(vid)
         if (kind, field) != ("qiec_name_pattern", "name"):
             return False
         text = self.tree.text(vid)
         return "." not in text and text not in self.constructors
+
+    def in_quotation_pattern(self, vid: str) -> bool:
+        """Whether a token lies inside a quotation used as a pattern.
+
+        An antiquotation ``$x`` in a pattern quotation binds ``x``; in a
+        quotation used as a value it refers to ``x``.
+        """
+        current = vid
+        while current in self.parents:
+            current = self.parents[current][0]
+            kind = self.tree.kind(current)
+            if kind == "quotation_pattern":
+                return True
+            if kind == "quotation":
+                return False
+        return False
 
     def field_binders(self, vid: str, fields: frozenset[str]) -> set[str]:
         names: set[str] = set()

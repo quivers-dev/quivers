@@ -129,6 +129,7 @@ from quivers.dsl.parser.expressions import _QIEC_VALUE_WALKERS, _walk_let_arith
 from quivers.dsl.parser.options import _walk_option_block
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.names import split_request_target
+from quivers.dsl.parser.notation import walk_quotation_pattern
 
 
 _QIEC_STATEMENT_KINDS = frozenset(
@@ -1433,6 +1434,7 @@ def _walk_value(t: _Tree, vid: str) -> QiecValue:
         "float",
         "signed_number",
         "string",
+        "quotation",
     ):
         return _walk_let_arith(t, vid)
     raise ParseError(f"unexpected QIEC value {kind!r} at {vid}")
@@ -1631,6 +1633,8 @@ def _walk_pattern(t: _Tree, vid: str) -> QiecPattern:
     """
     line, col = t.line_col(vid)
     kind = t.kind(vid)
+    if kind == "quotation_pattern":
+        return walk_quotation_pattern(t, vid)
     if kind == "qiec_paren_pattern":
         return _walk_pattern(t, _required_field(t, vid, "pattern"))
     if kind == "qiec_wildcard_pattern":

@@ -76,6 +76,7 @@ from quivers.qiec.scoped_elaboration import (
 from quivers.qiec.types import render_static
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.meta.phase import expand_meta
+from quivers.dsl.notation.elaborate import expand_notation
 from quivers.transpile._pure_calls import (
     replace_locals as _replace_locals,
 )
@@ -293,6 +294,7 @@ QIEC_STATEMENT_TYPES = (
     surface.QiecStringGraphDecl,
     surface.QiecStringGraphScoreDecl,
     *surface.META_STATEMENT_TYPES,
+    *surface.NOTATION_STATEMENT_TYPES,
 )
 """The declaration classes that make up the QIEC surface of a module.
 
@@ -1241,6 +1243,7 @@ def _lower_qvr_with_companions(
     """Run the checked lowering route once, retaining its source companions."""
     if module_name is None:
         module_name = _module_name(file_path)
+    module = expand_notation(module, file_path=file_path)
     structures = _checked_structure_layer(module, module_name, file_path)
     expansion = expand_meta(module, module_name=module_name, file_path=file_path)
     module = expansion.module
