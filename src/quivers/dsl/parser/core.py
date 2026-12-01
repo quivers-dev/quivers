@@ -224,9 +224,44 @@ def walk_tree(tree: _Tree, names: FileNames, file_path: str = "<source>") -> Mod
         If a node does not walk, or ``export`` precedes something that
         declares no name.
     """
-    statements: list[Statement] = []
+    return walk_statements(
+        tree, names, tuple(enumerate(top_level_statements(tree))), file_path
+    )
+
+
+def walk_statements(
+    tree: _Tree,
+    names: FileNames,
+    statements: tuple[tuple[int, str], ...],
+    file_path: str = "<source>",
+) -> Module:
+    """Walk some statements of a module or region, reading names through the view.
+
+    Parameters
+    ----------
+    tree : _Tree
+        The parsed tree, with the name view to read it through.
+    names : FileNames
+        The names of the module or region the statements belong to.
+    statements : tuple[tuple[int, str], ...]
+        Each statement vertex with its index in the module or region.
+    file_path : str
+        The path recorded on diagnostics.
+
+    Returns
+    -------
+    Module
+        The statements in order, and the tests among them.
+
+    Raises
+    ------
+    ParseError
+        If a node does not walk, or ``export`` precedes something that
+        declares no name.
+    """
+    statements_out: list[Statement] = []
     tests: list[TestDecl] = []
-    for index, child in enumerate(top_level_statements(tree)):
+    for index, child in statements:
         ckind = tree.kind(child)
         if ckind in TEST_KINDS:
             tests.append(walk_test_decl(tree, child))
@@ -241,8 +276,8 @@ def walk_tree(tree: _Tree, names: FileNames, file_path: str = "<source>") -> Mod
                     lambda example, line: _parse_doc_example(example, line, file_path),
                 )
             )
-        statements.extend(_walk_top_level(tree, child, names, index, file_path))
-    return Module(statements=tuple(statements), tests=tuple(tests))
+        statements_out.extend(_walk_top_level(tree, child, names, index, file_path))
+    return Module(statements=tuple(statements_out), tests=tuple(tests))
 
 
 def _walk_top_level(
@@ -557,5 +592,6 @@ __all__ = [
     "parse",
     "parse_file",
     "parse_tree",
+    "walk_statements",
     "walk_tree",
 ]

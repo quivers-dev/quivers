@@ -92,6 +92,106 @@ class HoleModule(ModuleIdentity):
     kind: Literal["hole_module"] = "hole_module"
 
 
+class NestedModule(ModuleIdentity):
+    """A module, signature, or computation template declared inside a module.
+
+    Attributes
+    ----------
+    parent : ModuleIdentity
+        The declaring module.
+    name : str
+        The declared name.
+    """
+
+    parent: ModuleIdentity
+    name: str
+    kind: Literal["nested_module"] = "nested_module"
+
+
+class ParameterModule(ModuleIdentity):
+    """A functor's (or a template's) module parameter, known by its signature.
+
+    Generic code names its parameter's items through this identity; an
+    application substitutes the argument for it, and the generic check
+    gives its abstract items fresh declarations.
+
+    Attributes
+    ----------
+    functor : ModuleIdentity
+        The functor or template.
+    name : str
+        The parameter's name.
+    """
+
+    functor: ModuleIdentity
+    name: str
+    kind: Literal["parameter_module"] = "parameter_module"
+
+
+class ModuleArgument(dx.Model):
+    """One argument of a functor application.
+
+    Attributes
+    ----------
+    parameter : str
+        The parameter it instantiates.
+    module : ModuleIdentity
+        The argument.
+    """
+
+    parameter: str
+    module: ModuleIdentity
+
+
+class AppliedModule(ModuleIdentity):
+    """A functor applied to its arguments.
+
+    An applicative application is identified by the functor and the
+    arguments alone, so ``F(X)`` written twice is one module. A generative
+    one also carries the application it came from, so each application is
+    a module of its own.
+
+    Attributes
+    ----------
+    functor : ModuleIdentity
+        The functor or template.
+    arguments : tuple[ModuleArgument, ...]
+        The arguments, in parameter order.
+    instance : str
+        Empty for an applicative application; for a generative one, the
+        application site that makes it distinct.
+    """
+
+    functor: ModuleIdentity
+    arguments: tuple[ModuleArgument, ...] = ()
+    instance: str = ""
+    kind: Literal["applied_module"] = "applied_module"
+
+
+class SealedModule(ModuleIdentity):
+    """A module sealed by a signature: ``M :> S``.
+
+    Sealing hides what the signature leaves abstract, so each sealing is a
+    module of its own, distinct from the sealed module and from every other
+    sealing of it.
+
+    Attributes
+    ----------
+    module : ModuleIdentity
+        The sealed module.
+    signature : str
+        The signature, as `module_display` renders its declaring module and
+        name.
+    instance : str
+        The sealing site.
+    """
+
+    module: ModuleIdentity
+    signature: str
+    instance: str
+    kind: Literal["sealed_module"] = "sealed_module"
+
+
 def module_display(identity: ModuleIdentity) -> str:
     """A module identity as people read it.
 
@@ -99,6 +199,11 @@ def module_display(identity: ModuleIdentity) -> str:
     ----------
     identity : ModuleIdentity
         The identity.
+
+    A nested module extends its parent's display with its name, an
+    application is ``F(A,B)`` (with ``#site`` when generative), a
+    functor's parameter is ``F#W``, and a sealing is ``(M:>S)#site``; the
+    rendering is injective.
 
     Returns
     -------
@@ -115,6 +220,19 @@ def module_display(identity: ModuleIdentity) -> str:
         return ".".join(identity.path)
     if isinstance(identity, HoleModule):
         return HOLE_MARK + ".".join(identity.path)
+    if isinstance(identity, NestedModule):
+        return f"{module_display(identity.parent)}.{identity.name}"
+    if isinstance(identity, ParameterModule):
+        return f"{module_display(identity.functor)}#{identity.name}"
+    if isinstance(identity, AppliedModule):
+        arguments = ",".join(module_display(item.module) for item in identity.arguments)
+        rendered = f"{module_display(identity.functor)}({arguments})"
+        return f"{rendered}#{identity.instance}" if identity.instance else rendered
+    if isinstance(identity, SealedModule):
+        return (
+            f"({module_display(identity.module)}:>{identity.signature})"
+            f"#{identity.instance}"
+        )
     raise TypeError(f"no display for module identity {type(identity).__name__}")
 
 
@@ -159,6 +277,11 @@ def source_module(text: str) -> SourceModule:
 
 
 __all__ = [
+    "AppliedModule",
+    "ModuleArgument",
+    "NestedModule",
+    "ParameterModule",
+    "SealedModule",
     "HOLE_MARK",
     "HoleModule",
     "ModuleIdentity",

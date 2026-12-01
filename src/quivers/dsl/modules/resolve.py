@@ -91,12 +91,17 @@ class Resolution(dx.Model):
         the span a rename rewrites.
     line, column : int
         The token's location.
+    module : ModuleIdentity | None
+        For a token in a module or value position that names a whole
+        module (an import, an alias, a module parameter), that module;
+        ``symbol`` is then ``None``.
     """
 
     start: int
     end: int
     role: ResolutionRole = "reference"
     symbol: Symbol | None = None
+    module: ModuleIdentity | None = None
     path: tuple[str, ...] = ()
     members: int = 0
     name_start: int = 0
@@ -136,6 +141,12 @@ class CheckedModule(dx.Model):
         Its imports.
     interface : ModuleInterface
         What its importers see.
+    region : str
+        The region node of a module declared inside a file, ``""`` for
+        the file's own module.
+    module_identity : ModuleIdentity | None
+        The identity of a module declared inside a file (its source's
+        identity is the file's).
     """
 
     source: ModuleSource
@@ -143,6 +154,8 @@ class CheckedModule(dx.Model):
     resolutions: tuple[Resolution, ...] = ()
     imports: tuple[ResolvedImport, ...] = ()
     interface: ModuleInterface
+    region: str = ""
+    module_identity: ModuleIdentity | None = None
 
     @property
     def identity(self) -> ModuleIdentity:
@@ -151,8 +164,10 @@ class CheckedModule(dx.Model):
         Returns
         -------
         ModuleIdentity
-            The identity of the source.
+            The identity of the module, the source's for a file.
         """
+        if self.module_identity is not None:
+            return self.module_identity
         return self.source.identity
 
 
@@ -175,8 +190,34 @@ def _symbol(entry: InterfaceEntry) -> Symbol:
     return Symbol(module=entry.origin, name=entry.origin_name, kinds=entry.kinds)
 
 
-class _Scope:
-    """The module-level scope of one module."""
+class ModuleScope:
+    """The module-level scope of one module, or of one region of a file.
+
+    A region (a module or signature body, a computation with module
+    parameters) resolves a name in its own scope first: its declarations,
+    its module parameters, and its opens; then in the scope around it.
+
+    Parameters
+    ----------
+    source : ModuleSource
+        The file.
+    names : FileNames
+        The names of the module or region.
+    interfaces : Mapping[ModuleIdentity, ModuleInterface]
+        The interfaces of the modules its imports and parameters name.
+    imports : tuple[ResolvedImport, ...]
+        Its imports (a file's only).
+    private_names : Mapping[ModuleIdentity, frozenset[str]]
+        The names each imported module declares without exporting.
+    identity : ModuleIdentity | None
+        The identity of the module the scope declares names of; the
+        source's when omitted.
+    parent : ModuleScope | None
+        The enclosing scope of a region.
+    parameters : Mapping[str, tuple[ModuleIdentity, ModuleInterface]]
+        The region's module parameters, each with its identity and the
+        interface its signature gives it.
+    """
 
     def __init__(
         self,
@@ -185,10 +226,18 @@ class _Scope:
         interfaces: Mapping[ModuleIdentity, ModuleInterface],
         imports: tuple[ResolvedImport, ...],
         private_names: Mapping[ModuleIdentity, frozenset[str]],
+        *,
+        identity: ModuleIdentity | None = None,
+        parent: ModuleScope | None = None,
+        parameters: Mapping[str, tuple[ModuleIdentity, ModuleInterface]] | None = None,
     ) -> None:
         self.source = source
         self.names = names
-        self.interfaces = interfaces
+        self.identity: ModuleIdentity = (
+            identity if identity is not None else source.identity
+        )
+        self.parent = parent
+        self.interfaces = dict(interfaces)
         self.private_names = private_names
         self.own: dict[str, tuple[Declared, ...]] = {}
         for item in names.declarations:
@@ -197,6 +246,21 @@ class _Scope:
         self.paths: dict[tuple[str, ...], _Visible] = {}
         self.unqualified: dict[str, list[tuple[InterfaceEntry, _Visible]]] = {}
         self.imports = imports
+        for name, (module, interface) in (parameters or {}).items():
+            if name in self.own:
+                raise module_error(
+                    "module-alias-clash",
+                    f"{name!r} names both a module parameter and a declaration "
+                    "of the module",
+                    self.location(0, 0),
+                )
+            self.interfaces[module] = interface
+            self.aliases[name] = _Visible(
+                module=module,
+                entries=interface.entries,
+                description=f"module parameter {name}",
+                location=self.location(0, 0),
+            )
         for resolved in imports:
             self._add_import(resolved)
         for record in names.opens:
@@ -287,9 +351,7 @@ class _Scope:
                 self.unqualified.setdefault(entry.name, []).append((entry, visible))
 
     def _add_open(self, record: ModuleOpen) -> None:
-        target = self.aliases.get(record.module) or self.paths.get(
-            tuple(record.module.split("."))
-        )
+        target = self.module_named(record.module)
         if target is None:
             known = (*self.aliases, *(".".join(path) for path in self.paths))
             raise module_error(
@@ -312,9 +374,20 @@ class _Scope:
 
     # -- lookup -----------------------------------------------------------
 
+    def module_named(self, text: str) -> _Visible | None:
+        """The import, alias, or parameter a whole module name spells."""
+        scope: ModuleScope | None = self
+        segments = tuple(text.split("."))
+        while scope is not None:
+            target = scope.aliases.get(text) or scope.paths.get(segments)
+            if target is not None:
+                return target
+            scope = scope.parent
+        return None
+
     def own_symbol(self, name: str) -> Symbol:
         return Symbol(
-            module=self.source.identity,
+            module=self.identity,
             name=name,
             kinds=tuple(sorted({item.kind for item in self.own[name]})),
         )
@@ -361,6 +434,9 @@ class _Scope:
         return None
 
 
+_Scope = ModuleScope
+
+
 def _segment_spans(start: int, text: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     cursor = start
@@ -402,18 +478,26 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
     head = segments[0]
     symbol: Symbol | None = None
     consumed = 0
-    if head in scope.own:
-        symbol = scope.own_symbol(head)
-        consumed = 1
-    else:
-        prefix = scope.module_prefix(segments)
+    current: ModuleScope | None = scope
+    while current is not None and symbol is None:
+        if head in current.own:
+            symbol = current.own_symbol(head)
+            consumed = 1
+            break
+        prefix = current.module_prefix(segments)
         if prefix is not None:
             visible, length = prefix
             if length == len(segments):
+                if occurrence.position in ("module", "value"):
+                    return base.with_(
+                        module=visible.module,
+                        name_start=occurrence.start,
+                        name_end=occurrence.end,
+                    )
                 raise module_error(
                     "name-unknown",
                     f"{occurrence.text!r} names a module, not a declaration",
-                    scope.location(occurrence.line, occurrence.column),
+                    current.location(occurrence.line, occurrence.column),
                 )
             name = segments[length]
             entry = visible.get(name)
@@ -422,15 +506,15 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
                     occurrence.line,
                     occurrence.column + (spans[length][0] - occurrence.start),
                 )
-                interface = scope.interfaces[visible.module]
+                interface = current.interfaces[visible.module]
                 if interface.get(name) is not None:
                     raise module_error(
                         "name-not-imported",
                         f"{name!r} of module {module_display(visible.module)} is "
                         f"not imported by `{visible.description}`",
-                        scope.location(name_line, name_column),
+                        current.location(name_line, name_column),
                     )
-                raise scope.unknown_member(
+                raise current.unknown_member(
                     visible.module,
                     name,
                     tuple(item.name for item in visible.entries),
@@ -439,9 +523,10 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
                 )
             symbol = _symbol(entry)
             consumed = length + 1
-        else:
-            symbol = scope.unqualified_symbol(head, occurrence.line, occurrence.column)
-            consumed = 1
+            break
+        symbol = current.unqualified_symbol(head, occurrence.line, occurrence.column)
+        consumed = 1
+        current = current.parent
     if symbol is None:
         return None
     remainder = segments[consumed:]
@@ -459,6 +544,28 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
         name_start=name_start,
         name_end=name_end,
     )
+
+def resolve_occurrence(scope: ModuleScope, occurrence: Occurrence) -> Resolution | None:
+    """Resolve one reference token in a scope.
+
+    Parameters
+    ----------
+    scope : ModuleScope
+        The scope to resolve in.
+    occurrence : Occurrence
+        A reference token.
+
+    Returns
+    -------
+    Resolution | None
+        What it names, or ``None`` when it names nothing at module level.
+
+    Raises
+    ------
+    ModuleError
+        On an unknown, private, or ambiguous name.
+    """
+    return _resolve_reference(scope, occurrence)
 
 
 def _declaration_resolution(scope: _Scope, occurrence: Occurrence) -> Resolution:
@@ -510,7 +617,7 @@ def _interface(
         declared = scope.own[name]
         return InterfaceEntry(
             name=name,
-            origin=scope.source.identity,
+            origin=scope.identity,
             origin_name=name,
             kinds=tuple(sorted({item.kind for item in declared})),
             signature="\n".join(
@@ -575,7 +682,7 @@ def _interface(
         ):
             add(entry, location)
     return ModuleInterface(
-        identity=scope.source.identity,
+        identity=scope.identity,
         entries=tuple(entries[name] for name in sorted(entries)),
         dependencies=tuple(item.module for item in scope.imports),
     )
@@ -594,9 +701,7 @@ def _list_resolutions(scope: _Scope) -> list[Resolution]:
             (resolved.module, (*(resolved.record.items or ()), *resolved.record.hidden))
         )
     for record in scope.names.opens:
-        target = scope.aliases.get(record.module) or scope.paths.get(
-            tuple(record.module.split("."))
-        )
+        target = scope.module_named(record.module)
         if target is not None:
             lists.append((target.module, (*(record.items or ()), *record.hidden)))
     for module, items in lists:
@@ -671,6 +776,11 @@ def check_module(
         alias, an unknown ``open``, or a malformed ``export``.
     """
     scope = _Scope(source, names, interfaces, imports, private_names)
+    return _checked(scope, names)
+
+
+def _checked(scope: ModuleScope, names: FileNames) -> CheckedModule:
+    """Resolve every name of a scope's module or region."""
     resolutions: list[Resolution] = []
     for occurrence in names.occurrences:
         if occurrence.role == "declaration":
@@ -692,16 +802,103 @@ def check_module(
     _check_exports(scope)
     interface = _interface(scope, resolutions)
     return CheckedModule(
-        source=source,
+        source=scope.source,
         names=names,
         resolutions=tuple(resolutions),
-        imports=imports,
+        imports=scope.imports,
         interface=interface,
+        module_identity=None if scope.parent is None else scope.identity,
     )
+
+
+def file_scope(
+    source: ModuleSource,
+    names: FileNames,
+    imports: tuple[ResolvedImport, ...],
+    interfaces: Mapping[ModuleIdentity, ModuleInterface],
+    private_names: Mapping[ModuleIdentity, frozenset[str]],
+) -> ModuleScope:
+    """The module-level scope of a file, which its regions resolve within.
+
+    Parameters
+    ----------
+    source : ModuleSource
+        The file.
+    names : FileNames
+        Its names.
+    imports : tuple[ResolvedImport, ...]
+        Its imports.
+    interfaces : Mapping[ModuleIdentity, ModuleInterface]
+        The interfaces of the modules it imports.
+    private_names : Mapping[ModuleIdentity, frozenset[str]]
+        The names each imported module declares without exporting.
+
+    Returns
+    -------
+    ModuleScope
+        The scope.
+
+    Raises
+    ------
+    ModuleError
+        On a clashing alias or an unknown ``open``.
+    """
+    return _Scope(source, names, interfaces, imports, private_names)
+
+
+def check_region(
+    parent: ModuleScope,
+    names: FileNames,
+    identity: ModuleIdentity,
+    parameters: Mapping[str, tuple[ModuleIdentity, ModuleInterface]],
+    region: str,
+) -> tuple[CheckedModule, ModuleScope]:
+    """Resolve the names of one region of a file inside its enclosing scope.
+
+    Parameters
+    ----------
+    parent : ModuleScope
+        The enclosing scope.
+    names : FileNames
+        The region's names (`FileNames.region`).
+    identity : ModuleIdentity
+        The module whose names the region declares.
+    parameters : Mapping[str, tuple[ModuleIdentity, ModuleInterface]]
+        Its module parameters, each with its identity and the interface
+        its signature gives it.
+    region : str
+        The region node.
+
+    Returns
+    -------
+    tuple[CheckedModule, ModuleScope]
+        The region's resolutions and interface, and its scope (the parent
+        of the regions inside it).
+
+    Raises
+    ------
+    ModuleError
+        On an unknown, private, or ambiguous name, or a malformed export.
+    """
+    scope = ModuleScope(
+        parent.source,
+        names,
+        parent.interfaces,
+        (),
+        parent.private_names,
+        identity=identity,
+        parent=parent,
+        parameters=parameters,
+    )
+    return _checked(scope, names).with_(region=region), scope
 
 
 __all__ = [
     "CheckedModule",
+    "ModuleScope",
+    "check_region",
+    "file_scope",
+    "resolve_occurrence",
     "Resolution",
     "ResolutionRole",
     "ResolvedImport",

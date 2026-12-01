@@ -26,6 +26,14 @@ type ModuleErrorCode = Literal[
     "export-clash",
     "export-expression",
     "open-unknown",
+    "signature-mismatch",
+    "signature-item",
+    "sharing-mismatch",
+    "module-abstraction",
+    "module-application",
+    "module-recursion",
+    "implicit-ambiguous",
+    "implicit-missing",
 ]
 """The codes a module diagnostic carries."""
 

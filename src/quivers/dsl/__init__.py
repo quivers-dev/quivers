@@ -70,10 +70,13 @@ from quivers.dsl.structure_terms import (
 from quivers.dsl.modules import (
     FlatProgram,
     MappingLoader,
+    ModuleDiagnostic,
     ModuleError,
+    SourceLocation,
     interpret_file,
     interpret_source,
 )
+from quivers.dsl.modules.elaborate import mentions_abstract_item
 from quivers.dsl.parser import ParseError, parse, parse_file
 from quivers.dsl.program_theory import (
     QVR_DEDUCTION_PROTOCOL,
@@ -134,6 +137,9 @@ def _compile_flat(
         If the flat program does not compile; an error in an imported
         module names that module's file and line.
     """
+    check_module_language(
+        flat, module_name=module_name, file_path=file_path, data=data
+    )
     compiler = Compiler(flat.module, module_name=module_name, file_path=file_path)
     if data is not None:
         compiler.bind_data(data)
@@ -144,6 +150,82 @@ def _compile_flat(
         if located is None or flat.source_map.module_at(error.line) == flat.root:
             raise
         message = str(error).removeprefix(f"line {error.line}, col {error.col}: ")
+        raise CompileError(
+            f"{located.file}: {message}", located.line, located.column
+        ) from error
+
+
+def check_module_language(
+    flat: FlatProgram,
+    *,
+    module_name: str = "source",
+    file_path: str = "<source>",
+    data: dict | None = None,
+) -> None:
+    """Check a flat program's module layer through its checking program.
+
+    The checking program keeps the abstract families of functor parameters
+    and sealed modules abstract, includes every functor's body once at its
+    parameters' signatures, and witnesses every signature match with
+    generated code (see `FlatProgram.checking`). Compiling it checks
+    generic code against signatures alone, client code against sealed
+    signatures alone, and every match. A program without signatures,
+    functors, sealing, or module parameters has no checking program.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
+    module_name : str
+        The compiled module's name.
+    file_path : str
+        The root module's file.
+    data : dict | None
+        Bindings for ``from_data("KEY")`` initializers.
+
+    Raises
+    ------
+    ModuleError
+        With code ``signature-mismatch`` when a witnessed match fails, or
+        ``module-abstraction`` when code uses an abstract family of a
+        functor parameter or a sealed module as a concrete type.
+    CompileError
+        If the checking program fails to compile for another reason.
+    """
+    if flat.checking is None:
+        return
+    compiler = Compiler(flat.checking, module_name=module_name, file_path=file_path)
+    if data is not None:
+        compiler.bind_data(data)
+    try:
+        compiler.compile()
+    except CompileError as error:
+        message = str(error).removeprefix(f"line {error.line}, col {error.col}: ")
+        for site in flat.checks:
+            if site.line == error.line:
+                raise ModuleError(
+                    ModuleDiagnostic(
+                        code="signature-mismatch",
+                        message=f"{site.message}: {message}",
+                        location=site.location,
+                    )
+                ) from error
+        located = flat.source_map.locate(error.line, error.col)
+        location = located or SourceLocation(
+            file=file_path, line=error.line, column=error.col
+        )
+        if mentions_abstract_item(message):
+            raise ModuleError(
+                ModuleDiagnostic(
+                    code="module-abstraction",
+                    message="an abstract family of a functor parameter or a sealed "
+                    "module is used as a concrete type (abstract items are "
+                    f"spelled `module#item`): {message}",
+                    location=location,
+                )
+            ) from error
+        if located is None or flat.source_map.module_at(error.line) == flat.root:
+            raise
         raise CompileError(
             f"{located.file}: {message}", located.line, located.column
         ) from error
@@ -255,6 +337,7 @@ __all__ = [
     "QVR_SOURCE_VERSION",
     "CheckedQvrQiec",
     "CompileError",
+    "check_module_language",
     "Compiler",
     "EmitError",
     "Module",

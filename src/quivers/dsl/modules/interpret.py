@@ -32,6 +32,7 @@ from quivers.dsl.ast_nodes import (
     QiecIndexDecl,
     Statement,
 )
+from quivers.dsl.modules.elaborate import ModuleSystem
 from quivers.dsl.modules.errors import SourceLocation
 from quivers.dsl.modules.graph import ModuleGraph
 from quivers.dsl.modules.identity import (
@@ -125,6 +126,25 @@ class SourceMap(dx.Model):
         return None
 
 
+class CheckSite(dx.Model):
+    """Generated code of the checking program that witnesses a match.
+
+    Attributes
+    ----------
+    line : int
+        The witness's line in the checking program (past every source
+        line).
+    message : str
+        The mismatch the witness reports when it does not check.
+    location : SourceLocation
+        Where the match is required.
+    """
+
+    line: int
+    message: str
+    location: SourceLocation
+
+
 class FlatProgram(dx.Model):
     """The module graph interpreted as one program.
 
@@ -139,12 +159,23 @@ class FlatProgram(dx.Model):
         Where each flat line comes from.
     interfaces : tuple[ModuleInterface, ...]
         Every module's interface, in dependency order.
+    checking : Module | None
+        For a program that uses signatures, functors, sealing, or module
+        parameters, the *checking program*: the same declarations, except
+        that the abstract items of functor parameters and sealed modules
+        are declarations of their own, generic code is included once at
+        those, and every signature match is witnessed by generated code.
+        It is compiled to check the module layer and discarded.
+    checks : tuple[CheckSite, ...]
+        The witnesses of the checking program.
     """
 
     module: Module
     root: ModuleIdentity
     source_map: SourceMap
     interfaces: tuple[ModuleInterface, ...] = ()
+    checking: Module | None = None
+    checks: tuple[CheckSite, ...] = ()
 
     def interface(self, identity: ModuleIdentity) -> ModuleInterface:
         """One module's interface.
@@ -329,6 +360,10 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
     tests = ()
     phase_one = meta_only_modules(graph)
     interfaces = {identity: graph.checked[identity].interface for identity in graph.order}
+    if any(graph.loaded[identity].names.regions for identity in graph.order):
+        return _interpret_module_language(
+            graph, offsets, phase_one, interfaces, spans, next_line
+        )
     for identity in graph.order:
         loaded = graph.loaded[identity]
         checked = graph.checked[identity]
@@ -370,7 +405,82 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
     )
 
 
+def _assemble(
+    graph: ModuleGraph,
+    files: list[tuple[ModuleIdentity, list[Statement]]],
+    phase_one: frozenset[ModuleIdentity],
+    interfaces: dict[ModuleIdentity, ModuleInterface],
+) -> list[Statement]:
+    """Concatenate the files' statements of an elaborated program."""
+    statements: list[Statement] = []
+    for identity, emitted in files:
+        walked = Module(statements=tuple(emitted))
+        if has_notation_surface(walked):
+            scoped, _ = scope_module_notation(
+                walked.statements,
+                (),
+                ModuleNotations(graph.checked[identity], interfaces, graph.root),
+            )
+            walked = walked.with_(statements=scoped)
+        for statement in walked.statements:
+            if identity in phase_one:
+                if isinstance(
+                    statement, QiecComputationDecl | QiecFamilyDecl | QiecIndexDecl
+                ):
+                    statements.append(
+                        MetaDecl(
+                            declaration=statement,
+                            line=statement.line,
+                            col=statement.col,
+                        )
+                    )
+                continue
+            statements.append(statement)
+    return statements
+
+
+def _interpret_module_language(
+    graph: ModuleGraph,
+    offsets: dict[ModuleIdentity, int],
+    phase_one: frozenset[ModuleIdentity],
+    interfaces: dict[ModuleIdentity, ModuleInterface],
+    spans: list[SourceSpan],
+    next_line: int,
+) -> FlatProgram:
+    """Interpret a graph whose modules use signatures, functors, or sealing.
+
+    Elaboration (`quivers.dsl.modules.elaborate`) builds both the run-time
+    program and the checking program; witnesses of the checking program
+    get lines past every source line, so a diagnostic at one names its
+    match.
+    """
+    system = ModuleSystem(graph, offsets)
+    runtime_files, _ = system.program("runtime")
+    runtime = _assemble(graph, runtime_files, phase_one, interfaces)
+    checking_files, skolems = system.program("checking")
+    checking = [*skolems, *_assemble(graph, checking_files, phase_one, interfaces)]
+    checks: list[CheckSite] = []
+    for index, witness in enumerate(system.witnesses):
+        line = next_line + index
+        statement = witness.statement.with_(
+            line=line, body=witness.statement.body.with_(line=line)
+        )
+        checking.append(statement)
+        checks.append(
+            CheckSite(line=line, message=witness.message, location=witness.location)
+        )
+    return FlatProgram(
+        module=Module(statements=tuple(runtime), tests=system.tests),
+        root=graph.root,
+        source_map=SourceMap(spans=tuple(spans)),
+        interfaces=tuple(graph.checked[identity].interface for identity in graph.order),
+        checking=Module(statements=tuple(checking)),
+        checks=tuple(checks),
+    )
+
+
 __all__ = [
+    "CheckSite",
     "FlatProgram",
     "SourceMap",
     "SourceSpan",
