@@ -99,6 +99,10 @@ define both(a : Bool, b : Bool) : Bool !{} =
 define double(n : Int) : Int !{} =
     return n + n
 
+define posterior(prior : Real, hit : Real, false_alarm : Real) : Real !{} =
+    let joint = prior * hit
+    return joint / (joint + (1.0 - prior) * false_alarm)
+
 property "conjunction commutes" forall (x : Bool, y : Bool) =
     expect both(x, y) == both(y, x)
 
@@ -106,14 +110,15 @@ property "doubling makes even numbers" [cases=200, seed=7] forall (n : Int) =
     expect double(n) % 2 == 0
 
 property "a posterior is a probability" forall (p : Real in [0, 1/3, 1/2, 1], h : Real in [1/10, 1]) =
-    expect double(1) == 2
+    let q = posterior(p, h, 1/2)
+    expect q >= 0 && q <= 1
 ```
 
 When every variable ranges over a finite set, the property is checked *exhaustively*: once for
 every assignment. A variable's set is finite when it is listed with `in [...]`, or when its type is
 finite: `Bool`, `Unit`, a product of finite types, a tensor of a finite element type at a literal
 shape, or a closed family without parameters or indices whose constructors never contain the family
-again. The first property above runs four cases. An exhaustive check enumerates at most `limit`
+again. The first property above runs four cases and the third eight. An exhaustive check enumerates at most `limit`
 assignments and refuses to run a larger one, rather than sampling it.
 
 Otherwise the property draws `cases` assignments from the seeded source, with sizes growing to
@@ -131,11 +136,28 @@ integer shrinks toward zero, a rational toward smaller denominators and then tow
 by deletion, a listed value to the values listed before it, and a data value first to its subterms of
 the same type and then field by field. The report gives the minimal counterexample:
 
+```qvr
+family Bits : Type
+    constructor Empty : Bits
+    constructor Push : Bool * Bits -> Bits
+
+define size(xs : Bits) : Int !{} =
+    case xs motive => Int
+        Empty =>
+            return 0
+        Push(bit, rest) =>
+            let tail <- size(rest)
+            return 1 + tail
+
+property "every word is short" [cases=60, seed=5] forall (xs : Bits) =
+    expect size(xs) < 3
+```
+
 ```text
-FAIL  bits.qvr:14 property 'short lists' [9 drawn cases]
-      line 15: 3 < 3 does not hold
+FAIL  bits.qvr:13 property 'every word is short' [24 drawn cases]
+      line 14: 3 < 3 does not hold
       xs = Push(false, Push(false, Push(false, Empty)))
-      (shrunk in 6 steps)
+      (shrunk in 1 step)
 ```
 
 ## Options

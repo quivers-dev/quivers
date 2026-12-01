@@ -412,19 +412,22 @@ class RationalTensor(torch.Tensor):
         return result
 
 
-def _nested(array: Entries) -> HostRational:
-    """An object array as nested tuples of fractions.
+def _nested(array: Entries | Fraction | int) -> HostRational:
+    """An object array, or one of its entries, as nested tuples of fractions.
 
     Parameters
     ----------
-    array : Entries
-        The entries.
+    array : Entries | Fraction | int
+        The entries, or a single entry (iterating an object array yields
+        its entries themselves, not zero-dimensional arrays).
 
     Returns
     -------
     HostRational
-        A fraction for a zero-dimensional array.
+        A fraction for an entry or a zero-dimensional array.
     """
+    if not isinstance(array, np.ndarray):
+        return exact_scalar(array)
     if array.ndim == 0:
         return exact_scalar(array.item())
     return tuple(_nested(item) for item in array)
@@ -839,15 +842,34 @@ def _mean(entries: Entries, *, axis: tuple[int, ...], keepdims: bool) -> Entries
 
 def _prod_dim(
     value: DispatchArgument,
-    dim: int,
+    dim: int | None = None,
     keepdim: bool = False,
     *,
     dtype: torch.dtype | None = None,
 ) -> RationalTensor:
+    """The exact product along one axis, or of every entry.
+
+    Parameters
+    ----------
+    value : DispatchArgument
+        The operand.
+    dim : int | None
+        The axis, or ``None`` for the product of every entry.
+    keepdim : bool
+        Whether the reduced axis is kept with extent one.
+    dtype : torch.dtype | None
+        The requested dtype; a rational result keeps its entries exact.
+
+    Returns
+    -------
+    RationalTensor
+        The product, one over no entries.
+    """
     entries = entries_of(value)
     if entries.ndim == 0:
         return _wrap(entries.copy())
-    return _wrap(_prod(entries, axis=(dim % entries.ndim,), keepdims=keepdim))
+    axes = tuple(range(entries.ndim)) if dim is None else (dim % entries.ndim,)
+    return _wrap(_prod(entries, axis=axes, keepdims=keepdim))
 
 
 def _extremum_all(largest: bool) -> Operation:

@@ -1,0 +1,17 @@
+# A suite that pins one value exactly and leaves another unchecked.
+
+define posterior(prior : Real, hit : Real, false_alarm : Real) : Real !{} =
+    let joint = prior * hit
+    return joint / (joint + (1.0 - prior) * false_alarm)
+
+define unchecked(flag : Bool) : Int !{} =
+    if flag then
+        return 7
+    else
+        return 9
+
+test "posterior at a quarter" =
+    expect posterior(1/4, 3/5, 1/5) == 1/2 exactly
+
+test "unchecked runs" =
+    expect unchecked(true) > 0

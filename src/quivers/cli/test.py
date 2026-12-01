@@ -56,7 +56,8 @@ def _print_tests(report: TestReport) -> None:
                 for name, value in result.counterexample.items():
                     sys.stdout.write(f"      {name} = {value}\n")
                 if result.counterexample:
-                    sys.stdout.write(f"      (shrunk in {result.shrinks} steps)\n")
+                    steps = "step" if result.shrinks == 1 else "steps"
+                    sys.stdout.write(f"      (shrunk in {result.shrinks} {steps})\n")
     counts = report.counts()
     sys.stdout.write(
         f"{counts['passed']} passed ({counts['cached']} cached), {counts['failed']} "

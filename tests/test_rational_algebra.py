@@ -65,7 +65,9 @@ def test_operations_return_exact_tensors_from_any_operands() -> None:
 
 
 def test_a_markov_chain_composes_exactly() -> None:
-    step = rational([[Fraction(1, 3), Fraction(2, 3)], [Fraction(1, 2), Fraction(1, 2)]])
+    step = rational(
+        [[Fraction(1, 3), Fraction(2, 3)], [Fraction(1, 2), Fraction(1, 2)]]
+    )
     two = RATIONAL.join(RATIONAL.tensor_op(step.unsqueeze(2), step.unsqueeze(0)), 1)
     assert exact_value(two) == (
         (Fraction(4, 9), Fraction(5, 9)),

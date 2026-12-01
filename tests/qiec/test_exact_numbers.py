@@ -12,6 +12,7 @@ from __future__ import annotations
 from fractions import Fraction
 from pathlib import Path
 
+import didactic.api as dx
 import pytest
 import torch
 
@@ -62,7 +63,9 @@ def test_one_tenth_is_one_tenth() -> None:
 
 
 def test_structural_operations_keep_entries() -> None:
-    matrix = rational([[Fraction(1, 2), Fraction(1, 3)], [Fraction(1, 4), Fraction(1, 5)]])
+    matrix = rational(
+        [[Fraction(1, 2), Fraction(1, 3)], [Fraction(1, 4), Fraction(1, 5)]]
+    )
     assert exact_value(matrix.T) == (
         (Fraction(1, 2), Fraction(1, 4)),
         (Fraction(1, 3), Fraction(1, 5)),
@@ -122,7 +125,18 @@ def test_integers_and_truth_values_mix_exactly() -> None:
         lambda value: torch.softmax(value, dim=0),
         lambda value: torch.logsumexp(value, dim=0),
     ],
-    ids=["exp", "log", "sqrt", "sigmoid", "tanh", "sin", "erf", "softplus", "softmax", "logsumexp"],
+    ids=[
+        "exp",
+        "log",
+        "sqrt",
+        "sigmoid",
+        "tanh",
+        "sin",
+        "erf",
+        "softplus",
+        "softmax",
+        "logsumexp",
+    ],
 )
 def test_operations_the_rationals_are_not_closed_under_are_refused(operation) -> None:
     value = rational([Fraction(1, 4), Fraction(1, 2)])
@@ -162,7 +176,7 @@ def test_the_exact_domain_converts_at_the_host_boundary() -> None:
     integer = machine_value(INT, 4, exact)
     assert isinstance(integer, torch.Tensor) and integer.dtype == torch.int64
     assert exact.real_of(torch.tensor(5)).exact() == Fraction(5)
-    with pytest.raises(ValueError, match="on the CPU"):
+    with pytest.raises(dx.ValidationError, match="on the CPU"):
         NumberDomain(real="rational", device="cuda")
 
 
@@ -218,21 +232,33 @@ def finite_model():
         (
             "truth",
             (Fraction(1, 4), Fraction(3, 5)),
-            Fraction(1, 4) * (Fraction(3, 5) * Fraction(9, 10) + Fraction(2, 5) * Fraction(1, 5))
-            + Fraction(3, 4) * (Fraction(3, 5) * Fraction(3, 5) + Fraction(2, 5) * Fraction(3, 10)),
+            Fraction(1, 4)
+            * (Fraction(3, 5) * Fraction(9, 10) + Fraction(2, 5) * Fraction(1, 5))
+            + Fraction(3, 4)
+            * (Fraction(3, 5) * Fraction(3, 5) + Fraction(2, 5) * Fraction(3, 10)),
         ),
         ("posterior", (Fraction(1, 4), Fraction(3, 5), Fraction(1, 5)), Fraction(1, 2)),
-        ("posterior", (Fraction(1, 3), Fraction(1, 7), Fraction(5, 9)), Fraction(9, 79)),
+        (
+            "posterior",
+            (Fraction(1, 3), Fraction(1, 7), Fraction(5, 9)),
+            Fraction(9, 79),
+        ),
     ],
 )
 def test_exact_runs_equal_hand_enumeration_and_float_runs_within_float_error(
     finite_model, computation, arguments, expected
 ) -> None:
-    exact = run_named(finite_model, computation, arguments, numbers=NumberDomain.exact())
+    exact = run_named(
+        finite_model, computation, arguments, numbers=NumberDomain.exact()
+    )
     assert isinstance(exact.value, RationalTensor)
     assert exact_value(exact.value) == expected
-    floating = run_named(finite_model, computation, tuple(float(item) for item in arguments))
-    assert abs(float(floating.value) - float(expected)) <= FLOAT_ERROR * abs(float(expected))
+    floating = run_named(
+        finite_model, computation, tuple(float(item) for item in arguments)
+    )
+    assert abs(float(floating.value) - float(expected)) <= FLOAT_ERROR * abs(
+        float(expected)
+    )
 
 
 def test_an_exact_run_refuses_a_transcendental_step_by_name() -> None:
@@ -242,7 +268,10 @@ def test_an_exact_run_refuses_a_transcendental_step_by_name() -> None:
     ).qiec_module
     with pytest.raises(ExecutionFailure, match="sigmoid"):
         run_named(module, "squash", (Fraction(1, 2),), numbers=NumberDomain.exact())
-    assert abs(float(run_named(module, "squash", (0.5,)).value) - 0.6224593312018546) < 1e-15
+    assert (
+        abs(float(run_named(module, "squash", (0.5,)).value) - 0.6224593312018546)
+        < 1e-15
+    )
 
 
 _GALLERY_FINITE_MODELS = (
