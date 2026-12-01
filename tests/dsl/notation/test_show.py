@@ -14,6 +14,7 @@ import random
 import pytest
 
 from quivers.dsl import parse
+from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.dsl.notation import print_term
 from quivers.dsl.notation.elaborate import notation_program, quote
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
@@ -65,3 +66,26 @@ def test_without_an_open_notation_the_signature_show_is_generated() -> None:
     term = T("Lam", T("App", V(0), V(0)))
     value = run_named(module, "Lambda.Term.show", (FAMILIES.value(term, "Term"),)).value
     assert value == "Lam(x0. App(x0, x0))"
+
+
+def test_the_root_modules_open_notations_decide_the_programs_show() -> None:
+    middle = "import lam as L\n\nopen notation L\n\nexport define unit() : Int !{} =\n    return 0\n"
+    for root, expected in (
+        ("import lam as L\nimport middle as M\n\nopen notation L\n", "λx0. x0 x0"),
+        ("import lam as L\nimport middle as M\n", None),
+    ):
+        flat = interpret_source(
+            root, loader=MappingLoader({"lam": LAMBDA_SOURCE, "middle": middle})
+        )
+        module = lower_qvr_to_qiec(flat.module, module_name="shown", file_path="r.qvr")
+        program = notation_program(flat.module.statements, file="r.qvr")
+        families = signature_families(program.syntaxes["lam:Lambda"].signature, "shown")
+        term = T("lam:Lam", T("lam:App", V(0), V(0)))
+        value = run_named(
+            module, "lam:Lambda.Term.show", (families.value(term, "Term"),)
+        ).value
+        if expected is None:
+            # The signature's own show, not the notation the dependency opened.
+            assert isinstance(value, str) and "λ" not in value
+        else:
+            assert value == expected

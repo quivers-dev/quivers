@@ -32,7 +32,7 @@ from quivers.dsl.ast_nodes import (
     QiecIndexDecl,
     Statement,
 )
-from quivers.dsl.modules.elaborate import ModuleSystem
+from quivers.dsl.modules.elaborate import ModuleSystem, uses_module_language
 from quivers.dsl.modules.errors import SourceLocation
 from quivers.dsl.modules.graph import ModuleGraph
 from quivers.dsl.modules.identity import (
@@ -44,6 +44,7 @@ from quivers.dsl.modules.identity import (
 from quivers.dsl.modules.interface import ModuleInterface
 from quivers.dsl.modules.resolve import CheckedModule, Symbol
 from quivers.dsl.parser._registry import NameUse, NameView
+from quivers.dsl.ast_nodes.notation import OpenNotationDecl
 from quivers.dsl.notation.elaborate import has_notation_surface
 from quivers.dsl.notation.scoping import ModuleNotations, scope_module_notation
 from quivers.dsl.parser.core import walk_tree
@@ -360,7 +361,7 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
     tests = ()
     phase_one = meta_only_modules(graph)
     interfaces = {identity: graph.checked[identity].interface for identity in graph.order}
-    if any(graph.loaded[identity].names.regions for identity in graph.order):
+    if uses_module_language(graph):
         return _interpret_module_language(
             graph, offsets, phase_one, interfaces, spans, next_line
         )
@@ -375,6 +376,12 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
                 walked.tests,
                 ModuleNotations(checked, interfaces, graph.root),
             )
+            if identity != graph.root:
+                # A dependency's activations scoped its own quotations; only
+                # the root's decide the program's printing.
+                scoped = tuple(
+                    item for item in scoped if not isinstance(item, OpenNotationDecl)
+                )
             walked = walked.with_(statements=scoped, tests=scoped_tests)
         is_root = identity == graph.root
         for statement in walked.statements:
