@@ -91,7 +91,8 @@ from quivers.qiec.kinds import (
 )
 from quivers.qiec.distributions import DistributionBackend
 from quivers.qiec.checking import KernelError, KernelRegistry
-from quivers.qiec.goals import check_filling, hole_goals
+from quivers.qiec.goals import HoleGoal, check_filling, hole_goals
+from quivers.qiec.holes import holes_in
 from quivers.qiec.module import NamedComputation, QiecModule, validate_module
 from quivers.qiec.numbers import (
     NumberDomain,
@@ -1688,6 +1689,9 @@ class HoleRun(QiecModel):
         The runtime providers whose validators cover the result.
     recorder
         The trace of the run so far, which a resumption extends.
+    introduced
+        The goals of holes that earlier fillings contained, each in the
+        context of the hole its filling filled.
     """
 
     evaluator: Evaluator = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
@@ -1701,6 +1705,9 @@ class HoleRun(QiecModel):
     )
     recorder: ExecutionTraceRecorder = dx.field(
         opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    introduced: tuple[HoleGoal, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
 
@@ -2152,7 +2159,8 @@ def resume_run(result: ExecutionResult, fills: Mapping[str, Value]) -> Execution
             result.computation,
         )
     selected = continuation.computation
-    goals = hole_goals(continuation.module)
+    goals = (*hole_goals(continuation.module), *continuation.introduced)
+    introduced = list(continuation.introduced)
     specialized: dict[str, Value] = {}
     for name, filling in fills.items():
         matching = tuple(goal for goal in goals if goal.name == name)
@@ -2168,7 +2176,14 @@ def resume_run(result: ExecutionResult, fills: Mapping[str, Value]) -> Execution
                 check_filling(goal, filling, continuation.registry)
             except KernelError as error:
                 _fail("qiec-hole-fill", str(error), selected.name, goal.origin)
+        # A filling may hold holes of its own; each sees what the hole it
+        # fills saw, and a later resumption may fill it.
+        introduced.extend(
+            matching[0].with_(name=inner.name, type=inner.type, origin=inner.origin)
+            for inner in holes_in(filling)
+        )
         specialized[name] = substitute_value(filling, continuation.substitution)
+    continuation = continuation.with_(introduced=tuple(introduced))
     try:
         continued = continuation.evaluator.resume(value, specialized)
     except ExecutionFailure, ContractNotMet, PositionDependentControl:
@@ -2189,7 +2204,9 @@ def resume_run(result: ExecutionResult, fills: Mapping[str, Value]) -> Execution
         )
     if isinstance(continued, Indeterminate):
         return result.with_(
-            value=continued, trace=tuple(continuation.recorder.events)
+            value=continued,
+            trace=tuple(continuation.recorder.events),
+            continuation=continuation,
         )
     _validate_result(
         continued, continuation.result_type, continuation.providers, selected
