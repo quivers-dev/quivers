@@ -1,0 +1,343 @@
+"""The inference methods an experiment's ``infer`` clause can name.
+
+Each method is declared once, as an `ExperimentMethod`: its name, what it
+produces (a *run* of the entry on the reference machine, or a *fit* of a
+program's posterior), its options with their types and defaults, and how
+it is built from them. An experiment names a method and sets some of its
+options; the rest take their declared defaults, and the experiment's hash
+reads every option after defaults are applied, so writing a default out
+does not change the hash. `register_method` adds a method.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from typing import Literal
+
+import didactic.api as dx
+
+from quivers.inference import MCMC, NUTSKernel
+from quivers.inference.pathfinder import Pathfinder
+from quivers.modeling.methods import MCMCMethod, PathfinderMethod, VariationalMethod
+from quivers.modeling.model import InferenceMethod, ModelFit
+from quivers.qiec.numbers import NumberDomain
+
+type OptionValue = int | float | bool | None
+"""The value of one method option; None for an absent optional bound."""
+
+type MethodKind = Literal["run", "fit"]
+"""What a method produces: a run of the entry or a fit of a program."""
+
+
+class MethodOption(dx.Model):
+    """One option of an inference method.
+
+    Parameters
+    ----------
+    name : str
+        The option's name in an ``infer`` clause.
+    type : Literal["int", "float", "bool"]
+        Its value type.
+    default : OptionValue
+        The value an experiment that omits it gets; None when the option is
+        an optional bound.
+    minimum : float | None
+        The least value it accepts, or None.
+    description : str
+        What it sets.
+    """
+
+    name: str
+    type: Literal["int", "float", "bool"]
+    default: OptionValue = None
+    minimum: float | None = None
+    description: str = ""
+
+
+class RunSettings(dx.Model):
+    """How a run method invokes the entry on the reference machine.
+
+    Parameters
+    ----------
+    fuel : int | None
+        The step budget, or None for none.
+    numbers : NumberDomain
+        The number domain the run computes in.
+    """
+
+    fuel: int | None = None
+    numbers: NumberDomain = dx.field(default_factory=NumberDomain)
+
+
+type FitBuilder = Callable[[Mapping[str, OptionValue], int], InferenceMethod[ModelFit]]
+"""Builds a fit method from its options and the experiment's seed."""
+
+type RunBuilder = Callable[[Mapping[str, OptionValue]], RunSettings]
+"""Builds a run's settings from its options."""
+
+
+class ExperimentMethod(dx.Model):
+    """An inference method an experiment can name.
+
+    Parameters
+    ----------
+    name : str
+        Its name in an ``infer`` clause.
+    kind : MethodKind
+        Whether it runs the entry or fits a program.
+    options : tuple[MethodOption, ...]
+        Its options.
+    description : str
+        What it does.
+    build_run : RunBuilder | None
+        For a run method, its settings.
+    build_fit : FitBuilder | None
+        For a fit method, the inference method.
+    """
+
+    name: str
+    kind: MethodKind
+    options: tuple[MethodOption, ...] = ()
+    description: str = ""
+    build_run: RunBuilder | None = dx.field(default=None, opaque=True)
+    build_fit: FitBuilder | None = dx.field(default=None, opaque=True)
+
+    def option(self, name: str) -> MethodOption | None:
+        """One option by name.
+
+        Parameters
+        ----------
+        name : str
+            The option's name.
+
+        Returns
+        -------
+        MethodOption | None
+            The option, or None when the method has none of that name.
+        """
+        return next((item for item in self.options if item.name == name), None)
+
+
+_METHODS: dict[str, ExperimentMethod] = {}
+
+
+def register_method(method: ExperimentMethod) -> None:
+    """Make an inference method nameable in ``infer`` clauses.
+
+    Parameters
+    ----------
+    method : ExperimentMethod
+        The method.
+
+    Raises
+    ------
+    ValueError
+        If a method of that name exists, or the method's builder does not
+        match its kind.
+    """
+    if method.name in _METHODS:
+        raise ValueError(f"an inference method {method.name!r} is already registered")
+    if (method.kind == "run") != (method.build_run is not None) or (
+        method.kind == "fit"
+    ) != (method.build_fit is not None):
+        raise ValueError(
+            f"method {method.name!r} of kind {method.kind} needs exactly the "
+            f"build_{method.kind} builder"
+        )
+    _METHODS[method.name] = method
+
+
+def experiment_method(name: str) -> ExperimentMethod | None:
+    """A registered method by name.
+
+    Parameters
+    ----------
+    name : str
+        The method's name.
+
+    Returns
+    -------
+    ExperimentMethod | None
+        The method, or None.
+    """
+    return _METHODS.get(name)
+
+
+def experiment_methods() -> tuple[ExperimentMethod, ...]:
+    """Every registered method.
+
+    Returns
+    -------
+    tuple[ExperimentMethod, ...]
+        The methods, sorted by name.
+    """
+    return tuple(_METHODS[name] for name in sorted(_METHODS))
+
+
+def _integer(options: Mapping[str, OptionValue], name: str) -> int:
+    value = options[name]
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise TypeError(f"option {name} is {value!r}, not an integer")
+    return value
+
+
+def _real(options: Mapping[str, OptionValue], name: str) -> float:
+    value = options[name]
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        raise TypeError(f"option {name} is {value!r}, not a number")
+    return float(value)
+
+
+def _fuel(options: Mapping[str, OptionValue]) -> int | None:
+    value = options["fuel"]
+    return None if value is None else _integer(options, "fuel")
+
+
+_FUEL = MethodOption(
+    name="fuel",
+    type="int",
+    minimum=1,
+    description="the reference machine's step budget; unbounded when absent",
+)
+
+register_method(
+    ExperimentMethod(
+        name="sample",
+        kind="run",
+        options=(_FUEL,),
+        description="run the entry once on the reference machine, drawing "
+        "every site not given a value from the experiment's seed",
+        build_run=lambda options: RunSettings(fuel=_fuel(options)),
+    )
+)
+register_method(
+    ExperimentMethod(
+        name="exact",
+        kind="run",
+        options=(_FUEL,),
+        description="evaluate a computation entry on the reference machine "
+        "with its reals computed exactly as rationals",
+        build_run=lambda options: RunSettings(
+            fuel=_fuel(options), numbers=NumberDomain.exact()
+        ),
+    )
+)
+register_method(
+    ExperimentMethod(
+        name="nuts",
+        kind="fit",
+        options=(
+            MethodOption(
+                name="warmup",
+                type="int",
+                default=500,
+                minimum=0,
+                description="warmup transitions per chain",
+            ),
+            MethodOption(
+                name="draws",
+                type="int",
+                default=1000,
+                minimum=1,
+                description="retained draws per chain",
+            ),
+            MethodOption(
+                name="chains",
+                type="int",
+                default=4,
+                minimum=1,
+                description="independent chains",
+            ),
+        ),
+        description="sample the posterior with the No-U-Turn sampler",
+        build_fit=lambda options, seed: MCMCMethod(
+            sampler=MCMC(
+                NUTSKernel(),
+                num_warmup=_integer(options, "warmup"),
+                num_samples=_integer(options, "draws"),
+                num_chains=_integer(options, "chains"),
+                seed=seed,
+            )
+        ),
+    )
+)
+register_method(
+    ExperimentMethod(
+        name="svi",
+        kind="fit",
+        options=(
+            MethodOption(
+                name="steps",
+                type="int",
+                default=1000,
+                minimum=0,
+                description="optimization steps",
+            ),
+            MethodOption(
+                name="learning_rate",
+                type="float",
+                default=0.01,
+                minimum=0.0,
+                description="the Adam learning rate",
+            ),
+            MethodOption(
+                name="draws",
+                type="int",
+                default=1000,
+                minimum=1,
+                description="posterior draws taken from the fitted guide",
+            ),
+        ),
+        description="fit a mean-field normal guide by stochastic variational inference",
+        build_fit=lambda options, seed: VariationalMethod(
+            num_steps=_integer(options, "steps"),
+            learning_rate=_real(options, "learning_rate"),
+            seed=seed,
+        ),
+    )
+)
+register_method(
+    ExperimentMethod(
+        name="pathfinder",
+        kind="fit",
+        options=(
+            MethodOption(
+                name="paths",
+                type="int",
+                default=4,
+                minimum=1,
+                description="independent L-BFGS paths",
+            ),
+            MethodOption(
+                name="draws",
+                type="int",
+                default=1000,
+                minimum=1,
+                description="approximate posterior draws",
+            ),
+        ),
+        description="fit by multi-path Pathfinder variational inference",
+        build_fit=lambda options, seed: PathfinderMethod(
+            pathfinder=Pathfinder(
+                num_paths=_integer(options, "paths"),
+                num_draws=_integer(options, "draws"),
+                num_psis_draws=_integer(options, "draws"),
+                seed=seed,
+            )
+        ),
+    )
+)
+
+
+__all__ = [
+    "ExperimentMethod",
+    "FitBuilder",
+    "MethodKind",
+    "MethodOption",
+    "OptionValue",
+    "RunBuilder",
+    "RunSettings",
+    "experiment_method",
+    "experiment_methods",
+    "register_method",
+]

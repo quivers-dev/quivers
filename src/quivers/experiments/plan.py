@@ -1,0 +1,1014 @@
+"""Resolving an experiment declaration into a closed, hashable plan.
+
+An experiment names its entry, data, fixed values, inference method, seed,
+sweeps, the holes it fills, and the handlers it installs. Planning resolves
+all of these against the checked module graph and computes the experiment's
+identity without running anything:
+
+* the graph is loaded with the experiment's ``link`` clauses filling its
+  holes, so the linked program is the one that runs;
+* a computation entry with ``handle`` clauses runs under those handlers: the
+  plan adds the computation that installs them around the entry, outermost
+  first, and runs that;
+* every ``data``, ``fix``, and ``sweep`` name must be a parameter of the
+  entry (or, for a program run, a sample site);
+* each point of the sweeps' product is one run, and its *point hash* is the
+  digest of the entry's content hash, the pinned data digests, the values
+  given by name, the method and every option after defaults, and the seed.
+  Names of the experiment, the entry, and the declarations do not enter it,
+  so renaming any of them keeps the hash; any change to what the run
+  computes changes it.
+
+The experiment's hash is the digest of its points' hashes in sweep order.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import itertools
+import json
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Literal, cast
+
+import didactic.api as dx
+
+from quivers.dsl import Compiler, check_module_language
+from quivers.dsl.ast_nodes import (
+    LetExprVar,
+    ProgramDecl,
+    QiecCallComputation,
+    QiecComputationDecl,
+    QiecEffectRow,
+    QiecHandleComputation,
+    QiecHandlerDecl,
+    QiecTypeExpr,
+    QiecTypeName,
+    Statement,
+)
+from quivers.dsl.ast_nodes.experiments import (
+    ContentPin,
+    ExperimentDecl,
+    ExperimentHandler,
+    ExperimentLink,
+)
+from quivers.dsl.ast_nodes.qiec import QiecBinder
+from quivers.dsl.literate.tangle import module_stem, read_module_text
+from quivers.dsl.modules import (
+    FlatProgram,
+    interpret,
+    load_file_graph,
+    module_display,
+)
+from quivers.dsl.parser import parse
+from quivers.experiments.errors import ExperimentError
+from quivers.experiments.methods import (
+    ExperimentMethod,
+    MethodKind,
+    OptionValue,
+    experiment_method,
+    experiment_methods,
+)
+from quivers.incremental.identity import statements_digest
+from quivers.modeling.model import Model
+from quivers.qiec.content_hash import (
+    CoreJson,
+    ModuleContent,
+    content_digest,
+    tagged_digest,
+)
+from quivers.qiec.entries import EntryPoint, entry_point
+from quivers.qiec.holes import HoleError, refuse_holes
+from quivers.qiec.module import QiecModule
+
+EXPERIMENT_FORMAT = "qvr-experiment/v1"
+"""The format of an experiment's hash inputs; part of every hash."""
+
+WRAPPER_PREFIX = "__experiment_"
+"""The prefix of the computation that installs an experiment's handlers."""
+
+
+class PlannedData(dx.Model):
+    """A data clause with its file resolved.
+
+    Parameters
+    ----------
+    name : str
+        The parameter or site it gives a value to.
+    path : str
+        The file, absolute.
+    written : str
+        The path as the experiment writes it.
+    pin : ContentPin | None
+        The pinned content hash.
+    line : int
+        The clause's line.
+    column : int
+        The clause's column.
+    """
+
+    name: str
+    path: str
+    written: str
+    pin: ContentPin | None
+    line: int
+    column: int
+
+
+class PointValue(dx.Model):
+    """One value given by name at a point.
+
+    Parameters
+    ----------
+    name : str
+        The parameter or site.
+    value : str
+        The value as canonical JSON text.
+    """
+
+    name: str
+    value: str
+
+
+class ExperimentPoint(dx.Model):
+    """One run of an experiment: one point of its sweeps' product.
+
+    Parameters
+    ----------
+    index : tuple[int, ...]
+        The position of each sweep's value, in sweep order; empty for an
+        experiment without sweeps.
+    sweep : tuple[PointValue, ...]
+        The swept values at this point.
+    hash : str
+        The point hash.
+    """
+
+    index: tuple[int, ...]
+    sweep: tuple[PointValue, ...]
+    hash: str
+
+    @property
+    def label(self) -> str:
+        """The point as ``name=value`` pairs.
+
+        Returns
+        -------
+        str
+            The swept values, or empty for the single point of an
+            experiment without sweeps.
+        """
+        return ", ".join(f"{item.name}={item.value}" for item in self.sweep)
+
+
+class SourceFile(dx.Model):
+    """A source file of the program an experiment runs.
+
+    Parameters
+    ----------
+    path : str
+        The file.
+    module : str
+        The module it is.
+    digest : str
+        The BLAKE3 digest of its bytes.
+    swhid : str
+        Its Software Heritage content identifier, ``swh:1:cnt:<sha1_git>``,
+        which names the file in the Software Heritage archive once it is
+        archived.
+    """
+
+    path: str
+    module: str
+    digest: str
+    swhid: str
+
+
+class ExperimentPlan(dx.Model):
+    """An experiment resolved against its program, ready to run or hash.
+
+    Parameters
+    ----------
+    name : str
+        The experiment's name.
+    file : str
+        The file declaring it.
+    line : int
+        Its line.
+    root : str
+        The module declaring it.
+    entry : str
+        The entry it runs, a flat-program name (the handler-installing
+        computation when the experiment installs handlers).
+    program : str
+        The entry its ``program`` clause names, a flat-program name.
+    entry_kind : Literal["program", "computation"]
+        Whether the entry is a program or a computation.
+    entry_hash : str
+        The content hash of the entry; for a fit, combined with the
+        interpretation bindings and the source's statement digest.
+    method : str
+        The inference method.
+    kind : MethodKind
+        Whether the method runs the entry or fits it.
+    options : tuple[PointValue, ...]
+        Every option of the method after defaults, sorted by name.
+    seed : int
+        The seed.
+    data : tuple[PlannedData, ...]
+        The data clauses.
+    fixed : tuple[PointValue, ...]
+        The fixed values.
+    points : tuple[ExperimentPoint, ...]
+        The runs, in sweep order.
+    hash : str
+        The experiment's hash.
+    sources : tuple[SourceFile, ...]
+        The source files of the program.
+    links : tuple[ExperimentLink, ...]
+        The holes filled.
+    handlers : tuple[str, ...]
+        The handlers installed, as ``instance with handler``, outermost
+        first.
+    module : QiecModule
+        The checked module the entry runs in.
+    model : Model | None
+        For a fit, the model of the program.
+    """
+
+    name: str
+    file: str
+    line: int
+    root: str
+    entry: str
+    program: str
+    entry_kind: Literal["program", "computation"]
+    entry_hash: str
+    method: str
+    kind: MethodKind
+    options: tuple[PointValue, ...]
+    seed: int
+    data: tuple[PlannedData, ...]
+    fixed: tuple[PointValue, ...]
+    points: tuple[ExperimentPoint, ...]
+    hash: str
+    sources: tuple[SourceFile, ...]
+    links: tuple[ExperimentLink, ...]
+    handlers: tuple[str, ...]
+    module: QiecModule = dx.field(opaque=True)
+    model: Model | None = dx.field(default=None, opaque=True)
+
+    def option_values(self) -> dict[str, OptionValue]:
+        """The method's options as values.
+
+        Returns
+        -------
+        dict[str, OptionValue]
+            Each option's value, by name.
+        """
+        return {
+            item.name: cast(OptionValue, json.loads(item.value))
+            for item in self.options
+        }
+
+
+def swhid(data: bytes) -> str:
+    """The Software Heritage identifier of a file's content.
+
+    Parameters
+    ----------
+    data : bytes
+        The file's bytes.
+
+    Returns
+    -------
+    str
+        ``swh:1:cnt:`` and the SHA-1 of the git blob of the bytes, the
+        intrinsic identifier the archive gives the content.
+    """
+    header = f"blob {len(data)}\0".encode("ascii")
+    return "swh:1:cnt:" + hashlib.sha1(header + data, usedforsecurity=False).hexdigest()
+
+
+def declared_experiments(path: str | Path) -> tuple[ExperimentDecl, ...]:
+    """The experiments a module file declares, read without resolving them.
+
+    Parameters
+    ----------
+    path : str | Path
+        A ``.qvr`` or ``.qvr.md`` file.
+
+    Returns
+    -------
+    tuple[ExperimentDecl, ...]
+        Its experiments, in source order.
+
+    Raises
+    ------
+    OSError
+        If the file cannot be read.
+    ParseError
+        If it does not parse.
+    """
+    return parse(read_module_text(path), str(path)).experiments
+
+
+def _select(
+    experiments: tuple[ExperimentDecl, ...], name: str | None, file: str
+) -> ExperimentDecl:
+    if name is None:
+        if len(experiments) == 1:
+            return experiments[0]
+        names = ", ".join(item.name for item in experiments) or "none"
+        raise ExperimentError(
+            "experiment-unknown",
+            f"name the experiment to run; the module declares {names}",
+            file=file,
+        )
+    for experiment in experiments:
+        if experiment.name == name:
+            return experiment
+    names = ", ".join(item.name for item in experiments) or "none"
+    raise ExperimentError(
+        "experiment-unknown",
+        f"the module declares no experiment {name!r}; it declares {names}",
+        file=file,
+    )
+
+
+type _Node = dx.Model | tuple[_Node, ...] | str | int | float | bool | None
+
+
+def _substitute(node: _Node, mapping: Mapping[str, QiecTypeExpr]) -> _Node:
+    """Replace type names bound by a handler's telescope in a syntax tree.
+
+    Parameters
+    ----------
+    node : _Node
+        A type expression or one of its parts.
+    mapping : Mapping[str, QiecTypeExpr]
+        Each binder's name with the static argument it is applied to.
+
+    Returns
+    -------
+    _Node
+        The node with every ``QiecTypeName`` naming a binder replaced.
+    """
+    if isinstance(node, QiecTypeName) and node.name in mapping:
+        return mapping[node.name]
+    if isinstance(node, tuple):
+        return tuple(_substitute(item, mapping) for item in node)
+    if isinstance(node, dx.Model):
+        changes = {
+            field: _substitute(getattr(node, field), mapping)
+            for field in type(node).__field_specs__
+        }
+        return node.with_(**changes)
+    return node
+
+
+def _named(statements: tuple[Statement, ...], name: str) -> Statement | None:
+    return next(
+        (
+            statement
+            for statement in statements
+            if isinstance(statement, ProgramDecl | QiecComputationDecl)
+            and statement.name == name
+        ),
+        None,
+    )
+
+
+def _handler_result(
+    installed: ExperimentHandler,
+    declaration: QiecHandlerDecl,
+    file: str,
+) -> QiecTypeExpr:
+    binders: tuple[QiecBinder, ...] = declaration.binders
+    arguments = installed.handler.static_arguments
+    if len(arguments) != len(binders):
+        raise ExperimentError(
+            "experiment-handler",
+            f"handler {installed.handler.name} takes {len(binders)} static "
+            f"argument(s) and the experiment gives {len(arguments)}",
+            file=file,
+            line=installed.line,
+            column=installed.col,
+        )
+    mapping: dict[str, QiecTypeExpr] = {}
+    for binder, argument in zip(binders, arguments, strict=True):
+        if isinstance(argument, QiecTypeExpr):
+            mapping[str(binder.name)] = argument
+    return cast(QiecTypeExpr, _substitute(declaration.output_type, mapping))
+
+
+def _wrapper(
+    experiment: ExperimentDecl,
+    entry: QiecComputationDecl,
+    statements: tuple[Statement, ...],
+    file: str,
+) -> QiecComputationDecl:
+    """The computation that runs an entry under an experiment's handlers.
+
+    Parameters
+    ----------
+    experiment : ExperimentDecl
+        The experiment, with at least one ``handle`` clause.
+    entry : QiecComputationDecl
+        The entry.
+    statements : tuple[Statement, ...]
+        The flat program's statements.
+    file : str
+        The experiment's file.
+
+    Returns
+    -------
+    QiecComputationDecl
+        ``define __experiment_<name>(params) : T !row`` whose body installs
+        each handler (the first clause outermost) around a call of the
+        entry. Its row is the entry's, without the handled instances and
+        with the rows the handlers' clauses perform; its result is the
+        outermost handler's output type.
+
+    Raises
+    ------
+    ExperimentError
+        With code ``experiment-handler`` if a clause names no handler, the
+        entry takes static parameters, or a handler's static arguments do
+        not match its telescope.
+    """
+    if entry.binders:
+        raise ExperimentError(
+            "experiment-handler",
+            f"{entry.name} takes static parameters, and an experiment runs a "
+            "closed entry; install the handlers around a define with no "
+            "static parameters",
+            file=file,
+            line=experiment.program_line,
+        )
+    handlers: dict[str, QiecHandlerDecl] = {
+        statement.name: statement
+        for statement in statements
+        if isinstance(statement, QiecHandlerDecl)
+    }
+    result: QiecTypeExpr = entry.result_type
+    handled: set[str] = set()
+    introduced = []
+    for installed in reversed(experiment.handlers):
+        declaration = handlers.get(installed.handler.name)
+        if declaration is None:
+            raise ExperimentError(
+                "experiment-handler",
+                f"{installed.handler.name} names no handler",
+                file=file,
+                line=installed.line,
+                column=installed.col,
+            )
+        result = _handler_result(installed, declaration, file)
+        handled.add(installed.instance)
+        introduced.extend(declaration.introduced.entries)
+    entries = [item for item in entry.effects.entries if item.instance not in handled]
+    seen = {item.instance for item in entries}
+    for item in introduced:
+        if item.instance not in seen:
+            entries.append(item)
+            seen.add(item.instance)
+    body: QiecCallComputation | QiecHandleComputation = QiecCallComputation(
+        callee=entry.name,
+        arguments=tuple(
+            LetExprVar(name=parameter.name, line=experiment.program_line)
+            for parameter in entry.parameters
+        ),
+        line=experiment.program_line,
+    )
+    for installed in reversed(experiment.handlers):
+        body = QiecHandleComputation(
+            instance=installed.instance,
+            handler=installed.handler,
+            body=body,
+            line=installed.line,
+            col=installed.col,
+        )
+    return QiecComputationDecl(
+        name=WRAPPER_PREFIX + experiment.name.replace(".", "_"),
+        parameters=entry.parameters,
+        result_type=result,
+        effects=QiecEffectRow(
+            entries=tuple(entries),
+            tail=entry.effects.tail,
+            lacks=entry.effects.lacks,
+        ),
+        body=body,
+        line=experiment.line,
+        col=experiment.col,
+    )
+
+
+def _options(
+    method: ExperimentMethod, experiment: ExperimentDecl, file: str
+) -> tuple[PointValue, ...]:
+    """Every option of the method after defaults, checked against its declaration.
+
+    Parameters
+    ----------
+    method : ExperimentMethod
+        The method.
+    experiment : ExperimentDecl
+        The experiment.
+    file : str
+        The experiment's file.
+
+    Returns
+    -------
+    tuple[PointValue, ...]
+        Each option's value as canonical JSON, sorted by name; an optional
+        bound left unset is ``null``.
+
+    Raises
+    ------
+    ExperimentError
+        With code ``experiment-option`` for an option the method does not
+        have, one given twice, or a value of the wrong type or below the
+        option's minimum.
+    """
+    given: dict[str, OptionValue] = {}
+    for item in experiment.infer.options:
+        option = method.option(item.name)
+        if option is None:
+            names = ", ".join(entry.name for entry in method.options) or "none"
+            raise ExperimentError(
+                "experiment-option",
+                f"{method.name} has no option {item.name!r}; its options are {names}",
+                file=file,
+                line=item.line,
+                column=item.col,
+            )
+        if item.name in given:
+            raise ExperimentError(
+                "experiment-option",
+                f"option {item.name!r} is given twice",
+                file=file,
+                line=item.line,
+                column=item.col,
+            )
+        value = json.loads(item.value)
+        valid = (
+            (option.type == "bool" and isinstance(value, bool))
+            or (
+                option.type == "int"
+                and isinstance(value, int)
+                and not isinstance(value, bool)
+            )
+            or (
+                option.type == "float"
+                and isinstance(value, int | float)
+                and not isinstance(value, bool)
+            )
+        )
+        if not valid:
+            raise ExperimentError(
+                "experiment-option",
+                f"option {item.name!r} of {method.name} is a {option.type}, not {item.value}",
+                file=file,
+                line=item.line,
+                column=item.col,
+            )
+        if (
+            option.minimum is not None
+            and not isinstance(value, bool)
+            and value < option.minimum
+        ):
+            raise ExperimentError(
+                "experiment-option",
+                f"option {item.name!r} of {method.name} is at least "
+                f"{option.minimum:g}, not {item.value}",
+                file=file,
+                line=item.line,
+                column=item.col,
+            )
+        given[item.name] = (
+            float(value) if option.type == "float" else cast(OptionValue, value)
+        )
+    resolved = {
+        option.name: given.get(option.name, option.default) for option in method.options
+    }
+    return tuple(
+        PointValue(name=name, value=json.dumps(resolved[name]))
+        for name in sorted(resolved)
+    )
+
+
+def point_hash(
+    *,
+    kind: MethodKind,
+    entry_hash: str,
+    data: tuple[PlannedData, ...],
+    values: tuple[PointValue, ...],
+    method: str,
+    options: tuple[PointValue, ...],
+    seed: int,
+) -> str:
+    """The hash of one run of an experiment.
+
+    Parameters
+    ----------
+    kind : MethodKind
+        Whether the run runs or fits the entry.
+    entry_hash : str
+        The entry's content hash.
+    data : tuple[PlannedData, ...]
+        The data clauses, each with its pin.
+    values : tuple[PointValue, ...]
+        The fixed and swept values.
+    method : str
+        The inference method.
+    options : tuple[PointValue, ...]
+        Its options after defaults.
+    seed : int
+        The seed.
+
+    Returns
+    -------
+    str
+        The digest of the experiment format and every input, each list
+        sorted by name, so the order clauses are written in does not
+        change it.
+
+    Raises
+    ------
+    ExperimentError
+        With code ``experiment-data-pin`` if a data clause has no pin.
+    """
+    pins: list[list[str]] = []
+    for item in data:
+        if item.pin is None:
+            raise ExperimentError(
+                "experiment-data-pin",
+                f"data {item.name} is not pinned",
+                line=item.line,
+                column=item.column,
+            )
+        pins.append([item.name, item.pin.algorithm, item.pin.digest])
+    return tagged_digest(
+        "experiment-point",
+        cast(
+            CoreJson,
+            {
+                "format": EXPERIMENT_FORMAT,
+                "kind": kind,
+                "entry": entry_hash,
+                "data": sorted(pins),
+                "values": sorted([item.name, item.value] for item in values),
+                "method": method,
+                "options": [[item.name, item.value] for item in options],
+                "seed": seed,
+            },
+        ),
+    )
+
+
+def experiment_hash(points: tuple[ExperimentPoint, ...]) -> str:
+    """The hash of an experiment: its points' hashes in sweep order.
+
+    Parameters
+    ----------
+    points : tuple[ExperimentPoint, ...]
+        The experiment's points.
+
+    Returns
+    -------
+    str
+        The digest of the point hashes with their indices.
+    """
+    return tagged_digest(
+        "experiment",
+        [[list(point.index), point.hash] for point in points],
+    )
+
+
+def _sources(flat: FlatProgram) -> tuple[SourceFile, ...]:
+    files: list[SourceFile] = []
+    for span in flat.source_map.spans:
+        path = Path(span.label)
+        if not path.is_file():
+            continue
+        data = path.read_bytes()
+        files.append(
+            SourceFile(
+                path=str(path),
+                module=module_display(span.module),
+                digest=content_digest(data),
+                swhid=swhid(data),
+            )
+        )
+    return tuple(files)
+
+
+def _check_data_pins(data: tuple[PlannedData, ...], file: str) -> None:
+    for item in data:
+        if item.pin is not None:
+            continue
+        path = Path(item.path)
+        try:
+            digest = content_digest(path.read_bytes())
+        except OSError as error:
+            raise ExperimentError(
+                "experiment-data-read",
+                f"data {item.name} is not pinned and {item.written} cannot be "
+                f"read: {error.strerror or error}",
+                file=file,
+                line=item.line,
+                column=item.column,
+            ) from error
+        raise ExperimentError(
+            "experiment-data-pin",
+            f"data {item.name} is not pinned, so the experiment's hash would "
+            f"not cover its content; write @blake3:{digest} after the path",
+            file=file,
+            line=item.line,
+            column=item.column,
+        )
+
+
+def plan_experiment(
+    path: str | Path,
+    name: str | None = None,
+    *,
+    roots: tuple[str | Path, ...] | None = None,
+) -> ExperimentPlan:
+    """Resolve one experiment of a module file into a plan.
+
+    Parameters
+    ----------
+    path : str | Path
+        The ``.qvr`` or ``.qvr.md`` file declaring the experiment.
+    name : str | None
+        The experiment; the only one the file declares when None.
+    roots : tuple[str | Path, ...] | None
+        The directories module paths are relative to; the file's own
+        directory when None.
+
+    Returns
+    -------
+    ExperimentPlan
+        The plan, with every point's hash.
+
+    Raises
+    ------
+    ExperimentError
+        If the experiment does not exist, names no entry, gives a value to
+        a name the entry does not have, leaves a computation's parameter
+        without one, names an unknown method or option, leaves data
+        unpinned, installs a handler that does not apply, fits a program
+        that spans several modules, or runs a program with typed holes or
+        unfilled holes.
+    ModuleError
+        If the module graph does not load or resolve.
+    ParseError
+        If a module does not parse.
+    CompileError
+        If the program does not compile.
+    """
+    file = str(path)
+    declared = _select(declared_experiments(path), name, file)
+    links = {link.hole: link.module for link in declared.links}
+    graph = load_file_graph(path, roots=roots, links=links)
+    flat = interpret(graph)
+    experiment = _select(flat.module.experiments, declared.name, file)
+    if flat.unfilled:
+        raise ExperimentError(
+            "experiment-link",
+            "the program needs holes no link fills: "
+            + ", ".join(".".join(hole.path) for hole in flat.unfilled)
+            + "; fill each with a `link <hole> = <module>` clause",
+            file=file,
+            line=experiment.line,
+            column=experiment.col,
+        )
+    statements = flat.module.statements
+    target = _named(statements, experiment.program)
+    if target is None:
+        raise ExperimentError(
+            "experiment-entry",
+            f"{experiment.program} names no program or computation",
+            file=file,
+            line=experiment.program_line,
+        )
+    entry_name = experiment.program
+    if experiment.handlers:
+        if not isinstance(target, QiecComputationDecl):
+            raise ExperimentError(
+                "experiment-handler",
+                f"{experiment.program} is a program, whose run fixes its "
+                "handlers; an experiment installs handlers around a define",
+                file=file,
+                line=experiment.handlers[0].line,
+                column=experiment.handlers[0].col,
+            )
+        wrapper = _wrapper(experiment, target, statements, file)
+        entry_name = wrapper.name
+        flat = flat.with_(module=flat.module.with_(statements=(*statements, wrapper)))
+    module_name = module_stem(path)
+    check_module_language(flat, module_name=module_name, file_path=file)
+    module = Compiler(flat.module, module_name=module_name, file_path=file).qiec_module
+    if module is None:
+        raise ExperimentError(
+            "experiment-entry",
+            f"{experiment.program} is not an entry of the checked module",
+            file=file,
+            line=experiment.program_line,
+        )
+    try:
+        refuse_holes(module, action="an experiment run")
+    except HoleError as error:
+        raise ExperimentError(
+            "qiec-hole",
+            str(error),
+            file=file,
+            line=experiment.line,
+            column=experiment.col,
+        ) from error
+    method = experiment_method(experiment.infer.method)
+    if method is None:
+        names = ", ".join(item.name for item in experiment_methods())
+        raise ExperimentError(
+            "experiment-method",
+            f"no inference method {experiment.infer.method!r}; the methods are {names}",
+            file=file,
+            line=experiment.infer.line,
+            column=experiment.infer.col,
+        )
+    options = _options(method, experiment, file)
+    point: EntryPoint = entry_point(module, entry_name)
+    model: Model | None = None
+    if method.kind == "fit":
+        if point.kind != "program":
+            raise ExperimentError(
+                "experiment-method",
+                f"{method.name} fits a program's posterior, and "
+                f"{experiment.program} is a computation; run it with sample",
+                file=file,
+                line=experiment.infer.line,
+                column=experiment.infer.col,
+            )
+        if len(flat.source_map.spans) != 1:
+            raise ExperimentError(
+                "experiment-fit-modules",
+                f"{method.name} fits a model compiled from one source text, "
+                f"and {experiment.program}'s program spans "
+                f"{len(flat.source_map.spans)} modules; fit a program whose "
+                "module imports no other, or run this one with sample",
+                file=file,
+                line=experiment.infer.line,
+                column=experiment.infer.col,
+            )
+        model = Model(read_module_text(path), entry=entry_name)
+        accepted = {parameter.name for parameter in model.schema.entry.parameters}
+        kind_label = "parameter of the program"
+    else:
+        accepted = {parameter.name for parameter in point.parameters} | set(point.sites)
+        kind_label = (
+            "parameter or sample site of the program"
+            if point.kind == "program"
+            else "parameter of the computation"
+        )
+    named: dict[str, tuple[int, int]] = {}
+    for item_name, line, column in (
+        *((item.name, item.line, item.col) for item in experiment.data),
+        *((item.name, item.line, item.col) for item in experiment.fixed),
+        *((item.name, item.line, item.col) for item in experiment.sweeps),
+    ):
+        if item_name not in accepted:
+            raise ExperimentError(
+                "experiment-name",
+                f"{item_name} is not a {kind_label} {experiment.program}; it "
+                f"takes {', '.join(sorted(accepted)) or 'nothing'}",
+                file=file,
+                line=line,
+                column=column,
+            )
+        if item_name in named:
+            raise ExperimentError(
+                "experiment-name",
+                f"{item_name} is given a value twice (first at line {named[item_name][0]})",
+                file=file,
+                line=line,
+                column=column,
+            )
+        named[item_name] = (line, column)
+    if point.kind == "computation":
+        missing = [p.name for p in point.parameters if p.name not in named]
+        if missing:
+            raise ExperimentError(
+                "experiment-name",
+                f"{experiment.program} needs a value for "
+                + ", ".join(missing)
+                + "; give each with data, fix, or sweep",
+                file=file,
+                line=experiment.line,
+                column=experiment.col,
+            )
+    base = Path(path).resolve().parent
+    data = tuple(
+        PlannedData(
+            name=item.name,
+            path=str((base / item.path).resolve()),
+            written=item.path,
+            pin=item.pin,
+            line=item.line,
+            column=item.col,
+        )
+        for item in experiment.data
+    )
+    _check_data_pins(data, file)
+    if model is not None:
+        content = ModuleContent(model.checked_module)
+        entry_hash = tagged_digest(
+            "experiment-fit-entry",
+            [
+                content.hashes.declaration("entry", entry_name).hash,
+                content.value_hash(
+                    "companions",
+                    (
+                        model.schema.scoped_interpretations,
+                        model.schema.closed_interpretations,
+                        model.schema.packed_interpretations,
+                    ),
+                ),
+                statements_digest(model.source),
+            ],
+        )
+    else:
+        entry_hash = (
+            ModuleContent(module)
+            .hashes.declaration(
+                "entry" if point.kind == "program" else "computation", entry_name
+            )
+            .hash
+        )
+    fixed = tuple(
+        PointValue(name=item.name, value=item.value) for item in experiment.fixed
+    )
+    points: list[ExperimentPoint] = []
+    sweeps = experiment.sweeps
+    for index in itertools.product(*(range(len(sweep.values)) for sweep in sweeps)):
+        swept = tuple(
+            PointValue(name=sweep.name, value=sweep.values[position])
+            for sweep, position in zip(sweeps, index, strict=True)
+        )
+        points.append(
+            ExperimentPoint(
+                index=tuple(index),
+                sweep=swept,
+                hash=point_hash(
+                    kind=method.kind,
+                    entry_hash=entry_hash,
+                    data=data,
+                    values=(*fixed, *swept),
+                    method=method.name,
+                    options=options,
+                    seed=experiment.seed,
+                ),
+            )
+        )
+    return ExperimentPlan(
+        name=experiment.name,
+        file=file,
+        line=experiment.line,
+        root=module_display(flat.root),
+        entry=entry_name,
+        program=experiment.program,
+        entry_kind=point.kind,
+        entry_hash=entry_hash,
+        method=method.name,
+        kind=method.kind,
+        options=options,
+        seed=experiment.seed,
+        data=data,
+        fixed=fixed,
+        points=tuple(points),
+        hash=experiment_hash(tuple(points)),
+        sources=_sources(flat),
+        links=experiment.links,
+        handlers=tuple(
+            f"{item.instance} with {item.handler.name}" for item in experiment.handlers
+        ),
+        module=module,
+        model=model,
+    )
+
+
+__all__ = [
+    "EXPERIMENT_FORMAT",
+    "ExperimentPlan",
+    "ExperimentPoint",
+    "PlannedData",
+    "PointValue",
+    "SourceFile",
+    "WRAPPER_PREFIX",
+    "declared_experiments",
+    "experiment_hash",
+    "plan_experiment",
+    "point_hash",
+    "swhid",
+]
