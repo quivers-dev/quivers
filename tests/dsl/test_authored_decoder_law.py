@@ -14,7 +14,6 @@ from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.parser import parse
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.execution import ExecutionFailure, run_named
-from quivers.qiec.identifiers import ConstructorId
 from quivers.qiec.module import QiecModule
 from quivers.qiec.program_runtime import run_program, sample_program
 from quivers.qiec.serialization import dumps, loads
