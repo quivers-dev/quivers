@@ -147,7 +147,67 @@ does not depend on the choices of the checker. This would fail with scoped label
 repeat a label; QVR rows do not admit them, and a repeated label is refused with
 `qiec-row-overlap`.
 
-## 5. Elimination {#5-elimination}
+## 5. Iteration over labels {#5-iteration}
+
+Generic programming over rows, as in Rω [@hubers2023generic], needs operations that range over the
+labels of a row: an *analysis* that eliminates a variant by one function of the label and payload,
+and a *synthesis* or *fold* that builds or consumes a record field by field. Let
+$\rho = \ell_1 : \tau_1, \dots, \ell_n : \tau_n$ be closed, with $\ell_1 < \dots < \ell_n$ in the
+canonical order of §1, and write $e[\ell_k]$ for $e$ with its label parameter replaced by the
+string literal $\ell_k$. The rules are
+
+$$
+\frac{\Gamma;\Theta \vdash x : \{\rho\} \quad \Gamma;\Theta \vdash i : \sigma \quad
+      \Gamma, a : \sigma, v : \tau_k;\Theta \vdash e[\ell_k] : \sigma \;\; (1 \le k \le n)}
+     {\Gamma;\Theta \vdash \mathtt{fold\_fields}(x, i, a \mapsto l \mapsto v \mapsto e) : \sigma}
+$$
+
+$$
+\frac{\Gamma;\Theta \vdash x : \{\rho\} \quad
+      \Gamma, v : \tau_k;\Theta \vdash e[\ell_k] : \sigma_k \;\; (1 \le k \le n)}
+     {\Gamma;\Theta \vdash \mathtt{map\_fields}(x, l \mapsto v \mapsto e) : \{\ell_1 : \sigma_1, \dots, \ell_n : \sigma_n\}}
+$$
+
+$$
+\frac{\Gamma;\Theta \vdash w : \langle \rho \rangle \quad
+      \Gamma, p : \tau_k;\Theta \vdash e[\ell_k] : \sigma \;\; (1 \le k \le n)}
+     {\Gamma;\Theta \vdash \mathtt{case\_alternatives}(w, l \mapsto p \mapsto e) : \sigma}
+$$
+
+together with $\mathtt{get\_field}(x, \ell_k) : \tau_k$ and
+$\mathtt{if\_alternative}(w, \ell_k, q \mapsto e, o) : \sigma$ when
+$\Gamma, q : \tau_k \vdash e : \sigma$ and $\Gamma \vdash o : \sigma$, for a label $\ell_k$ of
+$\rho$ known statically. Each operation denotes a finite term: the fold denotes
+$e[\ell_n](\cdots e[\ell_1](i, x.\ell_1) \cdots, x.\ell_n)$, the map the record of the
+$e[\ell_k]$ at $v = x.\ell_k$, and the analysis the case over $w$ with one branch per label, which
+is how the elaborator expands them.
+
+The premises quantify over the labels of $\rho$, so they are decidable only when $\rho$ is closed. A
+row that ends in a variable is refused (`qiec-row-open`), since the number of premises is not yet
+known. A computation whose telescope binds rows and whose body iterates over them is therefore
+typed by instance: each call fixes its static arguments, which must be closed, and the body is
+checked once per distinct tuple of arguments, as an ordinary computation with no binders. This
+departs from Rω, which types a generic body once, over an abstract label and payload type with a
+containment predicate, and so needs a class constraint for every operation the body uses at the
+payload type. Typing by instance lets the body use whatever its field types offer, such as `==` at
+`Real` and at `Int`; the cost is that an error in a generic body appears at the first call whose
+rows expose it, at that call's position.
+
+**Proposition 4 (finite instantiation).** The instances of a module's generic computations are
+finite.
+
+*Proof.* Instances are keyed by their closed static arguments, so a repeated key reuses an
+instance. A call that would begin an instance of $g$ while an instance of $g$ at arguments whose
+spelling is no longer is in progress is refused. Along any chain of nested instances, the
+instances of each one generic computation therefore have strictly decreasing argument lengths, so
+the chain is finite; each body makes finitely many calls, so the tree of instances that the
+module's calls begin is finite. $\square$
+
+Because instances have no binders, §6 treats them like any other computation: their record and
+variant operations are rewritten by evidence, and the case functions the analysis builds are applied
+where they are built, so no closure family is generated for them.
+
+## 6. Elimination {#6-elimination}
 
 The reference machine evaluates records as label maps, variants as tagged values, and lambdas as
 closures pairing a lifted body with its captured environment, sharing the call frame discipline of
@@ -192,11 +252,10 @@ strategies, specialization and pure defunctionalization, and the values must agr
 program with draws is compiled, and its log joint is compared with the reference machine's and with
 an independent closed form.
 
-## 6. Limits {#6-limits}
+## 7. Limits {#7-limits}
 
 Three restrictions follow from requiring every exported program to be first order and finite.
-First, a template must be called at closed rows; a row variable that reaches export open is
-refused. Second, polymorphic recursion over rows is refused, since it has no finite set of copies.
-Third, a target without a `case` on families accepts a function value only when the function is
-known at its call. Generic combinators over the labels of a row, as in Rω [@hubers2023generic],
-would let one definition range over every field of a record; they are not part of the surface.
+First, a template, and every iteration over labels, must reach closed rows; a row variable that
+reaches export or an iteration open is refused. Second, polymorphic recursion over rows is refused,
+since it has no finite set of copies. Third, a target without a `case` on families accepts a
+function value only when the function is known at its call.

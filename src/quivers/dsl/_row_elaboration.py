@@ -25,10 +25,12 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.ast_nodes.rows import (
+    LetExprCaseBranch,
     LetExprCaseValue,
     LetExprInjection,
     LetExprProjection,
     LetExprRecord,
+    LetExprRecordField,
     QiecRecordDecl,
     QiecRecordType,
     QiecRowField,
@@ -53,6 +55,7 @@ from quivers.qiec.checking import (
     infer_computation,
     infer_value,
 )
+from quivers.qiec._models import QiecModel
 from quivers.qiec.effects import EMPTY_ROW, render_row
 from quivers.qiec.identifiers import (
     ComputationId,
@@ -61,20 +64,24 @@ from quivers.qiec.identifiers import (
     StaticScopeId,
 )
 from quivers.qiec.kinds import DATA_ROW, Telescope, TypeBinder
+from quivers.qiec.module import NamedComputation
 from quivers.qiec.rows import (
     RowCombination,
     RowContainment,
     RowPredicate,
     RowTheory,
     concatenated,
+    entails,
     entails_containment,
     overlapping_labels,
+    render_predicate,
     render_type_row,
     without_labels,
 )
 from quivers.qiec.substitution import (
     instantiate_telescope,
     match_function_rows,
+    substitute_predicate,
     substitute_row,
     substitute_type,
 )
@@ -109,6 +116,7 @@ from quivers.qiec.types import (
     UNIT,
     FunctionType,
     IndexLiteral,
+    EffectVariable,
     IndexVariable,
     RecordType,
     RowField,
@@ -129,6 +137,112 @@ if TYPE_CHECKING:
 type _Hoisted = tuple[str, surface.QiecComputation | surface.LetExprNode]
 """A binding placed before a statement: a computation bound with ``<-``, or
 an expression bound with ``=``."""
+
+_ITERATORS: Mapping[str, int] = {
+    "fold_fields": 3,
+    "map_fields": 2,
+    "get_field": 2,
+    "case_alternatives": 2,
+    "if_alternative": 4,
+}
+"""The operations that iterate over the labels of a closed row, with arities."""
+
+
+def _iterates_over_labels(node: dx.Model, signatures: Mapping[str, object]) -> bool:
+    """Whether a declaration applies an operation over the labels of a row.
+
+    Parameters
+    ----------
+    node : dx.Model
+        The authored declaration.
+    signatures : Mapping[str, object]
+        The module's computations, whose names shadow the operations.
+
+    Returns
+    -------
+    bool
+        True when some expression in it calls ``fold_fields``,
+        ``map_fields``, ``get_field``, ``case_alternatives``, or
+        ``if_alternative`` and the module declares no computation of
+        that name.
+    """
+    pending: list[dx.Model | tuple[dx.Model, ...]] = [node]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, tuple):
+            pending.extend(
+                item for item in current if isinstance(item, dx.Model | tuple)
+            )
+            continue
+        if (
+            isinstance(current, surface.LetExprCall)
+            and current.func in _ITERATORS
+            and current.func not in signatures
+        ):
+            return True
+        for name in type(current).__field_specs__:
+            child = getattr(current, name)
+            if isinstance(child, dx.Model | tuple):
+                pending.append(child)
+    return False
+
+
+def _render_argument(static: StaticArgument) -> str:
+    """A static argument in the surface spelling, a row in braces.
+
+    Parameters
+    ----------
+    static : StaticArgument
+        The argument.
+
+    Returns
+    -------
+    str
+        Its spelling.
+    """
+    if isinstance(static, TypeRow):
+        return "{" + render_type_row(static) + "}"
+    return render_static(static)
+
+
+def _unknown_part(static: StaticArgument) -> str | None:
+    """What a static argument leaves to be fixed by a later call, if anything.
+
+    Parameters
+    ----------
+    static : StaticArgument
+        A static argument of a call.
+
+    Returns
+    -------
+    str or None
+        A clause naming the open row tail or the static variable the
+        argument mentions, or None when it is fully known.
+    """
+    if isinstance(static, TypeRow) and static.tail is not None:
+        return (
+            f"whose labels end in the row variable {static.tail.name!r}, "
+            "known only where a caller fixes it"
+        )
+    pending: list[QiecModel | tuple[QiecModel, ...]] = [static]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, tuple):
+            pending.extend(
+                item for item in current if isinstance(item, QiecModel | tuple)
+            )
+            continue
+        if isinstance(current, TypeVariable | IndexVariable | EffectVariable):
+            return (
+                f"which mentions the static variable {current.name!r}, known only "
+                "where a caller fixes it"
+            )
+        for name in type(current).__field_specs__:
+            child = getattr(current, name)
+            if isinstance(child, QiecModel | tuple):
+                pending.append(child)
+    return None
+
 
 _UNROLLED = frozenset({"map", "fold", "logsumexp_over"})
 """Collection operations expanded at their extent when they apply functions."""
@@ -666,6 +780,10 @@ class _RowElaboration:
     _case_macros: dict[str, LetExprCaseValue]
     _arrow_row_path: tuple[str | int, ...]
     _anf_serial: int
+    _generic_instances: dict[tuple[str, tuple[str, ...]], ComputationSignature]
+    _generic_bodies: list[NamedComputation]
+    _instance_statics: dict[str, StaticArgument]
+    _instantiating: list[tuple[str, int]]
 
     def _init_rows(self: _Elaborator) -> None:
         """Start the pass's tables empty."""
@@ -673,6 +791,205 @@ class _RowElaboration:
         self._case_macros = {}
         self._arrow_row_path = ("rows",)
         self._anf_serial = 0
+        self._generic_instances = {}
+        self._generic_bodies = []
+        self._instance_statics = {}
+        self._instantiating = []
+
+    # -----------------------------------------------------------------
+    # computations generic over the labels of their rows
+    # -----------------------------------------------------------------
+
+    def _with_instance(
+        self: _Elaborator, static_bindings: Mapping[str, StaticArgument] | None
+    ) -> Mapping[str, StaticArgument] | None:
+        """Add the static arguments of the instance being lowered, if any.
+
+        Parameters
+        ----------
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+
+        Returns
+        -------
+        Mapping[str, StaticArgument] or None
+            The bindings, over the instance's static arguments.
+        """
+        if not self._instance_statics:
+            return static_bindings
+        return {**self._instance_statics, **(static_bindings or {})}
+
+    def _generic_declaration(
+        self: _Elaborator, name: str
+    ) -> surface.QiecComputationDecl | None:
+        """The declaration of a computation generic over its rows' labels.
+
+        Parameters
+        ----------
+        name : str
+            A computation's name.
+
+        Returns
+        -------
+        surface.QiecComputationDecl or None
+            The declaration when it binds a row and iterates over the
+            labels of one; None otherwise.
+        """
+        for declaration in cast(
+            tuple[surface.QiecComputationDecl, ...],
+            self._items(surface.QiecComputationDecl),
+        ):
+            if declaration.name == name:
+                return declaration if self._is_generic(declaration) else None
+        return None
+
+    def _is_generic(
+        self: _Elaborator, declaration: surface.QiecComputationDecl
+    ) -> bool:
+        """Whether a computation is elaborated once per call's rows.
+
+        A computation that binds a row and applies an operation over the
+        labels of a row is generic: its body is elaborated at the closed
+        rows of each call, and only those instances enter the module.
+
+        Parameters
+        ----------
+        declaration : surface.QiecComputationDecl
+            The declaration.
+
+        Returns
+        -------
+        bool
+            True for a generic computation.
+        """
+        signature = self.computation_signatures.get(declaration.name)
+        if signature is None or not any(
+            isinstance(binder, TypeBinder) and binder.kind == DATA_ROW
+            for binder in signature.telescope
+        ):
+            return False
+        return _iterates_over_labels(declaration, self.computation_signatures)
+
+    def _generic_computations(self: _Elaborator) -> tuple[NamedComputation, ...]:
+        """The instances of generic computations elaborated so far.
+
+        Returns
+        -------
+        tuple[NamedComputation, ...]
+            One computation per generic computation and closed static
+            arguments it was called at, in the order they were needed.
+        """
+        return tuple(self._generic_bodies)
+
+    def _generic_instance(
+        self: _Elaborator,
+        signature: ComputationSignature,
+        statics: tuple[StaticArgument, ...],
+        authored: object,
+    ) -> ComputationSignature:
+        """The instance of a generic computation at a call's static arguments.
+
+        Parameters
+        ----------
+        signature : ComputationSignature
+            The generic computation's signature.
+        statics : tuple[StaticArgument, ...]
+            The call's static arguments, one per binder.
+        authored : object
+            The call, blamed by a diagnostic.
+
+        Returns
+        -------
+        ComputationSignature
+            The signature of the instance, which takes no static
+            arguments. Its body is elaborated the first time it is needed.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a static argument is not fully known, since the labels to
+            iterate over must be; if the call's rows fail a predicate; or
+            if the computation calls itself at rows no smaller than those
+            of an instance in progress, which would not end.
+        """
+        declaration = self._generic_declaration(signature.name)
+        assert declaration is not None
+        for binder, static in zip(signature.telescope, statics, strict=True):
+            unknown = _unknown_part(static)
+            if unknown is not None:
+                self._fail(
+                    authored,
+                    f"`{signature.name}` iterates over the labels of its rows, which "
+                    "needs a closed row: every label is known only once each static "
+                    f"argument is, but here {binder.name!r} is "
+                    f"{_render_argument(static)}, {unknown}",
+                    code="qiec-row-open",
+                )
+        key = (signature.name, tuple(render_static(static) for static in statics))
+        found = self._generic_instances.get(key)
+        if found is not None:
+            return found
+        size = sum(len(render_static(static)) for static in statics)
+        if any(
+            name == signature.name and size >= depth
+            for name, depth in self._instantiating
+        ):
+            self._fail(
+                authored,
+                f"`{signature.name}` calls itself at "
+                f"[{', '.join(_render_argument(static) for static in statics)}] "
+                "while its instance at rows no larger is "
+                "being elaborated, so its instances would not end",
+                code="qiec-row",
+            )
+        try:
+            substitution = instantiate_telescope(signature.telescope, statics)
+        except (TypeError, ValueError, dx.ValidationError) as error:
+            self._fail_kernel(authored, error, fallback="qiec-kind")
+        for predicate in signature.predicates:
+            closed = substitute_predicate(predicate, substitution)
+            if not entails(closed):
+                self._fail(
+                    authored,
+                    f"the call of `{signature.name}` needs "
+                    f"{render_predicate(closed)}, which does not hold",
+                    code="qiec-row-overlap",
+                )
+        count = 1 + sum(
+            1 for item in self._generic_instances if item[0] == signature.name
+        )
+        name = f"{signature.name}__fields_{count}"
+        instance = ComputationSignature(
+            id=ComputationId.derive(self.source.module_name, "computation", name),
+            name=name,
+            telescope=(),
+            parameters=tuple(
+                substitute_type(parameter, substitution)
+                for parameter in signature.parameters
+            ),
+            result=substitute_type(signature.result, substitution),
+            effects=substitute_row(signature.effects, substitution),
+        )
+        try:
+            self.registry.register_computation(instance)
+        except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
+            self._fail_kernel(authored, error, fallback="qiec-route")
+        self.computation_signatures[name] = instance
+        self._generic_instances[key] = instance
+        saved_statics, saved_path = self._instance_statics, self._arrow_row_path
+        self._instance_statics = {
+            binder.name: static
+            for binder, static in zip(signature.telescope, statics, strict=True)
+        }
+        self._instantiating.append((signature.name, size))
+        try:
+            computation = self._lower_declared_computation(declaration, name, ())
+        finally:
+            self._instantiating.pop()
+            self._instance_statics = saved_statics
+            self._arrow_row_path = saved_path
+        self._generic_bodies.append(computation.with_(predicates=()))
+        return instance
 
     # -----------------------------------------------------------------
     # declarations and static language
@@ -745,6 +1062,7 @@ class _RowElaboration:
         QiecDiagnosticError
             If a label repeats, or the tail is not a row binder in scope.
         """
+        static_bindings = self._with_instance(static_bindings)
         lowered = [
             RowField(
                 label=field.label,
@@ -995,6 +1313,7 @@ class _RowElaboration:
         Computation
             The lowered computation.
         """
+        static_bindings = self._with_instance(static_bindings)
         if isinstance(authored, surface.QiecPureBinding) and isinstance(
             authored.value, surface.LetExprLambda | LetExprCaseValue
         ):
@@ -1696,6 +2015,9 @@ class _RowElaboration:
                     code="qiec-function",
                 )
             statics = tuple(solved[binder.name] for binder in signature.telescope)
+        if self._generic_declaration(signature.name) is not None:
+            signature = self._generic_instance(signature, statics, authored)
+            statics = ()
         try:
             substitution = instantiate_telescope(signature.telescope, statics)
         except (TypeError, ValueError, dx.ValidationError) as error:
@@ -1893,6 +2215,9 @@ class _RowElaboration:
             statics = self._infer_row_statics(
                 authored, signature, scope, context, path, static_bindings
             )
+        if self._generic_declaration(signature.name) is not None:
+            signature = self._generic_instance(signature, statics, authored)
+            statics = ()
         try:
             substitution = instantiate_telescope(signature.telescope, statics)
         except (TypeError, ValueError, dx.ValidationError) as error:
@@ -2100,10 +2425,18 @@ class _RowElaboration:
         """
         binders = frozenset(binder.name for binder in signature.telescope)
         solved: dict[str, StaticArgument] = {}
-        for position, (argument, declared) in enumerate(
-            zip(authored.arguments, signature.parameters, strict=False)
-        ):
+        # An injection has every variant type with its alternative, so it
+        # is matched last, and only for binders no other argument fixes.
+        ordered = sorted(
+            enumerate(zip(authored.arguments, signature.parameters, strict=False)),
+            key=lambda item: isinstance(item[1][0], LetExprInjection),
+        )
+        for position, (argument, declared) in ordered:
             if isinstance(argument, surface.LetExprLambda | LetExprCaseValue):
+                continue
+            if isinstance(argument, LetExprInjection) and _solved_type(
+                declared, binders, solved
+            ):
                 continue
             value = self._lower_value(
                 argument, scope, context, static_bindings, (*path, position)
@@ -2112,7 +2445,7 @@ class _RowElaboration:
             if not match_static(declared, actual, binders, solved):
                 self._fail(
                     argument,
-                    f"argument {position} of {signature.name!r} has type "
+                    f"argument {position + 1} of {signature.name!r} has type "
                     f"{render_static(actual)}, which does not have the shape of "
                     f"{render_static(declared)}",
                     code="qiec-call",
@@ -2214,6 +2547,7 @@ class _RowElaboration:
             The lowered value; a variant where a wider variant is expected
             is embedded into it.
         """
+        static_bindings = self._with_instance(static_bindings)
         lowered = self._lower_row_value(
             authored, scope, context, static_bindings, path, expected
         )
@@ -3221,6 +3555,8 @@ class _NormalForm:
             True when the desugaring has something to bind.
         """
         if isinstance(authored, surface.LetExprCall):
+            if self._iterates(authored, bound):
+                return True
             if not authored.arg_names and self._function_type(authored.func, bound):
                 return True
             if authored.func in _UNROLLED and self._expands(authored, bound):
@@ -3285,6 +3621,8 @@ class _NormalForm:
             The expression over the bound names.
         """
         if isinstance(authored, surface.LetExprCall):
+            if self._iterates(authored, frozenset()):
+                return self._iterate(authored)
             if authored.func in _UNROLLED and self._expands(authored, frozenset()):
                 return self._expand(authored)
             arguments = tuple(self.expression(item) for item in authored.args)
@@ -3325,6 +3663,390 @@ class _NormalForm:
             return authored
         children = _children(authored)
         return _rebuild(authored, tuple(self.expression(child) for child in children))
+
+    def _iterates(self, authored: surface.LetExprCall, bound: frozenset[str]) -> bool:
+        """Whether a call is an operation over the labels of a row.
+
+        Parameters
+        ----------
+        authored : surface.LetExprCall
+            The call.
+        bound : frozenset[str]
+            Names an enclosing lambda binds, which shadow the operations.
+
+        Returns
+        -------
+        bool
+            True when it names one of the operations and no local, lambda,
+            case, or computation of the module has that name.
+        """
+        name = authored.func
+        elaborator = self.elaborator
+        return (
+            name in _ITERATORS
+            and name not in bound
+            and self.context.local_type(name) is None
+            and name not in elaborator.computation_signatures
+            and name not in elaborator._lambda_macros
+            and name not in elaborator._case_macros
+        )
+
+    def _iterate(self, authored: surface.LetExprCall) -> surface.LetExprNode:
+        """Expand an operation over the labels of a closed row, label by label.
+
+        Parameters
+        ----------
+        authored : surface.LetExprCall
+            ``fold_fields``, ``map_fields``, ``get_field``,
+            ``case_alternatives``, or ``if_alternative``.
+
+        Returns
+        -------
+        surface.LetExprNode
+            For ``fold_fields``, the last accumulator; for ``map_fields``,
+            the record of the body at each field; for ``get_field``, the
+            field; for the two variant operations, the name the case over
+            the alternatives is bound to.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the arity is wrong, an argument is not of the required
+            shape, or the row is not closed.
+        """
+        name = authored.func
+        if authored.arg_names or len(authored.args) != _ITERATORS[name]:
+            self.elaborator._fail(
+                authored,
+                f"{name} takes {_ITERATORS[name]} arguments, got {len(authored.args)}",
+                code="qiec-primitive",
+            )
+        variant = name in ("case_alternatives", "if_alternative")
+        source, row = self._iteration_source(authored, variant)
+        line, col = authored.line, authored.col
+        if name == "get_field":
+            return LetExprProjection(
+                record=source,
+                label=self._label_argument(authored.args[1], row, authored),
+                line=line,
+                col=col,
+            )
+        if name == "fold_fields":
+            (accumulator_name, label_name, value_name), body = self._lambda_parameters(
+                authored.args[2], 3, authored
+            )
+            accumulator = self.expression(authored.args[1])
+            for field in row.fields:
+                step = substitute_let_expr(
+                    body,
+                    {
+                        accumulator_name: accumulator,
+                        label_name: surface.LetExprString(
+                            value=field.label, line=line, col=col
+                        ),
+                        value_name: LetExprProjection(
+                            record=source, label=field.label, line=line, col=col
+                        ),
+                    },
+                )
+                value = self.expression(step)
+                value_type = self.elaborator._value_type(
+                    self.elaborator._lower_value(
+                        value, self.scope, self.context, self.static_bindings, self.path
+                    ),
+                    self.context,
+                    authored,
+                )
+                accumulator = self._bind("fold", value, value_type, authored)
+            return accumulator
+        if name == "map_fields":
+            (label_name, value_name), body = self._lambda_parameters(
+                authored.args[1], 2, authored
+            )
+            return LetExprRecord(
+                fields=tuple(
+                    LetExprRecordField(
+                        label=field.label,
+                        value=self.expression(
+                            substitute_let_expr(
+                                body,
+                                {
+                                    label_name: surface.LetExprString(
+                                        value=field.label, line=line, col=col
+                                    ),
+                                    value_name: LetExprProjection(
+                                        record=source,
+                                        label=field.label,
+                                        line=line,
+                                        col=col,
+                                    ),
+                                },
+                            )
+                        ),
+                        line=line,
+                        col=col,
+                    )
+                    for field in row.fields
+                ),
+                line=line,
+                col=col,
+            )
+        if name == "case_alternatives":
+            (label_name, payload_name), body = self._lambda_parameters(
+                authored.args[1], 2, authored
+            )
+            branches = tuple(
+                self._alternative_branch(
+                    field,
+                    payload_name,
+                    substitute_let_expr(
+                        body,
+                        {
+                            label_name: surface.LetExprString(
+                                value=field.label, line=line, col=col
+                            )
+                        },
+                    ),
+                    authored,
+                )
+                for field in row.fields
+            )
+        else:
+            chosen = self._label_argument(authored.args[1], row, authored)
+            (payload_name,), body = self._lambda_parameters(
+                authored.args[2], 1, authored
+            )
+            otherwise = authored.args[3]
+            branches = tuple(
+                self._alternative_branch(field, payload_name, body, authored)
+                if field.label == chosen
+                else LetExprCaseBranch(
+                    label=field.label,
+                    binder=None
+                    if field.type == UNIT
+                    else self.elaborator._fresh_anf_name("other", self.context),
+                    body=otherwise,
+                    line=line,
+                    col=col,
+                )
+                for field in row.fields
+            )
+        macro = self.elaborator._fresh_anf_name("alternatives", self.context)
+        self.elaborator._case_macros[macro] = LetExprCaseValue(
+            branches=branches, line=line, col=col
+        )
+        call = surface.QiecCallComputation(
+            callee=macro, arguments=(source,), line=line, col=col
+        )
+        lowered = self.elaborator._lower_computation(
+            call, self.scope, self.context, self.path, self.static_bindings
+        )
+        try:
+            result = infer_computation(
+                lowered, self.elaborator.registry, self.context
+            ).result
+        except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
+            self.elaborator._fail_kernel(authored, error, fallback="qiec-row")
+        return self._bind("alternatives", call, result, authored)
+
+    def _alternative_branch(
+        self,
+        field: RowField,
+        payload_name: str,
+        body: surface.LetExprNode,
+        authored: surface.LetExprCall,
+    ) -> LetExprCaseBranch:
+        """The branch of an expanded variant operation at one alternative.
+
+        Parameters
+        ----------
+        field : RowField
+            The alternative and its payload type.
+        payload_name : str
+            The name the operation's function gives the payload.
+        body : surface.LetExprNode
+            The function's body at this alternative.
+        authored : surface.LetExprCall
+            The operation, for positions.
+
+        Returns
+        -------
+        LetExprCaseBranch
+            The branch, binding the payload; a bare alternative binds
+            nothing, and its payload reads as the unit value.
+        """
+        if field.type == UNIT:
+            return LetExprCaseBranch(
+                label=field.label,
+                binder=None,
+                body=substitute_let_expr(
+                    body,
+                    {
+                        payload_name: surface.LetExprUnit(
+                            line=authored.line, col=authored.col
+                        )
+                    },
+                ),
+                line=authored.line,
+                col=authored.col,
+            )
+        return LetExprCaseBranch(
+            label=field.label,
+            binder=payload_name,
+            body=body,
+            line=authored.line,
+            col=authored.col,
+        )
+
+    def _iteration_source(
+        self, authored: surface.LetExprCall, variant: bool
+    ) -> tuple[surface.LetExprVar, TypeRow]:
+        """Bind the record or variant an operation iterates over, with its row.
+
+        Parameters
+        ----------
+        authored : surface.LetExprCall
+            The operation.
+        variant : bool
+            Whether the operation takes a variant rather than a record.
+
+        Returns
+        -------
+        tuple[surface.LetExprVar, TypeRow]
+            A name for the operand and the operand's closed row.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the operand is not a record (or variant), or its row ends in
+            a row variable.
+        """
+        elaborator = self.elaborator
+        argument = authored.args[0]
+        syntax = self.expression(argument)
+        type_ = elaborator._value_type(
+            elaborator._lower_value(
+                syntax, self.scope, self.context, self.static_bindings, self.path
+            ),
+            self.context,
+            argument,
+        )
+        kind = VariantType if variant else RecordType
+        what = "alternatives of a variant" if variant else "fields of a record"
+        if not isinstance(type_, kind):
+            elaborator._fail(
+                argument,
+                f"{authored.func} iterates over the {what}, but its first argument "
+                f"has type {render_static(type_)}",
+                code="qiec-row",
+            )
+        row = type_.row
+        if row.tail is not None:
+            elaborator._fail(
+                argument,
+                f"{authored.func} needs a closed row, since it expands once per "
+                f"label, but its argument has type {render_static(type_)}, whose "
+                f"labels end in the row variable {row.tail.name!r}; iterate inside "
+                "a computation that binds the row, so that each call fixes it",
+                code="qiec-row-open",
+            )
+        if not isinstance(syntax, surface.LetExprVar):
+            syntax = self._bind("fields", syntax, type_, authored)
+        return syntax, row
+
+    def _label_argument(
+        self,
+        argument: surface.LetExprNode,
+        row: TypeRow,
+        authored: surface.LetExprCall,
+    ) -> str:
+        """The label an operation names, which the row must have.
+
+        Parameters
+        ----------
+        argument : surface.LetExprNode
+            A string literal, such as the label an enclosing operation
+            binds.
+        row : TypeRow
+            The operand's row.
+        authored : surface.LetExprCall
+            The operation.
+
+        Returns
+        -------
+        str
+            The label.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the argument is not a string literal or the row lacks it.
+        """
+        if not isinstance(argument, surface.LetExprString):
+            self.elaborator._fail(
+                argument,
+                f"{authored.func} takes a label known before the program runs: a "
+                "string literal, or the label an enclosing `fold_fields`, "
+                "`map_fields`, or `case_alternatives` binds",
+                code="qiec-row",
+            )
+        if argument.value not in row.labels:
+            self.elaborator._fail(
+                argument,
+                f"{authored.func}: the row {render_type_row(row)} has no label "
+                f"{argument.value!r}",
+                code="qiec-row",
+            )
+        return argument.value
+
+    def _lambda_parameters(
+        self,
+        function: surface.LetExprNode,
+        count: int,
+        authored: surface.LetExprCall,
+    ) -> tuple[tuple[str, ...], surface.LetExprNode]:
+        """The parameters and body of a curried lambda an operation applies.
+
+        Parameters
+        ----------
+        function : surface.LetExprNode
+            An inline lambda, or the name of one bound with ``let``.
+        count : int
+            How many parameters it takes.
+        authored : surface.LetExprCall
+            The operation.
+
+        Returns
+        -------
+        tuple[tuple[str, ...], surface.LetExprNode]
+            The parameter names, outermost first, and the innermost body.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the function is not a lambda of that many parameters.
+        """
+        if isinstance(function, surface.LetExprVar):
+            macro = self.elaborator._lambda_macros.get(function.name)
+            if macro is not None:
+                function = macro
+        names: list[str] = []
+        body = function
+        while len(names) < count and isinstance(body, surface.LetExprLambda):
+            names.append(body.param)
+            body = body.body
+        if len(names) != count:
+            shape = {
+                1: "p -> body",
+                2: "l -> v -> body",
+                3: "acc -> l -> v -> body",
+            }[count]
+            self.elaborator._fail(
+                function,
+                f"{authored.func} applies a lambda of {count} parameter(s), `{shape}`",
+                code="qiec-primitive",
+            )
+        return tuple(names), body
 
     def _bind(
         self,
@@ -3696,6 +4418,46 @@ def _remainder(whole: VariantType, part: TypeExpr) -> VariantType | None:
     if any(whole.row.lookup(label) is None for label in part.row.labels):
         return None
     return VariantType(row=without_labels(whole.row, part.row.labels))
+
+
+def _solved_type(
+    type_: TypeExpr, binders: frozenset[str], solved: Mapping[str, StaticArgument]
+) -> bool:
+    """Whether every binder a parameter type mentions is already solved.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The declared parameter type.
+    binders : frozenset[str]
+        The callee's static binders.
+    solved : Mapping[str, StaticArgument]
+        The binders solved so far.
+
+    Returns
+    -------
+    bool
+        True when no unsolved binder occurs in the type.
+    """
+    pending: list[QiecModel | tuple[QiecModel, ...]] = [type_]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, tuple):
+            pending.extend(
+                item for item in current if isinstance(item, QiecModel | tuple)
+            )
+            continue
+        if (
+            isinstance(current, TypeVariable)
+            and current.name in binders
+            and current.name not in solved
+        ):
+            return False
+        for name in type(current).__field_specs__:
+            child = getattr(current, name)
+            if isinstance(child, QiecModel | tuple):
+                pending.append(child)
+    return True
 
 
 def _takes_rows_or_functions(signature: ComputationSignature) -> bool:

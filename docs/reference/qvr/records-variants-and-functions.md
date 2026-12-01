@@ -202,6 +202,62 @@ A body that concatenates records at open rows needs the combination predicate th
 result well formed; without it the checker asks for the combination to be stated. A call whose rows
 fail a predicate is refused at the call, naming the shared or missing labels.
 
+## Iterating over labels
+
+Five operations range over every label of a closed row, so one definition compares, maps, or folds
+records and variants of any shape:
+
+| Form | Result |
+| --- | --- |
+| `fold_fields(x, init, acc -> l -> v -> e)` | `e` applied to the fields of the record `x` in label order, from `init` |
+| `map_fields(x, l -> v -> e)` | the record with the same labels whose field `l` is `e` |
+| `get_field(y, l)` | the field `l` of `y`, for a label `l` known before the program runs |
+| `case_alternatives(v, l -> p -> e)` | `e` at the alternative `l` that the variant `v` holds, with its payload `p` |
+| `if_alternative(w, l, q -> e, otherwise)` | `e` with the payload `q` when `w` holds the alternative `l`, and `otherwise` when it does not |
+
+In each function, `l` is the label as a string literal, so it may be returned, compared, or passed on
+to `get_field` and `if_alternative`. A computation that binds a row and uses one of these operations
+is *generic*: its body is elaborated once for each row it is called at, and only those instances,
+named `NAME__fields_1`, `NAME__fields_2`, and so on, enter the module:
+
+<!-- compile: qiec -->
+```qvr
+define eq[r : Row](x : {| r}, y : {| r}) : Bool !{} =
+    return fold_fields(x, true, acc -> l -> v -> acc && v == get_field(y, l))
+
+define doubled[r : Row](x : {| r}) : {| r} !{} =
+    return map_fields(x, l -> v -> v + v)
+
+define same[r : Row](v : <| r>, w : <| r>) : Bool !{} =
+    return case_alternatives(v, l -> p -> if_alternative(w, l, q -> p == q, false))
+
+define generic_checks(v : <event, slider : Real, scale : Int>) : Bool !{} =
+    let a <- eq({p = 1.0, q = 2}, {p = 1.0, q = 2})
+    let b <- eq({flag = true}, {flag = false})
+    let d <- doubled({w = 4.0, z = 0.5})
+    let c <- same(v, <slider = 0.5>)
+    return a && not b && c && d.w == 8.0
+```
+
+The body at each label is checked at that label's types, so `v == get_field(y, l)` compares reals at
+a `Real` field and integers at an `Int` field. Labels are visited in sorted order, whatever order a
+record was written in. Each iteration expands once per label, so the row must be closed where the
+iteration runs: a call that passes a generic computation a row ending in a row variable, or a field
+type that is still a static variable, is refused with `qiec-row-open` at the call, naming what is not
+yet known:
+
+```text
+labels.qvr:15:13: [qiec-row-open] `eq` iterates over the labels of its rows, which needs a closed
+row: every label is known only once each static argument is, but here 'r' is {a : Real | s}, whose
+labels end in the row variable 's', known only where a caller fixes it
+```
+
+A generic computation may call another, or itself at smaller rows, such as at a field's own
+record type; a call to itself at rows no smaller than an instance in progress is refused, since its
+instances would not end. The [derived instances](meta-and-deriving.md#deriving) of `Eq`, `Show`,
+and the other classes cover a family's constructors in the same way, generated in the meta phase
+from the family's description; these operations cover the labels of a row.
+
 ## Function types and values
 
 `A -> B !{e}` is the type of a function from `A` to `B` whose application may perform the effects

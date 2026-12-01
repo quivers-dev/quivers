@@ -200,3 +200,83 @@ def test_a_static_function_argument_is_specialized_into_its_callee(
     for word in _MACHINERY:
         assert word not in text
     assert re.search(r"apply_to__with_1\b", text)
+
+
+GENERIC_RECORDS = """
+define eq[r : Row](x : {| r}, y : {| r}) : Bool !{} =
+    return fold_fields(x, true, acc -> l -> v -> acc && v == get_field(y, l))
+
+define total[r : Row](x : {| r}) : Real !{} =
+    return fold_fields(map_fields(x, l -> v -> v * v), 0.0, acc -> l -> v -> acc + v)
+
+define width(base : Real) : Real !{} =
+    let same <- eq({p = base, q = 2.0}, {p = 1.0, q = 2.0})
+    let t <- total({a = base, b = 1.0, c = 0.5})
+    if same then
+        return 2.0
+    else
+        return t
+
+object Trial : FinSet 4
+object Val : Real 1
+
+program generic_records : Trial -> Val
+    let base <- sample HalfNormal(scale=1.0)
+    let w <- width(base)
+    observe y : Trial <- Normal(loc=0.0, scale=w)
+    return base
+
+export generic_records
+"""
+
+GENERIC_VARIANTS = """
+define same[r : Row](v : <| r>, w : <| r>) : Bool !{} =
+    return case_alternatives(v, l -> p -> if_alternative(w, l, q -> p == q, false))
+
+define pick(base : Real) : <event, slider : Real> !{} =
+    if base > 1.0 then
+        return <slider = base>
+    else
+        return <event>
+
+define width(base : Real) : Real !{} =
+    let v <- pick(base)
+    let b <- same(v, <slider = 1.5>)
+    if b then
+        return 2.0
+    else
+        return 1.0
+
+object Trial : FinSet 4
+object Val : Real 1
+
+program generic_variants : Trial -> Val
+    let base <- sample HalfNormal(scale=1.0)
+    let w <- width(base)
+    observe y : Trial <- Normal(loc=0.0, scale=w)
+    return base
+
+export generic_variants
+"""
+
+
+@pytest.mark.parametrize("target", TARGETS)
+def test_a_generic_record_computation_exports_its_instances_only(target: str) -> None:
+    text = _text(GENERIC_RECORDS, target)
+    for word in (*_MACHINERY, "fold_fields", "map_fields", "get_field", "__Closure"):
+        assert word not in text
+    if target in DYNAMIC_TARGETS:
+        assert re.search(r"eq__fields_1\b", text)
+        assert re.search(r"total__fields_1\b", text)
+    assert not re.search(r"\bqiec_(eq|total)\b", text)
+
+
+@pytest.mark.parametrize("target", DYNAMIC_TARGETS)
+def test_a_generic_variant_computation_exports_a_case_and_no_closure(
+    target: str,
+) -> None:
+    text = _text(GENERIC_VARIANTS, target)
+    for word in (*_MACHINERY, "case_alternatives", "if_alternative", "__Closure"):
+        assert word not in text
+    assert "__Variant__event__slider" in text
+    assert re.search(r"same__fields_1\b", text)
