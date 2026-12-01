@@ -1154,7 +1154,9 @@ class PatternSyntax(dx.Model):
     """A pattern as written, before names are resolved.
 
     ``kind`` is ``"name"`` for a bare name, ``"apply"`` for ``Op(...)``,
-    ``"instance"`` for ``M[...]``, ``"abstract"`` for ``x y. body``, and
+    ``"instance"`` for ``M[...]``, ``"abstract"`` for ``x y. body``,
+    ``"extend"`` for a context extension ``(ctx, x : A)`` (its ``name`` is
+    the context, ``names`` the entries and ``args`` their values), and
     ``"leaf"`` for a literal.
 
     Parameters
@@ -1173,7 +1175,7 @@ class PatternSyntax(dx.Model):
         The source position, zero when unknown.
     """
 
-    kind: Literal["name", "apply", "instance", "abstract", "leaf"]
+    kind: Literal["name", "apply", "instance", "abstract", "extend", "leaf"]
     name: str = ""
     names: tuple[str, ...] = ()
     args: tuple[PatternSyntax, ...] = ()
@@ -1242,6 +1244,8 @@ def resolve(
         )
     if syntax.kind == "abstract":
         raise PatternError("an abstraction `x. body` is an argument of a constructor")
+    if syntax.kind == "extend":
+        raise PatternError("a context extension `(ctx, x : A)` is a judgment argument")
     constructor = signature.constructors.get(syntax.name)
     if constructor is None:
         raise PatternError(
@@ -1276,7 +1280,8 @@ def resolve(
 
 _TOKEN = re.compile(
     r"\s*(?:(?P<string>\"(?:[^\"\\]|\\.)*\")|(?P<int>-?\d+)|"
-    r"(?P<name>[A-Za-z_][A-Za-z0-9_']*)|(?P<punct>[()\[\],.]))"
+    r"(?P<name>[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*)|"
+    r"(?P<punct>[()\[\],.:]))"
 )
 
 
@@ -1317,9 +1322,33 @@ def parse_pattern(text: str) -> PatternSyntax:
     cursor = 0
 
     def peek() -> tuple[str, str] | None:
+        """The next token.
+
+        Returns
+        -------
+        tuple of str or None
+            Its kind and text, or ``None`` at the end.
+        """
         return tokens[cursor] if cursor < len(tokens) else None
 
     def take(value: str | None = None) -> tuple[str, str]:
+        """Consume the next token.
+
+        Parameters
+        ----------
+        value : str or None
+            The text it must have.
+
+        Returns
+        -------
+        tuple of str
+            Its kind and text.
+
+        Raises
+        ------
+        PatternError
+            If there is none or it differs.
+        """
         nonlocal cursor
         token = peek()
         if token is None or (value is not None and token[1] != value):
@@ -1328,6 +1357,31 @@ def parse_pattern(text: str) -> PatternSyntax:
         return token
 
     def term() -> PatternSyntax:
+        """Read one term.
+
+        Returns
+        -------
+        PatternSyntax
+            The term.
+        """
+        if peek() == ("punct", "("):
+            take("(")
+            base = term()
+            if base.kind != "name":
+                raise PatternError("a context extension starts with a context name")
+            names: list[str] = []
+            values: list[PatternSyntax] = []
+            while peek() == ("punct", ","):
+                take(",")
+                names.append(take()[1])
+                take(":")
+                values.append(term())
+            take(")")
+            if not names:
+                raise PatternError("a context extension adds at least one entry")
+            return PatternSyntax(
+                kind="extend", name=base.name, names=tuple(names), args=tuple(values)
+            )
         kind, value = take()
         if kind == "string":
             return PatternSyntax(kind="leaf", leaf=ast.literal_eval(value))
@@ -1357,6 +1411,13 @@ def parse_pattern(text: str) -> PatternSyntax:
         return PatternSyntax(kind="name", name=value)
 
     def argument() -> PatternSyntax:
+        """Read an argument: an abstraction or a term.
+
+        Returns
+        -------
+        PatternSyntax
+            The argument.
+        """
         nonlocal cursor
         start = cursor
         names: list[str] = []
