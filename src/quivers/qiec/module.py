@@ -61,6 +61,7 @@ from quivers.qiec.kinds import (
     validate_telescope,
 )
 from quivers.qiec.rows import RowPredicate, RowTheory, row_of
+from quivers.qiec.linearity import require_control_flow_linearity
 from quivers.qiec.tunneling import check_tunneling
 from quivers.qiec.terms import (
     ApplyPure,
@@ -950,6 +951,7 @@ def validate_module(module: QiecModule) -> KernelRegistry:
 
                 validate_outcome_law(handler, handler.foreign, registry)
         _recheck_bodies(module, registry)
+        require_control_flow_linearity(module)
         from quivers.qiec._resumption_intervals import _check_interval_installations
 
         _check_interval_installations(module)

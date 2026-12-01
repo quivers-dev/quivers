@@ -1,11 +1,11 @@
 """Control-flow linearity of one-shot clauses under multi-shot handlers.
 
-The analysis reports a one-shot clause that requests a multi-shot instance
-before it resumes, under that instance's multi-shot handler, and stays
-quiet when the request comes after the resumption, when the handler of
-that instance resumes once, or when the clause requests another instance.
-A reported program does fail on the reference machine when every copy
-reaches the one-shot resumption.
+The kernel refuses a module in which two shots of a multi-shot clause can
+each reach the resumption of one one-shot clause. It follows the one-shot
+clause from its request once per value the multi-shot clause resumes with:
+a shot that takes a branch decided by a known value away from the
+resumption, or that is abandoned by a clause of grade ``0``, does not
+count. A request made after the resumption spends nothing.
 """
 
 from __future__ import annotations
@@ -14,152 +14,145 @@ import pytest
 
 from quivers.dsl import Compiler, parse
 from quivers.qiec import KernelError, QiecModule, run_named
-from quivers.qiec.execution import ExecutionFailure
 from quivers.qiec.linearity import (
     is_multi_shot,
     is_one_shot,
     module_linearity,
-    require_control_flow_linearity,
     unspent_requests,
 )
 
-_SOURCE = """
+_HEADER = """
 effect Fork
     split : Real -> Real
 effect Relay
     pass : Real -> Real
-effect Other
-    note : Real -> Real
+effect Escape
+    stop : Real -> Real
 
 instance branch : Fork
 instance relay : Relay
-instance other : Other
+instance escape : Escape
 
-handler twice for Fork : Real -> Real [coverage=total, forwards=none, implementation=authored]
-    return x =>
-        return x
-    split(v : Real) resumes omega =>
-        let first <- resume(v)
-        let second <- resume(v + 1.0)
-        return first + second
+handler cut for Escape : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    stop(v : Real) resumes 0 =>
+        return 10.0
 
 handler once for Fork : Real -> Real [coverage=total, forwards=none, implementation=authored]
     return x =>
         return x
     split(v : Real) resumes 1 =>
         resume(v)
+"""
 
-handler noting for Other : Real -> Real [coverage=total, forwards=none, implementation=authored]
+_TWICE = """
+handler twice for Fork : Real -> Real [coverage=total, forwards=none, implementation=authored]
     return x =>
         return x
-    note(v : Real) resumes 1 =>
-        resume(v)
+    split(v : Real) resumes omega =>
+        let first <- resume(SHOT_ONE)
+        let second <- resume(SHOT_TWO)
+        return first + second
+"""
 
-handler early for Relay : Real -> Real [coverage=total, forwards=none, introduces=!{branch}, implementation=authored]
+_EARLY = """
+handler early for Relay : Real -> Real [coverage=total, forwards=none, introduces=!{branch, escape}, implementation=authored]
     return x =>
         return x
-    pass(v : Real) resumes 1 =>
+    pass(v : Real) resumes GRADE =>
         let w <- perform branch.split(v)
-        resume(w)
+        if w < 0.0 then
+            let gone <- perform escape.stop(w)
+            resume(gone)
+        else
+            resume(w)
 
-handler late for Relay : Real -> Real [coverage=total, forwards=none, introduces=!{branch}, implementation=authored]
-    return x =>
-        return x
-    pass(v : Real) resumes 1 =>
-        let r <- resume(v)
-        let w <- perform branch.split(r)
-        return w
-
-handler elsewhere for Relay : Real -> Real [coverage=total, forwards=none, introduces=!{other}, implementation=authored]
-    return x =>
-        return x
-    pass(v : Real) resumes 1 =>
-        let w <- perform other.note(v)
-        resume(w)
-
-define relayed_early(x : Real) : Real !{branch} =
-    handle relay with early in
-        perform relay.pass(x)
-
-define copied_early(x : Real) : Real !{} =
-    handle branch with twice in
-        relayed_early(x)
-
-define single_early(x : Real) : Real !{} =
-    handle branch with once in
-        relayed_early(x)
-
-define copied_late(x : Real) : Real !{} =
-    handle branch with twice in
-        handle relay with late in
-            perform relay.pass(x)
-
-define copied_elsewhere(x : Real) : Real !{} =
-    handle other with noting in
+define run(x : Real) : Real !{} =
+    handle escape with cut in
         handle branch with twice in
-            handle relay with elsewhere in
-                let y <- perform relay.pass(x)
-                let z <- perform branch.split(y)
-                return z
+            handle relay with early in
+                perform relay.pass(x)
 """
 
 
-@pytest.fixture(scope="module")
-def module() -> QiecModule:
-    """The checked module."""
-    compiler = Compiler(parse(_SOURCE), module_name="linearity", file_path="l.qvr")
+def _source(one: str, two: str, grade: str = "1") -> str:
+    return (
+        _HEADER
+        + _TWICE.replace("SHOT_ONE", one).replace("SHOT_TWO", two)
+        + _EARLY.replace("GRADE", grade)
+    )
+
+
+def _module(source: str) -> QiecModule:
+    compiler = Compiler(parse(source), module_name="linearity", file_path="l.qvr")
     compiler.compile()
     assert compiler.qiec_module is not None
     return compiler.qiec_module
 
 
-def test_grades_are_classified(module: QiecModule) -> None:
-    grades = {
-        handler.name: handler.clauses[0].grade
-        for handler in module.handlers
-        if handler.clauses
-    }
-    assert is_multi_shot(grades["twice"]) and not is_one_shot(grades["twice"])
-    assert is_one_shot(grades["once"]) and not is_multi_shot(grades["once"])
+@pytest.mark.parametrize("grade", ("1", "aff"))
+@pytest.mark.parametrize(
+    ("one", "two"), [("v", "v + 1.0"), ("1.0", "2.0"), ("v", "2.0")]
+)
+def test_two_shots_that_both_resume_are_refused(grade: str, one: str, two: str) -> None:
+    with pytest.raises(KernelError) as error:
+        _module(_source(one, two, grade))
+    assert error.value.code == "qiec-linearity"
+    message = str(error.value)
+    assert "'twice'" in message and "'early'" in message and "`pass`" in message
 
 
-def test_only_requests_before_the_resumption_are_unspent(module: QiecModule) -> None:
-    clauses = {
-        handler.name: handler.clauses[0].body
-        for handler in module.handlers
-        if handler.clauses
-    }
-    branch = next(
-        item.entry.instance for item in module.instances if item.name == "branch"
-    )
-    assert {instance for instance, _ in unspent_requests(clauses["early"])} == {branch}
-    assert unspent_requests(clauses["late"]) == frozenset()
-
-
-def test_a_copied_unspent_token_is_reported_through_a_call(
-    module: QiecModule,
+@pytest.mark.parametrize("grade", ("1", "aff"))
+@pytest.mark.parametrize(("one", "two"), [("0.0 - 1.0", "v + 1.0"), ("v", "0.0 - 2.0")])
+def test_a_shot_that_aborts_before_resuming_spends_nothing(
+    grade: str, one: str, two: str
 ) -> None:
-    (violation,) = module_linearity(module)
-    assert violation.computation == "copied_early"
-    assert violation.multi_shot == "twice"
-    assert violation.one_shot == "early"
-    assert violation.clause == "pass"
-    assert violation.operations == ("split",)
-    with pytest.raises(KernelError, match="one-shot clause `pass`") as error:
-        require_control_flow_linearity(module)
+    module = _module(_source(one, two, grade))
+    assert module_linearity(module) == ()
+    # The negative shot reaches `cut`, whose clause abandons everything up
+    # to its installation and answers 10; the token is resumed at most once.
+    assert float(run_named(module, "run", (3.0,)).value) == pytest.approx(10.0)
+
+
+def test_a_request_after_the_resumption_spends_nothing() -> None:
+    late = _source("v", "v + 1.0").replace(
+        """        let w <- perform branch.split(v)
+        if w < 0.0 then
+            let gone <- perform escape.stop(w)
+            resume(gone)
+        else
+            resume(w)""",
+        """        let r <- resume(v)
+        let w <- perform branch.split(r)
+        return w""",
+    )
+    module = _module(late)
+    assert module_linearity(module) == ()
+    assert float(run_named(module, "run", (3.0,)).value) == pytest.approx(7.0)
+
+
+def test_a_one_shot_handler_never_copies() -> None:
+    module = _module(_source("v", "v").replace("with twice in", "with once in"))
+    assert module_linearity(module) == ()
+
+
+def test_an_undecided_branch_counts_as_resuming() -> None:
+    """A shot value the analysis cannot evaluate may take the resuming
+    branch, so two such shots are refused although the condition might
+    send one of them to `cut` at run time."""
+    with pytest.raises(KernelError) as error:
+        _module(_source("v - 5.0", "v + 5.0"))
     assert error.value.code == "qiec-linearity"
 
 
-def test_the_reported_program_fails_on_the_reference_machine(
-    module: QiecModule,
-) -> None:
-    with pytest.raises(ExecutionFailure):
-        run_named(module, "copied_early", (1.0,))
-    # The quiet controls run.
-    assert float(run_named(module, "single_early", (1.0,)).value) == 1.0
-    assert float(run_named(module, "copied_late", (1.0,)).value) == pytest.approx(
-        1.0 + 2.0
+def test_grades_and_unspent_requests_are_classified() -> None:
+    module = _module(_source("0.0 - 1.0", "v + 1.0"))
+    clauses = {item.name: item.clauses[0] for item in module.handlers}
+    assert is_multi_shot(clauses["twice"].grade)
+    assert is_one_shot(clauses["early"].grade)
+    assert not is_multi_shot(clauses["early"].grade)
+    branch = next(
+        item.entry.instance for item in module.instances if item.name == "branch"
     )
-    assert float(run_named(module, "copied_elsewhere", (1.0,)).value) == pytest.approx(
-        1.0 + 2.0
-    )
+    body = clauses["early"].body
+    assert body is not None
+    assert branch in {instance for instance, _ in unspent_requests(body)}

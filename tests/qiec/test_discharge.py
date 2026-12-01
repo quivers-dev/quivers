@@ -29,7 +29,6 @@ from quivers.qiec import (
     Computation,
     DischargeObstacle,
     DischargedModule,
-    ExecutionFailure,
     Handle,
     If,
     InstanceAddress,
@@ -960,8 +959,7 @@ def test_a_pure_clause_does_not_need_an_elided_callers_address(
     assert rewrite.method == "evidence-passing"
     calls = [item for item in _terms(rewritten) if isinstance(item, Call)]
     assert calls and all(
-        call.callee in rewrite.companions and not call.effects.entries
-        for call in calls
+        call.callee in rewrite.companions and not call.effects.entries for call in calls
     )
     (score,) = _effect_sites(_computation(module, name).body, "Score")
     expected = ((score, (("call", f"{name}#1"),), ()),)
@@ -1418,6 +1416,25 @@ def test_a_retained_call_with_an_interleaved_omega_request_uses_the_reference(
 _RETURN_ADDRESS_SOURCE = """
 instance second_relay : Relay
 
+effect Cancel
+    stop : Real -> Real
+
+instance cancel : Cancel
+
+handler cut_short for Cancel : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    stop(v : Real) resumes 0 =>
+        return 10.0
+
+handler deferred_shots for Fork : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    split(v : Real) resumes omega =>
+        if v > 0.0 then
+            let first <- resume(v)
+            resume(10.0)
+        else
+            resume(v)
+
 handler return_score for Relay : Real -> Real [coverage=total, forwards=none, introduces=!{score}, implementation=authored]
     return x =>
         perform score.add(weight(x))
@@ -1441,13 +1458,17 @@ handler return_tap for Relay : Real -> Real [coverage=total, forwards=none, intr
     pass(v : Real) resumes 1 =>
         resume(v)
 
-handler tap_forks for Tap : Real -> Real [coverage=total, forwards=none, introduces=!{outside_branch, score}, implementation=authored]
+handler tap_forks for Tap : Real -> Real [coverage=total, forwards=none, introduces=!{outside_branch, score, cancel}, implementation=authored]
     return x =>
         return x
     echo(v : Real) resumes 1 =>
         let y <- perform outside_branch.split(v)
-        perform score.add(weight(y))
-        resume(y)
+        if y > 5.0 then
+            let gone <- perform cancel.stop(y)
+            resume(gone)
+        else
+            perform score.add(weight(y))
+            resume(y)
 
 define return_subject(x : Real) : Real !{score} =
     handle second_relay with return_score in
@@ -1500,14 +1521,15 @@ define one_return_tap(x : Real) : Real !{tap} =
         let y <- perform relay.pass(x)
         return y
 
-define deferred_omega_subject(x : Real) : Real !{outside_branch, score} =
+define deferred_omega_subject(x : Real) : Real !{outside_branch, score, cancel} =
     handle tap with tap_forks in
         one_return_tap(x)
 
 define deferred_omega_run(x : Real) : Real * LogWeight !{} =
     handle score with accumulate in
-        handle outside_branch with guarded_shots in
-            deferred_omega_subject(x)
+        handle cancel with cut_short in
+            handle outside_branch with deferred_shots in
+                deferred_omega_subject(x)
 """
 
 
@@ -1619,10 +1641,11 @@ def test_an_interleaved_omega_keeps_the_reference_for_a_deferred_clause_scope(
     expected = ((score, path, (0,)),)
     for checked in (module, discharged.module, round_trip):
         assert _request_addresses(checked, "deferred_omega_run", -1.0) == expected
-        with pytest.raises(
-            ExecutionFailure, match="a '1' resumption was invoked more than once"
-        ):
-            _request_addresses(checked, "deferred_omega_run", 1.0)
+        # The second shot reaches `cut_short` before the one-shot clause
+        # resumes, so the token is resumed once and the run answers 10.
+        assert _request_addresses(checked, "deferred_omega_run", 1.0) == (
+            (score, path, (0,)),
+        )
 
 
 # ---------------------------------------------------------------------------
