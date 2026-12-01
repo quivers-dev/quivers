@@ -53,7 +53,7 @@ from quivers.qiec.effects import (
     _has_resumption_interval,
 )
 from quivers.qiec.evidence import BranchGiven, Reflexivity
-from quivers.qiec.evidence_passing import pass_evidence
+from quivers.qiec.evidence_passing import EvidencePassing, pass_evidence
 from quivers.qiec.handler_carriers import _handler_obstacle
 from quivers.qiec.identifiers import (
     ComputationId,
@@ -3480,21 +3480,27 @@ def _has_shared_state_calls(computation: NamedComputation, tables: _Tables) -> b
     return True
 
 
-def discharge_module(module: QiecModule) -> DischargedModule:
+def discharge_module(
+    module: QiecModule, *, evidence_passing: bool = True
+) -> DischargedModule:
     """Discharge the handlers of every computation of a module.
 
     Tail-resumptive handlers are compiled first, by evidence passing
     (`quivers.qiec.evidence_passing.pass_evidence`), which needs no
     continuation under any control. The handlers that remain are
-    discharged as follows. A shared acyclic call graph or a repeated pure transition under an
-    eligible state handler is specialized before ordinary reduction can
-    copy the bodies. The same companion transform is available after a
-    recursion obstacle.
+    discharged as follows. A shared acyclic call graph or a repeated pure
+    transition under an eligible state handler is specialized before
+    ordinary reduction can copy the bodies. The same companion transform
+    is available after a recursion obstacle.
 
     Parameters
     ----------
     module : QiecModule
         The checked module.
+    evidence_passing : bool
+        Whether tail-resumptive handlers are compiled by evidence passing.
+        Without it every handler goes through the steps that follow, which
+        is how the two compilations are compared.
 
     Returns
     -------
@@ -3503,11 +3509,16 @@ def discharge_module(module: QiecModule) -> DischargedModule:
         module with every dischargeable computation rewritten and one
         obstacle per computation left as it is.
     """
-    return _discharge_module(module, share_pure_transitions=True)
+    return _discharge_module(
+        module, share_pure_transitions=True, evidence_passing=evidence_passing
+    )
 
 
 def _discharge_module(
-    module: QiecModule, *, share_pure_transitions: bool
+    module: QiecModule,
+    *,
+    share_pure_transitions: bool,
+    evidence_passing: bool = True,
 ) -> DischargedModule:
     """Select shared native transitions or the existing bounded target projection.
 
@@ -3517,6 +3528,9 @@ def _discharge_module(
         The original checked source.
     share_pure_transitions : bool
         Whether the projection can retain address-inert pure applications.
+    evidence_passing : bool
+        Whether tail-resumptive handlers are compiled by evidence passing
+        first.
 
     Returns
     -------
@@ -3524,7 +3538,9 @@ def _discharge_module(
         The actual projection with its completed rewrites and refusals.
     """
     module = first_order_module(module)
-    evidence = pass_evidence(module)
+    evidence = (
+        pass_evidence(module) if evidence_passing else EvidencePassing(module=module)
+    )
     module = evidence.module
     computations: list[NamedComputation] = []
     companions: list[NamedComputation] = []
