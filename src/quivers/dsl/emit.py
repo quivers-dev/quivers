@@ -30,6 +30,7 @@ Canonical formatting conventions:
 
 from __future__ import annotations
 
+import json
 import math
 
 from quivers.dsl.ast_nodes.meta import (
@@ -38,6 +39,7 @@ from quivers.dsl.ast_nodes.meta import (
     SpliceDecl,
     StaticAssertDecl,
 )
+from quivers.dsl.ast_nodes.judgments import JudgmentDecl
 from quivers.dsl.ast_nodes.modules import ImportDecl
 from quivers.dsl.ast_nodes.qiec import DerivingClass
 from quivers.dsl.ast_nodes.declarations import (
@@ -125,6 +127,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprVar,
 )
 from quivers.dsl.ast_nodes.module import Module
+from quivers.structural.patterns import PatternSyntax
 from quivers.dsl.ast_nodes.testing import TestDecl, TestExpect, TestLet
 from quivers.dsl.ast_nodes.objects import (
     ContinuousConstructor,
@@ -319,7 +322,9 @@ def _emit_test(test: TestDecl) -> str:
         binders = ", ".join(
             f"{binder.name} : {_emit_qiec_type(binder.type)}"
             + (
-                " in [" + ", ".join(_emit_let_expr(item) for item in binder.domain) + "]"
+                " in ["
+                + ", ".join(_emit_let_expr(item) for item in binder.domain)
+                + "]"
                 if binder.domain
                 else ""
             )
@@ -1180,9 +1185,7 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
     if isinstance(stmt, QiecEffectLawDecl):
         lines = _doc_lines(stmt.docs, indent)
         operations = ", ".join(stmt.operations)
-        handlers = (
-            f", handlers=[{', '.join(stmt.handlers)}]" if stmt.handlers else ""
-        )
+        handlers = f", handlers=[{', '.join(stmt.handlers)}]" if stmt.handlers else ""
         method = "" if stmt.method == "finite" else f", method={stmt.method}"
         lines.append(
             f"{_pad(indent)}effect_law {stmt.name} [instance={stmt.instance}, "
@@ -1291,6 +1294,8 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         return _emit_deduction(stmt, indent)
     if isinstance(stmt, SignatureDecl):
         return _emit_signature(stmt, indent)
+    if isinstance(stmt, JudgmentDecl):
+        return _emit_judgment(stmt, indent)
     if isinstance(stmt, EncoderDecl):
         return _emit_encoder(stmt, indent)
     if isinstance(stmt, DecoderDecl):
@@ -1680,9 +1685,7 @@ def _emit_qiec_value(value: QiecValue) -> str:
         fields = ", ".join(_emit_qiec_value(field) for field in value.fields)
         return f"{value.constructor}[{static}]({fields})"
     if isinstance(value, QiecAnnotatedValue):
-        return (
-            f"({_emit_qiec_value(value.value)} : {_emit_qiec_type(value.type_expr)})"
-        )
+        return f"({_emit_qiec_value(value.value)} : {_emit_qiec_type(value.type_expr)})"
     return _emit_let_expr(value)
 
 
@@ -1715,11 +1718,15 @@ def _emit_qiec_pattern(pattern: QiecPattern) -> str:
     if isinstance(pattern, QiecConstructorPattern):
         text = pattern.constructor
         if pattern.static_binders:
-            text += "[" + ", ".join(binder.name for binder in pattern.static_binders) + "]"
+            text += (
+                "[" + ", ".join(binder.name for binder in pattern.static_binders) + "]"
+            )
         if pattern.arguments or not pattern.static_binders:
             text += (
                 "("
-                + ", ".join(_emit_qiec_nested_pattern(item) for item in pattern.arguments)
+                + ", ".join(
+                    _emit_qiec_nested_pattern(item) for item in pattern.arguments
+                )
                 + ")"
             )
         return text
@@ -1995,9 +2002,7 @@ def _emit_qiec_pattern_synonym(decl: QiecPatternSynonymDecl, indent: int) -> str
         head += "[" + ", ".join(binder.name for binder in decl.static_binders) + "]"
     if decl.parameters:
         head += "(" + ", ".join(decl.parameters) + ")"
-    return _with_docs(
-        decl.docs, indent, f"{head} = {_emit_qiec_pattern(decl.pattern)}"
-    )
+    return _with_docs(decl.docs, indent, f"{head} = {_emit_qiec_pattern(decl.pattern)}")
 
 
 def _emit_qiec_computation_decl(decl: QiecComputationDecl, indent: int) -> str:
@@ -2250,6 +2255,17 @@ def _emit_signature(decl: SignatureDecl, indent: int) -> str:
         lines.append(f"{pad1}constructors")
         for ctor in decl.constructors:
             lines.append(_emit_constructor_decl(ctor, indent + 2))
+    if decl.equations or decl.assume_terminating:
+        lines.append(f"{pad1}equations{_emit_options(decl.equation_options)}")
+        pad2 = _pad(indent + 2)
+        for equation in decl.equations:
+            relation = "~>" if equation.oriented else "="
+            lines.append(
+                f"{pad2}{equation.name} : {_emit_object_term(equation.left)} "
+                f"{relation} {_emit_object_term(equation.right)}"
+            )
+        if decl.assume_terminating:
+            lines.append(f"{pad2}assume terminating")
     if decl.vertex_kinds:
         lines.append(f"{pad1}vertex_kinds")
         for vk in decl.vertex_kinds:
@@ -2260,6 +2276,95 @@ def _emit_signature(decl: SignatureDecl, indent: int) -> str:
             lines.append(_emit_edge_kind_decl(ek, indent + 2))
     if len(lines) == body_start:
         raise EmitError(f"emit: signature {decl.name!r} has an empty body")
+    return "\n".join(lines)
+
+
+def _emit_object_term(term: PatternSyntax) -> str:
+    """Render a written second-order term.
+
+    Parameters
+    ----------
+    term : PatternSyntax
+        The term as the parser read it.
+
+    Returns
+    -------
+    str
+        Its source text.
+
+    Raises
+    ------
+    EmitError
+        If an abstraction does not have exactly one body.
+    """
+    if term.kind == "name":
+        return term.name
+    if term.kind == "leaf":
+        if isinstance(term.leaf, str):
+            return json.dumps(term.leaf, ensure_ascii=False)
+        return str(term.leaf)
+    if term.kind == "apply":
+        return (
+            f"{term.name}(" + ", ".join(_emit_object_term(a) for a in term.args) + ")"
+        )
+    if term.kind == "instance":
+        return (
+            f"{term.name}[" + ", ".join(_emit_object_term(a) for a in term.args) + "]"
+        )
+    if term.kind == "abstract":
+        if len(term.args) != 1:
+            raise EmitError("emit: an abstraction has exactly one body")
+        return " ".join(term.names) + ". " + _emit_object_term(term.args[0])
+    entries = ", ".join(
+        f"{name} : {_emit_object_term(value)}"
+        for name, value in zip(term.names, term.args, strict=True)
+    )
+    return f"({term.name}, {entries})"
+
+
+def _emit_judgment(decl: JudgmentDecl, indent: int) -> str:
+    """Render a ``judgment`` declaration.
+
+    Parameters
+    ----------
+    decl : JudgmentDecl
+        The declaration.
+    indent : int
+        Its indentation level.
+
+    Returns
+    -------
+    str
+        Its source text.
+
+    Raises
+    ------
+    EmitError
+        If it has no rules.
+    """
+    if not decl.rules:
+        raise EmitError(f"emit: judgment {decl.name!r} has no rules")
+    lines = _doc_lines(decl.docs, indent)
+    arguments = ", ".join(
+        f"{a.name} : {a.sort}"
+        + (f"[{a.argument}]" if a.argument is not None else "")
+        + f" {a.mode}"
+        for a in decl.arguments
+    )
+    lines.append(
+        f"{_pad(indent)}judgment {decl.name}({arguments}){_emit_options(decl.options)}"
+    )
+    pad1 = _pad(indent + 1)
+    for rule in decl.rules:
+        head = f"rule {rule.name}"
+        if rule.schematic:
+            head += "[" + ", ".join(rule.schematic) + "]"
+        premises = ", ".join(_emit_object_term(p) for p in rule.premises)
+        body = f"{premises} |- " if premises else "|- "
+        lines.append(
+            f"{pad1}{head} : {body}{_emit_object_term(rule.conclusion)}"
+            f"{_emit_pragma(rule.options)}"
+        )
     return "\n".join(lines)
 
 
