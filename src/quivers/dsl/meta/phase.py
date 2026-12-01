@@ -346,6 +346,11 @@ class _MetaPhase:
             for statement in module.statements
             if not isinstance(statement, META_STATEMENT_TYPES)
         )
+        self.meta_positions = {
+            statement.declaration.name: (statement.line, statement.col)
+            for statement in module.statements
+            if isinstance(statement, MetaDecl)
+        }
         self.meta_computations = {
             declaration.name: declaration
             for declaration in (*self.meta_declarations, *self.library.statements)
@@ -353,6 +358,7 @@ class _MetaPhase:
         }
         self._taken = _authored_names(module) | self.library.names
         self._serial = 0
+        self._outcomes: set[str] = set()
 
     # ------------------------------------------------------------------
     # driver
@@ -436,6 +442,24 @@ class _MetaPhase:
             generated=tuple(generated),
             assertions=outcomes,
         )
+
+    def _position(self, name: str, declaration: QiecComputationDecl) -> tuple[int, int]:
+        """Where a meta computation is declared.
+
+        Parameters
+        ----------
+        name : str
+            The computation.
+        declaration : QiecComputationDecl
+            Its declaration.
+
+        Returns
+        -------
+        tuple[int, int]
+            The line and column of its ``meta`` statement, or of the
+            declaration itself for a library computation.
+        """
+        return self.meta_positions.get(name, (declaration.line, declaration.col))
 
     def _library_part(self, module_part: Sequence[Statement]) -> tuple[Statement, ...]:
         """The library declarations a meta module needs.
@@ -758,32 +782,72 @@ class _MetaPhase:
             )
         return body
 
-    def _outcome_body(
-        self, result: QiecTypeExpr, body: QiecComputation, line: int, col: int
-    ) -> QiecComputation:
-        """Answer a body's value, or the message it refused with.
+    def _wrapper(
+        self,
+        base: str,
+        result: QiecTypeExpr,
+        body: QiecComputation,
+        callees: Iterable[str],
+        *,
+        line: int,
+        col: int,
+        parameters: tuple[QiecValueParameter, ...] = (),
+    ) -> QiecComputationDecl:
+        """The computation the meta phase evaluates for one request.
+
+        When a meta computation the body calls may refuse, through the
+        library's ``refusal`` instance, the body is handled by the library's
+        ``outcome_of`` handler and the computation answers ``Outcome[R]``;
+        otherwise it answers ``R`` itself.
 
         Parameters
         ----------
+        base : str
+            The stem of the computation's fresh name.
         result : QiecTypeExpr
-            The body's result type.
+            The body's result type ``R``.
         body : QiecComputation
-            The body, which may perform the library's ``refusal`` instance.
+            The body.
+        callees : Iterable[str]
+            The meta computations the body calls.
         line : int
-            The line the handler carries.
+            The request's line.
         col : int
-            The column the handler carries.
+            The request's column.
+        parameters : tuple[QiecValueParameter, ...]
+            The computation's value parameters.
 
         Returns
         -------
-        QiecComputation
-            The body handled by the library's ``outcome_of`` handler.
+        QiecComputationDecl
+            The computation.
         """
-        return QiecHandleComputation(
-            instance="refusal",
-            handler=QiecHandlerApplication(
-                name="outcome_of", static_arguments=(result,), line=line, col=col
-            ),
+        name = self._fresh(base)
+        refuses = any(
+            entry.instance == "refusal"
+            for callee in callees
+            if (declaration := self.meta_computations.get(callee)) is not None
+            for entry in declaration.effects.entries
+        )
+        if refuses:
+            self._outcomes.add(name)
+            result_type: QiecTypeExpr = _outcome_type(result, line, col)
+            body = QiecHandleComputation(
+                instance="refusal",
+                handler=QiecHandlerApplication(
+                    name="outcome_of", static_arguments=(result,), line=line, col=col
+                ),
+                body=body,
+                line=line,
+                col=col,
+            )
+        else:
+            result_type = result
+        return QiecComputationDecl(
+            name=name,
+            parameters=parameters,
+            result_type=result_type,
+            effects=QiecEffectRow(line=line, col=col),
             body=body,
             line=line,
             col=col,
@@ -809,11 +873,11 @@ class _MetaPhase:
             item.line,
             item.col,
         )
-        return QiecComputationDecl(
-            name=self._fresh("assert"),
-            result_type=QiecTypeName(name="Bool", line=item.line, col=item.col),
-            effects=QiecEffectRow(line=item.line, col=item.col),
-            body=body,
+        return self._wrapper(
+            "assert",
+            QiecTypeName(name="Bool", line=item.line, col=item.col),
+            body,
+            (call.func for _, call in lifted),
             line=item.line,
             col=item.col,
         )
@@ -915,11 +979,11 @@ class _MetaPhase:
             item.line,
             item.col,
         )
-        return QiecComputationDecl(
-            name=self._fresh("splice"),
-            result_type=_outcome_type(result, item.line, item.col),
-            effects=QiecEffectRow(line=item.line, col=item.col),
-            body=self._outcome_body(result, body, item.line, item.col),
+        return self._wrapper(
+            "splice",
+            result,
+            body,
+            (item.generator, *(call.func for _, call in lifted)),
             line=item.line,
             col=item.col,
         )
@@ -1024,14 +1088,14 @@ class _MetaPhase:
                 for name in statics
             ),
         )
-        return QiecComputationDecl(
-            name=self._fresh("derive"),
-            parameters=parameters,
-            result_type=_outcome_type(declarations, line, col),
-            effects=QiecEffectRow(line=line, col=col),
-            body=self._outcome_body(declarations, body, line, col),
+        return self._wrapper(
+            "derive",
+            declarations,
+            body,
+            (request.item.name, *request.item.morphisms),
             line=line,
             col=col,
+            parameters=parameters,
         )
 
     # ------------------------------------------------------------------
@@ -1114,13 +1178,21 @@ class _MetaPhase:
             naming the condition, its value, and the values it was computed
             from.
         """
-        value = self._evaluate(
-            checked,
+        value = self._outcome(
+            universe,
             wrapper.name,
-            (),
+            self._evaluate(
+                checked,
+                wrapper.name,
+                (),
+                code="qiec-static-assert",
+                line=item.line,
+                col=item.col,
+            ),
             code="qiec-static-assert",
             line=item.line,
             col=item.col,
+            subject=f"static assertion {item.source}",
         )
         holds = _truth(value)
         if not holds:
@@ -1139,6 +1211,7 @@ class _MetaPhase:
     def _outcome(
         self,
         universe: MetaUniverse,
+        wrapper: str,
         value: HeldValue,
         *,
         code: str,
@@ -1152,6 +1225,10 @@ class _MetaPhase:
         ----------
         universe : MetaUniverse
             The meta universe.
+        wrapper : str
+            The computation that produced the value; only one that may
+            refuse answers an ``Outcome``, and any other value is returned
+            unchanged.
         value : HeldValue
             The outcome.
         code : str
@@ -1173,6 +1250,8 @@ class _MetaPhase:
         QiecDiagnosticError
             If the computation refused, carrying its message.
         """
+        if wrapper not in self._outcomes:
+            return value
         name = universe.name_of(value)
         (payload,) = universe.fields_of(value, name, 1)
         if name == "Refused":
@@ -1211,6 +1290,7 @@ class _MetaPhase:
         )
         value = self._outcome(
             universe,
+            wrapper.name,
             outcome,
             code="qiec-splice",
             line=item.line,
@@ -1231,8 +1311,7 @@ class _MetaPhase:
             universe,
             value,
             generator=item.generator,
-            generator_line=generator.line,
-            generator_col=generator.col,
+            generator_position=self._position(item.generator, generator),
             site_line=item.line,
             site_col=item.col,
             closure=self._closure(callees),
@@ -1301,6 +1380,7 @@ class _MetaPhase:
         )
         value = self._outcome(
             universe,
+            wrapper.name,
             outcome,
             code="qiec-deriving",
             line=line,
@@ -1312,8 +1392,7 @@ class _MetaPhase:
             universe,
             value,
             generator=request.item.name,
-            generator_line=handler.line,
-            generator_col=handler.col,
+            generator_position=self._position(request.item.name, handler),
             site_line=line,
             site_col=col,
             closure=self._closure((request.item.name, *request.item.morphisms)),
@@ -1443,8 +1522,7 @@ class _MetaPhase:
         value: HeldValue,
         *,
         generator: str,
-        generator_line: int,
-        generator_col: int,
+        generator_position: tuple[int, int],
         site_line: int,
         site_col: int,
         closure: tuple[str, ...],
@@ -1461,10 +1539,8 @@ class _MetaPhase:
             The quoted declarations.
         generator : str
             The meta computation that produced them.
-        generator_line : int
-            Its declaration's line.
-        generator_col : int
-            Its declaration's column.
+        generator_position : tuple[int, int]
+            Its declaration's line and column.
         site_line : int
             The line of the splice or deriving site.
         site_col : int
@@ -1507,8 +1583,8 @@ class _MetaPhase:
                     statement=statement,
                     provenance=MetaProvenance(
                         generator=generator,
-                        generator_line=generator_line,
-                        generator_col=generator_col,
+                        generator_line=generator_position[0],
+                        generator_col=generator_position[1],
                         site_line=site_line,
                         site_col=site_col,
                         digest=provenance_digest(
