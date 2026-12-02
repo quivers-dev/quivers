@@ -6,6 +6,7 @@ target probabilistic IR: the compiler may lower into QIEC incrementally, while
 Didactic and Panproto check its first-order indexed-family projection.
 """
 
+from quivers._values import HeldValue
 from quivers.qiec.builtins import (
     ABORT,
     ABORT_ABORT,
@@ -124,6 +125,8 @@ from quivers.qiec.names import (
     split_module,
     target_identifier,
     target_names,
+    deduction_of,
+    is_generated_by,
 )
 from quivers.qiec.contracts import *  # noqa: F403
 from quivers.qiec.foreign import *  # noqa: F403
@@ -546,6 +549,7 @@ from quivers.qiec.evaluator import (
     HoleClosure,
     Indeterminate,
     Suspension,
+    RuntimeClosure,
 )
 from quivers.qiec.evidence import (
     BranchGiven,
@@ -1038,6 +1042,11 @@ from quivers.qiec.structural_runtime import (
     structural_handler_definition,
     structural_runtime_configuration,
     structural_runtime_provider,
+    PreparedDecoderSupport,
+    host_arguments,
+    host_result,
+    module_families,
+    prepared_support,
 )
 
 from quivers.qiec.kinds import (
@@ -1160,6 +1169,7 @@ from quivers.qiec.terms import (
 )
 
 __all__ = [
+    "HeldValue",
     "WeightedValueCost",
     "WeightedValueProjection",
     "WeightedValueRequest",
@@ -1673,6 +1683,14 @@ __all__ = [
     "positive_parameter",
     "scale_weight",
     "static_shape",
+    "deduction_of",
+    "is_generated_by",
+    "PreparedDecoderSupport",
+    "host_arguments",
+    "host_result",
+    "module_families",
+    "prepared_support",
+    "RuntimeClosure",
 ]
 __all__ += [
     "ClosedInterpretationBinding",

@@ -5997,6 +5997,7 @@ __all__ = [
     "ReturnClause",
     "RuntimeAttachments",
     "RuntimeClause",
+    "RuntimeClosure",
     "RuntimeConstructor",
     "RuntimeHandler",
     "RuntimeRequest",

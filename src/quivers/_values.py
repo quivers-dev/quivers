@@ -110,10 +110,13 @@ _KEY_ATTR = "_quivers_value_key"
 
 
 class HeldValue(Protocol):
-    """Any Python value held in a model field.
+    """Any Python value held in a model field or passed through the machine.
 
     Every Python value satisfies this protocol; it names the values a
-    field can hold without committing to their type.
+    field can hold without committing to their type. The reference machine
+    uses it for the host values its computations, holes, and semiring
+    evaluations take and return, so a caller annotates those values with
+    it, imported from `quivers.qiec`.
     """
 
 
