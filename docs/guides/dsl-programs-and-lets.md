@@ -685,7 +685,7 @@ define normed_step(W_in : Real[Fin 4, Fin 3], W_rec : Real[Fin 4, Fin 4], b : Re
 
 **Finite collections**: `map`, `fold`, `length`, and `logsumexp_over` are pure.
 `traverse` calls a named computation once per value and appears on the right of `<-`.
-The [collection reference](../reference/qvr/collection-expressions.md) gives their
+The [collection reference](../reference/qvr/collection-expressions.qvr.md) gives their
 typing and shape rules.
 
 The compiled runtime also accepts operations that the checked core lacks:

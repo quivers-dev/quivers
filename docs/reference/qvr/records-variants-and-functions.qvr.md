@@ -400,4 +400,4 @@ and why the translation preserves meaning.
 ## Collection operations
 
 `map`, `fold`, `logsumexp_over`, and `traverse` accept any function value in their function
-position, not only a lambda; see [Finite collection expressions](collection-expressions.md).
+position, not only a lambda; see [Finite collection expressions](collection-expressions.qvr.md).

@@ -31,7 +31,7 @@ named in its row, with examples that compile.
 | `index`, `family` with its constructors, `pattern`; constructor values and `case` | [Types and indexed families](types-and-indexed-families.md) |
 | `record`, record and variant values, row-polymorphic computations, function values, `where` | [Records, variants, and function values](records-variants-and-functions.qvr.md) |
 | tensor types over finite types, `for` tabulations, selection by value, typed reductions, labeled data | [Tensors indexed by finite types](finite-axes.md) |
-| `map`, `fold`, `traverse`, and normalization over tensors of fixed shape | [Finite collection expressions](collection-expressions.md) |
+| `map`, `fold`, `traverse`, and normalization over tensors of fixed shape | [Finite collection expressions](collection-expressions.qvr.md) |
 
 ### Computations, effects, and programs
 

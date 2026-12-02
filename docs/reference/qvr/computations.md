@@ -79,11 +79,11 @@ define penalize(x : Real) : Real !{score} =
     return squared
 ```
 
-The same distinction governs [collections](collection-expressions.md#effect-aware-traverse).
+The same distinction governs [collections](collection-expressions.qvr.md#effect-aware-traverse).
 `map(xs, x -> value)` is pure and uses `=`, and `traverse(xs, x -> helper(x))` sequences calls,
 uses `<-`, and joins `helper`'s effects into the caller's row. Folds,
 [normalization](../../guides/stochastic.md#normalization), and the shape restrictions are
-specified in [Finite collection expressions](collection-expressions.md).
+specified in [Finite collection expressions](collection-expressions.qvr.md).
 
 ## Site estimator policies
 

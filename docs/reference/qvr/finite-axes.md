@@ -111,7 +111,7 @@ define marginal(joint : Real[World, Bool]) : Real[Bool] !{} =
     return sum over w : World. joint[w]
 ```
 
-The collection operations of [Finite collection expressions](collection-expressions.md) run along
+The collection operations of [Finite collection expressions](collection-expressions.qvr.md) run along
 a tensor's leading axis and keep its name: `map` over a `Real[World]` returns a tensor over
 `World`.
 

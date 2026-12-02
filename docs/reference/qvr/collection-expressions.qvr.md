@@ -26,11 +26,15 @@ returns `B[Fin k]`, then `map` and `traverse` return `B[Fin n, Fin k]`.
 
 `map` takes an inline lambda or a lambda bound by a local pure binding:
 
-<!-- compile: qiec -->
+<!-- compile: qiec-cumulative -->
 ```qvr
 define standardized(xs : Real[Fin 3], center : Real, scale : Real) : Real[Fin 3] !{} =
     let z_score = x -> (x - center) / scale
     return map(xs, z_score)
+```
+
+```qvr example
+expect standardized([1.0, 2.0, 3.0], 2.0, 0.5) == [-2, 0, 2] exactly
 ```
 
 The lambda may capture pure values in scope, such as `center` and `scale`, and its parameter
@@ -43,7 +47,7 @@ QIEC, runs it and a target that supports comprehensions renders it.
 `traverse` passes each item to a named computation and sequences the requests those calls make. It
 is computation syntax and uses `<-`, even when the callee performs no effect:
 
-<!-- compile: qiec -->
+<!-- compile: qiec-cumulative -->
 ```qvr
 define center(x : Real, mean : Real) : Real !{} =
     return x - mean
@@ -51,6 +55,10 @@ define center(x : Real, mean : Real) : Real !{} =
 define center_all(xs : Real[Fin 3], mean : Real) : Real[Fin 3] !{} =
     let centered <- traverse(xs, x -> center(x, mean))
     return centered
+```
+
+```qvr example
+expect center_all([1.0, 2.0, 3.0], 2.0) == [-1, 0, 1] exactly
 ```
 
 The lambda body is one call of a named computation, and the callee's
@@ -66,7 +74,7 @@ with none.
 
 A function parameter, a function local, or a named computation stands where a lambda would:
 
-<!-- compile: qiec -->
+<!-- compile: qiec-cumulative -->
 ```qvr
 define add(total : Real, x : Real) : Real !{} =
     return total + x
@@ -89,11 +97,15 @@ row is not empty, pointing to `traverse`.
 `fold` is a [left fold](https://en.wikipedia.org/wiki/Fold_(higher-order_function)). Its lambda is
 curried, taking the accumulator first and the current item second:
 
-<!-- compile: qiec -->
+<!-- compile: qiec-cumulative -->
 ```qvr
 define weighted_total(values : Real[Fin 3], weights : Real[Fin 3]) : Real !{} =
     let products = map([0, 1, 2], i -> values[i] * weights[i])
     return fold(products, 0.0, total -> value -> total + value)
+```
+
+```qvr example
+expect weighted_total([1.0, 2.0, 3.0], [0.5, 0.25, 0.25]) == 7/4 exactly
 ```
 
 QIEC elaborates a fold at its fixed extent, one application of the body per item. When the body
@@ -104,7 +116,7 @@ body that reads the whole state at every step, such as the message update of the
 [forward algorithm](https://en.wikipedia.org/wiki/Forward_algorithm) [@rabiner1989hmm], in which each
 new component reads every old one:
 
-<!-- compile: qiec -->
+<!-- compile: qiec-cumulative -->
 ```qvr
 define forward(start : Real[Fin 2], transition : Real[Fin 2, Fin 2], emissions : Real[Fin 5, Fin 2]) : Real !{} =
     let alpha = fold(emissions, start, message -> emission -> map([0, 1], j -> logsumexp_over([0, 1], i -> message[i] + transition[i, j]) + emission[j]))
@@ -120,11 +132,15 @@ evaluated once and bound.
 normalizes a finite posterior given its log joint, as in
 [normalization](../../guides/stochastic.md#normalization):
 
-<!-- compile: qiec -->
+<!-- compile: qiec-cumulative -->
 ```qvr
 define normalize(log_joint : Real[Fin 3]) : Real[Fin 3] !{} =
     let log_evidence = logsumexp_over(log_joint, score -> score)
     return map(log_joint, score -> exp(score - log_evidence))
+```
+
+```qvr example
+expect normalize([0.0, 0.0, 0.0]) == [1/3, 1/3, 1/3] within 1e-12
 ```
 
 `length(xs)` returns the leading extent as an `Int`. An extent bound by a static binder is an index
@@ -138,6 +154,12 @@ and every QIEC tensor has a fixed shape, so typing the result would need a lengt
 existentially or a ragged tensor type. A Boolean mask with a reduction keeps the original shape and
 expresses the same computation. The eager PyTorch expression evaluator accepts `filter` outside
 the checked surface.
+
+<!-- compile: refused "qiec-collection:filter:dynamic-shape" -->
+```qvr
+define positives(xs : Real[Fin 3]) : Real[Fin 3] !{} =
+    return filter(xs, x -> x > 0.0)
+```
 
 ## Diagnostics and target support
 

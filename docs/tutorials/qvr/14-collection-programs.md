@@ -99,4 +99,4 @@ A potential worry is that a grid of three points is too small for a serious anal
 
 ## Next
 
-The [collection reference](../../reference/qvr/collection-expressions.md) gives the shape restrictions and the target support of each collection operation. [Chapter 4](04-marginalize.md) treats the related case in which `marginalize` sums a finite latent variable out inside a probabilistic program.
+The [collection reference](../../reference/qvr/collection-expressions.qvr.md) gives the shape restrictions and the target support of each collection operation. [Chapter 4](04-marginalize.md) treats the related case in which `marginalize` sums a finite latent variable out inside a probabilistic program.

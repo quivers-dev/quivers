@@ -268,7 +268,7 @@ fiber over a group is the set of rows in that group. The `via=` option of a grou
 
 Pure collection expressions such as `map` stay on the right of `=`. An effectful `traverse` is
 computation syntax, stays on the right of `<-`, and joins the called computation's effects to the
-program's row ([finite collection expressions](collection-expressions.md)).
+program's row ([finite collection expressions](collection-expressions.qvr.md)).
 
 ## Fixed and conditional families
 

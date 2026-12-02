@@ -121,7 +121,7 @@ A case branch cannot change `A`. It can learn `n`: matching `Nil` proves that th
 matching `Cons[m]` proves that it is `S(m)`. A constructor's fields precede `->`, and a nullary
 constructor has none. The [declaration form of a computation](computations.md#declaration-form)
 shows how static arguments are received, and the
-[finite collection operations](collection-expressions.md#operation-reference) use the extents they
+[finite collection operations](collection-expressions.qvr.md#operation-reference) use the extents they
 fix to compute result shapes.
 
 Family names and constructor names live in separate namespaces. A constructor is an ordinary
@@ -445,7 +445,7 @@ of fixed shape `map`, `fold`, `length`, and `logsumexp_over`.
 | `layer_norm(v)`, `rms_norm(v)` | normalize each row along the last axis, with an optional real `eps` |
 
 `traverse` is computation syntax, not a pure value. The collection forms and their restrictions
-are specified in [Finite collection expressions](collection-expressions.md), and every primitive is
+are specified in [Finite collection expressions](collection-expressions.qvr.md), and every primitive is
 listed in the
 [let-expression guide](../../guides/dsl-programs-and-lets.md#checked-primitive-reference).
 Integer division and remainder truncate toward zero on every target. An operation with an `Int`

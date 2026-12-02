@@ -1259,7 +1259,7 @@ $k(x_0), \ldots, k(x_{n-1})$ in that order, each extending the context with its 
 followed by the deterministic kernel that returns $(b_0, \ldots, b_{n-1})$. This is the traversal of an applicative
 functor over a list [@mcbride2008applicative]. The elaborator expands it into calls and draws in
 source order, so the callee's effects join the enclosing row and each call has its own site
-addresses. The [collection reference](../reference/qvr/collection-expressions.md) gives the
+addresses. The [collection reference](../reference/qvr/collection-expressions.qvr.md) gives the
 restrictions on the form.
 
 #### 2.3.3 Calls of morphisms and other declarations
