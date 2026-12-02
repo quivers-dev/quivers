@@ -27,12 +27,14 @@ their nonlinearity.
 The hidden widths come either from the option's arguments or from
 `hidden_dim`, one width per hidden layer:
 
-<!-- compile: false -->
 ```qvr
-morphism f : X -> Y [param_source=mlp] ~ Normal                      # (64, 64)
-morphism f : X -> Y [param_source=mlp(64, 32)] ~ Normal              # (64, 32)
-morphism f : X -> Y [param_source=mlp, hidden_dim=[64, 32]] ~ Normal # (64, 32)
-morphism f : X -> Y [param_source=mlp, hidden_dim=64] ~ Normal       # (64,)
+object X : Real 3
+object Y : Real 2
+
+morphism f1 : X -> Y [param_source=mlp] ~ Normal                      # (64, 64)
+morphism f2 : X -> Y [param_source=mlp(64, 32)] ~ Normal              # (64, 32)
+morphism f3 : X -> Y [param_source=mlp, hidden_dim=[64, 32]] ~ Normal # (64, 32)
+morphism f4 : X -> Y [param_source=mlp, hidden_dim=64] ~ Normal       # (64,)
 ```
 
 A width given to a source with no hidden layers to apply it to is an
