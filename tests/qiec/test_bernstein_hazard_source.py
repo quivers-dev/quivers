@@ -74,12 +74,14 @@ export survival
     torch.testing.assert_close(actual, expected, rtol=1e-6, atol=1e-7)
 
 
-@pytest.mark.parametrize("shape,valid", [("[2,4]", True), ("[3,3]", False)])
+@pytest.mark.parametrize(
+    "shape,valid", [("[Fin 2, Fin 4]", True), ("[Fin 3, Fin 3]", False)]
+)
 def test_control_width_is_free_but_segment_count_must_match_boundaries(shape, valid):
     source = (
         SOURCE.replace("[n:Nat,s:Nat,k:Nat]", "[n:Nat]")
         .replace("nat_add(s,1)", "3")
-        .replace("[s,k]", shape)
+        .replace("[Fin s, Fin k]", shape)
     )
     if valid:
         Compiler(parse(source)).qiec_module

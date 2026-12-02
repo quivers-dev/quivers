@@ -250,7 +250,7 @@ export model
 """
     Compiler(parse(source)).qiec_module
     with pytest.raises(QiecDiagnosticError, match="extent"):
-        Compiler(parse(source.replace("[d,d]", "[d,nat_add(d,1)]"))).qiec_module
+        Compiler(parse(source.replace("[Fin d, Fin d]", "[Fin d, Fin nat_add(d,1)]"))).qiec_module
 
 
 @pytest.mark.parametrize("extent", [True, 2.5, -1])

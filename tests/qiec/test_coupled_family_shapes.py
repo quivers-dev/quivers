@@ -143,7 +143,7 @@ def test_ordinary_computation_uses_the_same_affine_sample_signature():
 """
     Compiler(parse(source)).qiec_module
     with pytest.raises(QiecDiagnosticError, match="returns.*nat_add.*expected"):
-        Compiler(parse(source.replace("[nat_add(d,1)]", "[d]"))).qiec_module
+        Compiler(parse(source.replace("[Fin nat_add(d,1)]", "[Fin d]"))).qiec_module
 
 
 def test_fractional_joint_solutions_are_refused(coupled_family, monkeypatch):

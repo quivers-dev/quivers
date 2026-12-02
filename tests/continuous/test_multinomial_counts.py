@@ -503,7 +503,7 @@ def test_literal_vector_real_parameters_survive_integer_program_domain(family):
     counts = (
         "total_count=5," if family in ("Multinomial", "DirichletMultinomial") else ""
     )
-    event = "" if family == "Categorical" else ",Category"
+    event = "" if family == "Categorical" else ", Fin Category"
     axes = "" if family == "Categorical" else " [over=Category]"
     element = "Real" if family == "Dirichlet" else "Int"
     source = f"""object Row : FinSet 2
