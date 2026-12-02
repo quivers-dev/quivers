@@ -20,65 +20,115 @@ quivers, which has indexed families, effect rows, and effect handlers.
 
 ## Pages
 
-1. **[Setting and notation](setting.md):** the categories, kernels, and monads in which phrases
-   are interpreted, and the notation the other pages use.
-2. **[Semirings, t-norms, and change of base](algebras.md):** the operations that weight
+The pages are grouped into chapters. [Setting and notation](setting.md) comes first, since every
+other page uses its definitions.
+
+### Foundations
+
+1. **[Semirings, t-norms, and change of base](algebras.md):** the operations that weight
    composition, the built-in instances of `Algebra`, and maps between them.
-3. **[Composition rules](composition-rules.md):** the levels of laws a composition rule may
+2. **[Composition rules](composition-rules.md):** the levels of laws a composition rule may
    claim, rules declared in QVR, einsum contractions, and morphism transformations.
-4. **[Types and spaces](types-and-spaces.md):** finite sets and standard Borel spaces as the
+3. **[Types and spaces](types-and-spaces.md):** finite sets and standard Borel spaces as the
    denotations of object and space expressions.
-5. **[Morphisms](morphisms.md):** weighted relations, stochastic matrices, and Markov kernels,
+4. **[Morphisms](morphisms.md):** weighted relations, stochastic matrices, and Markov kernels,
    with their composition, tensor product, and marginalization.
-6. **[Expressions](expressions.md):** the expression combinators (`>>`, `@`, `.marginalize`,
+5. **[Expressions](expressions.md):** the expression combinators (`>>`, `@`, `.marginalize`,
    `fan`, `repeat`, `stack`, `scan`, the parser combinators, and others).
-7. **[Programs as kernels](programs.md):** static and runtime parameter telescopes, `program` blocks and their steps (`sample`,
-   `observe`, `let`, `score`, `marginalize`, `return`) as kernels into probability and
-   s-finite measures.
-8. **[Weighted deduction](grammar.md):** `deduction` declarations as weighted deduction systems,
-   their chart denotation, and the conditions under which agenda evaluation computes it.
-9. **[Categorial types, rules, schemas, and bundles](schemas.md):** syntactic categories,
-   rule declarations, rule schemata, and bundles of rules.
-10. **[Tree and graph autoencoders](structural.md):** `syntax` declarations as second-order binding
-    signatures, encoders as folds over terms, decoders as kernels into terms, and losses; with
-    **[Equations and normalization](equations.md)**, the equational theory of a syntax and its
-    decision procedures, and **[Judgments](judgments.md)**, moded relations over its terms.
-11. **[Effects and type classes](effects.md):** the type classes of `quivers.monadic`, algebraic
-    effects and handlers, and how a parser lifts rules into a type class.
-12. **[The program-shape protocol](program-theory.md):** the panproto schema extracted from a
-    compiled module, and what equality of such schemas does and does not show.
-13. **[Typing and checking](typing.md):** the source checker and the QIEC checker, with the
+6. **[Programs as kernels](programs.md):** static and runtime parameter telescopes, `program`
+   blocks and their steps (`sample`, `observe`, `let`, `score`, `marginalize`, `return`) as kernels
+   into probability and s-finite measures.
+7. **[Effects and type classes](effects.md):** the type classes of `quivers.monadic`, algebraic
+   effects and handlers, and how a parser lifts rules into a type class.
+8. **[Rows and functions](rows-and-functions.md):** records, variants, row polymorphism, function
+   values, and their elimination before code generation.
+9. **[Finite axes](finite-axes.md):** tensors indexed by finite types, tabulation, selection, and
+   reduction.
+10. **[Typing and checking](typing.md):** the source checker and the QIEC checker, with the
     judgments each enforces.
-14. **[Implementation correspondence and limits](adequacy.md):** which equations the runtime
-    realizes directly, which tests exercise them, and where the implementation is approximate.
-15. **[Transpilation architecture](transpile-architecture.md):** the pipeline from a compiled
-    module to source text for another probabilistic programming language.
-16. **[Transpilation correctness](transpile-correctness/index.md):** the correctness criterion
-    for each target and the evidence for it, with one page per target:
-    [Stan](transpile-correctness/stan.md), [NumPyro](transpile-correctness/numpyro.md),
-    [Pyro](transpile-correctness/pyro.md), [PyMC](transpile-correctness/pymc.md),
-    [Edward2](transpile-correctness/edward2.md), [Turing.jl](transpile-correctness/turing.md),
-    [Gen.jl](transpile-correctness/gen.md), [Church](transpile-correctness/church.md),
-    [WebPPL](transpile-correctness/webppl.md), [BUGS](transpile-correctness/bugs.md), and
-    [JAGS](transpile-correctness/jags.md).
-17. **[Tests and exact evaluation](testing.md):** what a `test`, `property`, or `example` means,
-    the exact rational number domain of the reference machine, generation and shrinking, and what
-    a mutation run establishes.
-18. **[Theories, views, and models](theories.md):** presentations composed by colimit over
-    theories shared by origin, views and their obligations, models with their reducts and free
-    extensions, and the classification of an inclusion as definitional, conservative, or neither.
-19. **[Typed holes](typed-holes.md):** the core hole term and its typing rule, bidirectional
-    goals, rigid type holes, evaluation around holes with hole closures, fill and resume, and why
-    every export path refuses a module with holes.
-20. **[Packages and dependency lenses](packages.md):** builds by minimal version selection and
-    their explanations, what a lockfile pins, the interface of a package version and the version a
-    change requires, and the dependency lens that migrates dependents without changing what they
-    mean.
-21. **[Composable deductions and rule schemata](composable-deductions.md):** a deduction
-    composed from signatures and lexicon modules as the colimit of its parts by origin, schema
-    instantiation as a sum of instances, shared weights as a reindexing, generic code over the
-    items of any extension, copaired folds and their naturality along an inclusion, and the
-    classification of an extension as conservative or not.
+11. **[The program-shape protocol](program-theory.md):** the panproto schema extracted from a
+    compiled module, and what equality of such schemas does and does not show.
+
+### Deduction
+
+1. **[Weighted deduction](grammar.md):** `deduction` declarations as weighted deduction systems,
+   their chart denotation, and the conditions under which agenda evaluation computes it.
+2. **[Categorial types, rules, schemas, and bundles](schemas.md):** syntactic categories, rule
+   declarations, rule schemata, and bundles of rules.
+3. **[Composable deductions and rule schemata](composable-deductions.md):** a deduction composed
+   from signatures and lexicon modules as the colimit of its parts by origin, schema instantiation,
+   shared weights, generic code over the items of any extension, copaired folds and their
+   naturality, and the classification of an extension.
+4. **[Lexicons](lexical-entries.md):** polymorphic entries, category sets, lazy instantiation,
+   typed meanings, lexical rules, and refinements as ornaments.
+
+### Object languages
+
+1. **[Object languages](object-languages.md):** how a binding signature, its equational theory,
+   its judgments, its notations, and its derived instances form one object language, and where
+   each layer runs.
+2. **[Tree and graph autoencoders](structural.md):** `syntax` declarations as second-order binding
+   signatures, encoders as folds over terms, decoders as kernels into terms, and losses.
+3. **[Equations and normalization](equations.md):** the equational theory of a syntax, checked
+   rewriting with its termination and confluence checks, normalization by evaluation, and equality
+   saturation.
+4. **[Judgments](judgments.md):** moded relations over a syntax's terms, as checkers, inferencers,
+   charts, and static checks of a lexicon.
+5. **[Notation and quotation](notation.md):** productions, reading against a precedence graph,
+   hygiene, printing, and code quotations.
+6. **[The meta phase and deriving](meta.md):** the phase distinction, static assertions, splices,
+   and derived instances computed from family descriptions.
+
+### The module calculus
+
+1. **[The module calculus](module-calculus.md):** the module layer as a calculus interpreted away
+   before code generation: identities, elaboration with existentials, applicative and generative
+   application, sealing, static interpretation, and composition by origin.
+2. **[Modules and static interpretation](modules.md):** module identities, interfaces, scopes, and
+   the flat program.
+3. **[Signatures, functors, and their static interpretation](functors.md):** signatures as
+   existentials, matching as a coercion, the checking and run-time programs, and their soundness.
+4. **[Linking and sites](linking.md):** package holes, linked identities, well-founded recursive
+   links, site addresses and identities, sharing, and the injective target spelling.
+5. **[Packages and dependency lenses](packages.md):** builds by minimal version selection, what a
+   lockfile pins, the version an interface change requires, and dependency lenses.
+6. **[Content identity](content-identity.md):** the alpha-invariant content hash of every checked
+   declaration, and what it keys.
+
+### Theories
+
+1. **[Theories, views, and models](theories.md):** presentations composed by colimit over theories
+   shared by origin, views and their obligations, models with their reducts and free extensions,
+   the satisfaction condition, dependent sorts, and the classification of an inclusion.
+2. **[Semirings as theory parameters](semirings.md):** the semiring theories, instances and their
+   laws, deductions generic over an instance, convergence, and the free instance.
+
+### Tests, holes, and experiments
+
+1. **[Tests and exact evaluation](testing.md):** what a `test`, `property`, or `example` means,
+   the exact rational number domain of the reference machine, generation and shrinking, and what a
+   mutation run establishes.
+2. **[Typed holes](typed-holes.md):** the core hole term and its typing rule, evaluation around
+   holes, fill and resume, and why every export path refuses a module with holes.
+3. **[Experiments](experiments.md):** resolution, point hashes, data integrity, caching, provenance,
+   and reference checks.
+4. **[Literate modules](literate-modules.md):** tangling, examples, prose references, and woven
+   results.
+
+### Implementation
+
+1. **[Implementation correspondence and limits](adequacy.md):** which equations the runtime
+   realizes directly, which tests exercise them, and where the implementation is approximate.
+2. **[Transpilation architecture](transpile-architecture.md):** the pipeline from a compiled
+   module to source text for another probabilistic programming language.
+3. **[Transpilation correctness](transpile-correctness/index.md):** the correctness criterion for
+   each target and the evidence for it, with one page per target:
+   [Stan](transpile-correctness/stan.md), [NumPyro](transpile-correctness/numpyro.md),
+   [Pyro](transpile-correctness/pyro.md), [PyMC](transpile-correctness/pymc.md),
+   [Edward2](transpile-correctness/edward2.md), [Turing.jl](transpile-correctness/turing.md),
+   [Gen.jl](transpile-correctness/gen.md), [Church](transpile-correctness/church.md),
+   [WebPPL](transpile-correctness/webppl.md), [BUGS](transpile-correctness/bugs.md), and
+   [JAGS](transpile-correctness/jags.md).
 
 ## Declaration syntax
 

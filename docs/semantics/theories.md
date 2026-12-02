@@ -51,12 +51,12 @@ A law's variables are not declared: panproto infers each variable's sort
 from the positions it occurs in. A law in which a variable's sort
 arguments are not determined by its sides, such as
 $\mathrm{comp}(\mathrm{id}(a), f) = f$, needs an equation context
-$f : \mathrm{Hom}(a, b) \vdash \ldots$, which panproto does not provide
-yet (panproto/panproto#438); the composition refuses such a law and says
-so. Operations that bind variables are not part of a generalized
-algebraic theory and wait for binding operations in panproto's signatures
-(panproto/panproto#432); the theories of [binding signatures](equations.md)
-are checked by their own rewriting machinery.
+$f : \mathrm{Hom}(a, b) \vdash \ldots$, which panproto's theories do not
+have; the composition refuses such a law and says so. Operations that bind
+variables are not part of a generalized algebraic theory, and panproto's
+signatures have no binding operations; the theories of
+[binding signatures](equations.md) are checked by their own rewriting
+machinery ([object languages](object-languages.md)).
 
 Every symbol and every law of a presentation has an *origin*: the theory
 declaration, or the theory expression, that declares it. A presentation is
@@ -138,9 +138,7 @@ whether $\sigma(l) = \sigma(r)$ is derivable in $T$
 [@goguen1992institutions]. Derivability is undecidable, and the check is
 sound and incomplete: it never accepts an image it cannot derive.
 
-Each equation of $S$ is an *obligation*, which records the law status of
-the indexed rule presentations: whether the law is established, numerically
-checked, or assumed.
+Each equation of $S$ is an *obligation*, with one of two statuses:
 
 * **established**: panproto derives the image, and the view keeps the
   derivation as a witness;
@@ -193,9 +191,9 @@ A model of a theory with dependent sorts interprets $\mathrm{Hom}$ by a
 family of sets $M_{\mathrm{Hom}}(x, y)$ indexed by the elements of the
 parameters' carriers, and its laws hold at every *well-typed* assignment.
 Checking one needs the equation contexts above and models whose elements
-carry their sort arguments (panproto/panproto#439), so a `model` of a
-theory with a dependent sort or an implicit input is refused, naming both
-panproto issues. For the same reason the reduct and the free extension are
+carry their sort arguments, which panproto's models do not, so a `model`
+of a theory with a dependent sort or an implicit input is refused with that
+reason. For the same reason the reduct and the free extension are
 taken only between theories whose sorts take no parameters; panproto
 computes $\Sigma$, and its right adjoint $\Pi$, for those theories only.
 
@@ -247,6 +245,37 @@ Anything else is *undetermined*. An inclusion may declare
 checker refutes it, recorded as assumed when it adds `assumed`, and refused
 otherwise.
 
+## Theories elsewhere in the language
+
+Three other declarations state theories, and each is read through the
+constructions above rather than by a mechanism of its own.
+
+1. **Signatures with laws.** The `equations` block of a module signature
+   (`signature S`) presents a theory whose sorts are the signature's
+   abstract families and whose operations are its computations between
+   them, with the signature as their origin. A module that matches $S$
+   owes that theory: once the program is compiled, the module is checked as
+   a finite model of it, each sort interpreted by the family that realizes
+   it and each operation by the module's computation, with
+   [`check_instance`][quivers.dsl.theories.check_instance]; a module whose
+   families are not finite owes the laws as assumed
+   ([module calculus §3](module-calculus.md#3-elaboration-with-existentials)).
+   From Python,
+   [`check_instance_view`][quivers.dsl.theories.check_instance_view]
+   checks an instance that is itself a theory as a view from the
+   signature's theory.
+2. **Semiring instances.** `semiring I : T = algebra A on C` is a model of
+   one of the semiring theories of `std.semiring` on a kernel carrier,
+   checked law by law, with a law established only by a decision on a
+   finite carrier or by a proof the algebra claims
+   ([semirings as theory parameters](semirings.md)). A deduction generic
+   over `[S : T]` is generic over the models of $T$, which is what lets one
+   chart computed in the free instance answer for every instance.
+3. **Type classes.** The type classes and arrow classes of
+   [`quivers.monadic`](../api/monadic/theories.md) are panproto theories,
+   each composed by colimit from its parents along their signatures, so a
+   class reached along two parents is included once, as any theory is.
+
 ## Guarantees
 
 * No two symbols are identified unless the diagram relates them; a
@@ -271,10 +300,10 @@ checks them at its lowering boundary and renders the module's computations
 and programs without them.
 
 The limits: a law's variables are typed by inference, so a dependent law
-whose sides do not determine its variables' sorts waits for equation
-contexts (panproto/panproto#438), and a dependent theory has no checked
-models until panproto has fibered models (panproto/panproto#439).
-Operations bind no variables (panproto/panproto#432). A model's carriers
+whose sides do not determine its variables' sorts is refused, since
+panproto's theories have no equation contexts, and a dependent theory has
+no checked models, since panproto's models are not fibered over sort
+arguments. Operations bind no variables. A model's carriers
 are finite, so a theory whose only models are infinite has no model the
 checker can check, and the classification of its extensions rests on the
 syntactic conditions and on the models a bounded search reaches.
