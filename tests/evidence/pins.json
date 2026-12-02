@@ -15,7 +15,7 @@
   "checks/deduction.py": "b3d9f1dd9adbfbb2b97bde54a98f6b61e04185dd9e779e35b51ad08fd385f2a1",
   "checks/equivalence.py": "3d5f7554899480dfdd4673271d4fbb7ba8cffa94b3035bcaac1b191d8078d3f6",
   "checks/evaluator.py": "34f6b120f7f8dc704d97a095ce8a4541f347bcf941c524a7631b23fe0c33bd8a",
-  "checks/machine.py": "0a79c1ca2740a3c1ad04ce2ae486c1ab324a88b440350a9238fd3fc500f52094",
+  "checks/machine.py": "9e5c9c2d152bd066597ff43dbaa85414f0e945a8e8d2fa09621fb419d4f560f8",
   "checks/mixture.py": "9ae5eb147b8de11226f422448b7f351e611ece4e5d7db936423754f6f4792248",
   "checks/partition.py": "c9258a0437a88430e2c96e5ebe2362467721dbf629eac301002c2497e7a85c83",
   "checks/presented.py": "cd5a8669814cfe2226d1e9e6979ef857690ef5342078df596e3d14d3ec1ac70f",
