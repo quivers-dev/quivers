@@ -197,19 +197,21 @@ The compiler checks the number of arguments at each call:
 An error raised inside a called function is re-raised with the file, line, and column
 of the encoder call that reached it.
 
-<!-- compile: false -->
+<!-- compile: cumulative -->
 ```qvr
-program embed : Pixel -> Latent
-    let h = relu(layer_norm(W1 * x))
+object Hidden : Real 64
+
+program embed(x : Real[Fin 64]) : Hidden -> Hidden
+    let h = relu(layer_norm(x))
     return h
 
-encoder C : LF
+encoder C_embed : LF
     dim Term = 64
+    dim Type = 32
     op App(f, x) |-> gelu(embed(f) + embed(x))
 ```
 
-The program `embed` here assumes objects `Pixel` and `Latent` and a parameter `W1`
-declared elsewhere in the module.
+The program `embed` has one named parameter, so each call passes it one vector.
 
 ### Factory form
 
@@ -251,13 +253,20 @@ empty sequence embeds as a learned vector. `heads` must divide `dim`. Every fact
 For sequence signatures, $\mathrm{Seq} = \mathrm{Nil} \mid \mathrm{Cons}(A, \mathrm{Seq})$,
 a `Cons` rule can take one of two extra forms:
 
-<!-- compile: false -->
+<!-- compile: cumulative -->
 ```qvr
-encoder RNN : Seq
+object State : Real 16
+
+morphism gru_step : State * State -> State [role=function, param_source=mlp(16), output=tanh]
+morphism tfm_step : State * State -> State [role=function, param_source=mlp(16), output=tanh]
+
+encoder RNN : Seq0
+    dim Seq = 16
     op Nil |-> 0.0
     op Cons(head, tail) recurrent state |-> gru_step(head, state)
 
-encoder Tfm : Seq
+encoder Tfm : Seq0
+    dim Seq = 16
     op Nil |-> 0.0
     op Cons(head, tail) attention prefix |-> tfm_step(head, prefix)
 ```
@@ -269,7 +278,8 @@ encoder Tfm : Seq
   passed, and the encoder returns the output of the innermost step. Any attention over
   the prefix is computed by the body, and the form itself computes no attention weights.
 
-`gru_step` and `tfm_step` stand for functions the module declares.
+`gru_step` and `tfm_step` are [learned functions](../api/continuous/deterministic.md) of the
+module, each an MLP from a pair of vectors to a vector.
 
 ### Shorthand for graphs {#graph-shaped-sugar}
 
@@ -280,7 +290,7 @@ current vector, and a readout pools the final vectors [@gilmer2017neural]. A gra
 signature declares `vertex_kinds` and `edge_kinds`, and the encoder gives the
 initialization, message, update, and readout functions:
 
-<!-- compile: false -->
+<!-- compile: cumulative -->
 ```qvr
 syntax Mol
     vertex_kinds
@@ -290,11 +300,21 @@ syntax Mol
         bonded : Atom -- Atom
         in_bond : Atom -> Bond
 
+object Vertex : Real 32
+object Message : Real 64
+
+morphism atom_embed : Vertex -> Vertex [role=function, param_source=mlp(32)]
+morphism bond_embed : Vertex -> Vertex [role=function, param_source=mlp(32)]
+morphism mlp_msg : Message -> Vertex [role=function, param_source=mlp(32)]
+morphism mlp_in : Message -> Vertex [role=function, param_source=mlp(32)]
+morphism gru_update_atom : Vertex * Vertex -> Vertex [role=function, param_source=mlp(32), output=tanh]
+morphism gru_update_bond : Vertex * Vertex -> Vertex [role=function, param_source=mlp(32), output=tanh]
+
 encoder GNN : Mol
     iterations 4
 
-    init Atom(a) |-> atom_embed[a]
-    init Bond(b) |-> bond_embed[b]
+    init Atom(a) |-> atom_embed(a)
+    init Bond(b) |-> bond_embed(b)
     message[bonded](src, tgt) |-> mlp_msg([src, tgt])
     message[in_bond](src, tgt) |-> mlp_in([src, tgt])
     update[Atom](self, msgs) |-> gru_update_atom(self, mean(msgs))
@@ -303,8 +323,9 @@ encoder GNN : Mol
 ```
 
 An undirected edge kind (`Atom -- Atom`) sends messages both ways, and a directed one
-(`Atom -> Bond`) only in its declared direction. The embedding tables and MLPs named
-in the bodies stand for declarations elsewhere in the module.
+(`Atom -> Bond`) only in its declared direction. The embeddings, message functions, and
+updates named in the bodies are learned functions of the module, and a message function reads
+the source and target vectors joined into one.
 
 ## Stdlib shapes
 
