@@ -7,7 +7,6 @@ property shrinks to, and the message of every refusal.
 
 from __future__ import annotations
 
-import argparse
 import json
 from pathlib import Path
 import re
@@ -16,6 +15,7 @@ from fractions import Fraction
 import pytest
 
 import quivers.cli.test as cli_test
+from quivers.cli import build_parser
 from quivers.dsl import ParseError, loads, parse
 from quivers.dsl.emit import module_to_source
 from quivers.dsl.ast_nodes.testing import TestDecl
@@ -246,7 +246,10 @@ def test_a_package_reports_every_module_and_its_counts(tmp_path: Path) -> None:
     )
     report = run_paths([package])
     data = report.to_data()
-    assert [Path(module["path"]).name for module in data["modules"]] == [
+    modules = data["modules"]
+    packages = data["packages"]
+    assert isinstance(modules, list) and isinstance(packages, dict)
+    assert [Path(module["path"]).name for module in modules] == [
         "a.qvr",
         "b.qvr",
     ]
@@ -257,31 +260,21 @@ def test_a_package_reports_every_module_and_its_counts(tmp_path: Path) -> None:
         "cached": 0,
         "modules_failed": 0,
     }
-    assert data["packages"][str(package)]["failed"] == 1
+    assert packages[str(package)]["failed"] == 1
     assert data["ok"] is False
 
 
 def test_the_command_line_exit_status_and_json(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    arguments = argparse.Namespace(
-        paths=[str(FIXTURES / "exact_models.qvr")],
-        json=True,
-        no_cache=True,
-        match=None,
-        mutate=False,
-        operators=None,
+    arguments = build_parser().parse_args(
+        ["test", "--json", "--no-cache", str(FIXTURES / "exact_models.qvr")]
     )
     assert cli_test.main(arguments) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["ok"] is True and report["summary"]["passed"] == 9
-    arguments = argparse.Namespace(
-        paths=[str(FIXTURES / "failures.qvr")],
-        json=False,
-        no_cache=True,
-        match="doubling",
-        mutate=False,
-        operators=None,
+    arguments = build_parser().parse_args(
+        ["test", "--no-cache", "--match", "doubling", str(FIXTURES / "failures.qvr")]
     )
     assert cli_test.main(arguments) == 1
     output = capsys.readouterr().out

@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 from pathlib import Path
 
 import pytest
 
 import quivers.cli.test as cli_test
+from quivers.cli import build_parser
 from quivers.dsl import parse
 from quivers.testing.mutation import mutants_of, mutate_module
 
@@ -66,13 +66,8 @@ def test_a_module_without_tests_is_refused(tmp_path: Path) -> None:
 def test_the_command_line_fails_on_a_survivor(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    arguments = argparse.Namespace(
-        paths=[str(FIXTURES / "weak_suite.qvr")],
-        json=True,
-        no_cache=True,
-        match=None,
-        mutate=True,
-        operators=None,
+    arguments = build_parser().parse_args(
+        ["test", "--json", "--no-cache", "--mutate", str(FIXTURES / "weak_suite.qvr")]
     )
     assert cli_test.main(arguments) == 1
     data = json.loads(capsys.readouterr().out)

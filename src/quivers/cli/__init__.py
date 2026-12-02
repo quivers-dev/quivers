@@ -52,6 +52,7 @@ import argparse
 from quivers import __version__
 import importlib
 import sys
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Callable
 
 from quivers.cli.check import CheckDiagnostic, CheckSeverity, check_file, hole_notes
@@ -137,15 +138,14 @@ _COMMAND_MODULES: dict[str, str] = {
 }
 
 
-def main() -> int:
-    """Run the ``qvr`` command line on ``sys.argv``.
+def build_parser() -> argparse.ArgumentParser:
+    """The ``qvr`` command line's parser, every subcommand included.
 
     Returns
     -------
-    int
-        The process exit status of the selected subcommand.
+    argparse.ArgumentParser
+        The parser; its subcommand is ``cmd``.
     """
-
     parser = argparse.ArgumentParser(prog="qvr", description=__doc__)
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {__version__}"
@@ -647,8 +647,24 @@ def main() -> int:
     add_package_parsers(sub)
     add_experiment_parser(sub)
     add_weave_parser(sub)
+    return parser
 
-    args = parser.parse_args()
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the ``qvr`` command line.
+
+    Parameters
+    ----------
+    argv : Sequence[str] | None
+        The arguments after the program name; ``sys.argv``'s when ``None``.
+
+    Returns
+    -------
+    int
+        The process exit status of the selected subcommand.
+    """
+    parser = build_parser()
+    args = parser.parse_args(argv)
     if args.cmd == "check":
         return check_main(
             args.files,
@@ -667,6 +683,7 @@ def main() -> int:
 
 
 __all__ = [
+    "build_parser",
     "main",
     "CheckDiagnostic",
     "CheckSeverity",
