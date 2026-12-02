@@ -147,13 +147,17 @@ def _validate_draw_operations(
             expected = "sample"
         if step.operation != expected:
             raise ModelBindError(step, expected)
-        if step.bindings and not (
-            name in program.lets
-            and _scans(
-                _resolve_to_chain(
-                    name, morphisms=dict(program.morphisms), lets=program.lets
+        if (
+            step.bindings
+            and step.operation == "apply"
+            and not (
+                name in program.lets
+                and _scans(
+                    _resolve_to_chain(
+                        name, morphisms=dict(program.morphisms), lets=program.lets
+                    )
+                    or ()
                 )
-                or ()
             )
         ):
             first = step.bindings[0]
@@ -1687,14 +1691,15 @@ def _refuse_cell_use(step: ProgramStep, programs: dict[str, ProgramDecl]) -> Non
         If the step draws from or calls such a cell other than as the
         cell of a scan.
     """
-    name: str | None = None
     if isinstance(step, SampleStep | ObserveStep):
-        name = step.morphism
+        name, line = step.morphism, step.line
     elif isinstance(step, CallStep):
-        name = step.call.callee
-    cell = programs.get(name) if name is not None else None
+        name, line = step.call.callee, step.line
+    else:
+        return
+    cell = programs.get(name)
     if cell is not None:
-        refuse_standalone_cell(cell, step.line)
+        refuse_standalone_cell(cell, line)
 
 
 def refuse_standalone_cell(cell: ProgramDecl, line: int) -> None:
@@ -1973,6 +1978,7 @@ def _scan_step_program(
                     callee=cell,
                     arguments=(LetExprVar(name=fed), LetExprVar(name=state)),
                 ),
+                forwards_inputs=True,
                 line=original.line,
                 col=original.col,
             )

@@ -23,6 +23,14 @@ from quivers.dsl.ast_nodes import (
     ProgramParam,
     Statement,
 )
+from quivers.dsl.ast_nodes.program_steps import (
+    CallStep,
+    LetStep,
+    MarginalizeStep,
+    ObserveStep,
+    ProgramStep,
+    SampleStep,
+)
 from quivers.dsl.ast_nodes.qiec import (
     QiecPatternBind,
     QiecPatternBinding,
@@ -439,6 +447,9 @@ class DocumentState:
                 )
                 if _binder_has_entered_scope(local, source_line, source_col)
             )
+            visible.extend(
+                _visible_step_locals(owner.draws, source_lines, source_line, source_col)
+            )
         elif isinstance(owner, QiecFamilyDecl):
             visible.extend(
                 local
@@ -716,6 +727,85 @@ def _find_non_qiec_decl_in(
             if nested is not None:
                 return nested
     return None
+
+
+def _step_binder_names(step: ProgramStep) -> tuple[str, ...]:
+    """The names a program step binds.
+
+    Parameters
+    ----------
+    step : ProgramStep
+        The step.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The bound names, in source order; empty for a step that binds
+        none.
+    """
+    if isinstance(step, SampleStep | ObserveStep):
+        return step.vars
+    if isinstance(step, MarginalizeStep):
+        return (step.var,)
+    if isinstance(step, LetStep | CallStep):
+        return (step.name,)
+    return ()
+
+
+def _visible_step_locals(
+    steps: tuple[ProgramStep, ...],
+    source_lines: list[str],
+    source_line: int,
+    source_col: int,
+) -> tuple[QiecLocalBinding, ...]:
+    """Return the program step binders visible at a source position.
+
+    A step's names are in scope from the line after the step, and at
+    their own tokens; a step's right-hand side reads the names bound
+    before it. The binders of a marginalization's scope are visible
+    after them in the same way.
+
+    Parameters
+    ----------
+    steps : tuple[ProgramStep, ...]
+        The program's steps, in source order.
+    source_lines : list[str]
+        The document's lines.
+    source_line : int
+        The 1-based line of the position.
+    source_col : int
+        The 0-based byte column of the position.
+
+    Returns
+    -------
+    tuple[QiecLocalBinding, ...]
+        One binding per visible name, with the line and byte column of
+        its binding token, outermost first.
+    """
+    visible: list[QiecLocalBinding] = []
+    for step in steps:
+        line = getattr(step, "line", 0)
+        if not line or line > len(source_lines):
+            continue
+        encoded = source_lines[line - 1].encode("utf-8")
+        cursor = len(source_lines[line - 1][: getattr(step, "col", 0)].encode("utf-8"))
+        for name in _step_binder_names(step):
+            match = re.compile(
+                rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])".encode()
+            ).search(encoded, cursor)
+            if match is None:
+                continue
+            cursor = match.end()
+            binding = QiecLocalBinding(name=name, line=line, col=match.start())
+            if source_line > line or _position_covers_name(
+                binding, source_line, source_col
+            ):
+                visible.append(binding)
+        if isinstance(step, MarginalizeStep):
+            visible.extend(
+                _visible_step_locals(step.scope, source_lines, source_line, source_col)
+            )
+    return tuple(visible)
 
 
 def _visible_computation_locals(

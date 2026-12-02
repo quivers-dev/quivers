@@ -847,8 +847,10 @@ by family:
 
 A scalar family applied to a vector, `Normal(loc=mu, scale=0.5)` with `mu` a `Real[Fin 3]`,
 uses the argument's axes as the plate and draws one coordinate per entry when sampled. A program
-that calls a program with its domain arguments alone, `let y <- inner(x)`, passes the callee's remaining inputs
-through. Each becomes an input of the caller under the callee's name and role.
+that calls a program with its domain arguments alone, `let y <- inner(x) [W = w]`, binds the callee's
+remaining data inputs and input labels in the call's bracket block. Each is read from the caller's
+name it is bound to, and a label the call leaves unbound is refused. The callee's learned weights
+and tables stay inputs of the caller under the callee's name and role.
 
 #### Scans
 
@@ -894,7 +896,7 @@ The compiled runtime compiles the same expansion for every scan, whatever its ce
 program's `let h = scan(<step>, xs)` becomes a [`Scan`][quivers.continuous.Scan] step over the
 compiled step program, whose call of the cell becomes a [`Call`][quivers.continuous.Call] step. The
 program's encoding runs a scan as a recursive helper computation and a call as the callee's steps
-in a nested frame of the caller. A cell's free names thus read the caller's bindings, and its sites
+in a nested frame of the caller. A cell's input labels thus read the bindings the apply step names, and its sites
 are requests of the same run. A site inside a scan carries the address `"<site>@<n>"`, which a
 Python step computes from the run's occurrence count. Handlers, traces, and conditioning see the
 keys that the reference machine replays, and the two paths score one trajectory identically.

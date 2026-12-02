@@ -427,8 +427,41 @@ it inside the computation, as `standardize` does.
 
 A program may also draw from another program with `let x <- program sub(...)`, or destructure a pair
 with `let (a, b) <- program sub(...)`. The callee's sites are prefixed by the caller's binding: `x$z` on
-the reference machine and `x__z` in rendered targets. A call that passes only the callee's declared
-domain arguments carries the callee's remaining inputs into the caller as parameters.
+the reference machine and `x__z` in rendered targets.
+
+A drawn or called program reads nothing of its caller by spelling. Its input labels are the names
+its steps read without binding them that no declaration declares (a host index `group_idx`, a
+scale), the labels of the programs it draws from or calls and of the scans it applies, and, for a
+call `let y <- sub(a)`, the declared parameters past the ones its arguments supply. The draw or the
+call binds every input label in a bracket block after its arguments, each to a name of the caller's
+scope or to a number, as an apply step binds a scan's labels:
+
+<!-- compile: qiec -->
+```qvr
+object Row : FinSet 4
+object Group : FinSet 2
+object Val : Real 1
+
+program part(tau : Real) : Row -> Val
+    let effect : Group <- sample Normal(loc=0.0, scale=tau)
+    let row_effect = effect[group_idx] * scale
+    return row_effect
+
+program caller : Row -> Val
+    let gain <- sample Normal(loc=1.0, scale=0.1)
+    let a <- program part(0.7) [group_idx = g, scale = gain]
+    observe y : Row <- Normal(loc=a, scale=1.0)
+    return y
+```
+
+A bare label is a pun, so `[group_idx]` is `[group_idx = group_idx]`, and the right side of a
+binding resolves as any name of the caller does: its binding before the step, else a data input of
+the caller under that name (here `g`). An input label the step leaves unbound is refused at check
+time with the label and the step's line, even when the caller binds a name of the same spelling, and
+so is a binding of a name the program does not read, takes as a parameter, or binds itself. Since
+the binding names a binding of the caller where that binding is in scope, renaming it consistently
+keeps every content hash, and binding a label to another name changes them. A call inside a
+computation body passes every parameter as an argument and takes no bracket block.
 
 ### Which calls are fit
 

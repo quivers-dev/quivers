@@ -2168,6 +2168,7 @@ class _ProgramsMixin:
                 index=step.index,
                 mode="sample",
                 axes=step.axes,
+                bindings=step.bindings,
                 line=step.line,
                 col=step.col,
             )
@@ -2284,6 +2285,7 @@ class _ProgramsMixin:
                             args=step.args,
                             is_observed=False,
                             axes=step.axes,
+                            bindings=step.bindings,
                             line=step.line,
                             col=step.col,
                         )
@@ -2891,6 +2893,9 @@ class _ProgramsMixin:
             # Keep the source computation's located refusal before freshening
             # its locals; generated aliases are not names the user can edit.
             self._refuse_computation_calls(tmpl.name, tmpl.draws)
+        # The draw's bindings of the program's input labels: each free name
+        # the program reads is the caller's name or number the draw binds.
+        labels = call_site.bindings if isinstance(call_site, DrawStep) else ()
         if (
             tmpl.value_parameters
             or tmpl.binders
@@ -2926,6 +2931,7 @@ class _ProgramsMixin:
                     arguments[static_count:],
                     bound,
                     static_arguments=arguments[:static_count],
+                    labels=labels,
                 )
                 self._validate_template_static_types(tmpl, bindings, call_site)
                 objects = dict(bindings.objects)
@@ -3007,13 +3013,19 @@ class _ProgramsMixin:
                 actuals[static_count:],
                 {},
                 static_arguments=actuals[:static_count],
+                labels=labels,
             )
         except TemplateError as error:
             raise CompileError(error.message, call_site.line, call_site.col) from error
         self._validate_template_static_types(tmpl, checked_bindings, call_site)
         # Build the parameter-substitution environment.
         type_subst: dict[str, ObjectExpr] = {}
-        value_subst: dict[str, str | int | float] = {}
+        value_subst: dict[str, str | int | float] = {
+            binding.label: binding.value.name
+            if isinstance(binding.value, LetExprVar)
+            else cast(LetExprLiteral, binding.value).value
+            for binding in labels
+        }
         for param, arg in zip(type_params, args):
             if isinstance(param, ObjectParam):
                 # `DrawArgName` carries the identifier text; a bare
@@ -3378,6 +3390,19 @@ class _ProgramsMixin:
                 weights=_rename_observation_weights(step.weights, value_subst, rename),
                 event=_rename_observation_event(step.event, value_subst, rename),
                 axes=step.axes,
+                bindings=tuple(
+                    binding.with_(
+                        value=self._rename_let_expr(
+                            binding.value,
+                            type_subst,
+                            value_subst,
+                            rename,
+                            binding.line,
+                            binding.col,
+                        )
+                    )
+                    for binding in step.bindings
+                ),
                 line=step.line,
                 col=step.col,
             )

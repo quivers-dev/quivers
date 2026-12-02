@@ -1807,6 +1807,16 @@ and the body's denotation is built from the denotations of its steps, and renami
 consistently does not change a denotation. Two calls of one program thus contribute separate
 factors with their own latent variables, as in a hierarchical model.
 
+The body's free names are bound the same way. A name the body reads without binding it, which no
+declaration declares, is an input label $\ell$ of the program, and the call binds each label in a
+bracket block `[ℓ₁ = e₁, ..., ℓₙ = eₙ]`, where each $e_i$ is a name of the caller's scope or a
+number; `[ℓ]` abbreviates `[ℓ = ℓ]`. Inlining substitutes $e_i$ for $\ell_i$ along with the
+arguments, so the body reaches the caller's context only through the substitution: a label the call
+does not bind is refused rather than resolved to a caller binding of the same spelling. The
+substitution argument above thus holds for the caller as well. Renaming a caller binding
+consistently, including the right side $e_i$ that names it, renames a bound variable of the caller
+and leaves its denotation unchanged.
+
 Static substitution recurses through categorical object expressions,
 including constructor dimensions such as `FinSet n` and `Real n`, products,
 [coproducts](https://ncatlab.org/nlab/show/coproduct), slash types, and applied effects. It is not restricted to bare
