@@ -23,8 +23,9 @@ from quivers.dsl.ast_nodes import (
     Statement,
 )
 from quivers.dsl.ast_nodes.deduction_parts import WeightMode
-from quivers.dsl.compiler import Compiler
+from quivers.dsl.compiler import CompileError, Compiler
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
+
 from quivers.dsl import deduction_composition
 from quivers.dsl.modules import interpret_source
 from quivers.stochastic.agenda import DeductionSystem
@@ -245,9 +246,9 @@ deduction G : Word -> Word [start=S, depth=3]
 """A polymorphic "and" in a lexicon module, instantiated at ``S`` and ``Bwd(S, NP)``."""
 
 
-def _lexicon_fitted(mode: WeightMode) -> dict[str, float]:
-    """Every fitted weight of the coordination grammar taking its lexicon weighed."""
-    flat = interpret_source(COORDINATION)
+def _lexicon_fitted(mode: WeightMode, source: str = COORDINATION) -> dict[str, float]:
+    """Every fitted weight of a coordination grammar taking its lexicon weighed."""
+    flat = interpret_source(source)
     statements: list[Statement] = []
     for statement in flat.module.statements:
         if isinstance(statement, DeductionDecl) and statement.lexicons:
@@ -279,3 +280,10 @@ def test_a_polymorphic_entry_shares_one_weight() -> None:
     assert not any("lex_weight" in name for name in fitted)
     (shared,) = [value for name, value in fitted.items() if "lexical__entry" in name]
     assert shared != pytest.approx(0.0)
+
+
+def test_per_instance_weights_are_refused_on_a_lazy_entry() -> None:
+    lazy = COORDINATION.replace("= and_c", "= and_c #[instantiate=lazy]")
+    with pytest.raises(CompileError) as caught:
+        _lexicon_fitted("per instance", lazy)
+    assert "instantiate it bounded" in str(caught.value)

@@ -350,6 +350,14 @@ def instances(
             schema.line,
             schema.col,
         )
+    if apart and mode == "lazy":
+        raise LexicalError(
+            f"{where}: a lazily instantiated entry puts one placeholder item in "
+            "the chart, which carries one weight for all of the entry's "
+            "instances; instantiate it bounded to give each instance its own",
+            schema.line,
+            schema.col,
+        )
     bound = _number(schema.options, "bound", where, schema.line, schema.col)
     choices: list[tuple[Term, ...]] = []
     for binder in schema.binders:
