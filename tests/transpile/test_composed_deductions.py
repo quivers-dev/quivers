@@ -4,7 +4,8 @@ A deduction composed from signatures and lexicon modules, and one whose
 rules are schema instances, transpile on each target exactly as their
 monolithic, hand-written forms do: each target renders both to the same
 bytes or refuses both with the same message, derived from the capability
-it lacks (the program performs on the deduction's ``Param`` instance).
+it lacks (the program's chart runs the deduction's generated search entry,
+which no target has a runtime for).
 """
 
 from __future__ import annotations
@@ -44,8 +45,8 @@ def test_a_composed_deduction_transpiles_as_the_monolithic_one(target: str) -> N
     assert composed == _outcome(MONOLITHIC + program, target)
     kind, message = composed
     assert kind == "refused"
-    assert "performs on a `Param` instance" in message
-    assert "carries only the canonical `Random` and `Score` requests" in message
+    assert "QIEC computation `CCG.run` is a deduction's entry" in message
+    assert "has no runtime for that search" in message
 
 
 @pytest.mark.parametrize("target", available_targets())
