@@ -1137,7 +1137,7 @@ Optional doc comment lines if the decl had `#!` doc-comment lines above it.
 
 **QVR source**
 
-<!-- compile: false -->
+<!-- compile: false, because a hover pane shows the one declaration under the cursor, a morphism cut from its module, and the objects Alpha and Beta it names are declared elsewhere in that module -->
 ```qvr
 morphism f : Alpha -> Beta [role=parameter]
 ```
