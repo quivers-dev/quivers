@@ -63,9 +63,14 @@ def test_the_package_tests_pass_with_the_output_the_page_shows() -> None:
     marker = "qvr test fragment/grammar.qvr\n```\n"
     shown = _FENCE.search(text, text.index(marker) + len(marker))
     assert shown is not None
-    lines = shown.group(2).splitlines()
-    assert lines[-1] == (
+    source = _file_blocks()["fragment/grammar.qvr"]
+    declared = [
+        f"ok    fragment/grammar.qvr:{number} test '{match.group(1)}'"
+        for number, line in enumerate(source.splitlines(), start=1)
+        if (match := re.match(r'^test "([^"]+)"', line))
+    ]
+    assert shown.group(2).splitlines() == [
+        *declared,
         f"{counts['passed']} passed (0 cached), 0 failed, 0 errors, "
-        "0 modules failed to load"
-    )
-    assert len(lines) == counts["passed"] + 1
+        "0 modules failed to load",
+    ]

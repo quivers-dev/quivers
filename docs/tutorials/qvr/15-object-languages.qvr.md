@@ -280,11 +280,11 @@ qvr test docs/tutorials/qvr/15-object-languages.qvr.md
 ```
 
 ```text
-ok    docs/tutorials/qvr/15-object-languages.qvr.md:91 test 'an applied identity is its argument'
-ok    docs/tutorials/qvr/15-object-languages.qvr.md:94 test 'a projection of a pair is its component'
-ok    docs/tutorials/qvr/15-object-languages.qvr.md:257 test 'S K K normalizes to the identity'
-ok    docs/tutorials/qvr/15-object-languages.qvr.md:260 test 'a let and a projection compute'
-ok    docs/tutorials/qvr/15-object-languages.qvr.md:264 test 'combinators print by constructor and terms by notation'
+ok    docs/tutorials/qvr/15-object-languages.qvr.md:93 test 'an applied identity is its argument'
+ok    docs/tutorials/qvr/15-object-languages.qvr.md:96 test 'a projection of a pair is its component'
+ok    docs/tutorials/qvr/15-object-languages.qvr.md:260 test 'S K K normalizes to the identity'
+ok    docs/tutorials/qvr/15-object-languages.qvr.md:263 test 'a let and a projection compute'
+ok    docs/tutorials/qvr/15-object-languages.qvr.md:267 test 'combinators print by constructor and terms by notation'
 5 passed (0 cached), 0 failed, 0 errors, 0 modules failed to load
 ```
 
