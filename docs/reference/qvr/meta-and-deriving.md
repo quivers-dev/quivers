@@ -186,10 +186,10 @@ module that needs them.
 | `Ord` | `F.ord(x, y) : Int` | -1, 0, or 1: constructors in declaration order, then fields from left to right; also `F.constructor_index(x)` |
 | `Hash` | `F.hash(x) : Int` | the constructor's position, then each field's hash folded in as `h * 31 + field` modulo 2147483647 |
 | `Show` | `F.show(x) : String` | the constructor's declared name, followed by its fields in parentheses |
-| `Fold` | `F.fold[.., R](algebra0, ..., x) : R` | the catamorphism: one function per constructor, from its fields with each recursive field replaced by `R` |
+| `Fold` | `F.fold[.., R](algebra0, ..., x) : R` | the [catamorphism](https://en.wikipedia.org/wiki/Catamorphism): one function per constructor, from its fields with each recursive field replaced by `R` |
 | `Map` | `F.map[.., A, A_to](f, x)` | applies `f` to every field of the last type parameter's type |
 | `Traverse` | `F.traverse(f, x) !{\| rho}` | maps with an effectful `f`, running it on the fields in order |
-| `Quote[T via q]` | `F.quote(x) : T` | the fold the signature morphism `q` induces into `T` |
+| `Quote[T via q]` | `F.quote(x) : T` | the fold the [signature morphism](#quote) `q` induces into `T` |
 | `Include[T via q]` | `F.include(x) : T` | the same fold, named `include`, for an inclusion into another family |
 | `Arbitrary` | `F.arbitrary(size, seed) : F * Int` | a value at most `size` constructors deep, drawn from a Lehmer generator, and the generator's next state |
 
@@ -217,10 +217,11 @@ returning a `Morph`: for each constructor of the family, a term of `T` over the 
 names. The derived `F.quote` is the unique fold the morphism induces: a recursive field stands for
 its own reification and every other field for itself. A morphism without a clause for some
 constructor, or with a clause for a constructor of another family, is refused. Reading a chart item
-of a deduction back into a user term type is the typical use:
+of a deduction back into a user term type is the typical use, as in the reifying grammar of
+[`std.grammar.ccg`](../stdlib/grammar/ccg.qvr.md):
 
 ```text
-deduction CCG : Word -> Word [semiring=LogProb, start=S] deriving (Quote[Category via ccg_quote])
+deduction Grammar : Word -> Word [start=S, depth=6] deriving (Quote[C.Category via english])
 ```
 
 When one deduction extends another, its item family includes the core's. Deriving

@@ -36,7 +36,7 @@ Each argument of a constructor is one of:
 | `(x : V : l).S` | a bound variable annotated by the earlier labeled argument `l` |
 
 The binding arity is per argument, so `Let` binds `x` in its second argument only. Bound variable
-names are display names: terms are stored with de Bruijn indices, so alpha-equivalent terms are
+names are display names: terms are stored with [de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index), so alpha-equivalent terms are
 equal. A constructor with no arguments is written `C : -> S`. The `sorts` block gives each sort the
 kind `object`, `data` (with an optional vocabulary `[vocab=["a", "b"]]`), or `index`.
 
@@ -134,10 +134,10 @@ The block's options are:
 | --- | --- | --- |
 | `strategy` | `innermost` (default), `outermost`, `nodewise` | where rewriting contracts first |
 | `cost` | `size`, `depth` | the extraction cost for laws decided by equality saturation |
-| `typing` | a judgment name | the typing judgment that eta, surjective pairing, and monad laws are normalized over |
+| `typing` | a judgment name | the typing judgment that eta, surjective pairing, and [monad](https://ncatlab.org/nlab/show/monad) laws are normalized over |
 
 At compile time the rules are checked: their termination is proved by a recursive path order or
-assumed, every critical pair must join, and a law is routed to normalization by evaluation or to
+assumed, every critical pair must join, and a law is routed to [normalization by evaluation](https://en.wikipedia.org/wiki/Normalisation_by_evaluation) or to
 equality saturation by its shape
 ([Equations and normalization](../../semantics/equations.md)). A failure is reported at the
 syntax or the equation, naming the rule and, for a critical pair, the peak and the two normal forms.

@@ -60,7 +60,7 @@ deduction CCG : Term -> Term [start=S, depth=6]
 `CCG` is the deduction whose atoms are those of its signatures, then of its lexicon modules, then
 its own; whose rules are those of its signatures, then its own; and whose lexicon is the entries
 of its lexicon modules in the order they are named, then its own inline entries. It keeps its own
-header: its options, its semiring, and its `deriving` clause. A signature's body takes `atoms`,
+header: its options, its [semiring](semirings.md), and its `deriving` clause. A signature's body takes `atoms`,
 `binders`, `rule`, `rules`, and `extends` lines; a lexicon block in it does not parse. A lexicon
 module's `atoms` line declares the logical-form constants it introduces.
 
