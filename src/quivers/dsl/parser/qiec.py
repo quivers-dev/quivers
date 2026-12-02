@@ -1850,6 +1850,31 @@ def _walk_request(t: _Tree, vid: str) -> QiecEffectRequest:
     )
 
 
+def _walk_call_computation(t: _Tree, vid: str) -> QiecCallComputation:
+    """Walk a call's callee and arguments, leaving its bracket block to the caller.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The ``qiec_call_computation`` vertex.
+
+    Returns
+    -------
+    QiecCallComputation
+        The call.
+    """
+    line, col = t.line_col(vid)
+    return QiecCallComputation(
+        callee=_field_text(t, vid, "callee"),
+        static_arguments=_walk_static_arguments(t, vid, "static_arguments"),
+        arguments=tuple(_walk_value(t, child) for child in t.fields(vid, "arguments")),
+        line=line,
+        col=col,
+    )
+
+
 def _walk_computation(t: _Tree, vid: str) -> QiecComputation:
     line, col = t.line_col(vid)
     kind = t.kind(vid)
@@ -1945,15 +1970,13 @@ def _walk_computation(t: _Tree, vid: str) -> QiecComputation:
             col=col,
         )
     if kind == "qiec_call_computation":
-        return QiecCallComputation(
-            callee=_field_text(t, vid, "callee"),
-            static_arguments=_walk_static_arguments(t, vid, "static_arguments"),
-            arguments=tuple(
-                _walk_value(t, child) for child in t.fields(vid, "arguments")
-            ),
-            line=line,
-            col=col,
-        )
+        if t.field(vid, "bindings") is not None:
+            raise ParseError(
+                f"line {line}, column {col}: a call in a computation passes every "
+                "parameter as an argument; a bracket block binds a called "
+                "program's input labels only at a `let` step of a program"
+            )
+        return _walk_call_computation(t, vid)
     if kind == "qiec_resume_computation":
         value_vid = t.field(vid, "value")
         return QiecResumeComputation(

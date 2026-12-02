@@ -1140,11 +1140,15 @@ module.exports = grammar({
      * effect request, which is qualified by an instance, and it sits in
      * computation position, where a constructor application (a value)
      * cannot. The value parentheses are required even when empty, so a
-     * nullary call is not read as a bare variable. */
+     * nullary call is not read as a bare variable. At a program's `let`
+     * step, a bracket block after the arguments binds the called program's
+     * input labels (``let y <- p(a) [W = w, q]``); a call inside a
+     * computation passes every parameter as an argument. */
     qiec_call_computation: $ => seq(
       field('callee', $.identifier),
       optional($._qiec_static_arguments),
       $._qiec_arguments,
+      optional(field('bindings', $.option_block)),
       $._newline,
     ),
 

@@ -1245,7 +1245,7 @@ def _emit_draw_head(
 
 
 def _emit_apply_bindings(bindings: tuple[ApplyBinding, ...]) -> str:
-    """Emit an apply step's bracket block of bindings.
+    """Emit the bracket block of bindings of an apply step, a draw, or a call.
 
     Parameters
     ----------
@@ -1323,6 +1323,7 @@ def _emit_program_step(step: ProgramStep, indent: int) -> list[str]:
     if isinstance(step, CallStep):
         return [
             f"{_pad(indent)}let {step.name} <- {_emit_qiec_inline_computation(step.call)}"
+            + _emit_apply_bindings(step.bindings)
         ]
     if isinstance(step, ScoreStep):
         return [f"{_pad(indent)}score {step.name} = {_emit_let_expr(step.value)}"]

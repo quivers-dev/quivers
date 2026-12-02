@@ -13578,6 +13578,16 @@
           }
         ]
       },
+      "bindings": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "option_block",
+            "named": true
+          }
+        ]
+      },
       "callee": {
         "multiple": false,
         "required": true,

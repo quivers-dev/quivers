@@ -10,8 +10,15 @@ decides what the token is:
   parameter, a pattern variable);
 * a **reference** to a name in scope;
 * a **label**, which names nothing in any scope (an option key, a named
-  argument, an effect operation in a handler clause);
+  argument, an effect operation in a handler clause, the input label a
+  binding of an ``apply`` step, a program draw, or a call names);
 * a **module** position of an ``import`` or ``open``.
+
+A pun ``[W]`` in the bracket block of an ``apply`` step, a draw from a
+program, or a call is both: its token is the input label ``W`` of what
+the step runs and a reference to the name ``W`` of the program it is
+written in. It is recorded as a reference marked `Occurrence.pun`, so a
+rename of the referenced name keeps the label by writing ``W = new``.
 
 A reference resolves to the innermost binder of its first segment in
 scope, and otherwise to the module scope: the module's own declarations
@@ -641,6 +648,9 @@ class Occurrence(dx.Model):
         The region node the token belongs to (a module or signature
         body, or a computation with module parameters), ``""`` for the
         file.
+    pun : bool
+        Whether the token is a pun ``[W]`` of a step's bindings: a
+        reference whose spelling is also the label it binds.
     """
 
     start: int
@@ -656,6 +666,7 @@ class Occurrence(dx.Model):
     line: int = 0
     column: int = 0
     region: str = ""
+    pun: bool = False
 
     @property
     def segments(self) -> tuple[str, ...]:
@@ -1266,6 +1277,17 @@ class _Walk:
             "line": line,
             "column": column,
         }
+        if not self.closed_depth and self.is_pun(vid, kind, field):
+            self.occurrences.append(
+                Occurrence(
+                    role="reference",
+                    local=text.split(".")[0] in env,
+                    position="value",
+                    pun=True,
+                    **common,
+                )
+            )
+            return
         if self.closed_depth or (kind, field) in LABEL_POSITIONS:
             self.occurrences.append(Occurrence(role="label", **common))
             return
@@ -1314,6 +1336,43 @@ class _Walk:
         head = text.split(".")[0]
         self.occurrences.append(
             Occurrence(role="reference", local=head in env, position=position, **common)
+        )
+
+    def is_pun(self, vid: str, kind: str, field: str) -> bool:
+        """Whether a token is a pun of a step's bindings.
+
+        The bracket block of an ``apply`` step, of a draw from a program,
+        and of a call binds input labels; an entry without a value binds
+        the label to the name spelled like it.
+
+        Parameters
+        ----------
+        vid : str
+            The token.
+        kind, field : str
+            Its grammar position.
+
+        Returns
+        -------
+        bool
+            ``True`` for the key of a valueless entry of such a block.
+        """
+        if (kind, field) != ("option_entry", "key"):
+            return False
+        entry, _ = self.parents.get(vid, ("", ""))
+        if self.tree.field(entry, "value") is not None:
+            return False
+        block, _ = self.parents.get(entry, ("", ""))
+        owner, edge = self.parents.get(block, ("", ""))
+        owner_kind = self.tree.kind(owner) if owner else ""
+        if owner_kind == "qiec_call_computation":
+            return edge == "bindings"
+        if owner_kind != "sample_step" or edge != "options":
+            return False
+        operation = self.tree.field(owner, "operation")
+        return operation is not None and self.tree.text(operation) in (
+            "apply",
+            "program",
         )
 
     def is_top_level_declaration(self, vid: str) -> bool:
@@ -1417,7 +1476,9 @@ class _Walk:
 
     # -- regions ------------------------------------------------------------
 
-    def region_kind(self, vid: str) -> Literal["module", "signature", "template"] | None:
+    def region_kind(
+        self, vid: str
+    ) -> Literal["module", "signature", "template"] | None:
         """Whether a node opens a region, and which kind."""
         kind = self.tree.kind(vid)
         if kind == "module_decl":
@@ -1476,7 +1537,8 @@ class _Walk:
         body = tuple(
             child
             for edge, child in self.children(vid)
-            if edge in REGION_BODY_FIELDS and self.tree.kind(child) not in _COMMENT_KINDS
+            if edge in REGION_BODY_FIELDS
+            and self.tree.kind(child) not in _COMMENT_KINDS
         )
         wrapper, _ = self.parents.get(vid, ("", ""))
         self.regions.append(

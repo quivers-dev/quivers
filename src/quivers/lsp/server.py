@@ -117,6 +117,7 @@ from quivers.lsp.workspace import (
 )
 from quivers.dsl.modules import ModuleError, Symbol, module_display
 from quivers.dsl.parser import ParseError
+from quivers.dsl.parser.core import file_names, parse_tree
 
 SERVER_NAME = "qvr-lsp"
 """The server name reported to clients and attached to diagnostics."""
@@ -305,7 +306,9 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         )
         if quotation is not None:
             return lsp.Hover(
-                contents=lsp.MarkupContent(kind=lsp.MarkupKind.Markdown, value=quotation)
+                contents=lsp.MarkupContent(
+                    kind=lsp.MarkupKind.Markdown, value=quotation
+                )
             )
         if doc.qiec_module is not None:
             goal = goal_at(
@@ -501,8 +504,23 @@ def build_server(*, target: str | None = None) -> LanguageServer:
             return None
         if _renameable_declaration(doc, name, position) is None:
             return None
+        puns = _binding_tokens(doc.source).puns
         edits = [
-            lsp.TextEdit(range=location.range, new_text=params.new_name)
+            lsp.TextEdit(
+                range=location.range,
+                # A pun names the label it binds and the binding it reads;
+                # the rename keeps the label and changes what it reads.
+                new_text=(
+                    f"{name} = {params.new_name}"
+                    if _byte_offset(
+                        doc.source,
+                        location.range.start.line,
+                        _python_position(doc.source, location.range.start).character,
+                    )
+                    in puns
+                    else params.new_name
+                ),
+            )
             for location in _find_references(
                 doc,
                 name,
@@ -629,7 +647,9 @@ def _notation_location(doc: DocumentState, target: NotationTarget) -> lsp.Locati
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
     start = _wire_position(text, target.line, target.col)
     end = _wire_position(text, target.line, target.col + target.length)
-    return lsp.Location(uri=path.resolve().as_uri(), range=lsp.Range(start=start, end=end))
+    return lsp.Location(
+        uri=path.resolve().as_uri(), range=lsp.Range(start=start, end=end)
+    )
 
 
 def _env_kinds_for(doc: DocumentState) -> dict[str, str]:
@@ -750,7 +770,7 @@ def module_language_hover(
         if resolution is None or resolution.symbol is None:
             return None
         span = workspace.declaration_of(graph, resolution.symbol)
-    except (ModuleError, ParseError, ValueError, OSError):
+    except ModuleError, ParseError, ValueError, OSError:
         return None
     symbol = resolution.symbol
     qualified = f"{module_display(symbol.module)}.{symbol.name}"
@@ -1715,6 +1735,7 @@ def _find_references(
     if selected is None:
         return
     selected_identity = _declaration_identity(selected, name)
+    labels = _binding_tokens(doc.source).labels
     for lineno, source_text in enumerate(doc.source.splitlines()):
         start = 0
         while True:
@@ -1729,9 +1750,11 @@ def _find_references(
                 source_text[idx + len(name)].isalnum()
                 or source_text[idx + len(name)] == "_"
             )
+            # An option key or a binding's label names nothing in scope.
+            is_label = _byte_offset(doc.source, lineno, idx) in labels
             resolved = (
                 doc.find_decl(name, line=lineno, col=idx)
-                if left_ok and right_ok
+                if left_ok and right_ok and not is_label
                 else None
             )
             if (
@@ -1746,6 +1769,75 @@ def _find_references(
                     ),
                 )
             start = idx + len(name)
+
+
+class _BindingTokens(dx.Model):
+    """The option keys and binding puns of a document, by byte offset.
+
+    Attributes
+    ----------
+    labels : frozenset[int]
+        The start of every option key and of every label of a binding
+        written ``label = value``: a name that refers to nothing in scope.
+    puns : frozenset[int]
+        The start of every pun ``[W]`` of the bindings of an ``apply``
+        step, a program draw, or a call: a label that is also a reference.
+    """
+
+    labels: frozenset[int] = frozenset()
+    puns: frozenset[int] = frozenset()
+
+
+def _binding_tokens(source: str) -> _BindingTokens:
+    """Read a document's option keys and binding puns off its name analysis.
+
+    Parameters
+    ----------
+    source : str
+        The document.
+
+    Returns
+    -------
+    _BindingTokens
+        The offsets; none when the document does not parse, where no name
+        of it resolves either.
+    """
+    try:
+        names = file_names(parse_tree(source))
+    except ParseError:
+        return _BindingTokens()
+    return _BindingTokens(
+        labels=frozenset(
+            item.start
+            for item in names.occurrences
+            if item.role == "label"
+            and (item.parent_kind, item.field) == ("option_entry", "key")
+        ),
+        puns=frozenset(item.start for item in names.occurrences if item.pun),
+    )
+
+
+def _byte_offset(source: str, line: int, column: int) -> int:
+    """The byte offset of a 0-based line and character column.
+
+    Parameters
+    ----------
+    source : str
+        The document.
+    line : int
+        The 0-based line.
+    column : int
+        The 0-based character column within the line.
+
+    Returns
+    -------
+    int
+        The offset in the document's UTF-8 encoding.
+    """
+    lines = source.split("\n")
+    before = sum(len(text.encode("utf-8")) + 1 for text in lines[:line])
+    text = lines[line] if line < len(lines) else ""
+    return before + len(text[:column].encode("utf-8"))
 
 
 def _declaration_identity(declaration: object, name: str) -> tuple[object, ...]:
