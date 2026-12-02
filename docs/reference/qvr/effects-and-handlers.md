@@ -400,8 +400,78 @@ An effect interface, its instances, and its handlers are ordinary declarations, 
 export them. A generic module declares the interfaces and instances it performs on, and an
 experiment module exports *handler bundles* for them. Linking the two is installation: the module
 that runs the experiment installs the experiment's handlers on the generic module's instances.
+The four files below are one package. The generic module `discourse` declares the interfaces it
+performs on, exports an instance of each, and judges a sentence by performing on them:
 
-<!-- compile: false -->
+<!-- compile: file discourse.qvr -->
+```qvr
+export family Sentence : Type
+    constructor Fact : Int -> Sentence
+    constructor Not : Sentence -> Sentence
+    constructor And : Sentence * Sentence -> Sentence
+
+export effect World
+    holds : Int -> Bool
+
+export effect Readout
+    report : Bool -> Real
+
+export instance world : World
+export instance readout : Readout
+
+export define truth(s : Sentence) : Bool !{world} =
+    case s motive => Bool
+        Fact(n) =>
+            let b <- perform world.holds(n)
+            return b
+        Not(p) =>
+            let b <- truth(p)
+            return not b
+        And(p, q) =>
+            let b <- truth(p)
+            if b then
+                let c <- truth(q)
+                return c
+            else
+                return false
+
+export define judgment(s : Sentence) : Real !{world, readout} =
+    let b <- truth(s)
+    let r <- perform readout.report(b)
+    return r
+```
+
+Two experiment modules each export a handler for one of those interfaces:
+
+<!-- compile: file boolean_worlds.qvr -->
+```qvr
+import discourse as D
+
+export handler parity for D.World : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    holds(n : Int) resumes 1 =>
+        let half = n / 2
+        resume(2 * half == n)
+```
+
+<!-- compile: file readouts.qvr -->
+```qvr
+import discourse as D
+
+export handler event for D.Readout : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    report(b : Bool) resumes 1 =>
+        if b then
+            resume(1.0)
+        else
+            resume(0.0)
+```
+
+The module that runs the experiment installs them:
+
+<!-- compile: file experiment.qvr -->
 ```qvr
 import discourse as D
 import boolean_worlds as B
