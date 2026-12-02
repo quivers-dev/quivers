@@ -9,12 +9,20 @@ path (``G.Item``, ``G.read_goal.Outcomes``) instead of being mangled with
 Hop kind: rewriting, by token edits.
 
 1. Mangled generated names are rewritten to qualified names. The candidate
-   parents are the deductions the file declares (``deduction G`` and
-   ``define G = parser(...)``, which elaborates to a deduction). An
-   identifier spelled ``G__a__b`` for a candidate ``G`` becomes ``G.a.b``,
-   every ``__`` being a separator a generated name introduced; no other
-   identifier containing ``__`` is touched, and neither is one the file
-   itself declares (an authored ``define G__helper`` keeps its name).
+   parents are every declaration of the file, whatever its kind: a
+   deduction, a parser definition, a syntax (``signature``) declaration,
+   an interpretation, a lexicon, a program, and any other declaration may
+   generate members, and every generated name is spelled below its parent
+   by `quivers.qiec.names.member_name`. An identifier spelled ``G__a__b``
+   for a candidate ``G`` becomes ``G.a.b``, every ``__`` being a separator
+   a generated name introduced. No other identifier containing ``__`` is
+   touched, and neither is one the file itself binds, at a declaration or
+   at a local binder (an authored ``define G__helper`` or
+   ``let G__part = ...`` keeps its name).
+   The structural names whose spelling changes beyond the separator
+   (``Sig__SValue`` is ``Sig.S``, ``Sig__C`` is ``C``, ``E__encode_value``
+   is ``E``) are respelled exactly by the ``binding_arities`` feature and
+   left to it.
 2. ``export NAME`` where ``NAME`` is spelled like a word that starts a
    declaration (``export encoder`` for a morphism named ``encoder``) becomes
    ``export (NAME)``: after ``export`` such a word now starts an exported
@@ -32,7 +40,8 @@ Probe: the forms whose trees change shape but not meaning parse at v0.72.0
 and at HEAD and pass through unchanged: ``perform I.op(...)`` (the request's
 instance and operation are one dotted target whose last segment is the
 operation), ``chart.goal_weight()`` (a method call on a value is a dotted
-call whose head is a local), and postfix forms on a bare morphism name
+call whose head is a local, or a declaration whose value has that method,
+as a decoder has ``log_prob`` and ``sample``), and postfix forms on a bare morphism name
 (``f.dagger``, ``f.marginalize(A)``, ``f.change_base(phi)``, read as the
 postfix forms of the morphism ``f``). Each walks to the same AST at both
 revisions. A parenthesized postfix (``(f >> g).dagger``) keeps its tree.
@@ -61,7 +70,12 @@ import re
 from collections.abc import Iterable
 
 from quivers.cli.migrations._common import SchemaView
+from quivers.cli.migrations.v0_72_0_to_v0_73_0.binding_arities import (
+    _generated_renames as structural_renames,
+)
 from quivers.dsl._grammar_introspection import DECLARATION_KEYWORDS
+from quivers.dsl.parser.scopes import BINDER_POSITIONS, DECLARATION_POSITIONS
+from quivers.qiec.names import member_name
 from quivers.cli.migrations._features import (
     Cut,
     Edit,
@@ -74,6 +88,8 @@ from quivers.cli.migrations._features import (
 )
 
 _MANGLED = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*?)__([A-Za-z0-9][A-Za-z0-9_]*)$")
+_MEMBER = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+"""A member segment a generated name introduces after a ``__`` separator."""
 
 
 def declaration_keywords() -> frozenset[str]:
@@ -91,23 +107,6 @@ def declaration_keywords() -> frozenset[str]:
     return DECLARATION_KEYWORDS
 
 
-def _deduction_names(view: SchemaView) -> frozenset[str]:
-    """The deductions a v0.72.0 file declares, parser definitions included."""
-    names: set[str] = set()
-    for vid in view.top_level_decls():
-        kind = view.kind(vid)
-        name = view.field(vid, "name")
-        if name is None:
-            continue
-        if kind == "deduction_decl":
-            names.add(view.text(name))
-        elif kind == "define_decl":
-            value = view.field(vid, "value")
-            if value is not None and view.kind(value) == "parser_expr":
-                names.add(view.text(name))
-    return frozenset(names)
-
-
 def _declared_names(view: SchemaView) -> frozenset[str]:
     """Every name a top-level declaration of the file binds."""
     names: set[str] = set()
@@ -119,6 +118,22 @@ def _declared_names(view: SchemaView) -> frozenset[str]:
     return frozenset(names)
 
 
+_BINDING_POSITIONS = frozenset(DECLARATION_POSITIONS) | BINDER_POSITIONS
+"""The ``(kind, field)`` positions at which an identifier binds a name."""
+
+
+def _bound_names(view: SchemaView) -> frozenset[str]:
+    """Every name the file binds, at a declaration or at a local binder."""
+    names = set(_declared_names(view))
+    for edge in view.schema.edges:
+        if (
+            view.kind(edge.tgt) == "identifier"
+            and (view.kind(edge.src), edge.kind) in _BINDING_POSITIONS
+        ):
+            names.add(view.text(edge.tgt))
+    return frozenset(names)
+
+
 def qualified_spelling(text: str, parents: frozenset[str]) -> str | None:
     """The qualified spelling of a mangled generated name, if it is one.
 
@@ -127,21 +142,23 @@ def qualified_spelling(text: str, parents: frozenset[str]) -> str | None:
     text : str
         An identifier as written at v0.72.0.
     parents : frozenset[str]
-        The deductions the file declares.
+        The declarations the file declares, each a candidate parent of
+        generated names.
 
     Returns
     -------
     str | None
-        ``G.a.b`` for ``G__a__b`` with ``G`` a parent, else ``None``.
+        ``G.a.b`` (`member_name` of ``G`` and ``a``, ``b``) for ``G__a__b``
+        with ``G`` a parent, else ``None``.
     """
     for parent in sorted(parents, key=len, reverse=True):
         prefix = parent + "__"
         if not text.startswith(prefix) or len(text) == len(prefix):
             continue
         members = text[len(prefix) :].split("__")
-        if any(not member or member[0] == "_" for member in members):
+        if any(_MEMBER.fullmatch(member) is None for member in members):
             return None
-        return ".".join((parent, *members))
+        return member_name(parent, *members)
     return None
 
 
@@ -158,23 +175,26 @@ def _collect_generated_names(view: SchemaView) -> Iterable[Edit]:
     Iterable[Edit]
         One edit per renamed identifier.
     """
-    parents = _deduction_names(view)
+    parents = _declared_names(view)
     if not parents:
         return ()
-    declared = _declared_names(view)
-    edits: list[Edit] = []
+    kept = _bound_names(view) | structural_renames(view).keys()
+    # Nested identifier vertices may share one span; each span is one edit.
+    spelled_at: dict[tuple[int, int], str] = {}
     for vertex in view.schema.vertices:
         if vertex.kind != "identifier":
             continue
         start, end = view.span(vertex.id)
         text = view.source[start:end].decode("utf-8")
-        if text in declared or _MANGLED.match(text) is None:
+        if text in kept or _MANGLED.match(text) is None:
             continue
         spelled = qualified_spelling(text, parents)
         if spelled is not None:
-            edits.append(Edit(start=start, end=end, replacement=spelled))
-    edits.sort(key=lambda edit: edit.start)
-    return edits
+            spelled_at[(start, end)] = spelled
+    return [
+        Edit(start=start, end=end, replacement=spelled)
+        for (start, end), spelled in sorted(spelled_at.items())
+    ]
 
 
 def _collect_export(view: SchemaView, vid: str) -> Iterable[Edit]:
@@ -363,7 +383,8 @@ _WORDS = b"""define import(open : Real, hiding : Real) : Real !{} =
 _RESHAPED = (
     "the dotted name is one identifier token at HEAD; the walker reads the "
     "request target's last segment as the operation, a call whose head is a "
-    "local value as a method call, and the trailing segments after a "
+    "local value, or whose last segment is a method of the head's value (a "
+    "decoder's log_prob), as a method call, and the trailing segments after a "
     "morphism name as its postfix forms, so each form walks to the AST it "
     "walked to at v0.72.0"
 )

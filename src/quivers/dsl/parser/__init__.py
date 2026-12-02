@@ -35,9 +35,11 @@ from quivers.dsl.parser.core import (
 )
 from quivers.dsl.parser._registry import NameUse, NameView, ParseError, ParseTree
 from quivers.dsl.parser.names import (
+    VALUE_METHODS,
     local_name_view,
     split_member_path,
     split_request_target,
+    value_members,
 )
 from quivers.dsl.parser.scopes import (
     BINDER_POSITIONS,
@@ -148,6 +150,7 @@ __all__ = [
     "SEQUENTIAL_SCOPES",
     "TREE_SCOPES",
     "VALUE_DECLARATION_KINDS",
+    "VALUE_METHODS",
     "WHOLE_SCOPES",
     "WRAPPER_KINDS",
     "analyze_names",
@@ -159,6 +162,7 @@ __all__ = [
     "parse_tree",
     "split_member_path",
     "split_request_target",
+    "value_members",
     "top_level_statements",
     "walk_deduction_semiring",
     "walk_lexical_body",

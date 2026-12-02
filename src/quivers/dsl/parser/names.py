@@ -10,15 +10,65 @@ The walkers read that decision through `split_member_path`.
 A file parsed on its own is read through `local_name_view`, which decides
 from the file alone: a path whose first segment a local binder binds, or
 whose first segment names a morphism-valued declaration of the file in a
-morphism expression, selects members of that value; every other path is a
-qualified reference. The module system (`quivers.dsl.modules`) replaces
-this view with one that also resolves imported names.
+morphism expression, selects members of that value; so does a method of a
+declaration whose value has a fixed interface (`VALUE_METHODS`), such as a
+decoder's ``D.log_prob``. Every other path is a qualified reference. The
+module system (`quivers.dsl.modules`) replaces this view with one that also
+resolves imported names, deciding members by the same `value_members`.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
+from types import MappingProxyType
+
 from quivers.dsl.parser._registry import NameUse, NameView, _Tree
 from quivers.dsl.parser.scopes import VALUE_DECLARATION_KINDS, FileNames, Occurrence
+
+VALUE_METHODS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {"decoder": frozenset({"log_prob", "sample"})}
+)
+"""Declaration kinds whose values have a fixed method interface, mapped to it.
+
+A decoder's value has the interface of a distribution over terms
+(`quivers.structural.decoder.Decoder`): ``D.log_prob(term, code)`` and
+``D.sample(code)`` call its methods. Any other segment after a decoder's
+name names a member it generates, such as ``D.law`` or ``D.nll``."""
+
+
+def value_members(
+    position: str, kinds: Iterable[str], remainder: tuple[str, ...]
+) -> int:
+    """How many of the segments after a declaration's name select members of its value.
+
+    Parameters
+    ----------
+    position : str
+        The reference position of the dotted path.
+    kinds : Iterable[str]
+        The declaration kinds of the name the path starts with.
+    remainder : tuple[str, ...]
+        The segments after that name.
+
+    Returns
+    -------
+    int
+        Every segment of ``remainder`` in a morphism expression when the
+        declaration is morphism-valued (`VALUE_DECLARATION_KINDS`); one when
+        ``remainder`` is a single method of the interface every kind of the
+        declaration has (`VALUE_METHODS`); zero otherwise, so the segments
+        name a generated member.
+    """
+    found = frozenset(kinds)
+    if not remainder or not found or position not in ("morphism", "value"):
+        return 0
+    if position == "morphism" and found <= VALUE_DECLARATION_KINDS:
+        return len(remainder)
+    if len(remainder) == 1 and all(
+        remainder[0] in VALUE_METHODS.get(kind, frozenset()) for kind in found
+    ):
+        return 1
+    return 0
 
 
 def split_member_path(tree: _Tree, vid: str) -> tuple[str, tuple[str, ...]]:
@@ -89,11 +139,7 @@ def _member_count(occurrence: Occurrence, names: FileNames) -> int:
         return 0
     if occurrence.local:
         return len(segments) - 1
-    if occurrence.position == "morphism":
-        kinds = names.kinds_of(segments[0])
-        if kinds and kinds <= VALUE_DECLARATION_KINDS:
-            return len(segments) - 1
-    return 0
+    return value_members(occurrence.position, names.kinds_of(segments[0]), segments[1:])
 
 
 def local_name_view(names: FileNames) -> NameView:
@@ -126,4 +172,10 @@ def local_name_view(names: FileNames) -> NameView:
     return NameView(uses=tuple(uses))
 
 
-__all__ = ["local_name_view", "split_member_path", "split_request_target"]
+__all__ = [
+    "VALUE_METHODS",
+    "local_name_view",
+    "split_member_path",
+    "split_request_target",
+    "value_members",
+]
