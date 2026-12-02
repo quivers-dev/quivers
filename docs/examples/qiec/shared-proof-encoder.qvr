@@ -1,7 +1,9 @@
+import std.semiring
+
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Mix : Token -> Token [semiring=LogProb, start=S]
+deduction Mix[S = std.semiring.LogProb] : Token -> Token [start=S]
     atoms span, A, B, D, S, same, lex
     rule first : span(I, K, A, lex), span(K, J, D, lex) |- span(I, J, S, same)
     rule second : span(I, K, B, lex), span(K, J, D, lex) |- span(I, J, S, same)
@@ -25,10 +27,10 @@ interpret embed_proof : Mix -> Real[Fin 2]
     axiom span = encode_word
 
 define leaf_meaning(value : String) : Meaning !{} =
-    return construct word(value) as Meaning
+    return (word(value) : Meaning)
 
 define approve(left : Meaning, right : Meaning) : Meaning !{} =
-    return construct approved() as Meaning
+    return (approved() : Meaning)
 
 define encode_word(value : String) : Real[Fin 2] !{} =
     if value == "x" then

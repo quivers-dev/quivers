@@ -69,9 +69,9 @@ family Vec[A : Type](n : Nat) : Type
     constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
 
 define triple(a : Real, b : Real, c : Real) : Vec[Real](S(S(S(Z)))) !{} =
-    let last = construct Cons[Real, Z](c, construct Nil[Real]() as Vec[Real](Z)) as Vec[Real](S(Z))
-    let pair = construct Cons[Real, S(Z)](b, last) as Vec[Real](S(S(Z)))
-    return construct Cons[Real, S(S(Z))](a, pair) as Vec[Real](S(S(S(Z))))
+    let last = (Cons[Real, Z](c, (Nil[Real]() : Vec[Real](Z))) : Vec[Real](S(Z)))
+    let pair = (Cons[Real, S(Z)](b, last) : Vec[Real](S(S(Z))))
+    return (Cons[Real, S(S(Z))](a, pair) : Vec[Real](S(S(S(Z)))))
 ```
 
 The bracketed arguments of `Cons` are the parameter (the element type) followed by the constructor's own index `m`, the length of the tail. The `as` annotation states the type of the result.

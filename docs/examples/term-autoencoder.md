@@ -20,7 +20,7 @@ This example wires all four declarations together in one module. It shows the ke
 #! Simply typed lambda terms: Term and Type are the recursively
 #! decoded object sorts; Name is a data sort with a closed
 #! vocabulary that the decoder samples and scores leaves from.
-signature STLC
+syntax STLC
     sorts
         Term : object
         Type : object [dim=24]
@@ -29,8 +29,8 @@ signature STLC
         Const : Name -> Term
         App   : Term, Term -> Term
         Base  : Name -> Type
-    binders
-        Lam : binds (x : Term : ty : Type) in (body : Term) -> Term
+    constructors
+        Lam : (ty : Type), (x : Term : ty).Term -> Term
 
 #! Fold a term bottom-up into one code vector. App carries an
 #! explicit op rule; every other operator keeps its learned
@@ -72,7 +72,7 @@ printed name does not change which binder it denotes.
 
 <!-- compile: false -->
 ```qvr
-signature STLC
+syntax STLC
     sorts
         Term : object
         Type : object [dim=24]
@@ -81,8 +81,8 @@ signature STLC
         Const : Name -> Term
         App   : Term, Term -> Term
         Base  : Name -> Type
-    binders
-        Lam : binds (x : Term : ty : Type) in (body : Term) -> Term
+    constructors
+        Lam : (ty : Type), (x : Term : ty).Term -> Term
 ```
 
 `Term` and `Type` are `object` sorts, decoded recursively. `Name` is a `data` sort whose closed `vocab` provides the tokens the decoder samples and scores leaves from. `Term` deliberately omits its `dim`: each encoder or decoder over the signature must then provide one via a `dim Term = 24` body entry, and the compiler raises when neither the signature nor the block does. The `Lam` binder introduces a `Term`-sorted variable annotated by a `Type`. The framework threads that annotation through a typed de Bruijn context during both encoding and decoding.

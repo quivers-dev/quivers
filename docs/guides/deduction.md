@@ -77,9 +77,11 @@ system whose least fixed point is infinite is refused
 ## QVR syntax
 
 ```qvr
+import std.semiring
+
 object Atom : FinSet 4
 
-deduction CG : Atom -> Atom [semiring=LogProb, start=S, depth=4]
+deduction CG[S = std.semiring.LogProb] : Atom -> Atom [start=S, depth=4, tolerance=0.0]
     atoms NP, S, VP, Fwd, Bwd, span
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
     rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X)
@@ -319,9 +321,11 @@ the default, keeps the free weights.
 
 <!-- compile: qiec -->
 ```qvr
+import std.semiring
+
 object Term : FinSet 16
 
-deduction PCFG : Term -> Term [semiring=LogProb, start=S, depth=4, normalize=lhs]
+deduction PCFG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=4, normalize=lhs]
     atoms S, NP, VP, Det, N, V, span, the, a, cat, dog, sleeps, runs
     rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S) #[learnable]
     rule np_det_n : span(I, K, Det), span(K, J, N) |- span(I, J, NP) #[learnable]
@@ -404,11 +408,13 @@ the sentences' log inside weights.
 
 <!-- compile: qiec -->
 ```qvr
+import std.semiring
+
 object Term : FinSet 16
 object Weight : Real 1
 object Sentence : FinSet 3
 
-deduction PCFG : Term -> Term [semiring=LogProb, start=S, depth=4, normalize=lhs]
+deduction PCFG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=4, normalize=lhs]
     atoms S, NP, VP, Det, N, V, span, the, a, cat, dog, sleeps, runs
     rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S)
     rule np_det_n : span(I, K, Det), span(K, J, N) |- span(I, J, NP)
@@ -562,10 +568,12 @@ effects handled inside the operation.
 
 <!-- compile: qiec -->
 ```qvr
+import std.semiring
+
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Agreement : Token -> Token [semiring=LogProb, start=S]
+deduction Agreement[S = std.semiring.LogProb] : Token -> Token [start=S]
     atoms span, A, B, D, S, lex
     rule join : span(I, K, Left, lex), span(K, J, D, lex) |- span(I, J, S, lex) #[weight=mass]
     lexicon
@@ -573,8 +581,8 @@ deduction Agreement : Token -> Token [semiring=LogProb, start=S]
         "x" : B = lex #[learnable]
         "y" : D = lex
 
-define mass(i : Int, k : Int, left : Agreement__Item, j : Int) : LogWeight !{} =
-    let matches <- Agreement__eq(left, construct Agreement__A() as Agreement__Item)
+define mass(i : Int, k : Int, left : Agreement.Item, j : Int) : LogWeight !{} =
+    let matches <- Agreement.eq(left, (Agreement.A() : Agreement.Item))
     if matches then
         return weight(log(0.2))
     else
@@ -613,10 +621,12 @@ in their telescope order. The example tests one split of a sentence.
 
 <!-- compile: qiec -->
 ```qvr
+import std.semiring
+
 object Token : FinSet 4
 object Result : Real 1
 
-deduction Guarded : Token -> Token [semiring=LogProb, start=S]
+deduction Guarded[S = std.semiring.LogProb] : Token -> Token [start=S]
     atoms span, A, B, S, word
     rule join : span(I, K, A), span(K, J, B) |- span(I, J, S) #[guard=first_split]
     lexicon
@@ -917,21 +927,23 @@ the parse of `word`. The first rule applies only at boundary zero.
 
 <!-- compile: qiec -->
 ```qvr
+import std.semiring
+
 object Token : FinSet 1
 object Result : Real 1
 
-deduction WithBoundary : Token -> Token [semiring=LogProb, start=S]
+deduction WithBoundary[S = std.semiring.LogProb] : Token -> Token [start=S]
     atoms span, E, A, S, empty, word, complete
     rule boundary : |- span(0, 0, E, empty)
     rule finish : span(I, K, E, empty), span(K, J, A, word) |- span(I, J, S, complete)
     lexicon
         "word" : A = word
 
-define total(rows : WithBoundary__Outcomes) : Real !{} =
+define total(rows : WithBoundary.Outcomes) : Real !{} =
     case rows motive => Real
-        WithBoundary__outcome_end =>
+        WithBoundary.outcome_end =>
             return 0.0
-        WithBoundary__outcome_entry(key, weight, tail) =>
+        WithBoundary.outcome_entry(key, weight, tail) =>
             let rest <- total(tail)
             return exp(weight) + rest
 
@@ -1106,10 +1118,12 @@ the packed chart to return their total weight by summing the two proof rows.
 
 <!-- compile: qiec -->
 ```qvr
+import std.semiring
+
 object Token : FinSet 2
 object Mass : Real 1
 
-deduction Reading : Token -> Token [semiring=LogProb, start=S, proof_nodes=6]
+deduction Reading[S = std.semiring.LogProb] : Token -> Token [start=S, proof_nodes=6]
     atoms span, A, B, C, S, meaning, word
     rule first : span(I, K, A, word), span(K, J, C, word) |- span(I, J, S, meaning)
     rule second : span(I, K, B, word), span(K, J, C, word) |- span(I, J, S, meaning)
@@ -1118,11 +1132,11 @@ deduction Reading : Token -> Token [semiring=LogProb, start=S, proof_nodes=6]
         "left" : B = word
         "right" : C = word
 
-define total(rows : Reading__Proofs) : Real !{} =
+define total(rows : Reading.Proofs) : Real !{} =
     case rows motive => Real
-        Reading__proof_end =>
+        Reading.proof_end =>
             return 0.0
-        Reading__proof_entry[i, j, c, f](proof, weight, tail) =>
+        Reading.proof_entry[i, j, c, f](proof, weight, tail) =>
             let rest <- total(tail)
             return exp(weight) + rest
 
@@ -1144,10 +1158,12 @@ operation. For `axiom span`, the value field is the lexical word.
 
 <!-- compile: qiec -->
 ```qvr
+import std.semiring
+
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Words : Token -> Token [semiring=LogProb, start=S]
+deduction Words[S = std.semiring.LogProb] : Token -> Token [start=S]
     atoms span, A, B, S, word
     rule join : span(I, K, A), span(K, J, B) |- span(I, J, S)
     lexicon
@@ -1168,9 +1184,9 @@ define word_value(word : String) : Real !{} =
         return 1.0
 
 define read_example() : Real !{} =
-    let left = construct Words__axiom_span[0, 1, A]("left") as Words__SpanProof(0, 1, A)
-    let right = construct Words__axiom_span[1, 2, B]("right") as Words__SpanProof(1, 2, B)
-    let proof = construct Words__rule_join[0, 1, 2](left, right) as Words__SpanProof(0, 2, S)
+    let left = (Words.axiom_span[0, 1, A]("left") : Words.SpanProof(0, 1, A))
+    let right = (Words.axiom_span[1, 2, B]("right") : Words.SpanProof(1, 2, B))
+    let proof = (Words.rule_join[0, 1, 2](left, right) : Words.SpanProof(0, 2, S))
     difference[0, 2, S](proof)
 
 program difference_example : Token -> Result
@@ -1377,10 +1393,12 @@ the goal in the Boolean semiring.
 
 <!-- compile: qiec -->
 ```qvr
+import std.semiring
+
 object Word : FinSet 2
 object Weight : Real 1
 
-deduction Reading : Word -> Word [semiring=LogProb, start=S]
+deduction Reading[S = std.semiring.LogProb] : Word -> Word [start=S]
     atoms span, A, B, C, D, S, lexical, approved, unresolved
     rule first : span(I, K, A, lexical), span(K, J, D, lexical) |- span(I, J, S, approved)
     rule second : span(I, K, B, lexical), span(K, J, D, lexical) |- span(I, J, S, approved)
@@ -1391,7 +1409,7 @@ deduction Reading : Word -> Word [semiring=LogProb, start=S]
         "item" : C = lexical #[learnable]
         "reviewed" : D = lexical
 
-deduction Prover : Word -> Word [semiring=Boolean, start=Goal]
+deduction Prover[S = std.semiring.Boolean] : Word -> Word [start=Goal]
     atoms Accepted, Pending, Licensed, Goal
     rule license : Accepted |- Licensed
     rule discharge : Licensed |- Goal
@@ -1399,21 +1417,21 @@ deduction Prover : Word -> Word [semiring=Boolean, start=Goal]
 define pack_tokens(first : String, last : String) : String[Fin 2] !{} =
     return [first, last]
 
-define to_claim(form : Reading__Item) : Prover__Item !{} =
-    let accepted = construct Reading__approved() as Reading__Item
-    let matches : Bool <- Reading__eq(form, accepted)
+define to_claim(form : Reading.Item) : Prover.Item !{} =
+    let accepted = (Reading.approved() : Reading.Item)
+    let matches : Bool <- Reading.eq(form, accepted)
     if matches then
-        return construct Prover__Accepted() as Prover__Item
+        return (Prover.Accepted() : Prover.Item)
     else
-        return construct Prover__Pending() as Prover__Item
+        return (Prover.Pending() : Prover.Item)
 
-define response_mass(rows : Reading__Outcomes, yes : Real, no : Real) : Real !{} =
+define response_mass(rows : Reading.Outcomes, yes : Real, no : Real) : Real !{} =
     case rows motive => Real
-        Reading__outcome_end =>
+        Reading.outcome_end =>
             return 0.0
-        Reading__outcome_entry(form, log_weight, tail) =>
-            let claim : Prover__Item <- to_claim(form)
-            let proved : Bool <- Prover__run[1]([claim], [true])
+        Reading.outcome_entry(form, log_weight, tail) =>
+            let claim : Prover.Item <- to_claim(form)
+            let proved : Bool <- Prover.run[1]([claim], [true])
             let rest : Real <- response_mass(tail, yes, no)
             if proved then
                 return rest + exp(log_weight) * yes
@@ -1439,13 +1457,13 @@ define neural_response(proved : Bool, theta : Real[Fin 4]) : Real !{} =
     else
         neural_score(-1.0, theta)
 
-define neural_mass(rows : Reading__Outcomes, theta : Real[Fin 4]) : Real !{} =
+define neural_mass(rows : Reading.Outcomes, theta : Real[Fin 4]) : Real !{} =
     case rows motive => Real
-        Reading__outcome_end =>
+        Reading.outcome_end =>
             return 0.0
-        Reading__outcome_entry(form, log_weight, tail) =>
+        Reading.outcome_entry(form, log_weight, tail) =>
             let claim <- to_claim(form)
-            let proved <- Prover__run[1]([claim], [true])
+            let proved <- Prover.run[1]([claim], [true])
             let probability <- neural_response(proved, theta)
             let remaining <- neural_mass(tail, theta)
             return remaining + exp(log_weight) * probability
@@ -1460,10 +1478,10 @@ program assess_neural(first : String, last : String, response : Bool) : Word -> 
 
 instance random : Random
 
-define sample_response(law : Sampleable[Reading__Item], yes : Real, no : Real) : Real !{random} =
-    let form <- perform random.sample[Reading__Item](site("reading"), law)
+define sample_response(law : Sampleable[Reading.Item], yes : Real, no : Real) : Real !{random} =
+    let form <- perform random.sample[Reading.Item](site("reading"), law)
     let claim <- to_claim(form)
-    let proved <- Prover__run[1]([claim], [true])
+    let proved <- Prover.run[1]([claim], [true])
     if proved then
         return yes
     else

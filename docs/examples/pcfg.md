@@ -7,6 +7,8 @@ A [probabilistic context-free grammar](https://en.wikipedia.org/wiki/Probabilist
 ## QVR source
 
 ```qvr
+import std.semiring
+
 # Probabilistic Context-Free Grammar
 #
 # A PCFG as a weighted deduction over CKY chart items ``span(I, J, N)``
@@ -19,7 +21,7 @@ A [probabilistic context-free grammar](https://en.wikipedia.org/wiki/Probabilist
 
 object Term : FinSet 16
 
-deduction PCFG : Term -> Term [semiring=LogProb, start=S, depth=4, normalize=lhs]
+deduction PCFG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=4, normalize=lhs]
     atoms S, NP, VP, Det, N, V, span, the, a, cat, dog, sleeps, runs
     rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S) #[learnable]
     rule np_det_n : span(I, K, Det), span(K, J, N) |- span(I, J, NP) #[learnable]

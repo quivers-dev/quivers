@@ -7,6 +7,8 @@ This AB grammar (Ajdukiewicz-Bar-Hillel) adds harmonic composition to forward an
 ## QVR source
 
 ```qvr
+import std.semiring
+
 # Custom Rules
 #
 # An AB grammar (Ajdukiewicz-Bar-Hillel) plus harmonic
@@ -41,7 +43,7 @@ object Term : FinSet 16
 
 object LogWeight : Real 1
 
-deduction AB : Term -> Term [semiring=LogProb, start=S, depth=6]
+deduction AB[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6]
     atoms S, NP, N, Fwd, Bwd, span, the, dog, cat, mary, saw, runs, barks, whom, that, today
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
     rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]
@@ -139,9 +141,11 @@ The agenda fires each rule at every chart cell (unary) or every combination of c
 Additional combinators are spelled out as more sequent rules in the same block. Every variable in a conclusion must be bound by a premise, because the chart holds only ground items. General type-raising, `span(I, J, X) |- span(I, J, Fwd(Y, Bwd(Y, X)))`, leaves the result category `Y` free, and the compiler rejects it with `rule 'type_raise' concludes with 'Y', which no premise binds`. Fixing the raised-over category makes the rule well formed. Subject type-raising to `S/(S\NP)`, the category `Mary` carries lexically above, compiles and fires:
 
 ```qvr
+import std.semiring
+
 object Term : FinSet 16
 
-deduction Raised : Term -> Term [semiring=LogProb, start=S, depth=6]
+deduction Raised[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6]
     atoms S, NP, N, Fwd, Bwd, span, the, dog, runs
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
     rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X)

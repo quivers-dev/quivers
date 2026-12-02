@@ -1,3 +1,5 @@
+import std.semiring
+
 # Quantifier Scope from Evaluation Order in the Continuation Monad
 #
 # A generalised quantifier has type (e -> t) -> t, which is Cont(e),
@@ -48,7 +50,7 @@ object Term : FinSet 16
 
 object LogWeight : Real 1
 
-deduction QScope : Term -> Term [semiring=LogProb, start=S, depth=4]
+deduction QScope[S = std.semiring.LogProb] : Term -> Term [start=S, depth=4]
     atoms S, NP, N, Fwd, Bwd, Cont, span, App, Var, Lam, Fmap, x, y, every_q, some_q, linguist_p, model_p, sleep_p, admire_p, kim, lee
     rule fwd_app : span(I, K, Fwd(A, B), F), span(K, J, B, X) |- span(I, J, A, App(F, X)) #[learnable]
     rule bwd_app : span(I, K, B, X), span(K, J, Bwd(B, A), F) |- span(I, J, A, App(F, X)) #[learnable]

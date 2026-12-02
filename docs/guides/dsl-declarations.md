@@ -520,9 +520,11 @@ evaluates [@eisner2005compiling]. The body gives the item constructors and the r
 gives the semiring, the goal, and the evaluation bounds:
 
 ```qvr
+import std.semiring
+
 object Term : FinSet 16
 
-deduction CCG : Term -> Term [semiring=LogProb, start=S, depth=6]
+deduction CCG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6, tolerance=0.0]
     atoms NP, S, N, VP, PP, Fwd, Bwd, span
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
     rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X)
@@ -577,9 +579,11 @@ one of three ways:
 | `[axioms=some_morphism]` in the option block | a declared morphism from the input to weighted items |
 
 ```qvr
+import std.semiring
+
 object Term : FinSet 16
 
-deduction PCFG : Term -> Term [semiring=LogProb, start=S, depth=4]
+deduction PCFG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=4]
     atoms S, NP, VP, Det, N, V, span, the, cat, sleeps
     rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S) #[learnable]
     rule np_det_n : span(I, K, Det), span(K, J, N) |- span(I, J, NP) #[learnable]
@@ -601,10 +605,12 @@ queries:
 
 <!-- compile: cumulative -->
 ```qvr
+import std.semiring
+
 object Term : FinSet 16
 object Weight : Real 1
 
-deduction PCFG : Term -> Term [semiring=LogProb, start=S, depth=4]
+deduction PCFG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=4]
     atoms S, NP, VP, Det, N, V, span, the, cat, sleeps
     rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S) #[learnable]
     rule np_det_n : span(I, K, Det), span(K, J, N) |- span(I, J, NP) #[learnable]

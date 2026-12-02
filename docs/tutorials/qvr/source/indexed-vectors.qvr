@@ -21,9 +21,9 @@ define sum[n : Nat](xs : Vec[Real](n), acc : Real) : Real !{} =
             return rest
 
 define triple(a : Real, b : Real, c : Real) : Vec[Real](S(S(S(Z)))) !{} =
-    let last = construct Cons[Real, Z](c, construct Nil[Real]() as Vec[Real](Z)) as Vec[Real](S(Z))
-    let pair = construct Cons[Real, S(Z)](b, last) as Vec[Real](S(S(Z)))
-    return construct Cons[Real, S(S(Z))](a, pair) as Vec[Real](S(S(S(Z))))
+    let last = (Cons[Real, Z](c, (Nil[Real]() : Vec[Real](Z))) : Vec[Real](S(Z)))
+    let pair = (Cons[Real, S(Z)](b, last) : Vec[Real](S(S(Z))))
+    return (Cons[Real, S(S(Z))](a, pair) : Vec[Real](S(S(S(Z)))))
 
 define summarize(a : Real, b : Real, c : Real) : Real * Int !{} =
     let xs <- triple(a, b, c)

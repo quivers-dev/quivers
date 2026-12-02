@@ -1,10 +1,12 @@
+import std.semiring
+
 object Token : FinSet 4
 object Weight : Real 1
 
 # The finite category inventory is S, Fwd(S,S), Bwd(S,S).
 # Lexical entries and applications are ot. Forward and backward
 # compositions, including crossed composition, produce fc and bc.
-deduction FullCCG : Token -> Token [semiring=LogProb, start=S]
+deduction FullCCG[S = std.semiring.LogProb] : Token -> Token [start=S]
     atoms span, S, Fwd, Bwd, ot, fc, bc
     rule fwd_app : span(I, K, Fwd(S,S), L), span(K, J, S, R) |- span(I, J, S, ot)
     rule bwd_app : span(I, K, S, L), span(K, J, Bwd(S,S), R) |- span(I, J, S, ot)
@@ -21,7 +23,7 @@ deduction FullCCG : Token -> Token [semiring=LogProb, start=S]
 
 # Match the two permitted histories of each primary premise explicitly.
 # The nonprimary premise can have any of the three histories.
-deduction NormalCCG : Token -> Token [semiring=LogProb, start=S]
+deduction NormalCCG[S = std.semiring.LogProb] : Token -> Token [start=S]
     atoms span, S, Fwd, Bwd, ot, fc, bc
     rule fwd_app_ot : span(I, K, Fwd(S,S), ot), span(K, J, S, R) |- span(I, J, S, ot)
     rule fwd_app_bc : span(I, K, Fwd(S,S), bc), span(K, J, S, R) |- span(I, J, S, ot)

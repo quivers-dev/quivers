@@ -66,8 +66,8 @@ program vae : Row -> ObsSpace
     return y
 
 export vae
-export encoder
-export decoder
+export (encoder)
+export (decoder)
 export reconstruct
 ```
 

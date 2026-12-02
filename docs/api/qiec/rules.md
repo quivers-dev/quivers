@@ -400,10 +400,12 @@ This version fixes the inner setting at 0.25. The caller passes the
 the handler before interpreting the child.
 
 ```qvr
+import std.semiring
+
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Prefix : Token -> Token [semiring=LogProb, start=S]
+deduction Prefix[S = std.semiring.LogProb] : Token -> Token [start=S]
     atoms span, A, B, S, Wrap, lex
     rule combine : span(I, K, Wrap(A), lex), span(K, J, Wrap(B), lex) |- span(I, J, Wrap(S), lex)
     rule unprefix : span(I, J, Wrap(S), lex) |- span(I, J, S, lex)
@@ -439,16 +441,16 @@ define read_token(token : String) : Real !{cell, random} =
     else
         return setting + 1.0
 
-define close_meaning[a : Nat, b : Nat](child : Prefix__SpanProof(a, b, Wrap(S), lex)) : Real !{random} =
+define close_meaning[a : Nat, b : Nat](child : Prefix.SpanProof(a, b, Wrap(S), lex)) : Real !{random} =
     handle cell with read_env(0.25) in
         meaning[a, b, Wrap(S), lex](child)
 
-define collect(rows : Prefix__Proofs, outside : Real) : Real !{random} =
+define collect(rows : Prefix.Proofs, outside : Real) : Real !{random} =
     handle cell with read_env(outside) in
         case rows motive => Real
-            Prefix__proof_end =>
+            Prefix.proof_end =>
                 return 0.0
-            Prefix__proof_entry[i, j, category, form](proof, weight, tail) =>
+            Prefix.proof_entry[i, j, category, form](proof, weight, tail) =>
                 let exterior <- perform cell.read()
                 let first <- meaning[i, j, category, form](proof)
                 return 10.0 * exterior + first + 1.0

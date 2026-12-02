@@ -263,9 +263,11 @@ which takes a `B` on its right to give `A`, and `Bwd(A, B)` is `A\B`, which take
 continuation type.
 
 ```qvr
+import std.semiring
+
 object Term : FinSet 16
 
-deduction QScope : Term -> Term [semiring=LogProb, start=S, depth=4, tolerance=1e-5]
+deduction QScope[S = std.semiring.LogProb] : Term -> Term [start=S, depth=4, tolerance=1e-5]
     atoms S, NP, N, Fwd, Bwd, Cont, span, every, dog, barks
     rule fwd_app : span(I, K, Fwd(A, B)), span(K, J, B) |- span(I, J, A) #[learnable]
     rule bwd_app : span(I, K, B), span(K, J, Bwd(A, B)) |- span(I, J, A) #[learnable]

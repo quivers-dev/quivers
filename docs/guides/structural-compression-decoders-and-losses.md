@@ -30,7 +30,7 @@ small neural networks:
   child of an index sort.
 
 ```qvr
-signature LF
+syntax LF
     sorts
         Term : object [dim=64]
         Type : object [dim=32]
@@ -39,8 +39,8 @@ signature LF
         Const : Name -> Term
         App : Term, Term -> Term
         Base : Name -> Type
-    binders
-        Lam : binds (x : Term : ty : Type) in (body : Term) -> Term
+    constructors
+        Lam : (ty : Type), (x : Term : ty).Term -> Term
 
 encoder C : LF
     dim Term = 64
@@ -103,10 +103,12 @@ options `signature=` and `encoder=`, and its chart's `embedding(item)` then retu
 the encoder's vector for that item, with gradients.
 
 ```qvr
+import std.semiring
+
 object Sentence : FinSet 4
 object Tree : FinSet 4
 
-signature ChartItem
+syntax ChartItem
     sorts
         Item : object [dim=128]
         Idx : data [dim=8]
@@ -118,7 +120,7 @@ encoder InsideC : ChartItem
     dim Item = 128
     dim Cat = 32
 
-deduction Parse : Sentence -> Tree [semiring=LogProb, start=S, signature=ChartItem, encoder=InsideC]
+deduction Parse[S = std.semiring.LogProb] : Sentence -> Tree [start=S, signature=ChartItem, encoder=InsideC, tolerance=0.0]
     atoms S, NP, Fwd, span
     rule combine : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
 
@@ -140,7 +142,7 @@ can thus add a decoder's log probability of a term to its log joint density with
 `score`:
 
 ```qvr
-signature LF2
+syntax LF2
     sorts
         Term : object [dim=8]
         Name : data [dim=8, vocab=["dog", "cat"]]
@@ -231,7 +233,7 @@ same neural heads as the decoder and keeps their gradients.
 
 <!-- compile: qiec -->
 ```qvr
-signature Colors
+syntax Colors
     sorts
         Term : object [dim=2]
     constructors
@@ -243,15 +245,15 @@ decoder D : Colors [depth=1, max_candidates=2]
 
 instance random : Random
 
-define draw_color(code : Real[Fin 2]) : Colors__TermValue !{random} =
-    let law <- D__law(code)
-    perform random.sample[Colors__TermValue](site("color"), law)
+define draw_color(code : Real[Fin 2]) : Colors.Term !{random} =
+    let law <- D.law(code)
+    perform random.sample[Colors.Term](site("color"), law)
 
-define read_color(color : Colors__TermValue) : Real !{} =
+define read_color(color : Colors.Term) : Real !{} =
     case color motive => Real
-        Colors__Red =>
+        Red =>
             return 2.0
-        Colors__Blue =>
+        Blue =>
             return 4.0
 
 object Input : FinSet 1

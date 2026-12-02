@@ -28,8 +28,8 @@ program hierarchy : Resp -> Resp
     let rate = exp(theta)
     let expected = rate[idx]
     observe y : Resp <- Normal(loc=expected, scale=0.5)
-    let seen <- account[Observed](construct Present(2.0) as Measurement(Observed), mu, 1.0)
-    let held_out <- account[Missing](construct Absent() as Measurement(Missing), mu, 1.0)
+    let seen <- account[Observed]((Present(2.0) : Measurement(Observed)), mu, 1.0)
+    let held_out <- account[Missing]((Absent() : Measurement(Missing)), mu, 1.0)
     return held_out
 
 export hierarchy

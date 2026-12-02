@@ -26,7 +26,7 @@ bundle semantic_rules : [fwd_app, bwd_app, fwd_comp]
 
 define semantic_parser = parser(rules=[semantic_rules], terminal=Token, start=S, depth=1)
 
-signature Semantics
+syntax Semantics
     sorts
         Formula : object
         Entity  : data [dim=32, vocab=["linguist", "model"]]
@@ -35,8 +35,8 @@ signature Semantics
         Name  : Entity -> Formula
         Apply : Pred, Formula -> Formula
         And   : Formula, Formula -> Formula
-    binders
-        Exists : binds (x : Formula) in (body : Formula) -> Formula
+    constructors
+        Exists : (x : Formula).Formula -> Formula
 
 encoder Enc : Semantics
     dim Formula = 32
@@ -126,7 +126,7 @@ program reading_times(concentration : Real) : Trial -> ReadingTime
     marginalize analysis : Analysis <- Categorical(probs=analysis_prob) [over=Item, reduction=logsumexp]
         observe ambiguity_rating : Trial <- Normal(loc=analysis_shift[analysis], scale=residual_scale) [via=item_idx]
 
-    let held_out <- complete[Missing](construct Absent() as Measurement(Missing), intercept, residual_scale)
+    let held_out <- complete[Missing]((Absent() : Measurement(Missing)), intercept, residual_scale)
     return held_out
 
 export semantic_parser

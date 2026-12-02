@@ -7,6 +7,8 @@ Multimodal type-logical grammar adds unary modalities to the Lambek calculus and
 ## QVR source
 
 ```qvr
+import std.semiring
+
 # Multimodal Type-Logical Grammar: controlled extraction
 #
 # The associative Lambek calculus L extended with the unary pair
@@ -55,7 +57,7 @@ object Term : FinSet 16
 
 object LogWeight : Real 1
 
-deduction MMTLG : Term -> Term [semiring=LogProb, start=S, depth=3]
+deduction MMTLG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=3]
     atoms S, NP, N, Fwd, Bwd, Dia, Box, span, kim, lee, every, linguist, sleeps, admires, today, that
     rule fwd_app : span(I, K, Fwd(A, B)), span(K, J, B) |- span(I, J, A) #[learnable]
     rule bwd_app : span(I, K, B), span(K, J, Bwd(B, A)) |- span(I, J, A) #[learnable]

@@ -2719,7 +2719,9 @@ settings on a single engine.
 
 - **Surface form**:
   ```qvr
-  deduction CG : Atom -> Atom [semiring=LogProb, start=S, depth=4]
+  import std.semiring
+
+  deduction CG[S = std.semiring.LogProb] : Atom -> Atom [start=S, depth=4, tolerance=0.0]
       atoms NP, S, VP
       rule fwd_app : X/Y, Y |- X
       rule bwd_app : Y, Y\X |- X
@@ -2789,7 +2791,7 @@ semiring abstraction is not broken).
   (for graph signatures) vertex / edge kinds:
   <!-- compile: false -->
   ```qvr
-  signature LF
+  syntax LF
       sorts
           Term : object [dim=64]
           Type : object [dim=32]
@@ -2797,8 +2799,8 @@ semiring abstraction is not broken).
       constructors
           Const : Name      -> Term
           App   : Term, Term -> Term
-      binders
-          Lam : binds (x : Term : ty : Type) in (body : Term) -> Term
+      constructors
+          Lam : (ty : Type), (x : Term : ty).Term -> Term
   ```
   Three sort kinds: `object` (recursively decoded), `data`
   (opaque raw values; data sorts may declare a closed vocabulary

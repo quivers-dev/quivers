@@ -95,10 +95,12 @@ A `deduction` block declares a weighted deduction system directly, and a `progra
 
 <!-- compile: qiec -->
 ```qvr
+import std.semiring
+
 object Term : FinSet 12
 object Weight : Real 1
 
-deduction Tiny : Term -> Term [semiring=LogProb, start=S, depth=5]
+deduction Tiny[S = std.semiring.LogProb] : Term -> Term [start=S, depth=5]
     atoms S, NP, N, Fwd, Bwd, span, the, dog, runs
     rule fwd : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
     rule bwd : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]

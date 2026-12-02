@@ -162,10 +162,12 @@ Generated entries compose through ordinary calls. A program can call a deduction
 
 <!-- compile: qiec -->
 ```qvr
+import std.semiring
+
 object Term : FinSet 16
 object Weight : Real 1
 
-deduction AB : Term -> Term [semiring=LogProb, start=S, depth=6]
+deduction AB[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6]
     atoms S, NP, N, Fwd, Bwd, span, the, dog, runs
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
     rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]

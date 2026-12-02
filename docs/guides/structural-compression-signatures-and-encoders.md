@@ -40,7 +40,7 @@ vector length of each sort.
 
 <!-- compile: cumulative -->
 ```qvr
-signature LF
+syntax LF
     sorts
         Term : object [dim=64]
         Type : object [dim=32]
@@ -48,9 +48,9 @@ signature LF
     constructors
         Const : Name -> Term
         App : Term, Term -> Term
-    binders
-        Lam : binds (x : Term : ty : Type) in (body : Term) -> Term
-        All : binds (x : Term : ty : Type) in (body : Term) -> Term
+    constructors
+        Lam : (ty : Type), (x : Term : ty).Term -> Term
+        All : (ty : Type), (x : Term : ty).Term -> Term
 ```
 
 A sort is one of three kinds:
@@ -102,11 +102,11 @@ each bound variable in the order the argument binds them. The rule operation
 can omit the application or call it several times with different values.
 
 ```qvr
-signature Scope
+syntax Scope
     sorts
         Expr : object
-    binders
-        Bind : binds (x : Expr) in (body : Expr) -> Expr
+    constructors
+        Bind : (x : Expr).Expr -> Expr
 
 interpret evaluate [structure=cartesian] : Scope -> Real
     rule Bind = choose
@@ -117,9 +117,9 @@ define choose[Env : Type](body : Scope__ScopedProof_Expr[Real, Scope__ScopedFram
     return first + second
 
 define binding_example() : Real !{} =
-    let x = construct Scope__ScopedHere_Expr[Real, Scope__ScopedEmpty]() as Scope__ScopedMember_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]]
-    let body = construct Scope__ScopedHypothesis_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]](x) as Scope__ScopedProof_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]]
-    let proof = construct Scope__ScopedRule_Bind[Real, Scope__ScopedEmpty](body) as Scope__ScopedProof_Expr[Real, Scope__ScopedEmpty]
+    let x = (Scope__ScopedHere_Expr[Real, Scope__ScopedEmpty]() : Scope__ScopedMember_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]])
+    let body = (Scope__ScopedHypothesis_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]](x) : Scope__ScopedProof_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]])
+    let proof = (Scope__ScopedRule_Bind[Real, Scope__ScopedEmpty](body) : Scope__ScopedProof_Expr[Real, Scope__ScopedEmpty])
     evaluate(proof)
 ```
 
@@ -220,7 +220,7 @@ either a body or a factory, and a module may mix both kinds of declaration.
 
 <!-- compile: cumulative -->
 ```qvr
-signature Seq0
+syntax Seq0
     sorts
         A : data [dim=16, vocab=["a", "b"]]
         Seq : object [dim=16]
@@ -282,7 +282,7 @@ initialization, message, update, and readout functions:
 
 <!-- compile: false -->
 ```qvr
-signature Mol
+syntax Mol
     vertex_kinds
         Atom : data [dim=32]
         Bond : data [dim=32]

@@ -141,7 +141,7 @@ program lexical_uncertainty_rsa : Event -> Posterior
     let p_not_all = posterior[1]
     let choice = int(listener_choice)
     let response <- interpret[Answered](
-        construct Chose(choice) as Interpretation(Answered),
+        (Chose(choice) : Interpretation(Answered)),
         p_all,
         p_not_all,
     )
