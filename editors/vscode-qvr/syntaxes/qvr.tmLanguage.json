@@ -55,6 +55,9 @@
       "include": "#linking-statement"
     },
     {
+      "include": "#lexicon-declaration"
+    },
+    {
       "include": "#experiment-declaration"
     },
     {
@@ -101,6 +104,9 @@
     },
     {
       "include": "#keyword-parser"
+    },
+    {
+      "include": "#typed-hole"
     },
     {
       "include": "#keyword-operator"
@@ -736,6 +742,52 @@
           "name": "constant.other.hash.qvr"
         }
       ]
+    },
+    "lexicon-declaration": {
+      "patterns": [
+        {
+          "match": "^\\s*(categories|template)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            },
+            "2": {
+              "name": "entity.name.type.qvr"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(lexical)\\s+(rule)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            },
+            "2": {
+              "name": "keyword.declaration.qvr"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(refines|semantics)\\s+([A-Za-z_][A-Za-z0-9_.]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            },
+            "2": {
+              "name": "entity.name.type.qvr"
+            }
+          }
+        },
+        {
+          "match": "∀",
+          "name": "keyword.operator.quantifier.qvr"
+        }
+      ]
+    },
+    "typed-hole": {
+      "comment": "A typed hole ?name in value, type, or declaration position.",
+      "match": "\\?[A-Za-z_][A-Za-z0-9_]*",
+      "name": "variable.other.hole.qvr"
     }
   }
 }

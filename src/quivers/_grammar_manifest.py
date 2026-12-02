@@ -229,7 +229,7 @@ SCHEMA_COMMITS: dict[str, str] = {
     "named-law-values": "ac1198dc8d9e76c5e9615fcbc35d0aa62cc31f29e08c7308099b6439418e457f",
     "explicit-model-bindings": "c9fa87497f27f0fb862561602731a2c68def76d643616c5777d247354fe0aeb5",
     "v0.72.0": "cc279318096d3438f001eac32796de7ee48f84dda8ca088ebe5119dcc0a26dc4",
-    "HEAD": "00b269792e3b9b5ed7e9c7760eb04fb1fccfb1cb8f5adcbc729747ae461b888b",
+    "HEAD": "12cb06bade9af6a1e30d801dfd6e81d96119cf6ee079c4d241e6e9cb5b701948",
 }
 
 
