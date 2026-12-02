@@ -320,14 +320,14 @@ def test_boolean_negation_and_authored_locations_survive_substitution() -> None:
             QiecConstructorValue(
                 constructor="Box",
                 fields=(LetExprVar(name="v"),),
-                result_type=QiecTypeName(name="Box"),
+                static_arguments=(QiecTypeName(name="Box"),),
                 line=8,
                 col=4,
             ),
             QiecConstructorValue(
                 constructor="Box",
                 fields=(LetExprLiteral(value=0),),
-                result_type=QiecTypeName(name="Box"),
+                static_arguments=(QiecTypeName(name="Box"),),
                 line=8,
                 col=4,
             ),
@@ -471,7 +471,7 @@ def test_graph_free_name_collection_handles_all_constructors_and_bound_names():
                 QiecConstructorValue(
                     constructor="Some",
                     fields=(LetExprVar(name="nested"),),
-                    result_type=QiecTypeName(name="Option"),
+                    static_arguments=(QiecTypeName(name="Option"),),
                 ),
                 LetExprBool(value=True),
                 LetExprUnit(),
