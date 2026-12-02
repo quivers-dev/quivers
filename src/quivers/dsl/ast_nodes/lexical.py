@@ -229,12 +229,30 @@ class FixedBinding(dx.Model):
     value: ObjectExpr
 
 
+class AtomImage(dx.Model):
+    """An atom of a refinement and the base atom it forgets to.
+
+    Parameters
+    ----------
+    atom
+        The refinement's atom, such as ``NP__sg``.
+    image
+        The base atom, such as ``NP``.
+    """
+
+    atom: str
+    image: str
+
+
 class SpecializedWeight(dx.Model):
-    """The weight of the rule a rule was specialized from.
+    """The learned weight of another rule a rule reads.
 
     A rule specialized to a lazily instantiated entry reads its source
     rule's learned weight on the source's own bindings: those the
-    specialized rule matches, and those the specialization fixed.
+    specialized rule matches, and those the specialization fixed. A rule a
+    refinement inherits from its base reads the base rule's learned weight
+    on the forgetful images of its bindings, so the two deductions share
+    the rule's parameters.
 
     Parameters
     ----------
@@ -242,14 +260,23 @@ class SpecializedWeight(dx.Model):
         The source rule.
     bindings
         The source rule's variables the specialization fixed.
+    deduction
+        The deduction the source rule belongs to, when it is the base of a
+        refinement; empty for the rule's own deduction.
+    images
+        The forgetful map on atoms, for a base rule: every binding is read
+        through it.
     """
 
     rule: str
     bindings: tuple[FixedBinding, ...] = ()
+    deduction: str = ""
+    images: tuple[AtomImage, ...] = ()
 
 
 __all__ = [
     "AtomFeature",
+    "AtomImage",
     "AtomFeatures",
     "CategoryBinder",
     "CategorySetDecl",

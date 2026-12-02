@@ -43,6 +43,8 @@ from quivers.dsl.ast_nodes import (
     ObjectExpr,
 )
 from quivers.dsl.ast_nodes.declarations import LexiconCategoryPolymorphic
+from quivers.dsl.ast_nodes._shared import OptionEntry, OptionName
+from quivers.dsl.ast_nodes.lexical import AtomImage, SpecializedWeight
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.compiler._deduction_positions import pattern_symbol
 from quivers.dsl.compiler._options import find_option, get_option_name
@@ -59,7 +61,13 @@ from quivers.dsl.lexical.lexical_rules import (
     compile_lexical_rules,
     wrap,
 )
-from quivers.dsl.lexical.refinement import Refinement, check_restriction, inherit
+from quivers.dsl.lexical.refinement import (
+    Refinement,
+    check_restriction,
+    inherit,
+    transport_guard,
+    transport_weight,
+)
 from quivers.dsl.lexical.semantics import SemanticTypes, judgment_systems
 from quivers.dsl.lexical.synthesis import SynthesisCall, synthesize
 from quivers.dsl.lexical.terms import Node, Term, from_object, render
@@ -157,14 +165,30 @@ def expand_lexical(
     expander = _Expander(module, deductions, module_name, file_path)
     statements: list[Statement] = []
     tests: list[TestDecl] = list(module.tests)
-    for statement in module.statements:
+    # A refinement is placed after its base, whose generated computations
+    # its inherited rules read.
+    waiting: dict[str, list[DeductionDecl]] = {}
+    placed: set[str] = set()
+
+    def place(statement: Statement) -> None:
         if isinstance(statement, DeductionDecl) and uses_lexical_surface(statement):
+            base = statement.refines
+            if base and base in deductions and base not in placed:
+                waiting.setdefault(base, []).append(statement)
+                return
             expanded = expander.expanded(statement.name)
             statements.append(expanded.declaration)
             statements.extend(expanded.generated)
             tests.extend(expanded.tests)
         else:
             statements.append(statement)
+        if isinstance(statement, DeductionDecl):
+            placed.add(statement.name)
+            for refinement in waiting.pop(statement.name, []):
+                place(refinement)
+
+    for statement in module.statements:
+        place(statement)
     return LexicalExpansion(
         module=module.with_(statements=tuple(statements), tests=tuple(tests)),
         refinements=dict(expander.refinements),
@@ -182,11 +206,27 @@ class _Expanded(dx.Model):
         The statements its refinement generates.
     tests
         The tests its refinement generates.
+    logical
+        The deduction before lazy specialization: its rules (with the chart
+        rules of its lexical rules) and every instance of its entries, the
+        grammar a refinement of it is checked against.
+    specializations
+        Each specialized rule's source rule and the instance category at
+        each position that takes a placeholder.
+    lazy_instances
+        Each placeholder atom's instances, as words and categories.
     """
 
     declaration: DeductionDecl = dx.field(opaque=True)
     generated: tuple[Statement, ...] = dx.field(opaque=True, default=())
     tests: tuple[TestDecl, ...] = dx.field(opaque=True, default=())
+    logical: DeductionDecl | None = dx.field(opaque=True, default=None)
+    specializations: Mapping[str, tuple[str, Mapping[int, Term]]] = dx.field(
+        opaque=True, default_factory=dict
+    )
+    lazy_instances: Mapping[str, frozenset[tuple[str, Term]]] = dx.field(
+        opaque=True, default_factory=dict
+    )
 
 
 class _Expander:
@@ -504,20 +544,6 @@ class _Expander:
         generated_atoms: list[str] = list(features.instances())
         lazy = [i for i in found if i.lazy]
         eager = [i for i in found if not i.lazy]
-        if lazy and charted:
-            raise LexicalError(
-                f"{owner}: lazily instantiated entries and lexical rules in the chart "
-                "both rewrite the lexicon's items; use one in a deduction",
-                declaration.line,
-                declaration.col,
-            )
-        if lazy and refinement is not None:
-            raise LexicalError(
-                f"{owner}: a refinement's forgetful map is defined on its entries, so "
-                "its entries are instantiated bounded",
-                declaration.line,
-                declaration.col,
-            )
         clashes = sorted(atoms & frozenset(generated_atoms))
         if clashes:
             raise LexicalError(
@@ -527,17 +553,55 @@ class _Expander:
                 declaration.col,
             )
         all_atoms = atoms | frozenset(generated_atoms)
-        placeholders, specialized = specialize(
+        extra: tuple[SequentRule, ...] = ()
+        if charted:
+            _check_charted(rules, lambda n: n in all_atoms, owner)
+            if lazy:
+                _check_charted(_unwrapped(charted), lambda n: n in all_atoms, owner)
+            extra = chart_rules(charted)
+            generated_atoms.append(WRAPPER)
+            for rule in extra:
+                sources[rule.name] = rule.name
+        logical_rules = (*rules, *extra)
+        logical_entries = tuple((wrap(i) if charted else i).entry() for i in found)
+        ordinary = specialize(lazy, rules, lambda n: n in all_atoms, owner)
+        lexical_wrapped = specialize(
             lazy,
-            rules,
+            [r for r in extra if r.name != LIFT],
             lambda n: n in all_atoms,
-            frozenset(declaration.binders),
             owner,
+            wrapper=WRAPPER,
+            suffix="lazy_lexical",
         )
+        specialized = (*ordinary.rules, *lexical_wrapped.rules)
+        specializations = {
+            rule.name: (
+                rule.weight_source.rule if rule.weight_source is not None else "",
+                {
+                    **ordinary.instances,
+                    **lexical_wrapped.instances,
+                }[rule.name],
+            )
+            for rule in specialized
+        }
         for rule in specialized:
             sources[rule.name] = sources.get(
                 getattr(rule.weight_source, "rule", rule.name), rule.name
             )
+        placeholders = ordinary.placeholders
+        lazy_instances: dict[str, set[tuple[str, Term]]] = {}
+        for instance in lazy:
+            for found_placeholder in placeholders:
+                if (
+                    found_placeholder.source == instance.source
+                    and found_placeholder.word == instance.word
+                    and found_placeholder.weights == instance.weights
+                    and found_placeholder.meaning == instance.meaning
+                ):
+                    head = getattr(found_placeholder.category, "head", "")
+                    lazy_instances.setdefault(head, set()).add(
+                        (instance.word, instance.category)
+                    )
         generated_atoms.extend(
             getattr(p.category, "head", "")
             for p in placeholders
@@ -545,15 +609,8 @@ class _Expander:
         )
         lexicon = [*eager, *placeholders]
         if charted:
-            _check_charted(rules, lambda n: n in all_atoms, owner)
             lexicon = [wrap(i) for i in lexicon]
-            generated_atoms.append(WRAPPER)
-            extra = chart_rules(charted)
-            rules = (*rules, *extra)
-            for rule in extra:
-                sources[rule.name] = rule.name
-        else:
-            rules = (*rules, *specialized)
+        rules = (*rules, *extra, *specialized)
         if _weighted(lexicon, rules) and _normalized(declaration):
             raise LexicalError(
                 f"{owner}: normalize=lhs gives each production one weight in its "
@@ -592,20 +649,192 @@ class _Expander:
             features=(),
             refines="",
         )
+        logical = plain.with_(rules=logical_rules, lexicon=logical_entries)
+        frozen_instances = {k: frozenset(v) for k, v in lazy_instances.items()}
         if refinement is None or base is None:
-            return _Expanded(declaration=plain)
+            return _Expanded(
+                declaration=plain,
+                logical=logical,
+                specializations=specializations,
+                lazy_instances=frozen_instances,
+            )
+        base_expanded = (
+            self.expanded(base.name)
+            if base_written is not None and uses_lexical_surface(base_written)
+            else _Expanded(declaration=base, logical=base)
+        )
+        base_logical = base_expanded.logical or base
         images = check_restriction(
             refinement,
-            plain.rules,
-            plain.lexicon,
-            base,
+            logical_rules,
+            logical_entries,
+            base_logical,
             lambda n: n in plain_atoms,
-            lambda n, a=frozenset(base.atoms): n in a,
+            lambda n, a=frozenset(base_logical.atoms): n in a,
             sources,
+        )
+        refinement = refinement.with_(
+            atom_images={
+                **refinement.atom_images,
+                **_placeholder_images(
+                    frozen_instances, base_expanded.lazy_instances, refinement, owner
+                ),
+            }
+        )
+        images.update(
+            _specialized_images(
+                specializations,
+                base_expanded.specializations,
+                images,
+                refinement,
+                owner,
+            )
         )
         refinement = refinement.with_(rule_images=images)
         self.refinements[plain.name] = refinement
-        return self._ornament(plain, base, base_written, refinement)
+        inherited = frozenset(r.name for r in declaration.rules) - frozenset(
+            r.name for r in written.rules
+        )
+        plain, transported = self._transport_inherited(
+            plain, base, inherited, refinement
+        )
+        expanded = self._ornament(plain, base, base_written, refinement)
+        return expanded.with_(
+            generated=(*transported, *expanded.generated),
+            logical=logical,
+            specializations=specializations,
+            lazy_instances=frozen_instances,
+        )
+
+    def _transport_inherited(
+        self,
+        plain: DeductionDecl,
+        base: DeductionDecl,
+        inherited: frozenset[str],
+        refinement: Refinement,
+    ) -> tuple[DeductionDecl, tuple[Statement, ...]]:
+        """Make a refinement's inherited rules read the base rule's weight and guard.
+
+        An inherited rule is the base's rule, so it reads the base rule's
+        learned weight on the forgetful images of its bindings, its guard is
+        the base guard transported to refined items, and its computed weight
+        is the base weight read on the forgotten items. A rule specialized
+        from an inherited rule reads the same base weight. A restated rule
+        keeps its own parameters.
+
+        Parameters
+        ----------
+        plain : DeductionDecl
+            The expanded refinement.
+        base : DeductionDecl
+            The expanded base.
+        inherited : frozenset[str]
+            The names of the rules the refinement inherits.
+        refinement : Refinement
+            The forgetful map.
+
+        Returns
+        -------
+        tuple[DeductionDecl, tuple[Statement, ...]]
+            The refinement with its inherited rules rewritten, and the
+            transported guards and weights.
+
+        Raises
+        ------
+        LexicalError
+            If a guard or weight an inherited rule names is not a computation
+            of the module, or cannot be transported.
+        """
+        computations = {
+            s.name: s
+            for s in self.module.statements
+            if isinstance(s, QiecComputationDecl)
+        }
+        preimages: dict[str, list[str]] = {}
+        for refined_name, base_name in _constructor_images(
+            plain, base.name, refinement
+        ):
+            preimages.setdefault(base_name[len(base.name) + 1 :], []).append(
+                refined_name[len(plain.name) + 1 :]
+            )
+        images = tuple(
+            AtomImage(atom=a, image=i)
+            for a, i in sorted(refinement.atom_images.items())
+        )
+        generated: list[Statement] = []
+        made: dict[str, str] = {}
+        rewritten: list[SequentRule] = []
+        weighted: set[str] = set()
+        for rule in plain.rules:
+            if rule.name not in inherited:
+                rewritten.append(rule)
+                continue
+            options: list[OptionEntry] = []
+            reads = False
+            for option in rule.options:
+                if option.key in _WEIGHTING:
+                    reads = True
+                    continue
+                if option.key in ("guard", "weight") and isinstance(
+                    option.value, OptionName
+                ):
+                    source = option.value.value
+                    declared = computations.get(source)
+                    if declared is None:
+                        raise LexicalError(
+                            f"deduction {plain.name!r} inherits rule {rule.name!r}, "
+                            f"whose {option.key} {source!r} is not a computation of "
+                            "the module",
+                            rule.line,
+                            rule.col,
+                        )
+                    target = f"__lexical_{plain.name}_{option.key}_{source}"
+                    if target not in made:
+                        made[target] = source
+                        if option.key == "guard":
+                            generated.append(
+                                transport_guard(
+                                    declared,
+                                    target,
+                                    base.name,
+                                    plain.name,
+                                    {k: tuple(v) for k, v in preimages.items()},
+                                )
+                            )
+                        else:
+                            text = transport_weight(
+                                declared, target, base.name, plain.name
+                            )
+                            parsed = parse(
+                                "\n" * max(declared.line - 1, 0) + text
+                            ).statements
+                            generated.extend(parsed)
+                    options.append(option.with_(value=OptionName(value=target)))
+                    continue
+                options.append(option)
+            if reads:
+                weighted.add(rule.name)
+            rewritten.append(
+                rule.with_(
+                    options=tuple(options),
+                    weight_source=(
+                        SpecializedWeight(
+                            rule=rule.name, deduction=base.name, images=images
+                        )
+                        if reads
+                        else rule.weight_source
+                    ),
+                )
+            )
+        final: list[SequentRule] = []
+        for rule in rewritten:
+            source = rule.weight_source
+            if source is not None and not source.deduction and source.rule in weighted:
+                rule = rule.with_(
+                    weight_source=source.with_(deduction=base.name, images=images)
+                )
+            final.append(rule)
+        return plain.with_(rules=tuple(final)), tuple(generated)
 
     def _ornament(
         self,
@@ -730,6 +959,120 @@ class _Expander:
             if isinstance(statement, QiecComputationDecl) and statement.name == method:
                 return True
         return False
+
+
+def _placeholder_images(
+    refined: Mapping[str, frozenset[tuple[str, Term]]],
+    base: Mapping[str, frozenset[tuple[str, Term]]],
+    refinement: Refinement,
+    owner: str,
+) -> dict[str, str]:
+    """The base placeholder each placeholder of a refinement forgets to.
+
+    A placeholder stands for its instances, so it forgets to the base
+    placeholder that stands for their images. When the base instantiates
+    the corresponding entry bounded, no base item stands for the instances
+    at once, and the forgetful map has no image for the placeholder.
+
+    Parameters
+    ----------
+    refined : Mapping[str, frozenset[tuple[str, Term]]]
+        Each placeholder of the refinement and its instances.
+    base : Mapping[str, frozenset[tuple[str, Term]]]
+        Each placeholder of the base and its instances.
+    refinement : Refinement
+        The forgetful map on atoms.
+    owner : str
+        The refinement, for diagnostics.
+
+    Returns
+    -------
+    dict[str, str]
+        Each refined placeholder's image.
+
+    Raises
+    ------
+    LexicalError
+        If no base placeholder stands for a placeholder's instances.
+    """
+    images: dict[str, str] = {}
+    for name, held_instances in sorted(refined.items()):
+        forgotten = {
+            (word, refinement.forget(category)) for word, category in held_instances
+        }
+        candidates = sorted(q for q, held in base.items() if forgotten <= held)
+        if not candidates:
+            word = sorted(held_instances, key=lambda item: item[0])[0][0]
+            raise LexicalError(
+                f"{owner}: instantiates the entry for {word!r} lazily, and "
+                f"{refinement.base!r} instantiates the entry it refines bounded: no "
+                "item of the base stands for the uninstantiated instances at once, "
+                "so the forgetful map has no image for the refinement's placeholder; "
+                "instantiate the two entries alike"
+            )
+        images[name] = candidates[0]
+    return images
+
+
+def _specialized_images(
+    refined: Mapping[str, tuple[str, Mapping[int, Term]]],
+    base: Mapping[str, tuple[str, Mapping[int, Term]]],
+    images: Mapping[str, str],
+    refinement: Refinement,
+    owner: str,
+) -> dict[str, str]:
+    """The base rule each specialized rule of a refinement forgets to.
+
+    A rule specialized at instances forgets to the base's specialization of
+    its source's image at the images of those instances.
+
+    Parameters
+    ----------
+    refined : Mapping[str, tuple[str, Mapping[int, Term]]]
+        Each specialized rule of the refinement, its source, and its
+        instances by position.
+    base : Mapping[str, tuple[str, Mapping[int, Term]]]
+        The same for the base.
+    images : Mapping[str, str]
+        Each refined rule's base rule.
+    refinement : Refinement
+        The forgetful map on atoms.
+    owner : str
+        The refinement, for diagnostics.
+
+    Returns
+    -------
+    dict[str, str]
+        Each specialized rule's base rule.
+
+    Raises
+    ------
+    LexicalError
+        If the base has no such specialization.
+    """
+    found: dict[str, str] = {}
+    for name, (source, at) in refined.items():
+        target = (
+            images.get(source, source),
+            {position: refinement.forget(c) for position, c in at.items()},
+        )
+        matches = [
+            rule
+            for rule, (base_source, held) in sorted(base.items())
+            if (base_source, dict(held)) == target
+        ]
+        if not matches:
+            raise LexicalError(
+                f"{owner}: rule {name!r}, rule {source!r} specialized to lazily "
+                f"instantiated instances, has no counterpart among "
+                f"{refinement.base!r}'s specializations of {target[0]!r}"
+            )
+        found[name] = matches[0]
+    return found
+
+
+_WEIGHTING = frozenset({"learnable", "parent", "bounded", "shared"})
+"""The options by which a rule learns a weight."""
 
 
 class _RefinedSets(CategorySets):

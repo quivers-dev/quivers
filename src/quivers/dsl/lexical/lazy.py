@@ -1,29 +1,34 @@
 """Lazy instantiation: a polymorphic entry instantiated where a rule uses it.
 
-A lazily instantiated entry contributes one item per token, whose category
-``__lazy_<k>`` stands for the entry with its category variables unbound. No
-instance of the entry is an axiom of the chart. Instead each rule premise
-that unifies with an instance's item is specialized: the specialized rule
-takes the entry's item in that position, and its other premises and its
-conclusion are those of the rule under the unifier, so the variable is
+A lazily instantiated entry contributes, for each meaning its instances
+have, one item per token whose category ``__lazy_<k>_<m>`` stands for the
+entry with its category variables unbound and whose meaning is the
+instances' meaning. No instance of the entry is an axiom of the chart.
+Instead each rule premise whose category unifies with an instance's
+category is specialized: the specialized rule takes the placeholder item in
+that position, keeps the premise's meaning pattern, and instantiates its
+other premises and its conclusion by the unifier, so the variable is
 instantiated by the items the rule meets in the chart, and an instance
-enters the chart only as part of what a rule derives from it. A
-specialized rule reads its source rule's learned weight on the source's own
-bindings, so lazy and bounded instantiation give every derived item the
-same weight.
+enters the chart only as part of what a rule derives from it. The meaning
+is never written into a rule, so it may hold binders. A specialized rule
+reads its source rule's learned weight on the source's own bindings, so
+lazy and bounded instantiation give every derived item the same weight.
 
-Specialization needs the entry's meaning to be a term without binders,
-since it is written into the specialized rule's conclusion, and needs every
-rule to take the entry's item only where it specializes: a premise whose
-category is a bare variable that no other premise constrains would accept
-the uninstantiated item, and is refused.
+One refusal is necessary: a rule premise whose category is a bare variable
+that no other premise constrains takes every item, so it would take the
+placeholder itself, an item that stands for every instance at once and is
+not one of them; specializing such a premise would instantiate the entry
+at every category the variable can take, which is bounded instantiation.
+The rule is refused, and the entry is instantiated bounded instead.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
-from quivers.dsl.ast_nodes import LetExprVar, SequentRule
+import didactic.api as dx
+
+from quivers.dsl.ast_nodes import SequentRule
 from quivers.dsl.ast_nodes.lexical import FixedBinding, SpecializedWeight
 from quivers.dsl.lexical.entries import Instance
 from quivers.dsl.lexical.errors import LexicalError
@@ -33,6 +38,7 @@ from quivers.dsl.lexical.terms import (
     Variable,
     from_meaning,
     from_object,
+    render,
     substitute,
     to_object,
     unify,
@@ -40,33 +46,60 @@ from quivers.dsl.lexical.terms import (
 )
 from quivers.dsl.lexical.universe import SPAN_HEAD
 
-REFUSED_RULE_OPTIONS = frozenset({"guard", "weight", "shared"})
+REFUSED_RULE_OPTIONS = frozenset({"guard", "weight"})
 """Rule options a specialization cannot keep: they read the rule's own matches."""
 
 
-def placeholder(source: int) -> str:
-    """The atom standing for a lazily instantiated entry.
+def placeholder(source: int, meaning_class: int) -> str:
+    """The atom standing for a lazily instantiated entry at one meaning.
 
     Parameters
     ----------
     source : int
         The entry's position in the lexicon.
+    meaning_class : int
+        The position of the meaning (and the weights) among the entry's.
 
     Returns
     -------
     str
-        ``__lazy_<source>``, a hidden name.
+        ``__lazy_<source>_<meaning_class>``, a hidden name.
     """
-    return f"__lazy_{source}"
+    return f"__lazy_{source}_{meaning_class}"
+
+
+class Specialization(dx.Model):
+    """What lazy instantiation adds to a deduction.
+
+    Parameters
+    ----------
+    placeholders
+        One entry per word and meaning of each lazy entry, its category the
+        placeholder atom and its meaning the instances' meaning.
+    rules
+        The specialized rules.
+    instances
+        Each specialized rule's instance category at each position that
+        takes a placeholder, for reading a derivation back as one over the
+        instances.
+    """
+
+    placeholders: tuple[Instance, ...] = ()
+    rules: tuple[SequentRule, ...] = dx.field(default=(), opaque=True)
+    instances: Mapping[str, Mapping[int, Term]] = dx.field(
+        default_factory=dict, opaque=True
+    )
 
 
 def specialize(
     lazy: Sequence[Instance],
     rules: Sequence[SequentRule],
     is_atom: Callable[[str], bool],
-    binders: frozenset[str],
     owner: str,
-) -> tuple[tuple[Instance, ...], tuple[SequentRule, ...]]:
+    *,
+    wrapper: str = "",
+    suffix: str = "lazy",
+) -> Specialization:
     """The placeholder entries and specialized rules of lazy entries.
 
     Parameters
@@ -74,28 +107,31 @@ def specialize(
     lazy : Sequence[Instance]
         The instances of every lazily instantiated entry.
     rules : Sequence[SequentRule]
-        The deduction's rules.
+        The rules to specialize.
     is_atom : Callable[[str], bool]
         Whether a name is an atom.
-    binders : frozenset[str]
-        The deduction's binder constructors.
     owner : str
         The deduction, for diagnostics.
+    wrapper : str
+        The atom wrapping a lexical item's category when the rules take
+        wrapped items (lexical rules in the chart), or empty.
+    suffix : str
+        What a specialized rule's name adds to its source's.
 
     Returns
     -------
-    tuple[tuple[Instance, ...], tuple[SequentRule, ...]]
-        One placeholder entry per word of each lazy entry, and the
-        specialized rules.
+    Specialization
+        The placeholders, the specialized rules, and their instances.
 
     Raises
     ------
     LexicalError
-        If a meaning has a binder, a rule has an option a specialization
-        cannot keep, or a rule would accept the uninstantiated item.
+        If a rule that takes a lazy instance has a guard or a computed
+        weight, which read the source rule's own matches, or a rule would
+        accept the uninstantiated item.
     """
     if not lazy:
-        return (), ()
+        return Specialization()
     read = [
         (
             rule,
@@ -107,83 +143,108 @@ def specialize(
         )
         for rule in rules
     ]
-    placeholders: dict[tuple[int, str], Instance] = {}
-    items: list[tuple[Instance, Term]] = []
-    for instance in lazy:
+    classes: dict[tuple[int, str, tuple[str, ...], bool], int] = {}
+    placeholders: dict[tuple[str, str], Instance] = {}
+    names: dict[int, str] = {}
+    for position, instance in enumerate(lazy):
         where = f"{owner}: lexicon entry {instance.word!r}"
-        meaning = from_meaning(instance.meaning, owner=where)
-        if _has_binder(meaning, binders):
-            raise LexicalError(
-                f"{where}: is instantiated lazily, so its meaning is written into "
-                "the rules that use it, and a rule cannot hold a binder; "
-                "instantiate it bounded",
-                instance.line,
-                instance.col,
-            )
-        name = placeholder(instance.source)
+        meaning = render(from_meaning(instance.meaning, owner=where))
+        key = (instance.source, meaning, instance.weights, instance.learnable)
+        if key not in classes:
+            classes[key] = sum(1 for k in classes if k[0] == instance.source)
+        name = placeholder(instance.source, classes[key])
+        names[position] = name
         placeholders.setdefault(
-            (instance.source, instance.word),
-            instance.with_(
-                category=Node(head=name),
-                meaning=LetExprVar(name=name, line=instance.line, col=instance.col),
-            ),
+            (name, instance.word),
+            instance.with_(category=Node(head=name)),
         )
-        items.append((instance, meaning))
+    items = [(instance, names[position]) for position, instance in enumerate(lazy)]
     specialized: list[SequentRule] = []
+    instances: dict[str, dict[int, Term]] = {}
     for rule, premises, conclusion in read:
-        assignments = _assignments(premises, items)
+        assignments = _assignments(premises, items, wrapper)
         if not assignments:
             continue
         refused = [o.key for o in rule.options if o.key in REFUSED_RULE_OPTIONS]
         if refused:
             raise LexicalError(
-                f"{owner}: rule {rule.name!r} uses a lazily instantiated entry and "
-                f"has {refused[0]!r}, which reads the rule's own matches; "
+                f"{owner}: rule {rule.name!r} takes a lazily instantiated entry and "
+                f"has {refused[0]!r}, an operation over the rule's own matched "
+                "fields, which a rule specialized to the entry no longer matches; "
                 "instantiate the entry bounded",
                 rule.line,
                 rule.col,
             )
-        for number, (positions, unifier) in enumerate(assignments):
-            specialized.append(
-                _specialized_rule(
-                    rule, premises, conclusion, positions, unifier, number
-                )
+        for number, (chosen, unifier) in enumerate(assignments):
+            made = _specialized_rule(
+                rule,
+                premises,
+                conclusion,
+                chosen,
+                unifier,
+                f"{rule.name}__{suffix}{number}",
+                wrapper,
             )
-    names = frozenset(placeholder(i.source) for i in lazy)
+            specialized.append(made)
+            instances[made.name] = {
+                index: instance.category for index, (instance, _) in chosen.items()
+            }
+    atoms = frozenset(names.values())
     _check_isolated(
-        (*rules, *specialized), lambda name: name in names or is_atom(name), owner
+        (*rules, *specialized), lambda name: name in atoms or is_atom(name), owner
     )
-    return tuple(placeholders.values()), tuple(specialized)
+    return Specialization(
+        placeholders=tuple(placeholders.values()),
+        rules=tuple(specialized),
+        instances=instances,
+    )
 
 
 def _assignments(
-    premises: Sequence[Term], items: Sequence[tuple[Instance, Term]]
-) -> list[tuple[dict[int, Instance], dict[str, Term]]]:
+    premises: Sequence[Term],
+    items: Sequence[tuple[Instance, str]],
+    wrapper: str,
+) -> list[tuple[dict[int, tuple[Instance, str]], dict[str, Term]]]:
     """Every way a rule's premises unify with lazy instances.
 
     Each nonempty set of premise positions is given one instance per
     position, kept when the premises at those positions unify with the
-    instances' items jointly.
+    instances' items jointly. Only categories constrain the unification:
+    an item's meaning is the placeholder's, matched when the rule fires.
 
     Parameters
     ----------
     premises : Sequence[Term]
         The rule's premises.
-    items : Sequence[tuple[Instance, Term]]
-        Each lazy instance and its meaning as a term.
+    items : Sequence[tuple[Instance, str]]
+        Each lazy instance and its placeholder atom.
+    wrapper : str
+        The atom wrapping item categories, or empty.
 
     Returns
     -------
-    list[tuple[dict[int, Instance], dict[str, Term]]]
-        The instance at each specialized position and the unifier.
+    list[tuple[dict[int, tuple[Instance, str]], dict[str, Term]]]
+        The instance and placeholder at each specialized position, and
+        the unifier.
     """
-    found: list[tuple[dict[int, Instance], dict[str, Term]]] = []
+    found: list[tuple[dict[int, tuple[Instance, str]], dict[str, Term]]] = []
 
     def extend(
         position: int,
-        chosen: dict[int, Instance],
+        chosen: dict[int, tuple[Instance, str]],
         equations: list[tuple[Term, Term]],
     ) -> None:
+        """Choose instances for the premises from a position on.
+
+        Parameters
+        ----------
+        position : int
+            The next premise.
+        chosen : dict[int, tuple[Instance, str]]
+            The instances chosen so far.
+        equations : list[tuple[Term, Term]]
+            The items and premises chosen so far.
+        """
         if position == len(premises):
             if chosen:
                 unifier = _solve(equations)
@@ -194,20 +255,20 @@ def _assignments(
         premise = premises[position]
         if not isinstance(premise, Node) or premise.head != SPAN_HEAD:
             return
-        for instance, meaning in items:
-            item = _item(premise, instance, meaning, f"__lazy{position}")
+        for instance, name in items:
+            item = _item(premise, instance, f"__lazy{position}", wrapper)
             if item is None:
                 continue
             trial = [*equations, (item, premise)]
             if _solve(trial) is None:
                 continue
-            extend(position + 1, {**chosen, position: instance}, trial)
+            extend(position + 1, {**chosen, position: (instance, name)}, trial)
 
     extend(0, {}, [])
     return found
 
 
-def _item(premise: Node, instance: Instance, meaning: Term, suffix: str) -> Term | None:
+def _item(premise: Node, instance: Instance, suffix: str, wrapper: str) -> Term | None:
     """A lazy instance's item, shaped like a premise.
 
     Parameters
@@ -216,32 +277,31 @@ def _item(premise: Node, instance: Instance, meaning: Term, suffix: str) -> Term
         A span premise.
     instance : Instance
         The instance.
-    meaning : Term
-        Its meaning as a term.
     suffix : str
-        Renames the item's position variables apart.
+        Renames the item's variables apart.
+    wrapper : str
+        The atom wrapping the category, or empty.
 
     Returns
     -------
     Term | None
-        ``span(i, j, category[, meaning])`` with fresh positions, or None
-        when the premise is no span of three or four slots.
+        ``span(i, j, category[, m])`` with fresh positions and a fresh
+        meaning variable, or None when the premise is no span of three or
+        four slots.
     """
-    if len(premise.args) == 3:
-        slots: tuple[Term, ...] = (instance.category,)
-    elif len(premise.args) == 4:
-        slots = (instance.category, meaning)
-    else:
+    if len(premise.args) not in (3, 4):
         return None
-    return Node(
-        head=SPAN_HEAD,
-        args=(
-            Variable(name=f"I{suffix}"),
-            Variable(name=f"J{suffix}"),
-            *slots,
-        ),
-        form="apply",
-    )
+    category: Term = instance.category
+    if wrapper:
+        category = Node(head=wrapper, args=(category,), form="apply")
+    slots: list[Term] = [
+        Variable(name=f"I{suffix}"),
+        Variable(name=f"J{suffix}"),
+        category,
+    ]
+    if len(premise.args) == 4:
+        slots.append(Variable(name=f"M{suffix}"))
+    return Node(head=SPAN_HEAD, args=tuple(slots), form="apply")
 
 
 def _solve(equations: Sequence[tuple[Term, Term]]) -> dict[str, Term] | None:
@@ -269,9 +329,10 @@ def _specialized_rule(
     rule: SequentRule,
     premises: Sequence[Term],
     conclusion: Term,
-    positions: dict[int, Instance],
+    chosen: dict[int, tuple[Instance, str]],
     unifier: dict[str, Term],
-    number: int,
+    name: str,
+    wrapper: str,
 ) -> SequentRule:
     """One specialization of a rule.
 
@@ -283,32 +344,37 @@ def _specialized_rule(
         Its premises as terms.
     conclusion : Term
         Its conclusion as a term.
-    positions : dict[int, Instance]
-        The instance at each specialized premise.
+    chosen : dict[int, tuple[Instance, str]]
+        The instance and placeholder at each specialized premise.
     unifier : dict[str, Term]
         Their joint unifier.
-    number : int
-        The specialization's number among the rule's.
+    name : str
+        The specialized rule's name.
+    wrapper : str
+        The atom wrapping item categories, or empty.
 
     Returns
     -------
     SequentRule
-        The rule, reading its source's weight.
+        The rule, reading its source's weight; a specialized premise takes
+        the placeholder item and keeps the premise's own meaning pattern.
     """
     line, col = rule.line, rule.col
     written: list[Term] = []
     for index, premise in enumerate(premises):
-        if index in positions:
+        if index in chosen:
             assert isinstance(premise, Node)
-            instance = positions[index]
-            name = placeholder(instance.source)
+            _, atom_name = chosen[index]
+            category: Term = Node(head=atom_name)
+            if wrapper:
+                category = Node(head=wrapper, args=(category,), form="apply")
             slots: list[Term] = [
                 substitute(premise.args[0], unifier),
                 substitute(premise.args[1], unifier),
-                Node(head=name),
+                category,
             ]
             if len(premise.args) == 4:
-                slots.append(Node(head=name))
+                slots.append(substitute(premise.args[3], unifier))
             written.append(Node(head=SPAN_HEAD, args=tuple(slots), form="apply"))
         else:
             written.append(substitute(premise, unifier))
@@ -324,7 +390,7 @@ def _specialized_rule(
         for v in sorted(source_variables - kept)
     )
     return SequentRule(
-        name=f"{rule.name}__lazy{number}",
+        name=name,
         premises=tuple(to_object(p, line, col) for p in written),
         conclusion=to_object(result, line, col),
         options=tuple(o for o in rule.options if o.key not in _WEIGHT_OPTIONS),
@@ -334,7 +400,7 @@ def _specialized_rule(
     )
 
 
-_WEIGHT_OPTIONS = frozenset({"learnable", "parent", "bounded"})
+_WEIGHT_OPTIONS = frozenset({"learnable", "parent", "bounded", "shared"})
 """Options a specialized rule takes from its source through its weight."""
 
 
@@ -378,8 +444,10 @@ def _check_isolated(
                 raise LexicalError(
                     f"{owner}: rule {rule.name!r} takes an item whose category is "
                     f"the bare variable {name} with nothing else constraining it, so "
-                    "it would accept a lazily instantiated entry's uninstantiated "
-                    "item; instantiate the entry bounded",
+                    "it would take a lazily instantiated entry's placeholder item, "
+                    "which stands for every instance at once, and specializing it "
+                    "would instantiate the entry at every category the variable "
+                    "can take; instantiate the entry bounded",
                     rule.line,
                     rule.col,
                 )
@@ -409,26 +477,4 @@ def _nested(name: str, term: Term) -> bool:
     )
 
 
-def _has_binder(term: Term, binders: frozenset[str]) -> bool:
-    """Whether a meaning applies a binder constructor.
-
-    Parameters
-    ----------
-    term : Term
-        The meaning.
-    binders : frozenset[str]
-        The binder constructors.
-
-    Returns
-    -------
-    bool
-        Whether one occurs.
-    """
-    if not isinstance(term, Node):
-        return False
-    if term.head in binders and term.args:
-        return True
-    return any(_has_binder(a, binders) for a in term.args)
-
-
-__all__ = ["placeholder", "specialize"]
+__all__ = ["Specialization", "placeholder", "specialize"]

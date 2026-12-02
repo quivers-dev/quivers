@@ -35,8 +35,23 @@ from collections.abc import Callable, Hashable, Mapping, Sequence
 
 import didactic.api as dx
 
-from quivers.dsl.ast_nodes import DeductionDecl, LexiconEntry, ObjectExpr, SequentRule
+from quivers.dsl.ast_nodes import (
+    DeductionDecl,
+    LetExprCall,
+    LetExprVar,
+    LexiconEntry,
+    ObjectExpr,
+    QiecComputationDecl,
+    QiecConstructorPattern,
+    QiecNamePattern,
+    QiecOrPattern,
+    QiecPattern,
+    QiecTypeName,
+    SequentRule,
+)
+from quivers.dsl.emit import static_argument_to_source
 from quivers.dsl.lexical.errors import LexicalError
+from quivers.qiec.names import member_name
 from quivers.dsl.lexical.terms import (
     Node,
     Term,
@@ -447,4 +462,216 @@ def _freeze(term: Term) -> Term:
     return term.with_(args=tuple(_freeze(a) for a in term.args))
 
 
-__all__ = ["Derivation", "Refinement", "check_restriction", "inherit"]
+def transport_guard(
+    declaration: QiecComputationDecl,
+    name: str,
+    base: str,
+    refined: str,
+    preimages: Mapping[str, tuple[str, ...]],
+) -> QiecComputationDecl:
+    """A guard over a base's items transported to a refinement's items.
+
+    A guard may not call another computation, so it cannot read its matched
+    items through the forgetful map. It is transported the way Dagand and
+    McBride transport a function defined by case analysis: each branch on a
+    base constructor becomes a branch on every refined constructor that
+    forgets to it, so the transported guard on a refined item decides what
+    the base guard decides on its image.
+
+    Parameters
+    ----------
+    declaration : QiecComputationDecl
+        The base guard.
+    name : str
+        The transported guard's name.
+    base : str
+        The base deduction.
+    refined : str
+        The refinement.
+    preimages : Mapping[str, tuple[str, ...]]
+        Each base symbol with the refined symbols that forget to it.
+
+    Returns
+    -------
+    QiecComputationDecl
+        The transported guard.
+
+    Raises
+    ------
+    LexicalError
+        If the guard builds a base item, which has no single refinement.
+    """
+    base_item = member_name(base, "Item")
+    refined_item = member_name(refined, "Item")
+
+    def constructors(written: str) -> tuple[str, ...] | None:
+        """The refined constructors a base constructor name stands for.
+
+        Parameters
+        ----------
+        written : str
+            A name.
+
+        Returns
+        -------
+        tuple[str, ...] | None
+            The refined constructors, or None for a name that is no base
+            constructor.
+        """
+        prefix = f"{base}."
+        if not written.startswith(prefix):
+            return None
+        symbol = written[len(prefix) :]
+        if symbol not in preimages:
+            return None
+        return tuple(member_name(refined, s) for s in preimages[symbol])
+
+    def visit(node: object) -> object:
+        """Transport one node of the guard.
+
+        Parameters
+        ----------
+        node : object
+            A syntax node, a tuple of them, or a scalar.
+
+        Returns
+        -------
+        object
+            The transported node.
+        """
+        if isinstance(node, tuple):
+            return tuple(visit(item) for item in node)
+        if not isinstance(node, dx.Model):
+            return node
+        if isinstance(node, QiecTypeName) and node.name == base_item:
+            return node.with_(name=refined_item)
+        if isinstance(node, QiecConstructorPattern):
+            images = constructors(node.constructor)
+            moved = node.with_(arguments=tuple(visit(a) for a in node.arguments))
+            if images is None:
+                return moved
+            return _alternatives(moved, images, "constructor")
+        if isinstance(node, QiecNamePattern):
+            images = constructors(node.name)
+            if images is None:
+                return node
+            return _alternatives(node, images, "name")
+        if isinstance(node, LetExprVar | LetExprCall):
+            written = node.name if isinstance(node, LetExprVar) else node.func
+            if constructors(written) is not None:
+                raise LexicalError(
+                    f"deduction {refined!r} inherits a rule guarded by "
+                    f"{declaration.name!r}, which builds the {base_item} value "
+                    f"{written}; a base item has no single refinement, so the "
+                    "guard cannot be transported",
+                    node.line,
+                    node.col,
+                )
+        changed = {
+            field: visit(getattr(node, field)) for field in type(node).__field_specs__
+        }
+        return node.with_(**changed)
+
+    transported = visit(declaration)
+    assert isinstance(transported, QiecComputationDecl)
+    return transported.with_(name=name)
+
+
+def _alternatives(
+    pattern: QiecConstructorPattern | QiecNamePattern,
+    constructors: tuple[str, ...],
+    field: str,
+) -> QiecPattern:
+    """A pattern at each of several constructors, as one pattern.
+
+    Parameters
+    ----------
+    pattern : QiecConstructorPattern | QiecNamePattern
+        The pattern at the base constructor.
+    constructors : tuple[str, ...]
+        The refined constructors.
+    field : str
+        The field naming the constructor.
+
+    Returns
+    -------
+    QiecPattern
+        The pattern, or an or-pattern of one per constructor.
+    """
+    alternatives = tuple(pattern.with_(**{field: c}) for c in constructors)
+    if len(alternatives) == 1:
+        return alternatives[0]
+    return QiecOrPattern(alternatives=alternatives, line=pattern.line, col=pattern.col)
+
+
+def transport_weight(
+    declaration: QiecComputationDecl, name: str, base: str, refined: str
+) -> str:
+    """A computed rule weight over a base's items, read on a refinement's.
+
+    The weight is a computation, which may call others, so it transports
+    by precomposition: the transported weight forgets each item it is
+    given and calls the base weight.
+
+    Parameters
+    ----------
+    declaration : QiecComputationDecl
+        The base weight.
+    name : str
+        The transported weight's name.
+    base : str
+        The base deduction.
+    refined : str
+        The refinement.
+
+    Returns
+    -------
+    str
+        The transported weight's source.
+
+    Raises
+    ------
+    LexicalError
+        If the weight takes static parameters, which a rule weight does not.
+    """
+    if declaration.binders:
+        raise LexicalError(
+            f"rule weight {declaration.name!r} takes static parameters, which a "
+            "rule weight does not",
+            declaration.line,
+            declaration.col,
+        )
+    base_item = member_name(base, "Item")
+    refined_item = member_name(refined, "Item")
+    forget = member_name(refined_item, "forget")
+    parameters: list[str] = []
+    lines: list[str] = []
+    arguments: list[str] = []
+    for parameter in declaration.parameters:
+        written = static_argument_to_source(parameter.type_expr)
+        if written == base_item:
+            parameters.append(f"{parameter.name} : {refined_item}")
+            local = f"{parameter.name}__base"
+            lines.append(f"    let {local} <- {forget}({parameter.name})")
+            arguments.append(local)
+        else:
+            parameters.append(f"{parameter.name} : {written}")
+            arguments.append(parameter.name)
+    result = static_argument_to_source(declaration.result_type)
+    lines.append(f"    let weight <- {declaration.name}({', '.join(arguments)})")
+    lines.append("    return weight")
+    return (
+        f"define {name}({', '.join(parameters)}) : {result} !{{}} =\n"
+        + "\n".join(lines)
+        + "\n"
+    )
+
+
+__all__ = [
+    "Derivation",
+    "Refinement",
+    "check_restriction",
+    "inherit",
+    "transport_guard",
+    "transport_weight",
+]

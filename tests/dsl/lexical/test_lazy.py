@@ -127,15 +127,18 @@ def test_the_reference_machine_agrees() -> None:
         assert float(found) == pytest.approx(float(expected), abs=1e-12), sentence
 
 
-def test_a_meaning_with_a_binder_is_refused() -> None:
-    source = (
-        _grammar("lazy")
+def _binder_grammar(mode: str) -> str:
+    return (
+        _grammar(mode)
         .replace("and_c #[", "Lam(z, z) #[")
         .replace("    categories Arg", "    binders Lam\n    categories Arg")
         .replace("likes, and_c", "likes, and_c, Lam")
     )
-    with pytest.raises(LexicalError, match="a rule cannot hold a binder"):
-        expand_lexical(parse(source), module_name="t", file_path="t.qvr")
+
+
+def test_a_meaning_with_a_binder_travels_in_the_placeholder_item() -> None:
+    bounded, lazy = loads(_binder_grammar("bounded")), loads(_binder_grammar("lazy"))
+    _agree(bounded, lazy)
 
 
 def test_a_rule_that_would_take_the_uninstantiated_item_is_refused() -> None:
