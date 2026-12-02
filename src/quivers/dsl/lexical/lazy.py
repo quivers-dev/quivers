@@ -50,6 +50,7 @@ from collections.abc import Callable, Mapping, Sequence
 
 import didactic.api as dx
 
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.ast_nodes import SequentRule
 from quivers.dsl.ast_nodes.lexical import FixedBinding, SpecializedWeight
 from quivers.dsl.lexical.entries import Instance
@@ -91,7 +92,7 @@ def placeholder(source: int, meaning_class: int) -> str:
     return f"__lazy_{source}_{meaning_class}"
 
 
-class Specialization(dx.Model):
+class Specialization(ValueModel):
     """What lazy instantiation adds to a deduction.
 
     Parameters
@@ -113,13 +114,15 @@ class Specialization(dx.Model):
     """
 
     placeholders: tuple[Instance, ...] = ()
-    rules: tuple[SequentRule, ...] = dx.field(default=(), opaque=True)
+    rules: tuple[SequentRule, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     instances: Mapping[str, Mapping[int, Term]] = dx.field(
-        default_factory=dict, opaque=True
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
     )
     names: tuple[str, ...] = ()
     consumed: Mapping[str, tuple[tuple[str, str, Term], ...]] = dx.field(
-        default_factory=dict, opaque=True
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
     )
 
 

@@ -37,11 +37,12 @@ from collections.abc import Mapping
 
 import didactic.api as dx
 
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.ast_nodes.declarations import DeductionDecl
 from quivers.dsl.ast_nodes.objects import ObjectExpr
 
 
-class AgendaPlan(dx.Model):
+class AgendaPlan(ValueModel):
     """The deduction the agenda engine runs in place of one, and what it stands for.
 
     Parameters
@@ -76,13 +77,15 @@ class AgendaPlan(dx.Model):
         entry of the deduction.
     """
 
-    deduction: DeductionDecl = dx.field(opaque=True)
-    sources: Mapping[str, str] = dx.field(opaque=True, default_factory=dict)
+    deduction: DeductionDecl = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    sources: Mapping[str, str] = dx.field(
+        opaque=True, default_factory=dict, extras=OPAQUE_BY_VALUE
+    )
     instances: Mapping[str, Mapping[int, ObjectExpr]] = dx.field(
-        opaque=True, default_factory=dict
+        opaque=True, default_factory=dict, extras=OPAQUE_BY_VALUE
     )
     placeholders: Mapping[str, tuple[tuple[ObjectExpr, int], ...]] = dx.field(
-        opaque=True, default_factory=dict
+        opaque=True, default_factory=dict, extras=OPAQUE_BY_VALUE
     )
     apart: tuple[str, ...] = ()
     wrapper: str = ""

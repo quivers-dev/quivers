@@ -40,6 +40,18 @@ def test_feature_maps_keep_their_values_in_equality_and_pickle() -> None:
     assert plural.instances() == {"NP__pl": "NP"}
 
 
+def test_derivation_equality_includes_item_identity_and_premises() -> None:
+    item = object()
+    premise = Derivation(item=object())
+    step = Derivation(item=item, rule="apply", premises=(premise,))
+    same = Derivation(item=item, rule="apply", premises=(premise,))
+
+    assert step == same
+    assert hash(step) == hash(same)
+    assert step != Derivation(item=item, rule="apply")
+    assert step != Derivation(item=object(), rule="apply", premises=(premise,))
+
+
 @pytest.fixture(scope="module")
 def program():
     return loads(BASE + AGREE)

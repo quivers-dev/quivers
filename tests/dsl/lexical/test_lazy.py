@@ -12,6 +12,7 @@ machine agrees, and what lazy instantiation refuses.
 
 from __future__ import annotations
 
+import pickle
 from collections import Counter
 
 import pytest
@@ -129,6 +130,25 @@ def test_the_deduction_is_bounded_and_its_plan_specializes_rules() -> None:
     (placeholder,) = plan.placeholders
     assert placeholder.startswith("__lazy_")
     assert len(plan.placeholders[placeholder]) == 3
+
+
+def test_lexical_expansion_equality_includes_the_agenda_plan() -> None:
+    expansion = expand_lexical(
+        parse(_grammar("lazy")), module_name="t", file_path="t.qvr"
+    )
+    plan = expansion.plans["Coord"]
+    sources = dict(reversed(tuple(plan.sources.items())))
+    reordered = plan.with_(sources=sources)
+    recovered = pickle.loads(pickle.dumps(expansion))
+
+    assert recovered == expansion
+    assert hash(recovered) == hash(expansion)
+    assert reordered == plan
+    assert hash(reordered) == hash(plan)
+    rule = next(iter(sources))
+    sources[rule] = "other_rule"
+    assert reordered == plan
+    assert expansion.with_(plans={"Coord": plan.with_(sources=sources)}) != expansion
 
 
 def test_lazy_and_bounded_charts_agree_within_the_bound() -> None:

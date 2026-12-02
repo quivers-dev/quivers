@@ -35,6 +35,7 @@ from collections.abc import Callable, Hashable, Mapping, Sequence
 
 import didactic.api as dx
 
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.ast_nodes import (
     DeductionDecl,
     LetExprCall,
@@ -64,25 +65,28 @@ from quivers.dsl.lexical.terms import (
 )
 
 
-class Derivation(dx.Model):
+class Derivation(ValueModel):
     """A derivation read off a chart: an item, its rule, its premises.
 
     Parameters
     ----------
     item
-        The item derived, in the chart's representation.
+        The item derived, in the chart's representation. It may be any
+        hashable host value and is compared by identity.
     rule
         The rule applied, or empty for a lexical axiom.
     premises
         The derivations of its premises, in order.
     """
 
-    item: Hashable = dx.field(opaque=True)
+    item: Hashable = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     rule: str = ""
-    premises: tuple[Derivation, ...] = dx.field(default=(), opaque=True)
+    premises: tuple[Derivation, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
 
-class Refinement(dx.Model):
+class Refinement(ValueModel):
     """The forgetful map of one refinement.
 
     Parameters
@@ -100,8 +104,8 @@ class Refinement(dx.Model):
 
     name: str
     base: str
-    atom_images: Mapping[str, str] = dx.field(opaque=True)
-    rule_images: Mapping[str, str] = dx.field(opaque=True)
+    atom_images: Mapping[str, str] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    rule_images: Mapping[str, str] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
     def forget(self, term: Term) -> Term:
         """The forgetful image of a category, item, or rule pattern.

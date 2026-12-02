@@ -34,6 +34,7 @@ from collections.abc import Mapping, Sequence
 
 import didactic.api as dx
 
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.ast_nodes import (
     DeductionDecl,
     DerivingClass,
@@ -94,7 +95,7 @@ NORMALIZE_OPTION = "normalize"
 """The option whose ``lhs`` reading groups productions by left-hand side."""
 
 
-class LexicalExpansion(dx.Model):
+class LexicalExpansion(ValueModel):
     """A module with plain deductions, the refinements it declares, and agenda plans.
 
     Parameters
@@ -109,9 +110,13 @@ class LexicalExpansion(dx.Model):
         by name.
     """
 
-    module: Module = dx.field(opaque=True)
-    refinements: Mapping[str, Refinement] = dx.field(opaque=True, default_factory=dict)
-    plans: Mapping[str, AgendaPlan] = dx.field(opaque=True, default_factory=dict)
+    module: Module = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    refinements: Mapping[str, Refinement] = dx.field(
+        opaque=True, default_factory=dict, extras=OPAQUE_BY_VALUE
+    )
+    plans: Mapping[str, AgendaPlan] = dx.field(
+        opaque=True, default_factory=dict, extras=OPAQUE_BY_VALUE
+    )
 
 
 def uses_lexical_surface(declaration: DeductionDecl) -> bool:
@@ -216,7 +221,7 @@ def expand_lexical(
     )
 
 
-class _Expanded(dx.Model):
+class _Expanded(ValueModel):
     """One deduction's expansion.
 
     Parameters
@@ -236,11 +241,19 @@ class _Expanded(dx.Model):
         lazily instantiated entry or a lexical rule in chart mode.
     """
 
-    declaration: DeductionDecl = dx.field(opaque=True)
-    generated: tuple[Statement, ...] = dx.field(opaque=True, default=())
-    tests: tuple[TestDecl, ...] = dx.field(opaque=True, default=())
-    logical: DeductionDecl | None = dx.field(opaque=True, default=None)
-    plan: AgendaPlan | None = dx.field(opaque=True, default=None)
+    declaration: DeductionDecl = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    generated: tuple[Statement, ...] = dx.field(
+        opaque=True, default=(), extras=OPAQUE_BY_VALUE
+    )
+    tests: tuple[TestDecl, ...] = dx.field(
+        opaque=True, default=(), extras=OPAQUE_BY_VALUE
+    )
+    logical: DeductionDecl | None = dx.field(
+        opaque=True, default=None, extras=OPAQUE_BY_VALUE
+    )
+    plan: AgendaPlan | None = dx.field(
+        opaque=True, default=None, extras=OPAQUE_BY_VALUE
+    )
 
 
 class _Expander:
