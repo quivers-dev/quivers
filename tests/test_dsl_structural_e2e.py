@@ -133,16 +133,20 @@ def test_structural_declarations_lower_to_a_checked_qiec_graph(
     assert isinstance(module, QiecModule)
     validate_module(module)
     assert load_qiec(dumps(module)) == module
-    assert [(sort.name, sort.constructors) for sort in module.index_sorts] == [
-        ("STLC__Sort", ("Term", "Type", "Name"))
-    ]
+    assert not module.index_sorts
     assert [(family.name, family.closed) for family in module.families] == [
-        ("STLC__Term", False)
+        ("STLC.Term", True),
+        ("STLC.Type", True),
+        ("STLC.Names", True),
     ]
-    assert [computation.name for computation in module.computations] == [
+    computations = [computation.name for computation in module.computations]
+    assert {"STLC.Term.subst.Term", "STLC.Type.subst.Term", "STLC.Names.lookup"} <= set(
+        computations
+    )
+    assert [name for name in computations if not name.startswith("STLC.")] == [
         "Enc",
         "Dec",
-        "Dec__nll",
+        "Dec.nll",
         "reconstruct",
     ]
 
@@ -318,15 +322,17 @@ def test_program_registers_structural_parameters(program: Program) -> None:
     assert set(names) <= set(program.state_dict())
 
 
-def test_structural_attachment_result_is_runtime_checked() -> None:
+def test_structural_attachment_result_is_runtime_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A provider cannot return a code with the wrong checked width."""
 
-    class WrongWidth(torch.nn.Module):
-        def forward(self, _term: object) -> torch.Tensor:
-            return torch.zeros(3)
+    def wrong_width(_term: Term, _context: object) -> torch.Tensor:
+        return torch.zeros(3)
 
     compiled = load(_EXAMPLE)
-    compiled.encoders["Enc"] = WrongWidth()
+    encoder, _, _ = _artifacts(compiled)
+    monkeypatch.setattr(encoder, "forward", wrong_width)
     with pytest.raises(ExecutionFailure) as caught:
         compiled.run("reconstruct", _example_term())
     assert caught.value.diagnostic.code == "qiec-run-evaluation"

@@ -554,7 +554,10 @@ def test_the_checked_program_reads_a_sequence_functions_weights_as_inputs() -> N
     ("let", "message"),
     [
         ("let h = attn(x[0])", "reads a sequence of 4-wide real rows"),
-        ("let h = attn(x, x)", "'attn': expected 1 positional argument\\(s\\), got 2"),
+        (
+            "let h = attn(x, x)",
+            r"the learned function 'attn' takes 1 argument\(s\).*is called with 2",
+        ),
         ("let h = factor i : K in attn(x)", "called inside a factor or lambda body"),
     ],
 )
@@ -698,7 +701,7 @@ def test_a_sequence_function_in_a_chain_is_refused() -> None:
         "define chained = scan(embed_step, outputs=all) >> attn >> "
         "scan(head_step, outputs=all)",
     ).replace("    let out <- apply scored(h)", "    let out <- apply chained")
-    with pytest.raises(CompileError, match="chain:sequence-function:attn"):
+    with pytest.raises(QiecDiagnosticError, match="chain:sequence-function:attn"):
         loads(source)
 
 
