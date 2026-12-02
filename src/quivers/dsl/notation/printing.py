@@ -20,7 +20,7 @@ from typing import Literal
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 
 from quivers.dsl.notation.hygiene import variable_sorts
 from quivers.dsl.notation.table import (
@@ -48,7 +48,7 @@ class _Binder(dx.Model):
     visible: bool
 
 
-class _Operand(dx.Model):
+class _Operand(ValueModel):
     """What one operand hole matched."""
 
     term: Term = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)

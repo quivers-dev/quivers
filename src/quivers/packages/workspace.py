@@ -46,7 +46,7 @@ from quivers.dsl.modules import (
     module_display,
     parse_module_path,
 )
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl import check_module_language, check_signature_laws
 from quivers.packages.git import GitCache
 from quivers.packages.lockfile import (
@@ -178,7 +178,7 @@ class PackageLoader:
         return self.packages.get(path[0]) if path else None
 
 
-class BuiltModule(dx.Model):
+class BuiltModule(ValueModel):
     """One module of a package, checked.
 
     Attributes

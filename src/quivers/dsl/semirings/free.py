@@ -56,7 +56,7 @@ from typing import Literal
 import didactic.api as dx
 import torch
 
-from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, HeldValue
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.dsl.theories import CheckedModel
 from quivers.dsl.semirings.instances import SemiringError
 from quivers.dsl.semirings.laws import CheckedSemiring
@@ -121,7 +121,7 @@ class FreeEdge(dx.Model):
     )
 
 
-class FreeChart(dx.Model):
+class FreeChart(ValueModel):
     """A deduction's chart in the free instance: its derivation hypergraph.
 
     Parameters

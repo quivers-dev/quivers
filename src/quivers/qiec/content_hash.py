@@ -71,7 +71,7 @@ from typing import Literal, cast
 import blake3
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_IDENTITY
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effects import (
     ArgumentDef,
@@ -738,7 +738,7 @@ def _static_binder_names(root: QiecDatum) -> frozenset[str]:
 # ---------------------------------------------------------------------------
 
 
-class _Declaration(dx.Model):
+class _Declaration(ValueModel):
     """One hashed declaration of a module.
 
     Parameters

@@ -23,7 +23,7 @@ from typing import Literal, Protocol, cast
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.coverage import (
     BranchRefinement,
@@ -64,7 +64,7 @@ to the structure's own [`switch`][quivers.dsl.patterns.structures.MatchStructure
 """
 
 
-class Alternative(dx.Model):
+class Alternative(ValueModel):
     """One way a value of a type can be built.
 
     Parameters
@@ -228,7 +228,7 @@ class MatchStructure(Protocol):
         ...
 
 
-class FamilyStructure(dx.Model):
+class FamilyStructure(ValueModel):
     """The structure of a declared family application.
 
     Parameters
@@ -489,7 +489,7 @@ class FamilyStructure(dx.Model):
         raise TypeError("a family is lowered to a core case by the elaborator")
 
 
-class FiniteStructure(dx.Model):
+class FiniteStructure(ValueModel):
     """A finite structure with no core family behind it.
 
     ``Bool`` has the alternatives ``true`` and ``false``, tested by ``if``.
@@ -625,7 +625,7 @@ class FiniteStructure(dx.Model):
         raise TypeError("a finite structure is lowered by the elaborator")
 
 
-class LiteralStructure(dx.Model):
+class LiteralStructure(ValueModel):
     """An infinite domain matched by literals, ``Int`` or ``String``.
 
     A literal domain also stands for a type with no alternatives a pattern

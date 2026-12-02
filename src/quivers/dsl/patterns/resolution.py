@@ -18,7 +18,7 @@ from typing import Literal
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.ast_nodes import (
     LetExprBool,
     LetExprLiteral,
@@ -234,7 +234,7 @@ type StructureOf = Callable[[TypeExpr], MatchStructure]
 """Describe the matching structure of a type."""
 
 
-class _Frame(dx.Model):
+class _Frame(ValueModel):
     """The environment of a pattern synonym's definition during a use.
 
     Parameters

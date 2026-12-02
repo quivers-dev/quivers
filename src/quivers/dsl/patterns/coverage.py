@@ -29,7 +29,7 @@ from collections.abc import Callable, Iterator
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.patterns.resolution import (
     RAlternative,
     RAs,
@@ -129,7 +129,7 @@ class _Guard(dx.Model):
     fields: tuple[int, ...] = ()
 
 
-class _Nabla(dx.Model):
+class _Nabla(ValueModel):
     """One satisfiable conjunction of constraints.
 
     Parameters

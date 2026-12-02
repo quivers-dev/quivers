@@ -29,7 +29,7 @@ from typing import Literal
 import didactic.api as dx
 import panproto
 
-from quivers._values import OPAQUE_BY_IDENTITY
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.cli.migrations._common import (
     MigrationError,
     SchemaView,
@@ -194,7 +194,7 @@ class Keyword(dx.Model):
             )
 
 
-class Feature(dx.Model):
+class Feature(ValueModel):
     """One language feature's contribution to a release hop.
 
     Parameters

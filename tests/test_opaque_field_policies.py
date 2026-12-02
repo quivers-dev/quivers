@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+import pickle
 import pkgutil
 from collections.abc import Iterator
 from pathlib import Path
@@ -160,3 +161,32 @@ def test_every_model_with_an_opaque_field_uses_value_semantics(
     assert model_cls.__eq__ is ValueModel.__eq__
     assert model_cls.__hash__ is ValueModel.__hash__
     assert model_cls.__reduce__ is ValueModel.__reduce__
+
+
+def test_literal_structure_preserves_the_type_in_equality_and_pickle():
+    from quivers.dsl.patterns.structures import LiteralStructure
+    from quivers.qiec.types import INT, STRING
+
+    integer = LiteralStructure(type=INT, lowering="literal")
+    same = LiteralStructure(type=INT, lowering="literal")
+    string = LiteralStructure(type=STRING, lowering="literal")
+
+    assert integer == same
+    assert hash(integer) == hash(same)
+    assert integer != string
+    recovered = pickle.loads(pickle.dumps(integer))
+    assert recovered == integer
+    assert recovered.type == INT
+
+
+def test_migration_hop_equality_tracks_its_callable_identity():
+    from quivers.incremental.migration_gate import GateHop
+
+    upper = GateHop(source="v1", target="v2", migrate=bytes.upper)
+    same = GateHop(source="v1", target="v2", migrate=bytes.upper)
+    lower = upper.with_(migrate=bytes.lower)
+
+    assert upper == same
+    assert hash(upper) == hash(same)
+    assert upper != lower
+    assert (upper.migrate(b"x"), lower.migrate(b"X")) == (b"X", b"x")

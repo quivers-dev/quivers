@@ -52,7 +52,7 @@ from typing import Literal, cast
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE, HeldValue
+from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.dsl.ast_nodes import (
     BundleDecl,
     CategoryDecl,
@@ -911,7 +911,7 @@ def split_statement(statement: Statement) -> tuple[Statement, ...]:
     return (statement,)
 
 
-class StructureLayer(dx.Model):
+class StructureLayer(ValueModel):
     """A module's structure declarations with the names their references use.
 
     Parameters

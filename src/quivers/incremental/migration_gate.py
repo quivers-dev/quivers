@@ -26,7 +26,7 @@ from typing import Literal
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_IDENTITY
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.cli.migrations import CHAIN, MIGRATORS, SEMANTIC_HOPS
 from quivers.cli.migrations import v0_72_0_to_v0_73_0 as _release
 from quivers.cli.migrations._common import MigrationError
@@ -58,7 +58,7 @@ type HopStatus = Literal["preserved", "identical", "changed", "rejected", "seman
 """
 
 
-class GateHop(dx.Model):
+class GateHop(ValueModel):
     """One migration step the gate checks.
 
     Parameters

@@ -39,7 +39,7 @@ import json
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 
 from quivers.dsl.modules import (
     CheckedModule,
@@ -151,7 +151,7 @@ class ImportEdges(dx.Model):
     imports: tuple[ResolvedImport, ...] = ()
 
 
-class Specialization(dx.Model):
+class Specialization(ValueModel):
     """A computation instantiated at closed static arguments.
 
     Parameters

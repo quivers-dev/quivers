@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, cast
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.ast_nodes.rows import (
     LetExprCaseBranch,
@@ -404,7 +404,7 @@ def _scrutinee_key(scrutinee: Value) -> str:
     return str(StaticScopeId.derive("variant-switch", scrutinee))[-10:]
 
 
-class RecordStructure(dx.Model):
+class RecordStructure(ValueModel):
     """The matching structure of a record type over a closed row.
 
     A record has one alternative whose fields are its labels, in canonical
@@ -548,7 +548,7 @@ class RecordStructure(dx.Model):
         raise TypeError("a record is read by projection, not tested")
 
 
-class VariantStructure(dx.Model):
+class VariantStructure(ValueModel):
     """The matching structure of a variant type over a closed row.
 
     Each label is an alternative with one field, its payload, or with

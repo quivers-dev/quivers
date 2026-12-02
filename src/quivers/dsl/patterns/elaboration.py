@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, cast
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.pure_builtins import HOST_ONLY_BUILTINS, PURE_BUILTINS
 from quivers.dsl.patterns.coverage import Clause, Redundancy, check_coverage
@@ -125,7 +125,7 @@ if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
 
 
-class _MatchClause(dx.Model):
+class _MatchClause(ValueModel):
     """One clause of a match as the elaborator sees it.
 
     Parameters
@@ -146,7 +146,7 @@ class _MatchClause(dx.Model):
     node: object = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
-class _Arm(dx.Model):
+class _Arm(ValueModel):
     """What a selector-mode leaf passes to its clause's body.
 
     Parameters
@@ -175,7 +175,7 @@ class _Arm(dx.Model):
     )
 
 
-class _Selector(dx.Model):
+class _Selector(ValueModel):
     """A generated family carrying a decision tree's result to the bodies.
 
     Parameters
@@ -249,7 +249,7 @@ class _Region(dx.Model):
     )
 
 
-class _StageInput(dx.Model):
+class _StageInput(ValueModel):
     """One alternative of a staged family test.
 
     Parameters
@@ -282,7 +282,7 @@ class _StageInput(dx.Model):
     unifier: StaticSubstitution = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
-class _Env(dx.Model):
+class _Env(ValueModel):
     """What lowering a node of a decision tree needs.
 
     Parameters
@@ -372,7 +372,7 @@ class _Env(dx.Model):
         )
 
 
-class _Match(dx.Model):
+class _Match(ValueModel):
     """One match being lowered.
 
     Parameters

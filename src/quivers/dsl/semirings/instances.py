@@ -23,7 +23,7 @@ from types import MappingProxyType
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 
 from quivers.core.algebras import LOG_PROB, Semiring
 from quivers.dsl.ast_nodes import DeductionDecl, OptionEntry, OptionName, SemiringDecl
@@ -131,7 +131,7 @@ def declared_instances(statements: Sequence[object]) -> dict[str, SemiringDecl]:
     }
 
 
-class DeductionSemiringChoice(dx.Model):
+class DeductionSemiringChoice(ValueModel):
     """What a deduction's semiring parameter resolves to.
 
     Parameters

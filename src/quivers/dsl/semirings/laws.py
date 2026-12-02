@@ -28,7 +28,7 @@ from collections.abc import Callable, Mapping
 import didactic.api as dx
 import torch
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 
 from quivers.core.algebras import (
     DivergentClosureError,
@@ -131,7 +131,7 @@ class LawRecord(dx.Model):
     evidence: str
 
 
-class CheckedSemiring(dx.Model):
+class CheckedSemiring(ValueModel):
     """A semiring instance and what is known of its theory's laws.
 
     Parameters
