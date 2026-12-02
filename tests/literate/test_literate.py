@@ -285,3 +285,22 @@ def test_a_document_compiles_as_its_units(tmp_path: Path) -> None:
     with pytest.raises(Exception, match=str(guide)) as caught:
         compile_unit(chain)
     assert "13" in str(caught.value.__cause__)
+
+
+def test_a_qiec_unit_lowers_through_its_module_graph(tmp_path: Path) -> None:
+    (tmp_path / "arith.qvr").write_text(
+        "export define double(n : Int) : Int !{} =\n    return n + n\n"
+    )
+    guide = tmp_path / "guide.md"
+    guide.write_text(
+        "<!-- compile: qiec -->\n```qvr\nimport arith\n\n"
+        "define four() : Int !{} =\n    let a <- arith.double(2)\n    return a\n```\n"
+    )
+    (unit,) = document_units(guide)
+    assert "qiec" in unit.routes
+    compile_unit(unit)
+    guide.write_text(guide.read_text().replace("arith.double", "arith.triple"))
+    (unit,) = document_units(guide)
+    with pytest.raises(Exception, match=str(guide)) as caught:
+        compile_unit(unit)
+    assert isinstance(caught.value.__cause__, ModuleError)

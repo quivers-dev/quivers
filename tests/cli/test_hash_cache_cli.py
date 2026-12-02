@@ -85,6 +85,28 @@ def test_qvr_hash_reports_a_file_that_does_not_check(
     assert run(monkeypatch, "hash", "--normal-form", "nope", str(source)) == 1
 
 
+def test_qvr_hash_checks_a_file_with_its_imports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library, rest = PROGRAM.split("program model", 1)
+    (tmp_path / "lib.qvr").write_text(
+        library.replace("define shift", "export define shift")
+    )
+    source = tmp_path / "model.qvr"
+    source.write_text(
+        "import lib\n\nobject Resp : FinSet 6\n\nprogram model"
+        + rest.replace("shift(level)", "lib.shift(level)")
+    )
+    assert run(monkeypatch, "hash", "--json", str(source)) == 0
+    (record,) = json.loads(capsys.readouterr().out)
+    names = {item["name"] for item in record["declarations"]}
+    assert "model" in names
+    assert any(name.endswith("shift") and name != "shift" for name in names)
+    (tmp_path / "lib.qvr").write_text(library)
+    assert run(monkeypatch, "hash", str(source)) == 1
+    assert "shift" in capsys.readouterr().err
+
+
 def test_qvr_cache_manages_the_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

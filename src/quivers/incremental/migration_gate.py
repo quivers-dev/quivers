@@ -371,7 +371,10 @@ def _core(source: bytes, file: str) -> tuple[tuple[str, str], ...]:
         If the module holds a value with no core form.
     """
     module = check_source(
-        source, module_name=Path(file).stem or "module", file_path=file
+        source,
+        module_name=Path(file).stem or "module",
+        file_path=file,
+        roots=(Path(file).parent,),
     )
     return tuple(
         sorted(

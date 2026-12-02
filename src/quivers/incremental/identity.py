@@ -33,15 +33,16 @@ from __future__ import annotations
 from collections.abc import Mapping
 from importlib import resources
 import json
+from pathlib import Path
 import re
 
 import didactic.api as dx
 
 from quivers._grammar_manifest import SCHEMA_COMMITS
-from quivers.dsl import parse
 from quivers.dsl.parser._registry import _Tree
 from quivers.dsl.parser.core import file_names, parse_tree
 from quivers.dsl.parser.scopes import FileNames, Occurrence, top_level_statements
+from quivers.dsl.modules import interpret_source
 from quivers.dsl.qiec_tooling import analyze_module
 from quivers.qiec.content_hash import (
     CoreJson,
@@ -652,8 +653,18 @@ def _statement_components(edges: Mapping[int, tuple[int, ...]]) -> list[list[int
     return components
 
 
-def check_source(source: bytes, *, module_name: str, file_path: str) -> QiecModule:
-    """Parse and check a source down to its QIEC module.
+def check_source(
+    source: bytes,
+    *,
+    module_name: str,
+    file_path: str,
+    roots: tuple[str | Path, ...] = (),
+) -> QiecModule:
+    """Interpret and check a source, with its imports, down to its QIEC module.
+
+    The source is the root of a module graph (`quivers.dsl.modules`): its
+    imports are found in the standard library and below ``roots``, and the
+    flat program is what is checked and hashed.
 
     Parameters
     ----------
@@ -663,6 +674,8 @@ def check_source(source: bytes, *, module_name: str, file_path: str) -> QiecModu
         The name stable identities derive from (metadata of every hash).
     file_path : str
         The path diagnostics name.
+    roots : tuple[str | Path, ...]
+        Directories the source's imported module paths are relative to.
 
     Returns
     -------
@@ -672,27 +685,31 @@ def check_source(source: bytes, *, module_name: str, file_path: str) -> QiecModu
     Raises
     ------
     IdentityError
-        If the source does not parse, its QIEC lowering reports a diagnostic,
-        or a program was not elaborated. A module that failed to check has no
+        If the source does not parse, its module graph does not load or
+        resolve, its QIEC lowering reports a diagnostic (located in the
+        module it comes from), or a program was not elaborated. A module that failed to check has no
         meaning to hash, and a module missing a program would hash as if the
         program were absent.
     """
     try:
-        parsed = parse(source, file_path=file_path)
+        flat = interpret_source(source.decode("utf-8"), label=file_path, roots=roots)
     except Exception as error:
         raise IdentityError(f"{file_path}: {error}") from error
     analysis = analyze_module(
-        parsed,
+        flat.module,
         module_name=module_name,
         file_path=file_path,
         compile_categorical=False,
     )
     if analysis.qiec_diagnostics:
         diagnostic = analysis.qiec_diagnostics[0]
-        raise IdentityError(
-            f"{file_path}:{diagnostic.line}:{diagnostic.col}: [{diagnostic.code}] "
-            f"{diagnostic.message}"
+        located = flat.source_map.locate(diagnostic.line, diagnostic.col)
+        where = (
+            f"{located.file}:{located.line}:{located.column}"
+            if located is not None
+            else f"{file_path}:{diagnostic.line}:{diagnostic.col}"
         )
+        raise IdentityError(f"{where}: [{diagnostic.code}] {diagnostic.message}")
     module = analysis.qiec_module
     if module is None:
         raise IdentityError(f"{file_path}: the source has no checked QIEC module")
@@ -753,6 +770,7 @@ def identify(
     module_name: str,
     file_path: str = "<source>",
     grammar: str | None = None,
+    roots: tuple[str | Path, ...] = (),
 ) -> ProgramIdentity:
     """Every identity of one source file.
 
@@ -767,6 +785,8 @@ def identify(
     grammar : str or None
         The schema commit of the grammar the source is written in;
         `head_grammar` when None.
+    roots : tuple[str | Path, ...]
+        Directories the source's imported module paths are relative to.
 
     Returns
     -------
@@ -780,7 +800,9 @@ def identify(
     """
     data = source.encode("utf-8") if isinstance(source, str) else source
     commit = head_grammar() if grammar is None else grammar
-    module = check_source(data, module_name=module_name, file_path=file_path)
+    module = check_source(
+        data, module_name=module_name, file_path=file_path, roots=roots
+    )
     core = ModuleContent(module).hashes
     tree = parse_tree(data, file_path)
     statements = statement_hashes(data, tree, file_names(tree, file_path))

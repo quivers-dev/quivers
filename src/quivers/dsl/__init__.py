@@ -144,7 +144,33 @@ from quivers.dsl.qiec_lowering import (
     non_qiec_projection,
     qiec_projection,
 )
+from quivers.family_catalog import FamilyCatalog
 from quivers.program import Program
+
+
+def _refuse_unfilled(flat: FlatProgram, file_path: str) -> None:
+    """Refuse a flat program that needs a hole no link fills.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
+    file_path : str
+        The root module's file.
+
+    Raises
+    ------
+    ModuleError
+        With code ``hole-unfilled`` naming every unfilled hole.
+    """
+    if flat.unfilled:
+        raise module_error(
+            "hole-unfilled",
+            "the program needs holes no link fills: "
+            + ", ".join(".".join(hole.path) for hole in flat.unfilled)
+            + "; fill each with `link <hole> = <module>`",
+            SourceLocation(file=file_path),
+        )
 
 
 def _compile_flat(
@@ -192,14 +218,7 @@ def _compile_flat(
             refuse_holes(checking, action="compilation to PyTorch")
         except HoleError as error:
             raise CompileError(str(error), 0, 0) from error
-    if flat.unfilled:
-        raise module_error(
-            "hole-unfilled",
-            "the program needs holes no link fills: "
-            + ", ".join(".".join(hole.path) for hole in flat.unfilled)
-            + "; fill each with `link <hole> = <module>`",
-            SourceLocation(file=file_path),
-        )
+    _refuse_unfilled(flat, file_path)
     compiler = Compiler(flat.module, module_name=module_name, file_path=file_path)
     if data is not None:
         compiler.bind_data(data)
@@ -527,6 +546,78 @@ def load(
     )
 
 
+def lower_flat_to_qiec(
+    flat: FlatProgram,
+    *,
+    module_name: str = "source",
+    file_path: str = "<source>",
+    elaborate_programs: bool = True,
+    families: FamilyCatalog | None = None,
+) -> QiecModule:
+    """Check and lower an interpreted module graph to one QIEC module.
+
+    This is the QIEC route of `loads` and `load`: the module layer is
+    checked through the checking program, the flat program is lowered by
+    `lower_qvr_to_qiec`, and the laws of every matched signature are
+    checked against the lowered module.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph (`quivers.dsl.modules.interpret_source`
+        or `quivers.dsl.modules.interpret_file`).
+    module_name : str
+        Name the stable identities derive from.
+    file_path : str
+        The root module's file, recorded on diagnostics.
+    elaborate_programs : bool
+        Whether ``program`` declarations become computations.
+    families : FamilyCatalog | None
+        Compilation-local custom distribution contracts and native bindings.
+
+    Returns
+    -------
+    QiecModule
+        The checked, lowered module.
+
+    Raises
+    ------
+    ModuleError
+        With code ``hole-unfilled`` if the program needs a hole no link
+        fills, or a module-layer code from `check_module_language` and
+        `check_signature_laws`.
+    QiecDiagnosticError
+        If lowering rejects the flat program; a diagnostic in an imported
+        module names that module's file and line.
+    CompileError
+        If the checking program fails to compile.
+    """
+    check_module_language(flat, module_name=module_name, file_path=file_path)
+    _refuse_unfilled(flat, file_path)
+    try:
+        module = lower_qvr_to_qiec(
+            flat.module,
+            module_name=module_name,
+            file_path=file_path,
+            elaborate_programs=elaborate_programs,
+            families=families,
+        )
+    except QiecDiagnosticError as error:
+        located = flat.source_map.locate(error.line, error.column)
+        if located is None or flat.source_map.module_at(error.line) == flat.root:
+            raise
+        raise QiecDiagnosticError(
+            error.message,
+            code=error.code,
+            file=located.file,
+            line=located.line,
+            column=located.column,
+            program=error.program,
+        ) from error
+    check_signature_laws(flat, module)
+    return module
+
+
 __all__ = [
     "LetExprExtension",
     "DISTRIBUTION_FAMILIES",
@@ -541,6 +632,7 @@ __all__ = [
     "LawReport",
     "check_module_language",
     "check_signature_laws",
+    "lower_flat_to_qiec",
     "Compiler",
     "EmitError",
     "Module",

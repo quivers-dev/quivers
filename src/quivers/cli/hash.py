@@ -97,7 +97,10 @@ def _identify_file(path: Path) -> dict[str, JsonValue]:
         If the file cannot be read.
     """
     identity = identify(
-        path.read_bytes(), module_name=qiec_module_name(path), file_path=str(path)
+        path.read_bytes(),
+        module_name=qiec_module_name(path),
+        file_path=str(path),
+        roots=(path.parent,),
     )
     return {
         "file": str(path),
@@ -191,7 +194,10 @@ def _normal_form(path: Path, target: str) -> str:
     if not separator or not name:
         raise ValueError(f"--normal-form takes KIND:NAME, got {target!r}")
     module = check_source(
-        path.read_bytes(), module_name=qiec_module_name(path), file_path=str(path)
+        path.read_bytes(),
+        module_name=qiec_module_name(path),
+        file_path=str(path),
+        roots=(path.parent,),
     )
     text = ModuleContent(module).normal_form(_kind(kind), name)
     return json.dumps(json.loads(text), indent=2, ensure_ascii=False)

@@ -9,15 +9,16 @@ modules it contains, as `document_units` reads them from its fenced blocks
   module, its tangle;
 * each block marked ``standalone`` or ``qiec``, and each unmarked block of
   an ordinary document, is a module of its own;
-* a block that includes a corpus file compiles that file;
+* a block that includes a corpus file compiles that file, its imports
+  found as that file's own package finds them;
 * ``compile: false`` fragments and example fences are not modules (an
   example is a test of the document's module, run by ``qvr test``).
 
 A unit's source keeps every block line on its document line and blanks
 every other line, so a diagnostic names the document's own line. A unit
 compiles through the module system, with the document's directory as the
-root its imports are found below; a unit holding a ``qiec`` block is also
-lowered through the exact QVR to QIEC route.
+root its imports are found below; a unit holding a ``qiec`` block also has
+its flat program lowered through the exact QVR to QIEC route.
 """
 
 from __future__ import annotations
@@ -27,11 +28,11 @@ from typing import Literal
 
 import didactic.api as dx
 
-from quivers.dsl import loads
+from quivers.dsl import loads, lower_flat_to_qiec
 from quivers.dsl.literate.blocks import CUMULATIVE_MODES, FencedBlock, scan_blocks
 from quivers.dsl.literate.tangle import is_literate_path, module_stem
-from quivers.dsl.parser import parse
-from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
+from quivers.dsl.modules import interpret_source
+from quivers.packages.manifest import find_package_root, read_manifest
 
 type UnitRoute = Literal["module", "qiec"]
 """How a unit is compiled: as a module through the categorical compiler, or
@@ -85,12 +86,49 @@ def _line_preserving(text: str, blocks: tuple[FencedBlock, ...]) -> str:
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
-def _included(document: Path, include: str) -> str:
+def _included_path(document: Path, include: str) -> Path:
     for parent in document.resolve().parents:
         candidate = parent / include
         if candidate.is_file():
-            return candidate.read_text(encoding="utf-8")
+            return candidate
     raise FileNotFoundError(f"{document}: included file {include} is not found")
+
+
+def _included(document: Path, include: str) -> str:
+    return _included_path(document, include).read_text(encoding="utf-8")
+
+
+def _import_root(unit: DocumentUnit) -> Path:
+    """The directory a unit's imports are found below.
+
+    A unit that includes a module of a package (a file below a directory
+    with a ``qvr.toml``) finds its imports below the package's module root,
+    as the package's own build does; every other unit finds them below its
+    document's directory.
+
+    Parameters
+    ----------
+    unit : DocumentUnit
+        The unit.
+
+    Returns
+    -------
+    Path
+        The import root.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the unit's included file is not found.
+    ManifestError
+        If the included file's package manifest is malformed.
+    """
+    document = Path(unit.document)
+    if unit.include:
+        package = find_package_root(_included_path(document, unit.include))
+        if package is not None:
+            return package / read_manifest(package).source
+    return document.resolve().parent
 
 
 def _route(mode: str) -> UnitRoute:
@@ -189,15 +227,16 @@ def compile_unit(unit: DocumentUnit) -> None:
         message names the document and the unit's first block, and the
         underlying error (which names the document's line) is its cause.
     """
-    root = Path(unit.document).resolve().parent
+    root = _import_root(unit)
     for route in unit.routes:
         try:
             if route == "module":
                 loads(unit.source, roots=(root,))
             else:
-                lower_qvr_to_qiec(
-                    parse(unit.source, unit.document),
+                lower_flat_to_qiec(
+                    interpret_source(unit.source, label=unit.document, roots=(root,)),
                     module_name=f"docs.{module_stem(unit.document)}.{unit.line}",
+                    file_path=unit.document,
                 )
         except Exception as error:  # noqa: BLE001 - every failure is the unit's
             raise DocumentError(

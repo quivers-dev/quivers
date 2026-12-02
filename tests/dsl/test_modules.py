@@ -16,7 +16,15 @@ import pytest
 
 from quivers.cli.doc import main as doc_main
 from quivers.cli.repl_session import ReplSession
-from quivers.dsl import CompileError, Compiler, load, loads, parse
+from quivers.dsl import (
+    CompileError,
+    Compiler,
+    QiecDiagnosticError,
+    load,
+    loads,
+    lower_flat_to_qiec,
+    parse,
+)
 from quivers.dsl.modules import (
     MappingLoader,
     ModuleError,
@@ -27,6 +35,7 @@ from quivers.dsl.modules import (
     source_module,
 )
 from quivers.dsl.parser import ParseError
+from quivers.dsl.qiec_lowering import declared_families, lower_qvr_to_qiec
 from quivers.qiec import entry_points, invoke_entry
 
 ARITH = """\
@@ -599,3 +608,55 @@ def test_qvr_doc_renders_only_the_public_interface(
     )
     assert unknown == 1
     assert "did you mean 'arith.basic'" in capsys.readouterr().err
+
+
+SEMIRING_CLIENT = """\
+import std.semiring
+
+object Term : FinSet 16
+object Weight : Real 1
+
+deduction AB[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6]
+    atoms S, NP, N, Fwd, Bwd, span, the, dog, runs
+    rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
+    rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]
+    lexicon
+        "the" : Fwd(NP, N) = the #[learnable]
+        "dog" : N = dog #[learnable]
+        "runs" : Bwd(S, NP) = runs #[learnable]
+
+program fit : Term -> Weight
+    let chart = parse(AB, sentence)
+    score evidence = chart.goal_weight()
+    return evidence
+"""
+
+
+@pytest.mark.parametrize("lower", [lower_qvr_to_qiec, declared_families])
+def test_lowering_refuses_a_source_whose_imports_are_uninterpreted(lower) -> None:
+    with pytest.raises(QiecDiagnosticError) as raised:
+        lower(parse(SEMIRING_CLIENT))
+    assert raised.value.code == "qiec-module-graph"
+    assert (raised.value.line, raised.value.column) == (1, 0)
+
+
+def test_flat_lowering_sees_the_instances_an_import_supplies() -> None:
+    module = lower_flat_to_qiec(interpret_source(SEMIRING_CLIENT))
+    names = {computation.name for computation in module.computations}
+    assert {"AB.run", "fit"} <= names
+
+
+def test_flat_lowering_locates_a_diagnostic_in_an_imported_module() -> None:
+    flat = interpret_source(
+        "import lib\n\ndefine ok() : Unit !{} =\n    return unit\n",
+        label="root.qvr",
+        loader=MappingLoader(
+            {"lib": "\n\nexport define bad() : Real !{} =\n    return unit\n"}
+        ),
+    )
+    with pytest.raises(QiecDiagnosticError) as raised:
+        lower_flat_to_qiec(flat, file_path="root.qvr")
+    assert raised.value.code == "qiec-kind"
+    assert raised.value.file != "root.qvr"
+    assert "lib" in raised.value.file
+    assert raised.value.line == 3
