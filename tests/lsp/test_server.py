@@ -14,6 +14,7 @@ server's command/feature registry.
 
 from __future__ import annotations
 
+from pathlib import Path
 
 from lsprotocol import types as lsp
 
@@ -369,6 +370,68 @@ def test_document_symbols_nest_calls_locals_and_handler_clauses() -> None:
         ("c", "call noisy"),
         ("y", "observe"),
     ]
+
+
+def test_reindexed_ccg_index_map_has_outline_hover_and_completion() -> None:
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "docs/reference/qvr/source/reindexed_question.qvr"
+    )
+    source = path.read_text()
+    header = next(
+        line for line in source.splitlines() if line.startswith("index map Sem")
+    )
+    forward_clause = next(
+        line.strip() for line in source.splitlines() if line.lstrip().startswith("Fwd(")
+    )
+    assert header.startswith("index map Sem : Scale.Term -> ")
+    uri = path.as_uri()
+    server = build_server()
+    diagnostics = []
+    server.text_document_publish_diagnostics = diagnostics.append  # type: ignore[method-assign]
+    features = server.protocol.fm.features
+    document = lsp.TextDocumentIdentifier(uri=uri)
+    features[lsp.TEXT_DOCUMENT_DID_OPEN](
+        lsp.DidOpenTextDocumentParams(
+            text_document=lsp.TextDocumentItem(
+                uri=uri, language_id="qvr", version=1, text=source
+            )
+        )
+    )
+    assert diagnostics and diagnostics[-1].diagnostics == []
+
+    outline = features[lsp.TEXT_DOCUMENT_DOCUMENT_SYMBOL](
+        lsp.DocumentSymbolParams(text_document=document)
+    )
+    mapping = next(symbol for symbol in outline if symbol.name == "Sem")
+    assert mapping.kind == lsp.SymbolKind.Function
+    assert mapping.detail == header
+    assert [symbol.name for symbol in mapping.children or []] == [
+        "NP",
+        "AP",
+        "DEG",
+        "S",
+        "Q",
+        "Bwd",
+        "Fwd",
+    ]
+
+    line, col = _find(source, "reindex=Sem")
+    position = lsp.Position(line=line, character=col + len("reindex=Se"))
+    hover = features[lsp.TEXT_DOCUMENT_HOVER](
+        lsp.HoverParams(text_document=document, position=position)
+    )
+    assert hover is not None
+    assert "**Index map**" in hover.contents.value
+    assert header in hover.contents.value
+    assert forward_clause in hover.contents.value
+
+    completion = features[lsp.TEXT_DOCUMENT_COMPLETION](
+        lsp.CompletionParams(text_document=document, position=position)
+    )
+    candidate = next(item for item in completion.items if item.label == "Sem")
+    assert candidate.kind == lsp.CompletionItemKind.Function
+    assert candidate.detail == mapping.detail
 
 
 def test_rename_edits_every_reference_of_a_call_target() -> None:

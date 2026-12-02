@@ -191,8 +191,15 @@ def _env_completions(session: ReplSession, prefix: str) -> list[Completion]:
     # their top-level names and signature members through the same stream.
     for name, binding in qiec_binding_map(session.module).items():
         if name.startswith(prefix):
+            detail = (
+                session._qiec_signature(binding)  # noqa: SLF001
+                if binding.kind == "index-map"
+                else binding.kind
+            )
             out.append(
-                Completion(text=name, kind=binding.semantic_kind, detail=binding.kind)
+                Completion(
+                    text=name, kind=binding.semantic_kind, detail=detail or binding.kind
+                )
             )
 
     # ``perform`` addresses operations through a lexical instance, whose

@@ -76,6 +76,8 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecHandlerDecl,
     QiecHandlerReturnClause,
     QiecIndexDecl,
+    QiecIndexMapDecl,
+    QiecIndexMapClause,
     QiecLocalBinding,
     QiecTypeName,
     QiecValueParameter,
@@ -1233,21 +1235,20 @@ def _render_hover(
             doc.compiler, name
         )
     if signature is not None:
-        header = (
-            "Kind"
-            if signature.startswith(
-                (
-                    "object ",
-                    "space ",
-                    "syntax ",
-                    "category ",
-                    "index ",
-                    "family ",
-                    "effect ",
-                )
+        kind = signature.startswith(
+            (
+                "object ",
+                "space ",
+                "syntax ",
+                "category ",
+                "index ",
+                "family ",
+                "effect ",
             )
-            else "Type"
         )
+        header = "Kind" if kind else "Type"
+        if isinstance(decl, QiecIndexMapDecl):
+            header = "Index map"
         parts.append(f"**{header}**")
         parts.append(f"```qvr\n{signature}\n```")
     if docs:
@@ -1466,6 +1467,9 @@ def _statement_symbols(
                 lsp.DocumentSymbol(
                     name=name,
                     kind=_symbol_kind(stmt),
+                    detail=render_qiec_signature(doc.module, name)
+                    if isinstance(stmt, QiecIndexMapDecl)
+                    else None,
                     range=rng,
                     selection_range=rng,
                     children=children or None,
@@ -1490,6 +1494,9 @@ def _statement_symbol_children(
     if isinstance(statement, QiecIndexDecl):
         members = statement.constructors
         kind = lsp.SymbolKind.EnumMember
+    elif isinstance(statement, QiecIndexMapDecl):
+        members = statement.clauses
+        kind = lsp.SymbolKind.EnumMember
     elif isinstance(statement, QiecFamilyDecl):
         members = statement.constructors
         kind = lsp.SymbolKind.Constructor
@@ -1505,6 +1512,8 @@ def _statement_symbol_children(
         name = getattr(member, "name", None) or getattr(member, "operation", None)
         if isinstance(member, QiecHandlerReturnClause):
             name = "return"
+        if isinstance(member, QiecIndexMapClause):
+            name = member.constructor
         if not isinstance(name, str):
             continue
         line, col = _name_position(doc, member, name)
@@ -1980,6 +1989,7 @@ def _symbol_kind(stmt: Statement) -> lsp.SymbolKind:
     if isinstance(
         stmt,
         QiecHandlerDecl
+        | QiecIndexMapDecl
         | QiecComputationDecl
         | QiecInterpretationDecl
         | QiecRelationScoreDecl

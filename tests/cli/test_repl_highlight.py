@@ -8,8 +8,10 @@ prompt_toolkit lexer, and the LSP semantic-tokens encoder all consume.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
-from pygments.token import Keyword, Name, Punctuation
+from pygments.token import Keyword, Name, Operator, Punctuation
 
 from quivers.cli.repl_highlight import (
     SEMANTIC_TOKEN_MODIFIERS,
@@ -189,6 +191,44 @@ def test_authored_index_map_highlights_its_keyword_and_constructor() -> None:
     assert tokens["Sem"] in Name.Function
     assert tokens["Fwd"] in Name.Function
     assert tokens["result"] in Name.Variable
+
+
+def test_reindexed_ccg_highlights_map_options_and_named_entries() -> None:
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "docs/reference/qvr/source/reindexed_question.qvr"
+    )
+    source = path.read_text()
+    header = next(
+        line for line in source.splitlines() if line.startswith("index map Sem")
+    )
+    target_sort = header.split(" -> ", 1)[1]
+    pairs = set(_classify(tokenize(source)))
+    assert {
+        ("keyword", "map"),
+        ("function", "Sem"),
+        ("type", "Scale.Term"),
+        ("type", target_sort),
+        ("decorator", "reindex"),
+        ("decorator", "#["),
+        ("decorator", "entry"),
+        ("function", "jo_word"),
+        ("function", "jo_meaning"),
+    } <= pairs
+    for marker in ("reindex=Sem", "entry=jo_word"):
+        start = source.index(marker)
+        tokens = [
+            token
+            for offset, token, _ in QvrLexer().get_tokens_unprocessed(source)
+            if start <= offset < start + len(marker)
+        ]
+        assert tokens == [Name.Decorator, Operator, Name.Function]
+    ordinary = "define f(entry : Int, reindex : Int) : Int !{} =\n    return entry\n"
+    assert {
+        token
+        for _, token, text in QvrLexer().get_tokens_unprocessed(ordinary)
+        if text in {"entry", "reindex"}
+    } == {Name.Variable}
 
 
 def test_unicode_offsets_match_pygments_and_lsp_coordinate_systems() -> None:

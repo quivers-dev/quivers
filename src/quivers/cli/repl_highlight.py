@@ -44,7 +44,7 @@ from quivers.dsl.pygments_lexer import (
     _BUILTIN_TYPE_TOKENS,
     _KEYWORD_TOKENS,
     _OPERATOR_TOKENS,
-    _effect_request_token_parts,
+    _contextual_token_parts,
     _load_parser,
     _node_kind_to_pygments_token,
     _TokenType,
@@ -266,7 +266,7 @@ def tokenize(
                 )
             )
         text = src_bytes[sb:eb].decode("utf-8", errors="replace")
-        parts = _effect_request_token_parts(leaf.type, text, parent_kind, field_name)
+        parts = _contextual_token_parts(leaf, text, parent_kind, field_name)
         if parts:
             start = sb
             for style, part in parts:

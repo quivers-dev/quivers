@@ -113,7 +113,9 @@ def _node_kind_to_pygments_token(
         return Comment.Single
     if kind == "block_comment":
         return Comment.Multiline
-    if kind in {"pragma_outer", "pragma_inner"}:
+    if kind in {"pragma_outer", "pragma_inner"} or (
+        kind == "#[" and parent_kind == "lexicon_pragma"
+    ):
         return Name.Decorator
     if kind == "integer":
         return Number.Integer
@@ -146,6 +148,13 @@ def _node_kind_to_pygments_token(
         if parent_kind == "qiec_call_computation" and field_name == "callee":
             return Name.Builtin if text == "traverse" else Name.Function
         if parent_kind == "qiec_index_map_clause" and field_name == "constructor":
+            return Name.Function
+        if parent_kind == "interpretation_decl" and field_name == "name":
+            return Name.Function
+        if parent_kind == "interpretation_clause" and field_name in {
+            "constructor",
+            "operation",
+        }:
             return Name.Function
         if parent_kind == "let_call" and field_name == "func":
             return Name.Builtin if text in PURE_BUILTINS else Name.Function
@@ -183,6 +192,7 @@ def _node_kind_to_pygments_token(
             "qiec_type_application",
             "qiec_type_binder",
             "qiec_effect_ref",
+            "qiec_user_index_sort",
         }:
             return Name.Class
         if parent_kind in {
@@ -249,15 +259,28 @@ def _node_kind_to_pygments_token(
     return Text
 
 
-def _effect_request_token_parts(
-    kind: str, text: str, parent_kind: str | None, field_name: str | None
+def _contextual_token_parts(
+    node: tree_sitter.Node, text: str, parent_kind: str | None, field_name: str | None
 ) -> tuple[tuple[_TokenType, str], ...]:
-    """Split a request's dotted identifier into styled source spans."""
-    if (kind, parent_kind, field_name) == (
-        "identifier",
-        "qiec_effect_request",
-        "target",
-    ):
+    """Style identifiers whose role depends on their enclosing syntax.
+
+    Parameters
+    ----------
+    node
+        The leaf to classify.
+    text
+        Its spelling in the source.
+    parent_kind, field_name
+        Its enclosing production and the field it fills.
+
+    Returns
+    -------
+    tuple
+        Styled parts, or an empty tuple to use the ordinary leaf classifier.
+    """
+    if node.type != "identifier":
+        return ()
+    if (parent_kind, field_name) == ("qiec_effect_request", "target"):
         instance, dot, operation = text.rpartition(".")
         if dot:
             return (
@@ -265,6 +288,22 @@ def _effect_request_token_parts(
                 (Punctuation, dot),
                 (Name.Function, operation),
             )
+    if parent_kind not in {"option_entry", "pragma_entry"}:
+        return ()
+    entry = node.parent
+    assert entry is not None
+    group = entry.parent
+    key = entry.child_by_field_name("key")
+    if group is None or key is None:
+        return ()
+    owner = group.parent
+    if (key.text == b"entry" and group.type == "lexicon_pragma") or (
+        key.text == b"reindex"
+        and group.type == "option_block"
+        and owner is not None
+        and owner.type == "interpretation_decl"
+    ):
+        return ((Name.Decorator if field_name == "key" else Name.Function, text),)
     return ()
 
 
@@ -376,9 +415,7 @@ class QvrLexer(Lexer):
                 if gap:
                     yield (_byte_to_char_offset(src_bytes, cursor), Text, gap)
             node_text = src_bytes[start:end].decode("utf-8")
-            parts = _effect_request_token_parts(
-                node.type, node_text, parent_kind, field_name
-            )
+            parts = _contextual_token_parts(node, node_text, parent_kind, field_name)
             offset = _byte_to_char_offset(src_bytes, start)
             if parts:
                 for token, part in parts:

@@ -106,6 +106,7 @@ from quivers.dsl.emit import (
 )
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_tooling import (
+    QiecBinding,
     ToolingAnalysis,
     analyze_module,
     prelude_effect,
@@ -137,6 +138,7 @@ from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.effects import render_row
 from quivers.qiec.entries import json_value
 from quivers.qiec.module import inferred_computation_type, validate_module
+from quivers.qiec.names import split_module
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 from quivers.dsl.modules import ModuleError, interpret_file
 
@@ -571,8 +573,13 @@ class ReplSession:
         if qiec is not None:
             if qiec.kind in {"index", "family", "effect"}:
                 return _err(f"{bare} is a type, not an expression; use :kind {bare}")
+            signature = (
+                self._qiec_signature(qiec)
+                if qiec.kind == "index-map"
+                else render_qiec_signature(self._module, bare)
+            )
             return _resp(
-                render_qiec_signature(self._module, bare) or f"{bare} :: {qiec.kind}",
+                signature or f"{bare} :: {qiec.kind}",
                 body_kind="qvr",
             )
         qiec_candidates = qiec_binding_candidates(self._module, bare)
@@ -1420,6 +1427,28 @@ class ReplSession:
             return sliced.rstrip() + "\n"
         return _render_decl(decl)
 
+    def _qiec_signature(self, binding: QiecBinding) -> str | None:
+        """Render an authored index-map header or a canonical signature.
+
+        Parameters
+        ----------
+        binding
+            The QIEC declaration or member to describe.
+
+        Returns
+        -------
+        str or None
+            A compact signature. Root map headers keep their authored
+            names for imported index sorts.
+        """
+        if binding.kind == "index-map" and split_module(binding.name)[0] is None:
+            source = self._slice_source_for(binding.owner)
+            if source:
+                head = source.splitlines()[0].strip().removeprefix("export ")
+                if head.startswith(f"index map {binding.name}"):
+                    return head
+        return render_qiec_signature(self._module, binding.qualified_name)
+
     def _slice_source_for(self, decl: object) -> str | None:
         """Return the original source lines that produced ``decl``."""
         if not self._loaded_source:
@@ -1775,6 +1804,7 @@ class ReplSession:
             "bundles": [],
             "contractions": [],
             "indices": [],
+            "index_maps": [],
             "families": [],
             "constructors": [],
             "effects": [],
@@ -1823,6 +1853,7 @@ class ReplSession:
             groups[ns] = entries
         qiec_groups = {
             "index": "indices",
+            "index-map": "index_maps",
             "index-constructor": "constructors",
             "family": "families",
             "constructor": "constructors",
@@ -1836,7 +1867,7 @@ class ReplSession:
         }
         for binding in qiec_bindings(self._module):
             namespace_name = qiec_groups[binding.kind]
-            signature = render_qiec_signature(self._module, binding.qualified_name)
+            signature = self._qiec_signature(binding)
             groups[namespace_name].append((signature or binding.qualified_name, []))
         if namespace:
             ns = namespace if namespace in groups else namespace.rstrip("s") + "s"

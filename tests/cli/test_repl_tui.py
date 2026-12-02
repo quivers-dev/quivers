@@ -411,6 +411,69 @@ def test_real_textual_app_executes_qiec_run_end_to_end(tmp_path: Path) -> None:
     asyncio.run(exercise())
 
 
+def test_real_textual_app_exposes_reindexed_ccg_index_map() -> None:
+    from textual.widgets import TextArea, Tree
+
+    from quivers.cli.repl_complete import all_completions
+    from quivers.cli.repl_tui import _build_tui_app
+
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "docs/reference/qvr/source/reindexed_question.qvr"
+    )
+    source = path.read_text()
+    header = next(
+        line for line in source.splitlines() if line.startswith("index map Sem")
+    )
+    forward_clause = next(
+        line.strip() for line in source.splitlines() if line.lstrip().startswith("Fwd(")
+    )
+    session = ReplSession()
+    assert session.load_file(path).ok
+    assert session.env_kinds()["Sem"] == "function"
+    assert header in session.browse("index_maps").body
+    assert session.type_of("Sem").body == header
+    candidates = {item.text: item for item in all_completions(session, "Se")}
+    assert candidates["Sem"].detail == header
+
+    async def exercise() -> None:
+        app = _build_tui_app(session)
+        async with app.run_test(size=(120, 40)) as pilot:  # type: ignore[attr-defined]
+            tree = app.query_one("#env", Tree)  # type: ignore[attr-defined]
+            group = next(
+                node
+                for node in tree.root.children
+                if str(node.label) == "qiec index maps"
+            )
+            assert [(child.data, str(child.label)) for child in group.children] == [
+                ("Sem", header)
+            ]
+            input_widget = app.query_one("#input", TextArea)  # type: ignore[attr-defined]
+            assert input_widget.language == "qvr"
+            input_widget.text = source
+            await pilot.pause()
+            for fragment, spelling, role in (
+                ("index map Sem", "Sem", "function"),
+                ("reindex=Sem", "reindex", "attribute"),
+                ("entry=jo_word", "jo_word", "label"),
+            ):
+                row, line = next(
+                    (row, line)
+                    for row, line in enumerate(source.splitlines())
+                    if fragment in line
+                )
+                col = line.index(spelling)
+                assert (col, col + len(spelling), role) in input_widget._highlights[row]  # noqa: SLF001
+                assert input_widget._theme.get_highlight(role) is not None  # noqa: SLF001
+            input_widget.text = ":info Se"
+            input_widget.move_cursor((0, len(input_widget.text)))
+            await pilot.press("tab")
+            assert input_widget.text == ":info Sem"
+
+    asyncio.run(exercise())
+    assert forward_clause in session.info("Sem").body
+
+
 # ---------------------------------------------------------------------------
 # Scope-tree population
 # ---------------------------------------------------------------------------

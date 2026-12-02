@@ -57,6 +57,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecHandlerDecl,
     QiecScopedOperationDecl,
     QiecIndexDecl,
+    QiecIndexMapDecl,
 )
 from quivers.dsl.compiler import Compiler, CompileError
 from quivers.dsl._data_inference import has_inferred_objects
@@ -79,6 +80,7 @@ from quivers.qiec.types import render_static
 
 type QiecBindingKind = Literal[
     "index",
+    "index-map",
     "index-constructor",
     "family",
     "constructor",
@@ -119,6 +121,7 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
         "qiec-program-gap",
         "qiec-deduction-outcomes",
         "qiec-interpretation",
+        "qiec-reindexed-proof",
         "qiec-relation-score",
         "qiec-relation-declaration",
         "qiec-string-graph-declaration",
@@ -238,7 +241,7 @@ class QiecBinding(QiecModel):
             return "variable"
         if self.kind in {"index-constructor", "constructor", "operation"}:
             return "function"
-        if self.kind in {"handler", "computation"}:
+        if self.kind in {"handler", "computation", "index-map"}:
             return "function"
         if self.kind == "branch-binder":
             return "variable"
@@ -532,6 +535,15 @@ def qiec_bindings(module: Module) -> tuple[QiecBinding, ...]:
                     owner=statement,
                 )
                 for constructor in statement.constructors
+            )
+        elif isinstance(statement, QiecIndexMapDecl):
+            out.append(
+                QiecBinding(
+                    name=statement.name,
+                    kind="index-map",
+                    declaration=statement,
+                    owner=statement,
+                )
             )
         elif isinstance(statement, QiecFamilyDecl):
             out.append(
