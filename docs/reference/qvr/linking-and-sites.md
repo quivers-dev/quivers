@@ -189,7 +189,7 @@ sides (`qiec-share`).
 
 ## Site addresses, identities, and run records
 
-[`site_table`][quivers.dsl.modules.site_table] describes every site of a program:
+[`site_table`][quivers.dsl.modules.site_table] describes the sites a program declares.
 
 | | |
 | --- | --- |
@@ -207,6 +207,8 @@ declaration whose content changed is refused naming the site (`qiec-run-site`).
 `--site` takes a site key or a *path pattern*. Within a segment `*` matches any characters, so
 `Discourse(*)` matches every instantiation of `Discourse`; `**` matches any number of segments; and
 a pattern is matched against the end of an address, so `fit.prior` selects `prior` of every `fit`.
+A draw reached inside a checked computation takes its runtime label or `label@n` for a single
+occurrence. Replay reuses that label, and the runtime checks that it reaches the requested draw.
 [`SiteTable.select`][quivers.dsl.modules.SiteTable.select] and
 [`SiteTable.resolve`][quivers.dsl.modules.SiteTable.resolve] give guides and inference
 configuration the same addressing.

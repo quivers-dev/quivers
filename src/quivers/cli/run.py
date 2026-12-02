@@ -171,7 +171,9 @@ def _replayed(path: str, table: SiteTable) -> dict[str, JsonValue]:
     if not isinstance(stored, dict) or not isinstance(values, dict):
         raise ValueError(f"{path} is not a run record with sites and site values")
     mapping = table.readdress(SiteTable.from_data(stored))
-    return {mapping[key]: cast(JsonValue, value) for key, value in values.items()}
+    return {
+        mapping.get(key, key): cast(JsonValue, value) for key, value in values.items()
+    }
 
 
 def _program_sites(
@@ -218,7 +220,7 @@ def _program_sites(
             raise ValueError(f"{name!r} is not a program; only a program replays")
         return None, values
     table = site_table(module, name, root=root, ties=ties)
-    resolved = table.resolve(values)
+    resolved = table.resolve(values, allow_runtime_labels=True)
     if replay is not None:
         for key, value in _replayed(replay, table).items():
             resolved.setdefault(key, value)

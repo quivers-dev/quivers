@@ -425,6 +425,16 @@ def test_public_cli_replays_selected_constructor_site(tmp_path, capsys):
         and event["detail"]["operation"] == str(RANDOM_SAMPLE)
     ]
     assert len(requests) == 1 and requests[0][1][-1] == ["call", "choose#4"]
+    record = tmp_path / "run.json"
+    record.write_text(json.dumps(result))
+    args.site = ()
+    args.replay = str(record)
+    assert run_cli(args) == 0
+    replayed = json.loads(capsys.readouterr().out)
+    assert replayed["value"] == result["value"]
+    assert replayed["log_joint"] == result["log_joint"]
+
+    args.replay = None
     args.site = ("right=true", "left=false")
     assert run_cli(args) == 1
     assert "left" in capsys.readouterr().out

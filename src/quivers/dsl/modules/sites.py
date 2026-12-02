@@ -181,7 +181,9 @@ class SiteTable(dx.Model):
         compiled = SitePattern.parse(pattern)
         return tuple(site for site in self.sites if compiled.matches(site.address))
 
-    def resolve[V](self, bindings: Mapping[str, V]) -> dict[str, V]:
+    def resolve[V](
+        self, bindings: Mapping[str, V], *, allow_runtime_labels: bool = False
+    ) -> dict[str, V]:
         """Key values by the run's site keys, reading patterns as addresses.
 
         A key that is a site's own key binds that site; any other key is a
@@ -191,6 +193,9 @@ class SiteTable(dx.Model):
         ----------
         bindings : Mapping[str, V]
             Values by site key or path pattern.
+        allow_runtime_labels : bool
+            Pass through an unlisted bare label or a label with an occurrence
+            number. The runtime checks that it reaches the requested draw.
 
         Returns
         -------
@@ -211,6 +216,12 @@ class SiteTable(dx.Model):
                 if written in keys
                 else tuple(site.key for site in self.select(written))
             )
+            if not selected and allow_runtime_labels:
+                label, marker, occurrence = written.rpartition("@")
+                if written.isidentifier() or (
+                    marker and label.isidentifier() and occurrence.isdecimal()
+                ):
+                    selected = (written,)
             if not selected:
                 raise SiteError(
                     f"{written!r} names no site of entry {self.entry!r}; its sites "
