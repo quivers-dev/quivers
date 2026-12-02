@@ -325,6 +325,9 @@ def test_every_target_settles_every_surface_builtin() -> None:
         not in {
             "int",
             "real",
+            "string",
+            "string_compare",
+            "string_hash",
             "weight",
             "weight_value",
             "observation_weight",

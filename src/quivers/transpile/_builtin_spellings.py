@@ -59,9 +59,9 @@ if TYPE_CHECKING:
 
 
 #: The pointwise math builtins a let expression may apply: every scalar
-#: primitive of the builtin registry except the conversions between
-#: integers, reals, and weights, and the checked weight operations, which
-#: the planner keeps as canonical QIEC runtime terms.
+#: primitive of the builtin registry except conversions, string
+#: operations, and checked weight operations.
+#: These use canonical QIEC runtime terms.
 MATH_BUILTINS: Mapping[str, int] = {
     name: min(spec.qiec_arities)
     for name, spec in sorted(BUILTIN_REGISTRY.items())
@@ -70,6 +70,9 @@ MATH_BUILTINS: Mapping[str, int] = {
     not in {
         "int",
         "real",
+        "string",
+        "string_compare",
+        "string_hash",
         "weight",
         "weight_value",
         "observation_weight",
