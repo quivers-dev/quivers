@@ -222,7 +222,7 @@ nav:
       - Overview: reference/qvr/index.md
       - Families, values, and types:
         - Types and indexed families: reference/qvr/types-and-indexed-families.md
-        - Records, variants, and function values: reference/qvr/records-variants-and-functions.md
+        - Records, variants, and function values: reference/qvr/records-variants-and-functions.qvr.md
         - Tensors indexed by finite types: reference/qvr/finite-axes.md
         - Finite collection expressions: reference/qvr/collection-expressions.md
       - Computations, effects, and programs:
