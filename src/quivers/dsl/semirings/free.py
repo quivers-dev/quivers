@@ -71,7 +71,7 @@ MAX_MONOMIALS = 100_000
 """The most monomials a polynomial is expanded to."""
 
 
-class Generator(dx.Model):
+class Generator(ValueModel):
     """A variable of the free semiring: an input occurrence or a rule instance.
 
     Parameters
@@ -90,7 +90,7 @@ class Generator(dx.Model):
     kind: Literal["axiom", "rule"]
     index: int
     rule: str = ""
-    bindings: Bindings = dx.field(default=(), opaque=True, extras=OPAQUE_BY_VALUE)
+    bindings: Bindings = dx.field(default=(), opaque=True, extras=OPAQUE_BY_IDENTITY)
 
     @property
     def key(self) -> tuple[str, int, Bindings]:
@@ -104,7 +104,7 @@ class Generator(dx.Model):
         return (self.kind, self.index, self.bindings)
 
 
-class FreeEdge(dx.Model):
+class FreeEdge(ValueModel):
     """One way an item is derived: a generator and the premises it combines.
 
     Parameters
@@ -117,7 +117,7 @@ class FreeEdge(dx.Model):
 
     generator: Generator = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     premises: tuple[Item, ...] = dx.field(
-        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+        default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
 

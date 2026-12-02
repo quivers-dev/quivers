@@ -37,7 +37,7 @@ from typing import Literal
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE, HeldValue
+from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.dsl.ast_nodes import DeductionDecl, ObjectExpr, TypeName
 from quivers.dsl.compiler._deduction_positions import (
     PositionSlots,
@@ -60,7 +60,7 @@ STOP_OPTION = "tolerance"
 """The option that declares how a deduction's iteration stops."""
 
 
-class RulePattern(dx.Model):
+class RulePattern(ValueModel):
     """A rule's premises and conclusion as patterns over the deduction's items.
 
     Parameters
