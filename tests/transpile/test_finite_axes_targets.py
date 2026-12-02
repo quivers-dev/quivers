@@ -182,7 +182,7 @@ def test_the_index_map_lays_a_record_axis_out_by_label() -> None:
             "named": True,
         },
         {
-            "name": "{knows : Bool, linguist : Bool}",
+            "name": "World",
             "extent": 4,
             "coordinates": [
                 "{knows = false, linguist = false}",

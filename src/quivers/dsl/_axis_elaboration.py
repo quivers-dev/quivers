@@ -452,7 +452,8 @@ class _AxisElaboration:
         -------
         IndexTerm
             The extent ``n`` of ``Fin n``, or the named extent of a finite
-            type or index sort.
+            type or index sort, labeled with the name the axis is written
+            with when it is written as a name.
 
         Raises
         ------
@@ -484,9 +485,12 @@ class _AxisElaboration:
             axis = self._lower_type(authored, scope, static_bindings)
         try:
             self._declare_enumerated_families(axis, frozenset())
-            return axis_extent(axis, self._declaration_tables())
+            extent = axis_extent(axis, self._declaration_tables())
         except FiniteAxisError as error:
             self._fail(authored, error.message, code=error.code)
+        if isinstance(authored, surface.QiecTypeName):
+            return extent.with_(label=authored.name)
+        return extent
 
     def _declaration_tables(self: _Elaborator) -> _DeclarationTables:
         """The families and constructors declared so far, by identity.

@@ -693,6 +693,12 @@ class AxisExtent(IndexLiteral):
     tensors over different finite types of one cardinality have different
     types.
 
+    A record type is known by its fields, so the name an axis is written
+    with, such as a declared record's, is kept as a display label: data
+    and transpile targets name the axis by it. The label is not part of
+    the type: two extents over one type are equal whatever their labels,
+    and content hashes drop it.
+
     Parameters
     ----------
     value
@@ -701,12 +707,26 @@ class AxisExtent(IndexLiteral):
         Always the `Nat` sort: the dimension is an extent.
     axis
         The finite type or index sort the axis ranges over.
+    label
+        The name the axis is written with where it is used, or ``None``
+        for an axis written as a type expression.
     tag
         The serialization discriminator; always ``"axis_extent"``.
     """
 
     axis: AxisType = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    label: str | None = None
     tag: Literal["axis_extent"] = "axis_extent"  # type: ignore[assignment]
+
+    def _local_key(self) -> tuple[tuple[Hashable, ...], tuple[ValueModel, ...]]:
+        """Key the fields that define the axis, leaving out its label.
+
+        Returns
+        -------
+        tuple[tuple[Hashable, ...], tuple[ValueModel, ...]]
+            The cardinality, sort, and type ranged over.
+        """
+        return self._comparison_key(self.value, self.sort, self.axis, self.tag)
 
     @dx.model_validator()
     def _validate_axis(self) -> None:

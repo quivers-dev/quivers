@@ -185,8 +185,8 @@ A parameter whose type has an axis named by a type is bound to labeled data and 
 qvr run irt.qvr irt --seed 1 --data 'y={"columns": {"Subject": ["Bo", "Ann", "Cy", "Ann", "Bo", "Cy"], "Item": ["Easy", "Hard", "Hard", "Easy", "Hard", "Easy"], "value": [1, 0, 1, 1, 1, 0]}}'
 ```
 
-An axis's name is its type's spelling (`Subject`, `{knows : Bool, linguist : Bool}`) or `Fin n`,
-and its coordinates are its elements' spellings (`Bo`, `{knows = true, linguist = false}`, `true`)
+An axis's name is the name it is written with (`Subject`, `World`), the spelling of a type written
+in place (`Bool * Bool`), or `Fin n`, and its coordinates are its elements' spellings (`Bo`, `{knows = true, linguist = false}`, `true`)
 or positions. The dimension names must be the axes of the type, and every axis must state each of
 its coordinates exactly once: a missing, unknown, or repeated coordinate fails the run with
 `qiec-run-data`, naming the axis and the coordinate. Labeled data is put in the canonical order the
@@ -208,7 +208,8 @@ the canonical order of its type. `qvr transpile --index-map FILE` writes the lay
 tensor-typed parameter as JSON, each axis with its name, its extent, and its coordinate at each
 position, so data can be laid out for a target and results read back.
 [`index_map`][quivers.transpile.axis_layout.index_map] returns the same map. A record type is known by
-its fields rather than by its declared name, so an axis over `World` above is named
-`{knows : Bool, linguist : Bool}` in the map, with coordinates such as
-`{knows = false, linguist = true}`; a target that names its plates or dimensions uses that spelling
-made into an identifier.
+its fields, so `Real[World]` is the type `Real[{knows : Bool, linguist : Bool}]`, but the axis keeps
+the name it is written with: the map names it `World`, with coordinates such as
+`{knows = false, linguist = true}`, and a target names its plate or dimension `World`. The name is
+not part of the type. Two records with the same fields are one type, each axis named where it is
+written, and the name enters no content hash.

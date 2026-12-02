@@ -1001,10 +1001,12 @@ def axis_name(dimension: IndexTerm) -> str:
     Returns
     -------
     str
-        The rendering of a named axis's type, or ``Fin n`` for a positional
-        one.
+        The name a named axis is written with, else the rendering of its
+        type, or ``Fin n`` for a positional one.
     """
     if isinstance(dimension, AxisExtent):
+        if dimension.label is not None:
+            return dimension.label
         return render_axis(dimension.axis)
     return f"Fin {render_static(dimension)}"
 
