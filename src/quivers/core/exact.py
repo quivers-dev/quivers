@@ -32,12 +32,29 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from fractions import Fraction
+from importlib import import_module
 import math
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
-import numpy as np
-import numpy.typing as npt
 import torch
+
+if TYPE_CHECKING:
+    import numpy as np
+    import numpy.typing as npt
+else:
+
+    class _ExactModule:
+        """Resolve a NumPy module when exact arithmetic first needs it."""
+
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(import_module(self.name), name)
+
+    np = _ExactModule("numpy")
+    npt = _ExactModule("numpy.typing")
 
 type Entries = npt.NDArray[np.object_]
 """A numpy array of `fractions.Fraction` entries."""
@@ -1293,10 +1310,10 @@ _OPERATIONS: Mapping[str, Operation] = MappingProxyType(
         "remainder": _remainder,
         "fmod": _fmod,
         "pow": _power,
-        "maximum": _extreme(np.maximum),
-        "minimum": _extreme(np.minimum),
-        "fmax": _extreme(np.maximum),
-        "fmin": _extreme(np.minimum),
+        "maximum": _extreme(lambda a, b: np.maximum(a, b)),
+        "minimum": _extreme(lambda a, b: np.minimum(a, b)),
+        "fmax": _extreme(lambda a, b: np.maximum(a, b)),
+        "fmin": _extreme(lambda a, b: np.minimum(a, b)),
         "neg": _unary(lambda item: -item),
         "positive": _unary(lambda item: item),
         "abs": _unary(abs),
