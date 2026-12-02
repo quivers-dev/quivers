@@ -287,7 +287,7 @@ program cell(x_t, h_prev) : Input * State -> State
     return state
 define run_all = scan(cell)
 program main(importance : Real) : Input -> State
-    let h <- apply run_all
+    let h <- apply run_all [importance]
     return h
 export main
 """

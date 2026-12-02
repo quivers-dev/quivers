@@ -862,12 +862,17 @@ per position of an open extent the program binds, so a scanned domain factor `To
 
 The `let` elaborates to a helper computation `<program>__<h>_scan(t, xs, h, ...)`. It returns `h`
 once `t` reaches the length of the sequence, and otherwise calls the step at `xs[t]` and recurs at
-`t + 1`, carrying the step's inputs along. The initial state is zero, or, under `init=learned`, a
-`weight` input `<cell>_scan_init`.
+`t + 1`, carrying the step's inputs along. The initial state is zero, under `init=learned` a
+`weight` input `<cell>_scan_init`, and otherwise the name the apply step binds the scan's `init=`
+label to.
 
-A step input that the step reads without binding resolves to the scanning program's binding of
-that name at the scan. Otherwise it becomes an input of the scanning program under the step's name
-and role. An `observation` input is the exception. The cell observes one value per position, so
+A `data` input of the step, a name the step reads without binding, is one of the scan's input
+labels. The apply step binds each to a name, which the expansion records as a named argument of
+the scan's `let`, and the input resolves to that name
+in the scanning program's scope at the scan: the program's binding of it, else a data input of the
+program under that name. The step never reads a binding of the scanning program by its spelling,
+so a consistent renaming of the program keeps every hash. A learned parameter of the step is the
+scanning program's parameter of the same name. An `observation` input is the exception. The cell observes one value per position, so
 the scanning program takes `A[Fin <input>_extent, Fin ...]` and the helper passes the step the
 entry `obs[t]`.
 

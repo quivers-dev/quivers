@@ -238,7 +238,8 @@ def _project(model, selected, *, keep_return):
                 if required:
                     child, free = _project(step.step, selected, keep_return=True)
                     step = step.with_(step=child)
-                    dependencies.update(free)
+                    # The step reads the program through its input labels.
+                    dependencies.update(step.bindings.get(name, name) for name in free)
                     dependencies.update(
                         name
                         for name in (step.source, step.initial_from)

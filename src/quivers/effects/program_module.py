@@ -1358,7 +1358,8 @@ class _Builder:
 
         The helper takes the count of positions visited, the sequence,
         its length, the state, the states gathered so far when the scan
-        returns every state, and every binding visible at the scan; it
+        returns every state, and the value of each of the step's input
+        labels, the binding or host data the scan names for it; it
         answers the state (or the gathered states) once the count
         reaches the length, and otherwise runs the step program at the
         entry of the next position visited (the count's position, or
@@ -1433,17 +1434,17 @@ class _Builder:
                 result_type,
                 reads=(source_name,),
             )
-        carried_names = [
-            name
-            for name in frame.visible()
-            if name not in (SCAN_POSITION, SCAN_SEQUENCE, SCAN_STATES)
-            and not name.startswith("__scan_states_")
-        ]
+        # The step sees the enclosing program only through its input
+        # labels, each carrying the binding or host data the scan names
+        # for it; a label whose name is not visible here is host data the
+        # run does not supply, which the step then cannot read.
+        carried_names: list[str] = []
         carried: list[Local] = []
-        for name in carried_names:
+        for label, name in spec.bindings.items():
             local = frame.lookup(name)
-            assert local is not None
-            carried.append(local)
+            if local is not None:
+                carried_names.append(label)
+                carried.append(local)
         helper_name = f"scan_{len(self.helpers)}_{spec.name}"
         identity = ComputationId.derive(self.module, "computation", helper_name)
         body = _Body()

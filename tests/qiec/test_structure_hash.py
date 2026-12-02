@@ -155,34 +155,34 @@ define run_all = scan(cell)
 
 program prog : In -> State
     let b : Hid <- sample Normal(loc=0.0, scale=0.5)
-    let h <- apply run_all
+    let c : Hid <- sample Normal(loc=0.0, scale=2.0)
+    let h <- apply run_all [b]
     return h
 export prog
 """
 
 
-def test_renaming_a_scan_cells_free_name_with_the_binding_it_reads_keeps_hashes() -> (
-    None
-):
-    renamed = SCAN.replace("let b : Hid", "let w : Hid").replace(
-        "b * h_prev", "w * h_prev"
+def test_renaming_a_scan_cells_label_with_the_binding_it_reads_keeps_hashes() -> None:
+    renamed = (
+        SCAN.replace("let b : Hid", "let w : Hid")
+        .replace("b * h_prev", "w * h_prev")
+        .replace("[b]", "[w]")
     )
     assert module_hashes(checked(renamed)).module == module_hashes(checked(SCAN)).module
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "a scan cell reads a name it does not bind from the scanning program's "
-        "locals by spelling (program_elaboration._specialized_scan_step), so the "
-        "scanning program's local binder is observable; making the capture "
-        "hygienic needs an explicit capture form in the surface and a rewriting "
-        "migration of the scanning programs in the corpus"
-    ),
-)
 def test_renaming_a_scanning_programs_local_alone_keeps_hashes() -> None:
-    renamed = SCAN.replace("let b : Hid", "let w : Hid")
+    renamed = SCAN.replace("let b : Hid", "let w : Hid").replace("[b]", "[b = w]")
     assert module_hashes(checked(renamed)).module == module_hashes(checked(SCAN)).module
+
+
+def test_binding_a_label_to_another_local_changes_hashes() -> None:
+    retargeted = SCAN.replace("[b]", "[b = c]")
+    before, after = module_hashes(checked(SCAN)), module_hashes(checked(retargeted))
+    assert after.module != before.module
+    assert after.declaration("computation", "prog").hash != (
+        before.declaration("computation", "prog").hash
+    )
 
 
 FANNED = """\

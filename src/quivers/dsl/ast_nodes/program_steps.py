@@ -178,13 +178,44 @@ type ModelBindOperation = Literal["sample", "program", "apply"]
 MODEL_BIND_OPERATIONS: tuple[ModelBindOperation, ...] = ("sample", "program", "apply")
 
 
+class ApplyBinding(dx.Model):
+    """One binding ``label = value`` of an ``apply`` step's bracket block.
+
+    The label is an input label of the applied definition: a free data
+    name that one of its scan cells reads, or the name a scan's
+    ``init=`` gives its initial state. The value is resolved in the
+    applying program's scope where the step is written: a name bound by
+    an earlier step, else a data input of the applying program, or a
+    numeric literal. The pun ``[label]`` binds the label to the name
+    spelled like it.
+
+    Parameters
+    ----------
+    label : str
+        The applied definition's input label.
+    value : LetExprNode
+        The bound value: a `LetExprVar` or a `LetExprLiteral`.
+    line : int
+        The 1-based source line, or 0 when unknown.
+    col : int
+        The 0-based source column, or 0 when unknown.
+    """
+
+    label: str
+    value: LetExprNode
+    line: int = 0
+    col: int = 0
+
+
 class SampleStep(ProgramStep):
     """A model bind with an explicit draw, template, or recipe operation.
 
     The optional index and axis options constrain the model's plate.
     A template may destructure its return and may take static arguments.
     A leaf resolved by the recipe expander names a module binding and
-    is independent of the enclosing program's morphism formals.
+    is independent of the enclosing program's morphism formals. An
+    ``apply`` step's bracket block holds `ApplyBinding` entries, which
+    supply the applied definition's input labels, in place of options.
     """
 
     vars: tuple[str, ...]
@@ -195,6 +226,7 @@ class SampleStep(ProgramStep):
     index: ObjectExpr | None = None
     axes: AxisSpec | None = None
     options: tuple[OptionEntry, ...] = ()
+    bindings: tuple[ApplyBinding, ...] = ()
     morphism_is_module_bound: bool = False
     line: int = 0
     col: int = 0
@@ -500,6 +532,7 @@ class GroupedBodyObserveStep(ProgramStep):
 
 
 __all__ = [
+    "ApplyBinding",
     "BindStep",
     "CallStep",
     "DrawArg",

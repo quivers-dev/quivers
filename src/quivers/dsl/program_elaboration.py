@@ -26,7 +26,7 @@ import didactic.api as dx
 import math
 from collections.abc import Callable, Mapping, Sequence
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal, NoReturn, cast
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
@@ -1259,19 +1259,21 @@ def _tie_extents(
 def _specialized_scan_step(
     elaborator: _Elaborator,
     step_name: str,
+    scan: ScanCall,
     scope: _Scope,
     state: _ProgramState,
     node: LetStep,
 ) -> str:
     """The scan step specialized to the bindings its cell reads.
 
-    A program cell is elaborated on its own, so a name it reads
-    without binding it is typed from its uses there, as host data: a
-    scalar for a bare use, a table of open extents for a subscripted
-    one. When the scanning program binds that name before the scan,
-    the cell reads the binding, so it is elaborated again with each
-    such name at its binding's type, under a name of its own, and the
-    step program calls that specialization.
+    A program cell is elaborated on its own, so a free data name it
+    reads is typed from its uses there, as host data: a scalar for a
+    bare use, a table of open extents for a subscripted one. The apply
+    step binds each such label to a name resolved in the scanning
+    program's scope; when that name is a binding of the program, the
+    cell reads the binding, so it is elaborated again with each such
+    label at its binding's type, under a name of its own, and the step
+    program calls that specialization.
 
     Parameters
     ----------
@@ -1279,6 +1281,8 @@ def _specialized_scan_step(
         The module's elaborator.
     step_name : str
         The step program the scan runs.
+    scan : ScanCall
+        The scan, whose bindings name what each label reads.
     scope : _Scope
         The scanning program's scope at the scan.
     state : _ProgramState
@@ -1311,9 +1315,10 @@ def _specialized_scan_step(
             continue
         pins: dict[str, TypeExpr] = {}
         for parameter in cell_entry.parameters:
-            if parameter.role in ("domain", "observation"):
+            if parameter.role != "data":
                 continue
-            binding = scope.lookup(parameter.name)
+            bound = scan.bound(parameter.name)
+            binding = scope.lookup(bound) if bound is not None else None
             if binding is not None and binding.type != parameter.type:
                 pins[parameter.name] = binding.type
         if not pins:
@@ -1370,6 +1375,7 @@ def _scan_step_inputs(
     step_entry: ProgramEntry,
     signature: ComputationSignature,
     extent: IndexTerm,
+    scan: ScanCall,
     scope: _Scope,
     state: _ProgramState,
     node: LetStep,
@@ -1388,6 +1394,9 @@ def _scan_step_inputs(
         Its signature, whose telescope the passed inputs fix.
     extent : IndexTerm
         The number of positions the scan runs over.
+    scan : ScanCall
+        The scan, whose bindings name what each free data label of the
+        step reads.
     scope : _Scope
         The scanning program's scope at the scan, which gains the
         inputs it declares.
@@ -1407,15 +1416,19 @@ def _scan_step_inputs(
     Raises
     ------
     QiecDiagnosticError
-        If the scanning program binds a name the step observes at
-        every position, or no input fixes one of the step's open
+        If the apply step leaves a free data label of the step unbound,
+        the scanning program binds a name the step observes at every
+        position, a learned parameter of the step is also a binding of
+        the scanning program, or no input fixes one of the step's open
         extents.
     """
     # The step's remaining inputs pass through the recurrence from
-    # the scanning program. A name the step reads without binding
-    # it is the scanning program's binding of that name before the
-    # scan, else an input of the scanning program. An observation
-    # the step scores is one observation per position: the scanning
+    # the scanning program. A free data label the step reads is what
+    # the apply step binds it to: a name resolved in the scanning
+    # program's scope, its binding before the scan, else an input of
+    # the scanning program. A learned parameter of the step is the
+    # scanning program's parameter of that name. An observation the
+    # step scores is one observation per position: the scanning
     # program takes the sequence of them, and position ``t`` reads
     # its ``t``-th entry.
     # The step's own open extents (a table it reads as host data) are
@@ -1424,8 +1437,20 @@ def _scan_step_inputs(
     extents: dict[str, IndexTerm] = {}
     passed: list[Local] = []
     positional: list[bool] = []
+    declared = {name for name, _ in state.parameters}
     for parameter in step_entry.parameters[2:]:
-        existing = scope.lookup(parameter.name)
+        source = parameter.name
+        if parameter.role == "data":
+            bound = scan.bound(parameter.name)
+            if bound is None:
+                _refuse_unbound_scan_label(elaborator, scan, parameter.name, node)
+            _mark_scan_label_read(state, node, parameter.name)
+            source = bound
+            existing = scope.lookup(source)
+        elif parameter.role == "observation":
+            existing = scope.lookup(source)
+        else:
+            existing = scope.lookup(source) if source in declared else None
         if existing is not None:
             _tie_extents(parameter.type, existing.type, extents)
         if parameter.role == "observation":
@@ -1460,10 +1485,8 @@ def _scan_step_inputs(
             continue
         if existing is None:
             existing = elaborator._declare_parameter(
-                parameter.name,
-                elaborator._passed_input_type(
-                    parameter.name, parameter.type, state, extents
-                ),
+                source,
+                elaborator._passed_input_type(source, parameter.type, state, extents),
                 parameter.role,
                 scope,
                 state,
@@ -1490,6 +1513,106 @@ def _scan_step_inputs(
         )
     )
     return passed, positional, step_statics, substitution
+
+
+def _record_scan_bindings(scan: ScanCall, state: _ProgramState, node: LetStep) -> None:
+    """Note the labels an apply step binds and those its scan reads.
+
+    Every scan an apply step expands to carries the step's line and
+    column and all of its bindings; each scan marks the labels its
+    initial state and its step read, and `_refuse_unread_scan_bindings`
+    refuses a label no scan of the step read.
+
+    Parameters
+    ----------
+    scan : ScanCall
+        The scan.
+    state : _ProgramState
+        The scanning program's state.
+    node : LetStep
+        The scan's step, at the apply step's position.
+    """
+    key = (node.line, node.col)
+    _, read = state.scan_bindings.setdefault(
+        key, (tuple(binding.label for binding in scan.bindings), set())
+    )
+    if scan.init_label is not None:
+        read.add(scan.init_label)
+
+
+def _refuse_unbound_scan_label(
+    elaborator: _Elaborator, scan: ScanCall, label: str, node: LetStep
+) -> NoReturn:
+    """Refuse a free data label of a scan that the apply step leaves unbound.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The module's elaborator.
+    scan : ScanCall
+        The scan.
+    label : str
+        The label its step reads.
+    node : LetStep
+        The scan's step, at the apply step's position.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        Always, naming the label and the apply step.
+    """
+    elaborator._fail(
+        node,
+        f"a scan of the apply step at line {node.line} reads the input label "
+        f"{label!r}, which the step does not bind; write `[{label} = <name>]` "
+        f"on that step, or `[{label}]` for the program's name spelled like it",
+        code="qiec-program",
+    )
+
+
+def _mark_scan_label_read(state: _ProgramState, node: LetStep, label: str) -> None:
+    """Note that a scan of an apply step read one of its labels.
+
+    Parameters
+    ----------
+    state : _ProgramState
+        The scanning program's state.
+    node : LetStep
+        The scan's step, at the apply step's position.
+    label : str
+        The label.
+    """
+    entry = state.scan_bindings.get((node.line, node.col))
+    if entry is not None:
+        entry[1].add(label)
+
+
+def _refuse_unread_scan_bindings(elaborator: _Elaborator, state: _ProgramState) -> None:
+    """Refuse an apply step's binding that none of its scans reads.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The module's elaborator.
+    state : _ProgramState
+        The program's state after its steps.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a label bound at an apply step is neither a free data label of
+        one of its scans nor the label of a scan's initial state.
+    """
+    for (line, col), (labels, read) in state.scan_bindings.items():
+        unread = [label for label in labels if label not in read]
+        if unread:
+            elaborator._fail(
+                state.declaration,
+                f"the apply step at line {line}, column {col + 1} binds "
+                f"{', '.join(repr(label) for label in unread)}, which none of "
+                f"its scans reads",
+                code="qiec-program",
+            )
 
 
 def _elaborate_marginal_chain(
@@ -1575,10 +1698,12 @@ def _elaborate_marginal_chain(
     reads: set[str] = set()
     for step in cell_decl.draws:
         reads |= _step_value_names(step)
+    _record_scan_bindings(scan, state, node)
     pins = {
         name: local.type
         for name in sorted(reads - own)
-        if (local := scope.lookup(name)) is not None
+        if (bound := scan.bound(name)) is not None
+        and (local := scope.lookup(bound)) is not None
     }
     row_name = member_name(state.declaration.name, f"{node.name}_chain_row")
     elaborator._markov_rows[row_name] = (cell.latent, cell.entry)
@@ -1632,7 +1757,7 @@ def _elaborate_marginal_chain(
             code="qiec-program",
         )
     passed, positional, row_statics, substitution = _scan_step_inputs(
-        elaborator, row_name, row_entry, signature, extent, scope, state, node
+        elaborator, row_name, row_entry, signature, extent, scan, scope, state, node
     )
     name = member_name(state.declaration.name, f"{node.name}_chain")
     if name in elaborator.computation_signatures:
@@ -2042,9 +2167,10 @@ def _scan_initial_state(
     elaborator : _Elaborator
         The module's elaborator.
     init : str
-        The name ``scan(cell, init=...)`` gives: a binding of the
-        scanning program made before the scan, or the input a learned
-        initial state is read from.
+        The scanning program's name the apply step binds the scan's
+        ``init=`` label to, resolved in the program's scope: a binding
+        made before the scan, else a data input of the program; or the
+        input a learned initial state is read from.
     state_type : TypeExpr
         The scan's state type.
     scope : _Scope
@@ -2063,22 +2189,22 @@ def _scan_initial_state(
     Raises
     ------
     QiecDiagnosticError
-        If the name is neither bound before the scan nor a learned
-        initial state, or the binding's type is not the state's.
+        If the binding's type is not the state's.
     """
     bound = scope.lookup(init)
     if bound is None:
-        if not is_learned_scan_init(init):
-            elaborator._fail(
-                node,
-                f"the scan starts from {init!r} (init={init}), which the "
-                "program does not bind before the scan",
-                code="qiec-program",
-            )
-        learned = elaborator._declare_parameter(
-            init, state_type, "weight", scope, state, node
+        # A learned initial state is a weight input; any other name the
+        # program does not bind before the scan is a data input of the
+        # program, as every free name of a program is.
+        declared = elaborator._declare_parameter(
+            init,
+            state_type,
+            "weight" if is_learned_scan_init(init) else "data",
+            scope,
+            state,
+            node,
         )
-        return Var(local=learned)
+        return Var(local=declared)
     if bound.type == state_type:
         return Var(local=bound)
     shape = tensor_shape(state_type)
@@ -2851,6 +2977,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         state.tables.update(_gathered_tables(declaration.draws))
         state.table_events.update(self._table_event_ranks(declaration, state.tables))
         self._elaborate_steps(declaration.draws, scope, state)
+        _refuse_unread_scan_bindings(self, state)
         self._program_latent_types[declaration.name] = {
             site.name: scope.locals[site.name].type
             for site in state.sites
@@ -5370,7 +5497,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             reads.
         """
         written, source, init = scan.step, scan.sequence, scan.init
-        step_name = _specialized_scan_step(self, written, scope, state, node)
+        _record_scan_bindings(scan, state, node)
+        step_name = _specialized_scan_step(self, written, scan, scope, state, node)
         signature = self.computation_signatures.get(step_name)
         step_entry = next(
             (item for item in self.entries if item.name == step_name), None
@@ -5425,7 +5553,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         self._check_scan_site_labels(step_name, state, node, written)
         passed, positional, step_statics, substitution = _scan_step_inputs(
-            self, step_name, step_entry, signature, extent, scope, state, node
+            self, step_name, step_entry, signature, extent, scan, scope, state, node
         )
         name = member_name(state.declaration.name, f"{node.name}_scan")
         if name in self.computation_signatures:
@@ -11801,6 +11929,9 @@ class _ProgramState(QiecModel):
         The probabilistic steps seen so far.
     helpers
         The marginalization helper computations declared so far.
+    scan_bindings
+        For each apply step that expands to scans, by its line and column:
+        the labels it binds and the labels some scan of it has read.
     uses_random_cell
         Owned one-element cell.
         Whether any step performs on the canonical ``random`` instance.
@@ -11887,6 +12018,9 @@ class _ProgramState(QiecModel):
     )
     helpers: list[NamedComputation] = dx.field(
         default_factory=list, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    scan_bindings: dict[tuple[int, int], tuple[tuple[str, ...], set[str]]] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     uses_random_cell: list[bool] = dx.field(
         default_factory=lambda: [False], opaque=True, extras=OPAQUE_BY_IDENTITY

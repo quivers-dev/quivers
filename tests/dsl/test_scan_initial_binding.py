@@ -44,7 +44,7 @@ program stochastic_volatility : Val -> Val
     let sigma_h <- sample HalfNormal(scale=0.5)
     let s0 = sigma_h / sqrt(1.0 - phi * phi)
     let h0 <- sample Normal(loc=mu, scale=s0)
-    let final <- apply run_all
+    let final <- apply run_all [mu, phi, sigma_h, h0]
     return final
 
 export stochastic_volatility
@@ -132,7 +132,7 @@ define run_all = scan(cell, init=start)
 
 program model : In -> State
     let start : Hid <- sample Normal(loc=0.0, scale=1.0)
-    let h <- apply run_all
+    let h <- apply run_all [start]
     return h
 
 export model
@@ -195,7 +195,11 @@ def test_the_initial_state_differs_from_zero_in_the_joint() -> None:
     # The same model started from zero scores the first position under a
     # different mean; a scan that ignored `init` would agree with it.
     program = loads(VECTOR)
-    zero = loads(VECTOR.replace("scan(cell, init=start)", "scan(cell)"))
+    zero = loads(
+        VECTOR.replace("scan(cell, init=start)", "scan(cell)").replace(
+            "apply run_all [start]", "apply run_all"
+        )
+    )
     generator = torch.Generator().manual_seed(6)
     x = torch.randn(1, T, 2, generator=generator)
     o = torch.randn(1, T, 2, generator=generator)
@@ -298,7 +302,7 @@ define run_all = scan(ar_step, init=h0)
 
 program ar : Val -> Val
     let h0 <- sample Normal(loc=0.0, scale=1.0)
-    let last <- apply run_all
+    let last <- apply run_all [h0]
     return last
 
 export ar

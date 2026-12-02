@@ -380,7 +380,7 @@ define backbone = tok_embed >> scan(rnn_cell)
 program lm : Token -> Token
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=0.0, scale=1.0)
-    let h <- apply backbone
+    let h <- apply backbone [a, b]
     observe next_token : Resp <- Categorical(logits=h)
     return next_token
 
@@ -454,7 +454,7 @@ program prog : Input -> Hidden
     let rho <- sample Normal(loc=0.0, scale=1.0)
     let sigma <- sample HalfNormal(scale=1.0)
     let m = rho * 10.0
-    let h <- apply rnn
+    let h <- apply rnn [rho, gain, sigma]
     let tail <- sample Normal(loc=m, scale=1.0)
     return h
 export prog

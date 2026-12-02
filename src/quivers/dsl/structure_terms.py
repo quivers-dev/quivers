@@ -250,6 +250,9 @@ _ROLES: dict[str, dict[str, _Role]] = {
     "DrawArgName": {"text": "variable"},
     "DrawArgIndex": {"name": "variable", "indices": "variable"},
     "DrawArgNamed": {"parameter": "literal"},
+    # An apply binding's label is an input label of the applied
+    # definition, a key like a named argument's; its value is a reference.
+    "ApplyBinding": {"label": "literal"},
     "LetExprLambda": {"param": "binder"},
     "LetFactorBinder": {"var": "binder"},
     "LetExprCaseBranch": {"binder": "binder", "label": "literal"},

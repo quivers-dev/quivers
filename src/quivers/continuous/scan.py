@@ -145,11 +145,11 @@ class ScanMorphism(ContinuousMorphism):
         of the product domain.
     init : str
         Initialization strategy for h_0: ``"zeros"`` (default),
-        ``"learned"`` (trainable initial state), or the name of a
-        binding of an enclosing program (``scan(cell, init=h0)``). A
-        scan that starts from a binding runs as a step of that program,
-        which supplies the binding; run on its own it has no initial
-        state and raises.
+        ``"learned"`` (trainable initial state), or an input label
+        (``scan(cell, init=h0)``), which the apply step of an enclosing
+        program binds to one of its values. A scan that starts from a
+        label runs as a step of that program, which supplies the value;
+        run on its own it has no initial state and raises.
     outputs : Literal["last", "all"]
         ``"last"`` (default) returns the state after the last position
         the scan visits; ``"all"`` returns the state after every
@@ -321,10 +321,9 @@ class ScanMorphism(ContinuousMorphism):
             return self._h0.unsqueeze(0).expand(batch, -1)
         if self._init_strategy != "zeros":
             raise ValueError(
-                f"scan(..., init={self._init_strategy}) starts from the binding "
-                f"{self._init_strategy!r} of the program it runs in; run it as a "
-                f"step of a program that binds {self._init_strategy!r} before the "
-                f"scan"
+                f"scan(..., init={self._init_strategy}) starts from the input "
+                f"label {self._init_strategy!r}; run it as a step of a program "
+                f"whose apply step binds {self._init_strategy!r}"
             )
         dtype = x.dtype if x.is_floating_point() else torch.get_default_dtype()
         return torch.zeros(batch, self._hidden_dim, device=x.device, dtype=dtype)

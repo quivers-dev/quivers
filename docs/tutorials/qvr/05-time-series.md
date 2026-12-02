@@ -96,7 +96,7 @@ program hmm : Symbol -> StartProbs
     let start <- sample Dirichlet(concentration=1.0) [over=State]
     let transition : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
     let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    let path <- apply chain
+    let path <- apply chain [transition, emission, start]
     return start
 
 export hmm
@@ -186,7 +186,7 @@ program ssm : Driver -> State
 export ssm
 ```
 
-Each position draws a latent state, addressed `s@0`, `s@1`, and so on, and scores that position's observation. For driver sequences of shape `(batch, T, 2)` the program takes the observations as one sequence `o` of shape `(batch, T, 2)`, and its log joint density sums the transition and emission log densities over the positions. A trace records the state and observation at position $t$ under `s@t` and `o@t`. The cell may also read bindings that `ssm` makes before the scan, such as a sampled noise scale. The [scans reference](../../reference/qvr/probabilistic-programs.md#scans) gives the scoping and addressing rules. The gallery files [`continuous_hmm.qvr`](../../examples/source/continuous_hmm.qvr) and [`deep_markov.qvr`](../../examples/source/deep_markov.qvr) replace the linear Gaussian cells with neural ones.
+Each position draws a latent state, addressed `s@0`, `s@1`, and so on, and scores that position's observation. For driver sequences of shape `(batch, T, 2)` the program takes the observations as one sequence `o` of shape `(batch, T, 2)`, and its log joint density sums the transition and emission log densities over the positions. A trace records the state and observation at position $t$ under `s@t` and `o@t`. The cell may also read values of `ssm`, such as a sampled noise scale, through input labels that the apply step binds, `apply run_all [q = scale]`. The [scans reference](../../reference/qvr/probabilistic-programs.md#scans) gives the scoping and addressing rules. The gallery files [`continuous_hmm.qvr`](../../examples/source/continuous_hmm.qvr) and [`deep_markov.qvr`](../../examples/source/deep_markov.qvr) replace the linear Gaussian cells with neural ones.
 
 ## Try this
 

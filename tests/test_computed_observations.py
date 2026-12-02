@@ -82,7 +82,7 @@ def test_scanned_observation_recomputes_each_position_and_each_run():
         "define run = scan(cell, init=initial)\n"
         "program model : Val -> Val\n"
         "    let initial = 0.0\n"
-        "    let last <- apply run\n"
+        "    let last <- apply run [initial]\n"
         "    return last\n"
         "export model\n"
     ).morphism.double()

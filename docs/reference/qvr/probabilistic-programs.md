@@ -599,13 +599,14 @@ A scan takes its options in any order, each at most once, as in
 
 | Option | Meaning |
 | --- | --- |
-| `init` | the initial state: zero by default, a learned input with `init=learned`, or with `init=h0` the value of `h0`, a binding the scanning program makes before the scan |
+| `init` | the initial state: zero by default, a learned input with `init=learned`, or with `init=h0` the input label `h0`, which the apply step running the scan binds |
 | `outputs` | `last`, the default, binds the final state, and `all` binds the sequence of every state, one per position |
 | `reverse` | `true` visits the positions from the last to the first |
 
-With `init=h0`, a binding of the state's type is read as it is, and a scalar binding is the one
-entry of a state of width one. A name not bound before the scan, or a binding of another type, is
-refused where the scan is written. Gradients reach the binding through the first position.
+With `init=h0`, the value the apply step binds to `h0` is the initial state. A binding of the
+state's type is read as it is, and a scalar binding is the one entry of a state of width one; a
+binding of another type is refused where the scan is written. Gradients reach the binding through
+the first position.
 
 With `outputs=all`, the checked elaboration types the binding `H[Fin <input>_extent]` for a
 state of type `H`, so a state `Real[Fin d]` gives `Real[Fin <input>_extent, Fin d]`. Like the
@@ -627,6 +628,34 @@ draw is written: a scan over another scan's final state (`scan(a) >> scan(b)`), 
 a whole sequence of states outside a scan (`scan(a, outputs=all) >> head`), and a `fan` that pairs a
 sequence with one value.
 
+### Input labels
+
+A scan reads nothing of the program that applies it by spelling. Its input labels are the free data
+names of its cells (the names a program cell reads without binding them, such as a transition matrix
+`W` or a noise scale `q`) and the label its `init=` names. The apply step that runs the definition
+binds every input label in a bracket block, each to a name of the applying program's scope or to a
+number:
+
+<!-- compile: false -->
+```qvr
+let h <- apply run_all [W = weights, q = 0.4, h0 = start]
+```
+
+A bare label is a pun, so `[W, h0]` is `[W = W, h0 = h0]`. The right side of a binding resolves as
+any name of the applying program does: its binding before the step, else a data input of the program
+under that name. A number is bound as a `let` before the step. Any other value is computed with a
+`let` first. An input label the step leaves unbound is refused at check time with the label and the
+step's line, and so is a binding no scan of the step reads, a label bound twice, and a bracket block
+on a definition that runs no scan. Since the binding names a binding of the applying program where
+that binding is in scope, renaming it consistently (the binding and the right side of the bracket
+block) keeps every content hash, and binding a label to another name changes them.
+
+`init=` stays on `scan(...)`, where it names an input label rather than a binding. A `define` is
+written where no binding of an applying program is in scope, so a name there cannot refer to one,
+while a label can: each application binds it lexically. Keeping the label on the scan also tells
+apart the initial states of several scans of one definition, as in a `fan` of two recurrences, each
+with an `init=` label of its own.
+
 ### Cells
 
 A cell that is a stochastic morphism, `morphism cell : A * H -> H ~ Normal`, draws the next state at
@@ -635,14 +664,14 @@ joint is the log density of the whole trajectory,
 $\sum_t \log p(h_t \mid x_t, h_{t-1})$. A cell that is a deterministic morphism contributes no site.
 A cell may also be a program, whose steps run once per position under three rules.
 
-1. **Scope.** A name that a program cell reads without binding it is the scanning program's binding
-   of that name before the scan: a sampled site, a `let`, or a program input, read at that
-   binding's type (a scalar, a plated vector, or a draw with a matrix value). A name the scanning
-   program does not bind before the scan is a data input of the scanning program, given under that
-   name and typed by the cell's uses (a table read as `M[i, j]` keeps its open extents), and the
-   scanning program cannot bind it afterwards. A name the cell binds itself shadows the scanning
-   program's binding inside the cell and is not visible after the scan. Gradients flow through the
-   bindings the cell reads.
+1. **Scope.** A name that a program cell reads without binding it is an input label, and reads
+   what the apply step binds it to: a sampled site, a `let`, or a program input of the applying
+   program, read at that binding's type (a scalar, a plated vector, or a draw with a matrix value),
+   or, for a name the program does not bind before the step, a data input of the program under
+   that name, typed by the cell's uses (a table read as `M[i, j]` keeps its open extents). The
+   applying program cannot bind such a data input afterwards. A name the cell binds itself is local
+   to the cell and is not visible after the scan. Gradients flow through the bindings the cell
+   reads.
 2. **Sites.** Every site the step reaches is reached once per position. The $n$-th occurrence of a
    site labeled `s` has the address `"s@n"`, counted from zero over the run, so for a single scan
    $n$ is the $n$-th position the scan visits: position $n$ from the left, and position $T - 1 - n$
@@ -846,15 +875,16 @@ run, and the reference machine by running the cell's elaborated program with its
 under a handler that keeps one weight per state. Gradients reach every parameter the cell reads.
 
 1. **The cell.** `program cell(x_t, z_prev) : X * S -> S`, with `S` a declared `FinSet`, consists of
-   `let` steps (which may read the entry, the previous state, and the scanning program's bindings),
+   `let` steps (which may read the entry, the previous state, and the cell's input labels),
    then one `marginalize z : S <- Categorical(...)` with `probs=` or `logits=` and the default
    `reduction=logsumexp`, then `return z`. The block holds `let` steps and observations of one value
    per position. An observation named after the entry, as `observe symbol` above, scores the entry
    itself. Any other name `y` is one observation per position, which the scanning program takes as
    the sequence `y`, laid out as for any scan.
-2. **The first state.** `init=p` names a probability vector over `S` bound before the scan. It is
-   the distribution of $z_0$, which emits nothing, and a vector with zeros starts the chain among
-   the other states. A chain without `init=` is refused with `scan:marginal:init:<cell>`.
+2. **The first state.** `init=p` names an input label, which the apply step binds to a probability
+   vector over `S` that the program binds before the step. It is the distribution of $z_0$, which
+   emits nothing, and a vector with zeros starts the chain among the other states. A chain without
+   `init=` is refused with `scan:marginal:init:<cell>`.
 3. **Order.** `reverse=true` visits the positions from the last to the first, so the chain runs
    right to left, and the observations are still read in input order.
 4. **The binding.** The states are summed out, so the name the `sample` step binds holds no state,

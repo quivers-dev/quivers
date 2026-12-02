@@ -379,9 +379,8 @@ The runtime class is
 [`LearnedFunction`](../api/continuous/deterministic.md#quivers.continuous.deterministic.LearnedFunction).
 A linear Gaussian [state-space model](https://en.wikipedia.org/wiki/State-space_representation)
 draws each state around a learned function of the previous state and the input. The
-cell `step` below reads the noise scales `q` and `r`, which the calling program `ssm`
-draws before the scan, since a program cell reads the bindings its caller makes
-before the scan:
+cell `step` below reads the noise scales `q` and `r` as input labels, which the calling
+program `ssm` draws and binds at the apply step, `apply run_all [q, r]`:
 
 ```qvr
 object Driver : Real 2
@@ -802,8 +801,9 @@ $$
 so $h_t$ is the state after reading $x_t$.
 
 - **Initial state.** $h_{\mathrm{init}}$ is zeros by default, a learned vector with
-  `init=learned`, or, for a scan inside a program, a value the program binds before
-  the scan (`init=h0`).
+  `init=learned`, or, for a scan inside a program, the input label `h0` of `init=h0`,
+  which the apply step running the scan binds to a value of the program
+  (`apply run_all [h0 = start]`).
 - **Output.** `outputs=last` (the default) returns $h_{T-1}$, and `outputs=all` returns
   the sequence $h_0, \dots, h_{T-1}$.
 - **Direction.** `reverse=true` visits the positions from last to first,
@@ -816,10 +816,13 @@ so $h_t$ is the state after reading $x_t$.
   a [learned function](#function) (`[role=function]`, a deterministic recurrence with
   no site), or a program (`program cell(x, h) : A * H -> H`). Inside a program a scan's
   step runs once per position. A kernel cell is drawn at the scan's binding, with sites
-  `h@0`, `h@1`, ..., for `let h <- sample scan(cell)`. A program cell reads the bindings its
-  caller makes before the scan, its sites are addressed `s@0`, `s@1`, ..., and an
-  `observe` in the cell scores one observation per position. The
-  [scans reference](../reference/qvr/probabilistic-programs.md#scans) states the rules.
+  `h@0`, `h@1`, ..., for `let h <- sample scan(cell)`. A name a program cell reads
+  without binding it is an input label, which the apply step binds to a name of its
+  program, `apply run_all [W = weights]`, or by the pun `[W]` to the name spelled
+  like it. The cell's sites are addressed `s@0`, `s@1`, ..., and an `observe` in the
+  cell scores one observation per position. The
+  [scans reference](../reference/qvr/probabilistic-programs.md#scans) states the rules,
+  including [input labels](../reference/qvr/probabilistic-programs.md#input-labels).
 
 Scans stack. Each scan but the last returns every state with `outputs=all`, and the
 next one reads that sequence one state per position:
@@ -908,7 +911,8 @@ program hmm : Symbol -> StartProbs
 export hmm
 ```
 
-`start` is the distribution of the state before the first position,
+`start` is the distribution of the state before the first position, and the cell reads
+`transition` and `emission` as input labels, all three bound by the apply step;
 `transition[z_prev]` moves the chain, and the block scores each position's symbol at
 the new state. The chain adds its log marginal likelihood to the joint under the name
 `path`, which holds no state and is not read again. The cell's `let` steps may read

@@ -37,7 +37,11 @@ two scan cells whose parameters share a spelling share nothing.
 parameter names, plate axes, returned names, and the constructors of a user index sort are names
 the core matches by spelling. A name of this kind that the declaration does not bind takes the
 ordinal of its first occurrence among the declaration's *free names*. The list of free names, in
-ordinal order, is the declaration's free-name interface.
+ordinal order, is the declaration's free-name interface. A scan cell's data inputs are such names,
+and the apply step running the scan binds each to a name of the scanning program where that name
+is in scope (`apply run_all [W = weights]`). The scanning program's own bindings stay bound
+variables, so renaming one together with the binding that names it keeps every hash, and binding a
+label to another value changes them.
 
 **References become hashes.** A reference to another declaration of the module (a computation, a
 family or one of its constructors, an effect or one of its operations, a handler, a custom

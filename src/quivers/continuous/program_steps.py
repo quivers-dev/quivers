@@ -674,8 +674,9 @@ class Scan(Step):
     the site ``"s@n"``,
     which a trace records and an observation, a clamp, or a joint
     density addresses. A name the step program reads without binding
-    it is the enclosing program's binding of that name before the scan,
-    else host data.
+    it is one of its input labels, and ``bindings`` names the enclosing
+    program's binding or host data it reads; the step program sees no
+    other name of the enclosing program.
 
     Attributes
     ----------
@@ -700,6 +701,9 @@ class Scan(Step):
         value is the initial state (``scan(cell, init=h0)``), or
         ``None``. A scalar binding is the one entry of a one-wide state.
         At most one of ``initial`` and ``initial_from`` is set.
+    bindings : dict[str, str]
+        Each input label the step program reads, mapped to the name of
+        the enclosing program's binding (or host data) it reads there.
     outputs : Literal["last", "all"]
         ``"last"`` binds the state after the last position visited;
         ``"all"`` binds the state after every position, ``(batch,
@@ -720,6 +724,7 @@ class Scan(Step):
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     initial_from: str | None = None
+    bindings: dict[str, str] = {}
     outputs: Literal["last", "all"] = "last"
     reverse: bool = False
     kind: Literal["scan"] = "scan"

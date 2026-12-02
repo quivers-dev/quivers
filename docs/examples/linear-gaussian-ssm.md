@@ -57,7 +57,7 @@ The process noise is isotropic, $Q = q^2 I$, and so is the observation noise, $R
 
 - `object Driver : Real 1`, `object State : Real 2`, and `object Obs : Real 2` are the driver, state, and observation spaces.
 - `morphism transition : Driver * State -> State [role=function]` is the affine map $[u_t; s_{t-1}] \mapsto B u_t + A s_{t-1} + b$, and `emission` is $s_t \mapsto C s_t + c$. Both are deterministic with point-estimated weights.
-- `program step` is one position: it draws the next state around the transition's mean at scale `q`, and observes `o` around the emission's mean at scale `r`. The scales `q` and `r` are not parameters of `step`. The cell reads them from the scanning program, so every position shares them.
+- `program step` is one position: it draws the next state around the transition's mean at scale `q`, and observes `o` around the emission's mean at scale `r`. The scales `q` and `r` are not parameters of `step`. They are input labels of the cell, which the apply step binds to the scanning program's sites `q` and `r`, so every position shares them.
 - `define run_all = scan(step)` threads the state from zero along the drivers. `program ssm` draws the two scales and then the path.
 - The program runs on the PyTorch runtime and the [reference evaluator](../developer/qiec.md#reference-evaluator). Backend coverage is recorded in the [support matrix](../transpile-support.md).
 

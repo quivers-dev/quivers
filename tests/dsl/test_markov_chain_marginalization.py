@@ -52,7 +52,7 @@ program hmm : Symbol -> StartVec
     let start <- sample Dirichlet(concentration=1.0) [over=State]
     let transition : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
     let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    let path <- apply chain
+    let path <- apply chain [transition, emission, start]
     return start
 
 export hmm
@@ -76,7 +76,7 @@ program io_hmm : Cov -> StartVec
     let start <- sample Dirichlet(concentration=1.0) [over=State]
     let logits : State <- sample Normal(loc=0.0, scale=1.0) [over=State, iid_over=State]
     let means <- sample Normal(loc=0.0, scale=2.0) [over=State]
-    let path <- apply chain
+    let path <- apply chain [logits, means, start]
     return start
 
 export io_hmm
@@ -678,13 +678,16 @@ BASE = _hmm(2, 3)
         ),
         (
             (
-                "    let path <- apply chain\n",
-                "    let path <- apply chain\n    let twice = 2.0 * path\n",
+                "    let path <- apply chain [transition, emission, start]\n",
+                "    let path <- apply chain [transition, emission, start]\n    let twice = 2.0 * path\n",
             ),
             "scan:marginal:read:path",
         ),
         (
-            ("    let path <- apply chain\n", "    observe path <- chain\n"),
+            (
+                "    let path <- apply chain [transition, emission, start]\n",
+                "    observe path <- chain\n",
+            ),
             "scan:marginal:observe:hmm_step",
         ),
         (
@@ -695,7 +698,10 @@ BASE = _hmm(2, 3)
             "scan:marginal:chain:hmm_step",
         ),
         (
-            ("    let path <- apply chain\n", "    let path <- program hmm_step\n"),
+            (
+                "    let path <- apply chain [transition, emission, start]\n",
+                "    let path <- program hmm_step\n",
+            ),
             "scan:marginal:entry:hmm_step",
         ),
         (

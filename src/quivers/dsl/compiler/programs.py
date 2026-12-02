@@ -43,7 +43,12 @@ from quivers.continuous.morphisms import (
 from quivers.core.algebras import CompositionRule
 from quivers.core.morphisms import Morphism, ObservedMorphism
 from quivers.dsl._deduction_outcomes import NATIVE_DEDUCTION_CALLS
-from quivers.dsl.program_elaboration import _bound_names, _marginal_draw
+from quivers.dsl.latent_weights import latent_weight_layout
+from quivers.dsl.program_elaboration import (
+    LATENT_WEIGHT_HEADS,
+    _bound_names,
+    _marginal_draw,
+)
 
 from quivers.continuous.inline import (
     UnsizedParameterError,
@@ -5737,8 +5742,9 @@ class _ProgramsMixin:
             The let.
         scan : ScanCall
             The scan: its step program, its sequence, its initial
-            state's name when there is one (a binding of the program,
-            or a learned initial state's input), and its options.
+            state's name when there is one (a binding of the program or
+            host data, or a learned initial state's input), the names its
+            input labels read, and its options.
         decl : ProgramDecl
             The program the let belongs to.
         bound_vars : dict[str, AnySpace | None]
@@ -5756,6 +5762,20 @@ class _ProgramsMixin:
         """
         step_name, source_name, init = scan.step, scan.sequence, scan.init
         body = self._scan_step(step_name)
+        bindings = {binding.label: binding.name for binding in scan.bindings}
+        # A latent network's weight sites are named by the network, not by
+        # the program: the step reads the sites its scanning program draws.
+        bindings.update(
+            {
+                site: site
+                for layers in latent_weight_layout(
+                    self._module, LATENT_WEIGHT_HEADS
+                ).values()
+                for weight, bias, _, _ in layers
+                for site in (weight, bias)
+                if site in bound_vars
+            }
+        )
         source: str | None
         if source_name in bound_vars:
             source = source_name
@@ -5770,15 +5790,10 @@ class _ProgramsMixin:
             )
         initial: torch.nn.Parameter | None = None
         initial_from: str | None = None
-        if init is not None and init in bound_vars:
+        if init is not None and not is_learned_scan_init(init):
+            # The name the apply step binds the scan's initial state to:
+            # a binding of the program, else host data.
             initial_from = init
-        elif init is not None and not is_learned_scan_init(init):
-            raise CompileError(
-                f"the scan starts from {init!r} (init={init}), which the program "
-                f"does not bind before the scan",
-                step.line,
-                step.col,
-            )
         elif init is not None:
             initial = self._scan_initial_states.get(init)
             if initial is None:
@@ -5797,6 +5812,7 @@ class _ProgramsMixin:
             source=source,
             initial=initial,
             initial_from=initial_from,
+            bindings=bindings,
             outputs=scan.outputs,
             reverse=scan.reverse,
         )
@@ -5914,10 +5930,17 @@ class _ProgramsMixin:
                 step.line,
                 step.col,
             )
+        # The cell reads the program only through its input labels, each
+        # the name the apply step binds it to.
+        aliases = {binding.label: binding.name for binding in scan.bindings}
         entry_width = (
             None if isinstance(entry_space, SetObject) else int(_event_dim(entry_space))
         )
-        local_bv: dict[str, AnySpace | None] = dict(bound_vars)
+        local_bv: dict[str, AnySpace | None] = {
+            label: bound_vars[name]
+            for label, name in aliases.items()
+            if name in bound_vars
+        }
         local_bv[cell.entry] = entry_space
         local_bv[cell.previous] = state_space
         local_bv[cell.latent] = None
@@ -6045,7 +6068,11 @@ class _ProgramsMixin:
         local_names = {cell.entry, cell.previous, cell.latent, "_x_input"}
         local_names |= {name for name, _ in prefix}
         local_names |= {name for name, _ in body_lets}
-        chain_reads = (reads - local_names) | {source_key, scan.init, *observed}
+        chain_reads = {aliases.get(name, name) for name in reads - local_names} | {
+            source_key,
+            scan.init,
+            *observed,
+        }
         states = tuple(torch.tensor(index) for index in range(count))
         positions_reversed = scan.reverse
         init_name = scan.init
@@ -6065,7 +6092,11 @@ class _ProgramsMixin:
                 scores.append(score)
             return torch.stack(scores)
 
-        def _chain_marginal(env: dict[str, torch.Tensor]) -> torch.Tensor:
+        def _chain_marginal(outer: dict[str, torch.Tensor]) -> torch.Tensor:
+            env = dict(outer)
+            for label, name in aliases.items():
+                if name in outer:
+                    env[label] = outer[name]
             sequence = env[source_key]
             entries = (
                 sequence.reshape(-1)

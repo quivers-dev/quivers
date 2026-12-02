@@ -73,8 +73,8 @@ Each input row is one run: a series of $T$ positions whose entries the cell igno
 
 ## Walkthrough
 
-- `program sv_step(u_t, h_prev)` is one position. It forms the autoregressive mean from `mu`, `phi`, and the previous state, draws `h` around it at scale `sigma_h`, and observes the return `r` at scale `exp(0.5 * h)`. The cell reads `mu`, `phi`, and `sigma_h` from the scanning program, so every position shares them.
-- `define run_all = scan(sv_step, init=h0)` starts the chain at the program's draw `h0` rather than at zero.
+- `program sv_step(u_t, h_prev)` is one position. It forms the autoregressive mean from `mu`, `phi`, and the previous state, draws `h` around it at scale `sigma_h`, and observes the return `r` at scale `exp(0.5 * h)`. The cell reads `mu`, `phi`, and `sigma_h` as input labels, which the apply step binds to the scanning program's sites of the same names, so every position shares them.
+- `define run_all = scan(sv_step, init=h0)` starts the chain at the input label `h0`, which the apply step binds to the program's draw `h0`, rather than at zero.
 - `program stochastic_volatility` draws the three parameters, then `h0` from the stationary distribution, then the path. `sqrt(1.0 - phi * phi)` is real because the `Uniform(-1, 1)` prior keeps $|\phi| < 1$.
 - The program runs on the PyTorch runtime and the [reference evaluator](../developer/qiec.md#reference-evaluator). Backend coverage is recorded in the [support matrix](../transpile-support.md).
 

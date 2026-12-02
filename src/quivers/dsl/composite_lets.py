@@ -49,6 +49,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprString,
     LetExprVar,
 )
+from quivers.dsl.ast_nodes.program_steps import ApplyBinding
 from quivers.dsl.markov_chains import markov_cell, returns_marginalized_latent
 from quivers.dsl.sequence_functions import sequence_source_kind
 from quivers.dsl.step_resolution import StepResolutionError, _step_value_names
@@ -146,6 +147,24 @@ def _validate_draw_operations(
             expected = "sample"
         if step.operation != expected:
             raise ModelBindError(step, expected)
+        if step.bindings and not (
+            name in program.lets
+            and _scans(
+                _resolve_to_chain(
+                    name, morphisms=dict(program.morphisms), lets=program.lets
+                )
+                or ()
+            )
+        ):
+            first = step.bindings[0]
+            raise StepResolutionError(
+                "qvr-expand",
+                [f"apply:unused:{first.label}"],
+                explanation=(
+                    f"the step at line {step.line} binds {first.label!r}, but "
+                    f"{name!r} runs no scan, so it has no input labels to bind"
+                ),
+            )
 
 
 def _morphism_formals(declaration: ProgramDecl) -> frozenset[str]:
@@ -1045,6 +1064,51 @@ def _expand_step(
     chain: tuple[_ChainElem, ...],
     program: _Program,
 ) -> list[ProgramStep]:
+    """Expand a step over a composite chain, its numeric bindings first.
+
+    An apply step's binding to a number binds the number with a `let`
+    before the chain, so every scan of the chain reads its labels
+    through names of the program.
+
+    Parameters
+    ----------
+    step
+        The step.
+    chain
+        The chain its morphism slot resolves to.
+    program
+        The enclosing program's expansion.
+
+    Returns
+    -------
+    list[ProgramStep]
+        The bindings' lets, then the chain's atomic steps.
+    """
+    prelude: list[ProgramStep] = []
+    if isinstance(step, SampleStep) and step.bindings:
+        named: list[ApplyBinding] = []
+        for binding in step.bindings:
+            if isinstance(binding.value, LetExprVar):
+                named.append(binding)
+                continue
+            name = program.fresh(
+                f"{step.vars[0] if step.vars else 'tmp'}_{binding.label}"
+            )
+            prelude.append(
+                LetStep(
+                    name=name, value=binding.value, line=binding.line, col=binding.col
+                )
+            )
+            named.append(binding.with_(value=LetExprVar(name=name)))
+        step = step.with_(bindings=tuple(named))
+    return [*prelude, *_expand_chain_step(step, chain, program)]
+
+
+def _expand_chain_step(
+    step: SampleStep | ObserveStep,
+    chain: tuple[_ChainElem, ...],
+    program: _Program,
+) -> list[ProgramStep]:
     """Convert a single sample / observe step that references a
     composite-let chain into N atomic steps.
 
@@ -1279,6 +1343,7 @@ def _emit_chain(
         step_name = _scan_step_program(
             scan.name, prefix, program, original, _scan_label(var, original)
         )
+        init, init_label = _scan_initial_binding(scan, original)
         out.append(
             LetStep(
                 name=var,
@@ -1286,15 +1351,9 @@ def _emit_chain(
                     ScanCall(
                         step=step_name,
                         sequence=source,
-                        init=(
-                            None
-                            if scan.init == "zeros"
-                            else f"{scan.name}{LEARNED_SCAN_INIT_SUFFIX}"
-                            if scan.init == "learned"
-                            # Any other name is a binding of the
-                            # scanning program the scan starts from.
-                            else scan.init
-                        ),
+                        init=init,
+                        init_label=init_label,
+                        bindings=_scan_bindings(original),
                         outputs=scan.outputs,
                         reverse=scan.reverse,
                     )
@@ -1308,6 +1367,103 @@ def _emit_chain(
         head_args = None
         elements = rest
     return out
+
+
+def _scan_bindings(original: SampleStep | ObserveStep) -> tuple[ScanBinding, ...]:
+    """The bindings an apply step gives the scans it expands to.
+
+    Parameters
+    ----------
+    original : SampleStep | ObserveStep
+        The step being expanded, whose bindings `_expand_step` has
+        already turned into names.
+
+    Returns
+    -------
+    tuple[ScanBinding, ...]
+        Each binding's label and the name bound to it; none for an
+        observation, which binds nothing.
+    """
+    if not isinstance(original, SampleStep):
+        return ()
+    return tuple(
+        ScanBinding(label=binding.label, name=_binding_name(binding))
+        for binding in original.bindings
+    )
+
+
+def _binding_name(binding: ApplyBinding) -> str:
+    """The name an apply binding binds its label to.
+
+    Parameters
+    ----------
+    binding : ApplyBinding
+        A binding whose value `_expand_step` has made a name.
+
+    Returns
+    -------
+    str
+        The name.
+    """
+    assert isinstance(binding.value, LetExprVar)
+    return binding.value.name
+
+
+def _scan_initial_binding(
+    scan: _ScanLeaf, original: SampleStep | ObserveStep
+) -> tuple[str | None, str | None]:
+    """The name a scan starts from and the label that names it.
+
+    ``init=zeros`` starts from zero and ``init=learned`` from a learned
+    state; any other ``init=`` gives the initial state an input label,
+    which the apply step drawing the scan binds to a name of its
+    program.
+
+    Parameters
+    ----------
+    scan : _ScanLeaf
+        The scan.
+    original : SampleStep | ObserveStep
+        The step being expanded.
+
+    Returns
+    -------
+    tuple[str | None, str | None]
+        The initial state's name, ``None`` for zero, and the label, or
+        ``None`` when the scan starts from zero or a learned state.
+
+    Raises
+    ------
+    StepResolutionError
+        If the step does not bind the scan's ``init=`` label.
+    """
+    if scan.init == "zeros":
+        return None, None
+    if scan.init == "learned":
+        return f"{scan.name}{LEARNED_SCAN_INIT_SUFFIX}", None
+    bound = next(
+        (
+            binding
+            for binding in (
+                original.bindings if isinstance(original, SampleStep) else ()
+            )
+            if binding.label == scan.init
+        ),
+        None,
+    )
+    if bound is None:
+        raise StepResolutionError(
+            "qvr-expand",
+            [f"apply:unbound:{scan.init}"],
+            explanation=(
+                f"the scan over {scan.name!r} starts from its input label "
+                f"{scan.init!r} (init={scan.init}), which the step at line "
+                f"{original.line} does not bind; write "
+                f"`apply {original.morphism} [{scan.init} = <name>]` with the "
+                f"name of the program's initial state"
+            ),
+        )
+    return _binding_name(bound), scan.init
 
 
 def _marginal_scan(
@@ -1399,13 +1555,16 @@ def _marginal_scan(
                 f"position to return with `outputs=all`"
             ),
         )
+    init, init_label = _scan_initial_binding(scan, original)
     return LetStep(
         name=var,
         value=scan_let_expression(
             ScanCall(
                 step=name,
                 sequence=source,
-                init=scan.init,
+                init=init,
+                init_label=init_label,
+                bindings=_scan_bindings(original),
                 reverse=scan.reverse,
                 marginal=True,
             )
@@ -2241,6 +2400,22 @@ function a source can call.
 """
 
 
+class ScanBinding(dx.Model):
+    """An input label of a scan and the scanning program's name bound to it.
+
+    Parameters
+    ----------
+    label : str
+        The label: a free data name the scan's cell reads.
+    name : str
+        The scanning program's name the apply step binds it to, resolved
+        in the program's scope where the step is written.
+    """
+
+    label: str
+    name: str
+
+
 class ScanCall(dx.Model):
     """A scan as the expansion binds it: ``let h = scan(step, xs, ...)``.
 
@@ -2251,9 +2426,17 @@ class ScanCall(dx.Model):
     sequence : str
         The name of the sequence the scan runs over.
     init : str | None
-        The initial state's name: a binding of the scanning program,
-        or the ``<cell>_scan_init`` input of a learned initial state;
-        ``None`` to start from zero.
+        The initial state's name: the scanning program's name an apply
+        step binds the scan's ``init=`` label to, or the
+        ``<cell>_scan_init`` input of a learned initial state; ``None``
+        to start from zero.
+    init_label : str | None
+        The label the scan's ``init=`` gives its initial state, when the
+        apply step binds it; ``None`` otherwise.
+    bindings : tuple[ScanBinding, ...]
+        Every binding of the apply step the scan comes from. The scan
+        reads its cell's free data names through these, never through
+        the spelling of the scanning program's own names.
     outputs : Literal["last", "all"]
         Whether the scan's value is its final state or every state.
     reverse : bool
@@ -2269,15 +2452,42 @@ class ScanCall(dx.Model):
     step: str
     sequence: str
     init: str | None = None
+    init_label: str | None = None
+    bindings: tuple[ScanBinding, ...] = ()
     outputs: Literal["last", "all"] = "last"
     reverse: bool = False
     marginal: bool = False
+
+    def bound(self, label: str) -> str | None:
+        """The scanning program's name bound to an input label.
+
+        Parameters
+        ----------
+        label : str
+            The label.
+
+        Returns
+        -------
+        str | None
+            The bound name, or ``None`` when the apply step binds no such
+            label.
+        """
+        return next(
+            (binding.name for binding in self.bindings if binding.label == label),
+            None,
+        )
 
 
 _SCAN_ALL_FLAG = "outputs=all"
 _SCAN_REVERSE_FLAG = "reverse"
 _SCAN_MARGINAL_FLAG = "marginal"
 _SCAN_FLAGS = (_SCAN_ALL_FLAG, _SCAN_REVERSE_FLAG, _SCAN_MARGINAL_FLAG)
+_SCAN_BINDING_MARK = "$bind:"
+"""Prefix of the string argument naming a binding's label; the binding's
+name follows as a variable. The ``$`` keeps it apart from every flag."""
+
+_SCAN_INIT_MARK = "$init:"
+"""Prefix of the string argument carrying a scan's ``init=`` label."""
 
 
 def scan_let_expression(call: ScanCall) -> LetExprCall:
@@ -2294,7 +2504,11 @@ def scan_let_expression(call: ScanCall) -> LetExprCall:
         ``scan(step, xs)``, with the initial state's name as a third
         argument when there is one, then the string flags
         ``"outputs=all"``, ``"reverse"``, and ``"marginal"`` for the
-        options that differ from their defaults.
+        options that differ from their defaults, then for each binding
+        the string ``"$bind:<label>"`` followed by the bound name, and
+        ``"$init:<label>"`` for the ``init=`` label. Every argument is
+        positional, so the bound names are read like any other variable
+        of the expression.
     """
     arguments: list[LetExprNode] = [
         LetExprVar(name=call.step),
@@ -2308,6 +2522,11 @@ def scan_let_expression(call: ScanCall) -> LetExprCall:
         arguments.append(LetExprString(value=_SCAN_REVERSE_FLAG))
     if call.marginal:
         arguments.append(LetExprString(value=_SCAN_MARGINAL_FLAG))
+    for binding in call.bindings:
+        arguments.append(LetExprString(value=f"{_SCAN_BINDING_MARK}{binding.label}"))
+        arguments.append(LetExprVar(name=binding.name))
+    if call.init_label is not None:
+        arguments.append(LetExprString(value=f"{_SCAN_INIT_MARK}{call.init_label}"))
     return LetExprCall(func="scan", args=tuple(arguments))
 
 
@@ -2324,28 +2543,45 @@ def scan_let_call(expr: LetExprNode) -> ScanCall | None:
     ScanCall | None
         The scan; ``None`` when the expression is not a scan of names.
     """
-    if not isinstance(expr, LetExprCall) or expr.arg_names or expr.func != "scan":
+    if not isinstance(expr, LetExprCall) or expr.func != "scan" or expr.arg_names:
         return None
-    names = [
-        argument.name for argument in expr.args if isinstance(argument, LetExprVar)
-    ]
-    flags = [
-        argument.value for argument in expr.args if isinstance(argument, LetExprString)
-    ]
-    if (
-        len(names) not in (2, 3)
-        or len(names) + len(flags) != len(expr.args)
-        or not all(
-            isinstance(argument, LetExprVar) for argument in expr.args[: len(names)]
-        )
-        or any(flag not in _SCAN_FLAGS for flag in flags)
-        or len(set(flags)) != len(flags)
-    ):
+    arguments = list(expr.args)
+    variables: list[str] = []
+    while arguments:
+        leading = arguments[0]
+        if not isinstance(leading, LetExprVar):
+            break
+        variables.append(leading.name)
+        arguments.pop(0)
+    flags: list[str] = []
+    bindings: list[ScanBinding] = []
+    init_label: str | None = None
+    while arguments:
+        argument = arguments.pop(0)
+        if not isinstance(argument, LetExprString):
+            return None
+        value = argument.value
+        if value.startswith(_SCAN_BINDING_MARK):
+            bound = arguments.pop(0) if arguments else None
+            if not isinstance(bound, LetExprVar):
+                return None
+            bindings.append(
+                ScanBinding(label=value[len(_SCAN_BINDING_MARK) :], name=bound.name)
+            )
+        elif value.startswith(_SCAN_INIT_MARK):
+            init_label = value[len(_SCAN_INIT_MARK) :]
+        elif value in _SCAN_FLAGS and not bindings and init_label is None:
+            flags.append(value)
+        else:
+            return None
+    if len(variables) not in (2, 3) or len(set(flags)) != len(flags):
         return None
     return ScanCall(
-        step=names[0],
-        sequence=names[1],
-        init=names[2] if len(names) == 3 else None,
+        step=variables[0],
+        sequence=variables[1],
+        init=variables[2] if len(variables) == 3 else None,
+        init_label=init_label,
+        bindings=tuple(bindings),
         outputs="all" if _SCAN_ALL_FLAG in flags else "last",
         reverse=_SCAN_REVERSE_FLAG in flags,
         marginal=_SCAN_MARGINAL_FLAG in flags,
