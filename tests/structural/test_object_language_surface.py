@@ -16,7 +16,7 @@ import pytest
 
 from quivers.dsl import load, loads, parse
 from quivers.dsl.emit import module_to_source
-from quivers.dsl.compiler._prelude import CompileError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.structural.theories.judgments import ContextValue
 from quivers.structural.theories.nbe import _ground
 from quivers.structural.signature import Term
@@ -103,8 +103,11 @@ def test_equal_modulo_is_generated() -> None:
     )
 
 
-def _located(source: str) -> CompileError:
+def _located(source: str) -> QiecDiagnosticError:
     """Compile source that must fail and return the error.
+
+    A syntax's theory and its judgments are checked when the module's QIEC
+    part is elaborated, which `loads` does first.
 
     Parameters
     ----------
@@ -113,10 +116,10 @@ def _located(source: str) -> CompileError:
 
     Returns
     -------
-    CompileError
+    QiecDiagnosticError
         The error.
     """
-    with pytest.raises(CompileError) as refused:
+    with pytest.raises(QiecDiagnosticError) as refused:
         loads(textwrap.dedent(source))
     return refused.value
 

@@ -312,7 +312,9 @@ drops them, so the tuple fixes where the two routes divide a module.
 #: the programs and deductions themselves and the objects, morphisms, and
 #: let aliases their steps refer to, the ``share`` statements that tie
 #: their sites and parameters, and the semiring instances deductions run in. They stay in the ordinary compiler's
-#: projection as well, since it builds the runtime program from them.
+#: projection as well, since it builds the runtime program from them. The
+#: judgments over a module's syntaxes are here so that both routes check
+#: them by one function.
 PROGRAM_CONTEXT_TYPES = (
     surface.ProgramDecl,
     surface.DeductionDecl,
@@ -322,6 +324,7 @@ PROGRAM_CONTEXT_TYPES = (
     surface.SchemaDecl,
     surface.BundleDecl,
     surface.SyntaxDecl,
+    surface.JudgmentDecl,
     surface.EncoderDecl,
     surface.DecoderDecl,
     surface.LossDecl,
@@ -2043,9 +2046,10 @@ class _Elaborator(
         self._program_lets: dict[str, surface.Expr] = {}
         self._program_declarations: dict[str, surface.ProgramDecl] = {}
         self._site_ties: SiteTies | None = None
-        # Types fixed for free names of the program being elaborated: a
-        # scan cell specialized to its scanning program reads each name
-        # that program binds before the scan at that binding's type.
+        # Types fixed for input labels of the program being elaborated: a
+        # scan cell specialized to its scanning program reads each label
+        # its apply step binds to one of that program's bindings at that
+        # binding's type.
         self._pinned_types: dict[str, TypeExpr] = {}
         # The rows of marginalized chains' cells being elaborated, by
         # program name: the latent each row binds to its block's weighted
