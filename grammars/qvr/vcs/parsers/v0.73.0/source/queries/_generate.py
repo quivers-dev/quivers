@@ -96,7 +96,8 @@ NODE_PATTERNS = """\
 (index_map_decl source: (qiec_user_index_sort name: (identifier) @type))
 (index_map_decl target: (qiec_user_index_sort name: (identifier) @type))
 (qiec_index_map_clause constructor: (identifier) @constructor)
-(qiec_index_map_clause parameters: (identifier) @variable.parameter)
+(qiec_index_map_clause "(" (identifier) @variable.parameter
+  ("," (identifier) @variable.parameter)* ")")
 (qiec_index_constructor name: (identifier) @constructor)
 (indexed_family_decl name: (identifier) @type)
 (qiec_constructor_decl name: (identifier) @constructor)
@@ -152,6 +153,9 @@ NODE_PATTERNS = """\
 (score_binding_decl graph: (identifier) @type)
 (interpretation_decl name: (identifier) @function)
 (interpretation_decl deduction: (identifier) @function)
+((interpretation_decl options: (option_block
+   (option_entry key: (identifier) @attribute value: (identifier) @function)))
+  (#eq? @attribute "reindex"))
 (interpretation_clause constructor: (identifier) @constructor)
 (interpretation_clause operation: (identifier) @function.call)
 (qiec_call_computation callee: (identifier) @function.call)
@@ -163,6 +167,12 @@ NODE_PATTERNS = """\
 (qiec_effect_binder name: (identifier) @type.parameter)
 (qiec_type_name name: (identifier) @type)
 (qiec_type_application constructor: (identifier) @type)
+((qiec_index_application constructor: (identifier) @constructor)
+  (#not-eq? @constructor "nat_add"))
+((qiec_index_application constructor: (identifier) @function.builtin)
+  (#eq? @function.builtin "nat_add"))
+(qiec_index_name name: (identifier) @variable)
+(qiec_index_map_clause !parameters body: (qiec_index_name name: (identifier) @constructor))
 (qiec_effect_ref name: (identifier) @type)
 (qiec_row_entry name: (identifier) @variable)
 (qiec_effect_row_literal tail: (identifier) @variable)
@@ -284,6 +294,8 @@ NODE_PATTERNS = """\
 (pragma_outer) @attribute
 (pragma_inner) @attribute
 (pragma_entry key: (identifier) @attribute)
+((lexicon_pragma (pragma_entry key: (identifier) @_entry value: (identifier) @label))
+  (#eq? @_entry "entry"))
 
 ; Identifier roles in expressions.
 (expr_ident (identifier) @variable)

@@ -22,6 +22,15 @@
       "include": "#string"
     },
     {
+      "include": "#index-map-declaration"
+    },
+    {
+      "include": "#index-sort-declaration"
+    },
+    {
+      "include": "#interpretation-declaration"
+    },
+    {
       "include": "#keyword-control"
     },
     {
@@ -157,6 +166,20 @@
         },
         {
           "include": "#numeric-literal"
+        },
+        {
+          "match": "\\b(entry)[ \\t]*(=)[ \\t]*([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "entity.name.tag.qvr"
+            },
+            "2": {
+              "name": "keyword.operator.qvr"
+            },
+            "3": {
+              "name": "entity.name.label.qvr"
+            }
+          }
         },
         {
           "name": "entity.name.tag.qvr",
@@ -315,6 +338,177 @@
           "name": "keyword.declaration.qvr"
         },
         "2": {
+          "name": "entity.name.function.qvr"
+        }
+      }
+    },
+    "index-map-declaration": {
+      "name": "meta.index-map.qvr",
+      "begin": "^([ \\t]*)(?:(export)[ \\t]+)?(index)[ \\t]+(map)[ \\t]+([A-Za-z_][A-Za-z0-9_]*)[ \\t]*(:)[ \\t]*([A-Za-z_][A-Za-z0-9_.]*)[ \\t]*(->)[ \\t]*([A-Za-z_][A-Za-z0-9_.]*)",
+      "beginCaptures": {
+        "2": {
+          "name": "keyword.control.qvr"
+        },
+        "3": {
+          "name": "keyword.declaration.qvr"
+        },
+        "4": {
+          "name": "keyword.declaration.qvr"
+        },
+        "5": {
+          "name": "entity.name.function.qvr"
+        },
+        "6": {
+          "name": "punctuation.separator.qvr"
+        },
+        "7": {
+          "name": "entity.name.type.qvr"
+        },
+        "8": {
+          "name": "keyword.operator.qvr"
+        },
+        "9": {
+          "name": "entity.name.type.qvr"
+        }
+      },
+      "end": "^(?!\\1[ \\t])(?=[ \\t]*\\S)",
+      "patterns": [
+        {
+          "include": "#index-map-clause"
+        },
+        {
+          "include": "#comment"
+        }
+      ]
+    },
+    "index-sort-declaration": {
+      "match": "^\\s*(?:(export)[ \\t]+)?(index)[ \\t]+([A-Za-z_][A-Za-z0-9_]*)(?=[ \\t]*=)",
+      "captures": {
+        "1": {
+          "name": "keyword.control.qvr"
+        },
+        "2": {
+          "name": "keyword.declaration.qvr"
+        },
+        "3": {
+          "name": "entity.name.type.qvr"
+        }
+      }
+    },
+    "index-map-clause": {
+      "begin": "^[ \\t]+([A-Za-z_][A-Za-z0-9_]*)[ \\t]*(?=\\(|=>)",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.name.type.constructor.qvr"
+        }
+      },
+      "end": "$",
+      "patterns": [
+        {
+          "begin": "\\(",
+          "end": "\\)",
+          "patterns": [
+            {
+              "name": "variable.parameter.qvr",
+              "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b"
+            },
+            {
+              "include": "#punctuation"
+            }
+          ]
+        },
+        {
+          "begin": "(=>)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.operator.qvr"
+            }
+          },
+          "end": "$",
+          "patterns": [
+            {
+              "include": "#comment"
+            },
+            {
+              "name": "entity.name.type.constructor.qvr",
+              "match": "\\b[A-Za-z_][A-Za-z0-9_.]*(?=[ \\t]*\\()"
+            },
+            {
+              "include": "#numeric-literal"
+            },
+            {
+              "include": "#punctuation"
+            },
+            {
+              "include": "#identifier"
+            }
+          ]
+        }
+      ]
+    },
+    "interpretation-declaration": {
+      "name": "meta.interpretation.qvr",
+      "begin": "^([ \\t]*)(?:(export)[ \\t]+)?(interpret)[ \\t]+([A-Za-z_][A-Za-z0-9_]*)(?=[ \\t]*(?:\\[|:))",
+      "beginCaptures": {
+        "2": {
+          "name": "keyword.control.qvr"
+        },
+        "3": {
+          "name": "keyword.declaration.qvr"
+        },
+        "4": {
+          "name": "entity.name.function.qvr"
+        }
+      },
+      "end": "^(?!\\1[ \\t])(?=[ \\t]*\\S)",
+      "patterns": [
+        {
+          "include": "#interpretation-options"
+        },
+        {
+          "include": "#interpretation-clause"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "interpretation-options": {
+      "begin": "\\[(?=[ \\t]*(?:reindex\\b|$))",
+      "end": "\\]",
+      "patterns": [
+        {
+          "match": "\\b(reindex)[ \\t]*(=)[ \\t]*([A-Za-z_][A-Za-z0-9_.]*)",
+          "captures": {
+            "1": {
+              "name": "variable.parameter.qvr"
+            },
+            "2": {
+              "name": "keyword.operator.qvr"
+            },
+            "3": {
+              "name": "entity.name.function.qvr"
+            }
+          }
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "interpretation-clause": {
+      "match": "^[ \\t]+(axiom|rule)[ \\t]+([A-Za-z_][A-Za-z0-9_.]*)[ \\t]*(=)[ \\t]*([A-Za-z_][A-Za-z0-9_.]*)",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.qvr"
+        },
+        "2": {
+          "name": "entity.name.label.qvr"
+        },
+        "3": {
+          "name": "keyword.operator.qvr"
+        },
+        "4": {
           "name": "entity.name.function.qvr"
         }
       }
