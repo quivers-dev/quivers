@@ -9,7 +9,7 @@ The grammar is a [categorial grammar](https://en.wikipedia.org/wiki/Categorial_g
 - A unary schema `X / Y |- X \ Y`, which permits the permutation of the commutative Lambek calculus LP [@moortgat1997categorial].
 - A *bundle* `lp_rules`, the library's name for a list of schemata, and the parser:
 
-<!-- compile: false -->
+<!-- compile: false, because it is one line of schema_chart_parser.qvr, shown apart from the declarations of lp_rules, Token, and S that it names -->
 ```qvr
 define lp_parser = parser(rules=[lp_rules], terminal=Token, start=S, depth=1)
 ```

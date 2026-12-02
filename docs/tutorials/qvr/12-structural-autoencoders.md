@@ -14,11 +14,17 @@ from quivers.structural import bound_var, make_term
 torch.manual_seed(0)
 structural = load("docs/examples/source/term_autoencoder.qvr")
 names = [entry.name for entry in structural.entry_points()]
-assert names == ["Enc", "Dec", "Dec__nll", "reconstruct"]
-print(names)
+generated = [name for name in names if name.startswith("STLC.")]
+assert "STLC.Term.subst.Term" in generated and "STLC.Term.show" in generated
+assert names[len(generated):] == ["Enc", "Dec", "Dec.nll", "reconstruct"]
+print(names[len(generated):])
 ```
 
-`Enc`, `Dec`, and `Dec__nll` (the decoder's negative log likelihood) are entry points answered by attachments. `reconstruct` is the loss, which calls `Enc` and then `Dec__nll`.
+```text
+['Enc', 'Dec', 'Dec.nll', 'reconstruct']
+```
+
+The entry points are listed in declaration order, under their qualified names. The signature `STLC` comes first: its declaration generates operations on its terms, such as capture-avoiding substitution (`STLC.Term.subst.Term`) and printing (`STLC.Term.show`), and each is an entry point of its own ([Generated term operations](../../reference/qvr/object-languages.md#generated-term-operations)). `Enc`, `Dec`, and `Dec.nll` (the decoder's negative log likelihood) are entry points answered by attachments. `reconstruct` is the loss, which calls `Enc` and then `Dec.nll`.
 
 ## 2. Construct a typed term {#2-construct-typed-host-data}
 
