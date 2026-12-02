@@ -1,0 +1,14 @@
+# The phrase structure of a small context-free grammar.
+#
+# A chart item span(I, J, N) says that the tokens from position I up to
+# J derive the nonterminal N. Each rule is one production, its
+# premises the right-hand side in order and its conclusion the
+# left-hand side.
+
+#! The nonterminals, the preterminals, and the three phrasal productions
+#! S -> NP VP, NP -> Det N, and VP -> V.
+export deduction signature Phrases
+    atoms S, NP, VP, Det, N, V, span
+    rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S) #[learnable]
+    rule np_det_n : span(I, K, Det), span(K, J, N) |- span(I, J, NP) #[learnable]
+    rule vp_v : span(I, J, V) |- span(I, J, VP) #[learnable]

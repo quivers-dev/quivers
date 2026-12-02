@@ -6,10 +6,10 @@ Two corpus programs are restructured into one module per layer:
   literal listener, the pragmatic speaker, the marginalization over
   lexica, and the program that fits ``alpha``, each a module importing the
   one below it;
-* the CCG parser of ``docs/examples/source/ccg.qvr``: the grammar (a
-  deduction) in one module, the program that scores a sentence in another,
-  so the generated declarations (``CCG.run``, ``CCG.Item``) cross a module
-  boundary.
+* the root module of the gallery's CCG package
+  (``docs/examples/source/ccg/ccg.qvr``): the grammar (a deduction) in one
+  module, the program that scores a sentence in another, so the generated
+  declarations (``CCG.run``, ``CCG.Item``) cross a module boundary.
 
 Each split program is checked against the single-file program and against
 pinned values, on the reference machine, so a change to static
@@ -25,9 +25,10 @@ import pytest
 from quivers.dsl import load
 from quivers.dsl.modules import interpret_file, source_module
 from quivers.qiec import invoke_entry
+from tests._gallery import gallery_root
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "modules"
-CCG = Path(__file__).resolve().parents[2] / "docs" / "examples" / "source" / "ccg.qvr"
+CCG = gallery_root("ccg")
 
 #: L1(all | "some") at alpha = 1 with false cells relaxed to 1e-6, the value
 #: the RSA model's commentary reports.
@@ -108,7 +109,7 @@ def test_ccg_grammar_module_scores_what_the_single_file_scores(
     tmp_path: Path, sentence: tuple[str, ...]
 ) -> None:
     single = load(CCG)
-    split = load(_split_ccg(tmp_path), roots=(tmp_path,))
+    split = load(_split_ccg(tmp_path), roots=(tmp_path, CCG.parent))
     data = {"sentence": list(sentence)}
     whole = invoke_entry(single.qiec, "score_sentence", data=data)
     layered = invoke_entry(split.qiec, "score_sentence", data=data)

@@ -1,0 +1,49 @@
+# The unary modalities and the structural control they license.
+#
+# Dia and Box are Moortgat's diamond and box-down, added to the
+# categorial core of std.grammar.ccg. The core's slash constructors put
+# the result first; in the Lambek notation these comments use,
+#
+#   Fwd(A, B) = A/B      Bwd(A, B) = B\A
+#   Dia(A)    = <>A      Box(A)    = []A
+#
+# Dia and Box are residuated:  <>A |- B  iff  A |- []B.  Two theorems
+# follow at once: the counit <>[]A |- A and the unit A |- []<>A.
+# Structural control adds one postulate that only Dia-marked structure
+# may use. Writing <D> for the structure a Dia formula unpacks to,
+# controlled permutation P lets a marked structure move rightward past
+# its neighbor:
+#
+#   G, <D>, X, H |- C
+#   ----------------- P
+#   G, X, <D>, H |- C
+#
+# Unmarked structure never permutes, so the logic stays as
+# order-sensitive as L everywhere outside the modal marking. The
+# signature `Control` states the chart's image of the counit and of P,
+# each a theorem of L with Dia, Box, and P:
+#
+#   counit_arg : A/B          |- A/<>[]B   (the counit <>[]B |- B under
+#                                           /L, then /R)
+#   perm_arg   : B\A          |- A/<>[]B   (<[]B>, B\A |- A by the counit
+#                                           and \L; P moves <[]B> to the
+#                                           right; <>L, /R)
+#   x_comp     : A/B, A\C     |- C/<>[]B   (A/B, <[]B>, A\C |- C by the
+#                                           counit, /L, \L; P moves <[]B>
+#                                           to the right; <>L, /R)
+
+import std.grammar.ccg as C
+
+#! The fragment's atoms and the two unary modalities.
+export deduction signature Modalities
+    extends C.Categorial
+    atoms NP, N, Dia, Box
+
+#! The chart rules of the counit and of controlled permutation: a gap
+#! marked <>[] may sit at the left edge or before a modifier.
+export deduction signature Control
+    extends Modalities
+    rule counit_arg : span(I, J, Fwd(A, B)) |- span(I, J, Fwd(A, Dia(Box(B)))) #[learnable]
+    rule perm_arg : span(I, J, Bwd(A, B)) |- span(I, J, Fwd(A, Dia(Box(B)))) #[learnable]
+    rule x_comp : span(I, K, Fwd(A, B)), span(K, J, Bwd(C, A)) |- span(I, J, Fwd(C, Dia(Box(B)))) #[learnable]
+

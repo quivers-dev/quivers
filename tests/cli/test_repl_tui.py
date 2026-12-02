@@ -176,7 +176,7 @@ def test_deduction_builder_renders_rule_lines():
     from quivers.cli.repl_browse import _children_for_deduction
 
     s = ReplSession()
-    s.load_file("docs/examples/source/ccg.qvr")
+    s.load_file("tests/fixtures/qvr/ccg_rules.qvr")
     assert s._compiler is not None
     ded = s._compiler.deductions["CCG"]
     head, children = _children_for_deduction("CCG", ded)
@@ -323,7 +323,7 @@ def test_browse_includes_program_and_nested_steps(lda_session):
 
 def test_browse_for_ccg_shows_deduction_rules():
     s = ReplSession()
-    s.load_file("docs/examples/source/ccg.qvr")
+    s.load_file("tests/fixtures/qvr/ccg_rules.qvr")
     body = s.browse().body
     assert "deductions:" in body
     assert "fwd_app :" in body
@@ -469,7 +469,7 @@ def test_scope_tree_nested_steps_carry_scope_paths(lda_session):
 
 def test_scope_tree_deduction_rules_carry_paths():
     s = ReplSession()
-    s.load_file("docs/examples/source/ccg.qvr")
+    s.load_file("tests/fixtures/qvr/ccg_rules.qvr")
     root = _build_fake_tree(s)
     entries = list(_walk_paths(root))
     paths = {e[2] for e in entries if isinstance(e[2], str)}

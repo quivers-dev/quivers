@@ -1,0 +1,18 @@
+# The categories of a small English fragment over std.grammar.ccg.
+#
+# std.grammar.ccg's `Categorial` declares the sentence category S, the
+# slashes Fwd(X, Y) = X/Y and Bwd(X, Y) = X\Y (result first, the slash
+# saying where the argument is sought), and the chart item
+# span(I, J, X). This signature adds the noun phrase and noun atoms.
+
+import std.grammar.ccg as C
+
+#! The atoms of the fragment besides S.
+export deduction signature English
+    extends C.Categorial
+    atoms NP, N
+
+#! The clauses quoting the fragment's atoms as `C.Atom` categories.
+export meta define english_categories : Seq[MorphClause] !{} =
+    let clauses <- C.atoms("English", SeqCons("NP", SeqCons("N", SeqNil)))
+    return clauses

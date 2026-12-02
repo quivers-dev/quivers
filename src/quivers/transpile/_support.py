@@ -51,6 +51,20 @@ trees and the notations' generated ``Show`` instances like hand-written ones.
 """
 
 
+META_LAYER: frozenset[str] = frozenset(
+    {"meta_decl", "static_assert_decl", "splice_decl", "deriving_decl"}
+)
+"""Compile-time declarations, which every backend accepts.
+
+They denote no run-time code of their own: a ``meta define`` runs during
+interpretation, a static assertion is decided there, a splice is replaced by
+the declarations it generates, and a ``deriving`` clause generates
+computations the lowering boundary checks with the rest of the module. A
+module importing a library that writes them, such as ``std.grammar.ccg``,
+thus transpiles as if its generated declarations were written by hand.
+"""
+
+
 class Backend(Protocol):
     """The protocol every backend module satisfies.
 
@@ -116,8 +130,10 @@ def unsupported_for(target: str, module: Module, *, allow: frozenset[str]) -> No
     are always admitted because the caller has already lowered and checked the
     complete QIEC submodule, and so are the `THEORY_LAYER` declarations, which
     the lowering boundary checks and which denote no run-time code, the
-    `SEMIRING_LAYER` instances, checked there against their theories, and the
-    `NOTATION_LAYER` statements, which elaborate away before the check. Renderer-level capability analysis decides which
+    `SEMIRING_LAYER` instances, checked there against their theories, the
+    `NOTATION_LAYER` statements, which elaborate away before the check, and
+    the `META_LAYER` declarations, which run or expand during interpretation.
+    Renderer-level capability analysis decides which
     executable QIEC features the selected target can preserve.
 
     Parameters
@@ -147,7 +163,12 @@ def unsupported_for(target: str, module: Module, *, allow: frozenset[str]) -> No
         kinds & {"encoder_decl", "decoder_decl", "interpretation_decl"}
     )
     effective_allow = (
-        allow | QIEC_SURFACE | THEORY_LAYER | SEMIRING_LAYER | NOTATION_LAYER
+        allow
+        | QIEC_SURFACE
+        | THEORY_LAYER
+        | SEMIRING_LAYER
+        | NOTATION_LAYER
+        | META_LAYER
     )
     if has_program or has_schema_parser:
         effective_allow |= CATEGORICAL_METADATA_IGNORABLE

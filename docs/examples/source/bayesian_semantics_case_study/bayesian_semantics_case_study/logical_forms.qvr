@@ -1,0 +1,36 @@
+# Logical forms and a structural autoencoder over them.
+#
+# `Semantics` is a syntax with binding: `Exists` binds a variable in its
+# body, and the declaration generates substitution, equality, and
+# printing for formulas. The encoder folds a formula bottom-up into a
+# 32-dimensional code, the decoder expands a code back into a formula,
+# and the loss scores the round trip by its reconstruction negative
+# log-likelihood. No other part of the case study reads the codes.
+
+#! First-order formulas over two entities and two predicates.
+export syntax Semantics
+    sorts
+        Formula : object
+        Entity  : data [dim=32, vocab=["linguist", "model"]]
+        Pred    : data [dim=32, vocab=["predict", "surprise"]]
+    constructors
+        Name  : Entity -> Formula
+        Apply : Pred, Formula -> Formula
+        And   : Formula, Formula -> Formula
+    constructors
+        Exists : (x : Formula).Formula -> Formula
+
+#! Fold a formula into one code vector.
+export encoder Enc : Semantics
+    dim Formula = 32
+    op Apply(pred, arg) |-> tanh(pred + arg)
+    op And(left, right) |-> tanh(left + right)
+
+#! Expand a code vector back into a formula.
+export decoder Dec : Semantics [depth=7]
+    dim Formula = 32
+    body |-> recursive
+
+#! Reconstruction negative log-likelihood of the round trip.
+export loss reconstruct [weight=0.25, on=decoder(Dec)]
+    -Dec.log_prob(term, Enc(term))

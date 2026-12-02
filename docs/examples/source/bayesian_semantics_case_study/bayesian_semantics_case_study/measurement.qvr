@@ -1,0 +1,13 @@
+# Observed and missing measurements.
+#
+# A measurement is indexed by whether it was observed: an observed one
+# carries its value, a missing one carries nothing. The reading-time
+# program scores the first and draws the second.
+
+#! Whether a measurement was observed.
+export index Availability = Observed | Missing
+
+#! A measurement: its value when observed, nothing when missing.
+export family Measurement(s : Availability) : Type
+    constructor Present : Real -> Measurement(Observed)
+    constructor Absent : Measurement(Missing)

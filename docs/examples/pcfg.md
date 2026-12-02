@@ -6,33 +6,28 @@ A [probabilistic context-free grammar](https://en.wikipedia.org/wiki/Probabilist
 
 ## QVR source
 
+The grammar is a package of three modules. Its manifest:
+
+```toml
+--8<-- "docs/examples/source/pcfg/qvr.toml"
+```
+
+`pcfg.phrases` declares the nonterminals and the phrasal productions as a [deduction signature](../reference/qvr/composable-deductions.md):
+
 ```qvr
-import std.semiring
+--8<-- "docs/examples/source/pcfg/pcfg/phrases.qvr"
+```
 
-# Probabilistic Context-Free Grammar
-#
-# A PCFG as a weighted deduction over CKY chart items ``span(I, J, N)``
-# (token range ``[I, J)`` with nonterminal ``N``) under the LogProb
-# semiring. ``normalize=lhs`` makes the productions sharing a left-hand
-# side a probability distribution: each group's learned log-weights pass
-# through a softmax, so the grammar is a proper PCFG, maximum likelihood
-# is bounded, and the chart's goal weight at ``span(0, n, S)`` is the
-# sentence's log probability.
+`pcfg.words` is the lexicon, typed against that signature:
 
-object Term : FinSet 16
+```qvr
+--8<-- "docs/examples/source/pcfg/pcfg/words.qvr"
+```
 
-deduction PCFG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=4, normalize=lhs]
-    atoms S, NP, VP, Det, N, V, span, the, a, cat, dog, sleeps, runs
-    rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S) #[learnable]
-    rule np_det_n : span(I, K, Det), span(K, J, N) |- span(I, J, NP) #[learnable]
-    rule vp_v : span(I, J, V) |- span(I, J, VP) #[learnable]
-    lexicon
-        "the"    : Det = the     #[learnable]
-        "a"      : Det = a       #[learnable]
-        "cat"    : N   = cat     #[learnable]
-        "dog"    : N   = dog     #[learnable]
-        "sleeps" : V   = sleeps  #[learnable]
-        "runs"   : V   = runs    #[learnable]
+The root module composes the two into the grammar:
+
+```qvr
+--8<-- "docs/examples/source/pcfg/pcfg.qvr"
 ```
 
 ## Understanding the model
@@ -44,9 +39,10 @@ With `normalize=lhs`, the productions are grouped by left-hand side: `S`, `NP`, 
 ## Walkthrough
 
 - `object Term : FinSet 16` is the index set the deduction's domain and codomain range over. The chart reasons over constructor-tagged items, not over its elements.
-- The `atoms` block lists the constructors: nonterminals (`S`, `NP`, `VP`), preterminals (`Det`, `N`, `V`), the chart-item constructor `span`, and the six words.
+- The signature's `atoms` line lists the categories: nonterminals (`S`, `NP`, `VP`), preterminals (`Det`, `N`, `V`), and the chart-item constructor `span`. The lexicon's `atoms` line adds the six words.
 - `s_np_vp`, `np_det_n`, and `vp_v` are the three non-lexical productions. Each conclusion has no free category variable, so `#[learnable]` allocates one log-weight per production. `I`, `J`, and `K` range over token positions.
-- Each `lexicon` line `"word" : Cat = lf #[learnable]` is a unit-width axiom `span(I, I+1, Cat)` wherever the token at position `I` is `word`, with one learned log-weight.
+- `extends Phrases` gives the deduction the signature's categories and productions, and `lexicon Words` its words; the deduction runs in the log semiring because its header names no instance.
+- Each lexicon line `"word" : Cat = lf #[learnable]` is a unit-width axiom `span(I, I+1, Cat)` wherever the token at position `I` is `word`, with one learned log-weight.
 - `normalize=lhs` turns the log-weights into per-left-hand-side log probabilities, which [`DeductionSystem.production_log_probs`](../api/stochastic/agenda.md#quivers.stochastic.agenda.DeductionSystem.production_log_probs) reports.
 
 ## Try it
@@ -162,7 +158,7 @@ uses = Counter()
 for (lhs, _), c in counts.items():
     uses[lhs] += c
 
-grammar = load("docs/examples/source/pcfg.qvr").deductions["PCFG"]
+grammar = load("docs/examples/source/pcfg/pcfg.qvr").deductions["PCFG"]
 history = adam_fit_deduction(grammar, corpus, steps=300, lr=0.1)
 relative = {
     lhs: {label: counts[(lhs, label)] / uses[lhs] for label, _, _ in prods}
@@ -207,33 +203,26 @@ from quivers.inference.trace import trace
 BAYESIAN_SOURCE = """
 # Bayesian Probabilistic Context-Free Grammar
 #
-# The pcfg page's grammar with a Dirichlet prior on each left-hand
-# side's production probabilities. ``normalize=lhs`` makes the
-# grammar a proper PCFG; the program binds each left-hand side of
-# several productions (Det, N, V) to a simplex-valued sample site, and
-# the corpus is one input of one run: a table with one sentence per
-# object of ``Sentence``. The program's log-joint is the Dirichlet log
-# densities plus the corpus log-likelihood, the density a sampler of the
-# posterior over the grammar targets.
+# The pcfg package's grammar with a Dirichlet prior on each left-hand
+# side's production probabilities. The program imports the package's
+# signature and lexicon and binds each left-hand side of several
+# productions (Det, N, V) to a simplex-valued sample site, so the bound
+# probabilities replace that group's learned weights. The corpus is one
+# input of one run: a table with one sentence per object of `Sentence`.
+# The program's log-joint is the Dirichlet log densities plus the corpus
+# log-likelihood, the density a sampler of the posterior over the
+# grammar targets.
 
-import std.semiring
+import pcfg.phrases (Phrases)
+import pcfg.words (Words)
 
 object Term : FinSet 16
 object Weight : Real 1
 object Sentence : FinSet 60
 
-deduction PCFG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=4, normalize=lhs]
-    atoms S, NP, VP, Det, N, V, span, the, a, cat, dog, sleeps, runs
-    rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S)
-    rule np_det_n : span(I, K, Det), span(K, J, N) |- span(I, J, NP)
-    rule vp_v : span(I, J, V) |- span(I, J, VP)
-    lexicon
-        "the"    : Det = the
-        "a"      : Det = a
-        "cat"    : N   = cat
-        "dog"    : N   = dog
-        "sleeps" : V   = sleeps
-        "runs"   : V   = runs
+deduction PCFG : Term -> Term [start=S, depth=4, normalize=lhs]
+    extends Phrases
+    lexicon Words
 
 program bayesian_pcfg : Term -> Weight
     let p_det <- sample Dirichlet(concentration=[1.0, 1.0])
@@ -247,7 +236,7 @@ export bayesian_pcfg
 """
 
 corpus, counts = sample_corpus(60, seed=7)
-program = loads(BAYESIAN_SOURCE)
+program = loads(BAYESIAN_SOURCE, roots=("docs/examples/source/pcfg",))
 
 point = {"p_det": [0.6, 0.4], "p_n": [0.3, 0.7], "p_v": [0.5, 0.5]}
 probs = {

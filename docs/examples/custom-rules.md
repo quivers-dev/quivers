@@ -2,77 +2,26 @@
 
 ## Overview
 
-This AB grammar (Ajdukiewicz-Bar-Hillel) adds harmonic composition to forward and backward application. An indented `deduction` body declares its four rules directly as sequents over chart items `span(I, J, X)`. Reusable [schemas and bundles](schema-chart-parser.md) provide another declaration form. The grammar uses Steedman notation [@steedman2000syntactic]: `Fwd(X, Y)` is `X/Y` and `Bwd(X, Y)` is `X\Y`, with the result first in both. Removing a rule tests which sentences depend on it.
+This AB grammar (Ajdukiewicz-Bar-Hillel) adds harmonic composition to forward and backward application, and one rule of its own. The combinators are not written in the grammar: it extends the [deduction signatures](../reference/qvr/composable-deductions.md) of the standard library's [`std.grammar.ccg`](../reference/stdlib/grammar/ccg.qvr.md), which state them once for every categorial grammar. The rule the grammar declares itself is subject type raising, written as a [lexical rule](../reference/qvr/lexical-entries.md#lexical-rules) that derives the raised category of every noun phrase in the lexicon. The example is a package of two modules: one holds the fragment's categories and words, the other composes them with the library's rules and the grammar's own. The grammar uses Steedman notation [@steedman2000syntactic]: `Fwd(X, Y)` is `X/Y` and `Bwd(X, Y)` is `X\Y`, with the result first in both. Removing a rule tests which sentences depend on it.
 
 ## QVR source
 
+The package's manifest:
+
+```toml
+--8<-- "docs/examples/source/custom_rules/qvr.toml"
+```
+
+`custom_rules.words` declares the fragment's signature, its lexicon, and the clauses that quote its atoms:
+
 ```qvr
-import std.semiring
+--8<-- "docs/examples/source/custom_rules/custom_rules/words.qvr"
+```
 
-# Custom Rules
-#
-# An AB grammar (Ajdukiewicz-Bar-Hillel) plus harmonic
-# composition. Each rule is declared directly as a sequent in
-# the deduction body. Reusable schemas provide another declaration form.
-#
-# Deduction:
-#
-#   fwd_app   : X/Y, Y    |- X        forward application
-#   bwd_app   : Y,   X\Y  |- X        backward application
-#   fwd_comp  : X/Y, Y/Z  |- X/Z      forward composition
-#   bwd_comp  : Y\Z, X\Y  |- X\Z      backward composition
-#
-# Fwd(X, Y) is X/Y and Bwd(X, Y) is X\Y: the result comes first
-# and the slash direction says where the argument is sought.
-#
-# The lexicon is chosen so that each rule is needed by some
-# sentence. Application alone derives "the dog runs". The object
-# relative "the dog whom Mary saw runs" needs forward composition:
-# the type-raised subject Mary : S/(S\NP) composes with
-# saw : (S\NP)/NP into S/NP, the argument whom : (N\N)/(S/NP)
-# seeks. The subject relative "the dog that runs today barks"
-# needs backward composition: runs : S\NP composes with the
-# sentence modifier today : S\S into S\NP, the argument
-# that : (N\N)/(S\NP) seeks.
-#
-# Pattern variables are single-uppercase identifiers (X, Y, Z,
-# I, J, K); every other identifier appearing in a rule pattern
-# must be listed in the atoms block.
+The root module `custom_rules` composes the grammar:
 
-object Term : FinSet 16
-
-object LogWeight : Real 1
-
-deduction AB[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6]
-    atoms S, NP, N, Fwd, Bwd, span, the, dog, cat, mary, saw, runs, barks, whom, that, today
-    rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
-    rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]
-    rule fwd_comp : span(I, K, Fwd(X, Y)), span(K, J, Fwd(Y, Z)) |- span(I, J, Fwd(X, Z)) #[learnable]
-    rule bwd_comp : span(I, K, Bwd(Y, Z)), span(K, J, Bwd(X, Y)) |- span(I, J, Bwd(X, Z)) #[learnable]
-    lexicon
-        "the" : Fwd(NP, N) = the #[learnable]
-        "dog" : N = dog #[learnable]
-        "cat" : N = cat #[learnable]
-        "Mary" : NP = mary #[learnable]
-        "Mary" : Fwd(S, Bwd(S, NP)) = mary #[learnable]
-        "saw" : Fwd(Bwd(S, NP), NP) = saw #[learnable]
-        "runs" : Bwd(S, NP) = runs #[learnable]
-        "barks" : Bwd(S, NP) = barks #[learnable]
-        "whom" : Fwd(Bwd(N, N), Fwd(S, NP)) = whom #[learnable]
-        "that" : Fwd(Bwd(N, N), Bwd(S, NP)) = that #[learnable]
-        "today" : Bwd(S, S) = today #[learnable]
-
-# The grammar's contribution to a probabilistic program: parsing an
-# observed sentence and scoring the chart's goal weight adds the
-# inside log-weight log Z(s), summed over every derivation of S, to
-# the program's log-joint. The program returns that one real number,
-# so its codomain is LogWeight : Real 1.
-program score_sentence : Term -> LogWeight
-    let chart = parse(AB, sentence)
-    score log_Z = chart.goal_weight()
-    return log_Z
-
-export score_sentence
+```qvr
+--8<-- "docs/examples/source/custom_rules/custom_rules.qvr"
 ```
 
 ## Understanding the model
@@ -107,48 +56,49 @@ recovers.
 
 ## Walkthrough
 
-`object Term : FinSet 16` is the index the deduction's domain and codomain range over. Its cardinality is incidental, since rules match constructor-tagged tuples symbolically.
+`custom_rules.words` imports `std.grammar.ccg` as `C`. The signature `Fragment` extends `C.Categorial`, which declares the sentence category `S`, the slash constructors `Fwd` and `Bwd`, and the chart-item constructor `span`, and adds `NP` and `N`. `lexicon Words for Fragment` types each word against those atoms; its own `atoms` line declares the logical-form constants its entries mean, and every entry carries `#[learnable]`.
 
-`atoms NAME, NAME, …` lists every identifier the rules may match literally. Category atoms (`S`, `NP`, `N`), slash constructors (`Fwd`, `Bwd`), the chart-item constructor (`span`), and the lexical logical-form constants are atoms. Identifiers that appear in a rule pattern but are *not* listed in `atoms` are pattern variables. The convention is single uppercase letters (`X`, `Y`, `Z`, `I`, `J`, `K`). A pattern variable must not reuse an atom's spelling: had a rule written a position as `N`, it would match the noun category literally.
+The deduction `AB` states which rules it uses rather than how they work. `extends Fragment, C.HarmonicComposition[n <= 1]` takes the library's application rules and the instances of its harmonic composition schemata of degree at most one, four rules named after their schema and parameters: `forward_application`, `backward_application`, `forward_harmonic_1_Fwd` (`X/Y, Y/Z ⊢ X/Z`), and `backward_harmonic_1_Bwd` (`Y\Z, X\Y ⊢ X\Z`). Each is a sequent over chart items whose pattern variables are single uppercase letters; a variable that occurs twice in a rule must take one value, so the `Y` of forward application's two premises is one category.
 
-Each rule's body is a sequent: comma-separated premises on the left of `|-`, a single conclusion on the right. The premise multiplicity determines whether the rule fires on a single chart cell (unary) or on several cells (binary and higher).
+The grammar's own rule is the `lexical rule raise`. A lexical rule derives a lexical item from a lexical item over the same span. In its default mode the lexicon is closed under it when the deduction is compiled: the entry `"Mary" : NP` yields the entry `"Mary" : S/(S\NP)`, and no item a combinator derives is ever raised. The learnable rule has one weight, which is added to the weight of every entry it derives, so the raised `Mary` reads the weight of `Mary` and the weight of raising. Raising only lexical noun phrases keeps the grammar's derivations exactly those of a lexicon listing both categories of `Mary` by hand, which is what the charts below reproduce.
 
-A variable appearing multiple times in the same rule unifies across occurrences: in `fwd_app`, the `Y` in the first premise must match the `Y` in the second premise. Different rules instantiate independently.
-
-Every rule and lexical entry carries `#[learnable]`. A learnable rule's log-weight is keyed by the binding of its category variables `X`, `Y`, `Z`, not by the span positions `I`, `J`, `K` ([Weighted Deduction Fragment §2.1](../semantics/grammar.md#21-learnable-rule-weights-learnable)), and is allocated the first time that binding fires. Two firings of `fwd_app` on the same categories at different positions thus read one weight.
+The combinators carry no weight of their own: a categorial grammar is lexicalized, and its learned weights are those of its entries and its lexical rule. `AB` extends `C.Reified` and supplies the clauses that quote its added atoms (`deriving (Quote[C.Category via fragment_quote])`), so every chart item reifies as the category it spans.
 
 The `score_sentence` program connects the grammar to a probabilistic program: `parse(AB, sentence)` runs the deduction on an observed sentence, and `score log_Z = chart.goal_weight()` adds $\log Z(s)$ to the program's log-joint. That is an unnormalized factor. The fit below divides by the length-$n$ total explicitly.
 
 ### DSL features
 
-- **`rule NAME : premises |- conclusion`**: a sequent rule. Arbitrary-arity premise lists are supported. The compiler dispatches to the appropriate chart-cell shape.
-- **Pattern variables vs atoms**: single-uppercase identifiers bind as wildcards. Every other identifier in a rule pattern must appear in the `atoms` list.
-- **Constructor applications in patterns**: `Fwd(X, Y)`, `Bwd(X, Y)`, `span(I, J, X)` are patterns whose head is an atom and whose arguments are nested patterns. Matching is structural and unification-based.
-- **Several entries per word**: `Mary` is listed twice, as `NP` and as the type-raised `S/(S\NP)`. The lexicon injects one axiom per entry, and the chart sums over both.
+- **`extends S, T[n <= 1]`**: a deduction takes the rules of library signatures, restricted to the schema instances it wants.
+- **`lexicon L`** and **`lexicon L for S`**: a grammar's words are a module typed against its signature.
+- **`lexical rule NAME : premise |- conclusion`**: a rule of the grammar's own that derives entries from entries.
+- **`extends C.Reified` with `deriving (Quote[C.Category via q])`**: chart items reify as library values.
 - **`parse(D, sentence)` in a program**: a program body can run a deduction and score its goal weight.
 
-### Pattern Matching and Unification
+### Pattern matching and unification
 
-The compiler uses first-order pattern matching with occurs-checking-free unification to fire rules:
+A rule fires by first-order pattern matching:
 
 - **Variables** (`X`, `Y`, `Z`): metavariables that match any concrete subterm. Repeated occurrences within a rule must unify.
 - **Constructor patterns** (`Fwd(X, Y)`): match constructor-application items whose head is the same atom and whose children unify.
 
 The agenda fires each rule at every chart cell (unary) or every combination of cells (binary and higher) whose items unify with the rule's premises. The conclusion item is then inserted into the chart under the rule's weight.
 
-### Extending the Rule Set
+### Chart rules beside the library's
 
-Additional combinators are spelled out as more sequent rules in the same block. Every variable in a conclusion must be bound by a premise, because the chart holds only ground items. General type-raising, `span(I, J, X) |- span(I, J, Fwd(Y, Bwd(Y, X)))`, leaves the result category `Y` free, and the compiler rejects it with `rule 'type_raise' concludes with 'Y', which no premise binds`. Fixing the raised-over category makes the rule well formed. Subject type-raising to `S/(S\NP)`, the category `Mary` carries lexically above, compiles and fires:
+A grammar may also state its own rules as chart rules, which apply to derived items as well as to lexical ones. Every variable in a conclusion must be bound by a premise, because the chart holds only ground items. General type raising, `span(I, J, X) |- span(I, J, Fwd(Y, Bwd(Y, X)))`, leaves the result category `Y` free, and the compiler rejects it with `rule 'type_raise' concludes with 'Y', which no premise binds`. Fixing the raised-over category makes the rule well formed:
 
 ```qvr
-import std.semiring
+import std.grammar.ccg as C
 
 object Term : FinSet 16
 
-deduction Raised[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6]
-    atoms S, NP, N, Fwd, Bwd, span, the, dog, runs
-    rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
-    rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X)
+deduction signature Nominal
+    extends C.Categorial
+    atoms NP, N
+
+deduction Raised : Term -> Term [start=S, depth=6]
+    extends Nominal, C.Application
+    atoms the, dog, runs
     rule subject_raise : span(I, J, NP) |- span(I, J, Fwd(S, Bwd(S, NP)))
     lexicon
         "the" : Fwd(NP, N) = the
@@ -156,12 +106,12 @@ deduction Raised[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6]
         "runs" : Bwd(S, NP) = runs
 ```
 
-With `subject_raise`, `the dog runs` has two derivations, one by backward application and one by forward application of the raised subject, so its goal weight is $\log 2$ with every weight at zero. Literal atoms in a pattern restrict a rule in the same way: `span(I, K, Fwd(X, Y)), span(K, J, Fwd(Y, NP)) |- span(I, J, Fwd(X, NP))` is forward composition limited to functors whose argument is `NP`.
+As a chart rule, `subject_raise` raises the derived noun phrase `the dog`, so `the dog runs` has two derivations, one by backward application and one by forward application of the raised subject, and its goal weight is $\log 2$ with every weight at zero. The lexical rule of `AB` would not apply here, since no entry of this lexicon is an `NP`. Literal atoms in a pattern restrict a rule in the same way: `span(I, K, Fwd(X, Y)), span(K, J, Fwd(Y, NP)) |- span(I, J, Fwd(X, NP))` is forward composition limited to functors whose argument is `NP`.
 
 ## Try it
 
-Every `#[learnable]` lexicon entry and every `#[learnable]` rule
-exposes a real `nn.Parameter` on the compiled
+Every `#[learnable]` lexicon entry and the learnable lexical rule
+expose a real `nn.Parameter` on the compiled
 [`DeductionSystem`](../api/stochastic/agenda.md#quivers.stochastic.agenda.DeductionSystem). The
 system is callable: `ded(sentence)` returns a
 [`ChartView`](../api/stochastic/agenda.md#quivers.stochastic.agenda.ChartView) whose
@@ -181,7 +131,7 @@ without the rule it is meant to exercise.
 import torch
 from quivers.dsl import load
 
-prog = load("docs/examples/source/custom_rules.qvr")
+prog = load("docs/examples/source/custom_rules/custom_rules.qvr")
 ded = prog.deductions["AB"]
 
 
@@ -196,15 +146,16 @@ def without(system, rule_name):
 
 
 needs = {
-    "fwd_app": "the dog runs",
-    "bwd_app": "the dog runs",
-    "fwd_comp": "the dog whom Mary saw runs",
-    "bwd_comp": "the dog that runs today barks",
+    "forward_application": "the dog runs",
+    "backward_application": "the dog runs",
+    "forward_harmonic_1_Fwd": "the dog whom Mary saw runs",
+    "backward_harmonic_1_Bwd": "the dog that runs today barks",
 }
+assert set(needs) == {rule.name for rule in ded.rules}
 for rule_name, sentence in needs.items():
     assert parses(ded, sentence), sentence
     assert not parses(without(ded, rule_name), sentence), (rule_name, sentence)
-    print(f"{rule_name:9s} is needed for {sentence!r}")
+    print(f"{rule_name:24s} is needed for {sentence!r}")
 ```
 
 ### Recovering a length-conditional distribution
@@ -225,8 +176,8 @@ from quivers.stochastic.deduction import sample_corpus
 
 torch.manual_seed(0)
 VOCAB = ["the", "dog", "cat", "Mary", "saw", "runs", "barks", "whom", "that", "today"]
-truth = load("docs/examples/source/custom_rules.qvr").deductions["AB"]
-model = load("docs/examples/source/custom_rules.qvr").deductions["AB"]
+truth = load("docs/examples/source/custom_rules/custom_rules.qvr").deductions["AB"]
+model = load("docs/examples/source/custom_rules/custom_rules.qvr").deductions["AB"]
 
 strings = [
     list(words)
@@ -283,8 +234,8 @@ subject with `saw`, and `Mary runs today` two through backward composition of
 `runs` with `today`. With 2,000 draws over seven outcomes, the sampling error
 of the maximum-likelihood fit is near $6 / (2 \cdot 2000) = 0.0015$ nats, so a
 divergence below 0.05 indicates that the fit has recovered the distribution.
-The weights themselves are not identifiable: several bindings can trade mass
-along one derivation, so the check is on the distribution over strings.
+The weights themselves are not identifiable: the entries along one derivation
+can trade mass, so the check is on the distribution over strings.
 
 ## Categorical perspective
 

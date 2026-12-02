@@ -31,6 +31,7 @@ from quivers.transpile import (
     available_targets,
     transpile,
 )
+from tests._gallery import gallery_module, gallery_stems
 from tests.transpile.fixtures import _load
 
 
@@ -39,7 +40,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCS_DIR = _REPO_ROOT / "docs"
 """Root of the mkdocs source tree."""
 
-GALLERY_DIR = DOCS_DIR / "examples" / "source"
 """Directory holding the documentation gallery's QVR programs."""
 
 DOC_PATH = DOCS_DIR / "transpile-support.md"
@@ -123,9 +123,16 @@ def _label(key: ProgramKey) -> str:
 # ---------------------------------------------------------------------------
 
 
-def gallery_programs() -> list[tuple[str, str]]:
-    """Every gallery program as `(stem, source text)`, stem-sorted."""
-    return [(path.stem, path.read_text()) for path in sorted(GALLERY_DIR.glob("*.qvr"))]
+def gallery_programs() -> list[tuple[str, Module]]:
+    """Every gallery program as `(stem, flat module)`, stem-sorted.
+
+    Returns
+    -------
+    list[tuple[str, Module]]
+        Each example's stem with its module graph interpreted into one
+        flat module, so a package is measured like a single file.
+    """
+    return [(stem, gallery_module(stem)) for stem in gallery_stems()]
 
 
 def construct_fixtures() -> list[_load.Fixture]:
@@ -201,13 +208,13 @@ def measure() -> list[Cell]:
     """
     backends = available_targets()
     cells: list[Cell] = []
-    for name, source in gallery_programs():
+    for name, module in gallery_programs():
         cells.extend(
             _measure_program(
                 group="gallery",
                 category="gallery",
                 name=name,
-                module=parse(source),
+                module=module,
                 backends=backends,
             )
         )

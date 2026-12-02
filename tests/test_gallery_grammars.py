@@ -24,11 +24,11 @@ import re
 import pytest
 import torch
 
+from quivers._values import HeldValue
 from quivers.dsl import load, loads
 from quivers.qiec.program_runtime import run_deduction
 from quivers.stochastic.agenda import DeductionSystem, Wildcard
-
-_SOURCE = "docs/examples/source/{stem}.qvr"
+from tests._gallery import gallery_deduction, gallery_root, program_deductions
 
 
 def _deduction(stem: str, name: str) -> DeductionSystem:
@@ -46,7 +46,7 @@ def _deduction(stem: str, name: str) -> DeductionSystem:
     DeductionSystem
         The compiled deduction.
     """
-    return load(_SOURCE.format(stem=stem)).deductions[name]
+    return gallery_deduction(stem, name)
 
 
 def _parses(system: DeductionSystem, sentence: str) -> bool:
@@ -93,16 +93,16 @@ def _without(system: DeductionSystem, rule_name: str) -> DeductionSystem:
 
 
 _NEEDED = [
-    ("ccg", "CCG", "fwd_app", "the cat sleeps"),
-    ("ccg", "CCG", "bwd_app", "the cat sleeps"),
-    ("ccg", "CCG", "fwd_comp", "the dog whom Mary saw sleeps"),
-    ("ccg", "CCG", "bwd_comp", "the cat that sleeps today purrs"),
-    ("ccg", "CCG", "fwd_xcomp", "Mary probably sleeps"),
-    ("ccg", "CCG", "bwd_xcomp", "Mary saw yesterday the cat"),
-    ("custom_rules", "AB", "fwd_app", "the dog runs"),
-    ("custom_rules", "AB", "bwd_app", "the dog runs"),
-    ("custom_rules", "AB", "fwd_comp", "the dog whom Mary saw runs"),
-    ("custom_rules", "AB", "bwd_comp", "the dog that runs today barks"),
+    ("ccg", "CCG", "forward_application", "the cat sleeps"),
+    ("ccg", "CCG", "backward_application", "the cat sleeps"),
+    ("ccg", "CCG", "forward_harmonic_1_Fwd", "the dog whom Mary saw sleeps"),
+    ("ccg", "CCG", "backward_harmonic_1_Bwd", "the cat that sleeps today purrs"),
+    ("ccg", "CCG", "forward_crossed_1_Bwd", "Mary probably sleeps"),
+    ("ccg", "CCG", "backward_crossed_1_Fwd", "Mary saw yesterday the cat"),
+    ("custom_rules", "AB", "forward_application", "the dog runs"),
+    ("custom_rules", "AB", "backward_application", "the dog runs"),
+    ("custom_rules", "AB", "forward_harmonic_1_Fwd", "the dog whom Mary saw runs"),
+    ("custom_rules", "AB", "backward_harmonic_1_Bwd", "the dog that runs today barks"),
 ]
 
 
@@ -123,12 +123,12 @@ def test_every_rule_has_a_showcase_sentence(stem: str, name: str) -> None:
     assert covered == {rule.name for rule in _deduction(stem, name).rules}
 
 
-def _components(pattern: tuple) -> list[tuple[str, str]]:
+def _components(pattern: tuple[HeldValue, ...] | Wildcard) -> list[tuple[str, str]]:
     """The position intervals of a span or rank-2 item pattern.
 
     Parameters
     ----------
-    pattern : tuple
+    pattern : tuple[HeldValue, ...] | Wildcard
         A rule premise or conclusion.
 
     Returns
@@ -142,14 +142,17 @@ def _components(pattern: tuple) -> list[tuple[str, str]]:
         If the pattern is neither a span nor a ``vc`` item, or a position
         is not a variable.
     """
+    assert isinstance(pattern, tuple), pattern
     head = pattern[0]
     if head == "span":
         positions = pattern[1:3]
     else:
         assert head == "vc", pattern
         positions = pattern[1:5]
-    assert all(isinstance(p, Wildcard) for p in positions), pattern
-    names = [p.name for p in positions]
+    names: list[str] = []
+    for position in positions:
+        assert isinstance(position, Wildcard), pattern
+        names.append(position.name)
     return list(zip(names[0::2], names[1::2]))
 
 
@@ -228,7 +231,7 @@ def test_mcfg_and_nested_cfg_disagree_on_crossing(
     """The MCFG accepts exactly the cross-serial order; the nested CFG
     accepts exactly the mirrored one."""
     mcfg = _deduction("wmcfg", "WMCFG")
-    nested = loads(_NESTED_CFG).deductions["Nested"]
+    nested = program_deductions(loads(_NESTED_CFG))["Nested"]
     assert _parses(mcfg, sentence) is cross_serial
     assert _parses(nested, sentence) is not cross_serial
 
@@ -395,8 +398,10 @@ def test_the_agenda_and_the_checked_search_agree(
     two evaluators' goal weights agree. A key that did not match its
     agenda weight would read as zero and break the agreement, which the
     perturbed control checks."""
-    program = load(_SOURCE.format(stem=stem))
-    system = program.deductions[name]
+    program = load(gallery_root(stem))
+    system = program_deductions(program)[name]
+    module = program.qiec
+    assert module is not None, f"{stem} has no checked core"
     tokens = sentence.split()
     system(tokens)
     generator = torch.Generator().manual_seed(7)
@@ -408,8 +413,8 @@ def test_the_agenda_and_the_checked_search_agree(
             values[_checked_key(name, parameter_name)] = value
     assert any(".rule." in key for key in values)
     agenda = float(system(tokens).goal_weight().detach())
-    checked = run_deduction(program.qiec, name, tokens=tokens, parameters=values).weight
+    checked = run_deduction(module, name, tokens=tokens, parameters=values).weight
     assert checked == pytest.approx(agenda, rel=1e-6, abs=1e-9)
     shifted = {key: value + 0.5 for key, value in values.items()}
-    moved = run_deduction(program.qiec, name, tokens=tokens, parameters=shifted).weight
+    moved = run_deduction(module, name, tokens=tokens, parameters=shifted).weight
     assert moved != pytest.approx(agenda, rel=1e-6, abs=1e-9)

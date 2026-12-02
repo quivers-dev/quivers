@@ -34,16 +34,9 @@ from pathlib import Path
 
 import pytest
 
-from quivers.dsl.parser import parse
+from tests._gallery import gallery_module, gallery_stems
 from tests.transpile._tools import require_tool
 from quivers.transpile import UnsupportedConstruct, transpile
-
-
-_GALLERY = Path(__file__).resolve().parents[2] / "docs" / "examples" / "source"
-
-
-def _gallery_examples() -> list[Path]:
-    return sorted(_GALLERY.glob("*.qvr"))
 
 
 # Per-backend external syntax checker: (binary, argv-builder, stdin?).
@@ -194,7 +187,7 @@ _EXPECTED_UNSUPPORTED: dict[tuple[str, str], str] = {
     #     weight from a program, which reaches the same boundary.
     **{
         (backend, stem): "qiec:capability:search"
-        for stem in ("ccg", "custom_rules", "wmcfg")
+        for stem in ("bayesian_semantics_case_study", "ccg", "custom_rules", "wmcfg")
         for backend in (
             "bugs",
             "church",
@@ -318,23 +311,23 @@ for _syntax_backend, _kind in (
         _EXPECTED_UNSUPPORTED[(_syntax_backend, "lda")] = _kind
 
 
-@pytest.mark.parametrize("example", _gallery_examples(), ids=lambda p: p.stem)
+@pytest.mark.parametrize("example", gallery_stems())
 @pytest.mark.parametrize("backend", sorted(_SYNTAX_CHECKS))
-def test_gallery_example_compiles(example: Path, backend: str, tmp_path: Path) -> None:
+def test_gallery_example_compiles(example: str, backend: str, tmp_path: Path) -> None:
     """Transpile a gallery example to `backend` and run its target
     compiler / parser as a syntax check."""
     binary, argv, suffix = _SYNTAX_CHECKS[backend]
     require_tool(binary)
 
-    source = example.read_text()
-    cell = (backend, example.stem)
+    module = gallery_module(example)
+    cell = (backend, example)
     expected_unsupported = _EXPECTED_UNSUPPORTED.get(cell)
     if expected_unsupported is not None:
         with pytest.raises(UnsupportedConstruct) as exc_info:
-            transpile(parse(source), target=backend)
+            transpile(module, target=backend)
         kinds = exc_info.value.kinds
         assert any(k.startswith(expected_unsupported) for k in kinds), (
-            f"{backend!r} on {example.name}: expected raise with "
+            f"{backend!r} on {example}: expected raise with "
             f"kind prefix {expected_unsupported!r}, got {kinds!r}. "
             f"Either the renderer changed (update the entry in "
             f"`_EXPECTED_UNSUPPORTED`) or a different gap fired "
@@ -342,12 +335,12 @@ def test_gallery_example_compiles(example: Path, backend: str, tmp_path: Path) -
         )
         return
 
-    emitted = transpile(parse(source), target=backend)
+    emitted = transpile(module, target=backend)
 
     if suffix is None:
         run_argv, stdin_bytes = argv, emitted
     else:
-        script = tmp_path / f"{example.stem}{suffix}"
+        script = tmp_path / f"{example}{suffix}"
         script.write_bytes(emitted)
         run_argv = [str(script) if a == _SOURCE_PATH else a for a in argv]
         stdin_bytes = b""
@@ -358,7 +351,7 @@ def test_gallery_example_compiles(example: Path, backend: str, tmp_path: Path) -
         timeout=60.0,
     )
     assert completed.returncode == 0, (
-        f"{backend!r} compiler rejected {example.name}: "
+        f"{backend!r} compiler rejected {example}: "
         f"stdout={completed.stdout.decode('utf-8', errors='replace')!r} "
         f"stderr={completed.stderr.decode('utf-8', errors='replace')!r}\n"
         f"emitted source:\n{emitted.decode('utf-8', errors='replace')}"

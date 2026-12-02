@@ -14,11 +14,13 @@ How this stays in sync with the gallery
 The suite follows the contents of ``docs/examples/`` in two ways:
 
 * The ``stem`` parameter list is computed at collection time by
-  :func:`_all_example_stems`, which globs
-  ``docs/examples/source/*.qvr``. Adding (or deleting) a ``.qvr``
-  file adds or removes a parametrised test case, and a deduction
-  example must register the corpus it parses in
-  ``_DEDUCTION_CORPORA``.
+  :func:`tests._gallery.gallery_stems`, which finds every
+  ``docs/examples/source/*.qvr`` module and every package directory
+  ``docs/examples/source/<stem>/`` with a ``qvr.toml``. Adding (or
+  deleting) an example adds or removes a parametrised test case, and a
+  deduction example must register the corpus it parses in
+  ``_DEDUCTION_CORPORA``. A package is also built as a package: every
+  module it holds is checked under the package rules.
 
 * The ``Try it`` code blocks inside ``docs/examples/*.md`` are
   extracted by :func:`test_gallery_try_it_blocks_execute` and
@@ -36,9 +38,17 @@ import torch
 
 from quivers.dsl import load
 from quivers.inference import MCMC, NUTSKernel
+from quivers.packages import Workspace
 from quivers.stochastic.deduction import (
     adam_fit_deduction,
     nuts_program_from_deduction,
+)
+from tests._gallery import (
+    GALLERY_SOURCE,
+    gallery_root,
+    gallery_stems,
+    is_package,
+    program_deductions,
 )
 
 
@@ -68,6 +78,10 @@ _DEDUCTION_CORPORA: dict[str, tuple[str, list[list[str]]]] = {
         [["every", "linguist", "that", "admires", "Kim", "sleeps"]],
     ),
     "type_logical": ("Lambek", [["Kim", "gives", "Lee", "books"]]),
+    "bayesian_semantics_case_study": (
+        "bayesian_semantics_case_study.grammar:SemanticParser",
+        [["linguist", "predicts"], ["every", "linguist", "predicts"]],
+    ),
     "pcfg": ("PCFG", [["the", "cat", "sleeps"]]),
     "wmcfg": (
         "WMCFG",
@@ -91,31 +105,38 @@ _DEDUCTION_CORPORA: dict[str, tuple[str, list[list[str]]]] = {
 }
 
 
-def _all_example_stems() -> list[str]:
-    return sorted(p.stem for p in Path("docs/examples/source").glob("*.qvr"))
-
-
-@pytest.mark.parametrize("stem", _all_example_stems())
+@pytest.mark.parametrize("stem", gallery_stems())
 def test_gallery_example_compiles(stem: str) -> None:
     """Every gallery example parses and compiles through its module graph,
     and every deduction it declares has a registered corpus."""
-    path = Path(f"docs/examples/source/{stem}.qvr")
-    prog = load(str(path))
-    if prog.deductions:
+    deductions = program_deductions(load(gallery_root(stem)))
+    if deductions:
         assert stem in _DEDUCTION_CORPORA, (
-            f"{stem} declares the deduction(s) {sorted(prog.deductions)} but "
+            f"{stem} declares the deduction(s) {sorted(deductions)} but "
             "registers no corpus in _DEDUCTION_CORPORA"
         )
         name, _ = _DEDUCTION_CORPORA[stem]
-        assert name in prog.deductions
+        assert name in deductions
+
+
+@pytest.mark.parametrize(
+    "stem", [stem for stem in gallery_stems() if is_package(stem)]
+)
+def test_gallery_package_builds(stem: str) -> None:
+    """Every module of a gallery package checks under the package rules:
+    each import stays inside the package or reaches the standard library,
+    and the modules the manifest exposes exist."""
+    workspace = Workspace(GALLERY_SOURCE / stem)
+    resolution = workspace.resolve()
+    built = workspace.build_package(resolution.root, resolution)
+    assert stem in {module.path for module in built}
 
 
 @pytest.mark.parametrize("stem", sorted(_DEDUCTION_CORPORA))
 def test_gallery_deduction_fits(stem: str) -> None:
     """MAP + NUTS contract for one deduction example on its corpus."""
-    prog = load(f"docs/examples/source/{stem}.qvr")
     ded_name, corpus = _DEDUCTION_CORPORA[stem]
-    ded = prog.deductions[ded_name]
+    ded = program_deductions(load(gallery_root(stem)))[ded_name]
     # MAP fit: log Z should rise (loss should fall).
     history = adam_fit_deduction(
         ded,

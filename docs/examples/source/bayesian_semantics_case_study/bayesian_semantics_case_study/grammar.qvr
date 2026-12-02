@@ -1,0 +1,32 @@
+# A learnable categorial grammar over every depth-one category.
+#
+# The categories are the atoms N, NP, and S and every A/B and A\B of two
+# atoms, 21 in all. The grammar takes forward and backward application
+# and forward harmonic composition (X/Y, Y/Z |- X/Z) from
+# std.grammar.ccg, so word order matters: no rule lets a functor take
+# its argument on the side its slash does not name. Every word may be
+# any of the 21 categories.
+
+import std.grammar.ccg as C
+
+export object Token : FinSet 6
+
+#! The atoms the grammar adds to the categorial core.
+export deduction signature Semantic
+    extends C.Categorial
+    atoms N, NP
+
+#! The parser: application and forward composition of degree one over a
+#! lexicon in which each word is every depth-one category.
+export deduction SemanticParser : Token -> Token [start=S, depth=2]
+    extends Semantic, C.HarmonicComposition[n <= 1, e == Fwd]
+    categories Atom = N, NP, S
+    categories Depth1 = Atom, Fwd(Atom, Atom), Bwd(Atom, Atom)
+    atoms every, some, linguist, model, predicts, surprises
+    lexicon
+        "every"     : ∀ X in Depth1. X = every     #[learnable]
+        "some"      : ∀ X in Depth1. X = some      #[learnable]
+        "linguist"  : ∀ X in Depth1. X = linguist  #[learnable]
+        "model"     : ∀ X in Depth1. X = model     #[learnable]
+        "predicts"  : ∀ X in Depth1. X = predicts  #[learnable]
+        "surprises" : ∀ X in Depth1. X = surprises #[learnable]

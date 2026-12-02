@@ -1691,10 +1691,10 @@ every law its semiring claims.
 
 ```python
 from quivers.dsl import Compiler
-from quivers.dsl.parser import parse_file
+from quivers.dsl.modules import interpret_file
 from quivers.dsl.program_theory import extract_deduction_schema
 
-compiler = Compiler(parse_file("docs/examples/source/ccg.qvr"))
+compiler = Compiler(interpret_file("docs/examples/source/ccg/ccg.qvr").module)
 compiler.compile()
 schema = extract_deduction_schema(compiler)
 # schema is a panproto.Schema, usable with diff / lens-generation tooling.

@@ -6,87 +6,28 @@ Multimodal type-logical grammar adds unary modalities to the Lambek calculus and
 
 ## QVR source
 
+The example is a package of three modules. Its manifest:
+
+```toml
+--8<-- "docs/examples/source/multimodal_tlg/qvr.toml"
+```
+
+`multimodal_tlg.modal` adds the modalities to the categorial core of the standard library's [`std.grammar.ccg`](../reference/stdlib/grammar/ccg.qvr.md) and states the chart rules of structural control as a [deduction signature](../reference/qvr/composable-deductions.md):
+
 ```qvr
-import std.semiring
+--8<-- "docs/examples/source/multimodal_tlg/multimodal_tlg/modal.qvr"
+```
 
-# Multimodal Type-Logical Grammar: controlled extraction
-#
-# The associative Lambek calculus L extended with the unary pair
-# Dia and Box (Moortgat's diamond and box-down), written in the
-# argument-under convention of the type-logical example:
-#
-#   Fwd(A, B) = A/B      Bwd(B, A) = B\A
-#   Dia(A)    = <>A      Box(A)    = []A
-#
-# Dia and Box are residuated:  <>A |- B  iff  A |- []B.  Two theorems
-# follow at once: the counit <>[]A |- A and the unit A |- []<>A.
-# Structural control adds one postulate that only Dia-marked
-# structure may use. Writing <D> for the structure a Dia formula
-# unpacks to, controlled permutation P lets a marked structure move
-# rightward past its neighbor:
-#
-#   G, <D>, X, H |- C
-#   ----------------- P
-#   G, X, <D>, H |- C
-#
-# Unmarked structure never permutes, so the logic stays as
-# order-sensitive as L everywhere outside the modal marking.
-#
-# Chart items are span(I, J, X). Every rule is a theorem of L with
-# Dia, Box, and P:
-#
-#   fwd_app    : A/B, B      |- A          (/L)
-#   bwd_app    : B, B\A      |- A          (\L)
-#   fwd_comp   : A/B, B/C    |- A/C        (/L twice, /R)
-#   raise_subj : NP          |- S/(NP\S)   (\L, /R)
-#   counit_arg : A/B         |- A/<>[]B    (the counit <>[]B |- B under /L, then /R)
-#   perm_arg   : B\A         |- A/<>[]B    (<[]B>, B\A |- A by the counit and \L;
-#                                           P moves <[]B> to the right; <>L, /R)
-#   x_comp     : A/B, A\C    |- C/<>[]B    (A/B, <[]B>, A\C |- C by the counit,
-#                                           /L, \L; P moves <[]B> to the right;
-#                                           <>L, /R)
-#
-# The relative pronoun is the one decorated word: "that" seeks a
-# sentence missing a <>[]NP, so its gap is a marked hypothesis that P
-# may move. perm_arg and x_comp are the chart's image of P: they let
-# the gap sit at the left edge (subject relatives) or before a
-# modifier (medial object relatives). Neither applies to an undecorated
-# NP argument, since NP does not derive <>[]NP.
+`multimodal_tlg.words` is the lexicon, typed against that signature:
 
-object Term : FinSet 16
+```qvr
+--8<-- "docs/examples/source/multimodal_tlg/multimodal_tlg/words.qvr"
+```
 
-object LogWeight : Real 1
+The root module composes the grammar from the library's application and forward composition, the control signature, the lexicon, and subject raising:
 
-deduction MMTLG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=3]
-    atoms S, NP, N, Fwd, Bwd, Dia, Box, span, kim, lee, every, linguist, sleeps, admires, today, that
-    rule fwd_app : span(I, K, Fwd(A, B)), span(K, J, B) |- span(I, J, A) #[learnable]
-    rule bwd_app : span(I, K, B), span(K, J, Bwd(B, A)) |- span(I, J, A) #[learnable]
-    rule fwd_comp : span(I, K, Fwd(A, B)), span(K, J, Fwd(B, C)) |- span(I, J, Fwd(A, C)) #[learnable]
-    rule raise_subj : span(I, J, NP) |- span(I, J, Fwd(S, Bwd(NP, S))) #[learnable]
-    rule counit_arg : span(I, J, Fwd(A, B)) |- span(I, J, Fwd(A, Dia(Box(B)))) #[learnable]
-    rule perm_arg : span(I, J, Bwd(B, A)) |- span(I, J, Fwd(A, Dia(Box(B)))) #[learnable]
-    rule x_comp : span(I, K, Fwd(A, B)), span(K, J, Bwd(A, C)) |- span(I, J, Fwd(C, Dia(Box(B)))) #[learnable]
-    lexicon
-        "Kim"      : NP                                  = kim      #[learnable]
-        "Lee"      : NP                                  = lee      #[learnable]
-        "every"    : Fwd(NP, N)                          = every    #[learnable]
-        "linguist" : N                                   = linguist #[learnable]
-        "sleeps"   : Bwd(NP, S)                          = sleeps   #[learnable]
-        "admires"  : Fwd(Bwd(NP, S), NP)                 = admires  #[learnable]
-        "today"    : Bwd(Bwd(NP, S), Bwd(NP, S))         = today    #[learnable]
-        "that"     : Fwd(Bwd(N, N), Fwd(S, Dia(Box(NP)))) = that    #[learnable]
-
-# The program scores a sentence by the chart's goal weight: the inside
-# log-sum, over every derivation of S that spans the whole input, of
-# the learnable lexicon and rule log-weights the derivation uses. Its
-# value is one real number, so the codomain is LogWeight : Real 1.
-# The token sequence enters as the data parameter ``sentence``.
-program fit_grammar : Term -> LogWeight
-    let chart = parse(MMTLG, sentence)
-    score log_Z = chart.goal_weight()
-    return log_Z
-
-export fit_grammar
+```qvr
+--8<-- "docs/examples/source/multimodal_tlg/multimodal_tlg.qvr"
 ```
 
 ## Understanding the model
@@ -97,13 +38,13 @@ Structural control takes a narrower route. The modalities obey residuation, `<>A
 
 ## Walkthrough
 
-The chart has no hypotheses of its own: a rule combines adjacent spans. Each rule is thus a derived sequent of L with `Dia`, `Box`, and P, chosen so that the chart can use the postulate without hypothetical reasoning.
+The chart has no hypotheses of its own: a rule combines adjacent spans. Each rule is thus a derived sequent of L with `Dia`, `Box`, and P, chosen so that the chart can use the postulate without hypothetical reasoning. The categories are those of `std.grammar.ccg`, whose constructors put the result first: `Fwd(A, B)` is `A/B` and `Bwd(A, B)` is, in the Lambek notation this page uses, `B\A`. The first three rules are the library's: `extends C.HarmonicComposition[n <= 1, e == Fwd]` takes its application rules and the one instance of its composition schemata whose degree is one and whose slash is forward. The library's rules carry no weight; the learned weights are the lexicon's and those of the four rules the package declares.
 
 | Rule | Sequent | Derivation |
 |---|---|---|
-| `fwd_app` | `A/B, B \|- A` | `/L` |
-| `bwd_app` | `B, B\A \|- A` | `\L` |
-| `fwd_comp` | `A/B, B/C \|- A/C` | `/L` twice, then `/R` |
+| `forward_application` | `A/B, B \|- A` | `/L` |
+| `backward_application` | `B, B\A \|- A` | `\L` |
+| `forward_harmonic_1_Fwd` | `A/B, B/C \|- A/C` | `/L` twice, then `/R` |
 | `raise_subj` | `NP \|- S/(NP\S)` | `\L`, then `/R` |
 | `counit_arg` | `A/B \|- A/<>[]B` | the counit `<>[]B \|- B` under `/L`, then `/R` |
 | `perm_arg` | `B\A \|- A/<>[]B` | `<[]B>, B\A \|- A` by `[]L` and `\L`. P moves `<[]B>` to the right. `<>L`, then `/R` |
@@ -126,14 +67,15 @@ from functools import lru_cache
 import torch
 from quivers.dsl import load, loads
 
-SOURCE = "docs/examples/source/multimodal_tlg.qvr"
-text = open(SOURCE).read()
+PACKAGE = "docs/examples/source/multimodal_tlg"
+SOURCE = f"{PACKAGE}/multimodal_tlg.qvr"
+WORDS = f"{PACKAGE}/multimodal_tlg/words.qvr"
 ded = load(SOURCE).deductions["MMTLG"]
 
 atom = lambda name: ("atom", name)
 S, NP, N = atom("S"), atom("NP"), atom("N")
 over = lambda a, b: ("Fwd", a, b)    # a/b
-under = lambda b, a: ("Bwd", b, a)   # b\a
+under = lambda b, a: ("Bwd", a, b)   # b\a, its result a first
 dia_box = lambda a: ("Dia", ("Box", a))
 GAP = dia_box(NP)
 
@@ -162,7 +104,7 @@ def proves(gamma, goal):
     head = goal[0]
     if head == "Fwd" and proves(gamma + (goal[2],), goal[1]):
         return True                                                    # /R
-    if head == "Bwd" and proves((goal[1],) + gamma, goal[2]):
+    if head == "Bwd" and proves((goal[2],) + gamma, goal[1]):
         return True                                                    # \R
     if head == "Dia" and len(gamma) == 1 and gamma[0][0] == BRACKET \
             and proves(gamma[0][1], goal[1]):
@@ -177,7 +119,7 @@ def proves(gamma, goal):
         ):
             return True
         if f[0] == "Bwd" and any(                                      # \L
-            proves(gamma[k:i], f[1]) and proves(gamma[:k] + (f[2],) + right, goal)
+            proves(gamma[k:i], f[2]) and proves(gamma[:k] + (f[1],) + right, goal)
             for k in range(i)
         ):
             return True
@@ -200,9 +142,9 @@ assert proves((dia_box(A),), A)                    # counit <>[]A |- A
 assert proves((A,), ("Box", ("Dia", A)))           # unit   A |- []<>A
 assert not proves((A,), dia_box(A))                # the counit does not invert
 rule_sequents = {
-    "fwd_app": ((over(A, B), B), A),
-    "bwd_app": ((B, under(B, A)), A),
-    "fwd_comp": ((over(A, B), over(B, C)), over(A, C)),
+    "forward_application": ((over(A, B), B), A),
+    "backward_application": ((B, under(B, A)), A),
+    "forward_harmonic_1_Fwd": ((over(A, B), over(B, C)), over(A, C)),
     "raise_subj": ((NP,), over(S, under(NP, S))),
     "counit_arg": ((over(A, B),), over(A, dia_box(B))),
     "perm_arg": ((under(B, A),), over(A, dia_box(B))),
@@ -229,11 +171,17 @@ def derivable(lexicon, sentence):
     return proves(tuple(lexicon[w] for w in sentence.split()), S)
 
 
-# The same grammar with the decoration removed from "that".
+# The same grammar with the decoration removed from "that": the
+# package's lexicon module, edited, stands in for its file.
+words = open(WORDS).read()
 undecorated = "Fwd(Bwd(N, N), Fwd(S, NP))"
-plain_text = text.replace("Fwd(Bwd(N, N), Fwd(S, Dia(Box(NP))))", undecorated)
-assert plain_text != text
-plain = loads(plain_text).deductions["MMTLG"]
+plain_words = words.replace("Fwd(Bwd(N, N), Fwd(S, Dia(Box(NP))))", undecorated)
+assert plain_words != words
+plain = loads(
+    open(SOURCE).read(),
+    modules={"multimodal_tlg.words": plain_words},
+    roots=(PACKAGE,),
+).deductions["MMTLG"]
 PLAIN_LEX = dict(LEX, that=over(under(N, N), over(S, NP)))
 
 licensed = [

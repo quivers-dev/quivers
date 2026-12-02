@@ -2,8 +2,8 @@
 
 ## Overview
 
-This example places four views of a reading experiment in one checked module.
-A schema-backed categorial parser sums over the derivations of a sentence. A
+This example places four views of a reading experiment in one checked package, one module per view.
+A categorial parser built on the standard library's combinators sums over the derivations of a sentence. A
 structural autoencoder learns codes for logical forms. An indexed family
 separates observed from missing reading times under a contamination measure. And a hierarchical reading-time program puts a prior on its intercept through
 an authored handler, pools participant and item effects, and marginalizes an
@@ -13,11 +13,40 @@ Each component has a typed entry, and calls between entries form a checked compu
 
 ## QVR source
 
-[Open the complete QVR source](https://github.com/quivers-dev/quivers/blob/main/docs/examples/qiec/amortized-bayesian-semantics.qvr).
+The package's manifest:
 
-<!-- compile: qiec -->
+```toml
+--8<-- "docs/examples/source/bayesian_semantics_case_study/qvr.toml"
+```
+
+`bayesian_semantics_case_study.grammar` is the categorial parser:
+
 ```qvr
---8<-- "docs/examples/qiec/amortized-bayesian-semantics.qvr"
+--8<-- "docs/examples/source/bayesian_semantics_case_study/bayesian_semantics_case_study/grammar.qvr"
+```
+
+`bayesian_semantics_case_study.logical_forms` declares the logical forms as an [object language](../reference/qvr/object-languages.md) and the structural autoencoder over them:
+
+```qvr
+--8<-- "docs/examples/source/bayesian_semantics_case_study/bayesian_semantics_case_study/logical_forms.qvr"
+```
+
+`bayesian_semantics_case_study.measurement` declares the [indexed family](../reference/qvr/types-and-indexed-families.md) that separates observed from missing measurements:
+
+```qvr
+--8<-- "docs/examples/source/bayesian_semantics_case_study/bayesian_semantics_case_study/measurement.qvr"
+```
+
+`bayesian_semantics_case_study.scale` places the intercept on the measurement scale through an effect and its handler:
+
+```qvr
+--8<-- "docs/examples/source/bayesian_semantics_case_study/bayesian_semantics_case_study/scale.qvr"
+```
+
+The root module completes a measurement under the contamination measure, a computation that performs on the program's `random` and `score` instances, and composes the four modules into the reading-time program:
+
+```qvr
+--8<-- "docs/examples/source/bayesian_semantics_case_study/bayesian_semantics_case_study.qvr"
 ```
 
 ## Understanding the model
@@ -69,7 +98,7 @@ The module's data flow is:
 
 ```mermaid
 flowchart LR
-    W["sentence tokens"] --> P["schema parser"]
+    W["sentence tokens"] --> P["categorial parser"]
     P --> Z["inside log weight"]
     Z --> J["joint score"]
     A0["standardized intercept"] --> L["scale handler"]
@@ -171,22 +200,13 @@ request, the clause, and the resumption.
 
 ### Parser and structural heads
 
-The parser instantiates three schemas over the depth-one free residuated
-inventory on $\{N, NP, S\}$, that is, the three atoms and the eighteen
-categories $A/B$ and $A\backslash B$ with atomic $A$ and $B$. In Steedman notation, used here, the result comes first: `X \ Y` takes its `Y` argument on the left and returns `X` [@steedman2000syntactic]. The schemas are
+The parser is a deduction over the categories of the standard library's [`std.grammar.ccg`](../reference/stdlib/grammar/ccg.qvr.md), in which the result comes first: `Fwd(X, Y)` is $X/Y$ and `Bwd(X, Y)` is $X\backslash Y$, which takes its $Y$ argument on the left and returns $X$ [@steedman2000syntactic]. It takes three rules from the library,
 
-- `fwd_app`: $X/Y,\ Y \vdash X$;
-- `bwd_app`: $Y,\ X\backslash Y \vdash X$;
-- `fwd_comp`: $X/Y,\ Y/Z \vdash X/Z$, harmonic forward composition.
+- `forward_application`: $X/Y,\ Y \vdash X$;
+- `backward_application`: $Y,\ X\backslash Y \vdash X$;
+- `forward_harmonic_1_Fwd`: $X/Y,\ Y/Z \vdash X/Z$, harmonic forward composition of degree one,
 
-All three preserve word order, so the grammar is order-sensitive: no rule
-lets a functor take its argument on the side its slash does not name. The
-lexicon assigns every token a learnable weight for each category. At zero
-weights every derivation counts once, so the inside weight of a sentence is
-the log of its number of `S`-rooted derivations: 6 for two tokens, 45 for
-three, 378 for four. The checked search entry sums those derivations under a
-`Weight[LogWeight]` handler by explicit enumeration, so its cost grows with
-that count. The Try-it uses a two-token sentence for that reason.
+by extending `C.HarmonicComposition[n <= 1, e == Fwd]`. All three preserve word order, so the grammar is order-sensitive: no rule lets a functor take its argument on the side its slash does not name. The [category sets](../reference/qvr/lexical-entries.md#category-sets) `Atom` and `Depth1` name the three atoms $\{N, NP, S\}$ and the 21 categories of depth at most one, the atoms and every $A/B$ and $A\backslash B$ of two atoms, and each word is a [polymorphic entry](../reference/qvr/lexical-entries.md#polymorphic-entries) over `Depth1`: one entry per category, all reading the word's one learned weight. At zero weights every derivation counts once, so the inside weight of a sentence is the log of its number of `S`-rooted derivations: 6 for two tokens, 45 for three, 378 for four. The checked search entry sums those derivations under a `Weight[LogWeight]` handler by explicit enumeration, so its cost grows with that count. The Try-it uses a two-token sentence for that reason.
 
 The structural head lowers `Enc`, `Dec`, and `Dec__nll` to typed `Compute`
 requests, with `reconstruct` as their composed loss. These entries use
@@ -215,21 +235,21 @@ analysis across its trials. The Try-it measures that difference.
 
 ## Try it
 
-Compile the mixed module, inspect its entries, and run the authored handler:
+Compile the package, inspect its entries, and run the authored handler. An entry a module of the package declares is named by its module path and its name, `bayesian_semantics_case_study.scale:locate_intercept`; the root module's own entries keep their bare names:
 
 ```python
 from quivers.dsl import load
 
-model = load("docs/examples/qiec/amortized-bayesian-semantics.qvr")
+model = load("docs/examples/source/bayesian_semantics_case_study/bayesian_semantics_case_study.qvr")
 entries = {entry.name: entry for entry in model.entry_points()}
 
-assert entries["semantic_parser.run"].kind == "computation"
-assert entries["reconstruct"].kind == "computation"
+assert entries["bayesian_semantics_case_study.grammar:SemanticParser.run"].kind == "computation"
+assert entries["bayesian_semantics_case_study.logical_forms:reconstruct"].kind == "computation"
 assert entries["reading_times"].kind == "program"
 assert entries["complete"].statics == ("s",)
 assert entries["contamination"].result == "Sampleable[Real]"
 
-run = model.run("locate_intercept", 2.0)
+run = model.run("bayesian_semantics_case_study.scale:locate_intercept", 2.0)
 assert run.value == 7.0
 assert run.result.runtime == "core+structural"
 print(run.value, len(run.result.trace), "trace events")
@@ -253,7 +273,8 @@ categories = atoms + [(slash, a, b) for slash in "/\\" for a in atoms for b in a
 
 
 def combine(left, right):
-    """Categories that fwd_app, bwd_app, and fwd_comp build from a pair."""
+    """Categories that forward and backward application and forward
+    harmonic composition build from a pair."""
     out = []
     if isinstance(left, tuple) and left[0] == "/" and left[2] == right:
         out.append(left[1])
@@ -281,7 +302,8 @@ def count_s_derivations(n):
 
 assert [count_s_derivations(n) for n in (2, 3, 4)] == [6, 45, 378]
 sentence = ("linguist", "predicts")
-parser_weight = run_deduction(model.qiec, "semantic_parser", tokens=sentence).weight
+parser = "bayesian_semantics_case_study.grammar:SemanticParser"
+parser_weight = run_deduction(model.qiec, parser, tokens=sentence).weight
 assert abs(parser_weight - math.log(count_s_derivations(2))) < 1e-12
 print("inside log weight:", parser_weight)
 ```
@@ -393,9 +415,9 @@ The total log densities agree to round-off at this draw. The calculation include
 Check target boundaries before choosing a backend:
 
 ```bash
-qvr check docs/examples/qiec/amortized-bayesian-semantics.qvr
-qvr check --target pyro docs/examples/qiec/amortized-bayesian-semantics.qvr
-qvr run docs/examples/qiec/amortized-bayesian-semantics.qvr --list
+qvr check docs/examples/source/bayesian_semantics_case_study/bayesian_semantics_case_study.qvr
+qvr check --target pyro docs/examples/source/bayesian_semantics_case_study/bayesian_semantics_case_study.qvr
+qvr run docs/examples/source/bayesian_semantics_case_study/bayesian_semantics_case_study.qvr --list
 ```
 
 The target check reports the search and neural-attachment requirements it

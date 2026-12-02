@@ -1,0 +1,45 @@
+# Multimodal Type-Logical Grammar: controlled extraction
+#
+# The associative Lambek calculus L extended with the unary pair Dia
+# and Box and the structural postulate of controlled permutation. The
+# grammar takes its rules from three places:
+#
+#   forward_application     A/B, B      |- A          (/L)
+#   backward_application    B, B\A      |- A          (\L)
+#   forward_harmonic_1_Fwd  A/B, B/C    |- A/C        (/L twice, /R)
+#
+# from std.grammar.ccg, restricted to forward composition of degree
+# one; counit_arg, perm_arg, and x_comp from the signature `Control`
+# of multimodal_tlg.modal; and subject raising, NP |- S/(NP\S) by \L
+# and /R, which the grammar declares itself. Every rule is a theorem of
+# L with Dia, Box, and P, written here in Lambek notation (B\A is
+# Bwd(A, B), the result first in the constructor). perm_arg and x_comp
+# are the chart's image of P: they let the gap of "that" sit at the
+# left edge (subject relatives) or before a modifier (medial object
+# relatives). Neither applies to an undecorated NP argument, since NP
+# does not derive <>[]NP.
+
+import std.grammar.ccg as C
+import multimodal_tlg.modal (Control)
+import multimodal_tlg.words (Words)
+
+object Term : FinSet 16
+
+object LogWeight : Real 1
+
+#! L with the modalities and controlled permutation, over the fragment's
+#! words.
+deduction MMTLG : Term -> Term [start=S, depth=3]
+    extends Control, C.HarmonicComposition[n <= 1, e == Fwd]
+    lexicon Words
+    rule raise_subj : span(I, J, NP) |- span(I, J, Fwd(S, Bwd(S, NP))) #[learnable]
+
+#! The inside log-sum, over every derivation of S that spans the whole
+#! input, of the learnable lexicon and rule log-weights the derivation
+#! uses. The token sequence enters as the data parameter `sentence`.
+program fit_grammar : Term -> LogWeight
+    let chart = parse(MMTLG, sentence)
+    score log_Z = chart.goal_weight()
+    return log_Z
+
+export fit_grammar

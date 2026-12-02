@@ -1,0 +1,4 @@
+[package]
+name = "custom_rules"
+version = "0.1.0"
+modules = ["custom_rules"]

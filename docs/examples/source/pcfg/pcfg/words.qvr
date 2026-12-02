@@ -1,0 +1,15 @@
+# The lexical productions of the grammar: each word with its
+# preterminal.
+
+import pcfg.phrases (Phrases)
+
+#! The words, each one production Det -> w, N -> w, or V -> w with a
+#! learned weight.
+export lexicon Words for Phrases
+    atoms the, a, cat, dog, sleeps, runs
+    "the"    : Det = the     #[learnable]
+    "a"      : Det = a       #[learnable]
+    "cat"    : N   = cat     #[learnable]
+    "dog"    : N   = dog     #[learnable]
+    "sleeps" : V   = sleeps  #[learnable]
+    "runs"   : V   = runs    #[learnable]

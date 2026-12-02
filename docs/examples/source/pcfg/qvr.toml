@@ -1,0 +1,4 @@
+[package]
+name = "pcfg"
+version = "0.1.0"
+modules = ["pcfg", "pcfg.phrases", "pcfg.words"]

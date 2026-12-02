@@ -18,8 +18,6 @@ exercise composition constructs the lowering does not yet handle
 
 from __future__ import annotations
 
-import pathlib
-
 import pytest
 
 from quivers.dsl.ast_nodes import (
@@ -43,7 +41,6 @@ from quivers.dsl.ast_nodes import (
     SyntaxDecl,
 )
 from quivers.dsl.ast_nodes.declarations import ExportDecl
-from quivers.dsl.parser import parse
 from quivers.dsl.program_templates import instantiate_program, template_bindings
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile._expand_composites import expand_composite_lets
@@ -68,18 +65,15 @@ from quivers.transpile.lower import (
     free_vars_in_let,
 )
 from quivers.transpile.plan import Lower
+from tests._gallery import gallery_module, gallery_stems
 
 
-_GALLERY_DIR = pathlib.Path(__file__).resolve().parents[2] / ("docs/examples/source")
-
-
-def _gallery_paths() -> list[pathlib.Path]:
-    """Return every executable `.qvr` gallery example."""
-    paths: list[pathlib.Path] = []
-    for path in sorted(_GALLERY_DIR.glob("*.qvr")):
-        src = path.read_text()
+def _gallery_paths() -> list[str]:
+    """Return the stem of every executable gallery example."""
+    paths: list[str] = []
+    for stem in gallery_stems():
         try:
-            module = parse(src)
+            module = gallery_module(stem)
         except Exception:  # noqa: BLE001
             continue
         if any(
@@ -94,7 +88,7 @@ def _gallery_paths() -> list[pathlib.Path]:
             )
             for statement in module.statements
         ):
-            paths.append(path)
+            paths.append(stem)
     return paths
 
 
@@ -121,6 +115,7 @@ _EXPECTED_LOWER_REFUSAL: dict[str, str] = {
     "finite_state_dirichlet_allocation": "scan:marginal:no-lowering",
     "linear_gaussian_ssm": "scan:no-lowering",
     "lstm_lm": "scan:no-lowering",
+    "bayesian_semantics_case_study": "qiec:capability:search",
     "ccg": "qiec:capability:search",
     "custom_rules": "qiec:capability:search",
     "montague_nli": "qiec:capability:search",
@@ -140,18 +135,17 @@ _EXPECTED_LOWER_REFUSAL: dict[str, str] = {
 }
 
 
-@pytest.mark.parametrize("path", GALLERY, ids=[p.stem for p in GALLERY])
-def test_lower_roundtrip(path: pathlib.Path) -> None:
+@pytest.mark.parametrize("stem", GALLERY)
+def test_lower_roundtrip(stem: str) -> None:
     """Lower the gallery example and verify the structural invariants."""
-    src = path.read_text()
-    module = parse(src)
-    expected = _EXPECTED_LOWER_REFUSAL.get(path.stem)
+    module = gallery_module(stem)
+    expected = _EXPECTED_LOWER_REFUSAL.get(stem)
     if expected is not None:
         with pytest.raises(UnsupportedConstruct) as exc_info:
             Lower().forward(module)
         kinds = exc_info.value.kinds
         assert any(k.startswith(expected) for k in kinds), (
-            f"{path.stem}: lowering was expected to refuse with a "
+            f"{stem}: lowering was expected to refuse with a "
             f"{expected!r} kind and reported {list(kinds)!r}. If the "
             f"gap closed, drop the row so the example is lowered and "
             f"its invariants checked; if a different gap fired, that "
@@ -183,7 +177,7 @@ def test_lower_roundtrip(path: pathlib.Path) -> None:
     ir_input_names = {inp.name for inp in ir.inputs}
     missing = source_free - ir_bound - ir_input_names
     assert not missing, (
-        f"{path.name}: source free names not covered by IR "
+        f"{stem}: source free names not covered by IR "
         f"inputs/bindings: {sorted(missing)}"
     )
 
@@ -196,13 +190,13 @@ def test_lower_roundtrip(path: pathlib.Path) -> None:
     introduced = _introduced_deterministic_bindings(ir.body, source_bound)
     dangling = _unread_bindings(ir.body, introduced)
     assert not dangling, (
-        f"{path.name}: introduced deterministic bindings were never read: "
+        f"{stem}: introduced deterministic bindings were never read: "
         f"{sorted(dangling)}"
     )
     expected_body_len = _expected_body_step_count(expanded_program)
     body_step_count = _ir_body_step_count(ir.body) - len(introduced)
     assert body_step_count == expected_body_len, (
-        f"{path.name}: IR body step count {body_step_count} != "
+        f"{stem}: IR body step count {body_step_count} != "
         f"expected source step count {expected_body_len}"
     )
 

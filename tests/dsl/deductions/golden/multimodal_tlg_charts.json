@@ -1,0 +1,419 @@
+{
+ "every linguist that admires Kim sleeps": {
+  "chart": [
+   [
+    "('span', 0, 1, ('Fwd', ('atom', 'NP'), ('Dia', ('Box', ('atom', 'N')))))",
+    0.0
+   ],
+   [
+    "('span', 0, 1, ('Fwd', ('atom', 'NP'), ('atom', 'N')))",
+    0.0
+   ],
+   [
+    "('span', 0, 2, ('Fwd', ('atom', 'S'), ('Bwd', ('atom', 'NP'), ('atom', 'S'))))",
+    0.0
+   ],
+   [
+    "('span', 0, 2, ('atom', 'NP'))",
+    0.0
+   ],
+   [
+    "('span', 0, 5, ('Fwd', ('atom', 'S'), ('Bwd', ('atom', 'NP'), ('atom', 'S'))))",
+    0.0
+   ],
+   [
+    "('span', 0, 5, ('atom', 'NP'))",
+    0.0
+   ],
+   [
+    "('span', 0, 6, ('atom', 'S'))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 1, 2, ('atom', 'N'))",
+    0.0
+   ],
+   [
+    "('span', 1, 5, ('atom', 'N'))",
+    0.0
+   ],
+   [
+    "('span', 2, 3, ('Fwd', ('Bwd', ('atom', 'N'), ('atom', 'N')), ('Fwd', ('atom', 'S'), ('Dia', ('Box', ('atom', 'NP'))))))",
+    0.0
+   ],
+   [
+    "('span', 2, 5, ('Bwd', ('atom', 'N'), ('atom', 'N')))",
+    0.0
+   ],
+   [
+    "('span', 2, 5, ('Fwd', ('atom', 'N'), ('Dia', ('Box', ('atom', 'N')))))",
+    0.0
+   ],
+   [
+    "('span', 3, 4, ('Fwd', ('Bwd', ('atom', 'NP'), ('atom', 'S')), ('Dia', ('Box', ('atom', 'NP')))))",
+    0.0
+   ],
+   [
+    "('span', 3, 4, ('Fwd', ('Bwd', ('atom', 'NP'), ('atom', 'S')), ('atom', 'NP')))",
+    0.0
+   ],
+   [
+    "('span', 3, 5, ('Bwd', ('atom', 'NP'), ('atom', 'S')))",
+    0.0
+   ],
+   [
+    "('span', 3, 5, ('Fwd', ('atom', 'S'), ('Dia', ('Box', ('atom', 'NP')))))",
+    0.0
+   ],
+   [
+    "('span', 4, 5, ('Fwd', ('atom', 'S'), ('Bwd', ('atom', 'NP'), ('atom', 'S'))))",
+    0.0
+   ],
+   [
+    "('span', 4, 5, ('atom', 'NP'))",
+    0.0
+   ],
+   [
+    "('span', 4, 6, ('atom', 'S'))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 5, 6, ('Bwd', ('atom', 'NP'), ('atom', 'S')))",
+    0.0
+   ],
+   [
+    "('span', 5, 6, ('Fwd', ('atom', 'S'), ('Dia', ('Box', ('atom', 'NP')))))",
+    0.0
+   ]
+  ],
+  "goal": 0.6931471824645996
+ },
+ "every linguist that Kim admires today sleeps": {
+  "chart": [
+   [
+    "('span', 0, 1, ('Fwd', ('atom', 'NP'), ('Dia', ('Box', ('atom', 'N')))))",
+    0.0
+   ],
+   [
+    "('span', 0, 1, ('Fwd', ('atom', 'NP'), ('atom', 'N')))",
+    0.0
+   ],
+   [
+    "('span', 0, 2, ('Fwd', ('atom', 'S'), ('Bwd', ('atom', 'NP'), ('atom', 'S'))))",
+    0.0
+   ],
+   [
+    "('span', 0, 2, ('atom', 'NP'))",
+    0.0
+   ],
+   [
+    "('span', 0, 5, ('Fwd', ('atom', 'S'), ('Bwd', ('atom', 'NP'), ('atom', 'S'))))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 0, 5, ('atom', 'NP'))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 0, 6, ('Fwd', ('atom', 'S'), ('Bwd', ('atom', 'NP'), ('atom', 'S'))))",
+    0.0
+   ],
+   [
+    "('span', 0, 6, ('atom', 'NP'))",
+    0.0
+   ],
+   [
+    "('span', 0, 7, ('atom', 'S'))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 1, 2, ('atom', 'N'))",
+    0.0
+   ],
+   [
+    "('span', 1, 5, ('atom', 'N'))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 1, 6, ('atom', 'N'))",
+    0.0
+   ],
+   [
+    "('span', 2, 3, ('Fwd', ('Bwd', ('atom', 'N'), ('atom', 'N')), ('Fwd', ('atom', 'S'), ('Dia', ('Box', ('atom', 'NP'))))))",
+    0.0
+   ],
+   [
+    "('span', 2, 5, ('Bwd', ('atom', 'N'), ('atom', 'N')))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 2, 5, ('Fwd', ('atom', 'N'), ('Dia', ('Box', ('atom', 'N')))))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 2, 6, ('Bwd', ('atom', 'N'), ('atom', 'N')))",
+    0.0
+   ],
+   [
+    "('span', 2, 6, ('Fwd', ('atom', 'N'), ('Dia', ('Box', ('atom', 'N')))))",
+    0.0
+   ],
+   [
+    "('span', 3, 4, ('Fwd', ('atom', 'S'), ('Bwd', ('atom', 'NP'), ('atom', 'S'))))",
+    0.0
+   ],
+   [
+    "('span', 3, 4, ('atom', 'NP'))",
+    0.0
+   ],
+   [
+    "('span', 3, 5, ('Fwd', ('atom', 'S'), ('Dia', ('Box', ('atom', 'NP')))))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 3, 5, ('Fwd', ('atom', 'S'), ('atom', 'NP')))",
+    0.0
+   ],
+   [
+    "('span', 3, 6, ('Fwd', ('atom', 'S'), ('Dia', ('Box', ('atom', 'NP')))))",
+    0.0
+   ],
+   [
+    "('span', 4, 5, ('Fwd', ('Bwd', ('atom', 'NP'), ('atom', 'S')), ('Dia', ('Box', ('atom', 'NP')))))",
+    0.0
+   ],
+   [
+    "('span', 4, 5, ('Fwd', ('Bwd', ('atom', 'NP'), ('atom', 'S')), ('atom', 'NP')))",
+    0.0
+   ],
+   [
+    "('span', 4, 6, ('Fwd', ('Bwd', ('atom', 'NP'), ('atom', 'S')), ('Dia', ('Box', ('atom', 'NP')))))",
+    0.0
+   ],
+   [
+    "('span', 5, 6, ('Bwd', ('Bwd', ('atom', 'NP'), ('atom', 'S')), ('Bwd', ('atom', 'NP'), ('atom', 'S'))))",
+    0.0
+   ],
+   [
+    "('span', 6, 7, ('Bwd', ('atom', 'NP'), ('atom', 'S')))",
+    0.0
+   ],
+   [
+    "('span', 6, 7, ('Fwd', ('atom', 'S'), ('Dia', ('Box', ('atom', 'NP')))))",
+    0.0
+   ]
+  ],
+  "goal": 0.6931471824645996
+ },
+ "every linguist that Kim admires sleeps": {
+  "chart": [
+   [
+    "('span', 0, 1, ('Fwd', ('atom', 'NP'), ('Dia', ('Box', ('atom', 'N')))))",
+    0.0
+   ],
+   [
+    "('span', 0, 1, ('Fwd', ('atom', 'NP'), ('atom', 'N')))",
+    0.0
+   ],
+   [
+    "('span', 0, 2, ('Fwd', ('atom', 'S'), ('Bwd', ('atom', 'NP'), ('atom', 'S'))))",
+    0.0
+   ],
+   [
+    "('span', 0, 2, ('atom', 'NP'))",
+    0.0
+   ],
+   [
+    "('span', 0, 5, ('Fwd', ('atom', 'S'), ('Bwd', ('atom', 'NP'), ('atom', 'S'))))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 0, 5, ('atom', 'NP'))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 0, 6, ('atom', 'S'))",
+    1.3862943649291992
+   ],
+   [
+    "('span', 1, 2, ('atom', 'N'))",
+    0.0
+   ],
+   [
+    "('span', 1, 5, ('atom', 'N'))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 2, 3, ('Fwd', ('Bwd', ('atom', 'N'), ('atom', 'N')), ('Fwd', ('atom', 'S'), ('Dia', ('Box', ('atom', 'NP'))))))",
+    0.0
+   ],
+   [
+    "('span', 2, 5, ('Bwd', ('atom', 'N'), ('atom', 'N')))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 2, 5, ('Fwd', ('atom', 'N'), ('Dia', ('Box', ('atom', 'N')))))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 3, 4, ('Fwd', ('atom', 'S'), ('Bwd', ('atom', 'NP'), ('atom', 'S'))))",
+    0.0
+   ],
+   [
+    "('span', 3, 4, ('atom', 'NP'))",
+    0.0
+   ],
+   [
+    "('span', 3, 5, ('Fwd', ('atom', 'S'), ('Dia', ('Box', ('atom', 'NP')))))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 3, 5, ('Fwd', ('atom', 'S'), ('atom', 'NP')))",
+    0.0
+   ],
+   [
+    "('span', 4, 5, ('Fwd', ('Bwd', ('atom', 'NP'), ('atom', 'S')), ('Dia', ('Box', ('atom', 'NP')))))",
+    0.0
+   ],
+   [
+    "('span', 4, 5, ('Fwd', ('Bwd', ('atom', 'NP'), ('atom', 'S')), ('atom', 'NP')))",
+    0.0
+   ],
+   [
+    "('span', 5, 6, ('Bwd', ('atom', 'NP'), ('atom', 'S')))",
+    0.0
+   ],
+   [
+    "('span', 5, 6, ('Fwd', ('atom', 'S'), ('Dia', ('Box', ('atom', 'NP')))))",
+    0.0
+   ]
+  ],
+  "goal": 1.3862943649291992
+ },
+ "Kim admires every linguist": {
+  "chart": [
+   [
+    "('span', 0, 1, ('Fwd', ('atom', 'S'), ('Bwd', ('atom', 'NP'), ('atom', 'S'))))",
+    0.0
+   ],
+   [
+    "('span', 0, 1, ('atom', 'NP'))",
+    0.0
+   ],
+   [
+    "('span', 0, 2, ('Fwd', ('atom', 'S'), ('Dia', ('Box', ('atom', 'NP')))))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 0, 2, ('Fwd', ('atom', 'S'), ('atom', 'NP')))",
+    0.0
+   ],
+   [
+    "('span', 0, 3, ('Fwd', ('atom', 'S'), ('Dia', ('Box', ('atom', 'N')))))",
+    1.6094379425048828
+   ],
+   [
+    "('span', 0, 3, ('Fwd', ('atom', 'S'), ('atom', 'N')))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 0, 4, ('atom', 'S'))",
+    1.9459102153778076
+   ],
+   [
+    "('span', 1, 2, ('Fwd', ('Bwd', ('atom', 'NP'), ('atom', 'S')), ('Dia', ('Box', ('atom', 'NP')))))",
+    0.0
+   ],
+   [
+    "('span', 1, 2, ('Fwd', ('Bwd', ('atom', 'NP'), ('atom', 'S')), ('atom', 'NP')))",
+    0.0
+   ],
+   [
+    "('span', 1, 3, ('Fwd', ('Bwd', ('atom', 'NP'), ('atom', 'S')), ('Dia', ('Box', ('atom', 'N')))))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 1, 3, ('Fwd', ('Bwd', ('atom', 'NP'), ('atom', 'S')), ('atom', 'N')))",
+    0.0
+   ],
+   [
+    "('span', 1, 4, ('Bwd', ('atom', 'NP'), ('atom', 'S')))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 1, 4, ('Fwd', ('atom', 'S'), ('Dia', ('Box', ('atom', 'NP')))))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 2, 3, ('Fwd', ('atom', 'NP'), ('Dia', ('Box', ('atom', 'N')))))",
+    0.0
+   ],
+   [
+    "('span', 2, 3, ('Fwd', ('atom', 'NP'), ('atom', 'N')))",
+    0.0
+   ],
+   [
+    "('span', 2, 4, ('Fwd', ('atom', 'S'), ('Bwd', ('atom', 'NP'), ('atom', 'S'))))",
+    0.0
+   ],
+   [
+    "('span', 2, 4, ('atom', 'NP'))",
+    0.0
+   ],
+   [
+    "('span', 3, 4, ('atom', 'N'))",
+    0.0
+   ]
+  ],
+  "goal": 1.9459102153778076
+ },
+ "Kim admires today Lee": {
+  "chart": [
+   [
+    "('span', 0, 1, ('Fwd', ('atom', 'S'), ('Bwd', ('atom', 'NP'), ('atom', 'S'))))",
+    0.0
+   ],
+   [
+    "('span', 0, 1, ('atom', 'NP'))",
+    0.0
+   ],
+   [
+    "('span', 0, 2, ('Fwd', ('atom', 'S'), ('Dia', ('Box', ('atom', 'NP')))))",
+    0.6931471824645996
+   ],
+   [
+    "('span', 0, 2, ('Fwd', ('atom', 'S'), ('atom', 'NP')))",
+    0.0
+   ],
+   [
+    "('span', 0, 3, ('Fwd', ('atom', 'S'), ('Dia', ('Box', ('atom', 'NP')))))",
+    0.0
+   ],
+   [
+    "('span', 1, 2, ('Fwd', ('Bwd', ('atom', 'NP'), ('atom', 'S')), ('Dia', ('Box', ('atom', 'NP')))))",
+    0.0
+   ],
+   [
+    "('span', 1, 2, ('Fwd', ('Bwd', ('atom', 'NP'), ('atom', 'S')), ('atom', 'NP')))",
+    0.0
+   ],
+   [
+    "('span', 1, 3, ('Fwd', ('Bwd', ('atom', 'NP'), ('atom', 'S')), ('Dia', ('Box', ('atom', 'NP')))))",
+    0.0
+   ],
+   [
+    "('span', 2, 3, ('Bwd', ('Bwd', ('atom', 'NP'), ('atom', 'S')), ('Bwd', ('atom', 'NP'), ('atom', 'S'))))",
+    0.0
+   ],
+   [
+    "('span', 3, 4, ('Fwd', ('atom', 'S'), ('Bwd', ('atom', 'NP'), ('atom', 'S'))))",
+    0.0
+   ],
+   [
+    "('span', 3, 4, ('atom', 'NP'))",
+    0.0
+   ]
+  ],
+  "goal": -Infinity
+ }
+}

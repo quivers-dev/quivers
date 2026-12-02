@@ -28,7 +28,7 @@ def lda():
 
 @pytest.fixture
 def ccg():
-    return _session("docs/examples/source/ccg.qvr")
+    return _session("tests/fixtures/qvr/ccg_rules.qvr")
 
 
 # ---------------------------------------------------------------------------

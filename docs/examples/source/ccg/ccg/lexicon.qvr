@@ -1,0 +1,31 @@
+# The lexicon of the fragment: one learnable entry per word and
+# category.
+#
+# Each entry's meaning is a constant naming its word. "Mary" has two
+# entries, the plain noun phrase and the type-raised subject S/(S\NP)
+# that forward composition needs.
+
+import std.grammar.ccg as C
+import ccg.english (English)
+
+#! The fragment's words.
+export lexicon Words for English
+    atoms the, cat, dog, mary, saw, sleeps, purrs, whom, that, probably, today, yesterday
+    "the" : Fwd(NP, N) = the #[learnable]
+    "cat" : N = cat #[learnable]
+    "dog" : N = dog #[learnable]
+    "Mary" : NP = mary #[learnable]
+    "Mary" : Fwd(S, Bwd(S, NP)) = mary #[learnable]
+    "saw" : Fwd(Bwd(S, NP), NP) = saw #[learnable]
+    "sleeps" : Bwd(S, NP) = sleeps #[learnable]
+    "purrs" : Bwd(S, NP) = purrs #[learnable]
+    "whom" : Fwd(Bwd(N, N), Fwd(S, NP)) = whom #[learnable]
+    "that" : Fwd(Bwd(N, N), Bwd(S, NP)) = that #[learnable]
+    "probably" : Fwd(S, S) = probably #[learnable]
+    "today" : Bwd(S, S) = today #[learnable]
+    "yesterday" : Bwd(Bwd(S, NP), Bwd(S, NP)) = yesterday #[learnable]
+
+#! The clauses quoting the words' meanings as `C.Atom` constants.
+export meta define word_constants : Seq[MorphClause] !{} =
+    let clauses <- C.atoms("Words", SeqCons("the", SeqCons("cat", SeqCons("dog", SeqCons("mary", SeqCons("saw", SeqCons("sleeps", SeqCons("purrs", SeqCons("whom", SeqCons("that", SeqCons("probably", SeqCons("today", SeqCons("yesterday", SeqNil)))))))))))))
+    return clauses
