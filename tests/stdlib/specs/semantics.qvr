@@ -5,11 +5,13 @@
 # the syntactic ones, the reduct law at the goal. A second grammar gives
 # one sentence per combinator instance, as the tests of std.grammar.ccg
 # do: `f g h` (or `h g f`) has exactly one derivation of S, by the instance
-# it names, and degree four, no instance, gives none. The semantic grammar
+# it names, and degree four, no instance, gives none. Its categories are
+# spelled like the variables of the library's rules, which they leave
+# untouched. The semantic grammar
 # reifies its items, and their meanings normalize to the terms the
 # combinators denote: application applies, composition of degree n is
-# B^n, a grammar's own type-raising rule gives `λf. f M`, and a lexical
-# abstraction applies by beta reduction. The generated property states
+# B^n, a grammar's own type-raising rule abstracts over the function its
+# argument takes, and a lexical abstraction applies by beta reduction. The generated property states
 # that the grammar's reification agrees with the library's on every item
 # of the core.
 
@@ -33,7 +35,7 @@ deduction signature Meanings
 
 deduction signature Shapes
     extends M.Semantic
-    atoms P, Q, Z1, Z2, Z3, Z4
+    atoms A, B, F, G, X, Y, Z1, Z2, Z3, Z4
 
 meta define meanings_quote : Morph !{} =
     let categories <- M.atoms("Meanings", SeqCons("NP", SeqCons("N", SeqNil)))
@@ -58,7 +60,7 @@ deduction Syntactic[W = std.semiring.Counting] : Term -> Term [start=S, depth=6]
 deduction Semantic[W = std.semiring.Counting] : Term -> Term [start=S, depth=6] deriving (Quote[M.Sign via meanings_quote])
     extends Meanings, M.Reified, M.Composition
     atoms the, cat, mary, saw, probably, bark, gave, rex
-    rule raise_subject : span(I, J, NP, A) |- span(I, J, Fwd(S, Bwd(S, NP)), Raise(A))
+    rule raise_subject : span(I, J, NP, M) |- span(I, J, Fwd(S, Bwd(S, NP)), Lam(f, App(Var(f), M)))
     lexicon
         "the" : Fwd(NP, N) = the
         "cat" : N = cat
@@ -73,57 +75,57 @@ deduction Combinators[W = std.semiring.Counting] : Term -> Term [start=S, depth=
     extends Shapes, M.Composition
     atoms fh1f, fh1g, fh1h, fh2f, fh2g, fh2h, fh3f, fh3g, fh3h, fh4f, fh4g, fh4h, bh1f, bh1g, bh1h, bh2f, bh2g, bh2h, bh3f, bh3g, bh3h, bh4f, bh4g, bh4h, fc1f, fc1g, fc1h, fc2f, fc2g, fc2h, fc3f, fc3g, fc3h, fc4f, fc4g, fc4h, bc1f, bc1g, bc1h, bc2f, bc2g, bc2h, bc3f, bc3g, bc3h, bc4f, bc4g, bc4h, x, y, z
     lexicon
-        "x" : P = x
-        "y" : Bwd(S, P) = y
-        "z" : Fwd(S, P) = z
-        "fh1f" : Fwd(P, Q) = fh1f
-        "fh1g" : Fwd(Q, Z1) = fh1g
-        "fh1h" : Bwd(S, Fwd(P, Z1)) = fh1h
-        "fh2f" : Fwd(P, Q) = fh2f
-        "fh2g" : Fwd(Fwd(Q, Z1), Z2) = fh2g
-        "fh2h" : Bwd(S, Fwd(Fwd(P, Z1), Z2)) = fh2h
-        "fh3f" : Fwd(P, Q) = fh3f
-        "fh3g" : Fwd(Fwd(Fwd(Q, Z1), Z2), Z3) = fh3g
-        "fh3h" : Bwd(S, Fwd(Fwd(Fwd(P, Z1), Z2), Z3)) = fh3h
-        "fh4f" : Fwd(P, Q) = fh4f
-        "fh4g" : Fwd(Fwd(Fwd(Fwd(Q, Z1), Z2), Z3), Z4) = fh4g
-        "fh4h" : Bwd(S, Fwd(Fwd(Fwd(Fwd(P, Z1), Z2), Z3), Z4)) = fh4h
-        "bh1f" : Bwd(P, Q) = bh1f
-        "bh1g" : Bwd(Q, Z1) = bh1g
-        "bh1h" : Fwd(S, Bwd(P, Z1)) = bh1h
-        "bh2f" : Bwd(P, Q) = bh2f
-        "bh2g" : Bwd(Bwd(Q, Z1), Z2) = bh2g
-        "bh2h" : Fwd(S, Bwd(Bwd(P, Z1), Z2)) = bh2h
-        "bh3f" : Bwd(P, Q) = bh3f
-        "bh3g" : Bwd(Bwd(Bwd(Q, Z1), Z2), Z3) = bh3g
-        "bh3h" : Fwd(S, Bwd(Bwd(Bwd(P, Z1), Z2), Z3)) = bh3h
-        "bh4f" : Bwd(P, Q) = bh4f
-        "bh4g" : Bwd(Bwd(Bwd(Bwd(Q, Z1), Z2), Z3), Z4) = bh4g
-        "bh4h" : Fwd(S, Bwd(Bwd(Bwd(Bwd(P, Z1), Z2), Z3), Z4)) = bh4h
-        "fc1f" : Fwd(P, Q) = fc1f
-        "fc1g" : Bwd(Q, Z1) = fc1g
-        "fc1h" : Bwd(S, Bwd(P, Z1)) = fc1h
-        "fc2f" : Fwd(P, Q) = fc2f
-        "fc2g" : Bwd(Bwd(Q, Z1), Z2) = fc2g
-        "fc2h" : Bwd(S, Bwd(Bwd(P, Z1), Z2)) = fc2h
-        "fc3f" : Fwd(P, Q) = fc3f
-        "fc3g" : Bwd(Bwd(Bwd(Q, Z1), Z2), Z3) = fc3g
-        "fc3h" : Bwd(S, Bwd(Bwd(Bwd(P, Z1), Z2), Z3)) = fc3h
-        "fc4f" : Fwd(P, Q) = fc4f
-        "fc4g" : Bwd(Bwd(Bwd(Bwd(Q, Z1), Z2), Z3), Z4) = fc4g
-        "fc4h" : Bwd(S, Bwd(Bwd(Bwd(Bwd(P, Z1), Z2), Z3), Z4)) = fc4h
-        "bc1f" : Bwd(P, Q) = bc1f
-        "bc1g" : Fwd(Q, Z1) = bc1g
-        "bc1h" : Fwd(S, Fwd(P, Z1)) = bc1h
-        "bc2f" : Bwd(P, Q) = bc2f
-        "bc2g" : Fwd(Fwd(Q, Z1), Z2) = bc2g
-        "bc2h" : Fwd(S, Fwd(Fwd(P, Z1), Z2)) = bc2h
-        "bc3f" : Bwd(P, Q) = bc3f
-        "bc3g" : Fwd(Fwd(Fwd(Q, Z1), Z2), Z3) = bc3g
-        "bc3h" : Fwd(S, Fwd(Fwd(Fwd(P, Z1), Z2), Z3)) = bc3h
-        "bc4f" : Bwd(P, Q) = bc4f
-        "bc4g" : Fwd(Fwd(Fwd(Fwd(Q, Z1), Z2), Z3), Z4) = bc4g
-        "bc4h" : Fwd(S, Fwd(Fwd(Fwd(Fwd(P, Z1), Z2), Z3), Z4)) = bc4h
+        "x" : A = x
+        "y" : Bwd(S, A) = y
+        "z" : Fwd(S, A) = z
+        "fh1f" : Fwd(A, B) = fh1f
+        "fh1g" : Fwd(B, Z1) = fh1g
+        "fh1h" : Bwd(S, Fwd(A, Z1)) = fh1h
+        "fh2f" : Fwd(A, B) = fh2f
+        "fh2g" : Fwd(Fwd(B, Z1), Z2) = fh2g
+        "fh2h" : Bwd(S, Fwd(Fwd(A, Z1), Z2)) = fh2h
+        "fh3f" : Fwd(A, B) = fh3f
+        "fh3g" : Fwd(Fwd(Fwd(B, Z1), Z2), Z3) = fh3g
+        "fh3h" : Bwd(S, Fwd(Fwd(Fwd(A, Z1), Z2), Z3)) = fh3h
+        "fh4f" : Fwd(A, B) = fh4f
+        "fh4g" : Fwd(Fwd(Fwd(Fwd(B, Z1), Z2), Z3), Z4) = fh4g
+        "fh4h" : Bwd(S, Fwd(Fwd(Fwd(Fwd(A, Z1), Z2), Z3), Z4)) = fh4h
+        "bh1f" : Bwd(A, B) = bh1f
+        "bh1g" : Bwd(B, Z1) = bh1g
+        "bh1h" : Fwd(S, Bwd(A, Z1)) = bh1h
+        "bh2f" : Bwd(A, B) = bh2f
+        "bh2g" : Bwd(Bwd(B, Z1), Z2) = bh2g
+        "bh2h" : Fwd(S, Bwd(Bwd(A, Z1), Z2)) = bh2h
+        "bh3f" : Bwd(A, B) = bh3f
+        "bh3g" : Bwd(Bwd(Bwd(B, Z1), Z2), Z3) = bh3g
+        "bh3h" : Fwd(S, Bwd(Bwd(Bwd(A, Z1), Z2), Z3)) = bh3h
+        "bh4f" : Bwd(A, B) = bh4f
+        "bh4g" : Bwd(Bwd(Bwd(Bwd(B, Z1), Z2), Z3), Z4) = bh4g
+        "bh4h" : Fwd(S, Bwd(Bwd(Bwd(Bwd(A, Z1), Z2), Z3), Z4)) = bh4h
+        "fc1f" : Fwd(A, B) = fc1f
+        "fc1g" : Bwd(B, Z1) = fc1g
+        "fc1h" : Bwd(S, Bwd(A, Z1)) = fc1h
+        "fc2f" : Fwd(A, B) = fc2f
+        "fc2g" : Bwd(Bwd(B, Z1), Z2) = fc2g
+        "fc2h" : Bwd(S, Bwd(Bwd(A, Z1), Z2)) = fc2h
+        "fc3f" : Fwd(A, B) = fc3f
+        "fc3g" : Bwd(Bwd(Bwd(B, Z1), Z2), Z3) = fc3g
+        "fc3h" : Bwd(S, Bwd(Bwd(Bwd(A, Z1), Z2), Z3)) = fc3h
+        "fc4f" : Fwd(A, B) = fc4f
+        "fc4g" : Bwd(Bwd(Bwd(Bwd(B, Z1), Z2), Z3), Z4) = fc4g
+        "fc4h" : Bwd(S, Bwd(Bwd(Bwd(Bwd(A, Z1), Z2), Z3), Z4)) = fc4h
+        "bc1f" : Bwd(A, B) = bc1f
+        "bc1g" : Fwd(B, Z1) = bc1g
+        "bc1h" : Fwd(S, Fwd(A, Z1)) = bc1h
+        "bc2f" : Bwd(A, B) = bc2f
+        "bc2g" : Fwd(Fwd(B, Z1), Z2) = bc2g
+        "bc2h" : Fwd(S, Fwd(Fwd(A, Z1), Z2)) = bc2h
+        "bc3f" : Bwd(A, B) = bc3f
+        "bc3g" : Fwd(Fwd(Fwd(B, Z1), Z2), Z3) = bc3g
+        "bc3h" : Fwd(S, Fwd(Fwd(Fwd(A, Z1), Z2), Z3)) = bc3h
+        "bc4f" : Bwd(A, B) = bc4f
+        "bc4g" : Fwd(Fwd(Fwd(Fwd(B, Z1), Z2), Z3), Z4) = bc4g
+        "bc4h" : Fwd(S, Fwd(Fwd(Fwd(Fwd(A, Z1), Z2), Z3), Z4)) = bc4h
 
 program syntactic : Term -> Count
     let chart = parse(Syntactic, sentence)
@@ -158,17 +160,17 @@ test "no combinator joins words out of order" [numbers=float64] =
     expect combinators(sentence=["y", "x"]) == 0 within 1e-9
 
 test "application applies and an abstraction reduces" =
-    expect M.normal_meaning(s=Semantic.Item.quote(x=Semantic.span(0, 2, Semantic.S, Semantic.App(Semantic.Lam(Semantic.bound(1), Semantic.App(Semantic.bark, Semantic.Var(Semantic.bound(1)))), Semantic.mary)))) == D.Some(L.App(L.Const("bark", L.Unknown("bark")), L.Const("mary", L.Unknown("mary"))))
+    expect M.normal_meaning(s=Semantic.Item.quote(x=Semantic.span(0, 2, Semantic.S, Semantic.App(Semantic.Lam(Semantic.bound(0), Semantic.App(Semantic.bark, Semantic.Var(Semantic.bound(0)))), Semantic.mary)))) == D.Some(L.App(L.Const("bark", L.Unknown("bark")), L.Const("mary", L.Unknown("mary"))))
 
 test "composition of degree one and two is B and B squared" =
-    expect M.normal_meaning(s=Semantic.Item.quote(x=Semantic.App(Semantic.App(Semantic.Comp(Semantic.saw, Semantic.Fwd(Semantic.the, Semantic.N)), Semantic.cat), Semantic.mary))) == D.Some(L.App(L.App(L.Const("saw", L.Unknown("saw")), L.App(L.Const("the", L.Unknown("the")), L.Const("cat", L.Unknown("cat")))), L.Const("mary", L.Unknown("mary"))))
-    expect M.normal_meaning(s=Semantic.Item.quote(x=Semantic.App(Semantic.App(Semantic.Comp(Semantic.probably, Semantic.Fwd(Semantic.Fwd(Semantic.gave, Semantic.NP), Semantic.NP)), Semantic.rex), Semantic.cat))) == D.Some(L.App(L.Const("probably", L.Unknown("probably")), L.App(L.App(L.Const("gave", L.Unknown("gave")), L.Const("rex", L.Unknown("rex"))), L.Const("cat", L.Unknown("cat")))))
+    expect M.normal_meaning(s=Semantic.Item.quote(x=Semantic.App(Semantic.App(Semantic.Comp(1, Semantic.saw, Semantic.the), Semantic.cat), Semantic.mary))) == D.Some(L.App(L.App(L.Const("saw", L.Unknown("saw")), L.App(L.Const("the", L.Unknown("the")), L.Const("cat", L.Unknown("cat")))), L.Const("mary", L.Unknown("mary"))))
+    expect M.normal_meaning(s=Semantic.Item.quote(x=Semantic.App(Semantic.App(Semantic.Comp(2, Semantic.probably, Semantic.gave), Semantic.rex), Semantic.cat))) == D.Some(L.App(L.Const("probably", L.Unknown("probably")), L.App(L.App(L.Const("gave", L.Unknown("gave")), L.Const("rex", L.Unknown("rex"))), L.Const("cat", L.Unknown("cat")))))
 
 test "a raised argument applies the function it takes" =
-    expect M.normal_meaning(s=Semantic.Item.quote(x=Semantic.App(Semantic.Raise(Semantic.mary), Semantic.saw))) == D.Some(L.App(L.Const("saw", L.Unknown("saw")), L.Const("mary", L.Unknown("mary"))))
+    expect M.normal_meaning(s=Semantic.Item.quote(x=Semantic.App(Semantic.Lam(Semantic.bound(0), Semantic.App(Semantic.Var(Semantic.bound(0)), Semantic.mary)), Semantic.saw))) == D.Some(L.App(L.Const("saw", L.Unknown("saw")), L.Const("mary", L.Unknown("mary"))))
 
 test "an item's category forgets its meaning" =
-    expect M.sign_category(s=Semantic.Item.quote(x=Semantic.span(1, 3, Semantic.Fwd(Semantic.Bwd(Semantic.S, Semantic.NP), Semantic.N), Semantic.Comp(Semantic.saw, Semantic.Fwd(Semantic.the, Semantic.N))))) == D.Some(C.Over(C.Under(C.Atom("S"), C.Atom("NP")), C.Atom("N")))
+    expect M.sign_category(s=Semantic.Item.quote(x=Semantic.span(1, 3, Semantic.Fwd(Semantic.Bwd(Semantic.S, Semantic.NP), Semantic.N), Semantic.Comp(1, Semantic.saw, Semantic.the)))) == D.Some(C.Over(C.Under(C.Atom("S"), C.Atom("NP")), C.Atom("N")))
 
 test "forward harmonic composition of degree 1 derives the sentence" [numbers=float64] =
     expect combinators(sentence=["fh1f", "fh1g", "fh1h"]) == 1 within 1e-9
