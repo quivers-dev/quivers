@@ -163,6 +163,42 @@ def _arities(decl: DeductionDecl) -> dict[str, int]:
     return arities
 
 
+def open_atoms(decl: DeductionDecl) -> frozenset[str]:
+    """The atoms a deduction signature's rules never mention.
+
+    Nothing in the signature fixes such an atom's arity or the sorts of
+    its slots: each extension fixes them (`_instantiation`), and generic
+    code over the signature requires what its own uses fix.
+
+    Parameters
+    ----------
+    decl : DeductionDecl
+        A deduction signature's atoms, binders, and rules, as a deduction
+        with no lexicon.
+
+    Returns
+    -------
+    frozenset[str]
+        The atoms no rule writes, applied or bare.
+    """
+    mentioned: set[str] = set()
+
+    def visit(expr: ObjectExpr) -> None:
+        if isinstance(expr, TypeName):
+            mentioned.add(expr.name)
+        symbol = pattern_symbol(expr)
+        if symbol is None:
+            return
+        mentioned.add(symbol)
+        for argument in pattern_arguments(expr):
+            visit(argument)
+
+    for rule in decl.rules:
+        for pattern in (*rule.premises, rule.conclusion):
+            visit(pattern)
+    return frozenset(atom for atom in decl.atoms if atom not in mentioned)
+
+
 def slot_sorts(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
     """Each symbol of a deduction and the sorts of its slots.
 
@@ -1120,4 +1156,10 @@ def reify_cores(module: Module) -> Module:
     return module.with_(statements=tuple(statements), tests=(*module.tests, *laws))
 
 
-__all__ = ["ReificationError", "reify_cores", "slot_classes", "slot_sorts"]
+__all__ = [
+    "ReificationError",
+    "open_atoms",
+    "reify_cores",
+    "slot_classes",
+    "slot_sorts",
+]
