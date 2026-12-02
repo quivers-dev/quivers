@@ -45,7 +45,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprUnit,
     LetExprVar,
 )
-from quivers._values import HeldValue
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.dsl._row_elaboration import function_domain, match_static
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.entries import HostValue, entry_points, invoke_entry
@@ -104,7 +104,7 @@ _TYPE_CLASSES: tuple[type, ...] = get_args(TypeExpr.__value__)
 """The kernel classes a type is an instance of."""
 
 
-class HeldResult(dx.Model):
+class HeldResult(ValueModel):
     """A run's result as the machine holds it, with its type.
 
     Parameters
@@ -115,8 +115,8 @@ class HeldResult(dx.Model):
         Its type at the run's static arguments.
     """
 
-    value: HeldValue = dx.field(opaque=True)
-    type: TypeExpr = dx.field(opaque=True)
+    value: HeldValue = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
 class TermError(ValueError):

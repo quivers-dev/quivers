@@ -22,7 +22,7 @@ from fractions import Fraction
 import didactic.api as dx
 import torch
 
-from quivers._values import HeldValue
+from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.core.exact import RationalTensor
 from quivers.qiec.identifiers import ConstructorId
@@ -53,7 +53,7 @@ type Canonical = (
 """A test value in the form that compares structurally."""
 
 
-class Constructed(dx.Model):
+class Constructed(ValueModel):
     """A data value read structurally: a constructor and its fields.
 
     Parameters
@@ -65,7 +65,9 @@ class Constructed(dx.Model):
     """
 
     constructor: str
-    fields: tuple[Canonical, ...] = dx.field(opaque=True, default=())
+    fields: tuple[Canonical, ...] = dx.field(
+        opaque=True, default=(), extras=OPAQUE_BY_VALUE
+    )
 
 
 class UnreadableValue(TypeError):

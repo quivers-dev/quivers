@@ -34,6 +34,7 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.notation.rendering import shown_value
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.dsl import Compiler, CompileError, ParseError
@@ -746,7 +747,7 @@ def _binder_declarations(module: Module) -> tuple[QiecComputationDecl, ...]:
     )
 
 
-class CheckedModule(dx.Model):
+class CheckedModule(ValueModel):
     """A parsed module and its checked QIEC module, ready for its tests.
 
     Parameters
@@ -766,7 +767,7 @@ class CheckedModule(dx.Model):
 
     path: str
     parsed: Module
-    checked: QiecModule = dx.field(opaque=True)
+    checked: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     digest: str
 
     def binder_types(self, test: TestDecl) -> tuple[TypeExpr, ...]:

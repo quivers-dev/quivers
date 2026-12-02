@@ -50,6 +50,7 @@ import struct
 import sys
 from collections.abc import Callable, Hashable, Mapping
 from enum import Enum
+from fractions import Fraction
 from functools import cache
 from types import MappingProxyType
 from typing import Literal, Protocol, Self, cast
@@ -126,7 +127,16 @@ class _Marker(Enum):
     CHILD = "child"
 
 
-_SCALAR_TYPES: tuple[type, ...] = (str, bytes, bool, int, float, complex, type(None))
+_SCALAR_TYPES: tuple[type, ...] = (
+    str,
+    bytes,
+    bool,
+    int,
+    float,
+    complex,
+    Fraction,
+    type(None),
+)
 
 #: The exact types whose values are immutable and export no buffer, so a
 #: value of one is its own frozen form.
