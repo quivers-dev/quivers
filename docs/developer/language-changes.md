@@ -38,7 +38,7 @@ under many features.
    generation ([the module calculus](../semantics/module-calculus.md)), so the core, the
    reference machine, and every transpile target stay untouched. A change that needs a new core
    node states why elaboration cannot express it.
-2. **Composition by colimit, identity by origin.** Anything that combines theories, deductions,
+2. **Composition by [colimit](https://ncatlab.org/nlab/show/colimit), identity by origin.** Anything that combines theories, deductions,
    lexicons, signatures, or modules combines parts by the declarations that introduce them. Two
    things never merge because their names coincide; a clash is refused with both sources named.
 3. **Checks that reject.** A new check is validated by tests that show what it rejects. A check
