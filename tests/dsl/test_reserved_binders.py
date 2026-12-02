@@ -174,7 +174,21 @@ def test_the_name_unit_in_a_comment_or_another_word_is_not_a_binder() -> None:
     loads(source)
 
 
-@pytest.mark.parametrize("word", ("in", "Unit", "units", "Real", "FinSet", "Simplex"))
+@pytest.mark.parametrize(
+    "word",
+    (
+        "in",
+        "over",
+        "with",
+        "Fin",
+        "lacks",
+        "Unit",
+        "units",
+        "Real",
+        "FinSet",
+        "Simplex",
+    ),
+)
 def test_a_word_expressions_read_as_a_name_binds(word: str) -> None:
     source = _source("sample site", word)
     loads(source)
@@ -186,8 +200,8 @@ def _let_expression_keywords() -> frozenset[str]:
     Returns
     -------
     frozenset[str]
-        Every keyword reachable from ``_let_arith``, apart from those only
-        an object expression (a factor binder's index) reaches.
+        Every keyword reachable from ``_let_arith`` outside the syntax of
+        object expressions and type annotations.
     """
     rules = json.loads(_GRAMMAR.read_text())["rules"]
 
@@ -215,10 +229,12 @@ def _let_expression_keywords() -> frozenset[str]:
         walk(rules[start])
         return found
 
-    return frozenset(keywords("_let_arith", frozenset({"_object_expr"})))
+    return frozenset(
+        keywords("_let_arith", frozenset({"_object_expr", "_qiec_type_expr"}))
+    )
 
 
 def test_the_reserved_words_are_the_let_expression_keywords() -> None:
-    # `in` separates a factor's binders from its body; nowhere else in an
-    # expression is it a keyword, so a name `in` is read as a name.
-    assert _let_expression_keywords() - {"in"} == frozenset(RESERVED_LET_WORDS)
+    # These words are contextual inside their enclosing expression forms.
+    contextual = {"in", "over", "with"}
+    assert _let_expression_keywords() - contextual == frozenset(RESERVED_LET_WORDS)

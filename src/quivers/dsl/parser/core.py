@@ -38,12 +38,14 @@ RESERVED_LET_WORDS: dict[str, str] = {
     "false": "the Boolean literal false",
     "not": "Boolean negation",
     "factor": "the factor comprehension",
+    "case": "a case function",
+    "for": "a tabulation",
 }
 """The words a let expression reads as something other than a name.
 
 They are the unit value ``unit``, the Booleans ``true`` and ``false``,
-the negation ``not``, and the comprehension keyword ``factor``, each
-mapped to what it denotes. A binder spelled as one of them could never
+the negation ``not``, and the expression keywords ``factor``, ``case`` and
+``for``, each mapped to what it denotes. A binder spelled as one of them could never
 be referred to, since every later occurrence parses as the literal or
 the keyword, so a binder may not use them.
 """

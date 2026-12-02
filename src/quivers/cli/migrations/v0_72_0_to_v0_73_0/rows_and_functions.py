@@ -8,7 +8,7 @@ function types with an effect row ``A -> B !{e}``, the expressions
 ``case { l(x) => e }``, ``where`` blocks of local ``define``s after a
 computation's body, and the declaration ``record NAME {row}``.
 
-Hop kind: identity, with one cut.
+Hop kind: a reserved-name rewrite, with one cut.
 
 Probe: every released form that shares a token with the new rules parses
 at v0.72.0 and at HEAD to identical trees and passes through unchanged:
@@ -31,6 +31,8 @@ those token sequences.
 
 Keywords: ``record`` and ``where`` contextual (``keyword_collisions.py``:
 zero hits each; ``where`` was already a keyword of morphism ``define``);
+``case`` starts a case function in a value position, so earlier identifiers
+spelled ``case`` become ``case_``;
 ``Row`` contextual: the corpus names objects and axes ``Row``
 (``tests/transpile/fixtures/axes/matrix_kronecker.qvr``,
 ``docs/semantics/typing.md``), all outside the binder-kind position, and
@@ -53,6 +55,7 @@ from quivers.cli.migrations._features import (
     Feature,
     IdentityProbe,
     Keyword,
+    RewriteExample,
     refusal,
 )
 
@@ -194,7 +197,15 @@ FEATURE = Feature(
             replacement=_RENAME,
         ),
     ),
+    rewrites=(
+        RewriteExample(
+            name="case-binder",
+            source=b"define f(case : Real) : Real !{} =\n    return case\n",
+            expected=b"define f(case_ : Real) : Real !{} =\n    return case_\n",
+        ),
+    ),
     keywords=(
+        Keyword(word="case", policy="reserved", rename_to="case_"),
         Keyword(word="record", policy="contextual"),
         Keyword(word="where", policy="contextual"),
         Keyword(word="Row", policy="contextual"),
