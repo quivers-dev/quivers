@@ -185,12 +185,57 @@ A signature may derive classes for its item family `S.Item`, whose constructors 
 - has the inclusion `CCG.include.S : S.Item -> CCG.Item`;
 - derives each class the signature derives. A class derived through morphisms, a fold such as
   `Quote[Term via q]` ([deriving](meta-and-deriving.md)), is the copair of the deduction's own
-  `via` morphisms and the signature's, each clause renamed from the declaring origin
-  (`S.Fwd`, `Nominals.dog`) to the deduction's constructor (`CCG.Fwd`); the deduction's own
-  clause for a constructor is taken first;
+  `via` morphisms and the signature's, each clause renamed to the deduction's constructor
+  (`CCG.Fwd`); the deduction's own clause for a constructor is taken first;
 - has the generated property `quote of S.Item is natural along its inclusion into CCG.Item`,
   which states that the deduction's fold of an included core item is the core's fold of it,
   compared by the target's `eq`; `qvr test` runs it.
+
+Constructors are identified by origin, as composition identifies them, so a clause may name one
+through any part that reaches it: the signature declaring it, any included signature extending
+that one, or the signature or deduction whose fold the clause belongs to. With
+
+```qvr
+family Category : Type deriving (Eq)
+    constructor Atom : String -> Category
+    constructor Over : Category * Category -> Category
+    constructor Under : Category * Category -> Category
+
+meta define reified_quote : Morph !{} =
+    let s = MorphClause("Categorial.S", ValueCall("Atom", SeqCons(ValueString("S"), SeqNil)))
+    let fwd = MorphClause("Reified.Fwd", ValueCall("Over", SeqCons(ValueVar("arg0"), SeqCons(ValueVar("arg1"), SeqNil))))
+    let bwd = MorphClause("Reified.Bwd", ValueCall("Under", SeqCons(ValueVar("arg0"), SeqCons(ValueVar("arg1"), SeqNil))))
+    let span = MorphClause("Categorial.span", ValueVar("arg2"))
+    return Morph(SeqCons(s, SeqCons(fwd, SeqCons(bwd, SeqCons(span, SeqNil)))))
+
+deduction signature Categorial
+    atoms S, Fwd, Bwd, span
+
+deduction signature Reified deriving (Quote[Category via reified_quote])
+    extends Categorial
+
+object Word : FinSet 4
+
+meta define words_quote : Morph !{} =
+    let np = MorphClause("G.NP", ValueCall("Atom", SeqCons(ValueString("NP"), SeqNil)))
+    let kim = MorphClause("G.kim", ValueCall("Atom", SeqCons(ValueString("kim"), SeqNil)))
+    let sleeps = MorphClause("G.sleeps", ValueCall("Atom", SeqCons(ValueString("sleeps"), SeqNil)))
+    return Morph(SeqCons(np, SeqCons(kim, SeqCons(sleeps, SeqNil))))
+
+deduction G : Word -> Word [start=S, depth=3] deriving (Quote[Category via words_quote])
+    extends Reified
+    atoms NP, kim, sleeps
+    rule forward : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
+    rule backward : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X)
+    lexicon
+        "Kim" : NP = kim
+        "sleeps" : Bwd(S, NP) = sleeps
+```
+
+`reified_quote` names `S` and `span` through `Categorial` and the slashes through `Reified`; each
+spelling is the one constructor, and `G`, like any deduction extending `Reified` directly or
+through a signature that extends it, inherits every clause. A lexicon's atoms are reached through their
+lexicon module (`Nominals.dog`).
 
 A constructor no part gives a clause for is refused, naming it and the declaration that
 introduces it: `the fold Quote[Category] over CCG.Item has no algebra for constructor CCG.dog,
@@ -206,13 +251,18 @@ ones. A deduction that declares binders has `bound` among its constructors wheth
 entry uses one, so every extension of one signature has the same constructors.
 
 A fold's clauses read each slot at one type, so the item family is instantiated once for each
-sort assignment the extensions give `S`'s open slots. A signature with no open slot has the one
-family `S.Item`. Otherwise each assignment has its own family `S.at_<sorts>.Item`, the sorts of
-the open classes in order: `CCGCore.at_int.Item` for lexicalized extensions, whose `span`
-positions are `Int`, and `CCGCore.at_item.Item` for extensions taking their axioms as input. Each
-has its constructors (`CCGCore.at_int.span`) and the classes `S` derives; each extension includes
-its own instantiation and states its law along it, and extensions with one assignment share one
-family. A clause still names a core constructor `S.<atom>`, whatever the instantiation.
+sort assignment the extensions give `S`'s open slots. A slot is open when `S`'s rules leave its
+sort to the extension, and every slot of an atom `S`'s rules never apply is open, its arity
+included. A signature with nothing open has the one family `S.Item`. Otherwise each assignment
+has its own family `S.at_<sorts>.Item`: the sorts of the open classes in order, then each atom
+`S`'s rules never apply with the sorts of its slots. `CCGCore.at_int.Item` is the family for
+lexicalized extensions, whose `span` positions are `Int`, and `CCGCore.at_item.Item` for
+extensions taking their axioms as input; a `Categorial` with no rules is instantiated at
+`Categorial.at_Fwd_item_item_Bwd_item_item_span_int_int_item.Item` by a lexicalized extension.
+Each has its constructors (`CCGCore.at_int.span`) and the classes `S` derives; each extension
+includes its own instantiation and states its law along it, and extensions with one assignment
+share one family. A clause still names a core constructor through a part (`CCGCore.span`),
+whatever the instantiation.
 
 ## Classifying an extension
 

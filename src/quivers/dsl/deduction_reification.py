@@ -27,16 +27,22 @@ items ``bound(k)`` numbered canonically in binding order, so the item term
 algebra is first-order, alpha-equivalent terms are equal items, and the
 inclusion, which keeps every number, preserves binding.
 
-The slots ``S``'s rules leave open (`slot_classes`) take the sorts each
-extension gives them, and a fold's clauses read each slot at one type, so
-the item family is instantiated once per sort assignment: ``S.Item`` when
-``S`` has no open slot, else ``S.at_<sorts>.Item`` (``CCGCore.at_int.Item``
-for lexicalized extensions, ``CCGCore.at_item.Item`` for those taking
-axioms as input), each with its own constructors ``S.at_<sorts>.<atom>``
-and its own derived classes. Each extension includes, and states the law
-along, its own instantiation; extensions with one assignment share one.
-A clause names a core constructor as ``S.<atom>`` whatever the
-instantiation.
+The slots ``S``'s rules leave open (`slot_classes`), and the slots of an
+atom its rules never apply, take the sorts each extension gives them, and
+a fold's clauses read each slot at one type, so the item family is
+instantiated once per sort assignment: ``S.Item`` when ``S`` leaves
+nothing open, else ``S.at_<sorts>.Item`` (``CCGCore.at_int.Item`` for
+lexicalized extensions, ``CCGCore.at_item.Item`` for those taking axioms
+as input), each with its own constructors ``S.at_<sorts>.<atom>`` and its
+own derived classes. Each extension includes, and states the law along,
+its own instantiation; extensions with one assignment share one.
+
+Composition identifies a constructor by its origin, so a clause may name
+it through any part reaching it, whatever the instantiation: its
+declaring signature (``Categorial.S``), any included signature extending
+that one (``Reified.S`` for ``Reified extends Categorial``), or the
+signature or deduction whose fold the clause is for. Every spelling is
+the one constructor, in the core's fold and in each extension's copair.
 
 A core whose every constructor holds an item (``Fwd``, ``Bwd``, and ``span``
 with no atom) has no finite item, so its naturality law holds vacuously and
@@ -386,14 +392,56 @@ def _parse_statements(
 
 
 def _spellings(origin: str, symbol: str) -> tuple[str, ...]:
-    """The names a clause may give a constructor by.
+    """The names a clause may give a constructor through one part.
 
-    The constructor's member of its declaring part, as the flat program
-    names it and as the declaring module spells it.
+    The constructor's member of a part reaching it, as the flat program
+    names it and as the part's module spells it.
     """
     flat = member_name(origin, symbol)
     local = member_name(split_module(origin)[1], symbol)
     return (flat,) if local == flat else (flat, local)
+
+
+def _reaches(core: DeductionCore, symbol: str, binders: frozenset[str]) -> bool:
+    """Whether a signature's items include a constructor.
+
+    A signature reaches the atoms and binders it declares or extends, and
+    the bound-variable item when it reaches a binder.
+    """
+    if symbol == BOUND_SYMBOL:
+        return any(name in binders for name in core.symbols)
+    return symbol in core.symbols
+
+
+def _paths(
+    origins: tuple[str, ...], site: str, reaching: tuple[str, ...]
+) -> tuple[str, ...]:
+    """The parts a clause may name one constructor through.
+
+    Composition identifies a constructor by its origin, so every part that
+    reaches it names the same constructor: its declaring parts
+    (``origins``), the signature or deduction whose fold the clause is
+    for (``site``), and every included signature extending a declaring
+    part (``reaching``). A clause for ``S`` declared by ``Categorial`` may
+    thus say ``Categorial.S`` or, in a signature ``Reified extends
+    Categorial``, ``Reified.S``; both are the one constructor.
+
+    Parameters
+    ----------
+    origins : tuple[str, ...]
+        The parts declaring the constructor (every part declaring a binder,
+        for the bound-variable item).
+    site : str
+        The signature or deduction whose fold the clause belongs to.
+    reaching : tuple[str, ...]
+        The included signatures whose items include the constructor.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The parts, each once, declaring parts first.
+    """
+    return tuple(dict.fromkeys((*origins, site, *reaching)))
 
 
 def _instantiation(
@@ -404,10 +452,17 @@ def _instantiation(
     """The prefix of the core's item family as one extension instantiates it.
 
     The slots the core's own rules leave open (`slot_classes`) take the
-    sorts the extension gives them. A core with no open slot has one item
+    sorts the extension gives them, and so do the slots of an atom the
+    core's rules never apply: its arity is the extension's to fix, and
+    each of its slots is open. A core with nothing open has one item
     family, ``S.Item``; otherwise its instantiation at the sorts
-    ``s_0, s_1, ...`` of its open classes, in their order, is
-    ``S.at_s_0_s_1.Item``, so extensions that agree share one family and
+    ``s_0, s_1, ...`` of its open classes, in their order, followed for
+    each atom whose slots the core leaves open (in declaration order) by
+    its name and the sorts of those slots, is
+    ``S.at_s_0_s_1_..._a_t_0_t_1.Item``. A ``Categorial`` with no rules
+    declaring ``S, Fwd, Bwd, span`` is thus instantiated at
+    ``Categorial.at_Fwd_item_item_Bwd_item_item_span_int_int_item.Item`` by
+    a lexicalized extension. Extensions that agree share one family and
     extensions that differ get one each.
 
     Raises
@@ -429,22 +484,27 @@ def _instantiation(
         ),
     )
     assignment: dict[str, str] = {}
+    unconstrained: list[str] = []
     for symbol, classes in slot_classes(probe).items():
-        for given, required in zip(sorts.get(symbol, ()), classes, strict=False):
+        given = sorts.get(symbol, ())
+        for sort, required in zip(given, classes, strict=False):
             if required in ("int", "item"):
                 continue
-            if assignment.setdefault(required, given) != given:
+            if assignment.setdefault(required, sort) != sort:
                 raise ReificationError(
                     f"deduction {deduction.name} gives the slots of one open class "
                     f"of {core.name} different sorts",
                     deduction.line,
                     deduction.col,
                 )
-    if not assignment:
+        if len(given) > len(classes):
+            unconstrained.append("_".join((symbol, *given[len(classes) :])))
+    if not assignment and not unconstrained:
         return core.name
     ordered = sorted(assignment, key=lambda name: int(name.removeprefix("slot")))
     return member_name(
-        core.name, "at_" + "_".join(assignment[name] for name in ordered)
+        core.name,
+        "_".join(("at", *(assignment[name] for name in ordered), *unconstrained)),
     )
 
 
@@ -826,25 +886,35 @@ def reify_cores(module: Module) -> Module:
             )
             for symbol, origin in origins.items()
         }
-        renaming = {
-            spelled: member_name(deduction.name, symbol)
-            for symbol, origin in origins.items()
-            for spelled in _spellings(origin, symbol)
+        binders = frozenset(deduction.binders)
+        # Each constructor's declaring parts; the bound-variable item
+        # belongs to every part declaring a binder, and its description
+        # names the first.
+        declaring: dict[str, tuple[str, ...]] = {
+            symbol: (origin,) for symbol, origin in origins.items()
         }
         if deduction.binders:
-            # The bound-variable item belongs to every part declaring a
-            # binder; its description names the first.
-            binding = [origins[binder] for binder in deduction.binders]
+            binding = tuple(
+                dict.fromkeys(origins[binder] for binder in deduction.binders)
+            )
+            declaring[BOUND_SYMBOL] = binding
             own_constructors[member_name(deduction.name, BOUND_SYMBOL)] = (
                 own_constructors[member_name(deduction.name, deduction.binders[0])]
             )
-            renaming.update(
-                {
-                    spelled: member_name(deduction.name, BOUND_SYMBOL)
-                    for origin in (*binding, deduction.name)
-                    for spelled in _spellings(origin, BOUND_SYMBOL)
-                }
+        renaming = {
+            spelled: member_name(deduction.name, symbol)
+            for symbol, parts in declaring.items()
+            for part in _paths(
+                parts,
+                deduction.name,
+                tuple(
+                    core.name
+                    for core in deduction.cores
+                    if _reaches(core, symbol, binders)
+                ),
             )
+            for spelled in _spellings(part, symbol)
+        }
         derived = {_class_key(item): item for item in deduction.deriving}
         inherited: dict[str, list[str]] = {}
         prefixes: dict[str, str] = {}
@@ -869,15 +939,32 @@ def reify_cores(module: Module) -> Module:
             if known is None:
                 families[prefix] = (family, deduction.name)
                 generated.append(family)
+                below = tuple(
+                    part for part in deduction.cores if part.name in core.includes
+                )
                 core_constructors = {
-                    member_name(prefix, symbol): f"deduction signature {core.name}"
+                    member_name(prefix, symbol): (
+                        f"deduction signature {declaring[symbol][0]}"
+                    )
                     for symbol in _core_constructors(core, deduction)
                 }
                 core_renaming = {
                     spelled: member_name(prefix, symbol)
                     for symbol in _core_constructors(core, deduction)
                     for spelled in (
-                        *_spellings(core.name, symbol),
+                        *(
+                            spelled
+                            for part in _paths(
+                                declaring[symbol],
+                                core.name,
+                                tuple(
+                                    part.name
+                                    for part in below
+                                    if _reaches(part, symbol, binders)
+                                ),
+                            )
+                            for spelled in _spellings(part, symbol)
+                        ),
                         member_name(prefix, symbol),
                     )
                 }

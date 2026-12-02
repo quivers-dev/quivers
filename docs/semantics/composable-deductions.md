@@ -100,7 +100,8 @@ position, a slot an atom, an application, or a bound variable fills is an item, 
 extension, because in each extension one variable fills them all. A class with a fixed slot has
 that slot's sort; every other class is *open*, and its sort is a parameter of the signature that
 each extension instantiates: `span`'s positions are $\mathrm{Int}$ in a lexicalized extension and
-items in one that takes its axioms as input.
+items in one that takes its axioms as input. An atom $S$'s rules never apply has its arity and
+each of its slots open in the same way.
 
 Generic code over $S$ is typed against `Deduction extends S`. Its body is checked once, at an item
 family with $S$'s constructors, an abstract type for each open class, and one constructor $\star$
@@ -116,7 +117,10 @@ $\mathrm{fold}_q : \mathrm{Item} \to T$ the morphism's clauses induce, the uniqu
 morphism out of the item term algebra [@swierstra2008data; @hubers2023generic]. For an extension,
 section 1 gives the algebra on $T$ as a copair: the core's algebra $q_S$ on the constructors of
 $S$ and the extension's algebra $q_\rho$ on those of $\rho$, with the extension's own clause for a
-core constructor, if it gives one, taking precedence. A constructor that no part's algebra covers
+core constructor, if it gives one, taking precedence. A clause names its constructor through a
+part, and since the composite identifies a constructor by its origin (section 2), every part
+reaching it, whether the part declaring it or a signature extending that part, names the same
+constructor: the algebras are keyed by origin, never by the signature that derives the fold. A constructor that no part's algebra covers
 leaves the copair undefined and is refused.
 
 The core's fold is *natural* along the inclusion when
