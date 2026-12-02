@@ -229,6 +229,7 @@ commands that run entry points are:
 | `:runtime FILE.json` | load a provider configuration |
 | `:detach` | detach every runtime provider |
 | `:effects NAME` | show the declared and inferred effects |
+| `:browse index_maps` | list the module's declared index maps |
 | `:dump NAME --json` | print the declaration's syntax tree as JSON |
 
 The TUI status bar shows the active runtime and the last result. Every command and key binding is
@@ -257,7 +258,7 @@ The QVR language server (LSP) uses the compiler's typed source model. It provide
 - definitions, references, and renaming for symbols the QVR source declares, across the
   [modules](modules.md) below the workspace folders, with open buffers read over the files on
   disk;
-- nested document symbols for handler clauses, locals, calls, and program scopes;
+- nested document symbols for handler clauses, locals, calls, program scopes, and index maps with their clauses;
 - completion of operations, names, keywords, built-ins, and paths by context;
 - semantic tokens classified by the rules of the Pygments lexer; and
 - formatting through the QVR emitter.

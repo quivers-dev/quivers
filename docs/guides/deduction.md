@@ -1272,9 +1272,16 @@ categories. A lexical production gives its axiom a name with
 `#[entry=NAME]`. It may omit a logical form when its deduction has no
 logical-form slot. Distinct entries can share a word and a category.
 
-An interpretation selects the map with `[reindex=MAP]`. Its carrier can
-use the category image at the next index after the source proof indices,
-`x3` for a span without a logical form and `x4` for one with a form.
+An interpretation selects the map and can name its result with
+`[reindex=Sem, mapped=semantic_type]`. The name is in scope in the carrier
+type. `Expr(semantic_type)` gives each proof an expression whose type is
+the image of its CCG category under `Sem`. The same binding works whether
+the span carries a logical form or only a category.
+
+The original proof indices are also in scope. `x0` and `x1` are the endpoints,
+and `x2` is the category. If the span carries a logical form, it is `x3`.
+The mapped index also has a positional name, `x3` for category-only spans
+and `x4` for spans with a form.
 Each `axiom` clause names a lexical production. A lexical operation can
 take the word as a `String` or have no value parameters. Rule operations
 take the interpreted premises in order. The compiler instantiates their
@@ -1294,9 +1301,12 @@ source types to a single target representation. The
 [weighted CCG example](../reference/qvr/source/reindexed_question.qvr)
 uses one semantic operation per combinatory rule and distinguishes two
 weighted lexical readings of the same token. Its lexical operations
-build lambda terms in an indexed family. For instance,
-`Lam(App(Var(Here), Jo))` represents $\lambda p.\,p(\mathrm{Jo})$, with
-`Here` referring to the nearest binder. Both examples show the same
+build lambda terms from the [standard library](../reference/stdlib/syntax/typed_lambda.qvr.md).
+For instance, `Lam(App(Var(V0()), Const("Jo")))` represents
+$\lambda p.\,p(\mathrm{Jo})$. `V0()` stands for `Here`, the innermost binder.
+`V1()` and `V2()` abbreviate one and two applications of `There`, which
+can be repeated for any depth. The index on `Bound` records the type of
+the binder each reference selects. Both examples show the same
 [indexed fold](../developer/reindexed-proof-interpretations.md).
 
 #### Grouping proof meanings

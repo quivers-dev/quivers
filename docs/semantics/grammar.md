@@ -275,7 +275,8 @@ The compiler decides per deduction whether items carry LFs, by looking for a pat
 The axioms map an input to the weighted items that start the chart. They are given in one of three
 ways:
 
-- a `lexicon` block of entries `"word" : Cat = lf #[learnable]`, looked up by word;
+- a `lexicon` block of entries such as `"word" : Cat = lf #[learnable]` or
+  `"word" : Cat #[entry=word_entry]` for category-only span items, looked up by word;
 - `lexicon from "path.tsv"`, the same table read from a file, whose logical forms get the same
   tagging of constants, renaming of binders, and scope checks as inline entries;
 - the option `axioms = m`, naming a declared morphism from the input to weighted items.
@@ -543,6 +544,16 @@ weights in $p$. Grouping partitions the positive-weight proof occurrences.
 Summing over the keys thus recovers the total mass of the same goals in §9.4.
 A normalized query divides by that mass when it is positive.
 
+A [reindexed interpretation](../guides/deduction.md#reindexed-proof-interpretations)
+first maps the category index of each proof node using its declared `index map`.
+The original category remains in the proof type. The mapped category determines
+the index available to the carrier, so each $F_r$ is checked against the mapped
+premise and conclusion indices. For lexical leaves the entry name selects the
+axiom operation, including when several entries contribute the same chart item.
+Reindexing preserves the source proof tree and its weight. The
+[developer note](../developer/reindexed-proof-interpretations.md) states the fold
+and the relation between source and mapped indices.
+
 ## 10. Grammar of the program and composition forms {#10-program-fragment-integration}
 
 The forms below are written in EBNF after the tree-sitter grammar `grammars/qvr/grammar.js`, which is
@@ -589,6 +600,9 @@ deduction_binders   := 'binders' IDENT (',' IDENT)*
 deduction_rule      := 'rule' IDENT ':' [ premise_list ] ('|-' | '⊢')
                        conclusion [ '#[' pragma_entry (',' pragma_entry)* ']' ]
 # Rule pragma entries: learnable, bounded, parent = IDENT, weight = expr.
+lexicon_entry       := STRING ':' lexicon_category
+                       ( '=' expression [pragma_outer] | pragma_outer )
+# Omitting the logical form requires entry=IDENT and a category-only deduction.
 
 # Deduction options: semiring, start, depth, tolerance, max_iterations,
 # axioms, signature, encoder, normalize.
@@ -703,6 +717,9 @@ is abridged, and `grammars/qvr/grammar.js` is authoritative:
 
 ```ebnf
 index_decl        := 'index' IDENT '=' index_constructor ('|' index_constructor)*
+index_map_decl    := 'index' 'map' IDENT ':' index_sort '->' index_sort NEWLINE
+                     INDENT index_map_clause+ DEDENT
+index_map_clause  := IDENT ['(' IDENT (',' IDENT)* ')'] '=>' index_term NEWLINE
 static_telescope  := '[' qiec_static_binder (',' qiec_static_binder)* ']'
 qiec_static_binder := IDENT ':' ('Type' | 'Effect' | index_sort)
 index_telescope   := '(' qiec_index_binder (',' qiec_index_binder)* ')'
@@ -711,6 +728,11 @@ family_decl       := 'family' IDENT [static_telescope] [index_telescope]
                      ':' KIND constructor_decl+
 constructor_decl  := 'constructor' IDENT [static_telescope] ':'
                      [type ('*' type)* '->'] type
+
+reindexed_interpretation_decl
+                  := 'interpret' IDENT '[' 'reindex' '=' IDENT [',' 'mapped' '=' IDENT] ']' ':'
+                     IDENT '->' type NEWLINE INDENT interpretation_clause+ DEDENT
+interpretation_clause := ('rule' | 'axiom') IDENT '=' IDENT NEWLINE
 
 effect_decl       := 'effect' IDENT [static_telescope] operation_decl+
 operation_decl    := IDENT [static_telescope] ':' [type ('*' type)* '->'] type

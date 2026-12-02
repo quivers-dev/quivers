@@ -56,7 +56,7 @@ named in its row, with examples that compile.
 | --- | --- |
 | `deduction signature`, `deduction ... extends`, `rule` schemata and `rules` instantiations, generic code over extensions | [Composable deductions and rule schemata](composable-deductions.md) |
 | `lexicon`, `categories`, polymorphic entries, `template`, `lexical rule`, `refines` | [Lexicons: polymorphic entries, lexical rules, and refinements](lexical-entries.md) |
-| `index map`, named lexical entries, and `interpret [reindex=...]` | [Reindexed proof interpretations](../../guides/deduction.md#reindexed-proof-interpretations) |
+| `index map`, named lexical entries, and `interpret ... [reindex=..., mapped=...]` | [Reindexed proof interpretations](../../guides/deduction.md#reindexed-proof-interpretations) |
 | `semiring`, a deduction's semiring parameter `[S = I]` or `[S : T]` | [Semirings](semirings.md) |
 
 ### Modules and packages
@@ -67,6 +67,7 @@ named in its row, with examples that compile.
 | `signature`, `module`, functors and their application, `:`, `:>`, `with`, module parameters, `implicit module` | [Signatures, functors, and module parameters](signatures-and-functors.md) |
 | `hole`, `link`, `share`, and sites across instances | [Holes, linking, and sites](linking-and-sites.md) |
 | `qvr.toml`, lockfiles, versions, indexes, dependency lenses | [Packages, lockfiles, and versions](packages.md) |
+| `qvr hash`, `qvr cache`, declaration identities and incremental builds | [Content identity and reuse](../../semantics/content-identity.md) |
 | `experiment` with its data pins, inference method, seed, and sweeps | [Experiments](experiments.md) |
 | `.qvr.md` documents, `qvr example` fences, prose references, woven results | [Literate modules](literate-modules.md) |
 
@@ -82,6 +83,7 @@ named in its row, with examples that compile.
 | --- | --- |
 | `test`, `property`, `example`, exact evaluation, mutation runs | [Tests, properties, and examples](testing.md) |
 | typed holes `?name`, goals, runs around holes | [Typed holes](typed-holes.md) |
+| `qvr migrate`, grammar revision paths, and migrations of Markdown fences | [Migrating QVR source](../../guides/migration.md) |
 | entry points, runtime providers, [execution traces](../../guides/inference-foundations.md#trace-and-sample-sites), the language server, targets | [Execution and tooling](execution-and-tooling.md) |
 
 The production rules of the grammar are summarized in the

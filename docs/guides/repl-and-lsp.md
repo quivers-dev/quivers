@@ -152,7 +152,7 @@ The right-hand `Tree` widget groups bindings by namespace:
 - `spaces`, every `object` declaration of a continuous type;
 - `morphisms` and `programs`, every `morphism`, `program`, and `define`;
 - `rules`, the `rule` declarations;
-- `indices`, `families`, `constructors`, `effects`, `operations`, `instances`,
+- `indices`, `index maps`, `families`, `constructors`, `effects`, `operations`, `instances`,
   `handlers`, and `computations`, the declarations of the Quivers Indexed Effect Core
   (QIEC), the typed core language of QVR, with compact signatures.
 

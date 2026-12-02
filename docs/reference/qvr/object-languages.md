@@ -43,6 +43,27 @@ kind `object`, `data` (with an optional vocabulary `[vocab=["a", "b"]]`), or `in
 Terms of a syntax may also be written in user notation, `[| λx. x |]`, with binders by name; see
 [Notation and quotation](notation.md).
 
+Use `syntax` when you want named binders in source and a separate typing `judgment`.
+For an intrinsically typed representation, an indexed family can encode the typing
+rules in its constructors. The [weighted CCG example](source/reindexed_question.qvr)
+uses [`std.syntax.typed_lambda`](../stdlib/syntax/typed_lambda.qvr.md). Its family
+`Bound(g, t)` selects a binder of type `t` in context `g`. `Here` and `There`
+are defined once for all variables. Each `Lam` extends the context, and repeated
+`There` steps reach any enclosing binder. QVR infers their static arguments from
+the surrounding term.
+
+<!-- compile: qiec -->
+```qvr
+import std.syntax.typed_lambda as L
+open L
+
+define first() : Term(Empty, Arr(Base, Arr(Next(Base), Base))) !{} =
+    return Lam(Lam(Var(V1())))
+```
+
+This builds $\lambda x.\,\lambda y.\,x$. The type of `x` is `Base`, and the
+type of the skipped binder `y` is `Next(Base)`.
+
 ## The families of a syntax
 
 Each object sort `S` of a syntax `Σ` is a checked family `Σ.S` whose constructors are the syntax's
@@ -182,6 +203,10 @@ declaration can start, so each can still name a program, a parameter, or an atom
 The compiled judgment is `Program.judgments[name]`, a
 [`JudgmentSystem`][quivers.structural.theories.judgments.JudgmentSystem] with `solve`, `infer`, and `chart`
 ([Judgments](../../semantics/judgments.md)).
+
+The standard library defines unannotated lambda terms in
+[`std.syntax.lambda`](../stdlib/syntax/lambda.qvr.md) and their separate
+Curry-style typing judgment in [`std.syntax.types`](../stdlib/syntax/types.qvr.md).
 
 ## Deduction binders
 

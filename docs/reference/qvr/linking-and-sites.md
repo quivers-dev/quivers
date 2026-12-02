@@ -85,6 +85,9 @@ A caller can link holes too: [`load_graph`][quivers.dsl.modules.load_graph] and 
 entry points take `links={"Worlds": "worlds.boolean"}`, which a package manifest or an experiment
 supplies. Links from statements and from the caller are one set.
 
+Modules with holes can be used as mixins. A module can provide definitions for
+other modules and import definitions that the package will link later.
+
 The filler must match the hole's signature. A missing item is refused at link time and a mistyped
 one by the checking program, each naming the item (`signature-mismatch`). Linking a path that is
 no hole is refused with the package's holes (`link-unknown-hole`), as is a filler that is itself a

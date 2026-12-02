@@ -109,6 +109,9 @@ lexicon holds terms of the syntax. At compile time each lexical entry's logical 
 closed term and typed in the empty context. An entry whose logical form has no derivation fails
 `qvr check` at the entry, with the constraint that could not be solved, so an ill-typed lexical entry
 is rejected before any sentence is parsed.
+This check requires an explicit logical form for each entry. A named entry in a category-only
+deduction can omit its form when a [proof interpretation](../guides/deduction.md#reindexed-proof-interpretations)
+builds its meaning separately.
 
 ## 6. Guarantees and limits
 

@@ -18,6 +18,7 @@ refusal is reported at check time with code `qiec-lexicon`.
 | `coord[X]` | an entry's meaning | the meaning the meta computation `coord` synthesizes from the semantic type of `X` |
 | `template noun(p) : N = Lam(x, App(p, x))` | body line | entries `"dog" : noun = dog` take `N` and `Lam(x, App(dog, x))` |
 | `#[shared = F]` | an entry or a template | the entry reads the learned weight family `F` |
+| `"jo" : Cat #[entry=jo_word]` | lexicon entry | name the lexical production for a proof interpretation |
 | `lexical rule r : span(I, J, NP, x) \|- span(I, J, C, M)` | body line | a unary rule over lexical items |
 | `refines Base` | body line | the deduction refines `Base` |
 | `atoms NP[num : Num]`, `NP[sg]`, `NP[n]` | atoms line, categories | an atom with a feature over the set `Num` |
@@ -25,6 +26,21 @@ refusal is reported at check time with code `qiec-lexicon`.
 The words `categories`, `semantics`, `template`, `lexical`, and `refines` are keywords only at the
 start of a deduction body line, so each can still name an atom, a rule, or a program. A category
 variable is bound by the token `∀`.
+
+## Named entries in proof interpretations
+
+Give a lexical production a name with `#[entry=NAME]` when a
+[reindexed interpretation](../../guides/deduction.md#reindexed-proof-interpretations)
+assigns its value. The clause `axiom jo_word = jo_meaning` attaches `jo_meaning` to
+the production named `jo_word`. Each named production in an interpreted deduction
+has a distinct name, even when two productions have the same word and category.
+Their derivations and weights remain distinct in the proof rows.
+
+For `span(I, J, Cat)`, omit the entry's `= form` when it has an `entry` name.
+For `span(I, J, Cat, Form)`, provide `= form` as well. The name selects the
+handler and the form fills the chart item's fourth argument. The compiler checks
+the lexical handler's result at the image of `Cat` under the interpretation's
+index map. A handler can be nullary or take the matched word as a `String`.
 
 ## Category sets
 

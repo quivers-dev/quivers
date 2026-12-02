@@ -89,6 +89,12 @@ generates an ordinary checked computation. Its type takes a proof at the
 deduction's indices and returns the declared carrier. Its effect row follows
 from the operations assigned to the proof constructors.
 
+A [reindexed interpretation](../../guides/deduction.md#reindexed-proof-interpretations)
+also generates its own proof rows. If the interpretation is named `meaning`,
+the family is `meaning.Proofs` and its constructors are `meaning.proof_end` and
+`meaning.proof_entry`. Each entry carries the source proof indices, the mapped
+category index, the proof, its weight, and the remaining rows.
+
 The [weighted deduction guide](../../guides/deduction.md) and the
 [parsing tutorial](../../tutorials/qvr/11-parsing-and-search.md) build deductions step by step.
 
