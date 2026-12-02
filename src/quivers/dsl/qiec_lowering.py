@@ -4752,32 +4752,6 @@ class _Elaborator(
             code="qiec-primitive",
         )
 
-    def _indexed_collection_item(
-        self,
-        source: surface.LetExprNode,
-        index: surface.LetExprNode,
-    ) -> surface.LetExprIndex:
-        """Build the source expression selecting one leading-axis item.
-
-        Parameters
-        ----------
-        source : surface.LetExprNode
-            Source collection expression.
-        index : surface.LetExprNode
-            Leading-axis index expression.
-
-        Returns
-        -------
-        surface.LetExprIndex
-            Selection preserving the source expression location.
-        """
-        return surface.LetExprIndex(
-            array=source,
-            indices=(index,),
-            line=getattr(source, "line", 0),
-            col=getattr(source, "col", 0),
-        )
-
     def _fresh_collection_index(
         self,
         context: CheckContext,
@@ -4950,13 +4924,16 @@ class _Elaborator(
                 name=shared.name, line=authored.line, col=authored.col
             )
         index = Local(name=self._fresh_collection_index(outer, path), type=INT)
-        indexed = self._indexed_collection_item(
+        indexed = self._collection_item(
             source_expr,
+            source_type,
             surface.LetExprVar(
                 name=index.name,
                 line=authored.line,
                 col=authored.col,
             ),
+            Var(local=index),
+            outer,
         )
         body_expr = substitute_let_expr(function.body, {function.param: indexed})
         body_context = outer.extend(index)
@@ -5223,14 +5200,17 @@ class _Elaborator(
         item_type: TypeExpr | None = None
         result: Value | None = None
         for position in range(count):
-            item_expr = self._indexed_collection_item(
+            item_expr = self._collection_item(
                 source_expr,
+                source_type,
                 surface.LetExprLiteral(
                     value=float(position),
                     integral=True,
                     line=authored.line,
                     col=authored.col,
                 ),
+                LiteralValue(value=position, type=INT),
+                base,
             )
             item = self._lower_value(
                 item_expr, scope, base, static_bindings, (*path, "items", position)
@@ -8192,14 +8172,17 @@ class _Elaborator(
             )
         occupied = {local.name for local in context.locals}
         for position in range(count):
-            item = self._indexed_collection_item(
+            item = self._collection_item(
                 source_expr,
+                source_type,
                 surface.LetExprLiteral(
                     value=float(position),
                     integral=True,
                     line=authored.line,
                     col=authored.col,
                 ),
+                LiteralValue(value=position, type=INT),
+                context,
             )
             applied = substitute_let_expr(function.body, {function.param: item})
             assert isinstance(applied, surface.LetExprCall)

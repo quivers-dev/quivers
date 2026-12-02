@@ -125,18 +125,22 @@ _INDEX_TERMS = (IndexVariable, IndexLiteral, IndexConstructor, IndexSum, ShapeIn
 
 
 class _AxisBinding(QiecModel):
-    """A tabulation or reduction binder ranging over a named axis.
+    """A binder ranging over a named axis.
+
+    A tabulation or reduction binds each element of its axis in turn, and a
+    collection operation reads each item along a tensor's leading axis.
 
     Parameters
     ----------
     dimension
         The axis it ranges over.
     ordinal
-        The ``Int`` local holding the binder's position on the axis.
+        The ``Int`` holding the binder's position on the axis: a local, or
+        a literal position for an item a collection operation unrolls.
     """
 
     dimension: AxisExtent = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    ordinal: Local = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    ordinal: Var | LiteralValue = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
 def _contains_var(value: object, name: str) -> bool:
@@ -580,6 +584,61 @@ class _AxisElaboration:
             for field in constructor_field_types(family, constructor, axis):
                 self._declare_enumerated_families(field, visiting | {family.name})
 
+    def _collection_item(
+        self: _Elaborator,
+        source: surface.LetExprNode,
+        source_type: TypeExpr,
+        index: surface.LetExprNode,
+        position: Var | LiteralValue,
+        context: CheckContext,
+    ) -> surface.LetExprIndex:
+        """Select one item along a tensor's leading axis.
+
+        A collection operation runs along its source's leading axis in
+        order. A positional axis is selected by the ``Int`` index; a named
+        axis is selected by a binder ranging over it, positioned at that
+        index, as a tabulation's binder is.
+
+        Parameters
+        ----------
+        source : surface.LetExprNode
+            The source tensor, a variable or a literal.
+        source_type : TypeExpr
+            Its type.
+        index : surface.LetExprNode
+            The ``Int`` position, as source.
+        position : Var | LiteralValue
+            The same position, lowered.
+        context : CheckContext
+            Value bindings in scope.
+
+        Returns
+        -------
+        surface.LetExprIndex
+            The selection, at the source's location.
+        """
+        split = tensor_shape(source_type)
+        leading = split[1][0] if split is not None and split[1] else None
+        selector = index
+        if isinstance(leading, AxisExtent):
+            # The binder's name is unique across the module, so it stays
+            # registered for every later lowering of the item.
+            binder = self._shared_local("collection_item", INT, context)
+            self._axis_binders[binder.name] = _AxisBinding(
+                dimension=leading, ordinal=position
+            )
+            selector = surface.LetExprVar(
+                name=binder.name,
+                line=getattr(index, "line", 0),
+                col=getattr(index, "col", 0),
+            )
+        return surface.LetExprIndex(
+            array=source,
+            indices=(selector,),
+            line=getattr(source, "line", 0),
+            col=getattr(source, "col", 0),
+        )
+
     # -----------------------------------------------------------------
     # values
     # -----------------------------------------------------------------
@@ -718,7 +777,7 @@ class _AxisElaboration:
                 name=fresh.name, line=binder.line, col=binder.col
             )
             self._axis_binders[fresh.name] = _AxisBinding(
-                dimension=dimension, ordinal=index
+                dimension=dimension, ordinal=Var(local=index)
             )
             added.append(fresh.name)
             if not isinstance(dimension.axis, UserIndexSort):
@@ -1071,7 +1130,7 @@ class _AxisElaboration:
                 )
             return self._primitive(
                 primitive,
-                (Var(local=bindings[0].ordinal), Var(local=bindings[1].ordinal)),
+                (bindings[0].ordinal, bindings[1].ordinal),
                 authored,
                 path,
             )
@@ -1081,9 +1140,7 @@ class _AxisElaboration:
         position = self._element_position(
             binder.dimension, other, scope, context, static_bindings, path
         )
-        return self._primitive(
-            primitive, (Var(local=binder.ordinal), position), authored, path
-        )
+        return self._primitive(primitive, (binder.ordinal, position), authored, path)
 
     def _element_position(
         self: _Elaborator,
@@ -1313,7 +1370,7 @@ class _AxisElaboration:
             if binding is not None:
                 for position in free:
                     if dimensions[position] == binding.dimension:
-                        return position, Var(local=binding.ordinal)
+                        return position, binding.ordinal
                 self._fail(
                     index,
                     f"{render_axis(binding.dimension.axis)} is not a free axis of "
