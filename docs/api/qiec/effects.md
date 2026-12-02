@@ -2148,33 +2148,47 @@ assert (eliminated.answer_additions, eliminated.actions) == (12, 12)
 ### Bounded weighted totals in QVR
 
 A stateless `resumes omega` operation clause can write a weighted
-sum with a list of 2 to 32 responses. Over Boolean answers, with exclusive or as `plus` and
-conjunction as `act`:
+sum with a list of 2 to 32 responses. The
+[checked example](../../examples/qiec/bounded-weighted-total.qvr) weights
+pairs of Boolean answers by Boolean scalars, with coordinatewise exclusive
+or as `plus` and, as `act`, a weight that keeps a pair when it is true and
+zeroes it when it is false:
 
 ```qvr
-define plus(u : Bool, v : Bool) : Bool !{} =
-    if u then
-        if v then
+define xor_bit(a : Bool, b : Bool) : Bool !{} =
+    if a then
+        if b then
             return false
         else
             return true
     else
-        return v
+        return b
 
-define act(weight : Bool, v : Bool) : Bool !{} =
+define plus(u : (Bool * Bool), v : (Bool * Bool)) : (Bool * Bool) !{} =
+    let a <- xor_bit(u[0], v[0])
+    let b <- xor_bit(u[1], v[1])
+    return (a, b)
+
+define act(weight : Bool, v : (Bool * Bool)) : (Bool * Bool) !{} =
     if weight then
         return v
     else
-        return false
+        return (false, false)
 
-effect Branches
+effect WeightedBranches
     pick : Bool * Bool * Bool -> Bool
 
-instance choices : Branches
+instance choices : WeightedBranches
 
-handler fold for Branches : Bool -> Bool [coverage=total]
+handler fold for WeightedBranches : (Bool * Bool) -> (Bool * Bool) [coverage=total]
     pick(w0 : Bool, w1 : Bool, w2 : Bool) resumes omega =>
         resume [false, true, true] using (plus, act)
+
+define weighted(include : Bool) : (Bool * Bool) !{} =
+    handle choices with fold in
+        let x <- perform choices.pick(true, true, include)
+        let y <- perform choices.pick(x, false, include)
+        return (x, y)
 ```
 
 The clause pairs the operation's weights in declaration order with
@@ -2193,11 +2207,9 @@ its resumption. At width $n$ the checked body has $n$ resumes, $n$
 action calls and $n-1$ addition calls, with the same ordinary kernel
 terms as an explicitly expanded handler.
 
-The [checked example](../../examples/qiec/bounded-weighted-total.qvr)
-uses Boolean scalar weights and two Boolean answer coordinates. Each
-request resumes with `false` once and `true` twice. The final weight
-is zero when `include` is false. Both native runs still issue four
-requests and make twelve shots.
+In `weighted`, each request resumes with `false` once and `true` twice,
+and the final weight is zero when `include` is false. Both native runs
+still issue four requests and make twelve shots.
 
 <!-- python: run -->
 ```python
