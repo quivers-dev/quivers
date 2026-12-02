@@ -92,17 +92,28 @@ def test_textmate_recognizes_index_maps_and_reindexed_interpretations() -> None:
 
     interpretation = repository["interpretation-declaration"]
     start = re.match(
-        interpretation["begin"], "export interpret meaning [reindex=L.Sem] : G -> Ty"
+        interpretation["begin"],
+        "export interpret meaning [reindex=L.Sem, mapped=semantic_type] : G -> Expr(semantic_type)",
     )
     assert start is not None and start.groups()[1:] == (
         "export",
         "interpret",
         "meaning",
     )
-    reindex = repository["interpretation-options"]["patterns"][0]
+    options = repository["interpretation-options"]
+    assert re.match(options["begin"], "[reindex=L.Sem, mapped=semantic_type]")
+    assert re.match(options["begin"], "[mapped=semantic_type, reindex=L.Sem]")
+    assert re.match(options["begin"], "[mapped]") is None
+    reindex, mapped = options["patterns"][:2]
     option = re.match(reindex["match"], "reindex = L.Sem")
     assert option is not None and option.groups() == ("reindex", "=", "L.Sem")
     assert reindex["captures"]["3"]["name"] == "entity.name.function.qvr"
+    option = re.match(mapped["match"], "mapped = semantic_type")
+    assert option is not None and option.groups() == ("mapped", "=", "semantic_type")
+    assert mapped["captures"]["3"]["name"] == "variable.parameter.qvr"
+    variables = repository["identifier"]["patterns"][1]
+    assert re.fullmatch(variables["match"], "semantic_type")
+    assert variables["name"] == "variable.other.qvr"
     assignment = repository["interpretation-clause"]
     axiom = re.match(assignment["match"], "    axiom jo_word = jo_meaning")
     assert axiom is not None and axiom.group(2) == "jo_word"
@@ -131,9 +142,11 @@ export index map Sem : G.Term -> Ty
     Fwd(result, argument) => Arr(argument, result)
 lexicon Names for S
     "jo" : NP #[entry=jo_word, learnable]
-interpret meaning [reindex=Sem] : G -> Ty
+interpret meaning [reindex=Sem, mapped=semantic_type] : G -> Expr(semantic_type)
     axiom jo_word = jo_meaning
     rule apply = apply_right
+define identity(mapped : Int) : Int !{} =
+    return mapped
 """
     parser, language, _ = _load_parser()
     tree = parser.parse(source)
@@ -148,6 +161,18 @@ interpret meaning [reindex=Sem] : G -> Ty
         for node in nodes
     }
     assert (0, b"map", "keyword") not in roles
+    assert (9, b"mapped", "attribute") not in roles
+    assert (10, b"mapped", "attribute") not in roles
+    interpretation = source.splitlines()[6]
+    assert {
+        (node.start_point.column, role)
+        for role, nodes in captures.items()
+        for node in nodes
+        if node.start_point.row == 6 and node.text == b"semantic_type"
+    } == {
+        (interpretation.index(b"semantic_type"), "variable.parameter"),
+        (interpretation.rindex(b"semantic_type"), "variable"),
+    }
     assert {
         (0, b"map", "type"),
         (1, b"map", "keyword"),
@@ -166,6 +191,7 @@ interpret meaning [reindex=Sem] : G -> Ty
         (5, b"jo_word", "label"),
         (6, b"reindex", "attribute"),
         (6, b"Sem", "function"),
+        (6, b"mapped", "attribute"),
         (7, b"jo_word", "constructor"),
         (7, b"jo_meaning", "function.call"),
         (8, b"apply", "constructor"),

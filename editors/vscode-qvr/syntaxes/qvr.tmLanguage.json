@@ -474,7 +474,7 @@
       ]
     },
     "interpretation-options": {
-      "begin": "\\[(?=[ \\t]*(?:reindex\\b|$))",
+      "begin": "\\[(?=[ \\t]*(?:(?:reindex|mapped)[ \\t]*=|$))",
       "end": "\\]",
       "patterns": [
         {
@@ -488,6 +488,20 @@
             },
             "3": {
               "name": "entity.name.function.qvr"
+            }
+          }
+        },
+        {
+          "match": "\\b(mapped)[ \\t]*(=)[ \\t]*([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "variable.parameter.qvr"
+            },
+            "2": {
+              "name": "keyword.operator.qvr"
+            },
+            "3": {
+              "name": "variable.parameter.qvr"
             }
           }
         },

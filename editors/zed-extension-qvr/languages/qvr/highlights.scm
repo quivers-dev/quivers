@@ -592,6 +592,9 @@
 ((interpretation_decl options: (option_block
    (option_entry key: (identifier) @attribute value: (identifier) @function)))
   (#eq? @attribute "reindex"))
+((interpretation_decl options: (option_block
+   (option_entry key: (identifier) @attribute value: (identifier) @variable.parameter)))
+  (#eq? @attribute "mapped"))
 (interpretation_clause constructor: (identifier) @constructor)
 (interpretation_clause operation: (identifier) @function.call)
 (qiec_call_computation callee: (identifier) @function.call)
