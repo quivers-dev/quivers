@@ -12,6 +12,7 @@ import argparse
 import json
 from pathlib import Path
 
+import didactic.api as dx
 import pytest
 
 from quivers.cli.doc import main as doc_main
@@ -34,6 +35,7 @@ from quivers.dsl.modules import (
     interpret_source,
     source_module,
 )
+from quivers.dsl.ast_nodes import LetExprMethodCall, LetExprVar, Module
 from quivers.dsl.parser import ParseError
 from quivers.dsl.qiec_lowering import declared_families, lower_qvr_to_qiec
 from quivers.qiec import entry_points, invoke_entry
@@ -660,3 +662,67 @@ def test_flat_lowering_locates_a_diagnostic_in_an_imported_module() -> None:
     assert raised.value.file != "root.qvr"
     assert "lib" in raised.value.file
     assert raised.value.line == 3
+
+
+DECODER = """\
+syntax LF
+    sorts
+        Term : object [dim=8]
+        Name : data [dim=8, vocab=["dog", "cat"]]
+    constructors
+        Const : Name -> Term
+        App : Term, Term -> Term
+
+encoder C : LF
+
+export decoder D : LF [depth=3]
+    body |-> recursive
+
+export loss reconstruction [weight=1.0, on=decoder(D)]
+    -D.log_prob(term, C(term))
+"""
+
+
+def _method_calls(module: Module) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    pending: list[dx.Model | tuple] = list(module.statements)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, tuple):
+            pending.extend(node)
+            continue
+        if not isinstance(node, dx.Model):
+            continue
+        if isinstance(node, LetExprMethodCall) and isinstance(
+            node.receiver, LetExprVar
+        ):
+            found.append((node.receiver.name, node.method))
+        pending.extend(getattr(node, name) for name in type(node).__field_specs__)
+    return sorted(found)
+
+
+@pytest.mark.parametrize(
+    "read",
+    [parse, lambda source: interpret_source(source).module],
+    ids=["file", "graph"],
+)
+def test_a_decoder_method_is_a_method_call_and_its_members_are_names(read) -> None:
+    module = read(
+        DECODER + "\nobject Code : Real 8\nobject Out : Real 1\n\n"
+        "program score_term : Code -> Out\n"
+        "    score s = D.log_prob(t, x)\n"
+        "    return s\n"
+    )
+    assert _method_calls(module) == [("D", "log_prob"), ("D", "log_prob")]
+
+
+def test_an_imported_decoder_method_is_a_method_call_on_its_flat_name() -> None:
+    flat = interpret_source(
+        "import lf\n\nobject Code : Real 8\nobject Out : Real 1\n\n"
+        "program score_term : Code -> Out\n"
+        "    score s = lf.D.log_prob(t, x)\n"
+        "    return s\n",
+        loader=MappingLoader({"lf": DECODER}),
+    )
+    calls = _method_calls(flat.module)
+    assert ("lf:D", "log_prob") in calls
