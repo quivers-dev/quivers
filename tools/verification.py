@@ -761,8 +761,8 @@ def matrix(suite: Suite, parts: Iterable[Part]) -> list[dict[str, str]]:
     Returns
     -------
     list[dict[str, str]]
-        One entry per job: its name, a name usable in a file, the tools and
-        the images it needs.
+        One entry per job with test files: its name, a name usable in a
+        file, the tools and the images it needs.
     """
     return [
         {
@@ -773,6 +773,7 @@ def matrix(suite: Suite, parts: Iterable[Part]) -> list[dict[str, str]]:
         }
         for part in parts
         for index in range(1, part.jobs + 1)
+        if suite.files_of(part, index)
     ]
 
 
@@ -825,11 +826,14 @@ def run(suite: Suite, name: str, arguments: Sequence[str]) -> int:
         pytest's exit code.
     """
     part, index = find_job(suite, name)
+    files = suite.files_of(part, index)
+    if not files:
+        sys.exit(f"{name}: no test files assigned")
     command = [
         sys.executable,
         "-m",
         "pytest",
-        *suite.files_of(part, index),
+        *files,
         # The plugin keeps the job's tests; a marker expression would hide the
         # others from the report of what was collected.
         *("-m", ""),
@@ -838,7 +842,7 @@ def run(suite: Suite, name: str, arguments: Sequence[str]) -> int:
         *("-q", "-rsxX", "--durations", "15"),
         *arguments,
     ]
-    print(f"{name}: {len(suite.files_of(part, index))} test files", flush=True)
+    print(f"{name}: {len(files)} test files", flush=True)
     return subprocess.run(command, cwd=ROOT, check=False).returncode
 
 

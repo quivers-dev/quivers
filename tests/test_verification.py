@@ -180,6 +180,28 @@ def test_the_partition_is_total_whatever_is_recorded(jobs: int, recorded: bool) 
     assert coverage(suite, _reports(suite), _jobs(suite)) == []
 
 
+def test_the_plan_omits_jobs_that_have_no_test_files() -> None:
+    suite = _suite(
+        gate=[
+            {
+                "name": "single file",
+                "marker": "slow",
+                "tests": ["tests/test_slow.py"],
+                "jobs": 2,
+            }
+        ]
+    )
+    part = suite.parts["single file"]
+    index = suite.job_of(part.name, "tests/test_slow.py")
+    empty_job = job_name(part, 3 - index)
+
+    assert [job["name"] for job in verification.matrix(suite, [part])] == [
+        job_name(part, index)
+    ]
+    with pytest.raises(SystemExit, match="no test files assigned"):
+        verification.run(suite, empty_job, ())
+
+
 def test_the_declared_partition_of_this_repository_is_total() -> None:
     suite = Suite.load()
     for path in suite.test_files:
@@ -362,17 +384,18 @@ def test_a_skip_for_a_declared_reason_is_covered() -> None:
     assert coverage(suite, reports, _jobs(suite)) == []
 
 
-def test_the_plan_names_every_job_and_leaves_out_only_unselected_gates() -> None:
+def test_the_plan_names_jobs_with_files_in_the_selected_gates() -> None:
     suite = _suite()
     everything = plan(suite, None)
-    assert sorted(verification.json.loads(everything["jobs"])) == sorted(_jobs(suite))
+    with_files = sorted(report["job"] for report in _reports(suite) if report["files"])
+    assert sorted(verification.json.loads(everything["jobs"])) == with_files
     probes = verification.json.loads(everything["probes"])
     assert [entry["name"] for entry in probes] == ["probes of a 1/1"]
     some = verification.json.loads(plan(suite, {"slow"})["jobs"])
     assert some == [
         *(f"languages {index}/2" for index in (1, 2)),
         *(f"library {index}/3" for index in (1, 2, 3)),
-        *(f"slow {index}/2" for index in (1, 2)),
+        "slow 1/2",
     ]
 
 
