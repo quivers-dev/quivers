@@ -90,7 +90,9 @@ def deduction_boolean_outcomes_handler(
         truths = tuple(decide(entry, "Boolean proof truth table") for entry in table)
         end = len(semantics.lexical_words)
         lexical = dict(zip(semantics.lexical_words, truths[:end], strict=True))
-        forest, inputs, goals = _lexical_forest(semantics.chart, tokens, terms, weights)
+        forest, inputs, goals, _ = _lexical_forest(
+            semantics.chart, tokens, terms, weights
+        )
         rule_tables = {}
         for rule in forest.presentation.rules:
             next_end = end + (1 << rule.arity)
