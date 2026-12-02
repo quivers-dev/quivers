@@ -6,7 +6,7 @@ Each `TypeclassTheory` declares the sorts, operations, and laws one
 [@moggi1991notions; @wadler1992essence]. The class's panproto theory is the
 [colimit](https://ncatlab.org/nlab/show/colimit), computed by the [theory engine](../gat/engine.md),
 of a diagram with one node per class of its extension closure and one
-[theory inclusion](https://ncatlab.org/nlab/show/morphism+of+theories) per extension edge, so a
+[theory inclusion](../../semantics/theories.md#the-category-of-presentations) per extension edge, so a
 shared ancestor is shared because the inclusions relate it, and the composition's provenance names
 the class that declared each law. The laws are stated first-order over a universe of combinators.
 The theories are `ThCombinators`, `ThFunctor`, `ThApplicative`, `ThMonad`, `ThAlternative`,
