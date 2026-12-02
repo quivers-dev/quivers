@@ -720,10 +720,10 @@ _REASONS = {
         "`scan` over a sequence",
     ),
     "relayed(a)": (
-        "calls `relayed`, which reaches a recursive call of `relay` that requests "
-        "from the handler `identity_echo`",
-        "so how often its clauses resume depends on the values the call is given",
-        "so its handlers cannot be discharged",
+        "reaches a recursive call (`relay.under.identity_echo` -> "
+        "`relay.under.identity_echo`)",
+        "how many steps the call runs depends on the values it is given",
+        "the compiled runtime runs a fixed chain of steps",
     ),
     "branchy(a)": (
         "runs an `if` in `branchy` (line 30) whose branches draw or score",

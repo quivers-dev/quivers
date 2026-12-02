@@ -13,20 +13,29 @@ from quivers.dsl.ast_nodes import (
     LetExprBinOp,
     LetExprBool,
     LetExprCall,
+    LetExprCaseBranch,
+    LetExprCaseValue,
     LetExprFactor,
+    LetExprHole,
     LetExprIndex,
+    LetExprInjection,
     LetExprLambda,
     LetExprList,
     LetExprLiteral,
     LetExprMethodCall,
     LetExprNode,
+    LetExprProjection,
+    LetExprRecord,
+    LetExprRecordField,
     LetExprString,
     LetExprTuple,
     LetExprUnaryOp,
     LetExprUnit,
     LetExprVar,
     LetFactorBinder,
+    QiecAnnotatedValue,
     QiecConstructorValue,
+    QiecQuotation,
     QiecTypeName,
     TypeName,
 )
@@ -76,7 +85,7 @@ def test_factor_substitution_renames_a_capturing_binder() -> None:
     assert free_let_names(replaced) == ("i",)
 
 
-def test_every_surface_variant_has_an_explicit_traversal_case() -> None:
+def test_every_expanded_surface_variant_has_an_explicit_traversal_case() -> None:
     leaf = _var("x")
     samples: tuple[LetExprNode, ...] = (
         LetExprLiteral(value=1, integral=True),
@@ -96,6 +105,14 @@ def test_every_surface_variant_has_an_explicit_traversal_case() -> None:
             body=leaf,
         ),
         LetExprMethodCall(receiver=leaf, method="value", args=(leaf,)),
+        LetExprHole(name="goal"),
+        LetExprRecord(fields=(LetExprRecordField(label="field", value=leaf),)),
+        LetExprProjection(record=leaf, label="field"),
+        LetExprInjection(label="chosen", payload=leaf),
+        LetExprCaseValue(
+            branches=(LetExprCaseBranch(label="chosen", binder="payload", body=leaf),)
+        ),
+        QiecAnnotatedValue(value=leaf, type_expr=QiecTypeName(name="Box")),
         LetExprTabulation(
             binders=(LetAxisBinder(name="w", axis=QiecTypeName(name="World")),),
             body=leaf,
@@ -108,7 +125,7 @@ def test_every_surface_variant_has_an_explicit_traversal_case() -> None:
         QiecConstructorValue(
             constructor="Box",
             fields=(leaf,),
-            result_type=QiecTypeName(name="Box"),
+            static_arguments=(QiecTypeName(name="Box"),),
         ),
     )
     surface_variants = {
@@ -117,7 +134,11 @@ def test_every_surface_variant_has_an_explicit_traversal_case() -> None:
         if variant.__module__.startswith("quivers.dsl.ast_nodes")
     }
 
-    assert {type(sample) for sample in samples} == surface_variants
+    # Notation elaboration resolves the host expressions in a quotation
+    # before the generic let-expression traversal reads its result.
+    with pytest.raises(TypeError, match="QiecQuotation"):
+        let_expr_children(QiecQuotation())
+    assert {type(sample) for sample in samples} == surface_variants - {QiecQuotation}
     for sample in samples:
         let_expr_children(sample)
         substitute_let_expr(sample, {"unused": leaf}, callees={"unused": "g"})
