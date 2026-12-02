@@ -272,12 +272,17 @@ def walk_statements(
         if ckind == EXPERIMENT_KIND:
             experiments.append(walk_experiment_decl(tree, child))
             continue
-        name = tree.field(child, "name")
-        if name is not None:
+        # An exported declaration's doc comment rides the `export` wrapper;
+        # the examples it carries document the declaration inside.
+        documented = (
+            tree.field(child, "declaration") if ckind == "exported_decl" else child
+        )
+        name = tree.field(documented, "name") if documented is not None else None
+        if documented is not None and name is not None:
             tests.extend(
                 doc_examples(
                     tree,
-                    child,
+                    documented,
                     tree.text(name),
                     lambda example, line: _parse_doc_example(example, line, file_path),
                 )

@@ -308,10 +308,13 @@ def _line_count(text: str) -> int:
 def meta_only_modules(graph: ModuleGraph) -> frozenset[ModuleIdentity]:
     """The modules of a graph that serve its meta phase only.
 
-    A module is run-time code when the root reaches it along imports that
-    are not ``meta import``s, or fills a hole of run-time code; every other
-    module of the graph is reached only through a ``meta import`` and
-    serves the meta phase alone.
+    A module serves the meta phase alone when the root reaches it, and
+    every path from the root to it crosses a ``meta import``. An import of a
+    hole reaches the hole's filler. A module the root does not reach at
+    all, such as the filler of a hole no module imports, is not meta code:
+    the ``link`` that brings it into the program is run-time code, so it is
+    checked against its hole's signature as run-time code, like every other
+    filler.
 
     Parameters
     ----------
@@ -321,15 +324,40 @@ def meta_only_modules(graph: ModuleGraph) -> frozenset[ModuleIdentity]:
     Returns
     -------
     frozenset[ModuleIdentity]
-        The modules reached only through meta imports.
+        The modules reached, but only through meta imports.
     """
-    run_time: set[ModuleIdentity] = {graph.root}
+    run_time = _reached(graph, through_meta=False)
+    reached = _reached(graph, through_meta=True)
+    return frozenset(
+        identity
+        for identity in graph.order
+        if identity in reached and identity not in run_time
+    )
+
+
+def _reached(graph: ModuleGraph, *, through_meta: bool) -> frozenset[ModuleIdentity]:
+    """The modules the root of a graph reaches along its imports.
+
+    Parameters
+    ----------
+    graph : ModuleGraph
+        The loaded graph.
+    through_meta : bool
+        Whether ``meta import`` edges are followed too.
+
+    Returns
+    -------
+    frozenset[ModuleIdentity]
+        The root and every module reached, each import of a filled hole
+        reaching the hole's filler.
+    """
+    reached: set[ModuleIdentity] = {graph.root}
     pending = [graph.root]
     fillings = graph.fillings()
     while pending:
         identity = pending.pop()
         for resolved in graph.checked[identity].imports:
-            if resolved.record.meta:
+            if resolved.record.meta and not through_meta:
                 continue
             target = resolved.module
             if isinstance(target, HoleModule):
@@ -337,10 +365,10 @@ def meta_only_modules(graph: ModuleGraph) -> frozenset[ModuleIdentity]:
                 if filler is None:
                     continue
                 target = filler
-            if target not in run_time:
-                run_time.add(target)
+            if target not in reached:
+                reached.add(target)
                 pending.append(target)
-    return frozenset(identity for identity in graph.order if identity not in run_time)
+    return frozenset(reached)
 
 
 def interpret(graph: ModuleGraph) -> FlatProgram:
@@ -385,7 +413,9 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
     tests = ()
     experiments = ()
     phase_one = meta_only_modules(graph)
-    interfaces = {identity: graph.checked[identity].interface for identity in graph.order}
+    interfaces = {
+        identity: graph.checked[identity].interface for identity in graph.order
+    }
     if uses_module_language(graph):
         return _interpret_module_language(
             graph, offsets, phase_one, interfaces, spans, next_line
