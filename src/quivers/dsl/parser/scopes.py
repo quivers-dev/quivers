@@ -486,7 +486,6 @@ CLOSED_KINDS: frozenset[str] = frozenset(
     {
         "deduction_atoms",
         "deduction_binders",
-        "deduction_rule",
         "deduction_lexicon",
         "deduction_lexicon_from_file",
         "rule_instantiations",
@@ -502,6 +501,10 @@ CLOSED_KINDS: frozenset[str] = frozenset(
 #: header's options, and the members of a theory or a view.
 _CLOSED_FIELDS: dict[str, frozenset[str]] = {
     "deduction_decl": frozenset({"options"}),
+    # A rule's patterns are the deduction's private language; a schema's
+    # telescope binds its parameters and names the index sorts they range
+    # over, which resolve like any other reference.
+    "deduction_rule": frozenset({"name", "premises", "conclusion", "pragma"}),
     "lexicon_decl": frozenset({"atoms", "entries"}),
     "theory_decl": frozenset({"sorts", "operations", "equations"}),
     "view_decl": frozenset({"mappings", "assumptions"}),
@@ -1327,6 +1330,8 @@ class _Walk:
                 and self.tree.kind(above) == "define_decl"
             ):
                 return False
+            if edge == "locals" and above_kind == "computation_decl":
+                return False
             current = above
         return False
 
@@ -1356,6 +1361,16 @@ class _Walk:
                 self.tree.text(name)
                 for _, child in self.children(vid)
                 if self.tree.kind(child) == "define_decl"
+                for name in [self.tree.field(child, "name")]
+                if name is not None
+            }
+        if kind == "computation_decl":
+            # A `where` block's definitions are in scope in the body and in
+            # one another, so they may call each other recursively.
+            env = env | {
+                self.tree.text(name)
+                for edge, child in self.children(vid)
+                if edge == "locals"
                 for name in [self.tree.field(child, "name")]
                 if name is not None
             }

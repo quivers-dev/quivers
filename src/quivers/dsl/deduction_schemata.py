@@ -36,6 +36,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Mapping
 from itertools import product
 
+from quivers.qiec.names import split_module
 from quivers.dsl.ast_nodes import (
     LetExprBinOp,
     LetExprBool,
@@ -168,7 +169,7 @@ def _sort_name(binder: QiecIndexBinder) -> str:
     if isinstance(sort, QiecNatSort):
         return "Nat"
     if isinstance(sort, QiecUserIndexSort):
-        return sort.name
+        return split_module(sort.name)[1]
     return type(sort).__name__.removeprefix("Qiec").removesuffix("Sort")
 
 
@@ -204,7 +205,7 @@ def _domain(
                     binder.line or rule.line,
                     binder.col or rule.col,
                 )
-            return tuple(item.name for item in declared.constructors)
+            return tuple(split_module(item.name)[1] for item in declared.constructors)
         if sort.name == "Bool":
             return (False, True)
         raise SchemaError(
@@ -416,7 +417,7 @@ def assignments(
             ):
                 continue
             if constraint.domain:
-                if constraint.domain != _sort_name(binder):
+                if split_module(constraint.domain)[1] != _sort_name(binder):
                     raise SchemaError(
                         f"rules {instantiation.schema}: parameter {binder.name!r} "
                         f"ranges over {_sort_name(binder)}, not "
@@ -483,7 +484,7 @@ def index_values(sorts: Mapping[str, QiecIndexDecl]) -> frozenset[str]:
         The names a constraint may use as values.
     """
     return frozenset(
-        item.name
+        split_module(item.name)[1]
         for declared in sorts.values()
         for item in declared.constructors
         if not item.arguments
