@@ -238,6 +238,8 @@ from quivers.dsl.let_expr_traversal import (
 from quivers.dsl.deduction_elaboration import PARAMS_INSTANCE
 from quivers.continuous.deterministic import learned_function_draw_message
 from quivers.continuous.param_source import attention_draw_message
+from quivers.structural.decoder import decoder_draw_message
+from quivers.structural.encoder import encoder_draw_message
 from quivers.dsl.draw_args import bind_family_arguments, kernel_argument_refusal
 from quivers.dsl.latent_weights import (
     LATENT_WEIGHT_ROLES,
@@ -8463,6 +8465,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             self._fail(
                 step, learned_function_draw_message(step.morphism), code="qiec-program"
             )
+        structural = self._structural_components.get(step.morphism)
+        if structural is not None:
+            if structural.role == "decoder":
+                self._fail(
+                    step, decoder_draw_message(step.morphism), code="qiec-program"
+                )
+            if structural.role == "encoder":
+                self._fail(
+                    step, encoder_draw_message(step.morphism), code="qiec-program"
+                )
         declared = self._program_morphisms.get(step.morphism)
         if declared is not None:
             refusal = prior_draw_refusal(

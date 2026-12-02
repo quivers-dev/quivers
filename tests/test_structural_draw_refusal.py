@@ -11,7 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from quivers.dsl import CompileError, loads
+from quivers.dsl import loads, parse
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 
 _EXAMPLE = (
     Path(__file__).resolve().parent.parent
@@ -48,6 +50,7 @@ export p
     )
 
 
+@pytest.mark.parametrize("checked", [False, True], ids=["load", "checked"])
 @pytest.mark.parametrize(
     ("step", "message"),
     [
@@ -56,17 +59,23 @@ export p
         ("let t <- sample Enc(h)", "'Enc' is an encoder"),
     ],
 )
-def test_structural_draw_is_a_located_compile_error(step: str, message: str) -> None:
-    """The step raises `CompileError` at its own line, not `AttributeError`."""
+def test_structural_draw_is_a_located_compile_error(
+    step: str, message: str, checked: bool
+) -> None:
+    """Both paths report the specific diagnostic at the authored step."""
     source = _source(step)
     line = next(
         number
         for number, text in enumerate(source.splitlines(), start=1)
         if text.strip() == step
     )
-    with pytest.raises(CompileError, match=message) as caught:
-        loads(source)
-    assert caught.value.line == line
+    with pytest.raises(QiecDiagnosticError, match=message) as caught:
+        if checked:
+            lower_qvr_to_qiec(parse(source), module_name="m", file_path="m.qvr")
+        else:
+            loads(source)
+    assert caught.value.code == "qiec-program"
+    assert (caught.value.line, caught.value.column) == (line, 4)
 
 
 def test_a_family_draw_in_the_same_program_compiles() -> None:
