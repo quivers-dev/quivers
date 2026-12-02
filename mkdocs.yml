@@ -226,6 +226,8 @@ nav:
         - "Object languages: syntax, equations, and judgments": reference/qvr/object-languages.md
         - The meta phase and deriving: reference/qvr/meta-and-deriving.md
         - Notation and quotation: reference/qvr/notation.md
+        - "Lexicons: polymorphic entries, lexical rules, and refinements": reference/qvr/lexical-entries.md
+        - Composable deductions and rule schemata: reference/qvr/composable-deductions.md
       - Modules:
         - Modules, imports, and visibility: reference/qvr/modules.md
         - Signatures, functors, and module parameters: reference/qvr/signatures-and-functors.md
@@ -265,6 +267,8 @@ nav:
     - Theories, views, and models: semantics/theories.md
     - The meta phase and deriving: semantics/meta.md
     - Notation and quotation: semantics/notation.md
+    - "Lexicons: polymorphic entries, lexical rules, and refinements": semantics/lexical-entries.md
+    - Composable deductions and rule schemata: semantics/composable-deductions.md
     - Tests and exact evaluation: semantics/testing.md
     - Typed holes: semantics/typed-holes.md
     - Content identity: semantics/content-identity.md
@@ -463,6 +467,8 @@ nav:
       - Theories: api/dsl/theories.md
       - Meta phase: api/dsl/meta.md
       - Notation: api/dsl/notation.md
+      - Lexicon expansion: api/dsl/lexical.md
+      - Deduction composition: api/dsl/deduction_composition.md
       - Structure terms: api/dsl/structure_terms.md
       - AST Nodes: api/dsl/ast_nodes.md
       - Family schemas: api/dsl/family_schemas.md

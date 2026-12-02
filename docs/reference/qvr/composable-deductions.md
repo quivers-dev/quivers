@@ -1,0 +1,207 @@
+# Composable deductions and rule schemata
+
+A [deduction](../../guides/deduction.md#qvr-syntax) can be assembled from parts. A deduction
+signature declares atoms and rules with no lexicon, a lexicon module declares entries typed
+against a signature, and a deduction extends signatures and takes lexicon modules. A rule schema
+states a family of rules indexed by static parameters, and a `rules` line instantiates it. Every
+one of these is interpreted away before any engine reads the deduction
+([`compose_deductions`][quivers.dsl.deduction_composition.compose_deductions]): the reference
+machine, the compiled runtime, and every transpile target run the one monolithic deduction the
+parts stand for, and a refusal is reported at check time with code `qiec-deduction`.
+[The semantics](../../semantics/composable-deductions.md) states what composition means.
+
+| Form | Where | Meaning |
+| --- | --- | --- |
+| `deduction signature S` | statement | atoms, binders, rules, and schemata; no lexicon and no header |
+| `extends S, T[n <= 1]` | body line of a deduction or a signature | include the signatures, restricting `T`'s schema instances |
+| `lexicon L for S` | statement | lexical entries whose categories are atoms of `S` |
+| `lexicon L, M` | body line of a deduction | take the entries of the lexicon modules |
+| `rule r[n : Nat, e : Dir] : ...` | body line | a rule schema over the parameters `n` and `e` |
+| `rules r[n <= 2, e in Dir] where c` | body line | the instances of `r` the constraints admit |
+| `Y \|e Z ... n` | rule pattern of a schema | `Y` taking `n` arguments through the slash `e` |
+| `#[shared = F(n)]` | a rule's pragma | the rule's weight is the learnable family `F` at `n` |
+| `module D : Deduction extends S` | computation parameter | any deduction extending `S` |
+
+The words `extends`, `rules`, and `Deduction` are keywords only where these forms start, so each
+can still name an atom, a rule, a computation, or a signature; `lexicon` starts a lexicon module
+only at the start of a statement, and `deduction signature : A -> B` is still a deduction named
+`signature`.
+
+## Deduction signatures and lexicon modules
+
+<!-- compile: cumulative -->
+```qvr
+object Term : FinSet 16
+
+deduction signature CCGCore
+    atoms NP, S, N, Fwd, Bwd, span
+    rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
+    rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X)
+
+deduction signature Composition
+    extends CCGCore
+    rule fwd_comp : span(I, K, Fwd(X, Y)), span(K, J, Fwd(Y, Z)) |- span(I, J, Fwd(X, Z))
+    rule bwd_comp : span(I, K, Bwd(Y, Z)), span(K, J, Bwd(X, Y)) |- span(I, J, Bwd(X, Z))
+
+lexicon Nominals for CCGCore
+    atoms the, dog
+    "the" : Fwd(NP, N) = the
+    "dog" : N = dog
+
+lexicon Verbals for CCGCore
+    atoms barks
+    "barks" : Bwd(S, NP) = barks
+
+deduction CCG : Term -> Term [start=S, depth=6]
+    extends CCGCore, Composition
+    lexicon Nominals, Verbals
+```
+
+`CCG` is the deduction whose atoms are those of its signatures, then of its lexicon modules, then
+its own; whose rules are those of its signatures, then its own; and whose lexicon is the entries
+of its lexicon modules in the order they are named, then its own inline entries. It keeps its own
+header: its options, its semiring, and its `deriving` clause. A signature's body takes `atoms`,
+`binders`, `rule`, `rules`, and `extends` lines; a lexicon block in it does not parse. A lexicon
+module's `atoms` line declares the logical-form constants it introduces.
+
+Parts are identified by where they are declared, never by spelling:
+
+- a signature reached along two paths (`CCG` extends `CCGCore` directly and through
+  `Composition`) contributes its atoms and rules once;
+- two declarations introducing one atom name (two lexicon modules, a lexicon module and a
+  signature, or a deduction and a signature it extends) are refused, naming both;
+- two rules of one name from different declarations are refused;
+- every symbol a signature's rule applies is an atom of the signature or of one it extends;
+- every atom of an entry's category in `lexicon L for S` is an atom of `S` or of a signature `S`
+  extends, and a deduction taking `L` extends `S`.
+
+`extends` takes signatures only: a deduction cannot be extended, since its lexicon and header are
+not a core. Signatures that extend one another in a cycle are refused with the cycle.
+
+## Rule schemata
+
+```qvr
+index Dir = Fwd | Bwd
+
+object Word : FinSet 32
+
+deduction CCG : Word -> Word [start=S, depth=7]
+    atoms S, NP, N, Fwd, Bwd, span
+    rule forward[n : Nat, e : Dir] : span(I, K, Fwd(X, Y)), span(K, J, Y |e Z ... n) |- span(I, J, X |e Z ... n)
+    rule backward[n : Nat, e : Dir] : span(I, K, Y |e Z ... n), span(K, J, Bwd(X, Y)) |- span(I, J, X |e Z ... n)
+    rules forward[n <= 2] where n > 0 || e == Fwd, backward[n <= 2] where n > 0 || e == Bwd
+    lexicon
+        "Mary" : NP = NP
+        "might" : Fwd(Bwd(S, NP), Bwd(S, NP)) = S
+        "give" : Fwd(Fwd(Bwd(S, NP), NP), NP) = S
+```
+
+A rule with a static telescope is a schema. Its parameters range over `Nat`, `Bool`
+(`false` and `true`), or a declared index sort whose constructors are all nullary (the values in
+declaration order). A `rules` line names schemata in scope (the deduction's own and its
+signatures') and instantiates each at every assignment its constraints admit:
+
+- `p in Dir` keeps the values of `p`'s sort, and `p in {Fwd}` the listed ones;
+- any other bracketed constraint, and the `where` condition, is a Boolean expression over the
+  parameters and the index values, with `==`, `!=`, `<`, `<=`, `>`, `>=`, `+`, `-`, `*`,
+  `&&`, `||`, and `not`;
+- a `Nat` parameter is bounded by a bracketed `n <= k`, `n < k`, or `n == k`, and refused
+  without one.
+
+An instance replaces each parameter in the schema's patterns by its value: an index value is the
+atom of the same spelling, as an argument or as the head of an application (`e(X, Y)` is
+`Fwd(X, Y)` at `e = Fwd`), and a numeral is a numeral pattern. The spine `Y |e Z ... n` is `Y` at
+`n = 0` and `e(...e(Y, Z_1)..., Z_n)` otherwise; every spine over one sequence variable in a rule
+has one length, so a premise and the conclusion share `Z_1` through `Z_n`. The instances above
+are application, harmonic and crossed composition, and their degree-two generalizations in both
+directions: exactly the ten hand-written rules, with the same charts.
+
+Each instance is named after the schema and its values, `forward_1_Bwd`, and is an ordinary rule
+of the deduction. An instance named like another rule is refused, and so are two instances of one
+schema that are the same rule up to the names of their variables (above, `forward` at `n = 0`
+would otherwise be one rule for each slash), since the chart would count every derivation by it
+twice. `extends S[n <= 1]` keeps, of the instances of schemata declared in `S` or a signature it
+extends, those whose parameters satisfy the constraint; a constraint naming no parameter of
+those schemata is refused. A schema no `rules` line names contributes no rule.
+
+A slash spine is a pattern of a schema only; anywhere else it does not parse.
+
+## Shared weights
+
+`#[shared = F]` makes a rule's weight the learnable weight family `F`, one log weight that every
+rule naming `F` reads, whatever its bindings; `#[shared = F(n, e)]` indexes the family by the
+schema's parameters, so the instances that agree on `(n, e)` share a weight:
+
+```text
+rule forward[n : Nat, e : Dir] : ... #[shared = composition(n)]
+rule backward[n : Nat, e : Dir] : ... #[shared = composition(n)]
+```
+
+Forward and backward composition of one degree then read one parameter, and its gradient is the
+sum of the gradients of every instance that fires. The checked elaboration reads the family's
+index as the parameter `<D>.family.composition[1]`; the compiled runtime keeps it in the
+deduction's `families` parameter dictionary. A shared weight is a rule's whole learned weight,
+so `shared` with `parent` or with a computed `weight` is refused.
+
+## Generic code over extensions
+
+<!-- compile: cumulative -->
+```qvr
+define width(module D : Deduction extends CCGCore, item : D.Item) : Int !{} =
+    case item
+        D.span(i, j, category) =>
+            return j - i
+        _ =>
+            return 0
+```
+
+`Deduction extends S` is the signature of every deduction extending `S`: its members are the item
+family `Item` and one constructor per atom of `S`, named `D.span`, `D.Fwd`. The body is checked
+once, against an item family that has the core's constructors and one more that no code can name,
+standing for every constructor an extension adds; a case that covers only the core's
+constructors is therefore refused (`module-abstraction`), and a constructor the core lacks is
+unknown (`name-unknown`). Each call `width(CCG, item)` is specialized at the deduction passed
+([signatures and functors](signatures-and-functors.md#module-parameters-of-computations)); a
+deduction that does not extend `S`, a module passed instead of a deduction, and a deduction that
+types a core constructor's slots otherwise are refused (`signature-mismatch`). A deduction
+signature describes lexicalized deductions: the first two slots of `span` are positions.
+
+## Reification along an extension
+
+A signature may derive classes for its item family `S.Item`, whose constructors are `S.NP`,
+`S.span`, and so on. Every deduction extending it then
+
+- has the inclusion `CCG.include.S : S.Item -> CCG.Item`;
+- derives each class the signature derives. A class derived through morphisms, a fold such as
+  `Quote[Term via q]` ([deriving](meta-and-deriving.md)), is the copair of the deduction's own
+  `via` morphisms and the signature's, each clause renamed from the declaring origin
+  (`S.Fwd`, `Nominals.dog`) to the deduction's constructor (`CCG.Fwd`); the deduction's own
+  clause for a constructor is taken first;
+- has the generated property `quote of S.Item is natural along its inclusion into CCG.Item`,
+  which states that the deduction's fold of an included core item is the core's fold of it,
+  compared by the target's `eq`; `qvr test` runs it.
+
+A constructor no part gives a clause for is refused, naming it and the declaration that
+introduces it: `the fold Quote[Category] over CCG.Item has no algebra for constructor CCG.dog,
+which lexicon module Nominals introduces`. There is no default clause.
+
+## Classifying an extension
+
+[`classify_extensions`][quivers.dsl.deduction_conservativity.classify_extensions] classifies each
+deduction's extension of each signature it extends as `definitional` (it adds no rules and no
+symbols), `conservative` (from any axioms in the signature's language it derives no item of that
+language the signature's rules do not), `neither` (with a witness sentence and item), or
+`undetermined`. `qvr check` reports every extension that is neither definitional nor
+conservative as a note with code `deduction-extension`: a result of generic code over the
+signature holds for the signature only. Composition is not conservative over application: on
+`Mary saw` it derives `S/NP`, which application alone does not.
+
+## Refusals
+
+| Code | Refused |
+| --- | --- |
+| `qiec-deduction` | an unknown signature or lexicon module, an atom or rule declared by two origins, an entry category using an atom its signature lacks, a lexicon for a signature the deduction does not extend, a signature rule applying an undeclared symbol, an ill-formed schema, constraint, or instance, `shared` with `parent` |
+| `qiec-deriving` | a fold over an extension's items with no clause for a constructor |
+| `module-abstraction` | generic code assuming the core's constructors are all there are |
+| `signature-mismatch` | a deduction that does not extend the signature, a module for a deduction, other slot sorts |
+| `name-unknown` | an extension's constructor named in generic code over the core |

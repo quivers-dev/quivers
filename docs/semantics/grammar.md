@@ -8,6 +8,9 @@ derivations, of the $\otimes$-product of the weights each derivation uses, and t
 sum of the chart over the goal items. The [Weighted deduction systems guide](../guides/deduction.md)
 shows the declarations in use. The same form expresses parsers, proof search, Datalog programs,
 and graph algorithms, which differ in their items, rules, and semiring.
+A deduction composed from signatures, lexicon modules, and rule schemata denotes the ordinary
+deduction its parts compose into ([Composable deductions](composable-deductions.md)), so
+everything on this page applies to it unchanged.
 
 A *chart* is the table of items proved so far and their weights, and an *agenda* is the queue of
 items still to be processed [@eisner2005compiling]. A chart lets a derivation reuse an item

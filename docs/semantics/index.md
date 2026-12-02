@@ -74,6 +74,11 @@ quivers, which has indexed families, effect rows, and effect handlers.
     their explanations, what a lockfile pins, the interface of a package version and the version a
     change requires, and the dependency lens that migrates dependents without changing what they
     mean.
+21. **[Composable deductions and rule schemata](composable-deductions.md):** a deduction
+    composed from signatures and lexicon modules as the colimit of its parts by origin, schema
+    instantiation as a sum of instances, shared weights as a reindexing, generic code over the
+    items of any extension, copaired folds and their naturality along an inclusion, and the
+    classification of an extension as conservative or not.
 
 ## Declaration syntax
 

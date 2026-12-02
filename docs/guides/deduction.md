@@ -109,6 +109,29 @@ adds features such as number to another deduction's atoms. Each is expanded into
 ordinary atoms, rules, and entries before the deduction runs
 ([Lexicons](../reference/qvr/lexical-entries.md)).
 
+A grammar can also be assembled from parts. A `deduction signature` declares atoms and rules with
+no lexicon, a `lexicon L for S` module declares entries typed against a signature, and a deduction
+`extends` signatures and takes lexicon modules; a rule with a static telescope is a schema, and a
+`rules` line instantiates it at the parameters its constraints admit:
+
+```text
+deduction signature Combinators
+    atoms S, NP, Fwd, Bwd, span
+    rule forward[n : Nat, e : Dir] : span(I, K, Fwd(X, Y)), span(K, J, Y |e Z ... n) |- span(I, J, X |e Z ... n)
+    rules forward[n <= 2] where n > 0 || e == Fwd
+
+deduction Grammar : Word -> Word [start=S]
+    extends Combinators[n <= 1]
+    lexicon Nouns, Verbs
+```
+
+Composition, schema instantiation, and weight sharing across instances (`#[shared = F(n)]`) are
+interpreted into one ordinary deduction before anything runs, so `Grammar` has exactly the charts
+of the deduction written out by hand. Generic code typed against `module D : Deduction extends S`
+works on every extension of a signature, and each extension's reification is checked natural
+along the inclusion of the core
+([Composable deductions](../reference/qvr/composable-deductions.md)).
+
 ## Charts as first-class differentiable values
 
 Running a deduction returns a
