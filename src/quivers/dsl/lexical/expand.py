@@ -542,8 +542,12 @@ class _Expander:
                 )
         rules, sources = instantiate_rules(declaration.rules, features, is_atom, owner)
         generated_atoms: list[str] = list(features.instances())
-        lazy = [i for i in found if i.lazy]
-        eager = [i for i in found if not i.lazy]
+        # An instance at the start category is a goal by itself, which no
+        # rule's premise reaches, so it enters the chart as an axiom; the
+        # placeholder stands for the entry's other instances only.
+        start = get_option_name(declaration.options, "start")
+        lazy = [i for i in found if i.lazy and not _is_start(i.category, start)]
+        eager = [i for i in found if not i.lazy or _is_start(i.category, start)]
         clashes = sorted(atoms & frozenset(generated_atoms))
         if clashes:
             raise LexicalError(
@@ -1375,6 +1379,29 @@ def _weighted(lexicon: Sequence[Instance], rules: Sequence[SequentRule]) -> bool
     """
     return any(i.weights for i in lexicon) or any(
         r.weight_source is not None for r in rules
+    )
+
+
+def _is_start(category: Term, start: str | None) -> bool:
+    """Whether a category is a deduction's start atom.
+
+    Parameters
+    ----------
+    category : Term
+        A ground category.
+    start : str | None
+        The deduction's ``start``, if declared.
+
+    Returns
+    -------
+    bool
+        Whether the category is that atom.
+    """
+    return (
+        start is not None
+        and isinstance(category, Node)
+        and category.head == start
+        and not category.args
     )
 
 

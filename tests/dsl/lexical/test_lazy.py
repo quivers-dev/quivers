@@ -128,11 +128,31 @@ def test_the_reference_machine_agrees() -> None:
 
 
 def _binder_grammar(mode: str) -> str:
+    """The coordination grammar with meanings in its items and a binder in "and"'s.
+
+    Parameters
+    ----------
+    mode : str
+        How "and" is instantiated.
+
+    Returns
+    -------
+    str
+        The grammar.
+    """
     return (
         _grammar(mode)
-        .replace("and_c #[", "Lam(z, z) #[")
+        .replace("likes, and_c", "likes, and_c, Lam, App")
         .replace("    categories Arg", "    binders Lam\n    categories Arg")
-        .replace("likes, and_c", "likes, and_c, Lam")
+        .replace(
+            "span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)",
+            "span(I, K, Fwd(X, Y), F), span(K, J, Y, G) |- span(I, J, X, App(F, G))",
+        )
+        .replace(
+            "span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X)",
+            "span(I, K, Y, G), span(K, J, Bwd(X, Y), F) |- span(I, J, X, App(F, G))",
+        )
+        .replace("= and_c #[", "= Lam(z, App(and_c, z)) #[")
     )
 
 
@@ -159,3 +179,29 @@ def test_an_infinite_set_without_a_bound_is_refused() -> None:
     source = _grammar("bounded").replace(" [start=S, depth=3]", " [start=S]")
     with pytest.raises(LexicalError, match="Conj, an infinite set"):
         expand_lexical(parse(source), module_name="t", file_path="t.qvr")
+
+
+START = """object Word : FinSet 12
+
+deduction D : Word -> Word [start=S, depth=3]
+    atoms S, NP, span, Bwd, john, sleeps, it
+    categories Cat = S, NP
+    rule bwd : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]
+    lexicon
+        "john" : NP = john
+        "sleeps" : Bwd(S, NP) = sleeps
+        "it" : ∀ X in Cat. X = it #[learnable, instantiate=MODE]
+"""
+"""An entry one of whose instances is the start category."""
+
+
+def test_an_instance_at_the_start_category_is_a_goal() -> None:
+    bounded = loads(START.replace("MODE", "bounded"))
+    lazy = loads(START.replace("MODE", "lazy"))
+    for sentence in ("it", "it sleeps", "john sleeps"):
+        expected = bounded.deductions["D"](sentence.split()).goal_weight()
+        found = lazy.deductions["D"](sentence.split()).goal_weight()
+        assert float(expected.detach()) > -1e300, sentence
+        assert float(found.detach()) == pytest.approx(
+            float(expected.detach()), abs=1e-12
+        )

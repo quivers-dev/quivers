@@ -49,6 +49,7 @@ from quivers.dsl.ast_nodes import (
     QiecTypeName,
     SequentRule,
 )
+from quivers.dsl.ast_nodes.lexical import CategoryBinder
 from quivers.dsl.emit import static_argument_to_source
 from quivers.dsl.lexical.errors import LexicalError
 from quivers.qiec.names import member_name
@@ -201,7 +202,12 @@ def inherit(
     DeductionDecl
         The refinement with the base's atoms, binders, rules, entries,
         templates, lexical rules, category sets, and semantics it does not
-        restate, keeping the refinement's own first.
+        restate, keeping the refinement's own first. A base part that reads
+        a featured atom bare is not inherited, since the refinement gives
+        that atom no bare reading: a rule, lexical rule, or category set
+        that names one, a template or entry whose category names one, and
+        anything that ranges over or names a category set or template that
+        is not inherited for that reason.
 
     Raises
     ------
@@ -227,15 +233,38 @@ def inherit(
             )
         ),
     ]
-    entries = [*refined.lexicon]
-    for entry in base.lexicon:
-        category = getattr(entry.category, "category", None)
-        if category is not None and _mentions((category,), featured, is_base_atom):
-            continue
-        entries.append(entry)
     templates = {t.name for t in refined.templates}
     lexical_rules = {r.name for r in refined.lexical_rules}
     sets = {s.name for s in refined.category_sets}
+    # The base's category sets and templates that read a featured atom
+    # bare, directly or through another such set or template.
+    unread: set[str] = set()
+    pending = [
+        *((s.name, s.members, ()) for s in base.category_sets if s.name not in sets),
+        *(
+            (x.name, (x.category,), x.binders)
+            for x in base.templates
+            if x.name not in templates
+        ),
+    ]
+    changed = True
+    while changed:
+        changed = False
+        for name, exprs, binders in pending:
+            if name in unread:
+                continue
+            if _reads_bare(exprs, binders, featured, is_base_atom, unread):
+                unread.add(name)
+                changed = True
+    entries = [*refined.lexicon]
+    for entry in base.lexicon:
+        category = getattr(entry.category, "category", None)
+        binders = getattr(entry.category, "binders", ())
+        if category is not None and _reads_bare(
+            (category,), binders, featured, is_base_atom, unread
+        ):
+            continue
+        entries.append(entry)
     atoms = [*refined.atoms]
     for atom in base.atoms:
         if atom not in atoms:
@@ -251,20 +280,82 @@ def inherit(
         lexicon=tuple(entries),
         templates=(
             *refined.templates,
-            *(t for t in base.templates if t.name not in templates),
+            *(
+                t
+                for t in base.templates
+                if t.name not in templates and t.name not in unread
+            ),
         ),
         lexical_rules=(
             *refined.lexical_rules,
-            *(r for r in base.lexical_rules if r.name not in lexical_rules),
+            *(
+                r
+                for r in base.lexical_rules
+                if r.name not in lexical_rules
+                and not _reads_bare(
+                    (r.premise, r.conclusion), (), featured, is_base_atom, unread
+                )
+            ),
         ),
         category_sets=(
             *refined.category_sets,
-            *(s for s in base.category_sets if s.name not in sets),
+            *(
+                s
+                for s in base.category_sets
+                if s.name not in sets and s.name not in unread
+            ),
         ),
         semantics=refined.semantics
         if refined.semantics is not None
         else base.semantics,
     )
+
+
+def _reads_bare(
+    exprs: Sequence[ObjectExpr],
+    binders: Sequence[CategoryBinder],
+    featured: frozenset[str],
+    is_base_atom: Callable[[str], bool],
+    unread: set[str],
+) -> bool:
+    """Whether a base part reads a featured atom bare.
+
+    Parameters
+    ----------
+    exprs : Sequence[ObjectExpr]
+        The part's categories.
+    binders : Sequence[CategoryBinder]
+        The part's category variables.
+    featured : frozenset[str]
+        The featured atoms.
+    is_base_atom : Callable[[str], bool]
+        Whether a name is an atom of the base.
+    unread : set[str]
+        The category sets and templates already found to read one.
+
+    Returns
+    -------
+    bool
+        Whether a category names a featured atom, or a category or binder
+        names a set or template in ``unread``.
+    """
+    if any(binder.set_name in unread for binder in binders):
+        return True
+    if _mentions(exprs, featured, is_base_atom):
+        return True
+    names: set[str] = set()
+
+    def collect(term: Term) -> None:
+        if isinstance(term, Variable):
+            names.add(term.name)
+            return
+        assert isinstance(term, Node)
+        for argument in term.args:
+            collect(argument)
+
+    for expr in exprs:
+        collect(from_object(expr, is_base_atom, owner="base"))
+    return bool(names & unread)
 
 
 def _mentions(

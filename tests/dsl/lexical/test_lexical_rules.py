@@ -21,7 +21,7 @@ from quivers.qiec.program_runtime import run_deduction
 
 GRAMMAR = """object Word : FinSet 12
 
-deduction Raise : Word -> Word [start=S, depth=4, tolerance=1e-9]
+deduction Raise : Word -> Word [start=S, depth=4]
     atoms S, NP, N, span, Fwd, Bwd, App, Lift, john, mary, the, dog, sleeps, sees
     lexical rule raise : span(I, J, NP, x) |- span(I, J, Fwd(S, Bwd(S, NP)), Lift(x)) #[learnable, mode=MODE]
     rule fwd : span(I, K, Fwd(X, Y), F), span(K, J, Y, G) |- span(I, J, X, App(F, G)) #[learnable]
@@ -139,3 +139,34 @@ def test_an_unknown_lexical_rule_option_is_refused() -> None:
     source = _grammar("compile").replace("#[learnable, mode=compile]", "#[weight=2]")
     with pytest.raises(LexicalError, match="unknown option 'weight'"):
         expand_lexical(parse(source), module_name="t", file_path="t.qvr")
+
+
+LAZY_CHART = """object Word : FinSet 12
+
+deduction Coord : Word -> Word [start=S, depth=4]
+    atoms S, NP, span, Fwd, Bwd, Lift, john, mary, sleeps, snores, and_c
+    categories Arg = NP
+    categories Conj = S, Bwd(Conj, Arg)
+    lexical rule raise : span(I, J, NP, x) |- span(I, J, Fwd(S, Bwd(S, NP)), Lift(x)) #[learnable, mode=chart]
+    rule fwd : span(I, K, Fwd(X, Y), F), span(K, J, Y, G) |- span(I, J, X, F) #[learnable]
+    rule bwd : span(I, K, Y, G), span(K, J, Bwd(X, Y), F) |- span(I, J, X, F) #[learnable]
+    lexicon
+        "john" : NP = john
+        "mary" : NP = mary
+        "sleeps" : Bwd(S, NP) = sleeps
+        "snores" : Bwd(S, NP) = snores
+        "and" : ∀ X in Conj. Fwd(Bwd(X, X), X) = and_c #[learnable, instantiate=MODE]
+"""
+"""Lazy coordination beside a lexical rule applied in the chart."""
+
+
+def test_lazy_instantiation_composes_with_chart_lexical_rules() -> None:
+    bounded = loads(LAZY_CHART.replace("MODE", "bounded"))
+    lazy = loads(LAZY_CHART.replace("MODE", "lazy"))
+    for sentence in ("john sleeps and mary snores", "john sleeps and snores"):
+        expected = bounded.deductions["Coord"](sentence.split()).goal_weight()
+        found = lazy.deductions["Coord"](sentence.split()).goal_weight()
+        assert float(expected) > -1e300, sentence
+        assert float(found) == pytest.approx(float(expected), abs=1e-9), sentence
+        run = run_deduction(lazy.qiec, "Coord", tokens=sentence.split()).weight
+        assert float(run) == pytest.approx(float(expected), abs=1e-6), sentence

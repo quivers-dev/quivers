@@ -178,3 +178,41 @@ def test_the_transport_law_is_a_generated_property() -> None:
     module = expand_lexical(parse(BASE + AGREE), module_name="t", file_path="t.qvr")
     names = [getattr(test, "name", "") for test in module.module.tests]
     assert any("Agree.Item.quote transports CCG.Item.quote" in n for n in names)
+
+
+LAZY_BASE = (
+    BASE.replace(" deriving (Eq, Show, Quote[Category via ccg_quote])", "")
+    .replace(
+        '        "the" : Fwd(NP, N) = the\n',
+        '        "the" : ∀ D in Det. D = the #[instantiate=lazy]\n',
+    )
+    .replace("    lexicon\n", "    categories Det = Fwd(NP, N)\n    lexicon\n", 1)
+)
+LAZY_AGREE = AGREE.replace(
+    "Fwd(NP[n], N[n]) = the", "Fwd(NP[n], N[n]) = the #[instantiate=lazy]"
+)
+
+
+def test_a_lazy_refinement_of_a_lazy_base_forgets_to_its_derivations() -> None:
+    program = loads(LAZY_BASE + LAZY_AGREE)
+    refinement = program.refinements["Agree"]
+    for sentence in GRAMMATICAL:
+        refined = program.deductions["Agree"](sentence.split())
+        base = program.deductions["CCG"](sentence.split())
+        assert float(refined.goal_weight()) > -1e300, sentence
+        for item, _ in refined.goal_items:
+            for derivation in _derivations(refined, item):
+                assert _is_base_derivation(
+                    base, refinement.forget_derivation(derivation)
+                )
+    for sentence in UNGRAMMATICAL:
+        assert (
+            float(program.deductions["Agree"](sentence.split()).goal_weight()) < -1e300
+        )
+
+
+def test_a_lazy_refinement_of_a_bounded_entry_is_refused() -> None:
+    with pytest.raises(
+        LexicalError, match="no item of the base stands for the uninstantiated"
+    ):
+        expand_lexical(parse(BASE + LAZY_AGREE), module_name="t", file_path="t.qvr")
