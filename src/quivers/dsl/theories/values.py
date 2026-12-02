@@ -16,7 +16,7 @@ from typing import Literal
 import didactic.api as dx
 import panproto
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.gat import (
     ComposedTheory,
     FiniteModel,
@@ -114,7 +114,7 @@ class RuleCheck(dx.Model):
     confluence: LawStatus = "established"
 
 
-class TheoryValue(dx.Model):
+class TheoryValue(ValueModel):
     """A presentation with its identity of origin.
 
     Parameters
@@ -147,9 +147,9 @@ class TheoryValue(dx.Model):
     """
 
     name: str
-    theory: panproto.Theory = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    own: panproto.Theory = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    signature: panproto.Theory = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    theory: panproto.Theory = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    own: panproto.Theory = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    signature: panproto.Theory = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     members: tuple[Member, ...] = ()
     includes: tuple[str, ...] = ()
     closure: tuple[str, ...] = ()

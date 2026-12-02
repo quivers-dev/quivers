@@ -24,6 +24,7 @@ from itertools import product
 
 import didactic.api as dx
 
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.gat import (
     Carrier,
     FiniteModel,
@@ -150,7 +151,7 @@ def _variable_sorts(
     return None
 
 
-class _Law(dx.Model):
+class _Law(ValueModel):
     """A law of the included theory, with its variables' sorts.
 
     Parameters
@@ -165,8 +166,8 @@ class _Law(dx.Model):
         The operations it applies.
     """
 
-    lhs: Json = dx.field(opaque=True)
-    rhs: Json = dx.field(opaque=True)
+    lhs: Json = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    rhs: Json = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     names: tuple[str, ...] = ()
     sorts: tuple[str, ...] = ()
     ops: tuple[str, ...] = ()

@@ -37,6 +37,7 @@ from collections.abc import Sequence
 import didactic.api as dx
 import panproto
 
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.gat import (
     Derivable,
     Discharged,
@@ -89,7 +90,7 @@ class Verdict(dx.Model):
     search: SearchResult | None = None
 
 
-class _Law(dx.Model):
+class _Law(ValueModel):
     """A law of the extension that the included theory does not have.
 
     Parameters
@@ -101,8 +102,8 @@ class _Law(dx.Model):
     """
 
     name: str
-    lhs: Json = dx.field(opaque=True)
-    rhs: Json = dx.field(opaque=True)
+    lhs: Json = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    rhs: Json = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
 
 
 def _variable(term: Json) -> str | None:
