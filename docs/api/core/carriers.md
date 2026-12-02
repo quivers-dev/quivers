@@ -14,7 +14,7 @@ the law grid.
 ## Expectation {#proof-expectation}
 
 An element of [`ExpectationSemiring`][quivers.core.carriers.ExpectationSemiring] is $\langle p, r
-\rangle$ with $p$ in a commutative semiring $K$ and $r$ in a $K$-semimodule $M$
+\rangle$ with $p$ in a commutative [semiring](https://en.wikipedia.org/wiki/Semiring) $K$ and $r$ in a $K$-semimodule $M$
 ([`Semimodule`][quivers.core.algebras.Semimodule]), with
 
 $$

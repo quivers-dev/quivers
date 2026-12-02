@@ -6,7 +6,7 @@ input and output interfaces [@hughes2000arrows]. The hierarchy is `Category_`, `
 [Sequential composition](../../guides/effects.md#typeclass-hierarchy) connects matching interfaces,
 `first` applies a computation to one component of a pair and carries the other along, and the
 choice and loop classes add branching and feedback. The [bridges](../monadic/bridges.md) relate
-arrows to monads.
+arrows to [monads](https://ncatlab.org/nlab/show/monad).
 
 ::: quivers.arrows.typeclasses
 

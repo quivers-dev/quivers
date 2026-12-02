@@ -5,7 +5,7 @@ its [`foreign`][quivers.qiec.effects.HandlerDef] field, and the core provider bu
 from that statement and from nothing else, in particular never from the handler's name.
 
 - [`SemiringSum`][quivers.qiec.foreign.SemiringSum]: a search, resuming once per alternative and
-  answering the semiring sum of its completed shots' weights with their number. The number is the
+  answering the [semiring](https://en.wikipedia.org/wiki/Semiring) sum of its completed shots' weights with their number. The number is the
   counting semiring's sum of ones, a structural count that no weight changes.
 - [`SemiringProduct`][quivers.qiec.foreign.SemiringProduct]: a collector, multiplying the weights a
   scope adds, in order.
@@ -64,7 +64,7 @@ returns $-\infty$ through the masked LogProb sum.
 
 A deduction whose derivations may repeat an item iterates. A stop is certified when the iteration
 found no further derivation, so the value sums every derivation, or when the arithmetic is exact and
-two iterates agree, since a fixed point reached from below is the least one. Any other stop is by a
+two iterates agree, since a [fixed point](https://en.wikipedia.org/wiki/Fixed_point_(mathematics)) reached from below is the least one. Any other stop is by a
 control: the declared `tolerance`, or two iterates equal in rounded arithmetic while derivations
 keep growing. Its [report][quivers.qiec.builtins.settlement_report] names a
 [`ControlReached`][quivers.qiec.contracts.ControlReached] stop, guarantees nothing, and so fails the

@@ -48,7 +48,7 @@ $\mathrm{in}(k)^{n-2} Z(W') = Z(W'')$ with $W''[x, y] = W[x, y]\,\mathrm{in}(k) 
 The identity $\mathrm{in}(k)^{n-2} Z(W) = \mathrm{in}(k)\, Z(W'')$ is then an equality of
 polynomials with nonnegative integer coefficients that holds on the positive orthant, an open set,
 so the two polynomials have the same coefficients. It therefore holds in every commutative
-semiring. In a semifield with $\mathrm{in}(k)$ not zero, multiplying by the inverse of
+[semiring](https://en.wikipedia.org/wiki/Semiring). In a semifield with $\mathrm{in}(k)$ not zero, multiplying by the inverse of
 $\mathrm{in}(k)^{n-2}$ and using homogeneity again gives $Z(W) = \mathrm{in}(k) \otimes Z(W')$.
 QED
 

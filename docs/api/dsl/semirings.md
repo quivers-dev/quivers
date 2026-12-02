@@ -1,6 +1,6 @@
 # Semirings
 
-Semiring instances, the semiring a deduction runs in, the check that a cyclic deduction has a
+[Semiring](../../semantics/semirings.md) instances, the semiring a deduction runs in, the check that a cyclic deduction has a
 fixpoint, and the free instance of a deduction with its specializations.
 [`check_instance`][quivers.dsl.semirings.check_instance] checks an instance against its theory,
 [`free_chart`][quivers.dsl.semirings.free_chart] computes a deduction's chart in the free

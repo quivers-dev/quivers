@@ -18,7 +18,7 @@ The public API of quivers, by subpackage, with each module page generated from i
 The `core` package defines the objects, morphisms, composition rules, and tensor operations
 shared by the other packages.
 
-- **[Objects](core/objects.md)**: finite and enumerated sets, products, coproducts, free monoids, and the categorial (Lambek) types over a set of atoms up to a fixed depth
+- **[Objects](core/objects.md)**: finite and enumerated sets, products, [coproducts](https://ncatlab.org/nlab/show/coproduct), [free monoids](https://en.wikipedia.org/wiki/Free_monoid), and the categorial (Lambek) types over a set of atoms up to a fixed depth
 - **[Laws](core/laws.md)**: the catalogue of algebraic laws, the evidence for a claim (an argument, a decision procedure, a test, or a declaration), and the claims every member of the algebra hierarchy reports
 - **[Algebras](core/algebras.md)**: the `Algebra`, `Semiring`, and `IdempotentSemiring` classes and the twelve built-in instances, each a [semiring](https://en.wikipedia.org/wiki/Semiring), a [t-norm](https://en.wikipedia.org/wiki/T-norm) with its t-conorm, or a product with capped sum, plus duals and user-defined instances
 - **[Transformations](core/transformations.md)**: entrywise maps between `Algebra` instances and row normalizations, applied by [change of base](https://ncatlab.org/nlab/show/change+of+enriching+category)
@@ -32,7 +32,7 @@ shared by the other packages.
 
 ## Categorical Package
 
-The `categorical` package contains functors, natural transformations, adjunctions, and monoidal
+The `categorical` package contains [functors](https://ncatlab.org/nlab/show/functor), [natural transformations](https://ncatlab.org/nlab/show/natural+transformation), [adjunctions](https://ncatlab.org/nlab/show/adjunction), and monoidal
 structures.
 
 - **[Functors](categorical/functors.md)**: [functors](https://ncatlab.org/nlab/show/functor) between categories
@@ -45,14 +45,14 @@ structures.
 ## Monadic Package
 
 The `monadic` package contains the [type class](https://en.wikipedia.org/wiki/Type_class)
-hierarchy, monad instances, comonads, algebras, distributive laws, and algebraic
-effects.
+hierarchy, [monad](https://ncatlab.org/nlab/show/monad) instances, comonads, algebras, distributive laws, and [algebraic
+effects](https://ncatlab.org/nlab/show/algebraic+effect).
 
 - **[Typeclass Hierarchy](monadic/typeclasses.md)**: `Functor`, `Applicative`, `Monad`, `Alternative`, `MonadPlus`, `Foldable`, `Traversable`, `MonadTrans` abstract base classes
 - **[Stdlib Effect Instances](monadic/instances.md)**: `Identity`, `Maybe`, `Alternative_`, `Continuation`, `State`, `Reader`, `Writer`
 - **[Algebraic Effects](monadic/algebraic.md)**: `Operation`, `EffectSignature`, `Handler`, `FreeMonad`
 - **[Bridges](monadic/bridges.md)**: `Kleisli` and `ArrowMonad`, which connect the monad and arrow hierarchies
-- **[Typeclass Theories](monadic/theories.md)**: the type classes as panproto theories, each the colimit of its extension diagram
+- **[Typeclass Theories](monadic/theories.md)**: the type classes as panproto theories, each the [colimit](https://ncatlab.org/nlab/show/colimit) of its extension diagram
 - **[Typeclass Laws](monadic/laws.md)**: the laws of each type class as checkable records
 - **[Concrete Monads](monadic/monads.md)**: `KleisliCategory`, `FuzzyPowersetMonad`
 - **[Comonads](monadic/comonads.md)**: [comonads](https://ncatlab.org/nlab/show/comonad) and their co-Kleisli categories
@@ -100,7 +100,7 @@ weighted deduction systems.
 - **[Families](stochastic/families.md)**: parametric families of finite distributions
 - **[Transforms](stochastic/transforms.md)**: conditioning, mixing, and factoring of stochastic morphisms
 - **[Queries](stochastic/queries.md)**: probabilities, marginals, and expectations
-- **[Giry Monad](stochastic/giry.md)**: the [distribution monad](https://ncatlab.org/nlab/show/distribution+monad) on finite sets (class `GiryMonad`) and its Kleisli category `FinStoch`
+- **[Giry Monad](stochastic/giry.md)**: the [distribution monad](https://ncatlab.org/nlab/show/distribution+monad) on finite sets (class `GiryMonad`) and its [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) `FinStoch`
 - **[Weighted Deduction](stochastic/deduction.md)**: rule schemas, chart semirings, and chart parsers
 - **[Agenda](stochastic/agenda.md)**, **[Indexed Charts](stochastic/indexed.md)**, **[Joins](stochastic/joins.md)**, **[Tries](stochastic/tries.md)**: the evaluation of deduction rules by keyed lookups, Generic Join, and variable elimination
 - **[Plans](stochastic/planning.md)**, **[Packed Forests](stochastic/forest.md)**, **[Linear Cyclic Systems](stochastic/recursion.md)**: the executor chosen from declared contracts, the derived hypergraph of a run, and cyclic systems solved through the algebra's closure

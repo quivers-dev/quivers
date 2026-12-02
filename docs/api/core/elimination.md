@@ -35,7 +35,7 @@ $$
 
 summing at the same time every other summed letter whose factors all lie in $F_v$.
 
-**Theorem.** In a commutative semiring, a step leaves the value of the contraction unchanged.
+**Theorem.** In a commutative [semiring](https://en.wikipedia.org/wiki/Semiring), a step leaves the value of the contraction unchanged.
 
 *Proof.* Write the product of all factors as $P \otimes Q$, with $P$ the product of $F_v$ and $Q$ that
 of the others. $Q$ does not depend on $v$, so by commutativity and associativity of $\oplus$ the sum

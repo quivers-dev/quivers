@@ -191,7 +191,7 @@ evaluation and target emission retain their existing behavior.
 tuple of ordinary scalar QVR components. The component polynomials must
 remain nonnegative on the nonnegative orthant for parameters near the
 requested point. A positive vector with $DF(x)v < v$ certifies contraction
-on the order interval below the checked fixed point. The resulting Jacobian
+on the order interval below the checked [fixed point](https://en.wikipedia.org/wiki/Fixed_point_(mathematics)). The resulting Jacobian
 is the derivative of the least solution and solves
 $(I - DF(x))D_\theta x = D_\theta F(x)$. At criticality this route refuses.
 The candidate state and the vector are inputs to the check.
@@ -1986,7 +1986,7 @@ assert ranked_plan.verify_ranked_weighted_address_evidence(addresses, ranked_alg
 
 `tabulate_ranked_weighted_answers` specializes one checked ranked handler
 whose scalar type $K$ may differ from its answer type $A$. It verifies the
-actual named scalar operations, a commutative additive monoid on $A$, and
+actual named scalar operations, a commutative additive [monoid](https://en.wikipedia.org/wiki/Monoid) on $A$, and
 a left action $K \times A \to A$. The action respects both sums, the scalar
 product and unit, and both zeros. Every check ranges over the complete
 finite carriers of the named operations. An answer multiplication is

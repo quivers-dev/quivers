@@ -183,7 +183,7 @@ of each rule. A family cycle is a planning error. The default planner still hand
 on the weaker condition that the grounded rule instances form an acyclic graph.
 
 **Theorem.** Over finite input occurrences satisfying the declared families, the selected
-plan computes the finite semiring sum of all derivations of each item.
+plan computes the finite [semiring](https://en.wikipedia.org/wiki/Semiring) sum of all derivations of each item.
 
 *Proof.* Proceed in family order. For each input item, add the weight of each occurrence.
 For a nonconstant rule, build one relation for each premise position by matching the already
@@ -397,7 +397,7 @@ is [`NEWTON_WORK`][quivers.stochastic.planning.NEWTON_WORK].
 | `budget-without-executor` | the requested limit, operand layout, or failure policy is outside the metered executor's domain |
 | `budget-exhausted` | the next scalar arithmetic would exceed the declared allowance |
 | `algebra` | a best derivation is asked of an algebra in which no term attains an item's value |
-| `divergent` | a closure diverges, or a monotone polynomial component's least fixed point is certified infinite |
+| `divergent` | a closure diverges, or a monotone polynomial component's [least fixed point](https://en.wikipedia.org/wiki/Least_fixed_point) is certified infinite |
 | `cycle` | the inputs make the derived hypergraph cyclic, or the unary rules of a span plan have a cycle under the acyclic contract |
 
 ## References

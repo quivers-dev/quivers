@@ -5,7 +5,7 @@ A *parameter source* is the rule, a table or a network, that turns a
 input into the family's parameters, such as a location and a positive scale for a Normal response
 ([core families](../../guides/continuous-families.md#hand-written-core-families)). For a morphism
 declared `~ Family` over a continuous domain, a `ParamSource` computes the parameters of the
-corresponding Markov kernel, separately from the draw made with them. Any nonlinear dependence on
+corresponding [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel), separately from the draw made with them. Any nonlinear dependence on
 the input thus lives in the parameter source.
 
 `LinearSource` contains one `nn.Linear`. `MLPSource` is a multilayer

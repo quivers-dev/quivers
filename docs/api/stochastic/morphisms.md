@@ -13,7 +13,7 @@ given the initial input. `stochastic(domain, codomain)` builds a learnable one w
 ## The sum-product semiring {#the-markov-algebra}
 
 `quivers.stochastic` re-exports `MarkovAlgebra` and its singleton `MARKOV`, the `Algebra` under
-which stochastic morphisms compose (the sum-product semiring), from `quivers.core.algebras`.
+which stochastic morphisms compose (the sum-product [semiring](https://en.wikipedia.org/wiki/Semiring)), from `quivers.core.algebras`.
 
 ::: quivers.stochastic
     options:

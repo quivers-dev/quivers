@@ -59,7 +59,7 @@ against the $N^{3/2}$ bound, which the checks measure.
 
 ## Aggregates by elimination
 
-For a commutative semiring the aggregate of a body, grouped by the conclusion's variables $F$, is
+For a commutative [semiring](https://en.wikipedia.org/wiki/Semiring) the aggregate of a body, grouped by the conclusion's variables $F$, is
 $\bigoplus_{\bar y} w \otimes \bigotimes_e \phi_e$, the sum over the other variables $\bar y$ of the
 products of the premise weights. Eliminating $y$ joins the factors that contain it and sums it
 away:

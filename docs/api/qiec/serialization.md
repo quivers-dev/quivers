@@ -10,7 +10,7 @@ require. The [QIEC developer note](../../developer/qiec.md#stable-serialization)
 
 ## Sparse relations
 
-`RationalRelationSpec.of` records the topology and semiring of a sparse relation. The wire
+`RationalRelationSpec.of` records the topology and [semiring](https://en.wikipedia.org/wiki/Semiring) of a sparse relation. The wire
 record preserves each tape's alphabet name and cardinality, the domain and codomain split,
 and every arc and boundary occurrence in order. Two equal arc records still have different
 positions. The slot at each position in `weight_names` refers to the `ParameterId` at the
@@ -1197,7 +1197,7 @@ fixed-point, and certified global error guarantees are outside this
 report's domain. A target that lacks the native handler reports that
 capability boundary.
 
-Even an exact zero residual can leave the regular EP fixed point
+Even an exact zero residual can leave the regular EP [fixed point](https://en.wikipedia.org/wiki/Fixed_point_(mathematics))
 underdetermined. Consider two binary variables connected by two equality
 factors, with positive reference weights and a unigram feature that
 distinguishes the two values. Each unpenalized projection then represents
