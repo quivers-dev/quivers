@@ -8,7 +8,9 @@ derived exactly when some ``span(I, J, X, M)`` is (Boolean), and its number
 of derivations is the sum over ``M`` of theirs (Counting). The law is
 checked on the gallery's CCG sentences for application alone, for
 composition of degree one, and for composition of every degree, and it
-fails when a combinator is dropped from one layer only.
+fails when a combinator is dropped from one layer only. The meanings
+themselves are pinned: every item's meaning has the beta normal form the
+combinator B^n gives it, recorded in ``golden/semantic_normal_forms.json``.
 """
 
 from __future__ import annotations
@@ -23,6 +25,11 @@ import pytest
 
 from quivers.dsl import loads
 from quivers.stochastic.agenda import ChartView
+from tests.stdlib._lambda import normal_form
+
+NORMAL_FORMS = Path(__file__).resolve().parent / "golden" / "semantic_normal_forms.json"
+"""Each sentence's items: start, end, category, the beta normal form of
+the meaning, and the number of derivations of the items with that form."""
 
 SENTENCES = tuple(
     json.loads(
@@ -153,3 +160,20 @@ def test_the_law_fails_when_one_layer_drops_a_combinator() -> None:
         if syntax != forgotten:
             differs.append(sentence)
     assert differs
+
+
+def test_composition_gives_each_item_the_meaning_of_its_combinator() -> None:
+    """Every item, under every degree of composition, has the normal form
+    B^n gives it, with the same number of derivations."""
+    golden = json.loads(NORMAL_FORMS.read_text())
+    deductions = _deductions("Counting", "Composition", "Composition")
+    assert set(golden) == set(SENTENCES)
+    for sentence in SENTENCES:
+        table: dict[tuple[int, int, str, str], float] = defaultdict(float)
+        for item, weight in deductions["Semantic"](sentence.split(" ")).chart.items():
+            _, start, end, category, meaning = item
+            assert isinstance(meaning, tuple)
+            key = (int(start), int(end), repr(category), normal_form(meaning))
+            table[key] += float(weight.detach())
+        found = sorted([*key, count] for key, count in table.items())
+        assert found == golden[sentence], sentence

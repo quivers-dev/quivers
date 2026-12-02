@@ -163,14 +163,14 @@ test "application applies and an abstraction reduces" =
     expect M.normal_meaning(s=Semantic.Item.quote(x=Semantic.span(0, 2, Semantic.S, Semantic.App(Semantic.Lam(Semantic.bound(0), Semantic.App(Semantic.bark, Semantic.Var(Semantic.bound(0)))), Semantic.mary)))) == D.Some(L.App(L.Const("bark", L.Unknown("bark")), L.Const("mary", L.Unknown("mary"))))
 
 test "composition of degree one and two is B and B squared" =
-    expect M.normal_meaning(s=Semantic.Item.quote(x=Semantic.App(Semantic.App(Semantic.Comp(1, Semantic.saw, Semantic.the), Semantic.cat), Semantic.mary))) == D.Some(L.App(L.App(L.Const("saw", L.Unknown("saw")), L.App(L.Const("the", L.Unknown("the")), L.Const("cat", L.Unknown("cat")))), L.Const("mary", L.Unknown("mary"))))
-    expect M.normal_meaning(s=Semantic.Item.quote(x=Semantic.App(Semantic.App(Semantic.Comp(2, Semantic.probably, Semantic.gave), Semantic.rex), Semantic.cat))) == D.Some(L.App(L.Const("probably", L.Unknown("probably")), L.App(L.App(L.Const("gave", L.Unknown("gave")), L.Const("rex", L.Unknown("rex"))), L.Const("cat", L.Unknown("cat")))))
+    expect M.normal_meaning(s=Semantic.Item.quote(x=Semantic.App(Semantic.App(Semantic.Lam(Semantic.bound(0), Semantic.App(Semantic.saw, Semantic.App(Semantic.the, Semantic.bound(0)))), Semantic.cat), Semantic.mary))) == D.Some(L.App(L.App(L.Const("saw", L.Unknown("saw")), L.App(L.Const("the", L.Unknown("the")), L.Const("cat", L.Unknown("cat")))), L.Const("mary", L.Unknown("mary"))))
+    expect M.normal_meaning(s=Semantic.Item.quote(x=Semantic.App(Semantic.App(Semantic.Lam(Semantic.bound(0), Semantic.Lam(Semantic.bound(0), Semantic.App(Semantic.probably, Semantic.App(Semantic.App(Semantic.gave, Semantic.bound(1)), Semantic.bound(0))))), Semantic.rex), Semantic.cat))) == D.Some(L.App(L.Const("probably", L.Unknown("probably")), L.App(L.App(L.Const("gave", L.Unknown("gave")), L.Const("rex", L.Unknown("rex"))), L.Const("cat", L.Unknown("cat")))))
 
 test "a raised argument applies the function it takes" =
     expect M.normal_meaning(s=Semantic.Item.quote(x=Semantic.App(Semantic.Lam(Semantic.bound(0), Semantic.App(Semantic.Var(Semantic.bound(0)), Semantic.mary)), Semantic.saw))) == D.Some(L.App(L.Const("saw", L.Unknown("saw")), L.Const("mary", L.Unknown("mary"))))
 
 test "an item's category forgets its meaning" =
-    expect M.sign_category(s=Semantic.Item.quote(x=Semantic.span(1, 3, Semantic.Fwd(Semantic.Bwd(Semantic.S, Semantic.NP), Semantic.N), Semantic.Comp(1, Semantic.saw, Semantic.the)))) == D.Some(C.Over(C.Under(C.Atom("S"), C.Atom("NP")), C.Atom("N")))
+    expect M.sign_category(s=Semantic.Item.quote(x=Semantic.span(1, 3, Semantic.Fwd(Semantic.Bwd(Semantic.S, Semantic.NP), Semantic.N), Semantic.Lam(Semantic.bound(0), Semantic.App(Semantic.saw, Semantic.App(Semantic.the, Semantic.bound(0))))))) == D.Some(C.Over(C.Under(C.Atom("S"), C.Atom("NP")), C.Atom("N")))
 
 test "forward harmonic composition of degree 1 derives the sentence" [numbers=float64] =
     expect combinators(sentence=["fh1f", "fh1g", "fh1h"]) == 1 within 1e-9

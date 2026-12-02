@@ -20,6 +20,7 @@ parts stand for, and a refusal is reported at check time with code `qiec-deducti
 | `rule r[n : Nat, e : Dir] : ...` | body line | a rule schema over the parameters `n` and `e` |
 | `rules r[n <= 2, e in Dir] where c` | body line | the instances of `r` the constraints admit |
 | `Y \|e Z ... n` | rule pattern of a schema | `Y` taking `n` arguments through the slash `e` |
+| `e(z ... n, B)` | rule pattern of a schema | `e` applied once per name `z_1` through `z_n`, nested to the right ([name sequences](#name-sequences)) |
 | `#[shared = F(n)]` | a rule's pragma | the rule's weight is the learnable family `F` at `n` |
 | `module D : Deduction extends S` | computation parameter | any deduction extending `S` |
 
@@ -130,6 +131,41 @@ those schemata is refused. A schema no `rules` line names contributes no rule.
 
 A slash spine is a pattern of a schema only; anywhere else it does not parse.
 
+### Name sequences
+
+A spine folds its slash to the left, so it builds a category taking `n` arguments. Its dual, the
+name sequence `z ... n`, folds an application to the right: written as the first of an
+application's two arguments, `e(z ... n, B)` is `B` at `n = 0` and
+`e(z_1, e(z_2, ... e(z_n, B)))` otherwise. Over a binder it abstracts `n` names, and a spine over
+the same variable, with an application atom as its slash, applies a meaning to them in order.
+The schema below uses the combinator $B^n$ to give forward composition a meaning at each degree.
+
+```qvr
+index Dir = Fwd | Bwd
+
+object Word : FinSet 32
+
+deduction Meanings : Word -> Word [start=S, depth=8]
+    atoms S, NP, span, App, probably, gave, rex, kim
+    binders Lam
+    rule forward_application : span(I, K, Fwd(X, Y), F), span(K, J, Y, A) |- span(I, J, X, App(F, A))
+    rule backward_application : span(I, K, Y, A), span(K, J, Bwd(X, Y), F) |- span(I, J, X, App(F, A))
+    rule compose[n : Nat, e : Dir] : span(I, K, Fwd(X, Y), F), span(K, J, Y |e Z ... n, G) |- span(I, J, X |e Z ... n, Lam(z ... n, App(F, G |App z ... n)))
+    rules compose[n <= 2, e in {Fwd}] where n > 0
+    lexicon
+        "probably" : Fwd(S, S) = probably
+        "gave" : Fwd(Fwd(S, NP), NP) = gave
+        "Rex" : NP = rex
+        "Kim" : NP = kim
+```
+
+At `n = 2`, `probably gave` derives `Fwd(Fwd(S, NP), NP)` with the meaning
+`Lam(z_1, Lam(z_2, App(probably, App(App(gave, z_1), z_2))))`, that is
+`λz1 z2. probably (gave z1 z2)`. Every sequence and spine over one variable in a rule has one
+length, a name sequence anywhere but the first of two arguments is refused, and so is a sequence
+whose names `z_1` through `z_n` the rule already uses. Like a spine, a name sequence is a pattern
+of a schema only.
+
 ## Shared weights
 
 `#[shared = F]` makes a rule's weight the learnable weight family `F`, one log weight that every
@@ -212,6 +248,9 @@ deduction passed for `D`, its principal signature. Over a rule-free `English`, `
 requires `span` to take three slots, the third an item, and `S` to take none:
 
 ```qvr
+deduction signature English
+    atoms S, span
+
 export define is_sentence(module D : Deduction extends English, item : D.Item) : Bool !{} =
     case item
         D.span(i, j, D.S) =>

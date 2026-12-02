@@ -10,17 +10,16 @@ the category X with the meaning M. Categories are std.grammar.ccg's,
 result first. Meanings are lambda terms with constants: application
 builds `App(F, A)`, a lexical meaning or a grammar's own rule may
 abstract, `Lam(x, App(bark, Var(x)))`, and a type-raising rule builds
-`Lam(f, App(Var(f), M))` itself. Composition of degree n builds
-`Comp(n, F, G)`, the combinator B^n applied to the two meanings: its n
-abstractions take the arguments G is applied to, which a rule's pattern
-can name only one binder at a time. `meaning` gives a meaning its term
-in std.syntax.lambda, where `Lambda.Term.normalize` computes its normal
+`Lam(f, App(Var(f), M))` itself. Composition of degree n builds the
+combinator B^n applied to the two meanings, `λz1 ... zn. F (G z1 ... zn)`,
+as the rule `Lam(z ... n, App(F, G |App z ... n))`: the name sequence
+binds the n arguments the spine applies G to, harmonic and crossed
+composition alike. `meaning` gives a meaning its term in
+std.syntax.lambda, where `Lambda.Term.normalize` computes its normal
 form:
 
-- `App(F, A)` is `F A`, and `Lam(x, B)` and `Var(x)` an abstraction and
-  its variable;
-- `Comp(n, F, G)` is `λz1 ... zn. F (G z1 ... zn)`, harmonic and crossed
-  composition alike;
+- `App(F, A)` is `F A`, and `Lam(x, B)` and `Var(x)` (or a bare bound
+  `x`) an abstraction and its variable;
 - an atom `c` is the constant `c`, of unknown type.
 
 The signatures mirror std.grammar.ccg's, and a grammar over them derives
@@ -92,7 +91,6 @@ Constructors:
 - `Apply`: `constructor Apply : Sign * Sign -> Sign`
 - `Atom`: `constructor Atom : String -> Sign`
 - `Bound`: `constructor Bound : Int -> Sign`
-- `Compose`: `constructor Compose : Int * Sign * Sign -> Sign`
 - `Over`: `constructor Over : Sign * Sign -> Sign`
 - `Spanned`: `constructor Spanned : Sign * Sign -> Sign`
 - `Under`: `constructor Under : Sign * Sign -> Sign`
@@ -124,8 +122,8 @@ The clauses quoting each atom `label` that `owner` declares as
 
 `define meaning(s : Sign) : D.Option[L.Lambda.Term] !{}`
 
-The lambda term of a meaning: its compositions spelled out, its
-abstractions with their variables, each `Bound(k)` the variable of the
+The lambda term of a meaning: its applications, its abstractions with
+their variables, each `Bound(k)` the variable of the
 k-th abstraction out (a de Bruijn index), and each atom a constant of
 unknown type; an item's meaning is the meaning it spans. `None` for a
 sign that is no meaning: a category, or a variable no abstraction binds.
@@ -146,14 +144,14 @@ The normal form of a meaning, by `Lambda.Term.normalize`.
 Example: composition and type raising.
 
 ```qvr example
-expect normal_meaning(s=Apply(Compose(1, Atom("not"), Atom("sleeps")), Atom("kim"))) == D.Some(L.App(L.Const("not", L.Unknown("not")), L.App(L.Const("sleeps", L.Unknown("sleeps")), L.Const("kim", L.Unknown("kim")))))
+expect normal_meaning(s=Apply(Abstract(Bound(0), Apply(Atom("not"), Apply(Atom("sleeps"), Bound(0)))), Atom("kim"))) == D.Some(L.App(L.Const("not", L.Unknown("not")), L.App(L.Const("sleeps", L.Unknown("sleeps")), L.Const("kim", L.Unknown("kim")))))
 expect normal_meaning(s=Apply(Abstract(Bound(0), Apply(Variable(Bound(0)), Atom("kim"))), Atom("sleeps"))) == D.Some(L.App(L.Const("sleeps", L.Unknown("sleeps")), L.Const("kim", L.Unknown("kim"))))
 ```
 
 Example: degree two composition takes two arguments in order.
 
 ```qvr example
-expect normal_meaning(s=Apply(Apply(Compose(2, Atom("f"), Atom("g")), Atom("a")), Atom("b"))) == D.Some(L.App(L.Const("f", L.Unknown("f")), L.App(L.App(L.Const("g", L.Unknown("g")), L.Const("a", L.Unknown("a"))), L.Const("b", L.Unknown("b")))))
+expect normal_meaning(s=Apply(Apply(Abstract(Bound(0), Abstract(Bound(0), Apply(Atom("f"), Apply(Apply(Atom("g"), Bound(1)), Bound(0))))), Atom("a")), Atom("b"))) == D.Some(L.App(L.Const("f", L.Unknown("f")), L.App(L.App(L.Const("g", L.Unknown("g")), L.Const("a", L.Unknown("a"))), L.Const("b", L.Unknown("b")))))
 ```
 
 Example: an abstraction.
