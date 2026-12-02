@@ -83,6 +83,10 @@ $N.define_named(([|
 |] : SynDecl))
 ```
 
+Run the file defining the local index as the root module when using these
+splices. References introduced by a splice after module flattening use that
+root scope.
+
 ## The families of a syntax
 
 Each object sort `S` of a syntax `Σ` is a checked family `Σ.S` whose constructors are the syntax's
