@@ -76,7 +76,6 @@ from quivers.dsl.ast_nodes import (
     DrawArg,
     DrawArgNamed,
     ExprIdent,
-    OptionEntry,
     MorphismDecl,
     RuleDecl,
     SchemaDecl,
@@ -114,7 +113,11 @@ from quivers.dsl.compiler._prelude import (
     _wrap_join_dim,
 )
 from quivers.dsl.compiler.programs import _ProgramsMixin
-from quivers.dsl.latent_weights import network_kind
+from quivers.dsl.latent_weights import (
+    LatentWeightsError,
+    network_kind,
+    refuse_malformed_weight_options,
+)
 from quivers.dsl.program_elaboration import LATENT_WEIGHT_HEADS
 from quivers.dsl.draw_args import kernel_argument_refusal
 from quivers.stochastic import StochasticMorphism
@@ -1069,66 +1072,17 @@ class _DeclarationsMixin:
             no weights to draw: an identity network, a lookup table, an
             attention or embedding source, or a kernel without a family.
         """
-        weights_entry = find_option(decl.options, "weights")
-        scale_entry = find_option(decl.options, "prior_scale")
-        if weights_entry is None and scale_entry is None:
-            return
-
-        def at(entry: OptionEntry | None) -> tuple[int, int]:
-            if entry is not None and entry.line:
-                return entry.line, entry.col
-            return decl.line, decl.col
-
-        mode = get_option_name(
+        # The option readers refuse a value of the wrong kind; the shared
+        # check refuses the combinations the program elaboration refuses
+        # before it reads any draw through the morphism.
+        get_option_name(
             decl.options, "weights", line=decl.line, col=decl.col, default="point"
         )
-        if mode not in ("point", "latent"):
-            raise CompileError(
-                f"morphism {name!r}: weights={mode} is neither ``point`` (fit "
-                f"as estimates) nor ``latent`` (drawn as sites)",
-                *at(weights_entry),
-            )
-        if scale_entry is not None:
-            scale = get_option_float(
-                decl.options, "prior_scale", line=decl.line, col=decl.col
-            )
-            if mode != "latent":
-                raise CompileError(
-                    f"morphism {name!r}: prior_scale is the scale of the prior "
-                    f"on latent weights; declare weights=latent to use it",
-                    *at(scale_entry),
-                )
-            if scale is None or not float(scale) > 0.0:
-                raise CompileError(
-                    f"morphism {name!r}: prior_scale must be a positive number",
-                    *at(scale_entry),
-                )
-        if mode != "latent":
-            return
-        kind = network_kind(decl)
-        if kind not in ("linear", "mlp"):
-            raise CompileError(
-                f"morphism {name!r}: weights=latent draws the weights of a linear "
-                f"or mlp network, and a {kind!r} source has none to draw",
-                *at(weights_entry),
-            )
-        family = decl.init_family.family if decl.init_family is not None else None
-        if family is None and isinstance(decl.init_expr, ExprIdent):
-            family = decl.init_expr.name
-        if role == "kernel" and family not in LATENT_WEIGHT_HEADS:
-            raise CompileError(
-                f"morphism {name!r}: weights=latent draws a network's weights, "
-                f"and a kernel's network supplies the parameters of a family; "
-                f"declare it ``~ Family`` with one of "
-                f"{', '.join(sorted(LATENT_WEIGHT_HEADS))}",
-                *at(weights_entry),
-            )
-        if role not in ("kernel", "function"):
-            raise CompileError(
-                f"morphism {name!r}: weights=latent applies to a network kernel or "
-                f"a learned function, not role={role}",
-                *at(weights_entry),
-            )
+        get_option_float(decl.options, "prior_scale", line=decl.line, col=decl.col)
+        try:
+            refuse_malformed_weight_options(decl, name, role, LATENT_WEIGHT_HEADS)
+        except LatentWeightsError as error:
+            raise CompileError(str(error), error.line, error.col) from error
 
     def _resolve_morphism_role(self, decl: MorphismDecl, name: str) -> str:
         """Resolve a morphism's role: explicit ``role=`` wins; absent

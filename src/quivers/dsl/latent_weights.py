@@ -24,7 +24,7 @@ cell, a called program) reads the weights its caller draws.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 from quivers.continuous.deterministic import weight_site_names
 from quivers.dsl.ast_nodes import (
@@ -41,6 +41,7 @@ from quivers.dsl.ast_nodes import (
     OptionCall,
     OptionList,
     OptionName,
+    OptionEntry,
     OptionNumber,
     ProgramDecl,
     ProgramStep,
@@ -143,6 +144,99 @@ def network_kind(morphism: MorphismDecl) -> str:
     if isinstance(value, OptionName):
         return str(value.value)
     return "linear"
+
+
+LATENT_WEIGHT_ROLES = frozenset({"kernel", "function"})
+"""The roles whose network may declare latent weights."""
+
+
+def refuse_malformed_weight_options(
+    morphism: MorphismDecl, name: str, role: str, heads: Collection[str]
+) -> None:
+    """Refuse a declaration whose ``weights`` and ``prior_scale`` disagree.
+
+    The options are checked on the declaration alone, before any program
+    draws through it, so the refusal names the declaration's defect at
+    the option that has it rather than a defect of a use.
+
+    Parameters
+    ----------
+    morphism : MorphismDecl
+        The declaration.
+    name : str
+        The declared name.
+    role : str
+        Its resolved role.
+    heads : Collection[str]
+        The families whose parameters a latent-weight network supplies.
+
+    Raises
+    ------
+    LatentWeightsError
+        If ``weights`` is not ``point`` or ``latent``, ``prior_scale`` is
+        not a positive number or is given without latent weights, or
+        latent weights are declared on a morphism whose network has no
+        weights to draw (an identity network, a lookup table, an attention
+        or embedding source), on a kernel without one of ``heads``, or on
+        a role other than a network kernel or a learned function.
+    """
+    weights_entry = next(
+        (entry for entry in morphism.options if entry.key == "weights"), None
+    )
+    scale_entry = next(
+        (entry for entry in morphism.options if entry.key == "prior_scale"), None
+    )
+    if weights_entry is None and scale_entry is None:
+        return
+
+    def refuse(message: str, entry: OptionEntry | None) -> LatentWeightsError:
+        located = entry if entry is not None and entry.line else morphism
+        return LatentWeightsError(
+            f"morphism {name!r}: {message}", located.line, located.col
+        )
+
+    mode = weights_mode(morphism)
+    if mode not in ("point", "latent"):
+        raise refuse(
+            f"weights={mode} is neither ``point`` (fit as estimates) nor "
+            f"``latent`` (drawn as sites)",
+            weights_entry,
+        )
+    if scale_entry is not None:
+        if mode != "latent":
+            raise refuse(
+                "prior_scale is the scale of the prior on latent weights; "
+                "declare weights=latent to use it",
+                scale_entry,
+            )
+        scale = scale_entry.value
+        if not (isinstance(scale, OptionNumber) and float(scale.value) > 0.0):
+            raise refuse("prior_scale must be a positive number", scale_entry)
+    if mode != "latent":
+        return
+    kind = network_kind(morphism)
+    if kind not in ("linear", "mlp"):
+        raise refuse(
+            f"weights=latent draws the weights of a linear or mlp network, and "
+            f"a {kind!r} source has none to draw",
+            weights_entry,
+        )
+    family = morphism.init_family.family if morphism.init_family is not None else None
+    if family is None and isinstance(morphism.init_expr, ExprIdent):
+        family = morphism.init_expr.name
+    if role == "kernel" and family not in heads:
+        raise refuse(
+            f"weights=latent draws a network's weights, and a kernel's network "
+            f"supplies the parameters of a family; declare it ``~ Family`` with "
+            f"one of {', '.join(sorted(heads))}",
+            weights_entry,
+        )
+    if role not in LATENT_WEIGHT_ROLES:
+        raise refuse(
+            f"weights=latent applies to a network kernel or a learned function, "
+            f"not role={role}",
+            weights_entry,
+        )
 
 
 def hidden_widths(morphism: MorphismDecl) -> tuple[int, ...]:

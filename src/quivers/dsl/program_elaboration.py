@@ -239,6 +239,12 @@ from quivers.dsl.deduction_elaboration import PARAMS_INSTANCE
 from quivers.continuous.deterministic import learned_function_draw_message
 from quivers.continuous.param_source import attention_draw_message
 from quivers.dsl.draw_args import bind_family_arguments, kernel_argument_refusal
+from quivers.dsl.latent_weights import (
+    LATENT_WEIGHT_ROLES,
+    LatentWeightsError,
+    latent_weight_layout,
+    refuse_malformed_weight_options,
+)
 from quivers.dsl.modules.sites import ShareError, SiteTies, site_ties
 from quivers.dsl.program_templates import (
     TemplateError,
@@ -2790,8 +2796,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 code=GAP_CODE if _is_gap(error.kinds) else "qiec-program",
             )
         self._refuse_kernel_arguments()
-        from quivers.dsl.latent_weights import latent_weight_layout
-
+        self._refuse_malformed_weight_options()
         self._program_latent_weight_names = frozenset(
             site
             for layers in latent_weight_layout(expanded, LATENT_WEIGHT_HEADS).values()
@@ -2875,6 +2880,49 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             offending, message = refusal
             node = offending if getattr(offending, "line", 0) else init
             self._fail(node, message, code="qiec-program")
+
+    def _refuse_malformed_weight_options(self: _Elaborator) -> None:
+        """Refuse a declaration whose latent-weight options disagree.
+
+        A malformed ``weights`` or ``prior_scale`` option is a defect of
+        the declaration, whatever draws through it, so it is refused
+        before any program step is elaborated: an attention source with
+        ``weights=latent`` is refused at its ``weights`` option, not at a
+        step drawing through the attention source. A declaration under
+        any role but a kernel or a learned function is left to the
+        declaration compiler, which refuses the options its role does not
+        read.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            At the first such option, in declaration order.
+        """
+        for name, morphism in self._program_morphisms.items():
+            role = _option_entry(morphism.options, "role")
+            resolved = (
+                "kernel"
+                if role is None
+                else str(role.value)
+                if isinstance(role, OptionName)
+                else ""
+            )
+            if resolved not in LATENT_WEIGHT_ROLES:
+                continue
+            try:
+                refuse_malformed_weight_options(
+                    morphism, name, resolved, LATENT_WEIGHT_HEADS
+                )
+            except LatentWeightsError as error:
+                located = next(
+                    (
+                        entry
+                        for entry in morphism.options
+                        if (entry.line, entry.col) == (error.line, error.col)
+                    ),
+                    morphism,
+                )
+                self._fail(located, str(error), code="qiec-program")
 
     # ------------------------------------------------------------------
     # module-level scaffolding
