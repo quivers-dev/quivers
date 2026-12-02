@@ -278,30 +278,27 @@ def test_python_doc_block(path: str, index: int, mode: str, source: str) -> None
 
 
 @pytest.mark.parametrize(
-    ("document", "heading", "fixture", "indent"),
+    ("document", "heading", "fixture"),
     (
         (
             "docs/reference/qvr/generated-computations.md",
             "## Typed score bindings",
             "docs/examples/qiec/typed-score-bindings.qvr",
-            "",
         ),
         (
             "docs/api/qiec/effects.md",
             "### Bounded weighted totals in QVR",
             "docs/examples/qiec/bounded-weighted-total.qvr",
-            "        ",
         ),
     ),
 )
 def test_displayed_qiec_fragment_occurs_in_its_runnable_fixture(
-    document: str, heading: str, fixture: str, indent: str
+    document: str, heading: str, fixture: str
 ) -> None:
     text = (_REPO_ROOT / document).read_text(encoding="utf-8")
     _, marker, section = text.partition(heading + "\n")
     assert marker
     fence = _QVR_FENCE_RE.search(section)
     assert fence is not None
-    block = _dedent_fence_body(*fence.groups())
-    excerpt = "".join(indent + line for line in block.splitlines(keepends=True))
+    excerpt = _dedent_fence_body(*fence.groups())
     assert excerpt in (_REPO_ROOT / fixture).read_text(encoding="utf-8")
