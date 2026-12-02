@@ -456,8 +456,10 @@ Grammar changes prepare their untagged HEAD snapshots during development.
 Use `python grammars/qvr/vcs/build_schemas.py --revision HEAD` to append the
 current schema without rebuilding tagged history. Historical schema identities
 and `SCHEMA_COMMITS` entries are immutable; a feature branch must not reset them.
-The [migration guide](../guides/migration.md#maintaining-the-migration-chain)
-describes that preparation and the later tagged historical snapshots.
+[Changing the QVR language](language-changes.md) gives the whole procedure for a
+language change, and the
+[migration guide](../guides/migration.md#maintaining-the-migration-chain) describes the
+migration chain it extends.
 
 ## Questions and Issues
 

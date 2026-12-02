@@ -105,7 +105,8 @@ A module says more than its computations. It declares the objects its programs
 map between and their sizes, the domain and codomain of every program and
 deduction, the rules of a deduction with their weights and learnability, the
 states, arcs, and labels of a weighted relation, losses, encoders, decoders,
-contractions, categories, schemas, bundles, and syntax declarations. The
+contractions, categories, schemas, bundles, syntax declarations, judgments,
+semiring instances, and the theories, views, and models of its theory layer. The
 compiled runtime and every transpile plan read these declarations, so the
 checked module records each of them as a
 [`StructureDecl`](../api/qiec/structures.md#quivers.qiec.structures.StructureDecl)
@@ -158,9 +159,14 @@ structure mentions, so a structure names them by content.
 How each string of a statement enters its term follows its role. Source
 positions and documentation are metadata. A statement's own name is `TermSelf`,
 so two declarations with the same content are the same declaration, except for
-the *nominal* kinds: a category is an atom distinct from every other atom by
-its name alone, and a morphism, deduction, encoder, decoder, or relation owns
-learned parameters that fit state keys by its name, so their name is content.
+the *nominal* kinds of
+[`NOMINAL_KINDS`][quivers.dsl.structure_terms.NOMINAL_KINDS]: a category is an
+atom distinct from every other atom by its name alone; a morphism, encoder,
+decoder, or relation owns learned parameters that the compiled runtime and its
+fit state key by its name; and a theory's name is its identity of origin. Their
+name is content. A deduction is not nominal: the core reads its learned weights
+at a [`ParameterName`][quivers.qiec.ParameterName], whose owner and member path
+are names like site labels, so renaming a deduction keeps its hash.
 A binder (a deduction's atoms and rule names, the schematic variables of its
 rules, a rule's variables, a program's parameters and the names its steps bind,
 the variables of encoder and decoder rules, a syntax declaration's sorts and
@@ -256,6 +262,53 @@ the QVR grammar. Didactic checks a temporary GADT projection and settles the exa
 target versions before lowering completes. Panproto can carry the envelope without reading its
 nodes. QIEC itself owns stable identities, the distinction between parameters and indices, the
 typed allowlist, the rejection of malformed nodes, and the reference semantics.
+
+## Content identity {#content-identity}
+
+Every declaration of a checked module, structure declarations included, has a
+*content hash*: a [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) digest of its
+*core form*, the stable wire encoding of the declaration after
+alpha-normalization. [`quivers.qiec.content_hash`](../api/qiec/content_hash.md)
+computes it, `qvr hash` prints it, and fits, query results, test passes,
+lockfile pins, site identities, and stored runs are keyed by it.
+[Content identity](../semantics/content-identity.md) states what enters the
+core form; this section states what a change to the core owes it.
+
+The core form is derived from the same records the wire codec admits, so a new
+field of a core record enters every hash as content by default. That default is
+sound, since an unlisted field can only make a hash change where it could have
+stayed the same. A field that only names, locates, or documents must be listed
+as metadata, and a field that binds or references a name must be given its role,
+in the field tables of `quivers.qiec.content_hash`; otherwise a rename or a
+reformat changes hashes that should not move. Three further rules govern names:
+
+1. a local binder becomes a de Bruijn level, a static binder and every name the
+   core resolves by spelling (a site label, a plate axis, a program parameter, a
+   [`ParameterName`][quivers.qiec.ParameterName]'s owner and member path) become
+   ordinals, and the names free in a declaration form its free-name interface;
+2. a reference to another declaration of the module becomes that declaration's
+   hash with the substitution of the referrer's ordinals for its free names, and
+   mutually recursive declarations are hashed as one canonically ordered
+   component, member $n$ of a component with hash $h$ being $h.n$;
+3. a structure declaration that the core also elaborates is hashed through its
+   elaboration: a program's parameters, steps, and returns are its entry, so they
+   are metadata of the program's structure term, which carries a reference to
+   the entry instead.
+
+Every digest is domain-separated by the hash format
+[`CONTENT_HASH_FORMAT`][quivers.qiec.content_hash.CONTENT_HASH_FORMAT] and the
+ABI identifier [`QIEC_ABI`][quivers.qiec.identifiers.QIEC_ABI], never by the
+source grammar. A change of surface syntax that elaborates to the same core
+thus keeps every hash, which is what lets the migration hash gate require
+every syntactic hop to preserve the hash of every declaration it rewrites. A
+change to the core's ABI changes every hash at once; it is made together with
+the ABI identifier, so that no stored artifact is read under a core it was not
+computed for.
+
+A change to the core or to the core form is tested in both directions:
+`tests/qiec/test_content_hash.py` and `tests/qiec/test_structure_hash.py` show
+that renamings, reorderings, and reformattings keep hashes, and that a change to
+any constant, constructor, rule, option, or size changes them.
 
 ## Reference machine {#reference-evaluator}
 

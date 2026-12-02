@@ -1,121 +1,14 @@
 # Migrating `.qvr` source between grammar revisions
 
 QVR's grammar changes between releases. `qvr migrate` rewrites `.qvr` source written
-for one grammar revision into source for a later one, such as moving a role keyword
-into an option block. Each converted declaration is parsed with the target revision's
-grammar, and so is the assembled file before it is written, so a migration either
-produces source that the target grammar accepts or stops with a diagnostic. Parsing
-checks the syntax only. Checking and running the migrated model, with `qvr check` and
-a few representative runs, tests its types and behavior.
-
-## Named distribution and measure values
-
-In v0.71.0, an ordinary computation could construct a distribution with positional arguments.
-For instance, the following computation constructs a Normal law and evaluates its log density at `x`.
-
-```text
-define density(x : Real) : LogWeight !{} =
-    return log_prob(Normal(0.0, 1.0), x)
-```
-
-The migration labels the arguments with their resolved parameter names and keeps their order.
-
-```qvr
-define density(x : Real) : LogWeight !{} =
-    return log_prob(Normal(loc=0.0, scale=1.0), x)
-```
-
-To preview the conversion, run `qvr migrate --from v0.71.0 --dry-run models/`.
-Ordinary computation calls can still use positional arguments. If a call's meaning depends on
-an external family catalog unavailable to the migrator, the diagnostic identifies the call's
-location. See [built-in values and distributions](../reference/qvr/computations.md#built-in-values-and-distributions).
-
-## Static and runtime parameter syntax
-
-The parameter migration separates static substitution from runtime application.
-Programs use bracketed static arguments and parenthesized runtime values,
-following `define` computations. For instance, a program written in the
-released 0.64.2 syntax:
-
-```text
-program random_intercepts(G : FinSet, prior_scale : Real) : G -> Out
-    ...
-sample effects <- random_intercepts(Subject, 1.0)
-```
-
-becomes:
-
-```text
-program random_intercepts[G : FinSet](prior_scale : Real) : G -> Out
-    ...
-let effects <- program random_intercepts[Subject](1.0)
-```
-
-Object and morphism parameters move to the static telescope with their call
-arguments. Scalar hyperparameters remain runtime values in parentheses.
-Static and runtime arguments retain their relative order within each list.
-
-Rule and schema category variables also use brackets, since matching substitutes
-types for them before applying the resulting rule instance:
-
-| Released syntax | Current syntax |
-| --- | --- |
-| `schema app(X, Y : Cat) : (X / Y) * Y -> X` | `schema app[X, Y : Cat] : (X / Y) * Y -> X` |
-| `rule app(X, Y) : X / Y, Y |- X` | `rule app[X, Y] : X / Y, Y |- X` |
-
-Run `qvr migrate --from v0.64.2 --dry-run models/` to inspect the conversion
-before writing it. The converter changes the released syntax; it does not
-infer additional model inputs or invent type annotations.
-
-An earlier, unreleased feature-branch draft used body declarations such as
-`data x : Real[Fin Row]`. This form was not part of released 0.64.2.
-For source written against that draft, move the annotation into the runtime
-header:
-
-```text
-program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
-    ...
-    observe y : Row <- Normal(loc=mean, scale=1.0)
-    ...
-```
-
-The parameter annotation checks the type of `y`; `observe` determines its
-likelihood role. The [parameter reference](../reference/qvr/index.md#parameter-telescopes)
-explains this separation across language constructs, including the deliberate
-static family-index notation `Vec[A](n)`.
-
-## Model bindings
-
-To migrate a model written for 0.71.0, run `qvr migrate --from v0.71.0`.
-The migration selects the model binding operation from its predecessor scope.
-A direct distribution draw becomes `let z <- sample Normal(...)`. A program
-instantiation becomes `let z <- program prior(...)`, and an application of a
-static recipe becomes `let z <- apply recipe`.
-
-The migration reports a source location if a draw or observation names
-both a lexical `Mor[A, B]` parameter and a global recipe. The predecessor
-could expand the global recipe at that step. Current syntax resolves a
-direct application of the formal in its lexical scope, so migrating this
-case requires disambiguating the predecessor source.
-
-When a direct draw names a law known only to an external family catalog,
-`qvr migrate` stops at that name. To migrate the draw by hand, write
-`let z <- sample Family(...)` with the parameters named as in the catalog,
-then check the result with the same catalog used to compile the model.
-
-## Site estimator policies
-
-An `effect_law for` block names the computation that owns the sample sites
-in its estimator rows. The migration groups assignments that share an
-owner while preserving their order, literal site labels, and comments.
-
-```text
-effect_law for toss
-    estimator coin_gradient at "coin" = score
-```
-
-The [computation reference](../reference/qvr/computations.md#site-estimator-policies)
-describes how the checker resolves each row to a sample request.
+for one grammar revision into source for a later one: it respells each construct whose
+syntax changed and refuses, with its location, each construct that has no mechanical
+rewrite. The migrated file is parsed with the target revision's grammar before it is
+written, so a migration either produces source that the target grammar accepts or stops
+with a diagnostic. Parsing checks the syntax only; the
+[hash gate](#meaning-preservation-the-hash-gate) checks that the repository's own hops keep
+meaning, and checking and running a migrated model, with `qvr check` and a few
+representative runs, tests its types and behavior.
 
 ## What `qvr migrate` does {#what-qvr-migrate-does}
 
@@ -172,23 +65,6 @@ left alone, since the included file is migrated itself. Every fragment is report
 standard output as `review PATH:LINE: ...`, saying whether it migrated, so that no
 fragment is passed over silently.
 
-## Declaration options
-
-The declaration-option migration renames three header options:
-
-| Declaration | Source option | Target option |
-| --- | --- | --- |
-| Morphism | `role=latent` | `role=parameter` |
-| Program | `over=model` | `posterior_of=model` |
-| Composition | `level=bilinear_form` | `level=magmoid` |
-
-The parameter role declares a learnable morphism. A posterior program reads the
-named model's latent variables. The [magmoid level](../semantics/composition-rules.md#1-levels) selects a composition rule without
-requiring associativity or identities. These meanings are preserved by the migration.
-Comments, strings, user-defined names, `weights=latent`, and event-axis `over=` options
-retain their original bytes. Both spellings fit the option grammar, so checking the
-migrated source also tests whether its option names are accepted by the compiler.
-
 ## Common invocations
 
 `--from` names the grammar revision the source was written for, as a release tag such
@@ -242,13 +118,12 @@ qvr migrate --check
 
 Kept:
 
-- **Declarations with a converter.** Each becomes the equivalent declaration in the
-  target syntax, as `latent f : A -> B` becomes `morphism f : A -> B [role=latent]`.
+- **Everything outside a rewritten construct.** A rewrite replaces only the bytes of the
+  tokens it changes, so the rest of the file, its layout included, is kept byte for byte.
 - **Top-level comments.** File headers and comments between declarations pass through
   unchanged.
-- **Comments in bodies.** Comments inside `program`, `deduction`, `marginalize`,
-  `signature`, `encoder`, `decoder`, `loss`, and the bodies of composition rules pass through
-  as written, in document order among the converted entries.
+- **Comments in bodies.** Comments inside declaration bodies pass through as written, in
+  document order among the rewritten entries.
 - **Comments in lexicon blocks.**
 - **Doc comments.** `#!` lines move with the declaration they document.
 - **Comments in multi-line brackets.** Where the source revision allows a multi-line
@@ -259,11 +134,6 @@ Changed or dropped:
 - **Comments inside single-line brackets.** A one-line bracketed list cannot contain
   a comment, so a comment there must move into a multi-line bracket, opened with a
   newline after the bracket, to be kept.
-- **Body keywords that became options.** A `deduction` body that gave `semiring LogProb`,
-  `start S`, and `depth 6` on their own lines becomes the header option block
-  `[semiring=LogProb, start=S, depth=6]`. Program effects (`! Score, Sample` becomes
-  `[effects=[Score, Sample]]`) and marginalize plates (`over G` becomes `[over=G]`) move
-  the same way.
 
 ## The migration chain
 
@@ -278,15 +148,17 @@ has one of three kinds of hop:
   only adds forms, which checks the source against the next grammar and keeps its
   bytes.
 
-A hop that only adds forms, such as the addition of indexed families and effects, does
-not invent indices, [effect rows](../reference/qvr/effects-and-handlers.md#effect-rows),
-or handlers in older source. `qvr migrate --check` lists every hop.
+A hop that only adds forms does not invent indices,
+[effect rows](../reference/qvr/effects-and-handlers.md#effect-rows), or handlers in older
+source. Several releases may share one grammar, and then one parser serves them all.
+`qvr migrate --check` lists every hop.
 
-The v0.64.2 to v0.65.0 hop separates static binders from runtime arguments.
-Versions v0.65.0–v0.67.0 share one parser, and versions v0.68.0–v0.70.0
-share the parser that introduced handler parameters. The newest release
-migrates to `HEAD`, the grammar of the source tree, through one hop that
-collects the rewrites of every language feature changed since that release.
+The newest release migrates to `HEAD`, the grammar of the source tree, through one *release hop*
+that collects the rewrites of every language feature changed since that release. Each feature
+contributes span edits over one parse of the file; edits of two features that touch the same
+bytes are refused rather than ordered, so the result does not depend on the order in which the
+features are applied, and a construct that has no mechanical rewrite is refused with its line,
+its column, and what to write instead.
 
 ## `--check` mode: coverage against the VCS
 
@@ -381,37 +253,18 @@ it does not parse there. The message names the release whose hop needs a convert
 
 ## Maintaining the migration chain
 
-A grammar change is prepared on its feature branch:
+A grammar change is prepared together with its migration: the change adds a feature module to the
+release hop, regenerates the grammar's derived assets with `python tools/grammar_assets.py
+ritual` (which appends the working grammar to the schema history with
+`python grammars/qvr/vcs/build_schemas.py --revision HEAD` and pins the new commit), and migrates
+the repository's own `.qvr` files and documentation. Released schema identities are immutable, so
+`build_schemas.py` is never run bare, which re-commits every revision and stops at the first that
+exists, or with `--reset`, which gives every released revision a new commit id and breaks every
+pin. [Changing the QVR language](../developer/language-changes.md) gives the whole procedure, and
+the [grammar asset procedure](../developer/grammar-assets.md) describes each asset and the release
+preparation that freezes the working grammar under a release's name.
 
-1. Edit `grammars/qvr/grammar.js` and add a tree-sitter corpus case for every new
-   form.
-2. Run `python tools/grammar_assets.py regenerate`. It regenerates the parser, the
-   packaged grammar data, the highlight queries, and the `HEAD` parser snapshot
-   with its pinned hashes, and runs the corpus tests.
-3. Add a feature module to the release hop package, the
-   `v<released>_to_v<next>` package of `quivers.cli.migrations`. The module's
-   `FEATURE` declares the rewrites, the old forms that keep their meaning, the
-   refused constructs with their replacements, and the new keywords; the hop
-   loads it automatically. A pure extension declares only its identity probes.
-4. Run `python tools/grammar_assets.py ritual`. In addition it appends the working
-   grammar to the schema history with
-   `python grammars/qvr/vcs/build_schemas.py --revision HEAD`, pins the new commit
-   in `SCHEMA_COMMITS`, rebuilds the `HEAD` parser library, repackages the VS Code
-   extension, and runs the asset tests. Released schema identities are immutable:
-   never rebuild the history with `--reset`, which assigns every release a new
-   commit id.
-5. Run `qvr migrate --check` to confirm that every removed rule is covered, then
-   migrate the repository's `.qvr` files and documentation with
-   `qvr migrate --from v<released> docs/ tests/ regression.qvr README.md`.
-
-Commit the feature changes first, then make a separate version and changelog
-preparation commit and open the pull request. Preparing the release freezes the
-working grammar as the release's parser snapshot, pins the hop's target to the new
-release, and adds an identity hop from the release to `HEAD`. The release tag comes
-only after merging and successful main-branch CI, as part of the authorized release.
-The [grammar asset procedure](../developer/grammar-assets.md) describes each step.
-
-The migrators do not read the grammar history to perform a migration: they walk the
-parsed source. The history serves `--check` and the blame message.
+The migrators do not read the grammar history to perform a migration: they walk the parsed
+source. The history serves `--check` and the blame message.
 [`grammars/qvr/vcs/README.md`](https://github.com/quivers-dev/quivers/blob/main/grammars/qvr/vcs/README.md)
 describes the workflow, and [The QVR DSL: Overview](dsl-overview.md) the syntax.
