@@ -88,6 +88,8 @@ from quivers.dsl.modules.sites import (
 )
 from quivers.dsl.modules.quoted_names import (
     QUOTED_NAME_POSITIONS,
+    NameParameter,
+    NameParameters,
     NameResolver,
     module_name_resolver,
     resolve_quoted_names,
@@ -317,6 +319,8 @@ def interpret_source(
 
 __all__ = [
     "QUOTED_NAME_POSITIONS",
+    "NameParameter",
+    "NameParameters",
     "NameResolver",
     "module_name_resolver",
     "resolve_quoted_names",
