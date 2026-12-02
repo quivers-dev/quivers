@@ -2789,7 +2789,7 @@ semiring abstraction is not broken).
 
 - **Signature blocks** declare sorts, constructors, binders, and
   (for graph signatures) vertex / edge kinds:
-  <!-- compile: false -->
+  <!-- compile: false, because a released entry keeps the signature block as it shipped; the current form, a syntax declaration with its binders written as scopes, compiles on the structural compression signatures guide -->
   ```qvr
   syntax LF
       sorts
