@@ -222,24 +222,46 @@ identifies a declared relation or string graph. With empty parentheses,
 the runtime provider determines which relation or graph the computation
 uses.
 
-<!-- compile: false -->
+The [model](../../examples/qiec/typed-score-bindings.qvr) below declares a
+relation `edit` and a graph `chain` whose observed word is `(1)`, and binds
+three scores over them:
+
+<!-- compile: qiec -->
 ```qvr
+object Letters : FinSet 2
+
+relation edit [algebra=markov, states=2]
+    input Letters
+    output Letters
+    initial 0 [weight=one]
+    arc 0 -> 1 [labels=(0, 0), weight=same]
+    arc 0 -> 1 [labels=(0, 1), weight=different]
+    arc 0 -> 1 [labels=(1, 1), weight=same]
+    final 1 [weight=one]
+
+string_graph chain
+    variable source : Letters
+    variable observed : Letters [observed=(1)]
+    factor edit(source, observed)
+
+define invoke() : Real !{} =
+    pair()
+
+#! Pair weight for the fixed channel.
 define pair : Real = pair_weight(edit)
 define evidence : Real = tree_partition(chain)
 define likelihood : LogWeight = conditional_log_prob()
 ```
 
-The [runnable model](../../examples/qiec/typed-score-bindings.qvr)
-declares `edit` and a graph `chain` whose observed word is `(1)`.
 The three entries return the pair weight, the graph's partition and
 the log conditional probability. The same runtime parameter bindings
 serve all three queries.
 
-To update source written against the development grammar with the old score
-declarations, run `qvr migrate --from legacy-score-heads model.qvr`.
-Use `--from weighted-total-long` for source written before the compact
-resumption syntax. The migration preserves the score operation, result type,
-and any named relation or graph.
+`qvr migrate --from legacy-score-heads model.qvr` rewrites source in the
+`legacy-score-heads` grammar, which declares each score with its own head,
+into these bindings, and `--from weighted-total-long` reads the grammar whose
+handler clauses spell resumption in full. Each rewrite keeps the score
+operation, the result type, and any named relation or graph.
 
 <!-- python: run -->
 ```python
