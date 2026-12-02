@@ -21,22 +21,34 @@ test can tell apart from the original: either the suite misses a behavior,
 or the mutant is equivalent to the original.
 
 The tests themselves are never mutated, and the module must pass its tests
-before any mutant runs.
+before any mutant runs. A module is mutated as it runs, its module graph
+interpreted into one flat program; the mutants change the root module's
+code, or the code of the imported modules named instead, so a library's
+rules are mutated under the tests of a module that imports it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Literal
 
 import didactic.api as dx
 
-from quivers.dsl import ParseError, parse
+from quivers.dsl import ParseError
 from quivers.dsl.ast_nodes import Module
+from quivers.dsl.ast_nodes.module import Statement
+from quivers.dsl.modules import (
+    FlatProgram,
+    ModuleError,
+    ModuleIdentity,
+    SourceModule,
+    module_display,
+    parse_module_path,
+)
 from quivers.dsl.ast_nodes.declarations import LexiconEntry, RuleDecl, SequentRule
 from quivers.dsl.ast_nodes.let_expressions import LetExprBool, LetExprLiteral
-from quivers.testing.runner import ModuleReport, check_module, run_test
+from quivers.testing.runner import ModuleReport, check_module, load_program, run_test
 
 type Operator = Literal["drop-rule", "drop-entry", "swap-category", "constant"]
 """How a mutant changes the code."""
@@ -70,9 +82,11 @@ class Mutant(dx.Model):
     description
         The change, in words.
     line
-        The source line of the changed node.
+        The source line of the changed node, in its own file.
     col
         Its source column.
+    file
+        The file of the changed node.
     status
         ``killed``, ``survived``, or ``invalid``.
     killed_by
@@ -86,6 +100,7 @@ class Mutant(dx.Model):
     description: str
     line: int = 0
     col: int = 0
+    file: str = ""
     status: MutantStatus = "survived"
     killed_by: str = ""
     message: str = ""
@@ -104,6 +119,7 @@ class Mutant(dx.Model):
             "description": self.description,
             "line": self.line,
             "col": self.col,
+            "file": self.file,
             "status": self.status,
             "killed_by": self.killed_by,
             "message": self.message,
@@ -367,13 +383,17 @@ def _with_code(module: Module, code: dx.Model) -> Module:
     return module.with_(statements=code.statements)
 
 
-def mutants_of(module: Module) -> Iterator[tuple[Operator, str, int, int, Module]]:
+def mutants_of(
+    module: Module, targets: Callable[[Statement], bool] | None = None
+) -> Iterator[tuple[Operator, str, int, int, Module]]:
     """Every mutant of a module's code, in source order by operator.
 
     Parameters
     ----------
     module : Module
         The parsed module; its tests are kept unchanged in every mutant.
+    targets : Callable[[Statement], bool] | None
+        Which top-level statements are mutated; all when ``None``.
 
     Returns
     -------
@@ -382,7 +402,16 @@ def mutants_of(module: Module) -> Iterator[tuple[Operator, str, int, int, Module
         module.
     """
     code = Module(statements=module.statements)
-    nodes = list(_walk(code))
+    nodes = [
+        (location, node)
+        for location, node in _walk(code)
+        if targets is None
+        or (
+            location
+            and location[0][1] is not None
+            and targets(module.statements[location[0][1]])
+        )
+    ]
     for location, node in nodes:
         operator = _DROPPABLE.get(type(node))
         if operator is None or not location or location[-1][1] is None:
@@ -451,7 +480,9 @@ OPERATORS: tuple[Operator, ...] = (
 
 
 def mutate_module(
-    path: Path, operators: tuple[Operator, ...] = OPERATORS
+    path: Path,
+    operators: tuple[Operator, ...] = OPERATORS,
+    modules: tuple[str, ...] = (),
 ) -> MutationReport:
     """Run a module's tests against every mutant of its code.
 
@@ -461,6 +492,9 @@ def mutate_module(
         The module file.
     operators : tuple[Operator, ...]
         The operators whose mutants run; every operator by default.
+    modules : tuple[str, ...]
+        The module paths whose code is mutated, among those the module
+        imports; the module's own code when empty.
 
     Returns
     -------
@@ -468,8 +502,17 @@ def mutate_module(
         Every mutant's status, and the survivors.
     """
     try:
-        parsed = parse(path.read_bytes(), file_path=str(path))
-    except (OSError, ParseError) as error:
+        flat = load_program(path)
+    except (OSError, ParseError, ModuleError, ValueError) as error:
+        return MutationReport(
+            path=str(path),
+            baseline=ModuleReport(path=str(path), error=str(error)),
+            error=str(error),
+        )
+    parsed = flat.module
+    try:
+        targets = _targets(flat, modules)
+    except ValueError as error:
         return MutationReport(
             path=str(path),
             baseline=ModuleReport(path=str(path), error=str(error)),
@@ -499,13 +542,55 @@ def mutate_module(
             baseline=baseline,
             error="the module's tests do not pass as written, so no mutant can be judged",
         )
+
+    def chosen(statement: Statement) -> bool:
+        line = getattr(statement, "line", 0)
+        return flat.source_map.module_at(int(line)) in targets
+
     mutants: list[Mutant] = []
-    selected = (item for item in mutants_of(parsed) if item[0] in operators)
+    selected = (item for item in mutants_of(parsed, chosen) if item[0] in operators)
     for index, (operator, description, line, col, mutated) in enumerate(selected):
-        mutants.append(
-            _judge(index, operator, description, line, col, mutated, str(path))
-        )
+        judged = _judge(index, operator, description, line, col, mutated, str(path))
+        located = flat.source_map.locate(line, col)
+        if located is not None:
+            judged = judged.with_(file=located.file, line=located.line)
+        mutants.append(judged)
     return MutationReport(path=str(path), baseline=baseline, mutants=tuple(mutants))
+
+
+def _targets(flat: FlatProgram, modules: tuple[str, ...]) -> frozenset[ModuleIdentity]:
+    """The modules whose code a mutation run changes.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The program.
+    modules : tuple[str, ...]
+        Module paths; the root when empty.
+
+    Returns
+    -------
+    frozenset[ModuleIdentity]
+        The modules.
+
+    Raises
+    ------
+    ValueError
+        If a path names no module of the program.
+    """
+    if not modules:
+        return frozenset({flat.root})
+    present = {span.module for span in flat.source_map.spans}
+    found: set[ModuleIdentity] = set()
+    for text in modules:
+        identity = SourceModule(path=parse_module_path(text))
+        if identity not in present:
+            raise ValueError(
+                f"module {text} is not in the program; it imports "
+                + ", ".join(sorted(module_display(item) for item in present))
+            )
+        found.add(identity)
+    return frozenset(found)
 
 
 def _judge(

@@ -570,6 +570,16 @@ def main() -> int:
             "drop-rule, drop-entry, swap-category, constant (all by default)."
         ),
     )
+    test.add_argument(
+        "--mutate-module",
+        action="append",
+        default=None,
+        metavar="MODULE",
+        help=(
+            "With --mutate, mutate the code of this imported module (repeatable) "
+            "instead of the tested module's own, under the tested module's tests."
+        ),
+    )
 
     hash_sub = sub.add_parser(
         "hash",

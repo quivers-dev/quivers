@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from quivers.testing import run_module
+from quivers.testing.mutation import mutate_module
 from quivers.testing.runner import ModuleReport, TestResult
 
 LIBRARY = """export family Seq[A : Type] : Type
@@ -262,3 +263,102 @@ def test_a_returned_function_must_have_the_parameter_type(tmp_path: Path) -> Non
         "'lib.seqs:constant_fn' returns a function of type Int -> Bool, where one "
         "of type Int -> Int" in result.message
     )
+
+
+TALLY = """import lib.seqs as S
+
+#! The number of elements of a sequence and one more.
+#! example "an imported computation by its alias":
+#!     expect bigger(xs=S.More(1, S.Empty)) == 2
+export define bigger(xs : S.Seq[Int]) : Int !{} =
+    let n <- S.size[Int](xs)
+    return n + 1
+"""
+
+
+def test_a_doc_example_names_imported_declarations_through_its_imports(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "seqs.qvr").write_text(LIBRARY)
+    (tmp_path / "tally.qvr").write_text(TALLY)
+    results = _results(run_module(tmp_path / "tally.qvr"))
+    example = results["an imported computation by its alias"]
+    assert (example.kind, example.subject, example.status) == (
+        "example",
+        "bigger",
+        "passed",
+    ), example.message
+
+
+def test_a_doc_example_refuses_a_name_its_module_does_not_import(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "seqs.qvr").write_text(LIBRARY)
+    (tmp_path / "tally.qvr").write_text(
+        TALLY.replace("S.More(1, S.Empty)", "T.More(1, T.Empty)")
+    )
+    results = _results(run_module(tmp_path / "tally.qvr"))
+    example = results["an imported computation by its alias"]
+    assert example.status == "error"
+    assert "T.More" in example.message
+
+
+def test_a_value_a_test_cannot_read_is_an_error_of_the_test(tmp_path: Path) -> None:
+    result = _single(
+        tmp_path,
+        "record Point {x : Int, y : Int}\n\n"
+        "define origin() : Point !{} =\n"
+        "    return {x = 0, y = 0}\n\n"
+        'test "a record" =\n'
+        "    expect origin() == origin()\n",
+    )
+    assert result.status == "error"
+    assert "'origin' returns a value a test cannot read" in result.message
+
+
+RULES = """export define threshold() : Int !{} =
+    return 3
+"""
+
+CHECKS = """import lib.rules as R
+
+define doubled() : Int !{} =
+    let t <- R.threshold()
+    return t * 2
+
+test "the threshold" =
+    expect doubled() == 6
+"""
+
+
+@pytest.fixture
+def checked(tmp_path: Path) -> Path:
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "rules.qvr").write_text(RULES)
+    (tmp_path / "checks.qvr").write_text(CHECKS)
+    return tmp_path / "checks.qvr"
+
+
+def test_mutation_changes_the_root_module_by_default(checked: Path) -> None:
+    report = mutate_module(checked)
+    assert report.ok, report.error
+    assert report.mutants
+    assert {mutant.file for mutant in report.mutants} == {str(checked)}
+    assert {mutant.line for mutant in report.mutants} == {5}
+
+
+def test_mutation_changes_the_imported_modules_it_names(checked: Path) -> None:
+    report = mutate_module(checked, modules=("lib.rules",))
+    assert report.ok, report.error
+    library = checked.parent / "lib" / "rules.qvr"
+    assert {mutant.file for mutant in report.mutants} == {str(library)}
+    assert {mutant.line for mutant in report.mutants} == {2}
+    assert all(mutant.status == "killed" for mutant in report.mutants)
+
+
+def test_mutation_refuses_a_module_the_program_does_not_import(checked: Path) -> None:
+    report = mutate_module(checked, modules=("lib.absent",))
+    assert not report.mutants
+    assert "module lib.absent is not in the program" in report.error

@@ -8,7 +8,8 @@ A test passes once per content: a pass is cached under the content hashes
 of the test and of the code it tests, and ``--no-cache`` runs every test
 regardless. ``--mutate`` instead runs each module's tests against every
 mutant of its code ([`mutate_module`][quivers.testing.mutation.mutate_module])
-and reports the mutants that survive.
+and reports the mutants that survive; ``--mutate-module M`` mutates the
+code of the imported module ``M`` instead, under the tested module's tests.
 
 The exit status is 0 when every test passes (and, with ``--mutate``, no
 mutant survives), and 1 otherwise.
@@ -87,7 +88,7 @@ def _print_mutations(reports: list[MutationReport]) -> None:
         )
         for mutant in report.survivors:
             sys.stdout.write(
-                f"  SURVIVED {report.path}:{mutant.line}:{mutant.col} "
+                f"  SURVIVED {mutant.file or report.path}:{mutant.line}:{mutant.col} "
                 f"{mutant.operator}: {mutant.description}\n"
             )
 
@@ -144,7 +145,8 @@ def main(args: argparse.Namespace) -> int:
         chosen = _operators(args.operators)
         if chosen is None:
             return 1
-        reports = [mutate_module(path, chosen) for path in modules]
+        targets = tuple(args.mutate_module or ())
+        reports = [mutate_module(path, chosen, targets) for path in modules]
         if args.json:
             sys.stdout.write(
                 json.dumps(

@@ -41,7 +41,9 @@ from quivers.dsl.ast_nodes import Module
 from quivers.dsl.ast_nodes._shared import OptionName, OptionNumber, OptionString
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprBinOp,
+    LetExprCall,
     LetExprUnit,
+    LetExprVar,
 )
 from quivers.dsl.ast_nodes.qiec import (
     QiecComputationDecl,
@@ -50,18 +52,20 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecTypeName,
     QiecValueParameter,
 )
-from quivers.dsl.ast_nodes.testing import TestDecl, TestExpect, TestLet
+from quivers.dsl.ast_nodes.testing import TestDecl, TestExpect, TestLet, TestStep
 from quivers.dsl.meta import expand_meta
 from quivers.dsl.modules import (
     ChainLoader,
     FileSystemLoader,
     ModuleError,
+    FlatProgram,
     ModuleSource,
     SourceModule,
     StandardLibraryLoader,
     interpret,
     load_graph,
 )
+from quivers.dsl.modules.quoted_names import NameResolver, module_name_resolver
 from quivers.qiec.module import QiecModule
 from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.types import TypeExpr
@@ -1261,7 +1265,7 @@ def discover(paths: Sequence[Path]) -> tuple[Path, ...]:
     return tuple(unique)
 
 
-def load_module(path: Path) -> Module:
+def load_program(path: Path) -> FlatProgram:
     """Read a module file as it runs: its module graph as one flat program.
 
     The file is the root of its module graph, and the modules it imports
@@ -1279,8 +1283,9 @@ def load_module(path: Path) -> Module:
 
     Returns
     -------
-    Module
-        The flat program, with the root module's tests.
+    FlatProgram
+        The flat program, with the root module's tests, and the source map
+        from its lines to each module's file.
 
     Raises
     ------
@@ -1305,8 +1310,102 @@ def load_module(path: Path) -> Module:
     imports = ChainLoader(
         (StandardLibraryLoader(), FileSystemLoader((path.parent.resolve(),)))
     )
-    flat = interpret(load_graph(root, imports)).module
-    return flat.with_(tests=(*flat.tests, *extra))
+    graph = load_graph(root, imports)
+    flat = interpret(graph)
+    resolve = module_name_resolver(graph, graph.root, 0)
+    tests = tuple(
+        _resolved_example(test, resolve) if test.subject else test
+        for test in (*flat.module.tests, *extra)
+    )
+    return flat.with_(module=flat.module.with_(tests=tests))
+
+
+def _resolved_example(test: TestDecl, resolve: NameResolver) -> TestDecl:
+    """A doc-comment example whose names read as the module's code reads them.
+
+    An example is written in a doc comment, outside the code the module
+    system resolves, so its names are resolved here, in the scope of the
+    module that documents it: an imported name reaches its flat name
+    through the import, as it would in the module's code. A name the
+    example binds with ``let`` stays the example's own.
+
+    Parameters
+    ----------
+    test : TestDecl
+        The example.
+    resolve : NameResolver
+        The documented module's name resolution.
+
+    Returns
+    -------
+    TestDecl
+        The example with every free name resolved.
+
+    Raises
+    ------
+    TypeError
+        If renaming a step gives something other than a step.
+    """
+    bound: set[str] = {binder.name for binder in test.binders}
+
+    def rename(node: dx.Model) -> dx.Model:
+        if isinstance(node, LetExprVar) and node.name not in bound:
+            resolved = resolve(node.name, node.line, node.col)
+            return node if resolved is None else node.with_(name=resolved)
+        if isinstance(node, LetExprCall):
+            resolved = resolve(node.func, node.line, node.col)
+            node = node if resolved is None else node.with_(func=resolved)
+        changes: dict[str, dx.Model | tuple[dx.Model, ...]] = {}
+        for name in type(node).__field_specs__:
+            value = getattr(node, name)
+            if isinstance(value, dx.Model):
+                changes[name] = rename(value)
+            elif isinstance(value, tuple) and any(
+                isinstance(item, dx.Model) for item in value
+            ):
+                changes[name] = tuple(
+                    rename(item) if isinstance(item, dx.Model) else item
+                    for item in value
+                )
+        return node.with_(**changes) if changes else node
+
+    steps: list[TestStep] = []
+    for step in test.steps:
+        renamed = rename(step)
+        if not isinstance(renamed, TestStep):
+            raise TypeError(f"renaming a test step gave {type(renamed).__name__}")
+        steps.append(renamed)
+        if isinstance(step, TestLet):
+            bound.add(step.name)
+    return test.with_(steps=tuple(steps))
+
+
+def load_module(path: Path) -> Module:
+    """Read a module file as it runs, as `load_program` reads it.
+
+    Parameters
+    ----------
+    path : Path
+        The module file.
+
+    Returns
+    -------
+    Module
+        The flat program, with the root module's tests.
+
+    Raises
+    ------
+    OSError
+        If a file cannot be read.
+    ParseError
+        If the module or one it imports does not parse.
+    ModuleError
+        If an import names no module, the imports form a cycle, or a name
+        does not resolve.
+    ValueError
+        If the file is not a module the loaders read.
+    """
+    return load_program(path).module
 
 
 def run_module(
@@ -1394,6 +1493,7 @@ __all__ = [
     "check_module",
     "discover",
     "load_module",
+    "load_program",
     "register_source_loader",
     "run_module",
     "run_paths",

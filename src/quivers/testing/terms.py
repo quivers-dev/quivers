@@ -83,7 +83,13 @@ from quivers.qiec.types import (
     TypeExpr,
     render_static,
 )
-from quivers.testing.values import MachineValue, TestValue, _machine_held, read_value
+from quivers.testing.values import (
+    MachineValue,
+    TestValue,
+    UnreadableValue,
+    _machine_held,
+    read_value,
+)
 
 type Number = Fraction | int | float
 """A number a test computes with."""
@@ -566,7 +572,14 @@ class TermEvaluator:
             fails.
         """
         held = self._run_held(computation, term, names, scope)
-        return read_value(_machine_held(held.value))
+        try:
+            return read_value(_machine_held(held.value))
+        except UnreadableValue as error:
+            raise TermError(
+                f"{computation.name!r} returns a value a test cannot read: {error}",
+                term.line,
+                term.col,
+            ) from error
 
     def _run_held(
         self,
