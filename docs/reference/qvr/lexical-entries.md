@@ -73,7 +73,11 @@ start category is a goal by itself, which no rule premise reaches, so it is an a
 instantiation composes with lexical rules in chart mode (the chart lexical rules are specialized
 too) and with refinements (a lazy entry of a refinement forgets to the lazy entry of its base), and
 under `normalize=lhs` each instance is a production of its category that is no axiom: a specialized
-rule reads its source rule's production and the consumed instance's.
+rule reads its source rule's production and the consumed instance's. A guard or computed weight of a
+specialized rule is its source rule's with the variables the specialization fixed read as the
+ground categories they were fixed to: a guard's `case` on such a variable is decided at expansion,
+and a computed weight is called with the categories built (`__lexical_<rule>_guard_<g>`,
+`__lexical_<rule>_weight_<w>`).
 
 One combination is refused, and the refusal is necessary rather than a convenience: a rule whose
 premise is a bare category variable that no other premise constrains. That premise takes every
@@ -250,7 +254,7 @@ transports by applying it to `Agree.Item.forget(x)`.
 | a meaning with no typing at its category's semantic type | the semantics declare the type every meaning has |
 | `coord[X]` without `semantics` | synthesis reads the semantic type of `X` |
 | a lazy entry or a chart lexical rule beside an unconstrained bare premise | that premise would take the unexpanded item, and specializing it is bounded instantiation |
-| a lazy entry beside a rule with a guard or a computed weight | the operation reads the rule's matched fields, which a specialized rule no longer matches |
+| a guard that reads a variable a lazy specialization fixed other than by `case`, or whose branch on it has a pattern guard | the fixed variable is a ground category, decided at expansion |
 | a lazy refinement entry whose base counterpart is bounded | no item of the base stands for the uninstantiated entry |
 | an inherited guard that builds a base item | a base item has no single refinement |
 | a lexical rule whose conclusion leaves its premise's span | a lexical item covers its word |

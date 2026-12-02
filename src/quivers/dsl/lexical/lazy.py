@@ -13,6 +13,9 @@ enters the chart only as part of what a rule derives from it. The meaning
 is never written into a rule, so it may hold binders. A specialized rule
 reads its source rule's learned weight on the source's own bindings, so
 lazy and bounded instantiation give every derived item the same weight.
+A guard or computed weight of the source rule is read by the specialized
+rule with the variables the specialization fixed bound to their ground
+categories (`specialize_guard`, `specialize_weight`).
 
 One refusal is necessary: a rule premise whose category is a bare variable
 that no other premise constrains takes every item, so it would take the
@@ -28,7 +31,18 @@ from collections.abc import Callable, Mapping, Sequence
 
 import didactic.api as dx
 
-from quivers.dsl.ast_nodes import SequentRule
+from quivers.dsl.ast_nodes import (
+    LetExprVar,
+    QiecCaseComputation,
+    QiecComputation,
+    QiecComputationDecl,
+    QiecConstructorPattern,
+    QiecNamePattern,
+    QiecOrPattern,
+    QiecPattern,
+    QiecWildcardPattern,
+    SequentRule,
+)
 from quivers.dsl.ast_nodes.lexical import FixedBinding, SpecializedWeight
 from quivers.dsl.lexical.entries import Instance
 from quivers.dsl.lexical.errors import LexicalError
@@ -44,10 +58,13 @@ from quivers.dsl.lexical.terms import (
     unify,
     variables_of,
 )
+from quivers.dsl.emit import static_argument_to_source
 from quivers.dsl.lexical.universe import SPAN_HEAD
+from quivers.qiec.names import member_name
 
-REFUSED_RULE_OPTIONS = frozenset({"guard", "weight"})
-"""Rule options a specialization cannot keep: they read the rule's own matches."""
+OPERATION_OPTIONS = frozenset({"guard", "weight"})
+"""Rule options naming a computation over the rule's matched variables, which
+a specialized rule reads with the variables its specialization fixed."""
 
 
 def placeholder(source: int, meaning_class: int) -> str:
@@ -141,9 +158,7 @@ def specialize(
     Raises
     ------
     LexicalError
-        If a rule that takes a lazy instance has a guard or a computed
-        weight, which read the source rule's own matches, or a rule would
-        accept the uninstantiated item.
+        If a rule would accept the uninstantiated item.
     """
     if not lazy:
         return Specialization()
@@ -195,16 +210,6 @@ def specialize(
         assignments = _assignments(premises, items, wrapper)
         if not assignments:
             continue
-        refused = [o.key for o in rule.options if o.key in REFUSED_RULE_OPTIONS]
-        if refused:
-            raise LexicalError(
-                f"{owner}: rule {rule.name!r} takes a lazily instantiated entry and "
-                f"has {refused[0]!r}, an operation over the rule's own matched "
-                "fields, which a rule specialized to the entry no longer matches; "
-                "instantiate the entry bounded",
-                rule.line,
-                rule.col,
-            )
         for number, (chosen, unifier) in enumerate(assignments):
             made = _specialized_rule(
                 rule,
@@ -513,4 +518,348 @@ def _nested(name: str, term: Term) -> bool:
     )
 
 
-__all__ = ["Specialization", "placeholder", "specialize"]
+def specialize_guard(
+    declaration: QiecComputationDecl,
+    name: str,
+    telescope: Sequence[str],
+    fixed: Mapping[str, Term],
+    deduction: str,
+) -> QiecComputationDecl:
+    """A guard of a source rule, read by a rule specialized from it.
+
+    The specialized rule no longer binds the variables its specialization
+    fixed, so its guard takes the source guard's other parameters and reads
+    each fixed one as the ground category it was fixed to. A guard reads an
+    item only by case analysis, so the case on a fixed variable is decided
+    here: the branch whose pattern the ground category matches replaces it,
+    with its pattern's variables bound to the category's parts.
+
+    Parameters
+    ----------
+    declaration : QiecComputationDecl
+        The source rule's guard.
+    name : str
+        The specialized guard's name.
+    telescope : Sequence[str]
+        The source rule's variables, in the order the guard takes them.
+    fixed : Mapping[str, Term]
+        The source rule's variables the specialization fixed, each to a
+        ground category.
+    deduction : str
+        The deduction whose item constructors the guard's patterns name.
+
+    Returns
+    -------
+    QiecComputationDecl
+        The specialized guard.
+
+    Raises
+    ------
+    LexicalError
+        If the guard's parameters do not match the rule's variables, a case
+        on a fixed variable has no branch for its category, a branch on one
+        carries a pattern guard, or a fixed variable is read other than by
+        case analysis.
+    """
+    environment = _fixed_parameters(declaration, telescope, fixed)
+
+    def fail(message: str, line: int, col: int) -> LexicalError:
+        return LexicalError(
+            f"guard {declaration.name!r}, read by a rule specialized to a lazily "
+            f"instantiated entry: {message}",
+            line,
+            col,
+        )
+
+    def visit(node: object, bound: Mapping[str, Term]) -> object:
+        """Decide the cases on fixed variables below a node.
+
+        Parameters
+        ----------
+        node : object
+            A syntax node, a tuple of them, or a scalar.
+        bound : Mapping[str, Term]
+            The variables bound to ground categories.
+
+        Returns
+        -------
+        object
+            The node with those cases decided.
+        """
+        if isinstance(node, tuple):
+            return tuple(visit(item, bound) for item in node)
+        if not isinstance(node, dx.Model):
+            return node
+        if (
+            isinstance(node, QiecCaseComputation)
+            and isinstance(node.scrutinee, LetExprVar)
+            and node.scrutinee.name in bound
+        ):
+            value = bound[node.scrutinee.name]
+            for branch in node.branches:
+                matched = _match_ground(branch.pattern, value, deduction)
+                if matched is None:
+                    continue
+                if branch.guard is not None:
+                    raise fail(
+                        f"the branch on {render(value)} has a pattern guard, which "
+                        "is decided only when the rule fires",
+                        branch.line,
+                        branch.col,
+                    )
+                return visit(branch.body, {**bound, **matched})
+            raise fail(
+                f"no branch of the case on {node.scrutinee.name!r} matches "
+                f"{render(value)}",
+                node.line,
+                node.col,
+            )
+        if isinstance(node, QiecCaseComputation):
+            # A branch's pattern variables shadow the fixed ones.
+            branches = tuple(
+                branch.with_(
+                    guard=visit(branch.guard, _unbound(bound, branch.pattern)),
+                    body=visit(branch.body, _unbound(bound, branch.pattern)),
+                )
+                for branch in node.branches
+            )
+            return node.with_(scrutinee=visit(node.scrutinee, bound), branches=branches)
+        if isinstance(node, LetExprVar) and node.name in bound:
+            raise fail(
+                f"it reads {node.name!r}, which the specialization fixed to "
+                f"{render(bound[node.name])}, other than by case analysis",
+                node.line,
+                node.col,
+            )
+        changed = {
+            field: visit(getattr(node, field), bound)
+            for field in type(node).__field_specs__
+        }
+        return node.with_(**changed)
+
+    body = visit(declaration.body, environment)
+    assert isinstance(body, QiecComputation)
+    return declaration.with_(
+        name=name,
+        parameters=tuple(
+            parameter
+            for parameter in declaration.parameters
+            if parameter.name not in environment
+        ),
+        body=body,
+    )
+
+
+def specialize_weight(
+    declaration: QiecComputationDecl,
+    name: str,
+    telescope: Sequence[str],
+    fixed: Mapping[str, Term],
+    deduction: str,
+) -> str:
+    """A computed weight of a source rule, read by a rule specialized from it.
+
+    The specialized weight takes the source weight's parameters but the
+    fixed ones and calls the source weight with each fixed one built as the
+    ground category it was fixed to.
+
+    Parameters
+    ----------
+    declaration : QiecComputationDecl
+        The source rule's weight.
+    name : str
+        The specialized weight's name.
+    telescope : Sequence[str]
+        The source rule's variables, in the order the weight takes them.
+    fixed : Mapping[str, Term]
+        The source rule's variables the specialization fixed, each to a
+        ground category.
+    deduction : str
+        The deduction whose item constructors build the categories.
+
+    Returns
+    -------
+    str
+        The specialized weight's source.
+
+    Raises
+    ------
+    LexicalError
+        If the weight's parameters do not match the rule's variables.
+    """
+    environment = _fixed_parameters(declaration, telescope, fixed)
+    kept = [
+        f"{parameter.name} : {static_argument_to_source(parameter.type_expr)}"
+        for parameter in declaration.parameters
+        if parameter.name not in environment
+    ]
+    arguments = [
+        _ground_value(environment[parameter.name], deduction)
+        if parameter.name in environment
+        else parameter.name
+        for parameter in declaration.parameters
+    ]
+    result = static_argument_to_source(declaration.result_type)
+    return (
+        f"define {name}({', '.join(kept)}) : {result} !{{}} =\n"
+        f"    let weight <- {declaration.name}({', '.join(arguments)})\n"
+        "    return weight\n"
+    )
+
+
+def _fixed_parameters(
+    declaration: QiecComputationDecl,
+    telescope: Sequence[str],
+    fixed: Mapping[str, Term],
+) -> dict[str, Term]:
+    """The parameters of a rule operation that a specialization fixed.
+
+    Parameters
+    ----------
+    declaration : QiecComputationDecl
+        The guard or computed weight.
+    telescope : Sequence[str]
+        The source rule's variables, in the order the operation takes them.
+    fixed : Mapping[str, Term]
+        The fixed variables and their categories.
+
+    Returns
+    -------
+    dict[str, Term]
+        Each fixed parameter's name and category.
+
+    Raises
+    ------
+    LexicalError
+        If the operation takes static parameters or not one parameter per
+        variable.
+    """
+    if declaration.binders or len(declaration.parameters) != len(telescope):
+        raise LexicalError(
+            f"rule operation {declaration.name!r} must take one parameter per "
+            f"variable of its rule ({', '.join(telescope)}) and no static "
+            "parameters",
+            declaration.line,
+            declaration.col,
+        )
+    return {
+        parameter.name: fixed[variable]
+        for parameter, variable in zip(declaration.parameters, telescope, strict=True)
+        if variable in fixed
+    }
+
+
+def _unbound(bound: Mapping[str, Term], pattern: QiecPattern) -> dict[str, Term]:
+    """The fixed variables a pattern's own variables leave visible.
+
+    Parameters
+    ----------
+    bound : Mapping[str, Term]
+        The variables bound to ground categories.
+    pattern : QiecPattern
+        A case pattern.
+
+    Returns
+    -------
+    dict[str, Term]
+        ``bound`` without the names the pattern binds.
+    """
+    names: set[str] = set()
+
+    def collect(node: QiecPattern) -> None:
+        if isinstance(node, QiecNamePattern) and "." not in node.name:
+            names.add(node.name)
+        elif isinstance(node, QiecConstructorPattern):
+            for argument in node.arguments:
+                collect(argument)
+        elif isinstance(node, QiecOrPattern):
+            for alternative in node.alternatives:
+                collect(alternative)
+
+    collect(pattern)
+    return {name: value for name, value in bound.items() if name not in names}
+
+
+def _match_ground(
+    pattern: QiecPattern, value: Term, deduction: str
+) -> dict[str, Term] | None:
+    """Match a case pattern against a ground category.
+
+    Parameters
+    ----------
+    pattern : QiecPattern
+        The pattern.
+    value : Term
+        The ground category.
+    deduction : str
+        The deduction whose item constructors the pattern names.
+
+    Returns
+    -------
+    dict[str, Term] | None
+        The pattern variables' categories, or None when it does not match.
+    """
+    assert isinstance(value, Node)
+    constructor = member_name(deduction, value.head)
+    if isinstance(pattern, QiecWildcardPattern):
+        return {}
+    if isinstance(pattern, QiecNamePattern):
+        if "." not in pattern.name:
+            return {pattern.name: value}
+        return {} if pattern.name == constructor and not value.args else None
+    if isinstance(pattern, QiecConstructorPattern):
+        if pattern.constructor != constructor or len(pattern.arguments) != len(
+            value.args
+        ):
+            return None
+        found: dict[str, Term] = {}
+        for argument, part in zip(pattern.arguments, value.args, strict=True):
+            matched = _match_ground(argument, part, deduction)
+            if matched is None:
+                return None
+            found.update(matched)
+        return found
+    if isinstance(pattern, QiecOrPattern):
+        for alternative in pattern.alternatives:
+            matched = _match_ground(alternative, value, deduction)
+            if matched is not None:
+                return matched
+        return None
+    raise LexicalError(
+        f"a case pattern of kind {pattern.kind!r} on an item is not decided by its "
+        "category",
+        pattern.line,
+        pattern.col,
+    )
+
+
+def _ground_value(value: Term, deduction: str) -> str:
+    """The source of a ground category as an item value.
+
+    Parameters
+    ----------
+    value : Term
+        The category.
+    deduction : str
+        The deduction whose item constructors build it.
+
+    Returns
+    -------
+    str
+        ``D.c`` for a constant, ``D.c(a, b)`` for an application.
+    """
+    assert isinstance(value, Node)
+    head = member_name(deduction, value.head)
+    if not value.args:
+        return head
+    return f"{head}({', '.join(_ground_value(a, deduction) for a in value.args)})"
+
+
+__all__ = [
+    "OPERATION_OPTIONS",
+    "Specialization",
+    "placeholder",
+    "specialize",
+    "specialize_guard",
+    "specialize_weight",
+]

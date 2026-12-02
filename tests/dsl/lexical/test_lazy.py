@@ -217,3 +217,54 @@ def test_the_words_of_one_entry_share_its_placeholder_item_once() -> None:
         assert float(found.detach()) == pytest.approx(
             float(expected.detach()), abs=1e-12
         )
+
+
+OPERATIONS = """
+define no_vp_coordination(i : Int, k : Int, x : Coord.Item, y : Coord.Item, j : Int) : Bool !{} =
+    case x motive => Bool
+        Coord.Bwd(result, argument) =>
+            case argument motive => Bool
+                Coord.Bwd(inner, outer) =>
+                    return false
+                _ =>
+                    return true
+        _ =>
+            return true
+
+define mass(i : Int, k : Int, y : Coord.Item, j : Int, x : Coord.Item) : LogWeight !{} =
+    case y motive => LogWeight
+        Coord.NP =>
+            return weight(log(0.5))
+        _ =>
+            return weight(log(0.25))
+"""
+"""A guard that refuses verb-phrase coordination and a weight read off a premise."""
+
+
+def _operations_grammar(mode: str) -> str:
+    return (
+        _grammar(mode)
+        .replace(
+            "span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]",
+            "span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable, guard=no_vp_coordination]",
+        )
+        .replace(
+            "span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]",
+            "span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[weight=mass]",
+        )
+        + OPERATIONS
+    )
+
+
+def test_guards_and_computed_weights_read_the_fixed_variables() -> None:
+    bounded = loads(_operations_grammar("bounded"))
+    lazy = loads(_operations_grammar("lazy"))
+    weights = {}
+    for sentence in SENTENCES:
+        tokens = sentence.split()
+        expected = float(run_deduction(bounded.qiec, "Coord", tokens=tokens).weight)
+        found = float(run_deduction(lazy.qiec, "Coord", tokens=tokens).weight)
+        assert found == pytest.approx(expected, abs=1e-9), sentence
+        weights[sentence] = expected
+    assert weights["john sleeps and mary snores"] > -1e300
+    assert weights["john sleeps and snores"] < -1e300

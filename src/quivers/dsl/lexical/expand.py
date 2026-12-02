@@ -52,7 +52,12 @@ from quivers.dsl.lexical.categories import CategorySets
 from quivers.dsl.lexical.entries import Instance, instances, schemas
 from quivers.dsl.lexical.errors import LexicalError
 from quivers.dsl.lexical.features import Features, instantiate_rules, read_features
-from quivers.dsl.lexical.lazy import specialize
+from quivers.dsl.lexical.lazy import (
+    OPERATION_OPTIONS,
+    specialize,
+    specialize_guard,
+    specialize_weight,
+)
 from quivers.dsl.lexical.lexical_rules import (
     LIFT,
     WRAPPER,
@@ -70,7 +75,7 @@ from quivers.dsl.lexical.refinement import (
 )
 from quivers.dsl.lexical.semantics import SemanticTypes, judgment_systems
 from quivers.dsl.lexical.synthesis import SynthesisCall, synthesize
-from quivers.dsl.lexical.terms import Node, Term, from_object, render
+from quivers.dsl.lexical.terms import Node, Term, Variable, from_object, render
 from quivers.dsl.lexical.universe import (
     attested_categories,
     category_rule,
@@ -302,11 +307,104 @@ class _Expander:
             )
         self._active.append(name)
         try:
-            result = self._expand(declaration)
+            result = self._specialize_operations(self._expand(declaration))
         finally:
             self._active.pop()
         self.done[name] = result
         return result
+
+    def _specialize_operations(self, result: _Expanded) -> _Expanded:
+        """Give each rule specialized to a lazy entry its source's guard and weight.
+
+        A guard or computed weight takes the source rule's variables, some of
+        which the specialization fixed to ground categories; the specialized
+        rule reads the source rule's operation as it now stands (in a
+        refinement, transported to refined items) with those variables
+        fixed (`specialize_guard`, `specialize_weight`).
+
+        Parameters
+        ----------
+        result : _Expanded
+            A deduction's expansion.
+
+        Returns
+        -------
+        _Expanded
+            The expansion with the specialized operations generated and named
+            by the specialized rules.
+
+        Raises
+        ------
+        LexicalError
+            If an operation is not a computation of the module, or cannot be
+            read with its variables fixed.
+        """
+        declaration = result.declaration
+        by_name = {rule.name: rule for rule in declaration.rules}
+        computations = {
+            s.name: s
+            for s in (*self.module.statements, *result.generated)
+            if isinstance(s, QiecComputationDecl)
+        }
+        atoms = frozenset(declaration.atoms)
+        generated: list[Statement] = []
+        rules: list[SequentRule] = []
+        changed = False
+        for rule in declaration.rules:
+            source = rule.weight_source
+            if (
+                source is None
+                or source.rule == rule.name
+                or not any(o.key in OPERATION_OPTIONS for o in rule.options)
+            ):
+                rules.append(rule)
+                continue
+            changed = True
+            origin = by_name[source.rule]
+            telescope = _telescope(origin, atoms)
+            fixed = {
+                binding.name: from_object(
+                    binding.value, lambda n: n in atoms, owner=declaration.name
+                )
+                for binding in source.bindings
+            }
+            options: list[OptionEntry] = []
+            for option in rule.options:
+                if option.key not in OPERATION_OPTIONS:
+                    options.append(option)
+                    continue
+                current = find_option(origin.options, option.key)
+                assert current is not None and isinstance(current.value, OptionName)
+                operation = computations.get(current.value.value)
+                if operation is None:
+                    raise LexicalError(
+                        f"rule {origin.name!r}'s {option.key} "
+                        f"{current.value.value!r} is not a computation of the module",
+                        origin.line,
+                        origin.col,
+                    )
+                target = f"__lexical_{rule.name}_{option.key}_{operation.name}"
+                if option.key == "guard":
+                    generated.append(
+                        specialize_guard(
+                            operation, target, telescope, fixed, declaration.name
+                        )
+                    )
+                else:
+                    text = specialize_weight(
+                        operation, target, telescope, fixed, declaration.name
+                    )
+                    generated.extend(
+                        parse("\n" * max(operation.line - 1, 0) + text).statements
+                    )
+                options.append(option.with_(value=OptionName(value=target)))
+            rules.append(rule.with_(options=tuple(options)))
+        if not changed:
+            return result
+        return result.with_(
+            declaration=declaration.with_(rules=tuple(rules)),
+            generated=(*result.generated, *generated),
+        )
 
     def _expand(self, written: DeductionDecl) -> _Expanded:
         """Expand one deduction.
@@ -1388,6 +1486,36 @@ def _check_charted(
                     rule.line,
                     rule.col,
                 )
+
+
+def _telescope(rule: SequentRule, atoms: frozenset[str]) -> tuple[str, ...]:
+    """A rule's variables in the order its operations take them.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        The rule.
+    atoms : frozenset[str]
+        The deduction's atoms.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Each variable at its first occurrence, premises first, left to right.
+    """
+    order: dict[str, None] = {}
+
+    def walk(term: Term) -> None:
+        if isinstance(term, Variable):
+            order.setdefault(term.name, None)
+            return
+        assert isinstance(term, Node)
+        for argument in term.args:
+            walk(argument)
+
+    for expr in (*rule.premises, rule.conclusion):
+        walk(from_object(expr, lambda n: n in atoms, owner=rule.name))
+    return tuple(order)
 
 
 def _is_start(category: Term, start: str | None) -> bool:

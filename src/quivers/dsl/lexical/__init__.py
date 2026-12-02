@@ -53,9 +53,12 @@ from quivers.dsl.lexical.features import (
     read_features,
 )
 from quivers.dsl.lexical.lazy import (
+    OPERATION_OPTIONS,
     Specialization,
     placeholder,
     specialize,
+    specialize_guard,
+    specialize_weight,
 )
 from quivers.dsl.lexical.lexical_rules import (
     LIFT,
@@ -150,6 +153,7 @@ __all__ = [
     "instances",
     "instantiate_rules",
     "match",
+    "OPERATION_OPTIONS",
     "Specialization",
     "placeholder",
     "read_features",
@@ -157,6 +161,8 @@ __all__ = [
     "render",
     "schemas",
     "specialize",
+    "specialize_guard",
+    "specialize_weight",
     "substitute",
     "subterms",
     "synthesis_calls",

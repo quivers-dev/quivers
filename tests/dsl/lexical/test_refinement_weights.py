@@ -39,19 +39,7 @@ define below_s(i : Int, k : Int, x : CCG.Item, y : CCG.Item, j : Int) : Bool !{}
             return false
         CCG.NP =>
             return k == 1
-        CCG.N =>
-            return true
-        CCG.Fwd(result, argument) =>
-            return true
-        CCG.Bwd(result, argument) =>
-            return true
-        CCG.span(start, stop, category) =>
-            return true
-        CCG.the =>
-            return true
-        CCG.dog =>
-            return true
-        CCG.sleeps =>
+        _ =>
             return true
 
 define mass(i : Int, k : Int, y : CCG.Item, j : Int, x : CCG.Item) : LogWeight !{} =
@@ -131,3 +119,25 @@ def test_guards_and_computed_weights_transport() -> None:
     for sentence in ("the dog sleep", "the dogs sleeps"):
         agree = run_deduction(program.qiec, "Agree", tokens=sentence.split()).weight
         assert float(agree) < -1e300, sentence
+
+
+def test_lazy_entries_read_transported_guards_with_fixed_variables() -> None:
+    lazy = (
+        GUARDED.replace(
+            '        "the" : Fwd(NP, N) = the\n',
+            '        "the" : ∀ D in Det. D = the #[instantiate=lazy]\n',
+        )
+        .replace("    lexicon\n", "    categories Det = Fwd(NP, N)\n    lexicon\n", 1)
+        .replace("Fwd(NP[n], N[n]) = the", "Fwd(NP[n], N[n]) = the #[instantiate=lazy]")
+    )
+    bounded = loads(GUARDED)
+    program = loads(lazy)
+    for sentence in (*GRAMMATICAL, "the dog sleep", "the dogs sleeps"):
+        tokens = sentence.split()
+        for name in ("CCG", "Agree"):
+            expected = run_deduction(bounded.qiec, name, tokens=tokens).weight
+            found = run_deduction(program.qiec, name, tokens=tokens).weight
+            assert float(found) == pytest.approx(float(expected), abs=1e-12), (
+                name,
+                sentence,
+            )
