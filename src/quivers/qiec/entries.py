@@ -34,6 +34,7 @@ from quivers.qiec.execution import (
 )
 from quivers.qiec.axis_data import AxisDataError, ModuleDeclarations, align_value
 from quivers.qiec.distributions import seed_reference_rng
+from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.numbers import NumberDomain, host_value
 from quivers.qiec.module import NamedComputation, QiecModule
@@ -58,11 +59,16 @@ type HostValue = (
     | float
     | str
     | torch.Tensor
+    | RuntimeConstructor
     | tuple["HostValue", ...]
     | Mapping[str, "HostValue"]
 )
 """A value the reference machine takes or returns: a scalar, a tensor, a
-tuple, or a record of such values."""
+family value, or a tuple or record of such values.
+
+A family value (`RuntimeConstructor`) is the result of evaluating a
+constructor. Functions such as ``deduction_item`` also build these values
+for callers to pass to a computation that takes the family."""
 
 
 class EntryParameter(dx.Model):

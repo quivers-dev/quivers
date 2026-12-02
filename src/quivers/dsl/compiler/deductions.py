@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Hashable, Mapping
+from functools import partial
 from typing import cast
 
 import didactic.api as dx
@@ -107,6 +108,7 @@ from quivers.dsl.semirings.instances import (
 from quivers.dsl.compiler._lexicon_files import load_lexicon_tsv
 from quivers.dsl.compiler._deduction_reveal import generated_items, lexical_reveal
 from quivers.dsl.compiler._deduction_operations import (
+    ChartGrounds,
     ItemValues,
     rule_computed_weight,
     rule_guard,
@@ -114,6 +116,7 @@ from quivers.dsl.compiler._deduction_operations import (
 )
 from quivers.dsl.ast_nodes.plans import AgendaPlan
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
+from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.identifiers import FamilyId
 from quivers.qiec.module import QiecModule
 from quivers.qiec.kinds import NAT, IndexBinder
@@ -1200,6 +1203,21 @@ def _item_declarations(
     return family, tuple(constructors[identity] for identity in family.constructors)
 
 
+def _chart_item_value(
+    presented: DeductionPresentation,
+    name: str,
+    module: QiecModule,
+    item: tuple[object, ...],
+) -> RuntimeConstructor:
+    """Read an agenda item as a value of the checked deduction's Item family."""
+    declarations = _item_declarations(module, name)
+    if declarations is None:
+        raise ValueError(f"deduction {name!r} has no checked Item family")
+    items = ItemValues(*declarations)
+    ground = ChartGrounds(presented, items.constructors).ground(item, depth=0)
+    return items.value(ground)
+
+
 class _DeductionsMixin:
     """Mixin: deduction-block compilation methods.
 
@@ -1213,6 +1231,9 @@ class _DeductionsMixin:
     _signatures: dict
     _encoders: dict
     _agenda_plans: Mapping[str, AgendaPlan]
+    _chart_item_readers: dict[
+        str, Callable[[QiecModule, tuple[object, ...]], RuntimeConstructor]
+    ]
 
     def _lex_globals_for_structural(self) -> dict:
         """Provided by `_StructuralMixin`."""
@@ -2283,6 +2304,9 @@ class _DeductionsMixin:
         # parameters in their optimizer.
         if axiom_module is not None:
             system.modules["_axiom_module"] = axiom_module
+        self._chart_item_readers[decl.name] = partial(
+            _chart_item_value, presented, decl.name
+        )
         self._rule_weight_sources[decl.name] = _source_weight_fn
         self._rule_free_weights[decl.name] = _rule_free_weight
         # Stash the rule-weight module so its parameters appear in

@@ -71,6 +71,9 @@ class ChartGrounds:
     presented : DeductionPresentation
         The deduction's presentation, whose forms spell its head symbols
         in the chart.
+    constructors : Mapping[str, ConstructorDecl] | None
+        Checked item constructors keyed by their labels. These also name
+        heads that only appear inside closed lexical meanings.
 
     Raises
     ------
@@ -79,7 +82,11 @@ class ChartGrounds:
         say which it is.
     """
 
-    def __init__(self, presented: DeductionPresentation) -> None:
+    def __init__(
+        self,
+        presented: DeductionPresentation,
+        constructors: Mapping[str, ConstructorDecl] | None = None,
+    ) -> None:
         self.binders = presented.binders
         self.atoms: dict[str, str] = {}
         self.numerals: dict[str, str] = {}
@@ -94,6 +101,11 @@ class ChartGrounds:
                 self.products.append(head)
             else:
                 self._claim(self.applied, form.text, head)
+        # A constructor used only in a lexical meaning under a binder is
+        # checked in the item family even when no rule writes its form.
+        for head, constructor in (constructors or {}).items():
+            table = self.applied if constructor.fields else self.atoms
+            table.setdefault(head, head)
         if len(self.products) > 1:
             raise OperationError(
                 f"product heads {self.products!r} share one chart spelling"
@@ -148,6 +160,8 @@ class ChartGrounds:
             raise OperationError(f"{value!r} is no chart term of the deduction")
         if isinstance(value, int):
             return value
+        if not value:
+            raise OperationError("an empty tuple is no chart term of the deduction")
         if len(value) == 2 and value[0] == TERM_ATOM_TAG:
             return self._head(self.atoms, value[1])
         if len(value) == 2 and value[0] == TERM_VARIABLE_TAG:

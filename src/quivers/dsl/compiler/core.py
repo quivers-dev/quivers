@@ -266,6 +266,7 @@ class Compiler(
         module = lexical.module
         self._refinements = lexical.refinements
         self._agenda_plans = lexical.plans
+        self._chart_item_readers = {}
         try:
             module = expand_latent_weights(module, LATENT_WEIGHT_HEADS)
         except LatentWeightsError as error:
@@ -1060,6 +1061,7 @@ class Compiler(
         # the Program so downstream callers can reach them after
         # `quivers.dsl.load(...)`.
         program.deductions = getattr(self, "_deductions", {})
+        program._chart_item_readers = dict(self._chart_item_readers)
         program.posteriors = getattr(self, "_posteriors", {})
         program.syntaxes = getattr(self, "_signatures", {})
         program.theories = getattr(self, "_theories", {})
