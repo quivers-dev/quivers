@@ -351,7 +351,7 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("signature_expr", "base"),
         ("signature_expr", "core"),
         ("deduction_extension", "name"),
-        ("deduction_lexicon_modules", "lexicons"),
+        ("lexicon_reference", "name"),
         ("lexicon_decl", "signature"),
         ("bundle_decl", "rules"),
         ("cap_expr", "object"),
