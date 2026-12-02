@@ -13,7 +13,6 @@ type ExperimentErrorCode = Literal[
     "experiment-method",
     "experiment-option",
     "experiment-handler",
-    "experiment-fit-modules",
     "experiment-link",
     "experiment-reference",
     "experiment-check",

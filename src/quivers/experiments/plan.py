@@ -69,8 +69,9 @@ from quivers.experiments.methods import (
     experiment_method,
     experiment_methods,
 )
-from quivers.incremental.identity import statements_digest
+from quivers.incremental.fits import program_source_digest
 from quivers.modeling.model import Model
+from quivers.modeling.source import ProgramSource
 from quivers.qiec.content_hash import (
     CoreJson,
     ModuleContent,
@@ -771,9 +772,8 @@ def plan_experiment(
         If the experiment does not exist, names no entry, gives a value to
         a name the entry does not have, leaves a computation's parameter
         without one, names an unknown method or option, leaves data
-        unpinned, installs a handler that does not apply, fits a program
-        that spans several modules, or runs a program with typed holes or
-        unfilled holes.
+        unpinned, installs a handler that does not apply, or runs a program
+        with typed holes or unfilled holes.
     ModuleError
         If the module graph does not load or resolve.
     ParseError
@@ -863,18 +863,7 @@ def plan_experiment(
                 line=experiment.infer.line,
                 column=experiment.infer.col,
             )
-        if len(flat.source_map.spans) != 1:
-            raise ExperimentError(
-                "experiment-fit-modules",
-                f"{method.name} fits a model compiled from one source text, "
-                f"and {experiment.program}'s program spans "
-                f"{len(flat.source_map.spans)} modules; fit a program whose "
-                "module imports no other, or run this one with sample",
-                file=file,
-                line=experiment.infer.line,
-                column=experiment.infer.col,
-            )
-        model = Model(read_module_text(path), entry=entry_name)
+        model = Model(ProgramSource.of_graph(graph, links), entry=entry_name)
         accepted = {parameter.name for parameter in model.schema.entry.parameters}
         kind_label = "parameter of the program"
     else:
@@ -947,7 +936,7 @@ def plan_experiment(
                         model.schema.packed_interpretations,
                     ),
                 ),
-                statements_digest(model.source),
+                program_source_digest(model.source),
             ],
         )
     else:

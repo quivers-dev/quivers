@@ -3,7 +3,9 @@
 A run's W3C PROV account validates against the PROV-JSON submission's JSON
 Schema (vendored, its source and hash pinned below), and an experiment's
 Workflow Run RO-Crate passes crs4's RO-Crate validator at the
-``workflow-run-crate-0.5`` profile. Each validation is shown to reject a
+``workflow-run-crate-0.5`` profile, offline: the remote documents the
+validator reads are vendored with their sources and hashes pinned, and the
+network is refused while it runs. Each validation is shown to reject a
 broken export, so neither passes vacuously.
 """
 
@@ -11,17 +13,24 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import io
 import json
+import socket
 import subprocess
 from pathlib import Path
 
 import jsonschema
 import pytest
+from requests import PreparedRequest, Response
+from requests.adapters import BaseAdapter, HTTPAdapter
+from requests_cache import CachedSession
 from rocrate_validator import services
 from rocrate_validator.models import ValidationSettings
 from rocrate_validator.utils.uri import URI
+from urllib3.response import HTTPResponse
 
 from quivers.experiments import (
+    RO_CRATE_CONTEXT,
     PointRun,
     plan_experiment,
     prov_document,
@@ -42,6 +51,16 @@ SCHEMA = (
 SCHEMA_SOURCE = "https://www.w3.org/Submission/2013/SUBM-prov-json-20130424/schema"
 SCHEMA_SHA256 = "39e79eec9f4a0c40f5177acced678b97e612b483671fd4edc77af46c8502fb36"
 CRATE_PROFILE = "workflow-run-crate-0.5"
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "experiments"
+VENDORED: dict[str, tuple[Path, str]] = {
+    RO_CRATE_CONTEXT: (
+        FIXTURES / "ro-crate-1.1-context.jsonld",
+        "4a8c4cbdfd73d3d11be5ebe135f6122a0fc711fd1433e4258a748c80cc257ab7",
+    ),
+}
+"""Every remote document the crate validator fetches, by URL, with the vendored
+copy and its sha256. The RO-Crate 1.1 context is served from
+https://www.researchobject.org/ro-crate/specification/1.1/context.jsonld."""
 
 
 def _validator() -> jsonschema.Draft4Validator:
@@ -115,18 +134,103 @@ def test_the_prov_schema_rejects_a_broken_account(tmp_path: Path, breakage) -> N
         _validator().validate(broken)
 
 
+class _VendoredDocuments(BaseAdapter):
+    """Serve the vendored copies of the documents the crate validator fetches."""
+
+    def send(
+        self,
+        request: PreparedRequest,
+        stream: bool = False,
+        timeout: float | tuple[float | None, float | None] | None = None,
+        verify: bool | str = True,
+        cert: str | tuple[str, str] | None = None,
+        proxies: dict[str, str] | None = None,
+    ) -> Response:
+        """Answer a request from the vendored documents.
+
+        Parameters
+        ----------
+        request : PreparedRequest
+            The request.
+        stream, timeout, verify, cert, proxies
+            Transport options, unused: nothing goes to the network.
+
+        Returns
+        -------
+        Response
+            The vendored document.
+
+        Raises
+        ------
+        AssertionError
+            If the request is for a document that is not vendored.
+        """
+        del stream, timeout, verify, cert, proxies
+        assert request.url in VENDORED, f"{request.url} is not vendored"
+        body = VENDORED[request.url][0].read_bytes()
+        raw = HTTPResponse(
+            body=io.BytesIO(body),
+            status=200,
+            headers={"Content-Type": "application/ld+json"},
+            preload_content=False,
+        )
+        return HTTPAdapter().build_response(request, raw)
+
+    def close(self) -> None:
+        """Release nothing: the adapter holds no connection."""
+
+
+def _vendored_cache(directory: Path) -> Path:
+    """An HTTP cache of the crate validator holding every vendored document."""
+    path = directory / "rocrate-http-cache"
+    session = CachedSession(cache_name=str(path), backend="sqlite", expire_after=-1)
+    session.mount("https://", _VendoredDocuments())
+    for url in VENDORED:
+        assert session.get(url).status_code == 200
+    session.close()
+    return path
+
+
+@pytest.fixture
+def offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Refuse every network connection for the test."""
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+        raise OSError("the network is disabled in this test")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+
+
 def _validate_crate(directory: Path) -> list[str]:
     result = services.validate(
         ValidationSettings(
             rocrate_uri=URI(str(directory)),
             profile_identifier=CRATE_PROFILE,
             requirement_severity="REQUIRED",
+            offline=True,
+            cache_path=_vendored_cache(directory.parent),
         )
     )
     return [str(issue.message) for issue in result.get_issues()]
 
 
-def test_the_workflow_run_crate_validates(tmp_path: Path) -> None:
+def test_the_vendored_documents_are_the_published_ones() -> None:
+    for url, (path, sha256) in VENDORED.items():
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == sha256, url
+    context = json.loads(VENDORED[RO_CRATE_CONTEXT][0].read_text())
+    assert context["@id"] == RO_CRATE_CONTEXT
+
+
+def test_the_network_is_refused_under_the_offline_fixture(offline: None) -> None:
+    del offline
+    with pytest.raises(OSError, match="disabled"):
+        socket.create_connection(("w3id.org", 443))
+
+
+def test_the_workflow_run_crate_validates(tmp_path: Path, offline: None) -> None:
+    del offline
     module, runs = _runs(tmp_path)
     metadata = write_crate(
         [run.record for run in runs], file=module, directory=tmp_path / "crate"
@@ -154,8 +258,9 @@ def test_the_workflow_run_crate_validates(tmp_path: Path) -> None:
     ["instrument", "conformsTo"],
 )
 def test_the_crate_validator_rejects_a_broken_crate(
-    tmp_path: Path, breakage: str
+    tmp_path: Path, breakage: str, offline: None
 ) -> None:
+    del offline
     module, runs = _runs(tmp_path)
     metadata = write_crate(
         [run.record for run in runs], file=module, directory=tmp_path / "crate"

@@ -87,8 +87,10 @@ does not change the experiment's hash.
 
 `sample` and `exact` run the entry as [`qvr run`](execution-and-tooling.md) does: a computation
 needs a value for every parameter; a program's parameters are its data and a sample site given a
-value is conditioned on. A fitting method fits a program whose module imports no other module,
-since the fitted model is compiled from one source text.
+value is conditioned on. A fitting method fits a program from any module graph: the model is
+compiled from the program's [`ProgramSource`][quivers.modeling.source.ProgramSource], the root
+module with every module it imports and the holes the experiment fills, so a program spread over
+modules fits exactly as the same program written in one file does.
 
 ## Sweeps
 

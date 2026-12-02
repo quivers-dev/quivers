@@ -42,8 +42,9 @@ $$
 
 where $\mathsf{hash}(e)$ is the [content hash](content-identity.md) of the entry, $\mathsf{pin}(x)$
 the pinned digest of a data file, and each set is serialized sorted by name. For a fit,
-$\mathsf{hash}(e)$ also covers the program's interpretation bindings and the source's statement
-digest, which the fitted model is compiled from. The experiment's hash is the digest of its points'
+$\mathsf{hash}(e)$ also covers the program's interpretation bindings and the digest of its program
+source (the statement digests of the root and of every module it imports, with the hole fillings),
+which the fitted model is compiled from. The experiment's hash is the digest of its points'
 hashes in index order.
 
 Two consequences follow. First, the hash is invariant under everything that does not change what

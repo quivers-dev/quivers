@@ -385,15 +385,24 @@ def test_a_fit_is_stored_and_reused(tmp_path: Path) -> None:
     assert again.hit and again.record == fit.record
 
 
-def test_a_fit_of_a_program_spanning_modules_is_refused(tmp_path: Path) -> None:
+def test_an_imported_program_fits_with_its_data_names(tmp_path: Path) -> None:
     write_program(tmp_path)
     (tmp_path / "client.qvr").write_text(
         "import model\n\nexperiment remote\n    program model.regression\n"
-        "    fix scale = 1.0\n    infer nuts\n    seed 1\n"
+        f'    data y <- "y.json" {pin_of(tmp_path / "y.json")}\n'
+        "    fix scale = 1.0\n    infer svi(steps = 5, draws = 10)\n    seed 1\n"
     )
+    plan = plan_experiment(tmp_path / "client.qvr")
+    assert (plan.kind, plan.entry) == ("fit", "model:regression")
+    assert plan.model is not None
+    assert [item.path for item in plan.model.source.modules] == ["model"]
+    (run,) = run_experiment(plan, store=store_of(tmp_path))
+    assert at(run.record, "outputs", "kind") == "fit"
+    module = tmp_path / "client.qvr"
+    module.write_text(module.read_text().replace("fix scale", "fix spread"))
     with pytest.raises(ExperimentError) as caught:
-        plan_experiment(tmp_path / "client.qvr")
-    assert caught.value.code == "experiment-fit-modules"
+        plan_experiment(module)
+    assert caught.value.code == "experiment-name"
 
 
 def test_an_imported_entry_runs_with_sample(tmp_path: Path) -> None:
