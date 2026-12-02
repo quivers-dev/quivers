@@ -87,6 +87,16 @@ the core form of its structure term, under the same rules:
   and every number is content;
 - the declaration's own name, positions, and documentation are metadata.
 
+A structure declaration that the core also elaborates is hashed by its elaboration. A program's
+parameters, static binders, steps, and returns are elaborated into its entry and the computation
+the entry names, so the core form of a `program` structure is a reference to that entry together
+with the term's other fields (its domain, codomain, and options); the elaborated fields stay in the
+checked term, where the runtime decodes them, and are metadata of the hash. Two spellings that
+elaborate alike (a type written `Real[Fin Row]` or `(Real)[Fin Row]`, keyword arguments in either
+order) therefore give one hash, while any change of what the program does changes its entry and so
+its structure. A program the lowering could not elaborate has no entry, and its whole term is its
+content.
+
 The size of an object, the domain and codomain of a program or deduction, a rule's
 `#[learnable]`, an arc's labels and weight, a relation's states, and a loss's weight are all
 content, so editing any of them changes the hash of the declaration that states it and of every

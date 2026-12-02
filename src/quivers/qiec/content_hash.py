@@ -32,7 +32,10 @@ what a declaration means and drops everything that only names or locates it:
   program, a deduction, a relation, a loss, ...) is hashed like any other
   declaration: the names its term binds become ordinals, a reference to
   another structure becomes that structure's hash, and every other string
-  and number is content.
+  and number is content. A structure the core also elaborates (a program,
+  whose parameters, steps, and returns are its entry) is hashed by a
+  reference to that elaboration and its remaining fields, so how the
+  elaborated fields are spelled does not enter its hash.
 - **Names, comments, and positions are metadata.** Declaration names,
   display names that duplicate an identity, source protocols, and file
   positions are dropped. Comments and layout never reach QIEC.
@@ -451,6 +454,32 @@ listed is content and enters the core form as itself, which is always sound:
 an unlisted name can only make the hash change on a rename it could ignore."""
 
 
+_ELABORATED_FIELDS: dict[str, frozenset[str]] = {
+    "ProgramDecl": frozenset(
+        {
+            "params",
+            "type_params",
+            "binders",
+            "value_parameters",
+            "draws",
+            "return_vars",
+            "return_labels",
+        }
+    ),
+}
+"""The fields of a structure term record whose meaning the checked core
+records in the declaration the structure elaborates to: a program's
+parameters, static binders, steps, and returns are its entry and the
+computation the entry names. A structure that has an elaboration is hashed by
+a reference to that declaration and its remaining fields, so its hash does not
+depend on how the elaborated fields are spelled (a type written with or
+without parentheses, keyword arguments in either order)."""
+
+_ELABORATIONS: dict[str, DeclarationKind] = {"program": "entry"}
+"""The kernel declaration a structure kind elaborates to, which carries the
+structure's own name."""
+
+
 def _field_roles(class_: type[dx.Model]) -> dict[str, _FieldRole]:
     """The roles of a record class's fields, inherited through its bases.
 
@@ -840,10 +869,74 @@ def _targets(declarations: tuple[_Declaration, ...]) -> dict[StableId, _Target]:
     return targets
 
 
+def _elaborations(declarations: tuple[_Declaration, ...]) -> dict[int, int]:
+    """The declaration each structure declaration elaborates to.
+
+    Parameters
+    ----------
+    declarations : tuple[_Declaration, ...]
+        The module's declarations.
+
+    Returns
+    -------
+    dict[int, int]
+        For each structure declaration of a kind in `_ELABORATIONS` whose
+        elaboration the module holds, the index of that kernel declaration of
+        the same name. A structure the module holds no elaboration of (a
+        program the lowering recorded as a gap) has none, and every field of
+        its term is then content: the term is its only record.
+    """
+    by_name = {
+        (declaration.kind, declaration.name): index
+        for index, declaration in enumerate(declarations)
+    }
+    found: dict[int, int] = {}
+    for index, declaration in enumerate(declarations):
+        if not isinstance(declaration.parts[0], StructureDecl):
+            continue
+        kind = _ELABORATIONS.get(declaration.kind)
+        if kind is None:
+            continue
+        target = by_name.get((kind, declaration.name))
+        if target is not None:
+            found[index] = target
+    return found
+
+
+def _without_elaborated_fields(part: QiecDatum) -> QiecDatum:
+    """A structure declaration with its elaborated fields made metadata.
+
+    Parameters
+    ----------
+    part : QiecDatum
+        A part of a declaration.
+
+    Returns
+    -------
+    QiecDatum
+        For a structure declaration whose term's record lists fields in
+        `_ELABORATED_FIELDS`, the declaration with those fields moved from
+        the term's content to its metadata, which the core form drops; any
+        other part unchanged. The fields stay in the checked term itself,
+        where the runtime decodes them.
+    """
+    if not isinstance(part, StructureDecl) or not isinstance(part.term, TermNode):
+        return part
+    elaborated = _ELABORATED_FIELDS.get(part.term.head)
+    if elaborated is None:
+        return part
+    kept = tuple(field for field in part.term.fields if field.label not in elaborated)
+    moved = tuple(field for field in part.term.fields if field.label in elaborated)
+    return part.with_(
+        term=part.term.with_(fields=kept, metadata=(*part.term.metadata, *moved))
+    )
+
+
 def _dependencies(
     declarations: tuple[_Declaration, ...],
     targets: Mapping[StableId, _Target],
     distributions: Mapping[str, int],
+    elaborations: Mapping[int, int],
 ) -> tuple[tuple[int, ...], ...]:
     """The declarations each declaration refers to.
 
@@ -855,6 +948,8 @@ def _dependencies(
         The declared identifiers.
     distributions : Mapping[str, int]
         The declared custom distribution families by name.
+    elaborations : Mapping[int, int]
+        The declaration each elaborated structure declaration elaborates to.
 
     Returns
     -------
@@ -863,9 +958,14 @@ def _dependencies(
         form references, itself included when it is recursive.
     """
     edges: list[tuple[int, ...]] = []
-    for declaration in declarations:
+    for index, declaration in enumerate(declarations):
         found: set[int] = set()
-        for value in _walk(declaration.parts):
+        elaboration = elaborations.get(index)
+        parts = declaration.parts
+        if elaboration is not None:
+            found.add(elaboration)
+            parts = tuple(_without_elaborated_fields(part) for part in parts)
+        for value in _walk(parts):
             if isinstance(value, StableId):
                 target = targets.get(value)
                 if target is not None:
@@ -954,6 +1054,9 @@ class _Encoder:
         erase references into the component (the cycle-free form).
     members : frozenset[int]
         The declarations of this component.
+    elaborations : Mapping[int, int]
+        For each structure declaration that has an elaboration, the index of
+        the declaration it elaborates to.
     """
 
     def __init__(
@@ -964,7 +1067,9 @@ class _Encoder:
         units: Mapping[int, _Unit],
         positions: Mapping[int, int] | None,
         members: frozenset[int],
+        elaborations: Mapping[int, int],
     ) -> None:
+        self._elaborations = elaborations
         self._declarations = declarations
         self._targets = targets
         self._distributions = distributions
@@ -998,13 +1103,20 @@ class _Encoder:
             If a record has no core form.
         """
         declaration = self._declarations[index]
-        self._binder_names = _static_binder_names(declaration.parts)
+        parts = declaration.parts
+        elaboration = self._elaborations.get(index)
+        if elaboration is not None:
+            parts = tuple(_without_elaborated_fields(part) for part in parts)
+        self._binder_names = _static_binder_names(parts)
         self._bound = {}
-        self._allocate(declaration.parts)
-        return {
+        self._allocate(parts)
+        form: dict[str, CoreJson] = {
             "kind": declaration.kind,
-            "parts": [self.encode(part) for part in declaration.parts],
+            "parts": [self.encode(part) for part in parts],
         }
+        if elaboration is not None:
+            form["elaboration"] = self._reference(_Target(declaration=elaboration))
+        return form
 
     def _allocate(self, value: QiecDatum) -> None:
         """Allocate ordinals in traversal order before encoding.
@@ -1464,7 +1576,10 @@ class _ModuleHasher:
             if declaration.kind == "distribution"
         }
         self.units: dict[int, _Unit] = {}
-        self._edges = _dependencies(self.declarations, self.targets, self.distributions)
+        self.elaborations = _elaborations(self.declarations)
+        self._edges = _dependencies(
+            self.declarations, self.targets, self.distributions, self.elaborations
+        )
 
     def run(self) -> tuple[_Unit, ...]:
         """Hash every component.
@@ -1506,6 +1621,7 @@ class _ModuleHasher:
             self.units,
             positions,
             frozenset(members),
+            self.elaborations,
         )
 
     def _serialize(self, order: list[int]) -> tuple[str, _Encoder]:
@@ -1808,6 +1924,7 @@ class ModuleContent:
             self._hasher.units,
             None,
             frozenset(),
+            self._hasher.elaborations,
         )
         form = encoder.standalone(value)
         return tagged_digest(
