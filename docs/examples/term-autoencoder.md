@@ -2,7 +2,7 @@
 
 ## Overview
 
-A stochastic autoencoder on simply typed lambda terms, built from the four structural declarations: a `signature` fixing the multi-sorted term algebra, an [`Encoder`](../api/structural/encoder.md#quivers.structural.encoder.Encoder) folding each term bottom-up into one fixed-width code vector, a [`Decoder`](../api/structural/decoder.md#quivers.structural.decoder.Decoder) corecursively expanding a code back into a term, and a loss head scoring the round trip by reconstruction negative log-likelihood.
+A stochastic autoencoder on simply typed lambda terms, built from the four structural declarations: a `syntax` fixing the multi-sorted term algebra, an [`Encoder`](../api/structural/encoder.md#quivers.structural.encoder.Encoder) folding each term bottom-up into one fixed-width code vector, a [`Decoder`](../api/structural/decoder.md#quivers.structural.decoder.Decoder) corecursively expanding a code back into a term, and a loss head scoring the round trip by reconstruction negative log-likelihood.
 
 This example wires all four declarations together in one module. It shows the keyword-led encoder body (an explicit `op` rule alongside compiler-scaffolded defaults), the per-encoder / per-decoder `dim` override, a binder that threads a [de Bruijn](https://en.wikipedia.org/wiki/De_Bruijn_index) type annotation through the recursion, and a loss attached to a named site via `[on=...]`. The `#!` comments describe the following declaration.
 
@@ -12,7 +12,7 @@ This example wires all four declarations together in one module. It shows the ke
 # Term Autoencoder
 #
 # A stochastic autoencoder on simply typed lambda terms: a
-# multi-sorted signature fixes the term algebra, an encoder folds
+# multi-sorted syntax fixes the term algebra, an encoder folds
 # each term bottom-up into one fixed-width code vector, a decoder
 # corecursively expands a code back into a term, and a loss head
 # scores the round trip by reconstruction negative log-likelihood.
@@ -68,7 +68,7 @@ printed name does not change which binder it denotes.
 
 ## Walkthrough
 
-### The signature
+### The syntax
 
 <!-- compile: false, because it repeats the syntax declaration of the QVR source above, which compiles as a whole -->
 ```qvr
@@ -85,7 +85,7 @@ syntax STLC
         Lam : (ty : Type), (x : Term : ty).Term -> Term
 ```
 
-`Term` and `Type` are `object` sorts, decoded recursively. `Name` is a `data` sort whose closed `vocab` provides the tokens the decoder samples and scores leaves from. `Term` deliberately omits its `dim`: each encoder or decoder over the signature must then provide one via a `dim Term = 24` body entry, and the compiler raises when neither the signature nor the block does. The `Lam` binder introduces a `Term`-sorted variable annotated by a `Type`. The framework threads that annotation through a typed de Bruijn context during both encoding and decoding.
+`Term` and `Type` are `object` sorts, decoded recursively. `Name` is a `data` sort whose closed `vocab` provides the tokens the decoder samples and scores leaves from. `Term` deliberately omits its `dim`: each encoder or decoder over the syntax must then provide one via a `dim Term = 24` body entry, and the compiler raises when neither the syntax nor the block does. The `Lam` binder introduces a `Term`-sorted variable annotated by a `Type`. The framework threads that annotation through a typed de Bruijn context during both encoding and decoding.
 
 ### The encoder
 
@@ -108,7 +108,7 @@ decoder Dec : STLC [depth=6]
     body |-> recursive
 ```
 
-The decoder header names its signature after `:`, exactly like the encoder header. `body |-> recursive` accepts the scaffolded corecursion: at every node the runtime scores constructor, binder, and bound-variable candidates for the current sort, splits the parent vector into per-child vectors, and recurses down to the `depth` bound. Each slot (structure, primitive, factor, binder selection) can instead be overridden with an explicit rule, as described in the [decoders and losses guide](../guides/structural-compression-decoders-and-losses.md).
+The decoder header names its syntax after `:`, exactly like the encoder header. `body |-> recursive` accepts the scaffolded corecursion: at every node the runtime scores constructor, binder, and bound-variable candidates for the current sort, splits the parent vector into per-child vectors, and recurses down to the `depth` bound. Each slot (structure, primitive, factor, binder selection) can instead be overridden with an explicit rule, as described in the [decoders and losses guide](../guides/structural-compression-decoders-and-losses.md).
 
 ### The loss
 

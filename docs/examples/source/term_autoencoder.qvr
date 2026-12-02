@@ -1,7 +1,7 @@
 # Term Autoencoder
 #
 # A stochastic autoencoder on simply typed lambda terms: a
-# multi-sorted signature fixes the term algebra, an encoder folds
+# multi-sorted syntax fixes the term algebra, an encoder folds
 # each term bottom-up into one fixed-width code vector, a decoder
 # corecursively expands a code back into a term, and a loss head
 # scores the round trip by reconstruction negative log-likelihood.
