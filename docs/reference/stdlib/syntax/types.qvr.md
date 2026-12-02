@@ -16,10 +16,8 @@ completely.
 
 `Ty` is the typing judgment of the calculus: a context of the types of
 the free variables, a term, and its type. It runs as a checker and an
-inferencer on the host, through `Program.judgments["Ty"]`. A judgment's
-rules match a name only as a literal, so `Ty` has no rule for `Const`:
-a term's constants are typed as variables of its context, the outermost
-entries, which is how a client grammar gives them their types.
+inferencer on the host, through `Program.judgments["Ty"]`. A constant
+`Const(n, A)` carries its type, so it has that type in every context.
 
 The examples on this page run in this module, which opens `std.syntax.types` with the imports and opens the module itself makes:
 
@@ -54,8 +52,7 @@ expect resolve(s=bind(s=empty(), name="a", t=Base("e")), t=Arrow(Unknown("a"), U
 `judgment Ty(ctx : Context[Type] in, t : Term in, ty : Type out)`
 
 The typing judgment of the calculus: in a context of the types of the
-free variables, a term has a type. Constants are variables of the
-context; `Const` has no rule.
+free variables, a term has a type. A constant has the type it carries.
 
 ## `bind` (computation)
 

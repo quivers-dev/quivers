@@ -2,12 +2,13 @@
 
 The fixture calculus of ``tests.structural.stlc`` has a hand-written
 inferencer, algorithm W. Its random well-typed terms are rewritten into
-``std.syntax.lambda``: each monomorphic constant becomes a variable of an
-outer context holding its type, an application of the polymorphic ``id``
+``std.syntax.lambda`` in two ways: each monomorphic constant becomes a
+library constant ``Const(name, A)`` carrying its type, or a variable of an
+outer context holding its type. An application of the polymorphic ``id``
 becomes its argument, which has the same type, and the type constructors
-take their library names. ``Ty`` must infer, for every term, the type
-algorithm W infers, up to the names of unknowns, and must refuse an
-ill-typed term.
+take their library names. ``Ty`` must infer, for every term in either
+encoding, the type algorithm W infers, up to the names of unknowns, and
+must refuse an ill-typed term.
 """
 
 from __future__ import annotations
@@ -68,7 +69,7 @@ def _type(type_: Term, names: dict[str, str]) -> Term:
     )
 
 
-def _term(term: Term, depth: int) -> Term:
+def _term(term: Term, depth: int, constants: bool) -> Term:
     """A fixture term in the library's calculus, under ``depth`` binders.
 
     Parameters
@@ -77,11 +78,14 @@ def _term(term: Term, depth: int) -> Term:
         The fixture term.
     depth : int
         The binders above it.
+    constants : bool
+        Whether a constant becomes a library constant carrying its type,
+        rather than a variable of the outer context.
 
     Returns
     -------
     Term
-        The library term, its constants variables of the outer context.
+        The library term.
 
     Raises
     ------
@@ -90,24 +94,32 @@ def _term(term: Term, depth: int) -> Term:
     """
     if term.op == "Const":
         (name,) = term.args
+        if constants:
+            return Term(
+                op=LAMBDA + "Const",
+                args=(str(name), _type(CONSTANT_TYPES[str(name)], TO_LIBRARY)),
+            )
         index = depth + len(CONSTANTS) - 1 - CONSTANTS.index(str(name))
         return bound_var(index)
     if term.op == "App" and term.args[0] == Term(op="Const", args=("id",)):
         argument = term.args[1]
         assert isinstance(argument, Term)
-        return _term(argument, depth)
+        return _term(argument, depth, constants)
     if term.op == "BoundVar":
         return term
     if term.op in ("Lam",):
         (body,) = term.args
         assert isinstance(body, Term)
-        return Term(op=LAMBDA + "Lam", args=(_term(body, depth + 1),))
+        return Term(op=LAMBDA + "Lam", args=(_term(body, depth + 1, constants),))
     if term.op == "Bind":
         computation, rest = term.args
         assert isinstance(computation, Term) and isinstance(rest, Term)
         return Term(
             op=LAMBDA + "Bind",
-            args=(_term(computation, depth), _term(rest, depth + 1)),
+            args=(
+                _term(computation, depth, constants),
+                _term(rest, depth + 1, constants),
+            ),
         )
     renamed = {"Ret": "Return"}.get(term.op, term.op)
     if renamed not in ("App", "Pair", "Fst", "Snd", "Return"):
@@ -115,7 +127,7 @@ def _term(term: Term, depth: int) -> Term:
     return Term(
         op=LAMBDA + renamed,
         args=tuple(
-            _term(argument, depth)
+            _term(argument, depth, constants)
             for argument in term.args
             if isinstance(argument, Term)
         ),
@@ -141,13 +153,17 @@ def system() -> JudgmentSystem:
     return found
 
 
-def test_the_judgment_infers_algorithm_w_types(system: JudgmentSystem) -> None:
+@pytest.mark.parametrize("constants", [True, False], ids=["constants", "context"])
+def test_the_judgment_infers_algorithm_w_types(
+    system: JudgmentSystem, constants: bool
+) -> None:
     rng = random.Random(SEED)
+    context = ContextValue(entries=()) if constants else _context()
     for _ in range(120):
         term = stlc.random_term(rng, (), stlc.random_type(rng, 2), 3)
         expected = HandInference().infer(term)
         assert expected is not None
-        (outputs,) = system.infer("Ty", _context(), _term(term, 0), None)
+        (outputs,) = system.infer("Ty", context, _term(term, 0, constants), None)
         inferred = _type(_ground(outputs[0]), FROM_LIBRARY)
         assert canonical_type(inferred) == canonical_type(expected), term
 
@@ -171,3 +187,25 @@ def test_the_judgment_refuses_an_ill_typed_term(system: JudgmentSystem) -> None:
     )
     (outputs,) = system.infer("Ty", _context(), well_typed, None)
     assert _ground(outputs[0]) == Term(op=LAMBDA + "Base", args=("nat",))
+
+
+def test_a_constant_has_the_type_it_carries_in_any_context(
+    system: JudgmentSystem,
+) -> None:
+    nat = Term(op=LAMBDA + "Base", args=("nat",))
+    succ = Term(
+        op=LAMBDA + "Const",
+        args=("succ", Term(op=LAMBDA + "Arrow", args=(nat, nat))),
+    )
+    zero = Term(op=LAMBDA + "Const", args=("zero", nat))
+    applied = Term(op=LAMBDA + "App", args=(succ, zero))
+    for context in (ContextValue(entries=()), _context()):
+        (outputs,) = system.infer("Ty", context, applied, None)
+        assert _ground(outputs[0]) == nat
+    with pytest.raises(JudgmentFailure, match="cannot unify"):
+        system.infer(
+            "Ty",
+            ContextValue(entries=()),
+            Term(op=LAMBDA + "App", args=(succ, succ)),
+            None,
+        )
