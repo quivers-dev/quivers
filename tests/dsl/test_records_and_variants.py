@@ -61,6 +61,33 @@ def test_record_operations_run_on_the_reference_machine() -> None:
     assert _run(RECORDS) == pytest.approx(0.25 + 3.0 + 0.25 + 10.0, rel=1e-12)
 
 
+def test_a_family_holds_record_and_variant_fields() -> None:
+    source = """
+record Reading {value : Int}
+
+family Result : Type
+    constructor Single : Reading -> Result
+    constructor Choice : <found : {value : Int}, missing> -> Result
+
+define read(result : Result) : Int !{} =
+    case result
+        Single(row) =>
+            return row.value
+        Choice(choice) =>
+            case choice
+                found(row) =>
+                    return row.value
+                missing =>
+                    return 0
+
+define main() : Int !{} =
+    let first <- read(Single({value = 3}))
+    let second <- read(Choice(<found = {value = 7}>))
+    return first + second
+"""
+    assert _run(source) == 10
+
+
 def test_a_record_repeating_a_field_is_refused() -> None:
     error = _refused(
         "define main() : Real !{} =\n    let w = {a = 1.0, a = 2.0}\n    return w.a\n"

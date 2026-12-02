@@ -1809,6 +1809,23 @@ class _DidacticGadtProjection:
                 self._static_term(type_.left, scope),
                 self._static_term(type_.right, scope),
             )
+        if isinstance(type_, RecordType | VariantType):
+            category = (
+                "record_type" if isinstance(type_, RecordType) else "variant_type"
+            )
+            fields = type_.row.fields
+            inputs = tuple(self.type_codes() for _ in fields)
+            arguments = tuple(self._type_term(field.type, scope) for field in fields)
+            if type_.row.tail is not None:
+                inputs = (*inputs, self.type_codes())
+                arguments = (*arguments, scope[type_.row.tail.name])
+            operation = self._code_operation(
+                category,
+                (tuple(field.label for field in fields), type_.row.tail is not None),
+                inputs,
+                self.type_codes(),
+            )
+            return operation(*arguments)
         raise GADTDeclarationError(f"unsupported QIEC type projection: {type_!r}")
 
     def _static_sort(self, kind: Kind | IndexSort) -> DidacticSortExpr:
