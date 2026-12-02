@@ -10,7 +10,7 @@ _GRAMMAR = """\
 object Token : FinSet 1
 object Result : Real 1
 
-deduction Chain : Token -> Token [semiring=LogProb, start=S]
+deduction Chain : Token -> Token [start=S]
     atoms span, S, Wrap, E, lex
     rule epsilon : |- span(0, 0, E, lex)
     rule peel : span(I, K, E, lex), span(K, J, Wrap(Wrap(S)), lex) |- span(I, J, Wrap(S), lex)

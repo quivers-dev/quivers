@@ -23,7 +23,7 @@ from quivers.qiec.content_hash import ModuleHashes, module_hashes
 
 SOURCE = """
 object Term : FinSet 4
-deduction G : Term -> Term [semiring=LogProb, start=NP, depth=4]
+deduction G : Term -> Term [start=NP, depth=4]
     atoms NP, A, span, a
     rule np_a : span(I, K, A), span(K, J, A) |- span(I, J, NP) #[learnable]
     rule np_r : span(I, K, NP), span(K, J, A) |- span(I, J, NP) #[learnable]

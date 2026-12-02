@@ -152,7 +152,7 @@ def test_rule_attached_loss_fires_on_each_rule_application():
     encoder C : Items
         dim Item = 4
 
-    deduction D : Item -> Item [semiring=LogProb, signature=Items, encoder=C]
+    deduction D : Item -> Item [signature=Items, encoder=C]
         atoms NP, S
         rule app : NP, NP |- S
 
@@ -181,7 +181,7 @@ def test_chart_attached_loss_fires_after_deduction_completes():
     encoder C : Items
         dim Item = 4
 
-    deduction D : Item -> Item [semiring=LogProb, signature=Items, encoder=C]
+    deduction D : Item -> Item [signature=Items, encoder=C]
         atoms NP, S
         rule app : NP, NP |- S
 
@@ -572,7 +572,7 @@ def test_deduction_with_attached_encoder_exposes_embeddings():
     encoder C : Items
         dim Item = 8
 
-    deduction Parse : Item -> Item [semiring=LogProb, signature=Items, encoder=C]
+    deduction Parse : Item -> Item [signature=Items, encoder=C]
         atoms S, NP
         rule combine : NP, NP |- S
     """
@@ -761,7 +761,7 @@ def test_rule_attachment_needs_the_rule_and_its_deduction():
     encoder C : Items
         dim Item = 4
 
-    deduction D : Item -> Item [semiring=LogProb, signature=Items, encoder=C]
+    deduction D : Item -> Item [signature=Items, encoder=C]
         atoms NP, S
         rule app : NP, NP |- S
 

@@ -87,7 +87,7 @@ def _source(items: int, keys: int, depth: int) -> str:
 object Token : FinSet 1
 object Result : Real 1
 
-deduction Groups : Token -> Token [semiring=LogProb]
+deduction Groups : Token -> Token
     atoms {", ".join(atoms)}
     rule witness : span(I, J, Missing, Tag0) |- span(I, J, Unused, Tag0)
     lexicon

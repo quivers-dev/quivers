@@ -249,7 +249,7 @@ def test_restricted_grammar_can_lose_its_only_recipe():
     restricted = """object Token : FinSet 3
 object Weight : Real 1
 
-deduction Restricted : Token -> Token [semiring=LogProb, start=A]
+deduction Restricted : Token -> Token [start=A]
     atoms span, Fwd, A, B, C, ot, fc
     rule compose : span(I, K, Fwd(A,B), ot), span(K, J, Fwd(B,C), ot) |- span(I, J, Fwd(A,C), fc)
     rule apply_left : span(I, K, Fwd(A,C), H), span(K, J, C, ot) |- span(I, J, A, ot)

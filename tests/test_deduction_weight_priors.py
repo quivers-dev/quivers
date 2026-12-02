@@ -33,7 +33,7 @@ GRAMMAR = """
 object Term : FinSet 16
 object Weight : Real 1
 
-deduction PCFG : Term -> Term [semiring=LogProb, start=S, depth=4, normalize=lhs]
+deduction PCFG : Term -> Term [start=S, depth=4, normalize=lhs]
     atoms S, NP, VP, Det, N, V, Adv, span, the, a, cat, dog, sleeps, runs, fast, slowly
     rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S)
     rule np_det_n : span(I, K, Det), span(K, J, N) |- span(I, J, NP)

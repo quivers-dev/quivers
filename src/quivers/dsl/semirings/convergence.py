@@ -317,10 +317,10 @@ def _split(
     return positions, rest
 
 
-def _step_sign(
+def _step_signs(
     rule: RulePattern, premise: Pattern, slots: PositionSlots, lexical: bool
-) -> Sign:
-    """How one step of a rule changes the lexicographic measure of items.
+) -> tuple[Sign, ...]:
+    """How one step of a rule changes each measure of items, most significant first.
 
     Parameters
     ----------
@@ -336,21 +336,31 @@ def _step_sign(
 
     Returns
     -------
-    Sign
-        The step's sign.
+    tuple of Sign
+        For a lexical deduction, the change of the input an item covers (a
+        premise of a rule with several premises covers strictly less than
+        the conclusion; a premise with the conclusion's positions, the
+        same) and then of the item's size without its positions; otherwise
+        the change of its size.
     """
     conclusion = rule.conclusion
     if not lexical:
-        return _size_sign(premise, conclusion)
+        return (_size_sign(premise, conclusion),)
     p_positions, p_rest = _split(premise, slots)
     c_positions, c_rest = _split(conclusion, slots)
     if p_positions == c_positions:
-        return _size_sign(p_rest, c_rest)
+        return ("0", _size_sign(p_rest, c_rest))
+    others = {
+        position
+        for other in rule.premises
+        if other is not premise
+        for position in _split(other, slots)[0]
+    }
     if len(rule.premises) > 1 and all(
-        isinstance(position, Wildcard) for position in (*p_positions, *c_positions)
+        position in c_positions or position in others for position in p_positions
     ):
-        return "+"
-    return "?"
+        return ("+", "?")
+    return ("?", "?")
 
 
 def _components(edges: dict[int, list[int]], nodes: int) -> list[list[int]]:
@@ -403,6 +413,68 @@ def _components(edges: dict[int, list[int]], nodes: int) -> list[list[int]]:
     return found
 
 
+def _cycle(
+    nodes: Sequence[int],
+    edges: dict[int, list[int]],
+    signs: Sequence[tuple[Sign, ...]],
+    measure: int,
+) -> list[int] | None:
+    """A set of steps that may form a cycle no measure rules out, if there is one.
+
+    A cycle of items is a cycle of steps. Within a strongly connected set
+    of steps, when no step decreases a measure, a step that increases it
+    lies on no cycle and is dropped, and symmetrically; when every step
+    keeps it, the next measure decides. A set whose steps both increase
+    and decrease a measure, or change it unknowably, may cycle.
+
+    Parameters
+    ----------
+    nodes : Sequence of int
+        The steps considered.
+    edges : dict of int to list of int
+        Which step can follow which.
+    signs : Sequence of tuple of Sign
+        Each step's change of each measure.
+    measure : int
+        The measure that decides first.
+
+    Returns
+    -------
+    list of int or None
+        The steps of a cycle not ruled out, or ``None``.
+    """
+    kept = set(nodes)
+    restricted = {node: [t for t in edges.get(node, []) if t in kept] for node in kept}
+    ordered = sorted(kept)
+    index = {node: position for position, node in enumerate(ordered)}
+    local = {
+        index[node]: [index[target] for target in targets]
+        for node, targets in restricted.items()
+    }
+    for component in _components(local, len(ordered)):
+        members = [ordered[position] for position in component]
+        if len(members) == 1 and members[0] not in restricted[members[0]]:
+            continue
+        if measure >= len(signs[members[0]]):
+            return members
+        values = {signs[node][measure] for node in members}
+        if "?" in values or {"+", "-"} <= values:
+            return members
+        if values == {"0"}:
+            found = _cycle(members, edges, signs, measure + 1)
+        else:
+            strict = "+" if "+" in values else "-"
+            found = _cycle(
+                [node for node in members if signs[node][measure] != strict],
+                edges,
+                signs,
+                measure,
+            )
+        if found is not None:
+            return found
+    return None
+
+
 def cycle_reason(
     rules: Sequence[RulePattern], slots: PositionSlots, lexical: bool
 ) -> str | None:
@@ -411,7 +483,7 @@ def cycle_reason(
     Parameters
     ----------
     rules : Sequence of RulePattern
-        The rules, in the chart representation.
+        The rules.
     slots : PositionSlots
         Which slots of each symbol hold positions.
     lexical : bool
@@ -429,18 +501,12 @@ def cycle_reason(
         for target, (_other, premise) in enumerate(steps):
             if unifiable(rule.conclusion, premise):
                 edges.setdefault(source, []).append(target)
-    signs = [_step_sign(rule, premise, slots, lexical) for rule, premise in steps]
-    for component in _components(edges, len(steps)):
-        members = set(component)
-        cyclic = len(component) > 1 or component[0] in edges.get(component[0], [])
-        if not cyclic:
-            continue
-        inner = {signs[node] for node in component}
-        if inner == {"+"} or inner == {"-"}:
-            continue
-        names = sorted({steps[node][0].name for node in members})
-        return "rules " + ", ".join(repr(name) for name in names)
-    return None
+    signs = [_step_signs(rule, premise, slots, lexical) for rule, premise in steps]
+    found = _cycle(range(len(steps)), edges, signs, 0)
+    if found is None:
+        return None
+    names = sorted({steps[node][0].name for node in found})
+    return "rules " + ", ".join(repr(name) for name in names)
 
 
 def require_convergence(

@@ -25,7 +25,7 @@ GRAMMAR = """\
 object Token : FinSet 1
 object Result : Real 1
 
-deduction Mix : Token -> Token [semiring=LogProb, start=S]
+deduction Mix : Token -> Token [start=S]
     atoms span, A, B, E, F, S, lex, yes, no
     rule pair : span(I, K, E, lex), span(K, J, E, lex) |- span(I, J, F, lex)
     rule agree : span(I, K, F, lex), span(K, J, A, lex) |- span(I, J, S, yes)

@@ -172,7 +172,7 @@ export p
     (
         "rule attachment missing its deduction",
         """
-        deduction D : Item -> Item [semiring=LogProb]
+        deduction D : Item -> Item
             atoms NP, S
             rule app : NP, NP |- S
         loss per_app [weight=1.0, on=rule(app)]

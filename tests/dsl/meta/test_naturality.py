@@ -65,14 +65,14 @@ meta define inclusion : Morph !{} =
     let dog <- named("Core.dog", "Ext.dog")
     return Morph(SeqCons(s, SeqCons(np, SeqCons(n, SeqCons(fwd, SeqCons(span, SeqCons(the, SeqCons(dog, SeqNil))))))))
 
-deduction Core : Word -> Word [semiring=Boolean, start=S, depth=3] deriving (Quote[Category via core_quote], Include[Ext.Item via inclusion])
+deduction Core : Word -> Word [start=S, depth=3] deriving (Quote[Category via core_quote], Include[Ext.Item via inclusion])
     atoms S, NP, N, Fwd, span, the, dog
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
     lexicon
         "the" : Fwd(NP, N) = the
         "dog" : N = dog
 
-deduction Ext : Word -> Word [semiring=Boolean, start=S, depth=3] deriving (Quote[Category via ext_quote])
+deduction Ext : Word -> Word [start=S, depth=3] deriving (Quote[Category via ext_quote])
     atoms S, NP, N, Fwd, Bwd, span, the, dog, barks
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
     rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X)

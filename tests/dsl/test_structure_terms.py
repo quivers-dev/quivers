@@ -49,7 +49,7 @@ CORPUS = (
 GRAMMAR = """\
 object Term : FinSet 16
 
-deduction PCFG : Term -> Term [semiring=LogProb, start=S, depth=4]
+deduction PCFG : Term -> Term [start=S, depth=4]
     atoms S, NP, VP, span
     rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S) #[learnable]
 """
@@ -133,7 +133,7 @@ def test_names_take_their_roles() -> None:
     texts = {
         item.value for item in walk_term(deduction.term) if isinstance(item, TermText)
     }
-    assert {"LogProb", "learnable"} <= texts
+    assert {"learnable"} <= texts
     assert not {"I", "J", "K", "S"} & texts
     program = next(item for item in layer.structures if item.kind == "program")
     names = {

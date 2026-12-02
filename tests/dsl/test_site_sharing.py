@@ -206,7 +206,7 @@ module Base : Lexicon
         return 1.0
 
 module Grammar(L : Lexicon)
-    export deduction G : Term -> Term [semiring=LogProb, start=NP, depth=4]
+    export deduction G : Term -> Term [start=NP, depth=4]
         atoms NP, A, span, a
         rule np_a : span(I, K, A), span(K, J, A) |- span(I, J, NP) #[learnable]
         lexicon

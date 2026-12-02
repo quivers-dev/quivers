@@ -15,6 +15,7 @@ import textwrap
 import torch
 
 from quivers.dsl.compiler import Compiler
+from quivers.dsl.modules import interpret_source
 from quivers.dsl.parser import parse
 from quivers.dsl.program_theory import (
     extract_deduction_schema,
@@ -153,7 +154,7 @@ class TestDeductionDSL:
         src = textwrap.dedent("""
         object Atom : FinSet 4
 
-        deduction MyD : Atom -> Atom [semiring=LogProb, start=S, depth=4]
+        deduction MyD : Atom -> Atom [start=S, depth=4]
             atoms NP, S, VP
             rule combine : NP, VP |- S
         """)
@@ -167,7 +168,7 @@ class TestDeductionDSL:
         src = textwrap.dedent("""
         object Atom : FinSet 4
 
-        deduction CG2 : Atom -> Atom [semiring=Boolean, start=S]
+        deduction CG2 : Atom -> Atom [start=S]
             atoms NP, S, VP
             rule fwd : NP, VP |- S
             rule bwd : VP, NP |- S
@@ -186,17 +187,19 @@ class TestDeductionDSL:
 class TestPanprotoIntegration:
     def test_extract_deduction_schema(self):
         src = textwrap.dedent("""
+        import std.semiring
+
         object Atom : FinSet 4
 
-        deduction D1 : Atom -> Atom [semiring=LogProb, start=S]
+        deduction D1 : Atom -> Atom [start=S]
             atoms NP, S
             rule r1 : NP, NP |- S
 
-        deduction D2 : Atom -> Atom [semiring=Boolean]
+        deduction D2[S = std.semiring.Boolean] : Atom -> Atom
             atoms VP
             rule r2 : VP |- VP
         """)
-        m = parse(textwrap.dedent(src))
+        m = interpret_source(textwrap.dedent(src)).module
         c = Compiler(m)
         c.compile()
         schema = extract_deduction_schema(c)

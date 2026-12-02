@@ -27,9 +27,11 @@ FINITE = LINEAR.replace("atoms span, S, seed", "atoms span, S, A, seed").replace
     "span(I, J, S) |- span(I, J, S)", "span(I, J, A) |- span(I, J, A)"
 )
 BOOLEAN = """\
+import std.semiring
+
 object Term : FinSet 2
 
-deduction Cycle : Term -> Term [semiring=Boolean, start=A]
+deduction Cycle[S = std.semiring.Boolean] : Term -> Term [start=A]
     atoms A
     rule loop : A |- A
 """

@@ -37,7 +37,7 @@ SOURCE = """\
 object Token : FinSet 8
 object Result : Real 1
 
-deduction Guarded : Token -> Token [semiring=LogProb, start=S, normalize=lhs]
+deduction Guarded : Token -> Token [start=S, normalize=lhs]
     atoms span, A, S, word
     rule grow : span(I, K, A), span(K, J, A) |- span(I, J, A)
     rule first : span(I, K, A), span(K, J, A) |- span(I, J, S) #[guard=forward]
@@ -367,7 +367,7 @@ def test_unsupported_guard_evaluation_fails_the_query():
 CHART = """\
 object Term : FinSet 2
 
-deduction Chart : Term -> Term [semiring=LogProb, start=S]
+deduction Chart : Term -> Term [start=S]
     atoms A, B, S
     rule keep : A |- S #[guard=admit]
     rule skip : B |- S #[guard=deny,weight=unreachable]

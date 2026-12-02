@@ -18,7 +18,7 @@ object Term : FinSet 2
 object Result : Real 1
 object Rows : FinSet 2
 
-deduction Choice : Term -> Term [semiring=LogProb, start=S, normalize=lhs]
+deduction Choice : Term -> Term [start=S, normalize=lhs]
     atoms span, A, B, S, word
     rule first : span(I, J, A) |- span(I, J, S)
     rule second : span(I, J, B) |- span(I, J, S)

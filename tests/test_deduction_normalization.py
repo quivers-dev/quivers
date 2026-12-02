@@ -22,8 +22,9 @@ from collections.abc import Mapping, Sequence
 import pytest
 import torch
 
-from quivers.dsl import Compiler, loads, parse
+from quivers.dsl import Compiler, loads
 from quivers.dsl.ast_nodes import DeductionDecl
+from quivers.dsl.modules import interpret_source
 from quivers.dsl.compiler import CompileError
 from quivers.dsl.qiec_lowering import QiecDiagnosticError, lower_qvr_to_qiec
 from quivers.qiec.program_runtime import run_deduction
@@ -36,7 +37,7 @@ from quivers.stochastic.deduction import adam_fit_deduction
 # log-weight zero.
 AMBIGUOUS = """
 object Term : FinSet 16
-deduction G : Term -> Term [semiring=LogProb, start=S, depth=4, normalize=lhs]
+deduction G : Term -> Term [start=S, depth=4, normalize=lhs]
     atoms S, NP, VP, PP, V, P, Det, N, span, the, a, dog, cat, telescope, saw, runs, with
     rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S) #[learnable]
     rule np_det_n : span(I, K, Det), span(K, J, N) |- span(I, J, NP) #[learnable]
@@ -103,7 +104,7 @@ SENTENCES = [
 # recursion through ``an_adj_an``; used to sample a corpus and refit it.
 UNAMBIGUOUS = """
 object Term : FinSet 16
-deduction U : Term -> Term [semiring=LogProb, start=S, depth=4, normalize=lhs]
+deduction U : Term -> Term [start=S, depth=4, normalize=lhs]
     atoms S, NP, VP, AN, Det, Adj, N, V, span, the, a, big, old, dog, cat, runs, sees
     rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S) #[learnable]
     rule np_det_n : span(I, K, Det), span(K, J, N) |- span(I, J, NP) #[learnable]
@@ -442,7 +443,7 @@ def test_each_left_hand_sides_probabilities_sum_to_one() -> None:
 def test_a_wildcard_entry_joins_the_group_of_each_candidate_category() -> None:
     source = """
 object Term : FinSet 8
-deduction W : Term -> Term [semiring=LogProb, start=S, depth=2, normalize=lhs]
+deduction W : Term -> Term [start=S, depth=2, normalize=lhs]
     atoms S, A, B, span, x, y
     rule s_a : span(I, K, A), span(K, J, B) |- span(I, J, S) #[learnable]
     rule s_b : span(I, K, B), span(K, J, A) |- span(I, J, S) #[learnable]
@@ -482,7 +483,7 @@ def test_structured_categories_and_items_beyond_spans_group_alike() -> None:
     # context-free grammar whose ``p`` items are no spans.
     categorial = """
 object Term : FinSet 8
-deduction C : Term -> Term [semiring=LogProb, start=S, depth=4, normalize=lhs]
+deduction C : Term -> Term [start=S, depth=4, normalize=lhs]
     atoms S, NP, N, Fwd, Bwd, span, the, dog, cat, runs
     rule np_app : span(I, K, Fwd(NP, N)), span(K, J, N) |- span(I, J, NP) #[learnable]
     rule s_app : span(I, K, NP), span(K, J, Bwd(S, NP)) |- span(I, J, S) #[learnable]
@@ -494,7 +495,7 @@ deduction C : Term -> Term [semiring=LogProb, start=S, depth=4, normalize=lhs]
 """
     copy = """
 object Term : FinSet 8
-deduction Copy : Term -> Term [semiring=LogProb, start=S, normalize=lhs]
+deduction Copy : Term -> Term [start=S, normalize=lhs]
     atoms S, A, B, p, span, a, b
     rule pair_a : span(I1, J1, A), span(I2, J2, A) |- p(I1, J1, I2, J2) #[learnable]
     rule pair_b : span(I2, J2, B), span(I1, J1, B) |- p(I1, J1, I2, J2) #[learnable]
@@ -635,7 +636,7 @@ def test_unnormalized_fitting_runs_away_where_normalized_fitting_settles() -> No
 
 RECURSIVE = """
 object Term : FinSet 4
-deduction R : Term -> Term [semiring=LogProb, start=S, depth=2, normalize=lhs]
+deduction R : Term -> Term [start=S, depth=2, normalize=lhs]
     atoms S, X, span, a, b
     rule more : span(I, K, X), span(K, J, S) |- span(I, J, S) #[learnable]
     rule last : span(I, J, X) |- span(I, J, S) #[learnable]
@@ -674,7 +675,7 @@ def test_the_partition_function_of_a_consistent_grammar_is_at_most_one() -> None
 def test_a_finite_language_carries_probability_one_and_free_weights_do_not() -> None:
     finite = """
 object Term : FinSet 8
-deduction F : Term -> Term [semiring=LogProb, start=S, depth=2, normalize=lhs]
+deduction F : Term -> Term [start=S, depth=2, normalize=lhs]
     atoms S, NP, Det, N, V, span, the, a, cat, dog, runs, sleeps
     rule s : span(I, K, NP), span(K, J, V) |- span(I, J, S) #[learnable]
     rule np : span(I, K, Det), span(K, J, N) |- span(I, J, NP) #[learnable]
@@ -750,7 +751,7 @@ def test_the_unnormalized_mode_keeps_free_weights(option: str) -> None:
 def test_the_unnormalized_mode_keeps_category_keyed_weights() -> None:
     categorial = """
 object Term : FinSet 16
-deduction AB : Term -> Term [semiring=LogProb, start=S, depth=6]
+deduction AB : Term -> Term [start=S, depth=6]
     atoms S, NP, N, Fwd, Bwd, span, the, big, dog, runs
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
     rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]
@@ -775,7 +776,7 @@ deduction AB : Term -> Term [semiring=LogProb, start=S, depth=6]
 # Refusals
 # ---------------------------------------------------------------------------
 
-_HEAD = "object Term : FinSet 8\n"
+_HEAD = "import std.semiring\n\nobject Term : FinSet 8\n"
 
 
 def _agenda_compile(source: str) -> None:
@@ -786,7 +787,7 @@ def _agenda_compile(source: str) -> None:
     source : str
         The QVR text, declaring one deduction.
     """
-    module = parse(source)
+    module = interpret_source(source).module
     (decl,) = (item for item in module.statements if isinstance(item, DeductionDecl))
     Compiler(module)._compile_deduction(decl)
 
@@ -794,7 +795,7 @@ def _agenda_compile(source: str) -> None:
 REFUSED = [
     (
         "category variables",
-        """deduction D : Term -> Term [semiring=LogProb, start=S, normalize=lhs]
+        """deduction D : Term -> Term [start=S, normalize=lhs]
     atoms S, NP, Fwd, span, the, dog
     rule fwd : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
     lexicon
@@ -806,7 +807,7 @@ REFUSED = [
     ),
     (
         "a premise variable under a ground conclusion",
-        """deduction D : Term -> Term [semiring=LogProb, start=S, normalize=lhs]
+        """deduction D : Term -> Term [start=S, normalize=lhs]
     atoms S, NP, span, dog
     rule any : span(I, K, X), span(K, J, X) |- span(I, J, S) #[learnable]
     lexicon
@@ -817,7 +818,7 @@ REFUSED = [
     ),
     (
         "logical forms",
-        """deduction D : Term -> Term [semiring=LogProb, start=S, normalize=lhs]
+        """deduction D : Term -> Term [start=S, normalize=lhs]
     atoms S, NP, span, dog
     rule up : span(I, J, NP, F) |- span(I, J, S, F) #[learnable]
     lexicon
@@ -828,7 +829,7 @@ REFUSED = [
     ),
     (
         "a bounded rule",
-        """deduction D : Term -> Term [semiring=LogProb, start=S, normalize=lhs]
+        """deduction D : Term -> Term [start=S, normalize=lhs]
     atoms S, NP, span, dog
     rule up : span(I, J, NP) |- span(I, J, S) #[learnable, bounded]
     lexicon
@@ -839,7 +840,7 @@ REFUSED = [
     ),
     (
         "a parented rule",
-        """deduction D : Term -> Term [semiring=LogProb, start=S, normalize=lhs]
+        """deduction D : Term -> Term [start=S, normalize=lhs]
     atoms S, NP, span, dog
     rule up : span(I, J, NP) |- span(I, J, S) #[learnable]
     rule again : span(I, J, NP) |- span(I, J, S) #[parent=up]
@@ -851,7 +852,7 @@ REFUSED = [
     ),
     (
         "axioms given as input",
-        """deduction D : Term -> Term [semiring=LogProb, start=S, normalize=lhs]
+        """deduction D : Term -> Term [start=S, normalize=lhs]
     atoms S, NP, span
     rule up : span(I, J, NP) |- span(I, J, S) #[learnable]
 """,
@@ -860,7 +861,7 @@ REFUSED = [
     ),
     (
         "a semiring that reads no weights",
-        """deduction D : Term -> Term [semiring=Boolean, start=S, normalize=lhs]
+        """deduction D[S = std.semiring.Boolean] : Term -> Term [start=S, normalize=lhs]
     atoms S, NP, span, dog
     rule up : span(I, J, NP) |- span(I, J, S)
     lexicon
@@ -871,7 +872,7 @@ REFUSED = [
     ),
     (
         "a lexicon category that is not ground",
-        """deduction D : Term -> Term [semiring=LogProb, start=S, normalize=lhs]
+        """deduction D : Term -> Term [start=S, normalize=lhs]
     atoms S, span, dog
     rule up : span(I, K, S), span(K, J, S) |- span(I, J, S) #[learnable]
     lexicon
@@ -882,7 +883,7 @@ REFUSED = [
     ),
     (
         "a duplicated entry",
-        """deduction D : Term -> Term [semiring=LogProb, start=S, normalize=lhs]
+        """deduction D : Term -> Term [start=S, normalize=lhs]
     atoms S, NP, span, dog
     rule up : span(I, J, NP) |- span(I, J, S) #[learnable]
     lexicon
@@ -894,7 +895,7 @@ REFUSED = [
     ),
     (
         "an unknown mode",
-        """deduction D : Term -> Term [semiring=LogProb, start=S, normalize=rhs]
+        """deduction D : Term -> Term [start=S, normalize=rhs]
     atoms S, NP, span, dog
     rule up : span(I, J, NP) |- span(I, J, S) #[learnable]
     lexicon
@@ -918,9 +919,9 @@ def test_a_deduction_whose_grouping_is_not_fixed_is_refused_on_both_paths(
     with pytest.raises(CompileError) as agenda:
         _agenda_compile(source)
     assert message in str(agenda.value)
-    assert agenda.value.line == line + 1
+    assert agenda.value.line == line + 3
     with pytest.raises(QiecDiagnosticError) as checked:
-        lower_qvr_to_qiec(parse(source), file_path="normalized.qvr")
+        lower_qvr_to_qiec(interpret_source(source).module, file_path="normalized.qvr")
     assert checked.value.code == "qiec-program"
     assert message in checked.value.message
-    assert checked.value.line == line + 1
+    assert checked.value.line == line + 3

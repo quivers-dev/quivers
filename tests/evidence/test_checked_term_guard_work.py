@@ -27,7 +27,7 @@ def _source(entries: int, depth: int) -> str:
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Cost : Token -> Token [semiring=LogProb, start=S]
+deduction Cost : Token -> Token [start=S]
     atoms span, A, B, S, Keep, Drop, Leaf, plain
     rule first : span(I, K, A, F), span(K, J, B, plain) |- span(I, J, S, plain) #[guard=admit]
     rule second : span(I, K, A, F), span(K, J, B, plain) |- span(I, J, S, plain) #[guard=admit]

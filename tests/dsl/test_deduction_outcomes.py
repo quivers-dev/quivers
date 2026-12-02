@@ -48,7 +48,7 @@ GRAMMAR = """\
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Mix : Token -> Token [semiring=LogProb]
+deduction Mix : Token -> Token
     atoms span, A, B, C, D, S, T, same, inverse, lex
     rule first : span(I, K, A, lex), span(K, J, D, lex) |- span(I, J, S, same)
     rule second : span(I, K, B, lex), span(K, J, D, lex) |- span(I, J, T, same)
@@ -107,7 +107,7 @@ PRODUCTION_GRAMMAR = """\
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Mix : Token -> Token [semiring=LogProb, normalize=lhs]
+deduction Mix : Token -> Token [normalize=lhs]
     atoms span, A, B, C, D, S, T, lex
     rule first : span(I, K, A), span(K, J, D) |- span(I, J, S)
     rule second : span(I, K, B), span(K, J, D) |- span(I, J, T)
@@ -530,7 +530,7 @@ def test_explicit_production_zero_is_a_valid_structural_endpoint() -> None:
         ("item", "", 3.0),
         ("category", "", 2.0),
         ("form", "", 2.0),
-        ("item", ", start=S", 2.0),
+        ("item", "start=S", 2.0),
     ],
 )
 def test_each_key_projects_and_groups_equal_structural_values(
@@ -539,7 +539,13 @@ def test_each_key_projects_and_groups_equal_structural_values(
     """The same span can have two categories, two forms, and three items."""
     module = lower_qvr_to_qiec(
         parse(
-            GRAMMAR.replace("semiring=LogProb]", f"semiring=LogProb{start}]")
+            GRAMMAR.replace(
+                "deduction Mix : Token -> Token\n",
+                f"deduction Mix : Token -> Token [{start}]\n"
+                if start
+                else "deduction Mix : Token -> Token\n",
+                1,
+            )
             + "\n"
             + CARDINALITY.replace('"form"', f'"{selector}"')
         )
@@ -554,7 +560,7 @@ def test_chart_fold_work_tracks_edges_instead_of_proofs(monkeypatch) -> None:
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Mix : Token -> Token [semiring=LogProb]
+deduction Mix : Token -> Token
     atoms span, S, same
     rule first : span(I, K, S, same), span(K, J, S, same) |- span(I, J, S, same)
     rule second : span(I, K, S, same), span(K, J, S, same) |- span(I, J, S, same)
@@ -587,7 +593,11 @@ deduction Mix : Token -> Token [semiring=LogProb]
 def test_acyclic_unary_diamond_preserves_weights_and_gradients() -> None:
     """The two unary paths build fresh forms and coalesce at one goal item."""
     grammar = (
-        GRAMMAR.replace("semiring=LogProb]", "semiring=LogProb, start=Goal]")
+        GRAMMAR.replace(
+            "deduction Mix : Token -> Token\n",
+            "deduction Mix : Token -> Token [start=Goal]\n",
+            1,
+        )
         .replace("same, inverse, lex", "same, inverse, lex, Left, Right, Goal, wrap")
         .replace(
             "    lexicon\n",
@@ -802,7 +812,11 @@ program unrelated : Token -> Result
             "needs fixed category heads",
         ),
         (
-            GRAMMAR.replace("semiring=LogProb]", "semiring=LogProb, depth=0]"),
+            GRAMMAR.replace(
+                "deduction Mix : Token -> Token\n",
+                "deduction Mix : Token -> Token [depth=0]\n",
+                1,
+            ),
             "category depth bound",
         ),
     ],

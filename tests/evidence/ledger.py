@@ -528,7 +528,7 @@ record(
 #: A rule whose weight is keyed by the categories it binds.
 BINDING_WEIGHTS = """
 object Term : FinSet 8
-deduction G : Term -> Term [semiring=LogProb, start=S, depth=2]
+deduction G : Term -> Term [start=S, depth=2]
     atoms S, N, Fwd, span, f, g, a
     rule apply : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
     lexicon
@@ -843,7 +843,7 @@ record(
 #: A grammar of two words with every bracketing.
 TWO_WORDS = """
 object Term : FinSet 4
-deduction G : Term -> Term [semiring=LogProb, start=S, depth=1]
+deduction G : Term -> Term [start=S, depth=1]
     atoms S, span, a, b
     rule join : span(I, K, S), span(K, J, S) |- span(I, J, S)
     lexicon

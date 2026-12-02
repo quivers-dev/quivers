@@ -29,7 +29,7 @@ _MANUAL = """
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Scope : Token -> Token [semiring=LogProb, start=S]
+deduction Scope : Token -> Token [start=S]
     atoms span, Intro, S, Wrap, lex
     rule combine : span(I, K, Intro, lex), span(K, J, Wrap(S), lex) |- span(I, J, S, lex)
     lexicon

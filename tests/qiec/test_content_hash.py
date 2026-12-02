@@ -100,7 +100,7 @@ define robustify(x : Real) : Real !{} =
 GRAMMAR = """\
 object Term : FinSet 16
 
-deduction PCFG : Term -> Term [semiring=LogProb, start=S, depth=4, normalize=lhs]
+deduction PCFG : Term -> Term [start=S, depth=4, normalize=lhs]
     atoms S, NP, VP, Det, N, V, span, the, a, cat, dog, sleeps, runs
     rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S) #[learnable]
     rule np_det_n : span(I, K, Det), span(K, J, N) |- span(I, J, NP) #[learnable]
@@ -283,7 +283,6 @@ def test_the_module_name_is_metadata(source: str) -> None:
         (GRAMMAR, '"cat"    : N   = cat', '"cow"    : N   = cat'),
         (GRAMMAR, '"cat"    : N   = cat', '"cat"    : V   = cat'),
         (GRAMMAR, "depth=4", "depth=5"),
-        (GRAMMAR, "semiring=LogProb", "semiring=Viterbi"),
     ],
 )
 def test_changing_meaning_changes_a_hash(source: str, old: str, new: str) -> None:

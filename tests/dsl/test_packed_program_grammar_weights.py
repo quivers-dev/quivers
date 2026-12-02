@@ -26,7 +26,7 @@ GRAMMAR = """\
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Vote : Token -> Token [semiring=LogProb, start=S, normalize=lhs]
+deduction Vote : Token -> Token [start=S, normalize=lhs]
     atoms span, A, B, S, word
     rule no : span(I, J, A) |- span(I, J, S)
     rule yes : span(I, J, B) |- span(I, J, S)

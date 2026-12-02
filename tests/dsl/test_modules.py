@@ -234,7 +234,7 @@ def test_generated_declarations_are_qualified_through_their_module() -> None:
     grammar = """\
 object Term : FinSet 16
 
-export deduction AB : Term -> Term [semiring=LogProb, start=S, depth=6]
+export deduction AB : Term -> Term [start=S, depth=6]
     atoms S, NP, N, Fwd, Bwd, span, the, dog, runs
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
     rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X)
@@ -584,10 +584,17 @@ def test_qvr_doc_renders_only_the_public_interface(
         )
     )
     (artifact,) = json.loads(capsys.readouterr().out)
-    assert [entry["name"] for entry in artifact["entries"]] == ["double", "quad", "shift"]
+    assert [entry["name"] for entry in artifact["entries"]] == [
+        "double",
+        "quad",
+        "shift",
+    ]
     unknown = doc_main(
         argparse.Namespace(
-            modules=["arith.basci"], root=[str(tmp_path)], format="markdown", imports=False
+            modules=["arith.basci"],
+            root=[str(tmp_path)],
+            format="markdown",
+            imports=False,
         )
     )
     assert unknown == 1

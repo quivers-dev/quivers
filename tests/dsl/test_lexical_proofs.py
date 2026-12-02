@@ -47,7 +47,7 @@ GRAMMAR = """\
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Mix : Token -> Token [semiring=LogProb, start=S]
+deduction Mix : Token -> Token [start=S]
     atoms span, A, B, C, D, S, same, other, lex
     rule first : span(I, K, A, lex), span(K, J, D, lex) |- span(I, J, S, same)
     rule second : span(I, K, B, lex), span(K, J, D, lex) |- span(I, J, S, same)
@@ -249,7 +249,7 @@ def test_qvr_materializes_one_budgeted_proof_with_exact_indices(length: int) -> 
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Spine : Token -> Token [semiring=LogProb, start=S]
+deduction Spine : Token -> Token [start=S]
     atoms span, A, S, word
     rule seed : span(0, J, A) |- span(0, J, S)
     rule join : span(0, K, S), span(K, J, A) |- span(0, J, S)
@@ -352,7 +352,7 @@ def _branching_proofs(depth: int, cap_option: str) -> str:
 object Token : FinSet 1
 object Result : Real 1
 
-deduction Forks : Token -> Token [semiring=LogProb, start=S{cap_option}]
+deduction Forks : Token -> Token [start=S{cap_option}]
     atoms span, {categories}, A, B, M, S, lex, on, off
     rule base : |- span(0, 0, C0, lex)
 {forks}
@@ -585,7 +585,7 @@ def test_proof_query_keeps_gradients_to_program_supplied_production_weights() ->
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Mix : Token -> Token [semiring=LogProb, normalize=lhs]
+deduction Mix : Token -> Token [normalize=lhs]
     atoms span, A, B, C, D, S, T, lex
     rule first : span(I, K, A), span(K, J, D) |- span(I, J, S)
     rule second : span(I, K, B), span(K, J, D) |- span(I, J, S)

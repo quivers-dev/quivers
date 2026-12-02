@@ -153,7 +153,7 @@ def test_absent_start_category_sums_every_full_span_mass() -> None:
         """\
 object Token : FinSet 1
 
-deduction Both : Token -> Token [semiring=LogProb]
+deduction Both : Token -> Token
     atoms span, A, B, seed
     rule to_b : span(I, J, A) |- span(I, J, B) #[learnable]
     rule to_a : span(I, J, B) |- span(I, J, A) #[learnable]
@@ -191,7 +191,7 @@ def test_binary_schedule_uses_two_independent_lexical_and_unary_choices(dtype) -
         """\
 object Token : FinSet 1
 
-deduction Width : Token -> Token [semiring=LogProb, start=S]
+deduction Width : Token -> Token [start=S]
     atoms span, S, A, first, second
     rule spin : span(I, J, A) |- span(I, J, A) #[learnable]
     rule pair : span(I, K, A), span(K, J, A) |- span(I, J, S) #[learnable]

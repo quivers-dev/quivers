@@ -20,6 +20,8 @@ import pytest
 import torch
 
 from quivers.dsl import Compiler, parse
+from quivers.dsl import loads as load_program
+from quivers.dsl.modules import interpret_file, interpret_source
 from quivers.dsl.qiec_lowering import QiecDiagnosticError, lower_qvr_to_qiec
 from quivers.qiec import QiecModule, dumps, loads
 from quivers.qiec.execution import run_named
@@ -32,6 +34,7 @@ from quivers.qiec.program_runtime import (
 )
 from quivers.qiec.terms import Bind, Case, If
 from quivers.qiec.types import render_static
+from tests.dsl._semiring_sources import with_semiring
 
 _EXAMPLES = Path(__file__).resolve().parents[2] / "docs" / "examples" / "source"
 
@@ -69,7 +72,7 @@ deduction Attach : Term -> Term [semiring=SEMIRING, start=S, depth=6]
 PROVER = """\
 object Term : FinSet 8
 
-deduction Prover : Term -> Term [semiring=SEMIRING, start=Claim, depth=3]
+deduction Prover : Term -> Term [semiring=SEMIRING, start=Claim, depth=3, tolerance=0.0]
     atoms Claim, Every, Some, Nonempty, dog, animal, mammal
     rule barbara : Claim(Every(P, Q)), Claim(Every(Q, R)) |- Claim(Every(P, R)) #[learnable]
     rule darii : Claim(Some(P, Q)), Claim(Every(Q, R)) |- Claim(Some(P, R)) #[learnable]
@@ -80,7 +83,7 @@ FIT = """\
 object Term : FinSet 16
 object LogWeight : Real 1
 
-deduction AB : Term -> Term [semiring=LogProb, start=S, depth=6]
+deduction AB : Term -> Term [start=S, depth=6]
     atoms S, NP, N, Fwd, Bwd, span, the, dog, runs
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
     rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]
@@ -114,7 +117,8 @@ def _module(source: str, semiring: str = "LogProb") -> QiecModule:
         The checked module.
     """
     return lower_qvr_to_qiec(
-        parse(source.replace("SEMIRING", semiring)), file_path="deduction.qvr"
+        interpret_source(with_semiring(source, semiring)).module,
+        file_path="deduction.qvr",
     )
 
 
@@ -135,8 +139,7 @@ def _classic(source: str, name: str, semiring: str = "LogProb"):
     DeductionSystem
         The agenda-driven system.
     """
-    program = Compiler(parse(source.replace("SEMIRING", semiring))).compile()
-    return program.deductions[name]
+    return load_program(with_semiring(source, semiring)).deductions[name]
 
 
 def _render_binding(value: object) -> str:
@@ -237,7 +240,7 @@ def test_many_rule_choices_preserve_mass_without_linear_control_depth() -> None:
     source = f"""\
 object Token : FinSet 2
 
-deduction Choices : Token -> Token [semiring=LogProb, start=S]
+deduction Choices : Token -> Token [start=S]
     atoms span, A, B, S, word
 {rules}
     lexicon
@@ -493,7 +496,7 @@ def test_a_program_scores_the_weight_a_deduction_answers() -> None:
 )
 def test_every_gallery_deduction_elaborates(example: str) -> None:
     path = _EXAMPLES / f"{example}.qvr"
-    module = lower_qvr_to_qiec(parse(path.read_text()), file_path=str(path))
+    module = lower_qvr_to_qiec(interpret_file(path).module, file_path=str(path))
     validate_module(module)
     assert loads(dumps(module)) == module
     assert module.gap == ""
@@ -502,7 +505,7 @@ def test_every_gallery_deduction_elaborates(example: str) -> None:
 def test_schema_chart_parser_elaborates_as_a_checked_deduction() -> None:
     path = _EXAMPLES / "schema_chart_parser.qvr"
     module = lower_qvr_to_qiec(
-        parse(path.read_text()),
+        interpret_file(path).module,
         module_name="schema_chart_parser",
         file_path=str(path),
     )
@@ -527,9 +530,8 @@ def test_schema_chart_parser_elaborates_as_a_checked_deduction() -> None:
 
 def test_schema_chart_parser_agrees_with_the_classic_chart() -> None:
     path = _EXAMPLES / "schema_chart_parser.qvr"
-    parsed = parse(path.read_text())
     compiler = Compiler(
-        parsed,
+        interpret_file(path).module,
         module_name="schema_chart_parser",
         file_path=str(path),
     )
@@ -591,7 +593,7 @@ def test_gallery_grammars_agree_with_the_agenda(
 ) -> None:
     path = _EXAMPLES / f"{example}.qvr"
     compiler = Compiler(
-        parse(path.read_text()), module_name=example, file_path=str(path)
+        interpret_file(path).module, module_name=example, file_path=str(path)
     )
     program = compiler.compile()
     module = compiler.qiec_module
@@ -605,7 +607,6 @@ def test_gallery_grammars_agree_with_the_agenda(
 @pytest.mark.parametrize(
     ("edit", "fragment"),
     [
-        (("semiring=SEMIRING", "semiring=Tropical"), "the semirings are"),
         (
             (
                 "|- span(I, J, X) #[learnable]\n    rule bwd_app",
@@ -631,7 +632,7 @@ def test_a_premise_over_the_whole_span_is_computed_by_the_chart(semiring: str) -
     source = AB.replace(
         "rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y))",
         "rule bwd_app : span(I, J, Y), span(K, J, Bwd(X, Y))",
-    )
+    ).replace("start=S, depth=6]", "start=S, depth=6, tolerance=0.0]")
     module = _module(source, semiring)
     assert any(item.name == "AB.chart_lexicon" for item in module.computations)
     for sentence in ("the dog runs", "the dog", "runs"):

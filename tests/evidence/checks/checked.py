@@ -658,8 +658,10 @@ def deduction_records(unrelated: int) -> int:
         Records validated by the second of two runs.
     """
     extra = "".join(
-        f"""
-deduction X{k} : Term -> Term [semiring=Counting, start=S, depth=1]
+        f"""import std.semiring
+
+
+deduction X{k}[S = std.semiring.Counting] : Term -> Term [start=S, depth=1]
     atoms S, span, a
     rule join : span(I, K, S), span(K, J, S) |- span(I, J, S)
     lexicon

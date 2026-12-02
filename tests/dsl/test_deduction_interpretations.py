@@ -52,7 +52,7 @@ GRAMMAR = """\
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Mix : Token -> Token [semiring=LogProb, start=S]
+deduction Mix : Token -> Token [start=S]
     atoms span, A, B, D, S, same, lex
     rule first : span(I, K, A, lex), span(K, J, D, lex) |- span(I, J, S, same)
     rule second : span(I, K, B, lex), span(K, J, D, lex) |- span(I, J, S, same)
@@ -135,7 +135,7 @@ INDEXED = """\
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Indexed : Token -> Token [semiring=LogProb, start=S]
+deduction Indexed : Token -> Token [start=S]
     atoms span, A, B, S, lex
     rule pair : span(I, K, A), span(K, J, B) |- span(I, J, S)
     lexicon
@@ -330,7 +330,7 @@ def test_given_finite_proof_can_be_interpreted_without_a_finite_chart() -> None:
 object Token : FinSet 1
 object Height : Real 1
 
-deduction Cyclic : Token -> Token [semiring=LogProb, start=A]
+deduction Cyclic : Token -> Token [start=A, tolerance=0.0]
     atoms span, A, lex
     rule loop : span(I, J, A) |- span(I, J, A)
     lexicon
@@ -645,8 +645,7 @@ def test_proof_keys_group_equal_meanings_within_one_identical_chart_item() -> No
         event.detail["computation"]
         for event in actual.result.trace
         if event.event == "call.entered"
-        and event.detail["computation"]
-        in {"Mix.proofs", "Mix.evidence.key_outcomes"}
+        and event.detail["computation"] in {"Mix.proofs", "Mix.evidence.key_outcomes"}
     )
     assert calls == ("Mix.proofs", "Mix.evidence.key_outcomes")
     (proofs, grouped) = [

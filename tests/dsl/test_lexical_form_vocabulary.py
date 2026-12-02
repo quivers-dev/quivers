@@ -16,7 +16,7 @@ GRAMMAR = """\
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Forms : Token -> Token [semiring=LogProb, start=S]
+deduction Forms : Token -> Token [start=S]
     atoms span, A, B, S, Box, On, Off, plain
     rule first : span(I, K, A, F), span(K, J, B, plain) |- span(I, J, S, plain)
     rule second : span(I, K, A, F), span(K, J, B, plain) |- span(I, J, S, plain)

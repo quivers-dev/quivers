@@ -17,7 +17,7 @@ SOURCE = """\
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Nested : Token -> Token [semiring=LogProb, start=S]
+deduction Nested : Token -> Token [start=S]
     atoms span, A, B, S, Pair, Box, On, Off, plain
     rule exact : span(I, K, A, Pair(Box(On), Box(On), Box(Off))), span(K, J, B, plain) |- span(I, J, S, plain)
     rule general : span(I, K, A, F), span(K, J, B, plain) |- span(I, J, S, plain)

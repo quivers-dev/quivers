@@ -182,7 +182,7 @@ def test_an_ill_moded_rule_is_located() -> None:
 LEXICON = """
 object Word : FinSet 3
 
-deduction G : Word -> Word [semiring=Boolean, start=S, depth=2]
+deduction G : Word -> Word [start=S, depth=2]
     atoms S, NP, Const, App
     rule app : span(I, K, NP), span(K, J, S) |- span(I, J, S)
     lexicon

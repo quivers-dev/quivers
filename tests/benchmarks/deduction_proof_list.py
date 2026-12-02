@@ -84,7 +84,7 @@ def _source(choices: int, depth: int) -> str:
 object Token : FinSet 1
 object Result : Real 1
 
-deduction Paths : Token -> Token [semiring=LogProb, start={steps[-1]}]
+deduction Paths : Token -> Token [start={steps[-1]}]
     atoms {atoms}
 {rule_lines}
     lexicon

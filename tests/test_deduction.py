@@ -18,6 +18,7 @@ import textwrap
 import pytest
 import torch
 
+from quivers.dsl.modules import interpret_source
 from quivers.continuous import Draw, Score
 from quivers.dsl.compiler import CompileError, Compiler
 from quivers.dsl.parser import parse
@@ -33,7 +34,7 @@ from quivers.inference import MCMC, NUTSKernel
 _AB_SOURCE = """
 object Term : FinSet 16
 
-deduction AB : Term -> Term [semiring=LogProb, start=S, depth=6]
+deduction AB : Term -> Term [start=S, depth=6]
     atoms S, NP, N, Fwd, Bwd, span, the, dog, runs
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
     rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]
@@ -188,7 +189,7 @@ def test_binders_alpha_rename_lexicon_lfs():
     Bruijn level, so alpha-equivalent forms are one term."""
     src = """
     object Term : FinSet 4
-    deduction LamTest : Term -> Term [semiring=LogProb, start=S]
+    deduction LamTest : Term -> Term [start=S]
         atoms NP, S, Bwd, span, App, Var, bark, walk
         binders Lam
         rule bwd_app : span(I, K, Y, A), span(K, J, Bwd(X, Y), F) |- span(I, J, X, App(F, A))
@@ -213,11 +214,11 @@ def test_compose_chains_deduction_systems():
     chart contains items from both factors when invoked."""
     src = """
     object Term : FinSet 4
-    deduction D1 : Term -> Term [semiring=LogProb, start=S]
+    deduction D1 : Term -> Term [start=S, tolerance=0.0]
         atoms tok
         rule trivial : tok |- tok
 
-    deduction D2 : Term -> Term [semiring=LogProb, start=S]
+    deduction D2 : Term -> Term [start=S, tolerance=0.0]
         atoms tok2
         rule trivial2 : tok2 |- tok2
     """
@@ -287,16 +288,18 @@ def test_subst_capture_avoiding():
 def test_rule_pattern_matches_nullary_lf_constant():
     """A declared constant has one encoding in lexicon LFs and rules."""
     src = """
+    import std.semiring
+
     object Term : FinSet 8
 
-    deduction NullaryLF : Term -> Term [semiring=Boolean, start=Accepted]
+    deduction NullaryLF[S = std.semiring.Boolean] : Term -> Term [start=Accepted]
         atoms S, Accepted, span, Claim, forall_t, App, Var, dog_p
         binders Lam
         rule accept : span(I, J, S, Claim(forall_t, P)) |- Accepted
         lexicon
             "every-dog" : S = Claim(forall_t, Lam(x, App(dog_p, Var(x))))
     """
-    prog = Compiler(parse(textwrap.dedent(src))).compile()
+    prog = Compiler(interpret_source(textwrap.dedent(src)).module).compile()
     ded = prog.deductions["NullaryLF"]
 
     axioms = list(ded.axiom_injector(["every-dog"]))
@@ -324,19 +327,21 @@ def test_rule_pattern_matches_nullary_lf_constant():
 def test_deduction_term_tags_are_reserved(block: str, tag: str):
     """Users cannot declare constructors that collide with leaf tags."""
     src = f"""
+    import std.semiring
+
     object Term : FinSet 4
-    deduction Reserved : Term -> Term [semiring=Boolean, start=S]
+    deduction Reserved[S = std.semiring.Boolean] : Term -> Term [start=S]
         {block}
     """
     with pytest.raises(CompileError, match=rf"{tag!r}.*reserved"):
-        Compiler(parse(textwrap.dedent(src))).compile()
+        Compiler(interpret_source(textwrap.dedent(src)).module).compile()
 
 
 def test_lexicon_rejects_out_of_scope_bound_name():
     """A binder name used outside its lexical scope is not a constant."""
     src = """
     object Term : FinSet 4
-    deduction Scope : Term -> Term [semiring=Boolean, start=S]
+    deduction Scope : Term -> Term [start=S]
         atoms S, span, App, Var, dog_p
         binders Lam
         lexicon

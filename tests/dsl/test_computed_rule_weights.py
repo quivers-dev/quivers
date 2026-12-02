@@ -44,7 +44,7 @@ SOURCE = """\
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Mix : Token -> Token [semiring=LogProb, start=S]
+deduction Mix : Token -> Token [start=S]
     atoms span, A, B, D, S, same, lex
     rule combine : span(I, K, Left, lex), span(K, J, D, lex) |- span(I, J, S, same) #[weight=mass]
     rule repeated : span(I, K, A, lex), span(K, J, D, lex) |- span(I, J, S, same)
@@ -73,7 +73,7 @@ program fit : Token -> Result
 CHART = """\
 object Term : FinSet 2
 
-deduction Agree : Term -> Term [semiring=LogProb, start=Goal]
+deduction Agree : Term -> Term [start=Goal]
     atoms P, Q, A, B, Goal
     rule combine : P(X), Q(X) |- Goal #[weight=mass]
 
@@ -263,7 +263,14 @@ define intercepted(value : LogWeight) : LogWeight !{} =
             SOURCE.replace("S, same)\n", "S, same) #[parent=combine]\n"),
             "cannot inherit",
         ),
-        (SOURCE.replace("semiring=LogProb", "semiring=Viterbi"), "requires LogProb"),
+        (
+            "import std.semiring\n\n"
+            + SOURCE.replace(
+                "deduction Mix : Token",
+                "deduction Mix[S = std.semiring.Viterbi] : Token",
+            ),
+            "requires LogProb",
+        ),
     ],
 )
 def test_weight_policies_do_not_mix(source, reason) -> None:

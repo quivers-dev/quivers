@@ -261,7 +261,7 @@ def test_the_reference_machine_reads_the_values_the_table_resolves() -> None:
 LEARNED = """object Term : FinSet 4
 object LogWeight : Real 1
 
-deduction G : Term -> Term [semiring=LogProb, start=NP, depth=4]
+deduction G : Term -> Term [start=NP, depth=4]
     atoms NP, A, span, a
     rule np_a : span(I, K, A), span(K, J, A) |- span(I, J, NP) #[learnable]
     rule np_r : span(I, K, NP), span(K, J, A) |- span(I, J, NP) #[learnable]

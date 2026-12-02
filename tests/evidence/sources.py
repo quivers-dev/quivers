@@ -13,9 +13,11 @@ from quivers.dsl import loads
 from quivers.program import Program
 from quivers.stochastic.agenda import DeductionSystem
 
-LEXICAL = """
+LEXICAL = """import std.semiring
+
+
 object Term : FinSet 4
-deduction G : Term -> Term [semiring=SEMIRING, start=S, depth=1]
+deduction G[S = std.semiring.SEMIRING] : Term -> Term [start=S, depth=1]
     atoms S, V, span, a, b
     rule join : span(I, K, S), span(K, J, S) |- span(I, J, S) #[learnable]
     rule lift : span(I, J, V) |- span(I, J, S) #[learnable]
@@ -33,7 +35,7 @@ WEIGHTED_LEXICAL = LEXICAL.replace(" = a\n", " = a #[learnable]\n").replace(
 
 NORMALIZED = """
 object Term : FinSet 4
-deduction G : Term -> Term [semiring=LogProb, start=S, depth=1, normalize=lhs]
+deduction G : Term -> Term [start=S, depth=1, normalize=lhs]
     atoms S, V, span, a, b
     rule join : span(I, K, S), span(K, J, S) |- span(I, J, S) #[learnable]
     rule lift : span(I, J, V) |- span(I, J, S) #[learnable]
@@ -44,9 +46,11 @@ deduction G : Term -> Term [semiring=LogProb, start=S, depth=1, normalize=lhs]
 """
 """A grammar whose productions are normalized by left-hand side."""
 
-CHAINED = """
+CHAINED = """import std.semiring
+
+
 object Term : FinSet 4
-deduction M : Term -> Term [semiring=SEMIRING, start=S, depth=1TOLERANCE]
+deduction M[S = std.semiring.SEMIRING] : Term -> Term [start=S, depth=1TOLERANCE]
     atoms S, T, span, a
     rule there : span(I, J, S) |- span(I, J, T) #[learnable]
     rule back : span(I, J, T) |- span(I, J, S) #[learnable]
@@ -55,9 +59,11 @@ deduction M : Term -> Term [semiring=SEMIRING, start=S, depth=1TOLERANCE]
 """
 """A cycle of two unary rules over one span."""
 
-NONLEXICAL = """
+NONLEXICAL = """import std.semiring
+
+
 object Term : FinSet 4
-deduction W : Term -> Term [semiring=SEMIRING, start=C, depth=1]
+deduction W[S = std.semiring.SEMIRING] : Term -> Term [start=C, depth=1]
     atoms A, B, C
     rule first : A |- B #[learnable]
     rule second : B, A |- C #[learnable]
@@ -66,9 +72,11 @@ deduction W : Term -> Term [semiring=SEMIRING, start=C, depth=1]
 """
 """A deduction without a lexicon, with a repeated premise."""
 
-BARE = """
+BARE = """import std.semiring
+
+
 object Term : FinSet 4
-deduction I : Term -> Term [semiring=SEMIRING, start=G]
+deduction I[S = std.semiring.SEMIRING] : Term -> Term [start=G]
     atoms A, B, K, G, p, a, k
     rule ab : span(I, J, A) |- B
     rule tag : span(I, J, K) |- K
@@ -82,9 +90,11 @@ deduction I : Term -> Term [semiring=SEMIRING, start=G]
 """A deduction with a rule over every judgment form: ``keep`` keeps any item,
 a term or a span, which holds positions."""
 
-JUDGMENTS = """
+JUDGMENTS = """import std.semiring
+
+
 object Term : FinSet 4
-deduction J : Term -> Term [semiring=SEMIRING, start=S]
+deduction J[S = std.semiring.SEMIRING] : Term -> Term [start=S]
     atoms S, A, B, seen, span, a, b
     rule found : span(I, J, B) |- seen #[learnable]
     rule after : seen, span(I, J, A) |- span(I, J, S) #[learnable]
@@ -97,18 +107,22 @@ deduction J : Term -> Term [semiring=SEMIRING, start=S]
 """A lexical deduction with an item that is not a span: ``seen`` says that
 some ``b`` occurs, and a span rests on it."""
 
-CATEGORIAL = """
+CATEGORIAL = """import std.semiring
+
+
 object Atom : FinSet 3
-deduction CG : Atom -> Atom [semiring=SEMIRING, start=S, depth=4]
+deduction CG[S = std.semiring.SEMIRING] : Atom -> Atom [start=S, depth=4]
     atoms NP, S, VP
     rule fwd_app : X/Y, Y |- X
     rule bwd_app : Y, Y\\X |- X
 """
 """A categorial deduction whose items are the terms of its signature."""
 
-CYCLE = """
+CYCLE = """import std.semiring
+
+
 object Term : FinSet 2
-deduction Cycle : Term -> Term [semiring=SEMIRING, start=ATOLERANCE]
+deduction Cycle[S = std.semiring.SEMIRING] : Term -> Term [start=ATOLERANCE]
     atoms A
     rule loop : A |- A #[learnable]
 """
@@ -200,7 +214,7 @@ PARSED = """
 object Term : FinSet 4
 object Sentence : FinSet 2
 object Weight : Real 1
-deduction G : Term -> Term [semiring=LogProb, start=S, depth=1, normalize=lhs]
+deduction G : Term -> Term [start=S, depth=1, normalize=lhs]
     atoms S, V, span, a, b
     rule join : span(I, K, S), span(K, J, S) |- span(I, J, S)
     rule lift : span(I, J, V) |- span(I, J, S)

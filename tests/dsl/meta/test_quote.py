@@ -50,7 +50,7 @@ meta define ccg_quote : Morph !{} =
     let near <- lexeme("CCG.near", "near")
     return Morph(SeqCons(s, SeqCons(np, SeqCons(n, SeqCons(fwd, SeqCons(bwd, SeqCons(span, SeqCons(every, SeqCons(some, SeqCons(the, SeqCons(dog, SeqCons(cat, SeqCons(man, SeqCons(park, SeqCons(barks, SeqCons(sleeps, SeqCons(sees, SeqCons(likes, SeqCons(near, SeqNil)))))))))))))))))))
 
-deduction CCG : Word -> Word [semiring=LogProb, start=S, depth=4] deriving (Eq, Show, Quote[Category via ccg_quote])
+deduction CCG : Word -> Word [start=S, depth=4] deriving (Eq, Show, Quote[Category via ccg_quote])
     atoms S, NP, N, Fwd, Bwd, span, every, some, the, dog, cat, man, park, barks, sleeps, sees, likes, near
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
     rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X)

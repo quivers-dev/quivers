@@ -14,8 +14,10 @@ from quivers.qiec.program_runtime import deduction_item, run_deduction
 from tests.dsl.test_deduction_elaboration import _classic, _module
 
 GROW = """\
+import std.semiring
+
 object Term : FinSet 16
-deduction Grow : Term -> Term [semiring=SEMIRING, start=Goal, depth=8]
+deduction Grow[S = std.semiring.SEMIRING] : Term -> Term [start=Goal, depth=8]
     atoms A, F, P, Goal
     rule grow : P(X) |- P(F(X))
     rule finish : P(F(F(F(F(F(F(A))))))) |- Goal
@@ -106,8 +108,10 @@ def test_multi_premise_growth_and_duplicate_proofs():
 
 
 def test_nonconvergent_cycle_raises_when_the_execution_budget_is_spent():
-    source = """object Term : FinSet 2
-deduction Cycle : Term -> Term [semiring=Counting, start=A]
+    source = """import std.semiring
+
+object Term : FinSet 2
+deduction Cycle[S = std.semiring.Counting] : Term -> Term [start=A]
     atoms A
     rule loop : A |- A
 """
@@ -124,7 +128,7 @@ deduction Cycle : Term -> Term [semiring=Counting, start=A]
 
 def test_learned_chain_values_and_finite_difference_gradient_match_agenda():
     source = """object Term : FinSet 4
-deduction Weighted : Term -> Term [semiring=LogProb, start=C, depth=1]
+deduction Weighted : Term -> Term [start=C, depth=1]
     atoms A, B, C
     rule first : A |- B #[learnable]
     rule second : B |- C #[learnable]
@@ -171,7 +175,7 @@ def test_a_contractive_cycle_converges_in_value_and_derivative():
     holds its weight as unestablished.
     """
     source = """object Term : FinSet 2
-deduction Cycle : Term -> Term [semiring=LogProb, start=A, tolerance=0.0000000001]
+deduction Cycle : Term -> Term [start=A, tolerance=0.0000000001]
     atoms A
     rule loop : A |- A #[learnable]
 """
@@ -200,8 +204,10 @@ deduction Cycle : Term -> Term [semiring=LogProb, start=A, tolerance=0.000000000
 
 
 def test_boolean_cycle_reaches_a_fixed_point():
-    module = _module("""object Term : FinSet 2
-deduction Cycle : Term -> Term [semiring=Boolean, start=A]
+    module = _module("""import std.semiring
+
+object Term : FinSet 2
+deduction Cycle[S = std.semiring.Boolean] : Term -> Term [start=A]
     atoms A
     rule loop : A |- A
 """)

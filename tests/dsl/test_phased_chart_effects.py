@@ -24,7 +24,7 @@ _SOURCE = """\
 object Token : {context_false, context_true, seed}
 object Result : Real 1
 
-deduction Phased : Token -> Token [semiring=LogProb, start=S]
+deduction Phased : Token -> Token [start=S]
     atoms span, Env, A, Eta, Closed, Joined, Dia, S, lex
     rule unit : span(I, J, A, lex) |- span(I, J, Eta, lex)
     rule close : span(I, J, Eta, lex) |- span(I, J, Closed, lex)

@@ -187,7 +187,7 @@ def test_mcfg_rank2_items_are_discontinuous() -> None:
 _NESTED_CFG = """
 object Term : FinSet 16
 
-deduction Nested : Term -> Term [semiring=LogProb, start=S, depth=2]
+deduction Nested : Term -> Term [start=S, depth=2]
     atoms S, VC, Inner, Nom, Dat, Acc, DetDat, DetAcc, Noun, VDat, VAcc, VDatFin, VAccFin, span, mer, chind, em, es, hans, huus, loend, laa, haelfed, haelfe, aastriiche
     rule dat_np : span(I, K, DetDat), span(K, J, Noun) |- span(I, J, Dat)
     rule acc_np : span(I, K, DetAcc), span(K, J, Noun) |- span(I, J, Acc)

@@ -435,3 +435,48 @@ def test_the_specialization_is_a_homomorphism_of_the_product() -> None:
         float(goal_value(chart, homomorphism(_instance(program, "LogProb")))),
         math.log(2.0),
     )
+
+
+UNARY_CCG = """\
+import std.semiring as SR
+
+object Term : FinSet 16
+
+deduction CCG[S = SR.Counting] : Term -> Term [start=S, depth=4]
+    atoms S, NP, N, Fwd, Bwd, span, the, dog, runs
+    rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
+    rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X)
+    rule bare : span(I, J, N) |- span(I, J, NP)
+    rule lift : span(I, J, NP) |- span(I, J, Fwd(S, Bwd(S, NP)))
+    lexicon
+        "the"  : Fwd(NP, N) = the
+        "dog"  : N          = dog
+        "runs" : Bwd(S, NP) = runs
+"""
+
+
+def test_a_lexical_grammar_whose_unary_rules_cannot_cycle_needs_no_stop() -> None:
+    program = loads(UNARY_CCG)
+    chart = program.deductions["CCG"]  # type: ignore[attr-defined]
+    assert float(chart("dog runs".split()).goal_weight()) == 2.0
+
+
+def test_a_unary_pair_that_cycles_is_refused_with_its_cycle() -> None:
+    source = UNARY_CCG.replace(
+        "    rule lift : span(I, J, NP) |- span(I, J, Fwd(S, Bwd(S, NP)))\n",
+        "    rule back : span(I, J, NP) |- span(I, J, N)\n",
+    )
+    with pytest.raises(CompileError) as captured:
+        loads(source)
+    message = str(captured.value)
+    assert "rules 'back', 'bare' form a cycle" in message
+
+
+def test_steps_that_grow_and_shrink_the_size_may_cycle() -> None:
+    source = (
+        "import std.semiring as SR\n\nobject Term : FinSet 4\n\n"
+        "deduction Wrap[S = SR.Counting] : Term -> Term [start=B]\n"
+        "    atoms A, B, F\n    rule wrap : P(X) |- P(F(X))\n    rule unwrap : P(F(X)) |- P(X)\n"
+    )
+    with pytest.raises(CompileError, match="rules 'unwrap', 'wrap' form a cycle"):
+        loads(source)
