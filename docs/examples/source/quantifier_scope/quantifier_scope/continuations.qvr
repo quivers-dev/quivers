@@ -24,16 +24,17 @@ import std.grammar.ccg.semantics as M
 #! The fragment's categories besides S: noun phrases, nouns, and
 #! Cont(A), a computation that produces an A.
 export deduction signature Continuations
-    extends M.Semantic
-    atoms NP, N, Cont
+    extends M.Binding
+    atoms NP, N, Cont, Var
 
-#! The clauses quoting the fragment's categories as `M.Sign` values.
+#! Quote the fragment's categories and its explicit variable constructor.
 #! Cont(A) is quoted as the category of its type, S/(S\A).
 export meta define continuation_categories : Seq[MorphClause] !{} =
     let atoms <- M.atoms("Continuations", SeqCons("NP", SeqCons("N", SeqNil)))
     let sentence = ValueCall("M.Atom", SeqCons(ValueString("S"), SeqNil))
     let cont = MorphClause("Continuations.Cont", ValueCall("M.Over", SeqCons(sentence, SeqCons(ValueCall("M.Under", SeqCons(sentence, SeqCons(ValueVar("arg0"), SeqNil))), SeqNil))))
-    return SeqCons(cont, atoms)
+    let var = MorphClause("Continuations.Var", ValueCall("M.Variable", SeqCons(ValueVar("arg0"), SeqNil)))
+    return SeqCons(cont, SeqCons(var, atoms))
 
 #! The monadic combinators. A quantified noun phrase is a Cont(NP)
 #! computation; a pure function maps over it, and a clause lowers its

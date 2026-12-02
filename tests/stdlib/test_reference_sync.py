@@ -67,10 +67,12 @@ WITHOUT_EXAMPLES: dict[str, dict[str, str]] = {
         _SIGNATURE,
         _SEMANTICS,
         "Application",
+        "Binding",
         "Composition",
         "CrossedComposition",
         "HarmonicComposition",
         "Reified",
+        "ReifiedBinding",
         "Semantic",
     )
     | _reasons(_META, _SEMANTICS, "atom", "atoms"),

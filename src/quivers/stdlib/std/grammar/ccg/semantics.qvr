@@ -4,9 +4,9 @@
 # A chart item `span(I, J, X, M)` says that the words from I up to J derive
 # the category X with the meaning M. Categories are std.grammar.ccg's,
 # result first. Meanings are lambda terms with constants: application
-# builds `App(F, A)`, a lexical meaning or a grammar's own rule may
-# abstract, `Lam(x, App(bark, Var(x)))`, and a type-raising rule builds
-# `Lam(f, App(Var(f), M))` itself. Composition of degree n builds the
+# builds `App(F, A)`. A grammar extending `Binding` may abstract in a
+# lexical meaning or a rule as `Lam(x, App(bark, x))`. A type-raising
+# rule builds `Lam(f, App(f, M))` itself. Composition of degree n builds the
 # combinator B^n applied to the two meanings, `λz1 ... zn. F (G z1 ... zn)`,
 # as the rule `Lam(z ... n, App(F, G |App z ... n))`: the name sequence
 # binds the n arguments the spine applies G to, harmonic and crossed
@@ -14,9 +14,14 @@
 # std.syntax.lambda, where `Lambda.Term.normalize` computes its normal
 # form:
 #
-# - `App(F, A)` is `F A`, and `Lam(x, B)` and `Var(x)` (or a bare bound
-#   `x`) an abstraction and its variable;
+# - `App(F, A)` is `F A`, and `Lam(x, B)` and a bare bound `x` are an
+#   abstraction and its variable;
 # - an atom `c` is the constant `c`, of unknown type.
+#
+# Use `Reified` to quote application-only meanings and `ReifiedBinding`
+# to quote meanings with binders. Composition already includes `Binding`.
+# A grammar with its own explicit variable constructor may quote it as
+# `Variable`, which `meaning` reads as the bound variable it contains.
 #
 # The signatures mirror std.grammar.ccg's, and a grammar over them derives
 # exactly the items the same grammar derives over std.grammar.ccg once
@@ -57,28 +62,41 @@ export meta define atoms(owner : String, labels : Seq[String]) : Seq[MorphClause
             let more <- atoms(owner, rest)
             return SeqCons(clause, more)
 
-#! The quotation of the core.
+#! The quotation of categories, spans, and applications.
 meta define semantic_quote : Morph !{} =
     let s <- atom("Semantic.S", "S")
     let fwd = MorphClause("Semantic.Fwd", ValueCall("Over", SeqCons(ValueVar("arg0"), SeqCons(ValueVar("arg1"), SeqNil))))
     let bwd = MorphClause("Semantic.Bwd", ValueCall("Under", SeqCons(ValueVar("arg0"), SeqCons(ValueVar("arg1"), SeqNil))))
     let span = MorphClause("Semantic.span", ValueCall("Spanned", SeqCons(ValueVar("arg2"), SeqCons(ValueVar("arg3"), SeqNil))))
     let app = MorphClause("Semantic.App", ValueCall("Apply", SeqCons(ValueVar("arg0"), SeqCons(ValueVar("arg1"), SeqNil))))
-    let lam = MorphClause("Semantic.Lam", ValueCall("Abstract", SeqCons(ValueVar("arg0"), SeqCons(ValueVar("arg1"), SeqNil))))
-    let var = MorphClause("Semantic.Var", ValueCall("Variable", SeqCons(ValueVar("arg0"), SeqNil)))
-    let bound = MorphClause("Semantic.bound", ValueCall("Bound", SeqCons(ValueVar("arg0"), SeqNil)))
-    return Morph(SeqCons(s, SeqCons(fwd, SeqCons(bwd, SeqCons(span, SeqCons(app, SeqCons(lam, SeqCons(var, SeqCons(bound, SeqNil)))))))))
+    return Morph(SeqCons(s, SeqCons(fwd, SeqCons(bwd, SeqCons(span, SeqCons(app, SeqNil))))))
 
-#! The sentence category, the slashes, the chart item, and the meaning
-#! constructors every categorial grammar with meanings shares.
+#! The quotation of the core with abstractions and variables.
+meta define binding_quote : Morph !{} =
+    let core <- semantic_quote()
+    case core
+        Morph(clauses) =>
+            let lam = MorphClause("Binding.Lam", ValueCall("Abstract", SeqCons(ValueVar("arg0"), SeqCons(ValueVar("arg1"), SeqNil))))
+            let bound = MorphClause("Binding.bound", ValueCall("Bound", SeqCons(ValueVar("arg0"), SeqNil)))
+            return Morph(SeqCons(lam, SeqCons(bound, clauses)))
+
+#! The sentence category, slashes, chart items, and application of meanings.
 export deduction signature Semantic
-    atoms S, Fwd, Bwd, span, App, Var
+    atoms S, Fwd, Bwd, span, App
+
+#! Abstraction and variables in meanings, for grammars with binders.
+export deduction signature Binding
+    extends Semantic
     binders Lam
 
-#! Reification: a deduction extending `Reified` quotes its chart items as
-#! `Sign` values, and gives a clause for each atom it adds.
+#! Quote chart items with application-only meanings as `Sign` values. The
+#! extending deduction gives a clause for each atom it adds.
 export deduction signature Reified deriving (Quote[Sign via semantic_quote])
     extends Semantic
+
+#! Quote chart items with abstractions and their variables as `Sign` values.
+export deduction signature ReifiedBinding deriving (Quote[Sign via binding_quote])
+    extends Binding
 
 #! Forward and backward application, whose meaning applies the functor's
 #! meaning to the argument's.
@@ -89,14 +107,14 @@ export deduction signature Application
 
 #! Harmonic composition of degree one to three, whose meaning composes.
 export deduction signature HarmonicComposition
-    extends Application
+    extends Application, Binding
     rule forward_harmonic[n : Nat, e : C.Dir] : span(I, K, Fwd(X, Y), F), span(K, J, Y |e Z ... n, G) |- span(I, J, X |e Z ... n, Lam(z ... n, App(F, G |App z ... n)))
     rule backward_harmonic[n : Nat, e : C.Dir] : span(I, K, Y |e Z ... n, G), span(K, J, Bwd(X, Y), F) |- span(I, J, X |e Z ... n, Lam(z ... n, App(F, G |App z ... n)))
     rules forward_harmonic[n <= 3, e in {Fwd}] where n > 0, backward_harmonic[n <= 3, e in {Bwd}] where n > 0
 
 #! Crossed composition of degree one to three, whose meaning composes.
 export deduction signature CrossedComposition
-    extends Application
+    extends Application, Binding
     rule forward_crossed[n : Nat, e : C.Dir] : span(I, K, Fwd(X, Y), F), span(K, J, Y |e Z ... n, G) |- span(I, J, X |e Z ... n, Lam(z ... n, App(F, G |App z ... n)))
     rule backward_crossed[n : Nat, e : C.Dir] : span(I, K, Y |e Z ... n, G), span(K, J, Bwd(X, Y), F) |- span(I, J, X |e Z ... n, Lam(z ... n, App(F, G |App z ... n)))
     rules forward_crossed[n <= 3, e in {Bwd}] where n > 0, backward_crossed[n <= 3, e in {Fwd}] where n > 0

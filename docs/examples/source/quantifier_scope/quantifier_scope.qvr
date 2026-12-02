@@ -28,7 +28,7 @@ meta define scope_quote : Morph !{} =
 
 #! The grammar: the monadic combinators, application, and the words.
 deduction QScope[W = std.semiring.LogProb] : Term -> Term [start=S, depth=4] deriving (Quote[M.Sign via scope_quote])
-    extends Scope, M.Reified, M.Application per instance
+    extends Scope, M.ReifiedBinding, M.Application per instance
     lexicon Words
 
 #! An item's meaning in normal form: `None` for an item whose meaning

@@ -8,9 +8,9 @@ std.grammar.ccg over items that carry a meaning.
 A chart item `span(I, J, X, M)` says that the words from I up to J derive
 the category X with the meaning M. Categories are std.grammar.ccg's,
 result first. Meanings are lambda terms with constants: application
-builds `App(F, A)`, a lexical meaning or a grammar's own rule may
-abstract, `Lam(x, App(bark, Var(x)))`, and a type-raising rule builds
-`Lam(f, App(Var(f), M))` itself. Composition of degree n builds the
+builds `App(F, A)`. A grammar extending `Binding` may abstract in a
+lexical meaning or a rule as `Lam(x, App(bark, x))`. A type-raising
+rule builds `Lam(f, App(f, M))` itself. Composition of degree n builds the
 combinator B^n applied to the two meanings, `λz1 ... zn. F (G z1 ... zn)`,
 as the rule `Lam(z ... n, App(F, G |App z ... n))`: the name sequence
 binds the n arguments the spine applies G to, harmonic and crossed
@@ -18,9 +18,14 @@ composition alike. `meaning` gives a meaning its term in
 std.syntax.lambda, where `Lambda.Term.normalize` computes its normal
 form:
 
-- `App(F, A)` is `F A`, and `Lam(x, B)` and `Var(x)` (or a bare bound
-  `x`) an abstraction and its variable;
+- `App(F, A)` is `F A`, and `Lam(x, B)` and a bare bound `x` are an
+  abstraction and its variable;
 - an atom `c` is the constant `c`, of unknown type.
+
+Use `Reified` to quote application-only meanings and `ReifiedBinding`
+to quote meanings with binders. Composition already includes `Binding`.
+A grammar with its own explicit variable constructor may quote it as
+`Variable`, which `meaning` reads as the bound variable it contains.
 
 The signatures mirror std.grammar.ccg's, and a grammar over them derives
 exactly the items the same grammar derives over std.grammar.ccg once
@@ -49,6 +54,12 @@ Imports: [`std.data`](../../data.qvr.md), [`std.syntax.lambda`](../../syntax/lam
 Forward and backward application, whose meaning applies the functor's
 meaning to the argument's.
 
+## `Binding` (deduction signature)
+
+`deduction signature Binding`
+
+Abstraction and variables in meanings, for grammars with binders.
+
 ## `Composition` (deduction signature)
 
 `deduction signature Composition`
@@ -71,15 +82,20 @@ Harmonic composition of degree one to three, whose meaning composes.
 
 `deduction signature Reified deriving (Quote[Sign via semantic_quote])`
 
-Reification: a deduction extending `Reified` quotes its chart items as
-`Sign` values, and gives a clause for each atom it adds.
+Quote chart items with application-only meanings as `Sign` values. The
+extending deduction gives a clause for each atom it adds.
+
+## `ReifiedBinding` (deduction signature)
+
+`deduction signature ReifiedBinding deriving (Quote[Sign via binding_quote])`
+
+Quote chart items with abstractions and their variables as `Sign` values.
 
 ## `Semantic` (deduction signature)
 
 `deduction signature Semantic`
 
-The sentence category, the slashes, the chart item, and the meaning
-constructors every categorial grammar with meanings shares.
+The sentence category, slashes, chart items, and application of meanings.
 
 ## `Sign` (family)
 

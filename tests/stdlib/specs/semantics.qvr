@@ -30,8 +30,8 @@ deduction signature English
     atoms NP, N
 
 deduction signature Meanings
-    extends M.Semantic
-    atoms NP, N
+    extends M.Binding
+    atoms NP, N, Var
 
 deduction signature Shapes
     extends M.Semantic
@@ -41,7 +41,8 @@ meta define meanings_quote : Morph !{} =
     let categories <- M.atoms("Meanings", SeqCons("NP", SeqCons("N", SeqNil)))
     let words <- M.atoms("Semantic", SeqCons("the", SeqCons("cat", SeqCons("mary", SeqCons("saw", SeqCons("probably", SeqCons("bark", SeqCons("gave", SeqCons("rex", SeqNil)))))))))
     let clauses <- seq_append[MorphClause](categories, words)
-    return Morph(clauses)
+    let variable = MorphClause("Meanings.Var", ValueCall("M.Variable", SeqCons(ValueVar("arg0"), SeqNil)))
+    return Morph(SeqCons(variable, clauses))
 
 deduction Syntactic[W = std.semiring.Counting] : Term -> Term [start=S, depth=6]
     extends English, C.Composition
@@ -58,7 +59,7 @@ deduction Syntactic[W = std.semiring.Counting] : Term -> Term [start=S, depth=6]
         "probably" : Fwd(S, S) = probably
 
 deduction Semantic[W = std.semiring.Counting] : Term -> Term [start=S, depth=6] deriving (Quote[M.Sign via meanings_quote])
-    extends Meanings, M.Reified, M.Composition
+    extends Meanings, M.ReifiedBinding, M.Composition
     atoms the, cat, mary, saw, probably, bark, gave, rex
     rule raise_subject : span(I, J, NP, M) |- span(I, J, Fwd(S, Bwd(S, NP)), Lam(f, App(Var(f), M)))
     lexicon
