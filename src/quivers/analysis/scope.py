@@ -426,7 +426,7 @@ def _scope_for_deduction(ref: ScopedRef) -> Mapping[str, ScopedRef]:
 
 
 def _scope_for_signature(ref: ScopedRef) -> Mapping[str, ScopedRef]:
-    """A ``signature`` exposes ``sorts`` / ``constructors`` /
+    """A ``syntax`` declaration exposes ``sorts`` / ``constructors`` /
     ``vertex_kinds`` / ``edge_kinds`` as named
     sub-maps."""
     decl = ref.node

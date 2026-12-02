@@ -309,12 +309,12 @@ _DECLARATION_MEANING: dict[str, str] = {
         "binders of an algebraic term language"
     ),
     "encoder_decl": (
-        "declares a neural encoder over a `signature`. Its weights "
+        "declares a neural encoder over a `syntax` declaration. Its weights "
         "are model-internal: they appear in neither the wire form "
         "nor the sample sites"
     ),
     "decoder_decl": (
-        "declares a neural decoder over a `signature`. Its weights "
+        "declares a neural decoder over a `syntax` declaration. Its weights "
         "are model-internal: they appear in neither the wire form "
         "nor the sample sites"
     ),

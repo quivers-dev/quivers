@@ -204,8 +204,8 @@ passing the list `[r_1, ..., r_n]` give the same parser.
 A `syntax` declaration may declare kinds of vertices and edges for graphs, beside its sorts and
 constructors:
 
-```
-signature Mol
+```qvr
+syntax Mol
     vertex_kinds
         Atom : data [dim=32]
         Bond : data [dim=32]

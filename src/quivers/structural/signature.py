@@ -1,6 +1,6 @@
 """Signatures: typed multi-sorted second-order algebras.
 
-A `Signature` is the runtime form of a ``signature`` declaration. It
+A `Signature` is the runtime form of a ``syntax`` declaration. It
 carries the sort table, the constructor table, and, for graph-shaped
 signatures, the vertex and edge kind tables. Each argument of a
 constructor has a binding arity: the variables, of declared sorts, that
