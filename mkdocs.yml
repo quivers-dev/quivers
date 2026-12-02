@@ -233,6 +233,7 @@ nav:
         - Signatures, functors, and module parameters: reference/qvr/signatures-and-functors.md
         - Holes, linking, and sites: reference/qvr/linking-and-sites.md
         - Theories, views, and models: reference/qvr/theories.md
+        - Semirings: reference/qvr/semirings.md
         - Packages, lockfiles, and versions: reference/qvr/packages.md
       - Execution and targets:
         - Execution and tooling: reference/qvr/execution-and-tooling.md
@@ -265,6 +266,7 @@ nav:
     - Linking and sites: semantics/linking.md
     - Packages and dependency lenses: semantics/packages.md
     - Theories, views, and models: semantics/theories.md
+    - Semirings as theory parameters: semantics/semirings.md
     - The meta phase and deriving: semantics/meta.md
     - Notation and quotation: semantics/notation.md
     - "Lexicons: polymorphic entries, lexical rules, and refinements": semantics/lexical-entries.md
@@ -465,6 +467,7 @@ nav:
       - Parser: api/dsl/parser.md
       - Modules: api/dsl/modules.md
       - Theories: api/dsl/theories.md
+      - Semirings: api/dsl/semirings.md
       - Meta phase: api/dsl/meta.md
       - Notation: api/dsl/notation.md
       - Lexicon expansion: api/dsl/lexical.md

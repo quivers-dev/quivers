@@ -88,10 +88,12 @@ deduction CG[S = std.semiring.LogProb] : Atom -> Atom [start=S, depth=4, toleran
     rule harm_comp : span(I, K, Fwd(X, Y)), span(K, J, Fwd(Y, Z)) |- span(I, J, Fwd(X, Z))
 ```
 
-The option block sets the semiring (`LogProb`, `Boolean`, `Viterbi`, or `Counting`),
-the start category, a bound `depth` on the constructor depth of categories, an
-optional `tolerance` for cycles under `LogProb`, and an optional cap
-`max_iterations`. The body lists the constructor symbols in `atoms` and then the
+The header's `[S = std.semiring.X]` names the
+[semiring instance](../reference/qvr/semirings.md) the deduction runs in (the log
+semiring without one), and the option block sets the start category, a bound
+`depth` on the constructor depth of categories, an optional `tolerance`, the
+stopping rule a cyclic deduction needs in an instance whose theory guarantees no
+fixpoint, and an optional cap `max_iterations`. The body lists the constructor symbols in `atoms` and then the
 rules. In a rule pattern, an identifier that is neither a declared atom nor a numeral
 is a pattern variable, whatever its spelling, so `I`, `K`, `X`, and `Y` above are
 variables and `span`, `Fwd`, and `NP` are constants.

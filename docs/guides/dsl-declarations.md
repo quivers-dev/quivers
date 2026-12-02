@@ -542,7 +542,10 @@ deduction CCG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6, tolera
   comma-separated premises. A trailing `#[learnable]` pragma gives the rule a learnable
   weight, one for each distinct binding of its category variables and shared across
   chart positions, so a rule whose variables are all positions has one weight.
-- **`semiring=`** selects `LogProb`, `Viterbi`, `Boolean`, or `Counting`. A learned
+- **The semiring** is the header parameter `deduction G[S = std.semiring.X]`, naming
+  `LogProb`, `Viterbi`, `Boolean`, `Counting`, `Tropical`, or `Godel`
+  ([semirings](../reference/qvr/semirings.md)); without one a deduction runs in
+  `LogProb`. A learned
   rule weight is a log weight, so it enters the chart as it is under `LogProb` and
   `Viterbi`, whose elements are log weights
   ([`ChartSemiring.log_weights`](../api/stochastic/semiring.md#quivers.stochastic.semiring.ChartSemiring.log_weights)),
