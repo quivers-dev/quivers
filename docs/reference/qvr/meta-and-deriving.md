@@ -195,6 +195,9 @@ module that needs them.
 
 A constructor's declared name is the one its own module gives it, without a module path, so a
 derived `show` prints `Cons(1, Nil)` for a list of the standard library whichever module runs it.
+A derived `show` displays a value apart from any scope, unlike the printing of a syntax sort through
+its notations, which must read back in the root module and so writes constructors as the root does
+([Printing](notation.md#printing)).
 `Real` has no builtin `Hash` or `Show`: no primitive hashes or renders a real number identically on
 every target. An indexed family has no derived `Arbitrary`, since which constructors build a value
 depends on its indices.

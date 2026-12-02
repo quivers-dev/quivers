@@ -201,7 +201,10 @@ cover, `Sig.S.show`, is generated from the root module's open notations instead 
 signature alone, so `Lambda.Term.show` of the term above returns `λx0. λx1. λx2. x0 (x1 x2)`, with
 each bound variable named by its [de Bruijn level](https://en.wikipedia.org/wiki/De_Bruijn_index). A failing `test` or `property` renders a family
 value through its `show`, and the language server's hover on a quotation shows the term it
-elaborates to and its printing. Printed text reads back to the same term.
+elaborates to and its printing. Printed text reads back to the same term in the root module, so a
+constructor no open notation covers is written as the root module writes it: `L.Lam` under
+`import lam as L`, `Lam` once `L` is opened. A [derived `Show`](meta-and-deriving.md#deriving)
+instead displays a value apart from any scope, printing each constructor's declared name.
 
 ## Tokens
 
