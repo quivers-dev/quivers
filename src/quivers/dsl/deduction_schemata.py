@@ -67,8 +67,8 @@ from quivers.dsl.ast_nodes import (
 type SchemaValue = int | bool | str
 """A value of a schema parameter: a numeral, a Boolean, or an index value."""
 
-#: The option key naming a rule's shared weight family.
 SHARED_OPTION = "shared"
+"""The option key naming a rule's shared weight family."""
 
 
 class SchemaError(ValueError):

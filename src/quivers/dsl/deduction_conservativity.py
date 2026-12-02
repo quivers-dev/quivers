@@ -54,11 +54,11 @@ from quivers.dsl.deduction_composition import compose_deductions
 from quivers.dsl.theories.values import Classification
 from quivers.stochastic.agenda import DeductionSystem
 
-#: The longest sentence a refutation search parses.
 MAX_LENGTH = 3
+"""The longest sentence a refutation search parses."""
 
-#: The most sentences a refutation search parses.
 MAX_SENTENCES = 400
+"""The most sentences a refutation search parses."""
 
 
 class ExtensionVerdict(dx.Model):

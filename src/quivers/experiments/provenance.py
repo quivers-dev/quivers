@@ -49,9 +49,13 @@ CRATE_PROFILES = (
 """The profiles a crate's root dataset conforms to."""
 
 FORMAL_PARAMETER_PROFILE = "https://bioschemas.org/profiles/FormalParameter/1.0-RELEASE"
+"""The Bioschemas profile each input and output parameter of a crate conforms to."""
+
 COMPUTATIONAL_WORKFLOW_PROFILE = (
     "https://bioschemas.org/profiles/ComputationalWorkflow/1.0-RELEASE"
 )
+"""The Bioschemas profile a crate's main workflow entity conforms to."""
+
 _LANGUAGE = "https://quivers.dev/qvr"
 
 

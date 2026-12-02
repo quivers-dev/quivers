@@ -6,6 +6,11 @@ surface, and [the semantics](../../semantics/notation.md) states the rules.
 
 ::: quivers.dsl.notation
 
+::: quivers.dsl.notation.enforest
+    options:
+      members:
+        - enforest
+
 ::: quivers.lsp.notation
 
 Module scoping enters through
