@@ -7,6 +7,7 @@ import pytest
 
 from quivers.gat import (
     Assumed,
+    Derivable,
     Discharged,
     MorphismRecord,
     ViewRefused,
@@ -70,16 +71,49 @@ def test_a_view_that_breaks_an_equation_is_refused_with_its_image() -> None:
     assert refused.image_rhs == "x"
 
 
-def test_an_undecided_law_is_assumed_and_never_passed() -> None:
-    """Undirected laws used both ways may not decide; the view is then incomplete."""
+def test_a_right_identity_does_not_discharge_a_left_identity() -> None:
     target = _subtraction(("right_identity", "sub(x, zero())", "x"))
     check = check_view(_rename("subtractive", "sub", "zero"), monoid(), target)
-    assert check.status == "incomplete"
+    assert check.status == "failed"
     by_name = {o.equation: o for o in check.obligations}
     assert isinstance(by_name["right_identity"], Discharged)
-    assert [o.equation for o in check.assumed()] == ["associativity", "left_identity"]
-    assumed = check.assumed()[1]
-    assert assumed.image_lhs == "sub(zero(), x)"
+    assert {o.equation for o in check.refused()} == {"associativity", "left_identity"}
+
+
+def test_an_undecided_law_is_assumed_and_never_passed() -> None:
+    """The tested period holds for every unary map on up to three elements."""
+
+    def shift(name: str) -> panproto.TheoryBuilder:
+        return (
+            panproto.TheoryBuilder(name)
+            .sort("A")
+            .op("c", [], "A")
+            .op("s", ["A"], "A", input_names=["x"])
+            .op("f", ["A"], "A", input_names=["x"])
+            .eq("shift", "f(x)", "f(s(x))")
+        )
+
+    def power(n: int, term: str) -> str:
+        for _ in range(n):
+            term = f"s({term})"
+        return term
+
+    lhs, rhs = power(3, "f(c())"), power(9, "f(c())")
+    domain = shift("Period").eq("period", lhs, rhs).build()
+    view = MorphismRecord(
+        name="period",
+        domain="Period",
+        codomain="Shift",
+        sort_map={"A": "A"},
+        op_renames={"c": "c", "s": "s", "f": "f"},
+    )
+    check = check_view(view, domain, shift("Shift").build())
+    assert check.status == "incomplete"
+    (axiom, assumed) = check.obligations
+    assert isinstance(axiom, Discharged)
+    assert isinstance(assumed, Assumed)
+    assert assumed.equation == "period"
+    assert (assumed.image_lhs, assumed.image_rhs) == (lhs, rhs)
     assert "preservation unknown" in assumed.reason
 
 
@@ -124,12 +158,12 @@ def test_a_derived_term_law_is_discharged_by_rewriting() -> None:
     assert check.status == "passed"
 
 
-def test_the_same_derived_term_law_is_assumed_under_undirected_laws() -> None:
+def test_the_same_derived_term_law_is_derivable_from_undirected_laws() -> None:
     domain, view = _pointed_doubling()
     check = check_view(view, domain, monoid())
     (obligation,) = check.obligations
-    assert isinstance(obligation, Assumed)
-    assert check.status == "incomplete"
+    assert isinstance(obligation, Derivable)
+    assert check.status == "passed"
 
 
 def test_an_ill_typed_derived_term_refuses_the_view() -> None:
