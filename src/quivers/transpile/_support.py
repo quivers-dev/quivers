@@ -65,6 +65,16 @@ thus transpiles as if its generated declarations were written by hand.
 """
 
 
+JUDGMENT_LAYER: frozenset[str] = frozenset({"judgment_decl"})
+"""Judgment declarations, which every backend accepts.
+
+A judgment is an inference system the host runs over a syntax's terms, as
+``std.syntax.types`` types terms of ``std.syntax.lambda``; no computation or
+program of the module calls it, so it denotes no run-time code, and a
+module that declares or imports one renders as without it.
+"""
+
+
 class Backend(Protocol):
     """The protocol every backend module satisfies.
 
@@ -131,8 +141,9 @@ def unsupported_for(target: str, module: Module, *, allow: frozenset[str]) -> No
     complete QIEC submodule, and so are the `THEORY_LAYER` declarations, which
     the lowering boundary checks and which denote no run-time code, the
     `SEMIRING_LAYER` instances, checked there against their theories, the
-    `NOTATION_LAYER` statements, which elaborate away before the check, and
-    the `META_LAYER` declarations, which run or expand during interpretation.
+    `NOTATION_LAYER` statements, which elaborate away before the check, the
+    `META_LAYER` declarations, which run or expand during interpretation, and
+    the `JUDGMENT_LAYER` declarations, which the host runs.
     Renderer-level capability analysis decides which
     executable QIEC features the selected target can preserve.
 
@@ -169,6 +180,7 @@ def unsupported_for(target: str, module: Module, *, allow: frozenset[str]) -> No
         | SEMIRING_LAYER
         | NOTATION_LAYER
         | META_LAYER
+        | JUDGMENT_LAYER
     )
     if has_program or has_schema_parser:
         effective_allow |= CATEGORICAL_METADATA_IGNORABLE
