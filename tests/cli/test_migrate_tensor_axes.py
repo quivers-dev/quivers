@@ -17,7 +17,9 @@ from tests.cli._migration_support import (
 
 FIXTURES = Path(__file__).resolve().parents[1] / "transpile" / "fixtures"
 
-_AXES = re.compile(r"\b([A-Za-z_][A-Za-z0-9_.]*)\[((?:Fin [^,\]\[]+(?:\[[^\]]*\])?(?:, )?)+)\]")
+_AXES = re.compile(
+    r"\b([A-Za-z_][A-Za-z0-9_.]*)\[((?:Fin [^,\]\[]+(?:\[[^\]]*\])?(?:, )?)+)\]"
+)
 
 
 def _released_spelling(element: str, axes: str) -> str:
