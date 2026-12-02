@@ -197,9 +197,12 @@ Program calls with static arguments use the specialization described under
 
 A distribution draw uses `let x <- sample F(...)`, with the bound name giving the site its label.
 
-<!-- compile: false -->
 ```qvr
-let x <- sample Normal(loc=0.0, scale=1.0)
+object Out : Real 1
+
+program p : Out -> Out
+    let x <- sample Normal(loc=0.0, scale=1.0)
+    return x
 ```
 
 The draw binds `x` to a value from the checked distribution. The same binding form
@@ -636,15 +639,16 @@ run time is read with a gather, `v[i]`. A number joins as the vector with one en
 slice past the end of the axis, a zero length, a number where a tensor belongs, and
 tensors of different element types or leading axes are refused. This is how a scan
 carries a state of several parts as one vector, such as the hidden and cell states of an
-LSTM:
+LSTM, here updated from its forget, input, candidate, and output gates `f`, `i`, `g`, and `o`:
 
-<!-- compile: false -->
 ```qvr
-let h_prev = slice(state, 0, 4)
-let c_prev = slice(state, 4, 4)
-let c_new = f * c_prev + i * g
-let h_new = o * tanh(c_new)
-let state_new = concat(h_new, c_new)
+define lstm_state(state : Real[Fin 8], f : Real[Fin 4], i : Real[Fin 4], g : Real[Fin 4], o : Real[Fin 4]) : Real[Fin 8] !{} =
+    let h_prev = slice(state, 0, 4)
+    let c_prev = slice(state, 4, 4)
+    let c_new = f * c_prev + i * g
+    let h_new = o * tanh(c_new)
+    let state_new = concat(h_new, c_new)
+    return state_new
 ```
 
 The compiled runtime computes these with `torch.cat` and a slice of the last axis.
@@ -672,10 +676,11 @@ optional second argument, a positive real literal, sets $\epsilon$, which is `0.
 for `layer_norm` and `0.000001` for `rms_norm` when omitted. Neither has a learned gain
 or bias, which are multiplied and added in ordinary `let` steps:
 
-<!-- compile: false -->
 ```qvr
-let h = tanh(matmul(W_in, x_t) + matmul(W_rec, h_prev) + b)
-let normed = gain * layer_norm(h) + shift
+define normed_step(W_in : Real[Fin 4, Fin 3], W_rec : Real[Fin 4, Fin 4], b : Real[Fin 4], x_t : Real[Fin 3], h_prev : Real[Fin 4], gain : Real[Fin 4], shift : Real[Fin 4]) : Real[Fin 4] !{} =
+    let h = tanh(matmul(W_in, x_t) + matmul(W_rec, h_prev) + b)
+    let normed = gain * layer_norm(h) + shift
+    return normed
 ```
 
 **Finite collections**: `map`, `fold`, `length`, and `logsumexp_over` are pure.

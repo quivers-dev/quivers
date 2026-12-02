@@ -19,13 +19,20 @@ distributions on it [@giry1982categorical; @moggi1991notions], each step drawing
 from a distribution that may depend on the values drawn before it. Pyro and NumPyro
 write programs in the same sequential style [@bingham2019pyro; @phan2019numpyro]:
 
-<!-- compile: false -->
+<!-- compile: cumulative -->
 ```qvr
-program name : domain -> codomain
-    let x_1 <- sample morphism_1
-    let x_2 <- sample morphism_2(x_1)
+object Unit : FinSet 1
+object R1 : Real 1
+
+morphism prior : Unit -> R1 ~ Normal
+morphism likelihood : R1 -> R1 ~ Normal
+morphism noise : R1 -> R1 ~ Normal
+
+program model : Unit -> R1
+    let x_1 <- sample prior
+    let x_2 <- sample likelihood(x_1)
     let y = x_1 + x_2
-    observe z <- morphism_3(y)
+    observe z <- noise(y)
     return y
 ```
 
@@ -86,18 +93,26 @@ A draw gives a random value a name for the later steps, as Pyro's `sample` does
 [@pyroIntroduction]. In
 [`let y <- program f(x)`](../reference/qvr/probabilistic-programs.md#step-reference), `y` is
 drawn given the particular value of `x` drawn earlier in the same run, and running the
-program again draws new values. A draw takes a morphism with no arguments, a morphism
-applied to earlier names, or several names at once from a morphism into a product:
+program again draws new values. A draw from a family binds one name: it takes a morphism with
+no arguments or a morphism applied to earlier names. Several names at once come from a program
+whose codomain is a product, `let (u, v) <- program pair`, which binds the components in order:
 
-<!-- compile: false -->
+<!-- compile: cumulative -->
 ```qvr
-let x <- sample prior_f
-let y <- sample likelihood_f(x)
-let (u, v) <- sample joint_f(z, w)
+program pair : Unit -> R1 * R1
+    let x <- sample prior
+    let y <- sample likelihood(x)
+    return (x, y)
+
+program both : Unit -> R1
+    let (u, v) <- program pair
+    let s = u + v
+    let w <- sample likelihood(s)
+    return w
 ```
 
-In the last form the names are bound to the components of the product in order. A
-draw over a plate, `let v : A <- sample F(args)`, draws one value per element of `A`
+A draw from a family that destructures its value, `let (u, v) <- sample F(...)`, is refused
+(`qiec-program`). A draw over a plate, `let v : A <- sample F(args)`, draws one value per element of `A`
 ([plates](dsl-programs-and-lets.md#indexed-bind-plate)).
 
 ## Let steps
@@ -105,22 +120,30 @@ draw over a plate, `let v : A <- sample F(args)`, draws one value per element of
 `let` binds a deterministic value: a literal, an earlier name, arithmetic, or a
 primitive ([let expressions](dsl-programs-and-lets.md#let-expressions-arithmetic-primitives-and-collections)).
 
-<!-- compile: false -->
+<!-- compile: cumulative -->
 ```qvr
-let x = y + z
-let weight = 0.5
+program shifted : Unit -> R1
+    let y <- sample prior
+    let z <- sample prior
+    let x = y + z
+    let weight = 0.5
+    let scaled = weight * x
+    return scaled
 ```
 
 ## Observe keyword
 
 An observation uses a measured value in place of a draw and scores how well the current
-latent values predict it. If `mu` changes, the observed response stays fixed and its
+latent values predict it. If `x` changes, the observed response stays fixed and its
 likelihood changes. Stochastic variational inference (SVI) uses this score to update a guide, and MCMC uses it when
-proposing and accepting new values of `mu`.
+proposing and accepting new values of `x`.
 
-<!-- compile: false -->
+<!-- compile: cumulative -->
 ```qvr
-observe y <- likelihood(x)
+program fit : Unit -> R1
+    let x <- sample prior
+    observe y <- likelihood(x)
+    return x
 ```
 
 The observed value of `y` comes from the [`observations` dict](#the-observations-dict),
@@ -128,16 +151,15 @@ and `observe r : N <- F(args)` scores one observed value per element of `N`.
 
 ## Return statement
 
-`return` names the program's output, one value or a tuple:
+`return` names the program's output, one value (`return y` in `model` above) or a tuple:
 
-<!-- compile: false -->
+<!-- compile: cumulative -->
 ```qvr
-return x
-```
-
-<!-- compile: false -->
-```qvr
-return (x, y, z)
+program chain : Unit -> R1 * R1 * R1
+    let x <- sample prior
+    let y <- sample likelihood(x)
+    let z <- sample likelihood(y)
+    return (x, y, z)
 ```
 
 The returned value fixes the codomain, and a tuple's components form a product space

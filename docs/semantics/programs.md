@@ -1889,8 +1889,14 @@ $$
 
 A composite is named with `define` and made public with `export`:
 
-<!-- compile: false -->
 ```qvr
+object A : FinSet 2
+object B : FinSet 3
+object C : FinSet 2
+
+morphism p : A -> B
+morphism q : B -> C
+
 define pq = p >> q
 export pq
 ```
