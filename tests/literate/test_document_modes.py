@@ -137,3 +137,15 @@ def test_a_fragment_marker_carries_its_reason() -> None:
         "a lone bind step needs a program body",
     )
     assert (second.mode, second.reason) == ("false", "")
+
+
+def test_a_package_file_whose_body_does_not_check_is_refused(tmp_path: Path) -> None:
+    text = (
+        "<!-- compile: file lib.qvr -->\n```qvr\n"
+        "export define half(x : Real) : Real !{} =\n    return 0.5 * x\n```\n\n"
+        "<!-- compile: file main.qvr -->\n```qvr\nimport lib\n\n"
+        "export define run(x : Real) : Bool !{} =\n    lib.half(x)\n```\n"
+    )
+    (unit,) = _units(tmp_path, text)
+    with pytest.raises(DocumentError, match=r"main\.qvr\]:1[12]:"):
+        compile_unit(unit)

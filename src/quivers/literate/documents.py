@@ -276,6 +276,10 @@ class _NotRefused(Exception):
 def _check_refused(unit: DocumentUnit, root: Path) -> None:
     """Compile a unit that must be refused, and check its diagnostic.
 
+    The unit is refused when any check of the gate refuses it: compiling it
+    as a module, checking its module layer, or lowering it through the exact
+    QVR to QIEC route.
+
     Parameters
     ----------
     unit : DocumentUnit
@@ -293,9 +297,13 @@ def _check_refused(unit: DocumentUnit, root: Path) -> None:
     """
     try:
         loads(unit.source, roots=(root,))
+        flat = interpret_source(unit.source, label=unit.document, roots=(root,))
         check_module_language(
-            interpret_source(unit.source, label=unit.document, roots=(root,)),
-            module_name=module_stem(unit.document),
+            flat, module_name=module_stem(unit.document), file_path=unit.document
+        )
+        lower_flat_to_qiec(
+            flat,
+            module_name=f"docs.{module_stem(unit.document)}.{unit.line}",
             file_path=unit.document,
         )
     except Exception as error:  # noqa: BLE001 - any refusal is the unit's verdict
@@ -316,8 +324,10 @@ def _check_package(unit: DocumentUnit) -> None:
 
     Each file is the root of its own module graph, as ``qvr check FILE``
     reads it: its module layer is checked through its checking program, and
-    a file whose holes are all filled is compiled. A file that needs a hole
-    no link fills is checked only, since it is not compiled for running.
+    a file whose holes are all filled is compiled and lowered through the
+    exact QVR to QIEC route, which checks every computation's body, effects
+    and handlers included. A file that needs a hole no link fills is checked
+    through its checking program only, since it is not compiled for running.
 
     Parameters
     ----------
@@ -344,6 +354,11 @@ def _check_package(unit: DocumentUnit) -> None:
             if not flat.unfilled:
                 Compiler(
                     flat.module, module_name=module_stem(file.path), file_path=label
+                )
+                lower_flat_to_qiec(
+                    flat,
+                    module_name=f"docs.{module_stem(unit.document)}.{module_stem(file.path)}",
+                    file_path=label,
                 )
 
 
