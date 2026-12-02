@@ -101,7 +101,7 @@ theory Semiring
 `over Carrier` says so. Each renames `unit` and `mul`, so their operations are distinct. Summing
 two theories that declare a symbol of one name independently is refused, naming both declarations:
 
-<!-- compile: false -->
+<!-- compile: refused "the sort 'S' is declared by both Left" -->
 ```qvr
 theory Left
     sorts S
@@ -109,7 +109,7 @@ theory Left
 theory Right
     sorts S
 
-theory Both = Left + Right   # refused: the sort 'S' is declared by both Left and Right
+theory Both = Left + Right
 ```
 
 The same expression written twice denotes the same theory.
@@ -126,12 +126,25 @@ declared or not, and `program.theory_layer.extensions` records the result.
 `[search=N]` adds a bounded search: the models of the included theory with at most `N` elements per
 sort are enumerated, and one that has no expansion refutes conservativity. Without `search` the
 checker refutes only with the models the module declares. A search that finds nothing records the
-inclusion as undetermined within bound `N`, never as conservative:
+inclusion as undetermined within bound `N`, never as conservative. Commutativity is not
+conservative over monoids, and the search finds a three-element monoid that refutes it:
 
-<!-- compile: false -->
+<!-- compile: refused "is declared a conservative extension of 'Monoid', but it is not" -->
 ```qvr
+theory Carrier
+    sorts S
+
+theory Monoid[C : Carrier]
+    operations
+        unit : -> S
+        mul : S, S -> S
+    equations
+        left_unit : mul(unit, x) = x
+        right_unit : mul(x, unit) = x
+        assoc : mul(mul(x, y), z) = mul(x, mul(y, z))
+
 theory Commutative
-    include Monoid [conservative, search=3]   # refused: a 3-element monoid is not commutative
+    include Monoid [conservative, search=3]
     equations
         comm : mul(x, y) = mul(y, x)
 ```

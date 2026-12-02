@@ -12,21 +12,24 @@ after a rename. The rules are in [the semantics of linking and sites](../../sema
 
 `hole P : S` declares the module path `P` a hole of the package with signature `S`. `S` is a
 [signature](signatures-and-functors.md#signatures) declared in the same module or in a module it
-imports (`L.S`, or `S` brought in by `import L (S)`). Any module of the package then imports `P`:
+imports (`L.S`, or `S` brought in by `import L (S)`). Any module of the package then imports `P`.
+The files below are one package, and each is checked as `qvr check` checks it:
 
-<!-- compile: false -->
+<!-- compile: file sigs.qvr -->
 ```qvr
-# sigs.qvr
 export signature WorldModel
     define weight(n : Int) : Real !{}
     define bias() : Real !{}
 
+export signature Lexicon
+    define base() : Real !{}
+
 hole Worlds : WorldModel
+hole Lex : Lexicon
 ```
 
-<!-- compile: false -->
+<!-- compile: file discourse.qvr -->
 ```qvr
-# discourse.qvr
 import sigs
 import Worlds
 
@@ -51,11 +54,19 @@ for the whole module graph. Two `hole` statements of one path must name one sign
 
 ## Linking
 
-`link P = M` fills the hole `P` with the module `M`:
+`link P = M` fills the hole `P` with the module `M`, a module that matches the hole's signature:
 
-<!-- compile: false -->
+<!-- compile: file worlds/boolean.qvr -->
 ```qvr
-# experiments/boolean.qvr
+export define weight(n : Int) : Real !{} =
+    return 1.0
+
+export define bias() : Real !{} =
+    return 0.0
+```
+
+<!-- compile: file experiments/boolean.qvr -->
+```qvr
 import discourse
 link Worlds = worlds.boolean
 
@@ -81,21 +92,25 @@ hole; linking one hole to two modules is refused (`link-conflict`).
 
 ### Recursive links
 
-A filler may itself need holes, so links may be mutually recursive [@rossberg2013mixin]:
+A filler may itself need holes, so links may be mutually recursive [@rossberg2013mixin]. The
+filler of `Worlds` below uses the hole `Lex`, and the filler of `Lex` uses the hole `Worlds`:
 
-<!-- compile: false -->
+<!-- compile: file worlds/recursive.qvr -->
 ```qvr
-# worlds/recursive.qvr       uses the hole Lex
+import sigs
 import Lex
 
 export define weight(n : Int) : Real !{} =
     let b <- Lex.base()
     return b * 3.0
+
+export define bias() : Real !{} =
+    return 0.0
 ```
 
-<!-- compile: false -->
+<!-- compile: file lexicon/core.qvr -->
 ```qvr
-# lexicon/core.qvr           uses the hole Worlds
+import sigs
 import Worlds
 
 export define base() : Real !{} =
@@ -106,8 +121,20 @@ export define scaled(n : Int) : Real !{} =
     return w + 1.0
 ```
 
-With `link Worlds = worlds.recursive` and `link Lex = lexicon.core`, each module is instantiated
-with both fillings. The link is accepted because it is *well founded*: no declaration depends on
+A root that links both holes instantiates each module with both fillings:
+
+<!-- compile: file experiments/recursive.qvr -->
+```qvr
+import discourse
+link Worlds = worlds.recursive
+link Lex = lexicon.core
+
+define run(n : Int) : Real !{} =
+    let s <- discourse.score(n)
+    return s
+```
+
+The link is accepted because it is *well founded*: no declaration depends on
 itself through declarations of other modules (`weight` reads `base`, and `scaled` reads `weight`).
 Had `base` read `Worlds.weight`, the link would be refused with the cycle's path (`link-recursion`):
 

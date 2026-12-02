@@ -60,10 +60,9 @@ morphisms, objects, deductions, signatures, encoders, relations, and the rest), 
 `export NAME` exports a declared or imported name. `export import M` re-exports every name the
 import brings in.
 
-<!-- compile: false -->
 ```qvr
-import syntax.types as T (Type)
-export import syntax.terms
+import std.data as D (Option)
+export import std.fn
 
 #! The doubled value.
 export define double(x : Real) : Real !{} =
@@ -72,7 +71,7 @@ export define double(x : Real) : Real !{} =
 define helper(x : Real) : Real !{} =
     return x
 
-export T.Type
+export D.Option
 ```
 
 An importer that names a private declaration is refused (`name-private`), and one that names a

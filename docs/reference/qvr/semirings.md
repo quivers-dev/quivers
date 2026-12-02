@@ -51,9 +51,10 @@ when the carrier is finite, or when it is a law of `std.semiring` whose counterp
 claims with a proof. Any other law must be listed in an `assume` line of the declaration, which
 records it as assumed:
 
-<!-- compile: false -->
 ```qvr
-semiring Tropical : SR.OmegaContinuousSemiring = algebra Tropical on Real
+import std.semiring as SR
+
+semiring MinPlus : SR.OmegaContinuousSemiring = algebra Tropical on Real
     assume sum_star, product_star
 ```
 
@@ -111,8 +112,10 @@ must run in an instance of `ClosedSemiring` or `OmegaContinuousSemiring`, range 
 or declare how its iteration stops with `tolerance`; otherwise it is refused, with the rules of the
 cycle named [@abokhamis2022convergence]:
 
-<!-- compile: false -->
+<!-- compile: refused "rules 'ab', 'ba' form a cycle" -->
 ```qvr
+import std.semiring
+
 deduction Loop[S = std.semiring.Counting] : Term -> Term [start=B]
     atoms A, B
     rule ab : A |- B

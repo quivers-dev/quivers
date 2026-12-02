@@ -44,7 +44,6 @@ law named together with the assignment and both sides' values (`signature-mismat
 whose families are not finite owes the laws as *assumed*, which
 [`check_signature_laws`][quivers.dsl.check_signature_laws] reports.
 
-<!-- compile: false -->
 ```qvr
 signature Monoid
     family T : Type
@@ -159,9 +158,19 @@ does not. A functor cannot be named into before it is applied (`module-applicati
 `S with family T = U` refines a signature: its abstract family `T` must be `U`. A functor states
 that two parameters share a family this way:
 
-<!-- compile: false -->
 ```qvr
+signature Grammar
+    family Entity : Type
+    define subject() : Entity !{}
+
+signature WorldModel
+    family Entity : Type
+    define holds(e : Entity) : Bool !{}
+
 module Discourse(G : Grammar, W : WorldModel with family Entity = G.Entity)
+    export define subject_holds() : Bool !{} =
+        let e <- G.subject()
+        W.holds(e)
 ```
 
 An argument for `W` whose `Entity` is not the grammar's is refused (`sharing-mismatch`), naming the

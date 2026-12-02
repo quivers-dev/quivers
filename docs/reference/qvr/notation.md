@@ -82,9 +82,8 @@ open notation LambdaNotation
 the module, a notation of an imported module (`open notation L.LambdaNotation`, or bare when the
 import selects it), or an imported module, whose exported notations all become active:
 
-<!-- compile: false -->
 ```qvr
-import syntax.lambda as L
+import std.syntax.lambda as L
 
 open notation L
 ```
