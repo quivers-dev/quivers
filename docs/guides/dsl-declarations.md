@@ -402,7 +402,7 @@ define run_all = scan(step)
 program ssm : Driver -> State
     let q <- sample HalfNormal(scale=1.0)
     let r <- sample HalfNormal(scale=1.0)
-    let last <- apply run_all
+    let last <- apply run_all [q, r]
     return last
 
 export ssm
@@ -905,7 +905,7 @@ program hmm : Symbol -> StartProbs
     let start <- sample Dirichlet(concentration=1.0) [over=State]
     let transition : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
     let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    let path <- apply chain
+    let path <- apply chain [transition, emission, start]
     return start
 
 export hmm
@@ -972,11 +972,19 @@ export g
 
 `define` binds a morphism expression at the top level of a module:
 
-<!-- compile: false -->
 ```qvr
+object X : FinSet 2
+object Y : FinSet 3
+object Z : FinSet 2
+object W : FinSet 4
+
+morphism f : X -> Y
+morphism g : Y -> Z
+morphism h : Z -> W
+
 define fg = f >> g
 define par = f @ g
-define marg = fg.marginalize(Y)
+define marg = par.marginalize(Y)
 define composed = f >> g >> h
 ```
 
@@ -1070,8 +1078,20 @@ its own declarations, exported or not.
 Among the exports, the first that is a morphism or a program is the compiled module's primary
 output, and every later morphism or program export is reachable by name on the compiled object:
 
-<!-- compile: false -->
 ```qvr
+object A : FinSet 2
+object B : FinSet 3
+object R : Real 1
+
+morphism f : A -> B
+morphism g : B -> A
+
+define fg = f >> g
+
+program my_prog : A -> R
+    let x <- sample Normal(loc=0.0, scale=1.0)
+    return x
+
 export f
 export fg
 export my_prog
