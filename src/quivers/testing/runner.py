@@ -36,7 +36,7 @@ import didactic.api as dx
 
 from quivers.dsl.notation.rendering import shown_value
 from quivers.qiec.evaluator import RuntimeConstructor
-from quivers.dsl import Compiler, ParseError
+from quivers.dsl import Compiler, CompileError, ParseError
 from quivers.dsl.ast_nodes import Module
 from quivers.dsl.ast_nodes._shared import OptionName, OptionNumber, OptionString
 from quivers.dsl.ast_nodes.let_expressions import (
@@ -54,6 +54,7 @@ from quivers.dsl.ast_nodes.qiec import (
 )
 from quivers.dsl.ast_nodes.testing import TestDecl, TestExpect, TestLet, TestStep
 from quivers.dsl.meta import expand_meta
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.modules import (
     ChainLoader,
     FileSystemLoader,
@@ -66,6 +67,7 @@ from quivers.dsl.modules import (
     load_graph,
 )
 from quivers.dsl.modules.quoted_names import NameResolver, module_name_resolver
+from quivers.packages.workspace import load_package_file
 from quivers.qiec.module import QiecModule
 from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.types import TypeExpr
@@ -1268,8 +1270,11 @@ def discover(paths: Sequence[Path]) -> tuple[Path, ...]:
 def load_program(path: Path) -> FlatProgram:
     """Read a module file as it runs: its module graph as one flat program.
 
-    The file is the root of its module graph, and the modules it imports
-    are found below its own directory and in the standard library. The
+    The file is the root of its module graph. A module of a package is read
+    in its package's build
+    (`quivers.packages.workspace.load_package_file`), as `qvr check` reads
+    it; any other file's imports are found below its own directory and in
+    the standard library. The
     graph is interpreted into one flat program, as `quivers.dsl.load`
     interprets it, so a test names the module's own declarations by their
     names and an imported one through the import that reaches it. The tests
@@ -1296,38 +1301,51 @@ def load_program(path: Path) -> FlatProgram:
     ModuleError
         If an import names no module, the imports form a cycle, or a name
         does not resolve.
+    ManifestError
+        If the manifest of the file's package is malformed.
+    PackageError
+        If an import of a package module crosses a package boundary the
+        rules forbid, or its lockfile does not match the packages.
     ValueError
         If the file is not a module the loaders read.
     """
     suffix = _suffix_of(path)
     loader = _LOADERS.get(suffix, _plain_loader)
     source, extra = loader(path)
-    root = ModuleSource(
-        identity=SourceModule(path=(path.name.removesuffix(suffix),)),
-        label=str(path),
-        text=source.decode("utf-8"),
-    )
-    imports = ChainLoader(
-        (StandardLibraryLoader(), FileSystemLoader((path.parent.resolve(),)))
-    )
-    graph = load_graph(root, imports)
+    packaged = load_package_file(path)
+    if packaged is not None:
+        graph = packaged
+    else:
+        root = ModuleSource(
+            identity=SourceModule(path=(path.name.removesuffix(suffix),)),
+            label=str(path),
+            text=source.decode("utf-8"),
+        )
+        imports = ChainLoader(
+            (StandardLibraryLoader(), FileSystemLoader((path.parent.resolve(),)))
+        )
+        graph = load_graph(root, imports)
     flat = interpret(graph)
     resolve = module_name_resolver(graph, graph.root, 0)
-    tests = tuple(
-        _resolved_example(test, resolve) if test.subject else test
-        for test in (*flat.module.tests, *extra)
+    tests = (
+        *(
+            _resolved_example(test, resolve) if test.subject else test
+            for test in flat.module.tests
+        ),
+        *(_resolved_example(test, resolve) for test in extra),
     )
     return flat.with_(module=flat.module.with_(tests=tests))
 
 
 def _resolved_example(test: TestDecl, resolve: NameResolver) -> TestDecl:
-    """A doc-comment example whose names read as the module's code reads them.
+    """An example whose names read as the module's code reads them.
 
-    An example is written in a doc comment, outside the code the module
-    system resolves, so its names are resolved here, in the scope of the
-    module that documents it: an imported name reaches its flat name
-    through the import, as it would in the module's code. A name the
-    example binds with ``let`` stays the example's own.
+    An example written in a doc comment, or in a literate document's
+    ```` ```qvr example ```` fence, is outside the code the module system
+    resolves, so its names are resolved here, in the scope of the module it
+    tests: an imported or opened name reaches its flat name through the
+    import, as it would in the module's code. A name the example binds with
+    ``let`` stays the example's own.
 
     Parameters
     ----------
@@ -1430,28 +1448,71 @@ def run_module(
         The module's report.
     """
     try:
-        parsed = load_module(path)
+        flat = load_program(path)
     except (OSError, ParseError, ModuleError, ValueError) as error:
         return ModuleReport(path=str(path), error=str(error))
     try:
-        parsed = expand_meta(parsed, module_name=path.stem, file_path=str(path)).module
+        parsed = expand_meta(
+            flat.module, module_name=path.stem, file_path=str(path)
+        ).module
     except Exception as error:  # noqa: BLE001 - every meta-phase failure is reported
-        return ModuleReport(path=str(path), error=f"{type(error).__name__}: {error}")
+        return ModuleReport(path=str(path), error=_reported(error, flat))
     tests = tuple(test for test in parsed.tests if select is None or select(test))
     if not tests:
         return ModuleReport(path=str(path))
     try:
         checked = check_module(parsed, str(path))
     except Exception as error:  # noqa: BLE001 - every compile failure is reported
-        return ModuleReport(
-            path=str(path),
-            error=f"{type(error).__name__}: {error}",
-        )
+        return ModuleReport(path=str(path), error=_reported(error, flat))
     return ModuleReport(
         path=str(path),
         digest=checked.digest,
         results=tuple(run_test(checked, test, cache) for test in tests),
     )
+
+
+def _reported(error: Exception, flat: FlatProgram) -> str:
+    """A failure to load a module, at the file and line it concerns.
+
+    The flat program holds every module of the graph, so a diagnostic's
+    line is a flat line; one in an imported module is reported at that
+    module's file and line through the program's source map, and one in the
+    root module keeps its file and line.
+
+    Parameters
+    ----------
+    error : Exception
+        The failure.
+    flat : FlatProgram
+        The module graph the failure arose in.
+
+    Returns
+    -------
+    str
+        The failure as a report shows it.
+    """
+    name = type(error).__name__
+    if isinstance(error, QiecDiagnosticError):
+        line, column = error.line, error.column
+    elif isinstance(error, CompileError):
+        line, column = error.line, error.col
+    else:
+        return f"{name}: {error}"
+    located = flat.source_map.locate(line, column)
+    if located is None or flat.source_map.module_at(line) == flat.root:
+        return f"{name}: {error}"
+    if isinstance(error, QiecDiagnosticError):
+        moved = QiecDiagnosticError(
+            error.message,
+            code=error.code,
+            file=located.file,
+            line=located.line,
+            column=located.column,
+            program=error.program,
+        )
+        return f"{name}: {moved}"
+    message = str(error).removeprefix(f"line {line}, col {column}: ")
+    return f"{name}: {located.file}:{located.line}:{located.column}: {message}"
 
 
 def run_paths(

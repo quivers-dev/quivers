@@ -24,9 +24,8 @@ from quivers.dsl.modules import (
 )
 from quivers.dsl.modules.errors import SourceLocation
 from quivers.dsl.modules.loader import MODULE_SUFFIXES
-from quivers.packages.lockfile import read_lockfile
 from quivers.packages.manifest import find_package_root
-from quivers.packages.workspace import Workspace
+from quivers.packages.workspace import Workspace, package_build, package_module_of
 
 MODULE_PATH_HINT = "a .qvr file or a dotted module path below --root"
 """How a program argument is described in help text."""
@@ -101,22 +100,12 @@ def _package_module(
     """
     if roots is not None:
         return None
-    start = Path(target.text) if target.is_file else Path.cwd()
-    directory = find_package_root(start)
+    if target.is_file:
+        return package_module_of(target.text)
+    directory = find_package_root(Path.cwd())
     if directory is None:
         return None
-    workspace = Workspace(directory)
-    package = workspace.sources.root_package()
-    if not target.is_file:
-        return workspace, target.text
-    file = Path(target.text).resolve()
-    module_root = package.module_root().resolve()
-    if not file.is_relative_to(module_root) or not file.name.endswith(".qvr"):
-        return None
-    parts = file.relative_to(module_root).with_suffix("").parts
-    if not parts or parts[0] != package.name:
-        return None
-    return workspace, ".".join(parts)
+    return Workspace(directory), target.text
 
 
 def interpret_target(
@@ -156,13 +145,7 @@ def interpret_target(
     packaged = _package_module(target, roots)
     if packaged is not None:
         workspace, module = packaged
-        locked = read_lockfile(workspace.root)
-        build = (
-            workspace.locked_build(locked)
-            if locked is not None
-            else workspace.resolve()
-        )
-        return interpret(workspace.load(module, build))
+        return interpret(workspace.load(module, package_build(workspace)))
     if target.is_file:
         return interpret_file(target.text, roots=roots)
     return interpret_module(target.text, roots=roots or (Path("."),))

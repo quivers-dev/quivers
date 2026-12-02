@@ -90,7 +90,10 @@ from quivers.packages.workspace import (
     PackageErrorCode,
     PackageLoader,
     Workspace,
+    load_package_file,
     module_core_hash,
+    package_build,
+    package_module_of,
 )
 from quivers.packages.interface import (
     DATA_ROLES,
@@ -220,8 +223,11 @@ __all__ = [
     "is_commit",
     "lens_file",
     "level_at_least",
+    "load_package_file",
     "module_core_hash",
+    "package_build",
     "package_interface",
+    "package_module_of",
     "package_version_interface",
     "parse_entry",
     "parse_lockfile",

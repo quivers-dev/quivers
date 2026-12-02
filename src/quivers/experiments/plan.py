@@ -72,6 +72,7 @@ from quivers.experiments.methods import (
 from quivers.incremental.fits import program_source_digest
 from quivers.modeling.model import Model
 from quivers.modeling.source import ProgramSource
+from quivers.packages.workspace import load_package_file
 from quivers.qiec.content_hash import (
     CoreJson,
     ModuleContent,
@@ -758,8 +759,10 @@ def plan_experiment(
     name : str | None
         The experiment; the only one the file declares when None.
     roots : tuple[str | Path, ...] | None
-        The directories module paths are relative to; the file's own
-        directory when None.
+        The directories module paths are relative to. When None, a module
+        of a package is read in its package's build
+        (`quivers.packages.workspace.load_package_file`), and any other
+        file's imports are found below its own directory.
 
     Returns
     -------
@@ -776,6 +779,11 @@ def plan_experiment(
         with typed holes or unfilled holes.
     ModuleError
         If the module graph does not load or resolve.
+    ManifestError
+        If the manifest of the file's package is malformed.
+    PackageError
+        If an import or link of a package module crosses a package boundary
+        the rules forbid, or its lockfile does not match the packages.
     ParseError
         If a module does not parse.
     CompileError
@@ -784,7 +792,12 @@ def plan_experiment(
     file = str(path)
     declared = _select(declared_experiments(path), name, file)
     links = {link.hole: link.module for link in declared.links}
-    graph = load_file_graph(path, roots=roots, links=links)
+    packaged = load_package_file(path, links=links) if roots is None else None
+    graph = (
+        packaged
+        if packaged is not None
+        else load_file_graph(path, roots=roots, links=links)
+    )
     flat = interpret(graph)
     if flat.unfilled:
         raise ExperimentError(

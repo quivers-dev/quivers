@@ -959,11 +959,118 @@ def _compare_pins(
         )
 
 
+def package_module_of(file: str | Path) -> tuple[Workspace, str] | None:
+    """The package a module file belongs to, and the file's module path.
+
+    A ``.qvr`` file is a module of a package when the nearest ``qvr.toml``
+    at or above it declares a package whose namespace holds the file below
+    the package's module root: ``coins/model.qvr`` below a package named
+    ``coins`` whose ``source`` is ``.`` is the module ``coins.model``.
+
+    Parameters
+    ----------
+    file : str | Path
+        The file.
+
+    Returns
+    -------
+    tuple[Workspace, str] | None
+        The package's workspace and the module path, or ``None`` when no
+        manifest is above the file or the file lies outside the package's
+        namespace.
+
+    Raises
+    ------
+    ManifestError
+        If the nearest manifest is malformed.
+    """
+    path = Path(file).resolve()
+    if not path.name.endswith(".qvr"):
+        return None
+    directory = find_package_root(path)
+    if directory is None:
+        return None
+    workspace = Workspace(directory)
+    package = workspace.sources.root_package()
+    module_root = package.module_root().resolve()
+    if not path.is_relative_to(module_root):
+        return None
+    parts = path.relative_to(module_root).with_suffix("").parts
+    if not parts or parts[0] != package.name:
+        return None
+    return workspace, ".".join(parts)
+
+
+def package_build(workspace: Workspace) -> Resolution:
+    """The build a package's modules are read in.
+
+    Parameters
+    ----------
+    workspace : Workspace
+        The package's workspace.
+
+    Returns
+    -------
+    Resolution
+        The build its ``qvr.lock`` records, or the one its manifest resolves
+        to when it has no lockfile.
+
+    Raises
+    ------
+    LockfileError
+        If the lockfile is malformed.
+    PackageError
+        If a locked package no longer has the version the lockfile records.
+    ResolutionError
+        If no build satisfies the manifest's requirements.
+    """
+    locked = read_lockfile(workspace.root)
+    return workspace.locked_build(locked) if locked is not None else workspace.resolve()
+
+
+def load_package_file(
+    file: str | Path, *, links: Mapping[str, str] | None = None
+) -> ModuleGraph | None:
+    """The module graph rooted at a file, read in its package's build.
+
+    Parameters
+    ----------
+    file : str | Path
+        The root module's file.
+    links : Mapping[str, str] | None
+        Links beyond the build's (an experiment's), which win.
+
+    Returns
+    -------
+    ModuleGraph | None
+        The checked graph, or ``None`` when the file is no module of a
+        package (`package_module_of`).
+
+    Raises
+    ------
+    ManifestError
+        If the package's manifest is malformed.
+    PackageError
+        If an import or link crosses a package boundary the rules forbid,
+        or the lockfile does not match the packages.
+    ModuleError
+        If the graph does not load or resolve.
+    """
+    found = package_module_of(file)
+    if found is None:
+        return None
+    workspace, module = found
+    return workspace.load(module, package_build(workspace), extra_links=links)
+
+
 __all__ = [
     "BuiltModule",
     "PackageError",
     "PackageErrorCode",
     "PackageLoader",
     "Workspace",
+    "load_package_file",
     "module_core_hash",
+    "package_build",
+    "package_module_of",
 ]
