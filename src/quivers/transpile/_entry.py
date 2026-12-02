@@ -8,6 +8,8 @@ imports `quivers.transpile` while initializing.
 
 from __future__ import annotations
 
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.ast_nodes import Module
 from quivers.dsl.qiec_lowering import _check_named_law_calls
 from quivers.qiec.families import FAMILIES
@@ -132,6 +134,18 @@ def _prepare_target_with_qiec(
             [f"target:unknown:{target}:{','.join(sorted(_RENDERERS))}"],
         )
     _, _, support_tier = _RENDERERS[target]
+    try:
+        # A composed deduction is the monolithic deduction it stands for,
+        # so every target sees, renders, or refuses exactly that.
+        module = compose_deductions(module)
+    except CompositionError as error:
+        raise QiecDiagnosticError(
+            str(error),
+            code="qiec-deduction",
+            file="<source>",
+            line=error.line,
+            column=error.col,
+        ) from error
     _check_named_law_calls(module, FAMILIES, "<source>")
     unsupported_for(f"qvr-{target}", module, allow=support_tier)
     expanded = expand_composite_lets(module, target=target)
