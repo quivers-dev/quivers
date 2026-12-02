@@ -347,6 +347,7 @@ from quivers.dsl.ast_nodes.objects import (
 )
 from quivers.dsl.ast_nodes.lexical import (
     AtomFeature,
+    AtomImage,
     AtomFeatures,
     CategoryBinder,
     CategorySetDecl,
@@ -776,6 +777,7 @@ __all__ += [
     "ObjectSpine",
     "ObjectFeatures",
     "AtomFeature",
+    "AtomImage",
     "AtomFeatures",
     "CategoryBinder",
     "CategorySetDecl",

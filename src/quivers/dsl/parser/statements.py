@@ -54,7 +54,6 @@ from quivers.dsl.ast_nodes import (
     RuleDecl,
     SchemaDecl,
     SchemaParameter,
-    SequentRule,
     SyntaxDecl,
     SortDecl,
     SortDim,

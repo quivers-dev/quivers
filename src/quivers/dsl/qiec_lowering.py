@@ -189,16 +189,12 @@ from quivers.qiec import (
     UNIT,
     ArgumentDef,
     Bind,
-    Case,
-    CaseBranch,
-    CaseMotive,
     CheckContext,
     Computation,
     ComputationType,
     computation_type_conforms,
     ConstructorDecl,
     ConstructorId,
-    ConstructorValue,
     ContextSort,
     EffectBinder,
     EffectDef,
@@ -248,8 +244,6 @@ from quivers.qiec import (
     SiteProvenance,
     SourceOrigin,
     StaticArgument,
-    StaticScopeId,
-    StaticSubstitution,
     Telescope,
     TelescopeBinder,
     TypeApplication,
@@ -259,7 +253,6 @@ from quivers.qiec import (
     TypeVariable,
     UserIndexSort,
     Var,
-    constructor_skolems,
     dumps,
     infer_computation,
     infer_value,
@@ -1121,6 +1114,38 @@ def _reduced_type(element: TypeExpr, dimensions: tuple[IndexTerm, ...]) -> TypeE
     return tensor_type(element, dimensions[:-1])
 
 
+def _refuse_module_statements(module: surface.Module, file_path: str) -> None:
+    """Refuse a module whose module-system statements are uninterpreted.
+
+    An ``import``, ``open``, ``hole``, or ``link`` names modules that only
+    the module graph can supply; lowering the bare parse would drop them.
+
+    Parameters
+    ----------
+    module : surface.Module
+        The module about to be lowered.
+    file_path : str
+        Path recorded on the diagnostic.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        With code ``qiec-module-graph`` if the module holds such a
+        statement.
+    """
+    for statement in module.statements:
+        if isinstance(statement, surface.MODULE_STATEMENT_TYPES):
+            raise QiecDiagnosticError(
+                "this source uses the module system; interpret its module "
+                "graph with quivers.dsl.modules and lower the flat program "
+                "(quivers.dsl.lower_flat_to_qiec does both)",
+                code="qiec-module-graph",
+                file=file_path,
+                line=statement.line,
+                column=statement.col,
+            )
+
+
 def lower_qvr_to_qiec(
     module: surface.Module,
     *,
@@ -1165,7 +1190,10 @@ def lower_qvr_to_qiec(
         code ``qiec-program-gap`` names a program construct, such as a
         parsing chart or a network-parameterized morphism, whose
         elaboration is not yet defined; a caller may lower the module
-        again without its programs.
+        again without its programs. The code ``qiec-module-graph`` names
+        an ``import``, ``open``, ``hole``, or ``link``: a module that
+        uses the module system is lowered through its module graph
+        (`quivers.dsl.lower_flat_to_qiec`).
     KernelError
         If the lowered module fails its independent recheck.
     """
@@ -1233,8 +1261,10 @@ def declared_families(
     Raises
     ------
     QiecDiagnosticError
-        If a declaration is rejected.
+        If a declaration is rejected, or with code ``qiec-module-graph`` if
+        the module uses the module system uninterpreted.
     """
+    _refuse_module_statements(module, file_path)
     source = QvrQiecSource(
         syntax=qiec_projection(module),
         module_name=module_name if module_name is not None else _module_name(file_path),
@@ -1272,6 +1302,7 @@ def _lower_qvr_with_companions(
     """Run the checked lowering route once, retaining its source companions."""
     if module_name is None:
         module_name = _module_name(file_path)
+    _refuse_module_statements(module, file_path)
     spellings = name_spellings(module)
     module = expand_notation(module, file_path=file_path)
     try:
@@ -1656,7 +1687,13 @@ class _DidacticGadtProjection:
         -------
         DidacticFamily
             The family, created on first request and reused after, so one sort projects to one family.
+            Every shape sort projects to the one rank-polymorphic shape family:
+            a shape's rank is a refinement QIEC checks itself (a binder of any
+            rank admits a shape of rank ``k``), which a first-order signature
+            has no subsorting to express.
         """
+        if isinstance(sort, ShapeSort):
+            sort = ShapeSort(rank=None)
         existing = self._sorts.get(sort)
         if existing is not None:
             return existing
