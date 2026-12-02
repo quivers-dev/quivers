@@ -130,6 +130,20 @@ reads = [
 jobs = 2
 
 [[gate]]
+name = "grammar mutation"
+marker = "slow"
+tests = ["tests/testing/test_mutation.py"]
+reads = ["tests/testing/fixtures/*"]
+jobs = 1
+
+[[gate]]
+name = "grammar reference parity"
+marker = "slow"
+tests = ["tests/stdlib/test_lambek_parity.py"]
+reads = ["tests/fixtures/qvr/lambek_rules.qvr"]
+jobs = 1
+
+[[gate]]
 name = "documentation blocks"
 tests = ["tests/test_doc_blocks.py", "tests/test_getting_started.py", "tests/test_grammar_tutorial.py", "tests/test_object_language_tutorial.py"]
 reads = ["README.md", "docs/*"]
@@ -168,6 +182,7 @@ files = [
     "tests/transpile/test_reduction_numeric.py",
     "tests/transpile/test_row_gather_numeric.py",
     "tests/transpile/test_tensor_parameter_numeric.py",
+    "tests/transpile/test_tunnel_probe.py",
     "tests/transpile/test_vector_location_numeric.py",
     "tests/transpile/test_vector_parameter_numeric.py",
     "tests/transpile/test_via_index_map_numeric.py",

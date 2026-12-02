@@ -1,10 +1,12 @@
+import std.semiring
+
 # The gallery's weighted CCG with a test per showcase sentence, for mutation runs.
 
 object Term : FinSet 16
 
 object LogWeight : Real 1
 
-deduction CCG : Term -> Term [semiring=LogProb, start=S, depth=6]
+deduction CCG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6]
     atoms NP, S, N, Fwd, Bwd, span, the, cat, dog, mary, saw, sleeps, purrs, whom, that, probably, today, yesterday
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
     rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]
