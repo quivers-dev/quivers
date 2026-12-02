@@ -1,0 +1,15 @@
+# The categories of a small English fragment over std.grammar.lambek.
+#
+# std.grammar.ccg's `Categorial` declares the sentence category S, the
+# slashes Fwd(X, Y) = X/Y and Bwd(X, Y) = X\Y (result first, the slash
+# saying where the argument is sought), and the chart item
+# span(I, J, X); std.grammar.lambek's `Product` adds the product
+# Tns(A, B) = A*B with its rules. This signature adds the noun phrase
+# and noun atoms.
+
+import std.grammar.lambek as L
+
+#! The atoms of the fragment besides S, with the product of L.
+export deduction signature English
+    extends L.Product
+    atoms NP, N

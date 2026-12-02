@@ -1,7 +1,7 @@
 """The grammar and semantics case studies reproduce their pinned results.
 
 Each case study of the gallery is a package built on the standard library
-(``std.grammar.ccg``, ``std.syntax.lambda``, ``std.syntax.types``) rather
+(``std.grammar.ccg``, ``std.grammar.lambek``, ``std.syntax.lambda``) rather
 than on combinators, substitution, and normal forms written by hand. These
 tests pin the values the hand-written versions computed and check that the
 packages compute the same ones: the charts of the CCG's showcase sentences,
@@ -21,8 +21,9 @@ from pathlib import Path
 import pytest
 import torch
 
+from quivers.dsl import load
 from quivers.stochastic.agenda import DeductionSystem
-from tests._gallery import gallery_deduction
+from tests._gallery import gallery_deduction, program_deductions
 
 GOLDEN = Path(__file__).resolve().parent / "dsl" / "deductions" / "golden"
 """Charts the hand-written grammars computed, before the standard library."""
@@ -164,6 +165,49 @@ def test_the_multimodal_package_gives_the_hand_written_charts() -> None:
         assert _chart(system, sentence) == renamed, sentence
         goal = float(system(sentence.split(" ")).goal_weight().detach())
         assert goal == expected["goal"], sentence
+
+
+LAMBEK_RULES = Path(__file__).resolve().parent / "fixtures" / "qvr" / "lambek_rules.qvr"
+"""The chart fragment of L written rule by rule, with no library."""
+
+LAMBEK_SENTENCES = (
+    "Kim sleeps",
+    "every linguist sleeps",
+    "Kim sleeps today",
+    "Kim admires Lee",
+    "Kim gives Lee books",
+    "every linguist that Kim admires sleeps",
+    "every book that Kim gives Lee sleeps",
+    "Lee Kim admires",
+    "admires Kim Lee",
+    "Kim sleeps Lee",
+    "Kim admires",
+    "every linguist that admires Kim sleeps",
+)
+"""The type-logical page's positive and negative sentences."""
+
+
+def test_the_type_logical_package_gives_the_hand_written_charts() -> None:
+    """Every item of every sentence of the page keeps its weight, once the
+    hand-written grammar's backward slash is written result first.
+
+    Before: application, degree-one composition, the product, currying,
+    and subject raising written by hand, each with a learned weight per
+    binding, and ``Bwd(B, A)`` for B\\A. After: std.grammar.lambek's
+    ``Lambek[n <= 1]``, whose rules carry no weight, the grammar's own
+    learnable subject raising, and ``Bwd(A, B)`` for B\\A. At zero
+    weights the charts are the same up to that renaming, the 299 items of
+    the longest sentence included, and the library's backward currying,
+    which the hand-written grammar lacks, derives nothing here.
+    """
+    hand_written = program_deductions(load(LAMBEK_RULES))["Lambek"]
+    system = gallery_deduction("type_logical", "Lambek")
+    for sentence in LAMBEK_SENTENCES:
+        expected = sorted(
+            [repr(_result_first(ast.literal_eval(repr(item)))), float(weight.detach())]
+            for item, weight in hand_written(sentence.split(" ")).chart.items()
+        )
+        assert _chart(system, sentence) == expected, sentence
 
 
 def test_the_semantic_parser_counts_the_same_derivations() -> None:

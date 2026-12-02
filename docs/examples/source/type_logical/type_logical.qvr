@@ -1,0 +1,47 @@
+# Weighted Type-Logical Grammar: a sound fragment of the Lambek calculus
+#
+# The grammar extends std.grammar.lambek's `Lambek` signature, the chart
+# fragment of the associative Lambek calculus L (Lambek 1958), with
+# composition restricted to degree one:
+#
+#   forward_application      X/Y, Y        |- X
+#   backward_application     Y, X\Y        |- X
+#   forward_harmonic_1_Fwd   X/Y, Y/Z      |- X/Z
+#   backward_harmonic_1_Bwd  Y\Z, X\Y      |- X\Z
+#   product_introduction     A, B          |- A*B
+#   curry_forward            X/(A*B)       |- (X/B)/A
+#   curry_backward           X\(A*B)       |- (X\A)\B
+#
+# Categories are written result first: Bwd(X, Y) is X\Y, an X that seeks
+# a Y on its left. Every rule licenses a sequent with a cut-free L proof
+# and uses each premise once, in order, so the chart has no weakening,
+# contraction, or permutation and derives only L-theorems. Type raising
+# leaves its result category free, so the grammar states the one
+# instance it needs, NP |- S/(S\NP), itself. The library's rules carry
+# no weight; the learned weights are the lexicon's and the raising
+# rule's. The module type_logical.words supplies the words.
+
+import std.grammar.lambek as L
+import type_logical.english (English)
+import type_logical.words (Words)
+
+object Term : FinSet 16
+
+object LogWeight : Real 1
+
+#! The grammar: L's application, composition of degree one, and
+#! product, subject raising, and the fragment's words.
+deduction Lambek : Term -> Term [start=S, depth=4, tolerance=0.0]
+    extends English, L.Lambek[n <= 1]
+    rule raise_subject : span(I, J, NP) |- span(I, J, Fwd(S, Bwd(S, NP))) #[learnable]
+    lexicon Words
+
+#! The grammar's contribution to a probabilistic program: the inside
+#! log-sum, over every derivation of S that spans the whole input, of
+#! the learnable log-weights the derivation uses.
+program fit_grammar : Term -> LogWeight
+    let chart = parse(Lambek, sentence)
+    score log_Z = chart.goal_weight()
+    return log_Z
+
+export fit_grammar

@@ -1,3 +1,9 @@
+# A fixture: the chart fragment of the Lambek calculus written out rule
+# by rule, in Lambek's argument-under convention, with no library.
+# tests/stdlib/test_lambek_parity.py and the gallery's pins check that
+# std.grammar.lambek, and the gallery grammar built on it, derive these
+# charts item for item.
+
 import std.semiring
 
 # Weighted Type-Logical Grammar: a sound fragment of the Lambek calculus
