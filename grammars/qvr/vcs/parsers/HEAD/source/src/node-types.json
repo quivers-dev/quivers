@@ -2683,6 +2683,16 @@
             "named": true
           }
         ]
+      },
+      "weights": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "weight_mode",
+            "named": true
+          }
+        ]
       }
     }
   },
@@ -2752,7 +2762,7 @@
         "required": true,
         "types": [
           {
-            "type": "identifier",
+            "type": "lexicon_reference",
             "named": true
           }
         ]
@@ -9486,6 +9496,32 @@
           },
           {
             "type": "pragma_entry",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "lexicon_reference",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "weights": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "weight_mode",
             "named": true
           }
         ]
@@ -22926,6 +22962,11 @@
     }
   },
   {
+    "type": "weight_mode",
+    "named": true,
+    "fields": {}
+  },
+  {
     "type": "!",
     "named": false
   },
@@ -23764,6 +23805,10 @@
     "named": false
   },
   {
+    "type": "per",
+    "named": false
+  },
+  {
     "type": "perform",
     "named": false
   },
@@ -23925,6 +23970,10 @@
   },
   {
     "type": "share",
+    "named": false
+  },
+  {
+    "type": "shared",
     "named": false
   },
   {

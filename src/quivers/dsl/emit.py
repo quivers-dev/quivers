@@ -2834,7 +2834,12 @@ def _emit_deduction(decl: DeductionDecl, indent: int) -> str:
     if decl.extends:
         lines.append(_emit_extends(decl.extends, indent + 1))
     if decl.lexicons:
-        lines.append(f"{pad1}lexicon " + ", ".join(item.name for item in decl.lexicons))
+        lines.append(
+            f"{pad1}lexicon "
+            + ", ".join(
+                item.name + _emit_weight_mode(item.weights) for item in decl.lexicons
+            )
+        )
     for rule in decl.rules:
         lines.append(_emit_sequent_rule(rule, indent + 1))
     if decl.instantiations:
@@ -2885,8 +2890,16 @@ def _emit_schema_constraints(constraints: tuple[SchemaConstraint, ...]) -> str:
 
 def _emit_extends(extends: tuple[DeductionExtension, ...], indent: int) -> str:
     return f"{_pad(indent)}extends " + ", ".join(
-        item.name + _emit_schema_constraints(item.constraints) for item in extends
+        item.name
+        + _emit_schema_constraints(item.constraints)
+        + _emit_weight_mode(item.weights)
+        for item in extends
     )
+
+
+def _emit_weight_mode(weights: str) -> str:
+    """An ``extends`` or ``lexicon`` entry's weight mode, empty when unweighted."""
+    return "" if weights == "unweighted" else f" {weights}"
 
 
 def _emit_instantiations(

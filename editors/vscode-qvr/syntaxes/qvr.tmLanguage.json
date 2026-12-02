@@ -361,7 +361,7 @@
     },
     "keyword-deduction": {
       "name": "keyword.declaration.deduction.qvr",
-      "match": "\\b(atoms|lexicon|extends|Deduction)\\b"
+      "match": "\\b(atoms|lexicon|extends|Deduction|shared|per(?=\\s+instance\\b))\\b"
     },
     "keyword-parser": {
       "name": "keyword.other.parser.qvr",

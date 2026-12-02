@@ -2382,14 +2382,25 @@ module.exports = grammar({
     deduction_extension: $ => seq(
       field('name', $.identifier),
       optional($._schema_constraints),
+      optional(field('weights', $.weight_mode)),
     ),
 
-    /* ``lexicon L, M``: lexicon modules whose entries the deduction takes. */
+    /* ``shared`` / ``per instance``: how an extending deduction weighs the
+     * rules, schemata, or entries it takes; unweighted when absent. */
+    weight_mode: _ => choice('shared', seq('per', 'instance')),
+
+    /* ``lexicon L, M per instance``: lexicon modules whose entries the
+     * deduction takes, each with an optional weight mode. */
     deduction_lexicon_modules: $ => seq(
       'lexicon',
-      field('lexicons', $.identifier),
-      repeat(seq(',', field('lexicons', $.identifier))),
+      field('lexicons', $.lexicon_reference),
+      repeat(seq(',', field('lexicons', $.lexicon_reference))),
       $._newline,
+    ),
+
+    lexicon_reference: $ => seq(
+      field('name', $.identifier),
+      optional(field('weights', $.weight_mode)),
     ),
 
     /* ``rules r[n <= 2, d in Dir] where not (d == Fwd)``: instantiate rule

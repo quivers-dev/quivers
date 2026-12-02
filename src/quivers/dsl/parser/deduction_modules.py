@@ -32,6 +32,7 @@ from quivers.dsl.ast_nodes import (
     SchemaMembership,
     SequentRule,
 )
+from quivers.dsl.ast_nodes.deduction_parts import WeightMode
 from quivers.dsl.parser._helpers import _required_text
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_let_arith, _walk_type
@@ -132,6 +133,28 @@ def walk_rule_pattern(t: _Tree, vid: str) -> ObjectExpr:
             col=col,
         )
     return _walk_type(t, vid)
+
+
+def _weight_mode(t: _Tree, vid: str) -> WeightMode:
+    """An ``extends`` or ``lexicon`` entry's weight mode.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The ``deduction_extension`` or ``lexicon_reference`` node.
+
+    Returns
+    -------
+    WeightMode
+        ``shared``, ``per instance``, or ``unweighted`` when the entry
+        gives none.
+    """
+    node = t.field(vid, "weights")
+    if node is None:
+        return "unweighted"
+    return "shared" if t.text(node).strip() == "shared" else "per instance"
 
 
 def _walk_constraints(t: _Tree, vid: str) -> tuple[SchemaConstraint, ...]:
@@ -260,6 +283,7 @@ def walk_deduction_body(
                     DeductionExtension(
                         name=_required_text(t, t.field(item, "name"), item, "name"),
                         constraints=_walk_constraints(t, item),
+                        weights=_weight_mode(t, item),
                         line=line,
                         col=col,
                     )
@@ -267,7 +291,14 @@ def walk_deduction_body(
         elif kind == "deduction_lexicon_modules":
             for item in t.fields(child, "lexicons"):
                 line, col = t.line_col(item)
-                lexicons.append(LexiconReference(name=t.text(item), line=line, col=col))
+                lexicons.append(
+                    LexiconReference(
+                        name=_required_text(t, t.field(item, "name"), item, "name"),
+                        weights=_weight_mode(t, item),
+                        line=line,
+                        col=col,
+                    )
+                )
         elif kind == "rule_instantiations":
             for item in t.fields(child, "instantiations"):
                 line, col = t.line_col(item)

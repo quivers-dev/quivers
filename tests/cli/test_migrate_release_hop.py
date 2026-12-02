@@ -173,6 +173,7 @@ PINNED_ADDED: tuple[str, ...] = (
     "let_tabulation",
     "lexicon_decl",
     "lexicon_polymorphic_category",
+    "lexicon_reference",
     "link_decl",
     "meta_decl",
     "model_construction",
@@ -268,6 +269,7 @@ PINNED_ADDED: tuple[str, ...] = (
     "view_assumption",
     "view_decl",
     "view_mapping",
+    "weight_mode",
 )
 PINNED_REMOVED: tuple[str, ...] = (
     "_signature_body_entry",

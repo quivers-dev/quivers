@@ -178,8 +178,10 @@ deduction G : Word -> Word [semiring=LogProb, start=S]
             (let_literal
               (integer))))))
     (deduction_lexicon_modules
-      (identifier)
-      (identifier))
+      (lexicon_reference
+        (identifier))
+      (lexicon_reference
+        (identifier)))
     (deduction_rule
       (identifier)
       (object_effect_apply

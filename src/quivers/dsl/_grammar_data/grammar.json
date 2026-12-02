@@ -19033,6 +19033,44 @@
               "type": "BLANK"
             }
           ]
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "weights",
+              "content": {
+                "type": "SYMBOL",
+                "name": "weight_mode"
+              }
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        }
+      ]
+    },
+    "weight_mode": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "shared"
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "per"
+            },
+            {
+              "type": "STRING",
+              "value": "instance"
+            }
+          ]
         }
       ]
     },
@@ -19048,7 +19086,7 @@
           "name": "lexicons",
           "content": {
             "type": "SYMBOL",
-            "name": "identifier"
+            "name": "lexicon_reference"
           }
         },
         {
@@ -19065,7 +19103,7 @@
                 "name": "lexicons",
                 "content": {
                   "type": "SYMBOL",
-                  "name": "identifier"
+                  "name": "lexicon_reference"
                 }
               }
             ]
@@ -19074,6 +19112,35 @@
         {
           "type": "SYMBOL",
           "name": "_newline"
+        }
+      ]
+    },
+    "lexicon_reference": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "weights",
+              "content": {
+                "type": "SYMBOL",
+                "name": "weight_mode"
+              }
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
         }
       ]
     },
