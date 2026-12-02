@@ -520,7 +520,7 @@ meta define size_branches(family : String, constructors : Seq[CtorDesc]) : Seq[S
     case constructors
         SeqNil =>
             return SeqNil
-        SeqCons(CtorDesc(name, telescope, fields, _), tail) =>
+        SeqCons(CtorDesc(name, telescope, fields, _, _), tail) =>
             let xs <- field_locals("x", fields)
             let pattern <- constructor_pattern(name, telescope, "_cx", xs)
             let body <- size_fields(family, fields, xs, ValueInt(1))

@@ -26,7 +26,7 @@ define ornament_clauses(constructors : Seq[CtorDesc], images : Seq[MorphClause],
     case constructors
         SeqNil =>
             return SeqNil
-        SeqCons(CtorDesc(name, _, fields, _), tail) =>
+        SeqCons(CtorDesc(name, _, fields, _, _), tail) =>
             let image <- clause_for(images, name)
             let base <- ornament_image(image, name)
             let arguments <- ornament_fields(fields)
@@ -81,7 +81,7 @@ define transported_clauses(constructors : Seq[CtorDesc], clauses : Seq[MorphClau
     case constructors
         SeqNil =>
             return SeqNil
-        SeqCons(CtorDesc(name, _, _, _), tail) =>
+        SeqCons(CtorDesc(name, _, _, _, _), tail) =>
             let image <- clause_for(images, name)
             let base <- ornament_image(image, name)
             let template <- clause_for(clauses, base)

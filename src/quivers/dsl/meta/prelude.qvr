@@ -123,9 +123,12 @@ family FieldRole : Type
 family FieldDesc : Type
     constructor FieldDesc : String * SynType * FieldRole -> FieldDesc
 
-#! One constructor: its name, local telescope, fields, and result indices.
+#! One constructor: its name, local telescope, fields, result indices, and
+#! declared name. The name refers to the constructor wherever generated code
+#! is spliced; the declared name is the one its own module writes, without a
+#! module path, and is what a rendering of the constructor prints.
 family CtorDesc : Type
-    constructor CtorDesc : String * Seq[SynBinder] * Seq[FieldDesc] * Seq[SynIndex] -> CtorDesc
+    constructor CtorDesc : String * Seq[SynBinder] * Seq[FieldDesc] * Seq[SynIndex] * String -> CtorDesc
 
 #! A family description, the code of a sum of products over a telescope:
 #! the family's name, parameters, indices, and constructors.
@@ -713,7 +716,7 @@ define constructor_builtin_instances(method : String, constructors : Seq[CtorDes
     case constructors
         SeqNil =>
             return found
-        SeqCons(CtorDesc(name, _, fields, _), tail) =>
+        SeqCons(CtorDesc(name, _, fields, _, _), tail) =>
             let here <- field_builtin_instances(method, name, fields, found)
             let rest <- constructor_builtin_instances(method, tail, here)
             return rest

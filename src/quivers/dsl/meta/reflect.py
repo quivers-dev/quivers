@@ -126,6 +126,7 @@ from quivers.qiec.types import (
     product_type,
 )
 from quivers.qiec.canonical import TENSOR_CONSTRUCTOR
+from quivers.qiec.names import split_module
 
 
 class ReflectionError(ValueError):
@@ -211,7 +212,9 @@ def _describe_constructor(
     Returns
     -------
     RuntimeConstructor
-        ``CtorDesc(name, telescope, fields, result indices)``.
+        ``CtorDesc(name, telescope, fields, result indices, declared name)``:
+        the name as the program refers to the constructor, and the name its
+        own module declares it under, which renderings print.
     """
     fields = tuple(
         universe.make(
@@ -240,6 +243,7 @@ def _describe_constructor(
                 ),
                 universe.family_type("SynIndex"),
             ),
+            split_module(constructor.name)[1],
         ),
     )
 

@@ -121,7 +121,7 @@ define eq_branches(instances : Seq[String], names : Seq[String], constructors : 
     case constructors
         SeqNil =>
             return SeqNil
-        SeqCons(CtorDesc(name, telescope, fields, _), tail) =>
+        SeqCons(CtorDesc(name, telescope, fields, _, _), tail) =>
             let xs <- field_locals("x", fields)
             let ys <- field_locals("y", fields)
             let px <- constructor_pattern(name, telescope, "_cx", xs)
@@ -234,7 +234,7 @@ define index_branches(constructors : Seq[CtorDesc], position : Int) : Seq[SynBra
     case constructors
         SeqNil =>
             return SeqNil
-        SeqCons(CtorDesc(name, _, fields, _), tail) =>
+        SeqCons(CtorDesc(name, _, fields, _, _), tail) =>
             let wildcards <- field_wildcards(fields)
             let rest <- index_branches(tail, position + 1)
             return SeqCons(Branch(PatternConstructor(name, SeqNil, wildcards), CompReturn(ValueInt(position))), rest)
@@ -251,7 +251,7 @@ define ord_branches(instances : Seq[String], names : Seq[String], constructors :
     case constructors
         SeqNil =>
             return SeqNil
-        SeqCons(CtorDesc(name, telescope, fields, _), tail) =>
+        SeqCons(CtorDesc(name, telescope, fields, _, _), tail) =>
             let xs <- field_locals("x", fields)
             let ys <- field_locals("y", fields)
             let px <- constructor_pattern(name, telescope, "_cx", xs)
@@ -298,7 +298,7 @@ define hash_branches(instances : Seq[String], names : Seq[String], constructors 
     case constructors
         SeqNil =>
             return SeqNil
-        SeqCons(CtorDesc(name, telescope, fields, _), tail) =>
+        SeqCons(CtorDesc(name, telescope, fields, _, _), tail) =>
             let xs <- field_locals("x", fields)
             let px <- constructor_pattern(name, telescope, "_cx", xs)
             let txs <- branch_field_types(telescope, "_cx", fields)
@@ -321,8 +321,10 @@ define hash_fields(instances : Seq[String], names : Seq[String], owner : String,
 # Show: `F.show(x) : String`
 # ----------------------------------------------------------------------
 
-#! Derive a rendering: a nullary constructor's name, or its name followed by
-#! its rendered fields in parentheses, separated by commas.
+#! Derive a rendering: a nullary constructor's declared name, or its declared
+#! name followed by its rendered fields in parentheses, separated by commas.
+#! The declared name is the one the constructor's own module gives it, so a
+#! value prints the same whichever module runs it.
 define Show(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
     case d
         Desc(family, parameters, indices, constructors) =>
@@ -340,15 +342,15 @@ define show_branches(instances : Seq[String], names : Seq[String], constructors 
     case constructors
         SeqNil =>
             return SeqNil
-        SeqCons(CtorDesc(name, telescope, fields, _), tail) =>
+        SeqCons(CtorDesc(name, telescope, fields, _, declared), tail) =>
             let xs <- field_locals("x", fields)
             let px <- constructor_pattern(name, telescope, "_cx", xs)
             let txs <- branch_field_types(telescope, "_cx", fields)
             let count <- seq_length[FieldDesc](fields)
-            let shown <- show_fields(instances, names, name, fields, xs, txs, ValueString(name + "("), true)
+            let shown <- show_fields(instances, names, name, fields, xs, txs, ValueString(declared + "("), true)
             let rest <- show_branches(instances, names, tail)
             if count == 0 then
-                return SeqCons(Branch(px, CompReturn(ValueString(name))), rest)
+                return SeqCons(Branch(px, CompReturn(ValueString(declared))), rest)
             else
                 return SeqCons(Branch(px, shown), rest)
 
@@ -427,7 +429,7 @@ define constructor_names(constructors : Seq[CtorDesc]) : Seq[String] !{} =
     case constructors
         SeqNil =>
             return SeqNil
-        SeqCons(CtorDesc(name, _, _, _), tail) =>
+        SeqCons(CtorDesc(name, _, _, _, _), tail) =>
             let rest <- constructor_names(tail)
             return SeqCons(name, rest)
 
@@ -448,7 +450,7 @@ define quote_branches(quote : String, constructors : Seq[CtorDesc], clauses : Se
     case constructors
         SeqNil =>
             return SeqNil
-        SeqCons(CtorDesc(name, telescope, fields, _), tail) =>
+        SeqCons(CtorDesc(name, telescope, fields, _, _), tail) =>
             let template <- clause_for(clauses, name)
             let xs <- field_locals("x", fields)
             let px <- constructor_pattern(name, telescope, "_cx", xs)
@@ -701,7 +703,7 @@ define mapping_branches(instances : Seq[String], method : String, family : Strin
     case constructors
         SeqNil =>
             return SeqNil
-        SeqCons(CtorDesc(name, telescope, fields, results), tail) =>
+        SeqCons(CtorDesc(name, telescope, fields, results, _), tail) =>
             let xs <- field_locals("x", fields)
             let ms <- field_locals("m", fields)
             let px <- constructor_pattern(name, telescope, "_cx", xs)
@@ -811,7 +813,7 @@ define algebra_parameters(family : String, carrier : String, constructors : Seq[
     case constructors
         SeqNil =>
             return SeqNil
-        SeqCons(CtorDesc(name, telescope, fields, _), tail) =>
+        SeqCons(CtorDesc(name, telescope, fields, _, _), tail) =>
             let binder_list <- binder_names(telescope, "")
             let argument_types <- algebra_argument_types(name, carrier, binder_list, fields)
             let argument <- argument_type(argument_types)
@@ -864,7 +866,7 @@ define fold_branches(fold : String, carrier : String, constructors : Seq[CtorDes
     case constructors
         SeqNil =>
             return SeqNil
-        SeqCons(CtorDesc(name, telescope, fields, _), tail) =>
+        SeqCons(CtorDesc(name, telescope, fields, _, _), tail) =>
             let xs <- field_locals("x", fields)
             let rs <- field_locals("r", fields)
             let px <- constructor_pattern(name, telescope, "_cx", xs)
@@ -962,13 +964,13 @@ define leaf_constructors(constructors : Seq[CtorDesc]) : Seq[CtorDesc] !{} =
     case constructors
         SeqNil =>
             return SeqNil
-        SeqCons(CtorDesc(name, telescope, fields, results), tail) =>
+        SeqCons(CtorDesc(name, telescope, fields, results, declared), tail) =>
             let rest <- leaf_constructors(tail)
             let recursive <- has_recursive_field(fields)
             if recursive then
                 return rest
             else
-                return SeqCons(CtorDesc(name, telescope, fields, results), rest)
+                return SeqCons(CtorDesc(name, telescope, fields, results, declared), rest)
 
 define has_recursive_field(fields : Seq[FieldDesc]) : Bool !{} =
     case fields
@@ -986,7 +988,7 @@ define arbitrary_branches(instances : Seq[String], names : Seq[String], family :
     case constructors
         SeqNil =>
             return SeqNil
-        SeqCons(CtorDesc(name, SeqNil, fields, _), tail) =>
+        SeqCons(CtorDesc(name, SeqNil, fields, _, _), tail) =>
             let locals <- field_locals("v", fields)
             let t <- family_type(family, parameters, (SeqNil : Seq[SynIndex]))
             let statics <- binder_statics(parameters)
@@ -999,7 +1001,7 @@ define arbitrary_branches(instances : Seq[String], names : Seq[String], family :
                     return SeqCons(Branch(PatternWildcard, body), SeqNil)
                 _ =>
                     return SeqCons(Branch(PatternLiteral(ValueInt(position)), body), rest)
-        SeqCons(CtorDesc(name, _, _, _), _) =>
+        SeqCons(CtorDesc(name, _, _, _, _), _) =>
             let refused <- refuse[Seq[SynBranch]]("constructor " + name + " has static binders of its own, which no generator can choose")
             return refused
 

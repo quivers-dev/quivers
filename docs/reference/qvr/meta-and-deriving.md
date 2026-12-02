@@ -112,6 +112,34 @@ value of the family its position takes.
 A meta computation may refuse with a message through the prelude's `refusal` instance
 (`refuse[A](message)`); the check then fails at the splice with that message.
 
+A quoted name means what it means where it is written. A string literal in a name position of
+quoted syntax (the callee of `ValueCall` or `CompCall`, the constructor of `ValueConstruct`,
+`PatternConstructor`, or `IndexApply`, the type of `TypeName` or `TypeApply`, the source
+constructor of a `MorphClause`) is resolved in the scope of the module whose meta declaration
+contains it, like an identifier written there [@flatt2016binding]. A generator in `geometry` that
+quotes `ValueCall("Line", args)` and `TypeName("Shape")` builds `geometry`'s `Line` and `Shape`
+wherever it is spliced, a qualified `"base.Point"` resolves through `geometry`'s own import of
+`base`, and a name `geometry` does not bind is resolved at the splice site. A qualified name whose
+module lacks the member is refused where the literal is written
+([`resolve_quoted_names`][quivers.dsl.modules.resolve_quoted_names]).
+
+A string is a quoted name because of how it is used, so a name may also reach its position through
+a helper. A parameter of a meta computation is a name parameter when its value reaches a
+quoted-name position, either directly, through a `let` that renames it, or as the argument of
+another computation's name parameter. A literal written as the argument of a name parameter, or
+bound by a `let` whose variable reaches one, is resolved where it is written, like a literal at
+the position itself ([`NameParameters`][quivers.dsl.modules.NameParameters]). With
+
+```qvr
+meta define binary(constructor : String, image : String) : MorphClause !{} =
+    return MorphClause(constructor, ValueCall(image, SeqNil))
+```
+
+the call `binary("Semantic.Fwd", "Over")` written in `geometry` resolves both strings in
+`geometry`, wherever `binary` is declared. A string that reaches no name position, such as the
+text of `ValueString`, is left as written. A parameter that a binder of the same name hides
+before it reaches the position is not a name parameter.
+
 Every generated declaration records its provenance: the generator, its location, the splice site,
 and a [content digest](../../semantics/content-identity.md) of kind `meta-provenance` (a
 BLAKE3 digest in the content-hash domain) of the meta inputs it depends on, namely the
@@ -157,7 +185,7 @@ module that needs them.
 | `Eq` | `F.eq(x, y) : Bool` | the same constructor with equal fields |
 | `Ord` | `F.ord(x, y) : Int` | -1, 0, or 1: constructors in declaration order, then fields from left to right; also `F.constructor_index(x)` |
 | `Hash` | `F.hash(x) : Int` | the constructor's position, then each field's hash folded in as `h * 31 + field` modulo 2147483647 |
-| `Show` | `F.show(x) : String` | the constructor's name, followed by its fields in parentheses |
+| `Show` | `F.show(x) : String` | the constructor's declared name, followed by its fields in parentheses |
 | `Fold` | `F.fold[.., R](algebra0, ..., x) : R` | the catamorphism: one function per constructor, from its fields with each recursive field replaced by `R` |
 | `Map` | `F.map[.., A, A_to](f, x)` | applies `f` to every field of the last type parameter's type |
 | `Traverse` | `F.traverse(f, x) !{\| rho}` | maps with an effectful `f`, running it on the fields in order |
@@ -165,6 +193,8 @@ module that needs them.
 | `Include[T via q]` | `F.include(x) : T` | the same fold, named `include`, for an inclusion into another family |
 | `Arbitrary` | `F.arbitrary(size, seed) : F * Int` | a value at most `size` constructors deep, drawn from a Lehmer generator, and the generator's next state |
 
+A constructor's declared name is the one its own module gives it, without a module path, so a
+derived `show` prints `Cons(1, Nil)` for a list of the standard library whichever module runs it.
 `Real` has no builtin `Hash` or `Show`: no primitive hashes or renders a real number identically on
 every target. An indexed family has no derived `Arbitrary`, since which constructors build a value
 depends on its indices.
@@ -212,7 +242,7 @@ A deriving handler receives the family's description, a value of the prelude fam
 | Family | Constructor | Fields |
 | --- | --- | --- |
 | `Desc` | `Desc` | name, parameters, indices, constructors |
-| `CtorDesc` | `CtorDesc` | name, its own telescope, fields, result indices |
+| `CtorDesc` | `CtorDesc` | name, its own telescope, fields, result indices, declared name |
 | `FieldDesc` | `FieldDesc` | name, type, role |
 | `FieldRole` | `RoleRecursive`, `RoleParameter(name)`, `RoleOther` | how the field relates to its family |
 
@@ -222,9 +252,16 @@ family is described like a hand-written one [@escot2022practical].
 
 A [signature](object-languages.md)'s sorts are families of the meta phase too, so meta code
 quotes terms of a sort, a family may take a field of a sort, and its derived instances call the
-sort's generated ones: a derived `Show` calls `Sig.S.show`, which prints through the module's open
-notations, and a derived `Hash` calls `Sig.S.hash`. A sort's own `Eq` and `Ord` instances are
-derived like any family's, as in `deriving (Eq, Ord) for Lambda.Term`.
+sort's generated ones, `Sig.S.eq`, `Sig.S.ord`, `Sig.S.hash`, and `Sig.S.show` (which prints
+through the module's open notations), instead of deriving second ones. Deriving a class whose
+instance a family already has, written by hand or generated, is refused (`qiec-deriving`).
+
+A field may be a [tensor](finite-axes.md), as in `Real[Fin 3]` or `Int[Fin 2, World]`: its type is
+described as `TypeTensor(element, axes)`, each positional axis as `TypeFin(n)` and each named axis
+as its type. A derived `Eq` compares tensor fields entry by entry,
+`(min over a : A. select(x[a] == y[a], 1.0, 0.0)) == 1.0`, so their entries are `Int`, `Real`, or
+`Bool`. `Ord`, `Hash`, and `Show` have no tensor instance, and deriving one over a tensor field is
+refused.
 
 ## Writing a handler
 
@@ -251,9 +288,9 @@ ordinary QVR in the same library, so they read as examples of the protocol
 | --- | --- |
 | `SynDecl` | a computation (`DeclComputation`), a family (`DeclFamily`), or a property (`DeclProperty`), which joins the module's tests |
 | `SynComp` | `return`, pure and monadic `let`, calls, requests, `if`, and `case` with or without a motive |
-| `SynValue` | variables, literals, operators, builtin calls, tuples, projections, constructor values, lambdas |
+| `SynValue` | variables, literals, operators, builtin calls, tuples, projections, constructor values, lambdas, tensor selection (`ValueIndex`), reductions (`ValueReduce`), tabulations (`ValueTabulate`) |
 | `SynPattern` | constructor, name, wildcard, and literal patterns |
-| `SynType`, `SynStatic`, `SynIndex`, `SynSort`, `SynBinder`, `SynRow` | types, static arguments, index terms, sorts, binders, effect rows |
+| `SynType`, `SynStatic`, `SynIndex`, `SynSort`, `SynBinder`, `SynRow` | types (tensors as `TypeTensor`, `Fin n` as `TypeFin`), static arguments, index terms, sorts, binders, effect rows |
 | `Seq[A]`, `Outcome[A]` | sequences, and a value or a refusal |
 | `Morph`, `MorphClause` | signature morphisms |
 
