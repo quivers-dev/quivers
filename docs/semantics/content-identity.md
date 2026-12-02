@@ -28,7 +28,10 @@ have equal core forms.
 
 **Static names become ordinals.** The names of type, index, and effect binders take the ordinal
 of their first occurrence. The kernel refuses a shadowed static binder within a declaration, so a
-static name denotes one binder throughout the declaration and the ordinal is unambiguous.
+static name denotes one binder throughout the declaration and the ordinal is unambiguous. A
+program entry's domain parameters are static names of the entry too: the value a program is
+applied to reaches them by position, so their spelling is not part of the entry's interface, and
+two scan cells whose parameters share a spelling share nothing.
 
 **Names the core resolves by spelling become free-name ordinals.** Site labels, program
 parameter names, plate axes, returned names, and the constructors of a user index sort are names
@@ -79,7 +82,8 @@ the core form of its structure term, under the same rules:
 
 - a name the declaration binds (a deduction's atoms, rule names, and schematic variables, a
   rule's variables, a program's parameters and the names its steps bind, the variables of an
-  encoder's or decoder's rules) is a static name and takes the ordinal of its first occurrence;
+  encoder's or decoder's rules, a syntax constructor's bound variables and the argument labels
+  their annotations name) is a static name and takes the ordinal of its first occurrence;
 - a free variable of a program is one of its data names, a free name like a program parameter of
   its entry;
 - a reference to another structure declaration is that declaration's hash, as for any reference;
@@ -219,11 +223,12 @@ renames inconsistently, or changes a constant fails the gate even when every par
 
 A fit ([`FitCache`](../api/incremental/fits.md)) is keyed by the core hash of its entry point and
 of the interpretation bindings it runs with, the digest of the source's statement hashes, the
-entry's free names (its site labels, parameter names, and returned names, which key the values of
-the stored result), the data by parameter position, the fixed sites by ordinal, the inference
-method and every option of the fit, the seeds, and the engine identity (the quivers version, the
-kernel ABI, the hash format, the torch and Python versions, and the platform). Renaming a
-computation, a family, a handler, a local, or the program itself, reordering declarations, and
+entry's free names (its site labels, the names of the parameters a run supplies by name, and
+returned names, which key the values of the stored result), the data by parameter position, the
+fixed sites by ordinal, the inference method and every option of the fit, the seeds, and the
+engine identity (the quivers version, the kernel ABI, the hash format, the torch and Python
+versions, and the platform). Renaming a computation, a family, a handler, a local, a domain
+parameter, or the program itself, reordering declarations, and
 editing comments or formatting leave the key unchanged, and the stored fit is returned exactly as
 it was saved. A fit that has no content identity (one using native family implementations, a
 programmatic runtime provider, or a method configured without a seed) is refused rather than

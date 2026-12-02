@@ -707,15 +707,21 @@ def _static_binder_names(root: QiecDatum) -> frozenset[str]:
     Returns
     -------
     frozenset[str]
-        The names of its type, index, and effect binders, and the names a
-        structure term binds. The kernel rejects a shadowed static binder
-        within a declaration, so a static name that equals one of these
-        denotes that binder; a structure term's binders scope over the whole
-        declaration.
+        The names of its type, index, and effect binders, the names a
+        structure term binds, and the names of a program entry's domain
+        parameters. The kernel rejects a shadowed static binder within a
+        declaration, so a static name that equals one of these denotes that
+        binder; a structure term's binders scope over the whole declaration.
+        A domain parameter takes the value the program is applied to by
+        position, so its name is the entry's own binder, not a label a run or
+        a composite program addresses: two entries whose domain parameters
+        share a spelling share nothing.
     """
     found: set[str] = set()
     for value in _walk(root):
         if isinstance(value, TypeBinder | IndexBinder | EffectBinder):
+            found.add(value.name)
+        elif isinstance(value, ProgramParameter) and value.role == "domain":
             found.add(value.name)
         elif isinstance(value, TermBinder) or (
             isinstance(value, TermName) and value.bound

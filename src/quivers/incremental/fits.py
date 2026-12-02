@@ -9,10 +9,11 @@ records exactly these, each as a digest:
   ([`module_hashes`][quivers.qiec.content_hash.module_hashes]), which is
   invariant under renaming, reordering, comments, and formatting, together
   with the digest of the checked interpretation bindings that accompany it;
-- the entry's **observable names**: its site labels, parameter names, and
-  returned names, which key the stored result's values. A rename of anything
-  else (a computation, a family, a handler, a local, the program itself)
-  leaves the key unchanged and reuses the stored fit;
+- the entry's **observable names**: its site labels, the names of the
+  parameters a run supplies by name, and returned names, which key the stored
+  result's values. A rename of anything else (a computation, a family, a
+  handler, a local, a domain parameter, which takes its value by position, the
+  program itself) leaves the key unchanged and reuses the stored fit;
 - the **data**, one digest per program parameter, by parameter position;
 - the **fixed sites**, one digest per conditioned site, by site ordinal;
 - the **configuration**: the inference method and every option of the fit

@@ -283,7 +283,10 @@ _ROLES: dict[str, dict[str, _Role]] = {
     "ConstructorDecl": {"name": "binder"},
     "VertexKindDecl": {"name": "binder"},
     "EdgeKindDecl": {"name": "binder"},
-    "BoundVariableDecl": {"name": "binder"},
+    # An unbound argument's label is what a bound variable's annotation
+    # names; the core addresses the argument by position.
+    "ArgumentDecl": {"label": "binder"},
+    "BoundVariableDecl": {"name": "binder", "annotation": "variable"},
     "EquationDecl": {"name": "binder"},
     "JudgmentArgumentDecl": {"name": "binder"},
     "JudgmentRuleDecl": {"name": "binder", "schematic": "binder"},

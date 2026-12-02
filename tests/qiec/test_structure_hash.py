@@ -185,6 +185,49 @@ def test_renaming_a_scanning_programs_local_alone_keeps_hashes() -> None:
     assert module_hashes(checked(renamed)).module == module_hashes(checked(SCAN)).module
 
 
+FANNED = """\
+object Val : Real 1
+
+program cell(u_t, h_prev) : Val * Val -> Val
+    let m = 0.8 * h_prev + u_t
+    let f <- sample Normal(loc=m, scale=0.5)
+    return f
+
+program back(u_t, h_prev) : Val * Val -> Val
+    let n = 0.6 * h_prev - u_t
+    let b <- sample Normal(loc=n, scale=0.5)
+    return b
+
+define both = fan(scan(cell, outputs=all), scan(back, outputs=all, reverse=true))
+
+program prog : Val -> Val
+    let pairs <- apply both
+    return pairs
+export prog
+"""
+
+FANNED_CELL = FANNED.split("\n\n")[1]
+
+
+@pytest.mark.parametrize("name", ["u_t", "h_prev"])
+def test_renaming_one_cells_domain_parameter_keeps_hashes(name: str) -> None:
+    renamed = FANNED.replace(FANNED_CELL, FANNED_CELL.replace(name, "zz"))
+    assert renamed != FANNED
+    before, after = module_hashes(checked(FANNED)), module_hashes(checked(renamed))
+    assert structure(after, "define", "both") == structure(before, "define", "both")
+    assert after.module == before.module
+
+
+def test_swapping_a_cells_domain_parameters_changes_hashes() -> None:
+    swapped = FANNED.replace(
+        FANNED_CELL, FANNED_CELL.replace("0.8 * h_prev + u_t", "0.8 * u_t + h_prev")
+    )
+    assert swapped != FANNED
+    assert (
+        module_hashes(checked(swapped)).module != module_hashes(checked(FANNED)).module
+    )
+
+
 INDEXED = """\
 index Nat = Z | S(Nat)
 
@@ -214,3 +257,33 @@ def test_a_branch_skolem_is_distinguished_by_its_identity() -> None:
     assert (
         module_hashes(checked(other)).module != module_hashes(checked(INDEXED)).module
     )
+
+
+LABELED = """\
+syntax Typed
+    sorts
+        Term : object
+        Type : object [dim=4]
+        Name : data   [dim=4, vocab=["a", "b"]]
+    constructors
+        Base  : Name -> Type
+        Const : Name -> Term
+    constructors
+        Lam : (ty : Type), (other : Type), (x : Term : ty).Term -> Term
+"""
+
+
+def test_renaming_an_argument_label_with_its_annotation_keeps_hashes() -> None:
+    renamed = LABELED.replace("(ty : Type)", "(tz : Type)").replace(
+        "Term : ty)", "Term : tz)"
+    )
+    before, after = module_hashes(checked(LABELED)), module_hashes(checked(renamed))
+    assert structure(after, "syntax", "Typed") == structure(before, "syntax", "Typed")
+    assert after.module == before.module
+
+
+def test_annotating_by_another_label_changes_hashes() -> None:
+    other = LABELED.replace("Term : ty)", "Term : other)")
+    before, after = module_hashes(checked(LABELED)), module_hashes(checked(other))
+    assert structure(after, "syntax", "Typed") != structure(before, "syntax", "Typed")
+    assert after.module != before.module
