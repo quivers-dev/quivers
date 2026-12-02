@@ -147,9 +147,10 @@ type LexiconEntry = tuple[str, LexiconPattern, LexiconLF, bool]
 #
 # * Deduction blocks read the ``semiring``, the ``axioms`` source,
 #   the ``start`` goal symbol, the ``depth`` bound, the Kleene-star
-#   ``tolerance``, the agenda ``max_iterations``, and the attached
-#   item ``signature`` / ``encoder``, and whether the weights are
-#   normalized per left-hand side (``normalize``). Native proof
+#   ``tolerance``, the agenda ``max_iterations``, the item embedding
+#   (``signature`` naming a ``syntax`` declaration, and ``encoder``),
+#   and whether the weights are normalized per left-hand side
+#   (``normalize``). Native proof
 #   queries read the optional unfolded limit ``proof_nodes``.
 # * Sequent-rule pragmas read the ``learnable`` / ``bounded`` flags
 #   and the ``parent`` composition reference.
@@ -1005,8 +1006,8 @@ class _DeductionsMixin:
             If the deduction is declared twice, an option is unknown or
             malformed, a rule fills a chart-position slot with an atom
             or a structured term, a ``parent`` names no rule, or the
-            lexicon or an attached signature or encoder does not
-            resolve.
+            lexicon, the ``syntax`` declaration its ``signature`` option
+            names, or its ``encoder`` does not resolve.
         """
         if not hasattr(self, "_deductions"):
             self._deductions = {}
@@ -1980,7 +1981,7 @@ class _DeductionsMixin:
         # this deduction. Empty if no rule declared `#[learnable]`.
         if rule_param_dicts or len(families):
             system.modules["_rule_module"] = rule_module
-        # Attach a signature / encoder pairing, if declared. The
+        # Attach the item syntax and encoder, if declared. The
         # chart-query operations (`chart.embedding(pattern)`) consult
         # this attached encoder to compute on-demand item
         # embeddings.
@@ -1994,8 +1995,8 @@ class _DeductionsMixin:
             sigs = getattr(self, "_signatures", {})
             if item_signature not in sigs:
                 raise CompileError(
-                    f"deduction {decl.name!r}: unknown item signature "
-                    f"{item_signature!r}",
+                    f"deduction {decl.name!r}: signature={item_signature} "
+                    "names no syntax declaration",
                     decl.line,
                     decl.col,
                 )
