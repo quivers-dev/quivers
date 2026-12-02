@@ -155,7 +155,8 @@ explains this convention across computations, programs, and indexed types. The
 gives an executable example and shows input errors before inference.
 
 The [end-to-end quickstart](https://quivers.dev/getting-started/quickstart/)
-shows how to pass data, fit this model, and summarize its posterior. For
+lays out a package of two modules, tests it, and fits a model to pinned data
+with a reproducible experiment. For
 regression from a dataframe, the
 [formula interface](https://quivers.dev/guides/analysis-data-and-formulas/)
 provides an alternative to writing QVR by hand.

@@ -210,18 +210,15 @@ miscolored. Native highlighting requires a QVR entry in Linguist
 
 Open a file containing this program:
 
-<!-- compile: false -->
 ```qvr
 object Item : FinSet 32
 
-program regression : Item -> Item [effects=[Sample, Score]]
+export program regression(x : Real[Fin Item]) : Item -> Item [effects=[Sample, Score]]
     let sigma <- sample HalfNormal(scale=1.0)
     let beta <- sample Normal(loc=0.0, scale=2.0)
     let mu = beta * x
     observe y : Item <- Normal(loc=mu, scale=sigma)
     return y
-
-export regression
 ```
 
 With highlighting in place, keywords (`object`, `program`,

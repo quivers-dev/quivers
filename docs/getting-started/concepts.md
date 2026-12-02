@@ -137,9 +137,10 @@ Running a program forward draws each variable after the variables it depends
 on, which is [ancestral sampling](https://en.wikipedia.org/wiki/Bayesian_network)
 [@koller2009probabilistic]. Fitting it approximates the posterior over the
 latent variables given the observed values, by variational inference or by
-Markov chain Monte Carlo. The [quickstart](quickstart.md) fits a regression,
-and [Your first model](../tutorials/qvr/01-first-model.md) works through the
-same model in detail.
+Markov chain Monte Carlo. The [quickstart](quickstart.md) fits the bias of a
+coin and compares it with the exact posterior, and
+[Your first model](../tutorials/qvr/01-first-model.md) works through a
+regression in detail.
 
 ## 5. A distribution is more than one sample
 

@@ -131,7 +131,7 @@ jobs = 2
 
 [[gate]]
 name = "documentation blocks"
-tests = ["tests/test_doc_blocks.py"]
+tests = ["tests/test_doc_blocks.py", "tests/test_getting_started.py"]
 reads = ["README.md", "docs/*"]
 everything = true
 jobs = 1
