@@ -128,6 +128,7 @@ QIEC_SURFACE: frozenset[str] = frozenset(
         "index_map_decl",
         "record_decl",
         "indexed_family_decl",
+        "pattern_synonym_decl",
         "effect_decl",
         "effect_instance_decl",
         "effect_law_decl",
