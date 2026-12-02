@@ -67,10 +67,8 @@ latent, or a learned parameter."""
 class SiteError(ValueError):
     """A site address, pattern, or stored record that does not resolve.
 
-    Parameters
-    ----------
-    message : str
-        What does not resolve, naming the address or pattern.
+    The message names the address, pattern, or record that does not
+    resolve.
     """
 
 

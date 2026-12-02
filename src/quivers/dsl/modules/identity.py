@@ -195,15 +195,15 @@ class SealedModule(ModuleIdentity):
 def module_display(identity: ModuleIdentity) -> str:
     """A module identity as people read it.
 
-    Parameters
-    ----------
-    identity : ModuleIdentity
-        The identity.
-
     A nested module extends its parent's display with its name, an
     application is ``F(A,B)`` (with ``#site`` when generative), a
     functor's parameter is ``F#W``, and a sealing is ``(M:>S)#site``; the
     rendering is injective.
+
+    Parameters
+    ----------
+    identity : ModuleIdentity
+        The identity.
 
     Returns
     -------

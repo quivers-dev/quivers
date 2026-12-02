@@ -66,10 +66,7 @@ type Entries = Scalar | tuple[Entries, ...]
 class AxisDataError(ValueError):
     """Data whose labels do not match the axes of its tensor type.
 
-    Parameters
-    ----------
-    message : str
-        What does not match, naming the axis and the coordinate.
+    The message names the axis and the coordinate that do not match.
     """
 
 

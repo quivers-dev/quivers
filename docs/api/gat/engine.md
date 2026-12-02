@@ -16,6 +16,10 @@ Composition never identifies symbols by coincidence of names. In the default
 unrelated symbols with one name are refused with both sources. The `"amalgamate"` mode also
 identifies same-name symbols.
 
+::: quivers.gat
+    options:
+      members: false
+
 ::: quivers.gat.engine
     options:
       filters:

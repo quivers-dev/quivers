@@ -585,6 +585,9 @@ class QueryEngine:
         self.namespace = namespace
         self.revision = 0
         self.log: list[QueryEvent] = []
+        """Every step the engine has taken, in order: each input set, each
+        query run, cut off, or reused, and each result loaded from the
+        store, with its key (see `QueryEvent`)."""
         self._tables: dict[str, QueryTable] = {}
         self._frames: list[list[tuple[QueryTable, str]]] = []
         self._active: list[tuple[str, str]] = []

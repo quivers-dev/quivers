@@ -234,13 +234,8 @@ class RationalTensor(torch.Tensor):
     number; its entries live in a numpy object array of fractions, and
     every operation on it is evaluated exactly or refused (see the module
     documentation). It reports ``float64`` as its dtype and the CPU as its
-    device, and it never requires a gradient.
-
-    Parameters
-    ----------
-    entries : ExactInput
-        The entries: fractions, integers, or floats read by
-        `decimal_fraction`, nested to the tensor's shape.
+    device, and it never requires a gradient. It is built from its
+    entries, ``RationalTensor(entries)``.
     """
 
     _entries: Entries
@@ -282,7 +277,8 @@ class RationalTensor(torch.Tensor):
         Parameters
         ----------
         entries : ExactInput
-            The entries.
+            The entries: fractions, integers, or floats read by
+            `decimal_fraction`, nested to the tensor's shape.
 
         Returns
         -------
