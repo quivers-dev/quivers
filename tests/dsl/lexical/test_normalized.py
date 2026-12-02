@@ -75,9 +75,15 @@ def _family(program) -> torch.nn.Parameter:
     return parameter
 
 
-def test_lazy_and_bounded_agree_before_and_after_a_step() -> None:
-    bounded = loads(GRAMMAR.replace("MODE", "bounded"))
-    lazy = loads(GRAMMAR.replace("MODE", "lazy"))
+@pytest.mark.parametrize("per_instance", [False, True])
+def test_lazy_and_bounded_agree_before_and_after_a_step(per_instance: bool) -> None:
+    grammar = GRAMMAR
+    if per_instance:
+        grammar = grammar.replace(
+            "#[learnable, instantiate=", "#[learnable, per_instance, instantiate="
+        )
+    bounded = loads(grammar.replace("MODE", "bounded"))
+    lazy = loads(grammar.replace("MODE", "lazy"))
     expected = _goals(bounded)
     assert all(value > -1e300 for value in expected), expected
     assert all(value < 0 for value in expected[1:]), expected

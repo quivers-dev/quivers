@@ -17,7 +17,11 @@ instantiated by the items the rule meets in the chart, and an instance
 enters the chart only as part of what a rule derives from it. The meaning
 is never written into a rule, so it may hold binders. A specialized rule
 reads its source rule's learned weight on the source's own bindings, so
-lazy and bounded instantiation give every derived item the same weight.
+lazy and bounded instantiation give every derived item the same weight. An
+entry that weighs each instance apart (``per_instance``) has a placeholder
+that weighs nothing, and a rule specialized to it also reads the consumed
+instance's own weight (`SpecializedWeight.entries`), the one weight the
+instance's axiom carries under bounded instantiation.
 Every item and application the run hands out is read back through the
 plan's reveal, which maps a placeholder to the instances it stands for and
 a specialized application to its source rule's.
@@ -176,17 +180,21 @@ def specialize(
         )
         for rule in rules
     ]
-    classes: dict[tuple[int, str, tuple[str, ...], bool, str], int] = {}
+    classes: dict[tuple[int, str, tuple[str, ...], bool, bool, str], int] = {}
     placeholders: dict[tuple[str, str], Instance] = {}
     names: dict[int, str] = {}
     for position, instance in enumerate(lazy):
         where = f"{owner}: lexicon entry {instance.word!r}"
         meaning = render(from_meaning(instance.meaning, owner=where))
+        # An entry that weighs each instance apart has one placeholder for
+        # all of them, which weighs nothing: the rules specialized to it
+        # read the consumed instance's weight.
         key = (
             instance.source,
             meaning,
-            instance.weights,
+            () if instance.apart else instance.weights,
             instance.learnable,
+            instance.apart,
             instance.word if per_word else "",
         )
         if key not in classes:
@@ -195,7 +203,10 @@ def specialize(
         names[position] = name
         placeholders.setdefault(
             (name, instance.word),
-            instance.with_(category=Node(head=name)),
+            instance.with_(
+                category=Node(head=name),
+                weights=() if instance.apart else instance.weights,
+            ),
         )
     # One item per placeholder and category: the words a placeholder
     # covers share its item, so a rule takes it once.

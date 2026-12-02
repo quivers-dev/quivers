@@ -810,16 +810,19 @@ def _make_shared_weight_fn(
                 base = semiring.times(base, w)
         if not semiring.log_weights:
             return semiring.times(base, semiring.unit_like((), base))
-        own = (
-            -torch.nn.functional.softplus(parameter) - cap if bounded else parameter
-        )
+        own = -torch.nn.functional.softplus(parameter) - cap if bounded else parameter
         return semiring.times(base, own)
 
     return weight_fn
 
 
 type _WeightSource = Callable[
-    [str, frozenset[str], Mapping[str, Hashable], Callable[[Hashable], Hashable] | None],
+    [
+        str,
+        frozenset[str],
+        Mapping[str, Hashable],
+        Callable[[Hashable], Hashable] | None,
+    ],
     Callable | None,
 ]
 """Builds the weight function of a rule that reads one of a deduction's rule weights."""
@@ -956,6 +959,45 @@ def _make_production_weight_fn(
         return total
 
     return weight_fn
+
+
+def _times_entry_weights(
+    weight_fn: Callable | None, factors: tuple[torch.Tensor, ...]
+) -> Callable:
+    """A rule's weight function times the weights of the instances it consumes.
+
+    Parameters
+    ----------
+    weight_fn : Callable | None
+        The rule's own weight function, or ``None`` for the product of its
+        premise weights.
+    factors : tuple[torch.Tensor, ...]
+        The consumed instances' learned log weights, which only a semiring
+        of log weights reads.
+
+    Returns
+    -------
+    Callable
+        The weight function the agenda calls with a firing's bindings, its
+        premise weights, and the semiring.
+    """
+
+    def weight(bindings, premise_weights, semiring):
+        if weight_fn is not None:
+            total = weight_fn(bindings, premise_weights, semiring)
+        elif premise_weights:
+            total = premise_weights[0]
+            for premise_weight in premise_weights[1:]:
+                total = semiring.times(total, premise_weight)
+        else:
+            total = semiring.unit_like((), torch.empty(0))
+        if not semiring.log_weights:
+            return total
+        for factor in factors:
+            total = semiring.times(total, factor)
+        return total
+
+    return weight
 
 
 def _conjunction(
@@ -1665,6 +1707,18 @@ class _DeductionsMixin:
                     rule_bounded=rule_bounded,
                     n_bounded=max(n_bounded_rules, 1),
                 )
+            if sr.weight_source is not None and sr.weight_source.entries:
+                # A rule specialized to an entry that weighs each instance
+                # apart reads the consumed instances' weights, which their
+                # placeholder does not carry.
+                weight_fn = _times_entry_weights(
+                    weight_fn,
+                    tuple(
+                        _family(family)
+                        for entry in sr.weight_source.entries
+                        for family in decl.lexicon[entry].weights
+                    ),
+                )
             if productions is not None and productions.normalize:
                 source = sr.weight_source
                 if source is not None and not source.deduction:
@@ -1900,8 +1954,7 @@ class _DeductionsMixin:
                         new_env = dict(env)
                         new_env[var_name] = canonical
                         body_norm = tuple(
-                            _normalise_binders(x, new_env, depth + 1)
-                            for x in term[2:]
+                            _normalise_binders(x, new_env, depth + 1) for x in term[2:]
                         )
                         return (head, variable_term(canonical), *body_norm)
                     name = variable_name(term)
@@ -2220,7 +2273,7 @@ class _DeductionsMixin:
             ),
             presentation=presented.presentation,
             reveal=(
-                lexical_reveal(plan, presented, analysis.entries, productions)
+                lexical_reveal(plan, presented, analysis.entries, productions, _family)
                 if plan is not None
                 else None
             ),

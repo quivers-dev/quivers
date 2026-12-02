@@ -11,6 +11,8 @@ apart, and treating per instance as shared changes a fitted weight.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
+
 import pytest
 import torch
 
@@ -20,13 +22,17 @@ from quivers.dsl.ast_nodes import (
     DeductionSignatureDecl,
     LexiconReference,
     Module,
+    SequentRule,
     Statement,
 )
 from quivers.dsl.ast_nodes.deduction_parts import WeightMode
-from quivers.dsl.compiler import CompileError, Compiler
+from quivers.dsl.compiler import Compiler
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 
 from quivers.dsl import deduction_composition
+from quivers.dsl.compiler import deductions
+from quivers.dsl.lexical import Instance, Specialization, Term, family_of_entry
+from quivers.dsl.lexical import expand as expand_module
 from quivers.dsl.modules import interpret_source
 from quivers.stochastic.agenda import DeductionSystem
 from quivers.stochastic.deduction import adam_fit_deduction
@@ -246,8 +252,8 @@ deduction G : Word -> Word [start=S, depth=3]
 """A polymorphic "and" in a lexicon module, instantiated at ``S`` and ``Bwd(S, NP)``."""
 
 
-def _lexicon_fitted(mode: WeightMode, source: str = COORDINATION) -> dict[str, float]:
-    """Every fitted weight of a coordination grammar taking its lexicon weighed."""
+def _lexicon_system(mode: WeightMode, source: str = COORDINATION) -> DeductionSystem:
+    """A coordination grammar taking its lexicon weighed, fitted to one sentence."""
     flat = interpret_source(source)
     statements: list[Statement] = []
     for statement in flat.module.statements:
@@ -260,6 +266,12 @@ def _lexicon_fitted(mode: WeightMode, source: str = COORDINATION) -> dict[str, f
     (system,) = _systems(flat.module.with_(statements=tuple(statements))).values()
     torch.manual_seed(0)
     adam_fit_deduction(system, [["john", "sleeps", "and", "snores"]], steps=30, lr=5e-2)
+    return system
+
+
+def _lexicon_fitted(mode: WeightMode, source: str = COORDINATION) -> dict[str, float]:
+    """Every fitted weight of a coordination grammar taking its lexicon weighed."""
+    system = _lexicon_system(mode, source)
     return {
         f"{owner}.{name}": float(parameter.detach())
         for owner, module in system.modules.items()
@@ -267,10 +279,26 @@ def _lexicon_fitted(mode: WeightMode, source: str = COORDINATION) -> dict[str, f
     }
 
 
+LAZY_COORDINATION = COORDINATION.replace("= and_c", "= and_c #[instantiate=lazy]")
+"""The coordination grammar with its "and" instantiated lazily."""
+
+
+def _chart(system: DeductionSystem, sentence: str) -> dict[tuple, float]:
+    """A run's items and their weights."""
+    chart = system(sentence.split())
+    return {item: float(weight.detach()) for item, weight in chart.chart.items()}
+
+
 def test_a_polymorphic_entry_learns_per_instance() -> None:
+    # Each instantiation reads the entry's family at its categories, one
+    # weight per instance: the one the sentence uses is fitted, the other
+    # is untouched.
     fitted = _lexicon_fitted("per instance")
-    instances = sorted(value for name, value in fitted.items() if "lex_weight" in name)
+    instances = sorted(
+        value for name, value in fitted.items() if "lexical__entry" in name
+    )
     assert len(instances) == 2
+    assert not any("lex_weight" in name for name in fitted)
     assert instances[0] == pytest.approx(0.0)
     assert instances[1] != pytest.approx(0.0)
 
@@ -282,8 +310,119 @@ def test_a_polymorphic_entry_shares_one_weight() -> None:
     assert shared != pytest.approx(0.0)
 
 
-def test_per_instance_weights_are_refused_on_a_lazy_entry() -> None:
-    lazy = COORDINATION.replace("= and_c", "= and_c #[instantiate=lazy]")
-    with pytest.raises(CompileError) as caught:
-        _lexicon_fitted("per instance", lazy)
-    assert "instantiate it bounded" in str(caught.value)
+SENTENCES = ("john sleeps and snores", "john sleeps and john snores", "john sleeps")
+"""Sentences coordinating at each instance of "and", and one without it."""
+
+
+def _agree(eager: DeductionSystem, lazy: DeductionSystem) -> None:
+    """Two fitted systems have the same weights and the same charts."""
+    weights = {
+        name: float(parameter.detach())
+        for name, parameter in _parameters(eager).items()
+    }
+    found = {
+        name: float(parameter.detach()) for name, parameter in _parameters(lazy).items()
+    }
+    assert found.keys() == weights.keys()
+    for name, value in weights.items():
+        assert found[name] == pytest.approx(value, abs=1e-6), name
+    for sentence in SENTENCES:
+        expected, run = _chart(eager, sentence), _chart(lazy, sentence)
+        assert run.keys() == expected.keys(), sentence
+        for item, value in expected.items():
+            assert run[item] == pytest.approx(value, abs=1e-5), (sentence, item)
+
+
+def test_per_instance_weights_on_a_lazy_entry_are_the_eager_ones() -> None:
+    # The lazy placeholder weighs nothing, and each rule specialized to it
+    # reads the consumed instance's own weight, so lazy and eager
+    # instantiation fit the same weights and give the same charts.
+    eager = _lexicon_system("per instance")
+    lazy = _lexicon_system("per instance", LAZY_COORDINATION)
+    assert sum(1 for name in _parameters(eager) if "lexical__entry" in name) == 2
+    _agree(eager, lazy)
+
+
+def test_a_placeholder_with_one_weight_is_not_the_eager_grammar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Mutation: the placeholder carries the entry's one family and the
+    # specialized rules read no instance weight, so every instance trains
+    # one weight, which the eager per-instance weights do not.
+    specialize = expand_module.specialize
+
+    def single(
+        lazy: Sequence[Instance],
+        rules: Sequence[SequentRule],
+        is_atom: Callable[[str], bool],
+        owner: str,
+        *,
+        wrap: Callable[[Term], Term] | None = None,
+        suffix: str = "lazy",
+        per_word: bool = False,
+    ) -> Specialization:
+        """The specialization with every placeholder reading its entry's family.
+
+        Parameters
+        ----------
+        lazy : Sequence[Instance]
+            The lazily instantiated instances.
+        rules : Sequence[SequentRule]
+            The rules to specialize.
+        is_atom : Callable[[str], bool]
+            Whether a name is an atom.
+        owner : str
+            The deduction, for diagnostics.
+        wrap : Callable[[Term], Term] | None
+            The wrapper of a lexical item's category, if any.
+        suffix : str
+            The specialized rules' name suffix.
+        per_word : bool
+            Whether each word has its own placeholder.
+
+        Returns
+        -------
+        Specialization
+            The specialization, its placeholders weighing one family.
+        """
+        made = specialize(
+            lazy,
+            rules,
+            is_atom,
+            owner,
+            wrap=wrap,
+            suffix=suffix,
+            per_word=per_word,
+        )
+        return made.with_(
+            placeholders=tuple(
+                p.with_(weights=(family_of_entry(p.source),), apart=False)
+                for p in made.placeholders
+            )
+        )
+
+    def ignored(
+        weight_fn: Callable | None, factors: tuple[torch.Tensor, ...]
+    ) -> Callable | None:
+        """The rule's own weight function, without the instances' weights.
+
+        Parameters
+        ----------
+        weight_fn : Callable | None
+            The rule's own weight function.
+        factors : tuple[torch.Tensor, ...]
+            The instances' weights, dropped.
+
+        Returns
+        -------
+        Callable | None
+            The rule's own weight function.
+        """
+        return weight_fn
+
+    monkeypatch.setattr(expand_module, "specialize", single)
+    monkeypatch.setattr(deductions, "_times_entry_weights", ignored)
+    eager = _lexicon_system("per instance")
+    lazy = _lexicon_system("per instance", LAZY_COORDINATION)
+    with pytest.raises(AssertionError):
+        _agree(eager, lazy)

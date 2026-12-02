@@ -39,7 +39,10 @@ $q\theta$ when each $p_i\theta \in U_d$ and $q\theta$ has depth at most $d$), to
 subterm of a member: every category a chart of the monomorphic part of the grammar holds within the bound, with positions and meanings ignored.
 
 All instances of one entry read one learned weight $\omega_w$: an instance's axiom weight is
-$\omega_w$, so a derivation using any instance contributes to the gradient of $\omega_w$.
+$\omega_w$, so a derivation using any instance contributes to the gradient of $\omega_w$. An
+entry marked `per_instance` instead has a family of weights indexed by its instantiations: the
+instance $\theta$ reads $\omega_w[\theta]$, and only derivations using $\theta$ contribute to
+its gradient.
 
 A meaning $g[X]$ is the value of the meta computation $g$ at $\tau(X\theta)$, where $\tau$ is the
 semantic type of §5, computed in the module's meta phase ([The meta phase](meta.md)).
@@ -57,7 +60,10 @@ $r_\sigma : p'_1, \dots, p'_m \vdash q\sigma$ has $p'_k = \mathrm{span}(I_k\sigm
 for $k \in P$ and $p'_k = p_k\sigma$ otherwise. Its weight is $r$'s weight on the binding
 $\beta \cup \sigma|_{\mathrm{vars}(r)}$, where $\beta$ is the specialized rule's own match, and
 so are its guard and its computed weight: $r_\sigma$ fires on $\beta$ exactly when $r$'s guard holds
-of $\beta \cup \sigma|_{\mathrm{vars}(r)}$, and multiplies in $r$'s computed weight there. A premise
+of $\beta \cup \sigma|_{\mathrm{vars}(r)}$, and multiplies in $r$'s computed weight there. The
+axiom $\mathrm{span}(i, i{+}1, \lambda_w)$ weighs $\omega_w$, which every instance reads; for a
+`per_instance` entry it weighs $1$, and $r_\sigma$ multiplies in $\omega_w[\theta_k]$ for each
+$k \in P$, the weight the axiom of $\theta_k$ carries in the bounded chart. A premise
 $p_k$ that is a bare variable, or whose category is one, unifies with every instance, so its
 specializations are $r$ at every instance. A bare variable $p_k = X$ then stands for the item
 $\mathrm{span}(I_k, J_k, C\theta)$ itself, so where a term of $r$ also holds $X$, $q\sigma$
@@ -66,7 +72,7 @@ pattern language, so such an $r$ is refused beside a lazy entry.
 
 The plan's run is read back through the *reveal* $\rho$, a map from the plan's items and
 applications to the deduction's: $\rho$ sends $\mathrm{span}(i, i{+}1, \lambda_w)$ to the items
-$\mathrm{span}(i, i{+}1, C\theta)$ of every instance $\theta$, each with the placeholder's weight,
+$\mathrm{span}(i, i{+}1, C\theta)$ of every instance $\theta$, each with the placeholder's weight (times $\omega_w[\theta]$ for a `per_instance` entry),
 and an application of $r_\sigma$ to the application of $r$ whose premise $k \in P$ is the instance
 $\theta_k$'s item. The engine applies $\rho$ to every result before it leaves the engine. Since
 $\lambda_w$ occurs in no rule but the specialized ones, $\rho$ of the lazy chart is the bounded

@@ -8,7 +8,9 @@ entry becomes one instance per assignment of category-set members to its
 variables: a variable over a finite set takes every member, and a variable
 over an infinite set takes the members the grammar attests up to the bound
 (the entry's ``bound``, else the deduction's ``depth``). Every instance of
-one entry reads one weight family, so the instances share their weight.
+one entry reads one weight family, so the instances share their weight,
+unless the entry is ``per_instance``: then each instance reads the entry's
+family at its instantiation (`family_of_instance`), a weight of its own.
 A meaning may name a category variable, which stands for its category as
 a term, and may call a meta computation on one, ``coord[X]``, which
 synthesizes the meaning from the variable's semantic type.
@@ -74,6 +76,9 @@ class Instance(dx.Model):
         Whether the instance has a learned weight of its own.
     weights
         The weight families it reads.
+    apart
+        Whether its entry weighs each instance apart (``per_instance``): its
+        weight family is the entry's family at its instantiation.
     source
         The index of the written entry it comes from.
     lazy
@@ -89,6 +94,7 @@ class Instance(dx.Model):
     meaning: LetExprNode
     learnable: bool = False
     weights: tuple[str, ...] = ()
+    apart: bool = False
     source: int = 0
     lazy: bool = False
     line: int = 0
@@ -171,6 +177,30 @@ def family_of_entry(index: int) -> str:
         ``__lexical_entry_<index>``, a hidden name no written family uses.
     """
     return f"__lexical_entry_{index}"
+
+
+def family_of_instance(index: int, assignment: Sequence[Term]) -> str:
+    """The weight family an instance of a ``per_instance`` entry reads.
+
+    The entry's family is indexed by the instantiation, as a rule schema's
+    ``#[shared = F(n)]`` is by its parameters, so each assignment of
+    categories to the entry's variables has a weight of its own, read by
+    the instance however the entry is instantiated.
+
+    Parameters
+    ----------
+    index : int
+        The entry's position in the lexicon.
+    assignment : Sequence[Term]
+        The categories its variables take, in binder order.
+
+    Returns
+    -------
+    str
+        ``__lexical_entry_<index>[c1,c2,...]``, the entry's hidden family at
+        the rendered categories.
+    """
+    return f"{family_of_entry(index)}[{','.join(render(c) for c in assignment)}]"
 
 
 def schemas(
@@ -350,14 +380,6 @@ def instances(
             schema.line,
             schema.col,
         )
-    if apart and mode == "lazy":
-        raise LexicalError(
-            f"{where}: a lazily instantiated entry puts one placeholder item in "
-            "the chart, which carries one weight for all of the entry's "
-            "instances; instantiate it bounded to give each instance its own",
-            schema.line,
-            schema.col,
-        )
     bound = _number(schema.options, "bound", where, schema.line, schema.col)
     choices: list[tuple[Term, ...]] = []
     for binder in schema.binders:
@@ -389,10 +411,13 @@ def instances(
         )
     weights: tuple[str, ...] = ()
     own = learnable
-    if shared:
+    apart = apart and learnable
+    if apart:
+        own = False
+    elif shared:
         weights = (shared,)
         own = False
-    elif schema.binders and learnable and not apart:
+    elif schema.binders and learnable:
         weights = (family_of_entry(schema.index),)
         own = False
     found: list[Instance] = []
@@ -407,7 +432,12 @@ def instances(
                     category=category,
                     meaning=meaning,
                     learnable=own,
-                    weights=weights,
+                    weights=(
+                        (family_of_instance(schema.index, assignment),)
+                        if apart
+                        else weights
+                    ),
+                    apart=apart,
                     source=schema.index,
                     lazy=mode == "lazy",
                     line=schema.line,
@@ -754,6 +784,7 @@ __all__ = [
     "Instance",
     "Schema",
     "family_of_entry",
+    "family_of_instance",
     "instances",
     "schemas",
     "synthesis_calls",

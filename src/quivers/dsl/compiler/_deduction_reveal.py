@@ -9,7 +9,9 @@ every rule-attached loss reads (`quivers.stochastic.agenda.ChartReveal`):
 
 * a span item whose category is a placeholder stands for the span item of
   each instance the placeholder stands for, with the placeholder item's
-  weight times, under ``normalize=lhs``, the instance's production weight;
+  weight times, under ``normalize=lhs``, the instance's production weight,
+  and otherwise, for an entry that weighs each instance apart, the
+  instance's own learned weight;
 * a span item whose category is wrapped stands for nothing, the lift's
   conclusion carrying the lexical item it wraps;
 * an application of a rule specialized to a placeholder is an application
@@ -61,10 +63,12 @@ class LexicalReveal(ChartReveal):
     instances : Mapping[str, Mapping[int, HeldValue]]
         Each specialized rule's instance category, in the chart
         representation, at each premise position that takes a placeholder.
-    placeholders : Mapping[HeldValue, tuple[tuple[HeldValue, tuple[ProductionKey, ...]], ...]]
+    placeholders : Mapping[HeldValue, tuple[tuple[HeldValue, tuple[ProductionKey, ...], tuple[torch.Tensor, ...]], ...]]
         Each placeholder category, in the chart representation, the
-        instance categories it stands for, and the production weights each
-        instance reads under ``normalize=lhs`` (none otherwise).
+        instance categories it stands for, the production weights each
+        instance reads under ``normalize=lhs`` (none otherwise), and the
+        learned log weights of an instance its entry weighs apart (none
+        otherwise).
     wrapper : str
         The atom wrapping lexical items, or empty.
     lift : str
@@ -81,7 +85,11 @@ class LexicalReveal(ChartReveal):
         sources: Mapping[str, str],
         instances: Mapping[str, Mapping[int, HeldValue]],
         placeholders: Mapping[
-            HeldValue, tuple[tuple[HeldValue, tuple[ProductionKey, ...]], ...]
+            HeldValue,
+            tuple[
+                tuple[HeldValue, tuple[ProductionKey, ...], tuple[torch.Tensor, ...]],
+                ...,
+            ],
         ],
         wrapper: str,
         lift: str,
@@ -140,6 +148,7 @@ class LexicalReveal(ChartReveal):
         self,
         weight: torch.Tensor,
         keys: tuple[ProductionKey, ...],
+        factors: tuple[torch.Tensor, ...],
         semiring: ChartSemiring,
     ) -> torch.Tensor:
         """A placeholder item's weight read as one of its instances'.
@@ -150,17 +159,23 @@ class LexicalReveal(ChartReveal):
             The placeholder item's weight.
         keys : tuple[ProductionKey, ...]
             The production weights the instance reads.
+        factors : tuple[torch.Tensor, ...]
+            The instance's own learned log weights, which only a semiring
+            of log weights reads.
         semiring : ChartSemiring
             The run's semiring.
 
         Returns
         -------
         torch.Tensor
-            The weight times each production weight.
+            The weight times each production weight and each factor.
         """
         for key in keys:
             assert self.productions is not None
             weight = semiring.times(weight, self.productions.weight(key))
+        if semiring.log_weights:
+            for factor in factors:
+                weight = semiring.times(weight, factor)
         return weight
 
     def _instances(
@@ -188,8 +203,11 @@ class LexicalReveal(ChartReveal):
         if held is None:
             return None
         return tuple(
-            ((*item[:3], instance, *item[4:]), self._weighted(weight, keys, semiring))
-            for instance, keys in held
+            (
+                (*item[:3], instance, *item[4:]),
+                self._weighted(weight, keys, factors, semiring),
+            )
+            for instance, keys, factors in held
         )
 
     def item(
@@ -238,7 +256,7 @@ class LexicalReveal(ChartReveal):
         held = self.placeholders.get(category) if category is not None else None
         if held is None:
             return (item,)
-        return tuple((*item[:3], instance, *item[4:]) for instance, _ in held)
+        return tuple((*item[:3], instance, *item[4:]) for instance, _, _ in held)
 
     def application(
         self,
@@ -287,6 +305,7 @@ def lexical_reveal(
     presented: DeductionPresentation,
     entries: Sequence[tuple[int, ...]],
     productions: ProductionWeights | None,
+    family: Callable[[str], torch.Tensor],
 ) -> LexicalReveal:
     """The reveal of an agenda plan, its categories in the chart representation.
 
@@ -302,6 +321,9 @@ def lexical_reveal(
     productions : ProductionWeights | None
         The plan's production weights; an instance reads its production's
         weight when they are normalized per left-hand side.
+    family : Callable[[str], torch.Tensor]
+        The learned log weight of a weight family, read for an instance
+        its entry weighs apart.
 
     Returns
     -------
@@ -336,6 +358,12 @@ def lexical_reveal(
                 (
                     spelled(category),
                     tuple(("lexicon", k) for k in entries[index]) if normalized else (),
+                    tuple(
+                        family(weights)
+                        for weights in plan.deduction.lexicon[index].weights
+                    )
+                    if name in plan.apart and not normalized
+                    else (),
                 )
                 for category, index in held
             )

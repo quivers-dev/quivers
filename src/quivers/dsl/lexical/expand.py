@@ -747,16 +747,22 @@ class _Expander:
             (wrap(p) if charted else p).entry() for p in ordinary.placeholders
         )
         consumed = {**ordinary.consumed, **lexical_wrapped.consumed}
+        # A specialized rule reads the weight of each instance it consumes
+        # whose placeholder does not carry it: every instance's production
+        # weight under normalize=lhs, and otherwise an instance its entry
+        # weighs apart.
+        apart = frozenset(names[id(i)] for i in lazy if i.apart)
         specialized = tuple(
             rule.with_(
                 weight_source=rule.weight_source.with_(
                     entries=tuple(
                         positions[(name, word, render(category))]
                         for name, word, category in consumed[rule.name]
+                        if normalized or name in apart
                     )
                 )
             )
-            if normalized and rule.weight_source is not None
+            if rule.weight_source is not None
             else rule
             for rule in (*ordinary.rules, *lexical_wrapped.rules)
         )
@@ -806,6 +812,7 @@ class _Expander:
             placeholders={
                 name: tuple(held.values()) for name, held in placeholders.items()
             },
+            apart=tuple(sorted(apart)),
             wrapper=WRAPPER if charted else "",
             lift=LIFT if charted else "",
             lexical=tuple(rule.name for rule in extra if rule.name != LIFT),

@@ -267,10 +267,12 @@ class SpecializedWeight(dx.Model):
         The forgetful map on atoms, for a base rule: every binding is read
         through it.
     entries
-        For a rule specialized to a lazily instantiated entry in a grammar
-        normalized per left-hand side, the positions in the lexicon of the
-        instances the specialization consumes, whose production weights
-        the rule also reads; empty otherwise.
+        For a rule specialized to a lazily instantiated entry, the positions
+        in the lexicon of the consumed instances whose weights the rule also
+        reads: every one in a grammar normalized per left-hand side, whose
+        production weights it reads, and otherwise those of an entry that
+        weighs each instance apart, whose weight families it reads; empty
+        otherwise.
     """
 
     rule: str

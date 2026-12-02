@@ -61,7 +61,11 @@ class AgendaPlan(dx.Model):
         Each placeholder atom, the instance categories it stands for, and
         the plan's lexicon position of each instance's entry (an entry that
         is no axiom, read under ``normalize=lhs`` as the instance's
-        production).
+        production), whose weights the instance also reads where its
+        placeholder is in ``apart``.
+    apart
+        The placeholders of entries that weigh each instance apart
+        (``per_instance``), which weigh nothing themselves.
     wrapper
         The atom wrapping lexical items for chart lexical rules, or empty.
     lift
@@ -80,6 +84,7 @@ class AgendaPlan(dx.Model):
     placeholders: Mapping[str, tuple[tuple[ObjectExpr, int], ...]] = dx.field(
         opaque=True, default_factory=dict
     )
+    apart: tuple[str, ...] = ()
     wrapper: str = ""
     lift: str = ""
     lexical: tuple[str, ...] = ()

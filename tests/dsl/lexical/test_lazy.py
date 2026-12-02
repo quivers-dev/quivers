@@ -20,6 +20,7 @@ import torch
 from quivers.dsl import loads, parse
 from quivers.dsl.lexical import LexicalError, expand_lexical
 from quivers.qiec.program_runtime import run_deduction
+from quivers.stochastic.agenda import DeductionSystem
 from tests.dsl._semiring_sources import with_semiring
 
 GRAMMAR = """object Word : FinSet 12
@@ -141,6 +142,34 @@ def test_they_still_agree_after_a_gradient_step() -> None:
     _agree(bounded, lazy)
     names = {n for n, _ in lazy.deductions["Coord"].named_parameters()}
     assert not any("lazy" in n for n in names), names
+
+
+def test_per_instance_weights_agree_after_a_gradient_step() -> None:
+    # Each instance reads its own weight, the entry's family at its
+    # instantiation; lazily, the placeholder weighs nothing and the rule
+    # specialized to an instance reads that instance's weight.
+    bounded, lazy = (
+        loads(
+            _grammar(mode).replace(
+                "#[learnable, instantiate=", "#[learnable, per_instance, instantiate="
+            )
+        )
+        for mode in ("bounded", "lazy")
+    )
+    _step(bounded)
+    _step(lazy)
+    _agree(bounded, lazy, rel=1e-6)
+    systems = lazy.deductions
+    assert isinstance(systems, dict)
+    coordination = systems["Coord"]
+    assert isinstance(coordination, DeductionSystem)
+    stepped = {
+        name: float(parameter.detach())
+        for name, parameter in coordination.named_parameters()
+        if "lexical__entry" in name
+    }
+    assert len(stepped) == 3
+    assert len(set(stepped.values())) > 1, stepped
 
 
 def test_the_reference_machine_agrees() -> None:

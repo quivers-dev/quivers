@@ -58,7 +58,8 @@ A polymorphic entry is one entry for every assignment of categories to its varia
 The instances of one entry read one learned weight, the family the entry stands for, so a
 `#[learnable]` polymorphic entry trains one weight on every use of any of its instances.
 `#[learnable, per_instance]`, or `lexicon L per instance` on the deduction taking the entry,
-gives each instance a learned weight of its own. A
+gives each instantiation a learned weight of its own, the entry's family at the categories its
+variables take, so a lazily instantiated entry reads the weight of the instance a rule meets. A
 category variable may occur in the meaning, where it stands for its category as a term.
 
 With `#[instantiate=lazy]` the entry is the same deduction as with bounded instantiation, run
@@ -158,7 +159,7 @@ A template's category may be polymorphic. Options of an entry or a template:
 | --- | --- |
 | `learnable` | the entry has a learned weight |
 | `shared = F` | the entry reads the learned weight family `F`, one weight shared by every entry and rule naming `F` |
-| `per_instance` | with `learnable`, each instance of a polymorphic entry has a learned weight of its own; refused with `shared` and with `instantiate=lazy` |
+| `per_instance` | with `learnable`, each instance of a polymorphic entry has a learned weight of its own; refused with `shared` |
 | `bound = n` | the depth bound of a polymorphic entry's attested categories |
 | `instantiate = bounded \| lazy` | how a polymorphic entry is instantiated |
 

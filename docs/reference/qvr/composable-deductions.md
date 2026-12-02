@@ -162,7 +162,7 @@ deduction Grammar : Word -> Word [start=S]
 |---|---|---|
 | (none) | unweighted | unweighted |
 | `shared` | one learned weight per rule, read by every instance of a schema | one weight across the categories the entry is instantiated at |
-| `per instance` | each instance `#[learnable]` | one weight per instance |
+| `per instance` | each instance `#[learnable]` | one weight per instantiation: the entry's family at the categories it takes, read alike under bounded and lazy instantiation |
 
 A shared rule reads the family `[S,r]`, keyed by its declaring signature and its name, which no
 written `#[shared = F]` can spell. Every weight belongs to the extending deduction's own
