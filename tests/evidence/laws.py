@@ -1140,6 +1140,26 @@ MEMBERS: dict[str, Member] = {
             best="largest",
         ),
         _row("chart/Counting", chart.COUNTING, COUNTS, COUNT_REFERENCE),
+        _row(
+            "chart/Tropical",
+            chart.TROPICAL,
+            (0.0, 1.0, 2.5, INFINITY),
+            REFERENCES["Tropical"],
+            best="smallest",
+        ),
+        _row(
+            "chart/Godel",
+            chart.GODEL,
+            UNIT_INTERVAL,
+            REFERENCES["Godel"],
+            best="largest",
+        ),
+        _row(
+            "chart/Markov",
+            chart.SUM_PRODUCT,
+            (0.0, 0.5, 1.0, 2.0),
+            REFERENCES["Markov"],
+        ),
         _row("custom/Bounded", BOUNDED, UNIT_INTERVAL, REFERENCES["Bounded"]),
         _row(
             "custom/BestDistance",
@@ -2855,6 +2875,10 @@ CLOSURE_CASES: dict[str, ClosureCases] = {
     ),
 }
 """The closure cases of every row with a closure."""
+
+CLOSURE_CASES["chart/Tropical"] = CLOSURE_CASES["core/Tropical"]
+CLOSURE_CASES["chart/Godel"] = CLOSURE_CASES["core/Godel"]
+CLOSURE_CASES["chart/Markov"] = CLOSURE_CASES["core/Markov"]
 
 
 def _matrix(
