@@ -4,6 +4,28 @@ All notable changes to the quivers library are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **QVR modules and packages.** Split code across files with imports, exports, signatures, functors, and mixins. Package manifests declare dependencies and entry points, and lockfiles record content identities.
+- **Object languages and typing judgments.** Declare syntax with binders, notation, and normalization rules. Define typing and other relations as judgments over terms. The standard library includes a lambda calculus with products and monadic types, a separate Curry-style typing judgment, and reusable CCG and Lambek grammars.
+- **Composable deductions and lexicons.** Import deduction signatures, instantiate rule schemata, and combine lexical modules. A polymorphic entry can have one learned weight across its instantiations or a separate weight for each. Deduction parameters select the semiring. Recover checked term values from chart items for use in other computations.
+- **Rows, patterns, and finite types.** Write records, variants, row polymorphic computations, first-class cases and functions, and full destructuring patterns. Use finite types as tensor axes and recover the declared axis names and canonical coordinate order from index maps.
+- **Metaprogramming and theory composition.** Generate checked declarations in the meta phase, derive type class methods, and declare theories, models, and views with explicit law obligations.
+- **Language tests and experiments.** Run QVR tests, properties, and examples through `qvr test`. Evaluate finite models over the exact rationals. Package experiments with checked data references, inference settings, seeds, and provenance.
+- **Content identity and reuse.** Hash checked declarations modulo alpha-equivalence, compile module graphs incrementally, and cache fitted models and runs by their checked declarations, inputs, and settings.
+
+### Changed
+
+- **QVR names and bindings.** Constructors are ordinary names, generated declarations use qualified names, and `export` declares the public interface. A scan or program call binds its input labels at the applying, drawing, or calling step.
+- **QVR migrations.** `qvr migrate` rewrites released syntax through the current grammar, including supported QVR fences in Markdown. It reports incomplete fragments for review and validates the transformed syntax.
+
+### Fixed
+
+- **Named tensor axes.** Read collection items along named axes in canonical order. Preserve the declared names of record axes in layouts without including display names in content hashes.
+- **Lazy lexical weights.** Retain per-instance learned weights during lazy expansion and normalization, with the same weights as bounded expansion.
+
 ## [0.72.1] - 2026-11-30
 
 ### Added
