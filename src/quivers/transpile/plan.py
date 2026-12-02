@@ -102,6 +102,7 @@ from quivers.qiec.terms import (
 from quivers.dsl.program_elaboration import GAP_CODE, LATENT_WEIGHT_HEADS
 from quivers.dsl.latent_weights import expand_latent_weights
 from quivers.dsl.ast_nodes.theories import THEORY_STATEMENT_TYPES
+from quivers.dsl.semirings import SemiringError, check_instance, declared_instances
 from quivers.dsl.theories import TheoryError, TheoryLayer
 from quivers.dsl.structure_terms import (
     module_structure_layer,
@@ -3137,7 +3138,7 @@ def checked_module(
 
 
 def _check_theory_layer(source: Module, checked: QiecModule | None) -> None:
-    """Check a module's theories, views, and models at the lowering boundary.
+    """Check a module's theories, views, models, and semiring instances at the boundary.
 
     They denote no run-time code, so every target renders the module
     without them; their checks still hold for what is transpiled.
@@ -3153,7 +3154,8 @@ def _check_theory_layer(source: Module, checked: QiecModule | None) -> None:
     ------
     QiecDiagnosticError
         With code ``qiec-theory``, at the first declaration the theory layer
-        refuses.
+        refuses, or ``qiec-semiring``, at the first semiring instance that
+        does not satisfy its theory.
     """
     layer = TheoryLayer()
     for statement in source.statements:
@@ -3171,6 +3173,25 @@ def _check_theory_layer(source: Module, checked: QiecModule | None) -> None:
             line=error.line,
             column=error.col,
         ) from error
+    for instance in declared_instances(source.statements).values():
+        theory = layer.theories.get(instance.theory)
+        try:
+            if theory is None:
+                raise SemiringError(
+                    f"semiring {instance.name!r} instantiates {instance.theory!r}, "
+                    "which is not a theory in scope",
+                    instance.line,
+                    instance.col,
+                )
+            check_instance(instance, theory)
+        except SemiringError as error:
+            raise QiecDiagnosticError(
+                error.message,
+                code="qiec-semiring",
+                file="<source>",
+                line=error.line,
+                column=error.col,
+            ) from error
 
 
 def _refuse_holes(module: QiecModule, target: str) -> None:

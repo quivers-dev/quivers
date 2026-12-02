@@ -30,6 +30,16 @@ without them.
 """
 
 
+SEMIRING_LAYER: frozenset[str] = frozenset({"semiring_decl"})
+"""Semiring instances, which every backend accepts.
+
+An instance names a shipped algebra on a kernel carrier and denotes no
+run-time code of its own: the lowering boundary checks it against its
+theory's laws, and the deductions that run in it carry its algebra in their
+handlers.
+"""
+
+
 NOTATION_LAYER: frozenset[str] = frozenset(
     {"notation_decl", "open_notation_decl", "name_spellings_decl"}
 )
@@ -105,7 +115,8 @@ def unsupported_for(target: str, module: Module, *, allow: frozenset[str]) -> No
     [`QIEC_SURFACE`][quivers.transpile.QIEC_SURFACE]
     are always admitted because the caller has already lowered and checked the
     complete QIEC submodule, and so are the `THEORY_LAYER` declarations, which
-    the lowering boundary checks and which denote no run-time code, and the
+    the lowering boundary checks and which denote no run-time code, the
+    `SEMIRING_LAYER` instances, checked there against their theories, and the
     `NOTATION_LAYER` statements, which elaborate away before the check. Renderer-level capability analysis decides which
     executable QIEC features the selected target can preserve.
 
@@ -135,7 +146,9 @@ def unsupported_for(target: str, module: Module, *, allow: frozenset[str]) -> No
     has_structural = "syntax_decl" in kinds and bool(
         kinds & {"encoder_decl", "decoder_decl", "interpretation_decl"}
     )
-    effective_allow = allow | QIEC_SURFACE | THEORY_LAYER | NOTATION_LAYER
+    effective_allow = (
+        allow | QIEC_SURFACE | THEORY_LAYER | SEMIRING_LAYER | NOTATION_LAYER
+    )
     if has_program or has_schema_parser:
         effective_allow |= CATEGORICAL_METADATA_IGNORABLE
     if has_structural:

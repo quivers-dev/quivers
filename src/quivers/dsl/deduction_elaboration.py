@@ -127,6 +127,7 @@ from quivers.dsl.compiler._options import (
     get_option_name,
 )
 from quivers.dsl.compiler._deduction_positions import (
+    BOUND_SYMBOL,
     misplaced_positions,
     position_slots,
 )
@@ -290,7 +291,7 @@ SPAN = "span"
 THREADED: tuple[str, ...] = ("axiom", "derive", "close", "inside", "converge", "run")
 #: The constructor holding a canonically numbered bound variable of a
 #: lexicon's logical forms.
-BOUND = "bound"
+BOUND = BOUND_SYMBOL
 
 type Sort = Literal["int", "item"]
 
@@ -2722,7 +2723,7 @@ class _DeductionElaboration:
                     self._note_atom(system, node.name)
                     return _Atom(name=node.name)
                 self._fail(
-                    declaration,
+                    node,
                     f"deduction {declaration.name!r}: logical form names "
                     f"{node.name!r}, which is neither an atom nor bound",
                     code="qiec-program",
@@ -2794,7 +2795,10 @@ class _DeductionElaboration:
         system : _System
             The system, whose symbol table is updated in place.
         """
-        if BOUND in system.symbols:
+        # A deduction with binders has bound-variable items in its language
+        # whether or not an entry uses one, so every deduction extending
+        # the same signature has the same item constructors.
+        if system.decl.binders or BOUND in system.symbols:
             system.symbols[BOUND] = ["int"]
         for symbol, flags in position_slots(system.decl).items():
             sorts = system.symbols.get(symbol)
@@ -3915,6 +3919,55 @@ class _Context:
             The request, answered with a ``Real``.
         """
         return self.request(self.params, "get", (REAL,), (name,), REAL, *path)
+
+    def parameter_name_of(self, system: _System, member: str) -> ParameterName:
+        """The name of one of a deduction's learned parameters.
+
+        Parameters
+        ----------
+        system : _System
+            The deduction: this one, or the base whose rule weights a
+            refinement's inherited rules read.
+        member : str
+            The parameter's path below the deduction.
+
+        Returns
+        -------
+        ParameterName
+            The name, owned by the deduction or by the deduction a ``share``
+            ties it to.
+        """
+        owner = self.elaborator.site_ties().owner(system.decl.name)
+        return ParameterName(owner=owner, member=member)
+
+    def call_computation(self, name: str, arguments: tuple[Value, ...]) -> Call:
+        """Call a computation of the module by name.
+
+        Parameters
+        ----------
+        name : str
+            The computation, declared before the deduction's bodies: a
+            derived instance, or another deduction's generated computation.
+        arguments : tuple[Value, ...]
+            The arguments.
+
+        Returns
+        -------
+        Call
+            The call.
+        """
+        signature = self.elaborator.computation_signatures[name]
+        return Call(
+            callee=signature.id,
+            name=name,
+            static_arguments=(),
+            arguments=arguments,
+            result_type=signature.result,
+            effects=signature.effects,
+            origin=self.elaborator._origin(
+                self.system.decl, (*self.path, "calls", name), "call"
+            ),
+        )
 
     def parameter_name(self, member: str) -> ParameterName:
         """The name of one of the deduction's learned parameters.
@@ -6907,12 +6960,21 @@ class _Context:
             The reads, innermost the continuation.
         """
         positions = set(self.position_variables(rule))
-        by_name = {item.source.name: item for item in self.system.rules}
         # A rule specialized to a lazily instantiated entry reads its
         # source rule's weight, on the source's bindings: its own and the
-        # ones the specialization fixed.
+        # ones the specialization fixed. A rule a refinement inherits reads
+        # its base rule's weight, on the forgetful images of its bindings,
+        # under the base's parameter names.
         specialized = rule.source.weight_source
+        source_system = (
+            self.elaborator._deductions[specialized.deduction]
+            if specialized is not None and specialized.deduction
+            else self.system
+        )
+        crossing = source_system is not self.system
+        by_name = {item.source.name: item for item in source_system.rules}
         target = by_name[specialized.rule] if specialized is not None else rule
+        forget = member_name(member_name(self.system.decl.name, "Item"), "forget")
         presented = self.system.presentation_cell[0]
         fixed: dict[str, Value] = {}
         if specialized is not None:
@@ -6959,16 +7021,34 @@ class _Context:
             value: Value = (
                 fixed[name] if name in fixed else Var(local=bindings[name])
             )
+            if not crossing:
+                return self.bind(
+                    "text",
+                    STRING,
+                    self.call(self.system.name("show"), (value,)),
+                    lambda text: render(
+                        position + 1, [*rendered, Var(local=text)], then
+                    ),
+                )
             return self.bind(
-                "text",
-                STRING,
-                self.call(self.system.name("show"), (value,)),
-                lambda text: render(position + 1, [*rendered, Var(local=text)], then),
+                "forgotten",
+                source_system.item,
+                self.call_computation(forget, (value,)),
+                lambda forgotten: self.bind(
+                    "text",
+                    STRING,
+                    self.call_computation(
+                        source_system.name("show"), (Var(local=forgotten),)
+                    ),
+                    lambda text: render(
+                        position + 1, [*rendered, Var(local=text)], then
+                    ),
+                ),
             )
 
         bounded = [
             item
-            for item in self.system.rules
+            for item in source_system.rules
             if item.bounded and (item.learnable or item.parent is not None)
         ]
         cap = math.log(len(bounded)) if len(bounded) > 1 else 0.0
@@ -6994,12 +7074,11 @@ class _Context:
             """
             if not chain.learnable:
                 return then(LiteralValue(value=0.0, type=REAL))
+            member = self.parameter_name_of(source_system, chain.weight_member)
             key: Value = (
-                self.parameter_name(chain.weight_member)
+                member
                 if chain.presented.shared is not None
-                else self.primitive(
-                    "concat", self.parameter_name(chain.weight_member), suffix
-                )
+                else self.primitive("concat", member, suffix)
             )
 
             def bounded_or_raw(raw: Local) -> Value:

@@ -18,6 +18,7 @@ import textwrap
 import pytest
 import torch
 
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.modules import interpret_source
 from quivers.continuous import Draw, Score
 from quivers.dsl.compiler import CompileError, Compiler
@@ -348,8 +349,19 @@ def test_lexicon_rejects_out_of_scope_bound_name():
             "scoped"   : S = Lam(x, App(dog_p, Var(x)))
             "unscoped" : S = App(dog_p, Var(x))
     """
-    with pytest.raises(CompileError, match="unbound variable 'x'"):
+    with pytest.raises(QiecDiagnosticError) as refused:
         Compiler(parse(textwrap.dedent(src))).compile()
+    assert refused.value.code == "qiec-program"
+    assert "logical form names 'x', which is neither an atom nor bound" in (
+        refused.value.message
+    )
+    assert (refused.value.line, refused.value.column) == (8, 40)
+    # Bound in its own scope, the same name is accepted.
+    bound = src.replace(
+        '"unscoped" : S = App(dog_p, Var(x))',
+        '"unscoped" : S = Lam(x, App(dog_p, Var(x)))',
+    )
+    Compiler(parse(textwrap.dedent(bound))).compile()
 
 
 def test_montague_nli_lambda_lfs_load():
