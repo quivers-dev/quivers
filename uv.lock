@@ -2204,6 +2204,7 @@ source = { editable = "." }
 dependencies = [
     { name = "blake3" },
     { name = "didactic" },
+    { name = "numpy" },
     { name = "panproto" },
     { name = "panproto-grammars-all" },
     { name = "pygments" },
@@ -2218,7 +2219,6 @@ data = [
 ]
 dev = [
     { name = "jsonschema" },
-    { name = "numpy" },
     { name = "pandas" },
     { name = "polars" },
     { name = "pyarrow" },
@@ -2293,7 +2293,7 @@ requires-dist = [
     { name = "narwhals", marker = "extra == 'formulas'", specifier = ">=2.21" },
     { name = "netcdf4", marker = "extra == 'diagnostics'", specifier = ">=1.7" },
     { name = "netcdf4", marker = "extra == 'formulas'", specifier = ">=1.7" },
-    { name = "numpy", marker = "extra == 'dev'" },
+    { name = "numpy" },
     { name = "numpy", marker = "extra == 'diagnostics'" },
     { name = "numpy", marker = "extra == 'formulas'" },
     { name = "pandas", marker = "extra == 'dev'" },
