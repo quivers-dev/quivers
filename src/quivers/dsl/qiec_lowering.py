@@ -2061,7 +2061,10 @@ class _Elaborator(
         self.closed_interpretations: list[ClosedInterpretationBinding] = []
         self.packed_interpretations: list[PackedBooleanInterpretationBinding] = []
         self._lambda_macros: dict[str, surface.LetExprLambda] = {}
-        self._lambda_macro_scopes: dict[int, dict[str, surface.LetExprLambda]] = {}
+        # The lambda environment and number of value bindings at each definition.
+        self._lambda_macro_scopes: dict[
+            int, tuple[dict[str, surface.LetExprLambda], int]
+        ] = {}
         # Numbers the locals a lowering introduces to share a value, so
         # each such binder is unique across the module.
         self._shared_serial = 0
@@ -7593,7 +7596,8 @@ class _Elaborator(
                 )
             return If(condition=condition, then=then, otherwise=otherwise)
         if isinstance(authored, surface.QiecPureBinding):
-            if isinstance(authored.value, surface.LetExprLambda):
+            binding_value = authored.value
+            if isinstance(binding_value, surface.LetExprLambda):
                 if authored.binder.type_expr is not None:
                     self._fail(
                         authored.binder,
@@ -7601,9 +7605,9 @@ class _Elaborator(
                         code="qiec-primitive",
                     )
                 previous = self._lambda_macros
-                key = id(authored.value)
-                self._lambda_macro_scopes[key] = previous
-                self._lambda_macros = {**previous, authored.binder.name: authored.value}
+                key = id(binding_value)
+                self._lambda_macro_scopes[key] = (previous, len(context.locals))
+                self._lambda_macros = {**previous, authored.binder.name: binding_value}
                 try:
                     return self._lower_computation(
                         authored.then,
@@ -8060,7 +8064,9 @@ class _Elaborator(
     ) -> Iterator[None]:
         """Resolve a macro body in the lambda environment of its definition."""
         previous = self._lambda_macros
-        self._lambda_macros = self._lambda_macro_scopes.get(id(function), previous)
+        captured = self._lambda_macro_scopes.get(id(function))
+        if captured is not None:
+            self._lambda_macros = captured[0]
         try:
             yield
         finally:

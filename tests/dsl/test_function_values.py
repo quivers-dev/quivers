@@ -94,6 +94,20 @@ def test_a_function_chosen_at_run_time_is_applied() -> None:
     assert _run(DYNAMIC) == pytest.approx(46.0, rel=1e-12)
 
 
+def test_a_lambda_macro_can_shadow_an_earlier_value() -> None:
+    source = """
+define make() : Real -> Real !{} =
+    let callback = 2.0
+    let callback = x -> x + 1.0
+    return callback
+
+define main() : Real !{} =
+    let f <- make()
+    f(3.0)
+"""
+    assert _run(source) == 4.0
+
+
 def test_a_named_computation_is_a_function_value() -> None:
     source = """
 define double(x : Real) : Real !{} =

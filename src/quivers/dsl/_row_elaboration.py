@@ -2699,17 +2699,22 @@ class _RowElaboration:
                 authored, scope, context, static_bindings, path, expected
             )
         if isinstance(authored, surface.LetExprVar):
-            if authored.name in self._lambda_macros:
-                macro = self._lambda_macros[authored.name]
-                return self._lower_lambda(
-                    macro,
-                    scope,
-                    context,
-                    static_bindings,
-                    path,
-                    expected,
-                    authored.name,
-                )
+            macro = self._lambda_macros.get(authored.name)
+            if macro is not None:
+                _, definition_depth = self._lambda_macro_scopes[id(macro)]
+                if not any(
+                    local.name == authored.name
+                    for local in context.locals[definition_depth:]
+                ):
+                    return self._lower_lambda(
+                        macro,
+                        scope,
+                        context,
+                        static_bindings,
+                        path,
+                        expected,
+                        authored.name,
+                    )
             if authored.name in self._case_macros:
                 return self._lower_case_value(
                     self._case_macros[authored.name],
