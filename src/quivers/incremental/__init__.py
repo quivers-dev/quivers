@@ -26,6 +26,7 @@ from quivers.incremental.fits import (
     FitKey,
     FitKind,
     KeyedDigest,
+    program_source_digest,
     value_digest,
 )
 from quivers.incremental.identity import (
@@ -137,5 +138,6 @@ __all__ = [
     "specialization_key",
     "statement_hashes",
     "statements_digest",
+    "program_source_digest",
     "value_digest",
 ]

@@ -46,6 +46,7 @@ from quivers.incremental.store import ArtifactStore
 from quivers.modeling._artifact_codec import ArtifactFactory, _Codec
 from quivers.modeling.artifact import load_fit, save_fit
 from quivers.modeling.model import InferenceMethod, Model, ModelFit
+from quivers.modeling.source import ProgramSource
 from quivers.inference import PriorMode
 from quivers.modeling.refit import SnapshotPolicy
 from quivers.qiec.content_hash import (
@@ -100,6 +101,38 @@ type FitKind = Literal["fit", "run"]
 result or an [`invoke_entry`][quivers.qiec.entries.invoke_entry] run."""
 
 
+def program_source_digest(source: ProgramSource) -> str:
+    """The digest that identifies a model's program source.
+
+    Parameters
+    ----------
+    source : ProgramSource
+        The root module and the modules it imports.
+
+    Returns
+    -------
+    str
+        The digest of each module's path with the alpha-normalized statement
+        digest of its text ([`statements_digest`][quivers.incremental.identity.statements_digest]),
+        and of the hole fillings: invariant under comments, formatting, and
+        renaming within each module, and changed by any other edit to any
+        module of the program.
+    """
+    return tagged_digest(
+        "program-source",
+        cast(
+            CoreJson,
+            {
+                "root": [source.module_path, statements_digest(source.root)],
+                "modules": [
+                    [item.path, statements_digest(item.text)] for item in source.modules
+                ],
+                "links": [[item.hole, item.module] for item in source.links],
+            },
+        ),
+    )
+
+
 class FitCacheError(ValueError):
     """A fit or run has no content identity, so it cannot be cached."""
 
@@ -132,9 +165,9 @@ class FitKey(dx.Model):
         The digest of the checked interpretation bindings the entry runs with,
         in the module's content context.
     source : str
-        For a fit, the digest of the source's alpha-normalized statement
-        hashes ([`statements_digest`][quivers.incremental.identity.statements_digest]),
-        which covers what the checked core does not record; empty for a run,
+        For a fit, the digest of the program source's modules
+        (`program_source_digest`), which covers what the checked core does
+        not record; empty for a run,
         which the reference machine executes from the checked core alone.
     names : tuple[str, ...]
         The entry's observable names, in ordinal order.
@@ -470,7 +503,7 @@ class FitCache:
             kind="fit",
             entry=entry.hash,
             companions=companions,
-            source=statements_digest(model.source),
+            source=program_source_digest(model.source),
             names=entry.names,
             data=tuple(
                 KeyedDigest(position=position, digest=digest)
@@ -809,5 +842,6 @@ __all__ = [
     "ExternalValue",
     "FitKind",
     "KeyedDigest",
+    "program_source_digest",
     "value_digest",
 ]

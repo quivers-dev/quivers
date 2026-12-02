@@ -75,7 +75,7 @@ def source_recipe(
         provenance={
             "kind": "source",
             "schema": "qvr-refit/v1",
-            "source": source,
+            "source": source.to_json(),
             "entry": entry,
             "compilation_seed": bound.compilation_seed,
             "sample_prior": sample_prior,

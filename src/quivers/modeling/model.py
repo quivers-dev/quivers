@@ -10,7 +10,8 @@ import torch
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.continuous import ContinuousSpace, MonadicProgram
-from quivers.dsl import Compiler, CompileError, Module, parse
+from quivers.dsl import Compiler, CompileError, Module, check_signature_laws
+from quivers.dsl.modules import FlatProgram
 from quivers.dsl.qiec_lowering import _lower_qvr_with_companions
 from quivers.dsl._scoped_interpretations import selected_scoped_interpretations
 from quivers.family_catalog import FamilyCatalog
@@ -65,6 +66,7 @@ from quivers.modeling._replay import (
     source_unit_log_likelihood,
 )
 from quivers.modeling.refit import RefitRecipe, SnapshotPolicy
+from quivers.modeling.source import ProgramSource
 
 # Pathfinder draws report variational provenance.
 from quivers.inference.pathfinder import draw_provenance
@@ -72,7 +74,6 @@ from quivers.inference.units import UnitLogLikelihood
 
 if TYPE_CHECKING:
     from quivers.incremental.fits import ExternalValue, FitCache
-
 
 
 def _labeled_data_tensors(
@@ -114,6 +115,7 @@ def _labeled_data_tensors(
         else:
             values[name] = value
     return values
+
 
 class ModelSchema(ValueModel):
     """The checked input contract of one QVR program.
@@ -259,12 +261,17 @@ class InferenceMethod[Result](Protocol):
 
 
 class Model:
-    """A reusable QVR source whose finite dimensions specialize at data binding.
+    """A reusable QVR program whose finite dimensions specialize at data binding.
+
+    The program is compiled from its `ProgramSource`: the root module and every
+    module it imports, interpreted as one flat program. Source text is the
+    program source of a root that imports nothing.
 
     Parameters
     ----------
-    source : str
-        QVR source, optionally declaring objects as ``FinSet _``.
+    source : str or ProgramSource
+        QVR source text, optionally declaring objects as ``FinSet _``, or a
+        program source with the modules the root imports.
     entry : str or None
         Program to select. Defaults to the first exported program, or the
         only program when none is exported.
@@ -274,14 +281,19 @@ class Model:
 
     def __init__(
         self,
-        source: str,
+        source: str | ProgramSource,
         *,
         entry: str | None = None,
         families: FamilyCatalog | None = None,
     ) -> None:
         self.families = families
-        self.source = source
-        self.syntax: Module = parse(source)
+        self.source = (
+            source
+            if isinstance(source, ProgramSource)
+            else ProgramSource.of_text(source)
+        )
+        self.flat: FlatProgram = self.source.program()
+        self.syntax: Module = self.flat.module
         names = [s.name for s in self.syntax.statements if isinstance(s, ProgramDecl)]
         if entry is None:
             exported = [
@@ -302,6 +314,8 @@ class Model:
         self.entry = entry
         artifacts = _lower_qvr_with_companions(self.syntax, families=families)
         checked = artifacts.module
+        if self.flat.laws:
+            check_signature_laws(self.flat, checked)
         self.checked_module = checked
         self._checked_source = (
             self.syntax,
@@ -330,12 +344,13 @@ class Model:
         entry: str | None = None,
         families: FamilyCatalog | None = None,
     ) -> Model:
-        """Read a QVR model from a file.
+        """Read a QVR model from a module file and the modules it imports.
 
         Parameters
         ----------
         path : str or Path
-            UTF-8 source file.
+            A ``.qvr`` or ``.qvr.md`` file; the modules it imports are found
+            below its directory.
         entry : str or None
             Program to select.
         families : FamilyCatalog or None
@@ -346,9 +361,7 @@ class Model:
         Model
             Parsed reusable model.
         """
-        return cls(
-            Path(path).read_text(encoding="utf-8"), entry=entry, families=families
-        )
+        return cls(ProgramSource.of_file(path), entry=entry, families=families)
 
     def fit[Result](
         self,

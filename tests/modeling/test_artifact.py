@@ -16,6 +16,7 @@ from quivers.inference import (
     SVI,
 )
 from quivers.modeling import (
+    ProgramSource,
     ArtifactFactory,
     MCMCMethod,
     Model,
@@ -643,10 +644,12 @@ def test_source_artifact_uses_recipe_original_source_after_public_model_mutation
 ):
     specification = Model(SOURCE)
     fitted = specification.fit(_data(), method=VariationalMethod(num_steps=0))
-    specification.source = SOURCE.replace("scale=1.0", "scale=2.0")
+    specification.source = ProgramSource.of_text(
+        SOURCE.replace("scale=1.0", "scale=2.0")
+    )
     save_fit(fitted, tmp_path / "source.pt")
     restored = load_fit(tmp_path / "source.pt")
-    assert restored.model.specification.source == SOURCE
+    assert restored.model.specification.source == ProgramSource.of_text(SOURCE)
 
 
 def test_noncanonical_live_recipe_requires_explicit_factory(tmp_path):

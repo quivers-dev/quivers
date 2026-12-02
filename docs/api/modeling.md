@@ -19,6 +19,13 @@ approximate draws. `MCMCMethod(cores=2)` runs the chains in two worker
 processes that recompile the model from its source and binding, with the
 result of the serial run ([parallel chains](inference/mcmc.md#parallel-chains)).
 
+A model is compiled from its [`ProgramSource`][quivers.modeling.source.ProgramSource]: the root
+module's text, the text of every module it imports, and the hole fillings given from outside the
+program. Source text is the program source of a root that imports nothing, and
+[`Model.from_file`][quivers.modeling.model.Model.from_file] reads a file with the modules it
+imports. A saved fit stores the program source, so it reloads without the files it was compiled
+from.
+
 An existing `ModelFit` exposes `fit.evidence(sampler)`. This applies the same
 SMC driver to the retained checked program and data, including a fit initialized
 with a variational guide. The guide and retained posterior draws do not enter
@@ -60,6 +67,8 @@ assert result.temperatures[0] == 0 and result.temperatures[-1] == 1
 ```
 
 ::: quivers.modeling.model
+
+::: quivers.modeling.source
 
 ::: quivers.modeling.methods
 
