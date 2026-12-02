@@ -205,9 +205,16 @@ rather than a value that generic code branches on. The generic module declares t
 an instance, and performs on the instance; each experiment module exports a handler for it; the
 module that runs an experiment installs that handler around the generic code
 ([effects across modules](../reference/qvr/effects-and-handlers.md#effects-across-modules)).
+The generic module `discourse` declares the sentences, the world interface and its instance, and
+the truth of a sentence:
 
-<!-- compile: false -->
+<!-- compile: file discourse.qvr -->
 ```qvr
+export family Sentence : Type
+    constructor Fact : Int -> Sentence
+    constructor Not : Sentence -> Sentence
+    constructor And : Sentence * Sentence -> Sentence
+
 export effect World
     holds : Int -> Bool
 
@@ -224,6 +231,32 @@ export define truth(s : Sentence) : Bool !{world} =
             let a <- truth(p)
             let b <- truth(q)
             return a && b
+```
+
+An experiment module exports a world model as a handler for `World`, here one in which the facts
+numbered below three hold:
+
+<!-- compile: file worlds/small.qvr -->
+```qvr
+import discourse as D
+
+export handler small for D.World : Bool -> Bool [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    holds(n : Int) resumes 1 =>
+        resume(n < 3)
+```
+
+and the module that runs the experiment installs it on the instance `world`:
+
+<!-- compile: file experiment.qvr -->
+```qvr
+import discourse as D
+import worlds.small as W
+
+export define judge(n : Int) : Bool !{} =
+    handle D.world with W.small in
+        D.truth(D.And(D.Fact(n), D.Not(D.Fact(n + 1))))
 ```
 
 Three properties make this safe and cheap.
