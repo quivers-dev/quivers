@@ -11630,6 +11630,10 @@
             "named": true
           },
           {
+            "type": "object_sequence",
+            "named": true
+          },
+          {
             "type": "object_slash",
             "named": true
           },
@@ -11861,6 +11865,36 @@
           },
           {
             "type": "object_spine",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "object_sequence",
+    "named": true,
+    "fields": {
+      "argument": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "length": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
             "named": true
           }
         ]

@@ -22,7 +22,12 @@ numeral. A slash spine ``Y |e Z ... n`` is the category ``Y`` taking the
 ``n`` arguments ``Z_1 ... Z_n`` through the slash ``e``, that is
 ``e(...e(e(Y, Z_1), Z_2)..., Z_n)``; every spine over the same sequence
 variable in one rule has the same length, so a premise and the
-conclusion share the arguments.
+conclusion share the arguments. A name sequence ``z ... n``, the first of
+an application's two arguments, folds the application to the right:
+``e(z ... n, B)`` is ``B`` at ``n = 0`` and ``e(z_1, e(z_2, ... e(z_n,
+B)))`` otherwise, so ``Lam(z ... n, App(F, G |App z ... n))`` binds the
+names the spine applies ``G`` to, the composition combinator of degree
+``n``. A sequence shares its variable's length with the rule's spines.
 
 Each instance is named ``r_v1_..._vk`` (the parameters' values in
 telescope order). The ``#[shared = F(p, ...)]`` pragma makes the rule's
@@ -46,6 +51,7 @@ from quivers.dsl.ast_nodes import (
     LetExprVar,
     ObjectEffectApply,
     ObjectExpr,
+    ObjectSequence,
     ObjectSpine,
     OptionCall,
     OptionEntry,
@@ -532,14 +538,18 @@ def _names(pattern: ObjectExpr) -> set[str]:
         return found
     if isinstance(pattern, ObjectSpine):
         return _names(pattern.head) | {pattern.slash, pattern.argument, pattern.length}
+    if isinstance(pattern, ObjectSequence):
+        return {pattern.argument, pattern.length}
     return set()
 
 
-def _spines(pattern: ObjectExpr) -> Iterator[ObjectSpine]:
-    """Every slash spine of a pattern."""
+def _spines(pattern: ObjectExpr) -> Iterator[ObjectSpine | ObjectSequence]:
+    """Every slash spine and name sequence of a pattern."""
     if isinstance(pattern, ObjectSpine):
         yield pattern
         yield from _spines(pattern.head)
+    elif isinstance(pattern, ObjectSequence):
+        yield pattern
     elif isinstance(pattern, ObjectEffectApply):
         for argument in pattern.args:
             yield from _spines(argument)
@@ -567,9 +577,10 @@ def instantiate(
     ------
     SchemaError
         If a numeral or a Boolean heads an application or stands for a
-        slash, a spine's length is no numeral, two spines over one
-        sequence variable differ in length, or a spine's variables would
-        capture a name the rule already uses.
+        slash, a spine's or a name sequence's length is no numeral, two of
+        them over one sequence variable differ in length, a name sequence
+        is not the first of an application's two arguments, or a sequence
+        variable's names would capture a name the rule already uses.
     """
     parameters = schema_parameters(rule)
     environment = {
@@ -585,7 +596,7 @@ def instantiate(
             if known != spine.length:
                 raise SchemaError(
                     f"rule schema {rule.name!r}: the sequence variable "
-                    f"{spine.argument!r} has length {known!r} in one spine and "
+                    f"{spine.argument!r} has length {known!r} in one place and "
                     f"{spine.length!r} in another",
                     spine.line,
                     spine.col,
@@ -595,8 +606,8 @@ def instantiate(
         clash = sorted(plain & set(lengths))
         if clash:
             raise SchemaError(
-                f"rule schema {rule.name!r}: {clash[0]!r} is a sequence variable of "
-                "a slash spine and cannot also be an ordinary pattern variable",
+                f"rule schema {rule.name!r}: {clash[0]!r} is a sequence variable "
+                "and cannot also be an ordinary pattern variable",
                 rule.line,
                 rule.col,
             )
@@ -620,52 +631,83 @@ def instantiate(
             )
         return value
 
+    def names_of(sequence: ObjectSpine | ObjectSequence) -> tuple[TypeName, ...]:
+        """The names ``z_1`` through ``z_n`` a sequence variable stands for."""
+        length = value_of(sequence.length, sequence.line, sequence.col)
+        if isinstance(length, bool) or not isinstance(length, int):
+            raise SchemaError(
+                f"rule schema {rule.name!r}: the length {sequence.length!r} of "
+                f"the sequence variable {sequence.argument!r} is not a natural "
+                "number",
+                sequence.line,
+                sequence.col,
+            )
+        names: list[TypeName] = []
+        for position in range(1, length + 1):
+            variable = f"{sequence.argument}_{position}"
+            if variable in used:
+                raise SchemaError(
+                    f"rule schema {rule.name!r}: the sequence variable "
+                    f"{sequence.argument!r} stands for the name {variable!r}, "
+                    "which the rule already uses; rename one of them",
+                    sequence.line,
+                    sequence.col,
+                )
+            names.append(TypeName(name=variable, line=sequence.line, col=sequence.col))
+        return tuple(names)
+
     def substitute(pattern: ObjectExpr) -> ObjectExpr:
         if isinstance(pattern, TypeName):
             if pattern.name in environment:
                 return pattern.with_(name=render_value(environment[pattern.name]))
             return pattern
         if isinstance(pattern, ObjectEffectApply):
+            head = atom(
+                pattern.effect, "the head of an application", pattern.line, pattern.col
+            )
+            for position, argument in enumerate(pattern.args):
+                if isinstance(argument, ObjectSequence) and (
+                    position != 0 or len(pattern.args) != 2
+                ):
+                    raise SchemaError(
+                        f"rule schema {rule.name!r}: the name sequence "
+                        f"`{argument.argument} ... {argument.length}` must be the "
+                        f"first of two arguments, as `{pattern.effect}("
+                        f"{argument.argument} ... {argument.length}, B)`, which "
+                        f"applies {pattern.effect!r} once per name",
+                        argument.line,
+                        argument.col,
+                    )
+            first = pattern.args[0] if pattern.args else None
+            if isinstance(first, ObjectSequence):
+                result = substitute(pattern.args[1])
+                for name in reversed(names_of(first)):
+                    result = pattern.with_(effect=head, args=(name, result))
+                return result
             return pattern.with_(
-                effect=atom(
-                    pattern.effect,
-                    "the head of an application",
-                    pattern.line,
-                    pattern.col,
-                ),
+                effect=head,
                 args=tuple(substitute(argument) for argument in pattern.args),
             )
         if isinstance(pattern, ObjectSpine):
-            length = value_of(pattern.length, pattern.line, pattern.col)
-            if isinstance(length, bool) or not isinstance(length, int):
-                raise SchemaError(
-                    f"rule schema {rule.name!r}: the spine's length {pattern.length!r} "
-                    "is not a natural number",
-                    pattern.line,
-                    pattern.col,
-                )
             slash = atom(pattern.slash, "a slash", pattern.line, pattern.col)
             result = substitute(pattern.head)
-            for position in range(1, length + 1):
-                variable = f"{pattern.argument}_{position}"
-                if variable in used:
-                    raise SchemaError(
-                        f"rule schema {rule.name!r}: the spine's argument "
-                        f"{variable!r} would be the name {variable!r} the rule "
-                        "already uses; rename one of them",
-                        pattern.line,
-                        pattern.col,
-                    )
+            for name in names_of(pattern):
                 result = ObjectEffectApply(
                     effect=slash,
-                    args=(
-                        result,
-                        TypeName(name=variable, line=pattern.line, col=pattern.col),
-                    ),
+                    args=(result, name),
                     line=pattern.line,
                     col=pattern.col,
                 )
             return result
+        if isinstance(pattern, ObjectSequence):
+            raise SchemaError(
+                f"rule schema {rule.name!r}: the name sequence "
+                f"`{pattern.argument} ... {pattern.length}` stands for several "
+                "names, so it is written only as the first argument of an "
+                "application, as `Lam(z ... n, B)`",
+                pattern.line,
+                pattern.col,
+            )
         return pattern
 
     options = tuple(

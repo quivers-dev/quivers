@@ -192,6 +192,7 @@ PINNED_ADDED: tuple[str, ...] = (
     "notation_relation",
     "notation_symbol",
     "object_features",
+    "object_sequence",
     "object_spine",
     "object_term_abstraction",
     "object_term_application",

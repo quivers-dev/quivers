@@ -103,6 +103,26 @@ class ObjectSpine(ObjectExpr):
     kind: Literal["object_spine"] = "object_spine"
 
 
+class ObjectSequence(ObjectExpr):
+    """A name sequence ``argument ... length``, an argument of an application in a rule schema.
+
+    The names ``argument_1`` through ``argument_length``, the sequence
+    variable's names as in a slash spine (`ObjectSpine`): an application whose
+    argument it is stands for one application per name, nested to the
+    right, ``e(z ... n, B)`` being ``B`` at ``n = 0`` and
+    ``e(z_1, e(z_2, ... e(z_n, B)))`` otherwise. Instantiating the schema
+    replaces the application by the nested applications it stands for, so
+    ``Lam(z ... n, B)`` binds ``n`` names, which a spine ``G |App z ... n``
+    over the same name applies ``G`` to in order.
+    """
+
+    argument: str
+    length: str
+    line: int = 0
+    col: int = 0
+    kind: Literal["object_sequence"] = "object_sequence"
+
+
 class ObjectFeatures(ObjectExpr):
     """An atom at feature values, ``NP[sg]`` or ``NP[n]``, in a refined deduction.
 
@@ -170,6 +190,7 @@ __all__ = [
     "ObjectFeatures",
     "TypeName",
     "ObjectProduct",
+    "ObjectSequence",
     "ObjectSlash",
     "ObjectSpine",
 ]

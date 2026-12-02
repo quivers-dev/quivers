@@ -213,6 +213,7 @@ from quivers.dsl.ast_nodes.objects import (
     ObjectExpr,
     ObjectProduct,
     ObjectSlash,
+    ObjectSequence,
     ObjectSpine,
     ObjectFeatures,
     TypeName,
@@ -636,6 +637,8 @@ def _emit_object_expr(t: ObjectExpr) -> str:
     if isinstance(t, ObjectSpine):
         head = _emit_object_child(t.head, _OBJECT_PREC_SLASH)
         return f"{head} |{t.slash} {t.argument} ... {t.length}"
+    if isinstance(t, ObjectSequence):
+        return f"{t.argument} ... {t.length}"
     if isinstance(t, ObjectFeatures):
         features = ", ".join(_emit_object_expr(f) for f in t.features)
         return f"{t.atom}[{features}]"

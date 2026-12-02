@@ -23,6 +23,7 @@ from quivers.dsl.ast_nodes import (
     LexiconReference,
     ObjectEffectApply,
     ObjectExpr,
+    ObjectSequence,
     ObjectSpine,
     OptionEntry,
     QiecBinder,
@@ -101,7 +102,8 @@ def walk_rule_pattern(t: _Tree, vid: str) -> ObjectExpr:
     Returns
     -------
     ObjectExpr
-        The pattern; a spine becomes an `ObjectSpine`.
+        The pattern; a spine becomes an `ObjectSpine`, and a name sequence
+        an `ObjectSequence`.
 
     Raises
     ------
@@ -119,6 +121,13 @@ def walk_rule_pattern(t: _Tree, vid: str) -> ObjectExpr:
         return ObjectSpine(
             head=walk_rule_pattern(t, head),
             slash=_required_text(t, t.field(vid, "slash"), vid, "slash"),
+            argument=_required_text(t, t.field(vid, "argument"), vid, "argument"),
+            length=_required_text(t, t.field(vid, "length"), vid, "length"),
+            line=line,
+            col=col,
+        )
+    if kind == "object_sequence":
+        return ObjectSequence(
             argument=_required_text(t, t.field(vid, "argument"), vid, "argument"),
             length=_required_text(t, t.field(vid, "length"), vid, "length"),
             line=line,

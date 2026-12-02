@@ -130,7 +130,7 @@ module.exports = grammar({
 
     _sig_args: $ => bracketedList($, '(', field('sig_args', $.identifier), ')'),
 
-    _effect_apply_args: $ => bracketedList($, '(', field('args', choice($._object_expr, $.integer)), ')'),
+    _effect_apply_args: $ => bracketedList($, '(', field('args', choice($._object_expr, $.object_sequence, $.integer)), ')'),
 
     _method_call_args: $ => parenthesizedList($, field('args', $.identifier)),
 
@@ -3632,6 +3632,18 @@ module.exports = grammar({
       '...',
       field('length', choice($.identifier, $.integer)),
     )),
+
+    /* ``z ... n``: the names ``z_1`` through ``z_n``, the first argument
+     * of a two-argument application in a rule schema, whose length ``n``
+     * is a schema parameter or a numeral. ``e(z ... n, B)`` is ``B`` at
+     * ``n = 0`` and ``e(z_1, e(z_2, ... e(z_n, B)))`` otherwise, the right
+     * fold dual to the spine's left one, so ``Lam(z ... n, B)`` binds ``n``
+     * names. */
+    object_sequence: $ => seq(
+      field('argument', $.identifier),
+      '...',
+      field('length', choice($.identifier, $.integer)),
+    ),
 
     object_effect_apply: $ => prec(PREC.object_apply, seq(
       field('effect', $.identifier),

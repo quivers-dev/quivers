@@ -240,6 +240,8 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("object_spine", "slash"),
         ("object_spine", "argument"),
         ("object_spine", "length"),
+        ("object_sequence", "argument"),
+        ("object_sequence", "length"),
         ("let_case_branch", "label"),
         ("let_injection", "label"),
         ("let_record_field", "label"),

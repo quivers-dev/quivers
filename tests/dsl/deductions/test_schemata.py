@@ -19,6 +19,7 @@ from quivers.dsl import Compiler, CompileError, parse
 from quivers.dsl.ast_nodes import DeductionDecl
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.deduction_schemata import canonical_rule, family_parameter_key
+from quivers.dsl.emit import module_to_source
 from quivers.dsl.parser import ParseError
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 
@@ -84,6 +85,33 @@ def test_a_degree_two_instance_is_the_nested_spine() -> None:
         "span(_0, _1, Fwd(Fwd(_2, _3), _4)), span(_1, _5, Bwd(_6, _2)) "
         "|- span(_0, _5, Fwd(Fwd(_6, _3), _4))"
     )
+
+
+_NAME_SEQUENCES = """\
+object Word : FinSet 8
+
+deduction Meanings : Word -> Word [start=S, depth=4, tolerance=0.0]
+    atoms S, NP, Fwd, Bwd, span, App, kim, sleeps
+    binders Lam
+    rule compose[n : Nat] : span(I, K, Fwd(X, Y), F), span(K, J, Y |Fwd Z ... n, G) |- span(I, J, X |Fwd Z ... n, Lam(z ... n, App(F, G |App z ... n)))
+    rules compose[n <= 2]
+    lexicon
+        "Kim" : NP = kim
+        "sleeps" : Bwd(S, NP) = sleeps
+"""
+
+
+def test_a_name_sequence_folds_right_and_binds_the_left_spines_names() -> None:
+    written = _NAME_SEQUENCES.replace(
+        """    rule compose[n : Nat] : span(I, K, Fwd(X, Y), F), span(K, J, Y |Fwd Z ... n, G) |- span(I, J, X |Fwd Z ... n, Lam(z ... n, App(F, G |App z ... n)))
+    rules compose[n <= 2]""",
+        """    rule compose_0 : span(I, K, Fwd(X, Y), F), span(K, J, Y, G) |- span(I, J, X, App(F, G))
+    rule compose_1 : span(I, K, Fwd(X, Y), F), span(K, J, Fwd(Y, A), G) |- span(I, J, Fwd(X, A), Lam(a, App(F, App(G, a))))
+    rule compose_2 : span(I, K, Fwd(X, Y), F), span(K, J, Fwd(Fwd(Y, A), B), G) |- span(I, J, Fwd(Fwd(X, A), B), Lam(a, Lam(b, App(F, App(App(G, a), b)))))""",
+    )
+    emitted = module_to_source(parse(_NAME_SEQUENCES))
+    assert _shapes(_deduction(emitted)) == _shapes(_deduction(written))
+    assert _shapes(_deduction(_NAME_SEQUENCES)) == _shapes(_deduction(emitted))
 
 
 def test_the_schemata_give_the_hand_written_charts() -> None:
@@ -281,7 +309,7 @@ def test_both_engines_read_a_shared_weight_by_its_family() -> None:
                 "span(K, J, Y |e Z ... n) |- span(I, J, X |e Z ... n)\n    rule backward",
                 "span(K, J, Y |e Z ... n) |- span(I, J, X |e Z ... 2)\n    rule backward",
             ),
-            "the sequence variable 'Z' has length 'n' in one spine and '2' in another",
+            "the sequence variable 'Z' has length 'n' in one place and '2' in another",
         ),
         (
             (
@@ -299,14 +327,14 @@ def test_both_engines_read_a_shared_weight_by_its_family() -> None:
                 "|- span(I, J, X |e Z ... n)\n    rule backward",
                 "|- span(I, J, Z)\n    rule backward",
             ),
-            "'Z' is a sequence variable of a slash spine",
+            "'Z' is a sequence variable and cannot also be an ordinary",
         ),
         (
             (
                 "|- span(I, J, X |e Z ... n)\n    rule backward",
                 "|- span(I, J, Fwd(X |e Z ... n, Z_1))\n    rule backward",
             ),
-            "would be the name 'Z_1' the rule already uses",
+            "stands for the name 'Z_1', which the rule already uses",
         ),
     ],
 )

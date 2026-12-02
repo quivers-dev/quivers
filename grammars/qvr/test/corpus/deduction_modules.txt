@@ -104,6 +104,90 @@ deduction signature Core deriving (Eq)
             (identifier)))))))
 
 ================================================================================
+Rule schema binding a name sequence
+================================================================================
+
+deduction signature Meanings
+    atoms S, Fwd, span, App
+    binders Lam
+    rule compose[n : Nat] : span(I, K, Fwd(X, Y), F), span(K, J, Y |Fwd Z ... n, G) |- span(I, J, X |Fwd Z ... n, Lam(z ... n, App(F, G |App z ... n)))
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (deduction_signature_decl
+    (identifier)
+    (deduction_atoms
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier))
+    (deduction_binders
+      (identifier))
+    (deduction_rule
+      (identifier)
+      (qiec_static_telescope
+        (qiec_index_binder
+          (identifier)
+          (qiec_index_sort
+            (qiec_nat_sort))))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_effect_apply
+          (identifier)
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier)))
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_spine
+          (object_atom
+            (identifier))
+          (identifier)
+          (identifier)
+          (identifier))
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_spine
+          (object_atom
+            (identifier))
+          (identifier)
+          (identifier)
+          (identifier))
+        (object_effect_apply
+          (identifier)
+          (object_sequence
+            (identifier)
+            (identifier))
+          (object_effect_apply
+            (identifier)
+            (object_atom
+              (identifier))
+            (object_spine
+              (object_atom
+                (identifier))
+              (identifier)
+              (identifier)
+              (identifier))))))))
+
+================================================================================
 Lexicon module typed against a deduction signature
 ================================================================================
 
