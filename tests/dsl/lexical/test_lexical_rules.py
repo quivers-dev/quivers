@@ -6,11 +6,15 @@ weighing its source entry times the rule's weight; in the chart, the rule
 is a weighted unary rule over lexical items. The tests pin that the two
 give the same goal weights on both engines, before and after a gradient
 step, that the rule's one learned weight receives a gradient either way,
-that a chart lexical rule never applies to a derived item, and what is
-refused.
+that a chart lexical rule never applies to a derived item, that a rule
+whose premise category is a bare variable takes the lexical items the
+compiled rule gives and no item of the chart's own, that a bounded chain of
+chart rules is the compiled chain, and what is refused.
 """
 
 from __future__ import annotations
+
+from collections import Counter
 
 import pytest
 import torch
@@ -126,13 +130,100 @@ def test_a_lexical_rule_that_changes_its_span_is_refused() -> None:
         expand_lexical(parse(source), module_name="t", file_path="t.qvr")
 
 
-def test_a_chart_lexical_rule_beside_an_unconstrained_rule_is_refused() -> None:
-    source = _grammar("chart").replace(
-        "    lexicon\n",
-        "    rule wrap : span(I, J, Y, F) |- span(I, J, Fwd(S, Y), F)\n    lexicon\n",
+def _chart(program, sentence: str) -> tuple:
+    """A run's items with their weights, derivations, axioms, and goal items.
+
+    Parameters
+    ----------
+    program : Program
+        The program.
+    sentence : str
+        The sentence.
+
+    Returns
+    -------
+    tuple
+        The chart's weights, its applications, its axiom occurrences, and
+        its goal items.
+    """
+    chart = program.deductions["Raise"](sentence.split())
+    items = {item: float(weight.detach()) for item, weight in chart.chart.items()}
+    applications = Counter(
+        (rule, tuple(premises), item)
+        for item in items
+        for _, rule, premises in chart.derivations(item)
     )
-    with pytest.raises(LexicalError, match="rule 'wrap' takes an item whose category"):
-        expand_lexical(parse(source), module_name="t", file_path="t.qvr")
+    axioms = Counter(chart._result.axiom_occurrences)
+    goals = sorted(map(repr, (item for item, _ in chart.goal_items)))
+    return items, applications, axioms, goals
+
+
+def test_an_unconstrained_rule_beside_a_chart_lexical_rule_takes_lifted_items_only() -> (
+    None
+):
+    # The wrapped lexical item is the plan's, so ``wrap`` takes the lifted
+    # copy and the raised entry alone, exactly as beside the compiled rule.
+    rule = "    rule wrap : span(I, J, Y, F) |- span(I, J, Fwd(S, Y), F)\n    lexicon\n"
+    compiled = loads(_grammar("compile").replace("    lexicon\n", rule))
+    charted = loads(_grammar("chart").replace("    lexicon\n", rule))
+    for sentence in SENTENCES:
+        expected, found = _chart(compiled, sentence), _chart(charted, sentence)
+        assert found[0].keys() == expected[0].keys(), sentence
+        for item, weight in expected[0].items():
+            assert found[0][item] == pytest.approx(weight, abs=1e-6), (sentence, item)
+        assert found[1:] == expected[1:], sentence
+        assert any(rule == "wrap" for rule, _, _ in found[1]), sentence
+        assert not any("__" in repr(item) for item in found[0]), sentence
+
+
+def _chained(mode: str) -> str:
+    """The grammar with a second lexical rule raising takes the output of, bound two.
+
+    Parameters
+    ----------
+    mode : str
+        ``compile`` or ``chart``.
+
+    Returns
+    -------
+    str
+        The source: a bare noun is a noun phrase, which raising then raises.
+    """
+    return (
+        _grammar(mode)
+        .replace(f"#[learnable, mode={mode}]", f"#[learnable, mode={mode}, bound=2]")
+        .replace(
+            "    rule fwd",
+            "    lexical rule bare : span(I, J, N, x) |- span(I, J, NP, x) "
+            f"#[mode={mode}]\n    rule fwd",
+        )
+    )
+
+
+def test_a_bounded_chain_of_chart_lexical_rules_is_the_compiled_chain() -> None:
+    compiled, charted = loads(_chained("compile")), loads(_chained("chart"))
+    sentences = ("dog sleeps", "john sees dog", "the dog sleeps")
+    # The reference machine reads the declared initial weights, so the goals
+    # are compared with it before a step moves the learned ones. Running
+    # both programs first also gives each the same rule weights to step.
+    for sentence in sentences:
+        run = run_deduction(charted.qiec, "Raise", tokens=sentence.split())
+        for program in (compiled, charted):
+            goal = program.deductions["Raise"](sentence.split()).goal_weight()
+            assert float(goal.detach()) == pytest.approx(float(run.weight), abs=1e-6)
+    _step(compiled)
+    _step(charted)
+    for sentence in sentences:
+        expected, found = _chart(compiled, sentence), _chart(charted, sentence)
+        assert found[0].keys() == expected[0].keys(), sentence
+        for item, weight in expected[0].items():
+            assert found[0][item] == pytest.approx(weight, abs=1e-6), (sentence, item)
+        assert found[1:] == expected[1:], sentence
+    # The raised bare noun is two chart applications deep: "dog" is an N,
+    # bare makes it an NP, and raise raises that.
+    raised = ("Fwd", ("atom", "S"), ("Bwd", ("atom", "S"), ("atom", "NP")))
+    items = _chart(charted, "dog sleeps")[0]
+    assert any(item[3] == raised for item in items)
 
 
 def test_an_unknown_lexical_rule_option_is_refused() -> None:

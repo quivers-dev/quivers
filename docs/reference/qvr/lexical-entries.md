@@ -56,7 +56,9 @@ A polymorphic entry is one entry for every assignment of categories to its varia
   Without either, the entry is refused, naming the set.
 
 The instances of one entry read one learned weight, the family the entry stands for, so a
-`#[learnable]` polymorphic entry trains one weight on every use of any of its instances. A
+`#[learnable]` polymorphic entry trains one weight on every use of any of its instances.
+`#[learnable, per_instance]`, or `lexicon L per instance` on the deduction taking the entry,
+gives each instance a learned weight of its own. A
 category variable may occur in the meaning, where it stands for its category as a term.
 
 With `#[instantiate=lazy]` the entry is the same deduction as with bounded instantiation, run
@@ -79,18 +81,18 @@ source rule's application to the instance it consumed. The chart, its derivation
 occurrences, and its goal items are thus those of the bounded run, and so is everything that reads
 them (a rule-attached loss, a program's result, a fold over the chart). Lazy instantiation composes
 with lexical rules in chart mode and with refinements, whose base may instantiate the entry either
-way. A specialized rule takes neither its source rule's guard nor its computed weight: the agenda
-evaluates neither, and refuses a run of a deduction with either, which the reference machine runs.
+way. A specialized rule runs its source rule's guard and computed weight on its own bindings and
+the variables the specialization fixed, as the reference machine runs them on the instance.
 
-One combination is refused, and the refusal is necessary rather than a convenience: a rule whose
-premise is a bare category variable that no other premise constrains. That premise takes every
-item, so it would take the entry's item itself, which stands for every instance at once and is
-none of them; specializing the premise instead would instantiate the entry at every category the
-variable ranges over, which is bounded instantiation. Instantiate such an entry bounded.
+A premise whose category is a variable nothing else constrains, or a premise that is a bare
+variable, unifies with every instance, so it is specialized to each: for that rule alone, lazy
+instantiation is bounded instantiation. The rule as written never takes the entry's item, which
+stands for every instance at once and is none of them: the agenda gives a rule an item of its own
+making only where the plan wrote that item into the rule.
 
 ## Semantic types and synthesized meanings
 
-<!-- compile: false -->
+<!-- compile: false, because it is a block of a deduction's body, shown outside the deduction that would hold it -->
 ```qvr
 semantics Ty
     S => T
@@ -113,7 +115,6 @@ type of the category `X` takes. The computation receives the type as a `SynValue
 constructor `E` as `ValueVar("E")`, an application `Arr(E, T)` as `ValueCall("Arr", ...)`) and
 returns the meaning as one. Generalized conjunction recurs on the type:
 
-<!-- compile: false -->
 ```qvr
 meta define conj(t : SynValue, m : SynValue, n : SynValue, depth : Int) : SynValue !{refusal} =
     case t
@@ -141,7 +142,7 @@ reported at the entry.
 
 ## Templates and shared weights
 
-<!-- compile: false -->
+<!-- compile: false, because its lines belong to a deduction's body, shown outside the deduction that would hold them -->
 ```qvr
 template noun(p) : N = Lam(x, App(p, x)) #[learnable]
 lexicon
@@ -157,6 +158,7 @@ A template's category may be polymorphic. Options of an entry or a template:
 | --- | --- |
 | `learnable` | the entry has a learned weight |
 | `shared = F` | the entry reads the learned weight family `F`, one weight shared by every entry and rule naming `F` |
+| `per_instance` | with `learnable`, each instance of a polymorphic entry has a learned weight of its own; refused with `shared` and with `instantiate=lazy` |
 | `bound = n` | the depth bound of a polymorphic entry's attested categories |
 | `instantiate = bounded \| lazy` | how a polymorphic entry is instantiated |
 
@@ -169,21 +171,24 @@ lexical rule raise : span(I, J, NP, x) |- span(I, J, Fwd(S, Bwd(S, NP)), Lift(x)
 A lexical rule derives a lexical item from a lexical item over the same span. In `compile` mode
 (the default), expansion closes the lexicon under the rule: each entry its premise matches yields
 an entry for the conclusion, and entries derived this way are closed again, up to `#[bound=n]`
-applications (one by default). In `chart` mode (`#[mode=chart]`) the rule applies once, to lexical
-items only, so it never applies to an item a rule derived. Either way a `learnable` lexical rule
-has one learned weight, the family `__lexical_rule_<r>`, which each entry it derives multiplies into
-its source entry's weight, so both modes give the same weights.
+applications (one by default). In `chart` mode (`#[mode=chart]`) the rule applies in the chart,
+to lexical items and to the items the chart's lexical rules derive from them, up to the largest
+`#[bound=n]` of the chart rules, and never to an item an ordinary rule derived. Either way a
+`learnable` lexical rule has one learned weight, the family `__lexical_rule_<r>`, which each entry
+it derives multiplies into its source entry's weight, so both modes give the same weights.
 
-Chart mode is a way of running the deduction, which is the one compile mode gives with a bound of
-one: the item family, proofs, the reference machine, and every transpile target see each entry the
-rule derives as an entry. The agenda engine instead wraps the lexicon's items as
-`__lexical_item(C)`, unwraps them with a generated rule `__lexical_lift`, and applies the lexical
-rule to a wrapped item, and it reads every run back as the deduction's before its chart leaves the
-engine: a wrapped item stands for nothing, and the conclusions of the lift and of the lexical rule
-are axiom occurrences, of the lexical item and of the entry the rule derives. A lexical rule in
-chart mode is refused beside a rule with a premise whose category is a variable nothing else
-constrains: that premise would take the wrapped items, which only a lexical rule or the lift may
-read, and no specialization can exclude them from a premise that takes every item.
+Chart mode is a way of running the deduction, which is the one compile mode gives with the same
+bound: the item family, proofs, the reference machine, and every transpile target see each entry
+the rule derives as an entry. The agenda engine instead wraps each lexical item as
+`__lexical_item(C, __lexical_level_d)`, where `d` counts the chart rule applications behind it,
+unwraps it at any level with a generated rule `__lexical_lift`, and applies one copy of each
+lexical rule per level below the bound, from a wrapped item at its level to one at the next. It
+reads every run back as the deduction's before its chart leaves the engine: a wrapped item stands
+for nothing, and the lift's conclusion is an axiom occurrence of the lexical item it unwraps, a
+written entry's or one a lexical rule derives. A premise whose category is a bare variable takes
+the lifted items and never a wrapped one. Under `normalize=lhs` an entry's weight is its own
+production's, normalized over its category's group, so a derived item's weight owes nothing to its
+source item's; there the agenda reads each derived entry as the entry it is.
 
 ## Refinements
 
@@ -261,12 +266,10 @@ transports by applying it to `Agree.Item.forget(x)`.
 | a set that contains itself with no constructor in between | membership would not be decided by shape |
 | a meaning with no typing at its category's semantic type | the semantics declare the type every meaning has |
 | `coord[X]` without `semantics` | synthesis reads the semantic type of `X` |
-| a lazy entry or a chart lexical rule beside an unconstrained bare premise | that premise would take the unexpanded item, and specializing it is bounded instantiation |
-| `#[bound=n]` on a lexical rule in chart mode | a rule in the chart applies once, to lexical items, since its conclusion is no lexical item |
-| a lexical rule in chart mode under `normalize=lhs` | the chart reads a lexical item through the lift, whose left-hand side's group is not fixed when the deduction compiles |
 | an inherited guard that builds a base item | a base item has no single refinement |
 | a lexical rule whose conclusion leaves its premise's span | a lexical item covers its word |
 | a refined rule or entry whose image is not in the base | a refinement restricts its base |
 | `NP` written bare where it has features, or `NP[v]` with `v` outside its set | features are part of the atom |
+| a rule whose premise is a bare variable `X` that a term also holds, such as `X \|- Mark(X)`, beside a lazily instantiated entry or a chart lexical rule | the agenda spells the instance item there, which would hold its positions as terms; instantiate the entry bounded or compile the lexical rule |
 
 The typing and expansion rules are stated in [Lexicons](../../semantics/lexical-entries.md).

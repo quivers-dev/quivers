@@ -30,7 +30,7 @@ does, expansion:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 import didactic.api as dx
 
@@ -63,11 +63,13 @@ from quivers.dsl.lexical.lexical_rules import (
     LIFT,
     WRAPPER,
     ReadRule,
+    chart_atoms,
     chart_lexicon,
     chart_rules,
     compile_lexical_rules,
     share_weights,
     wrap,
+    wrapped,
 )
 from quivers.dsl.ast_nodes.plans import AgendaPlan
 from quivers.dsl.lexical.refinement import (
@@ -562,18 +564,7 @@ class _Expander:
                 declaration.line,
                 declaration.col,
             )
-        all_atoms = atoms | frozenset(generated_atoms)
         normalized = _normalized(declaration)
-        if charted and normalized:
-            raise LexicalError(
-                f"{owner}: applies lexical rule {charted[0].rule.name!r} in the chart "
-                "and normalizes its weights per left-hand side; the chart reads a "
-                f"lexical item through {LIFT}, a rule whose category is a variable, "
-                "so its left-hand side's group is not fixed when the deduction "
-                "compiles; compile the lexical rule (mode=compile)",
-                charted[0].rule.line,
-                charted[0].rule.col,
-            )
         lazy_any = any(i.lazy for i in found)
         # An entry a chart lexical rule derives reads its source entry's
         # weight, and a placeholder reads the weight its instances share, so
@@ -619,22 +610,36 @@ class _Expander:
         )
         extra: tuple[SequentRule, ...] = ()
         if charted:
-            _check_charted(rules, lambda n: n in all_atoms, owner)
             extra = chart_rules(charted)
             for rule in extra:
                 sources[rule.name] = rule.name
         # The deduction a refinement is checked against: its rules with the
         # chart rules of its lexical rules, which a refinement restates or
         # inherits like rules, and every instance of its entries.
-        checked_atoms = frozenset((*plain_atoms, *((WRAPPER,) if charted else ())))
+        checked_atoms = frozenset((*plain_atoms, *chart_atoms(charted)))
         logical = plain.with_(
             atoms=tuple(checked_atoms),
             rules=(*rules, *extra),
             lexicon=tuple((wrap(i) if charted else i).entry() for i in found),
         )
+        # Normalized per left-hand side, an entry's weight is its own
+        # production's, normalized over its category's group, which holds
+        # the entries a chart lexical rule derives; a derived item's weight
+        # is thus fixed by its production and by nothing its source item's
+        # weight contributes, and its source item is an axiom of every run
+        # over its word. A chart application would only multiply the
+        # production's weight by the unit, so the agenda reads each derived
+        # entry as the entry it is, as the deduction does.
+        run_found, run_extra, run_charted = (
+            ([*found, *(instance for instance, _ in derived)], (), ())
+            if normalized
+            else (found, extra, charted)
+        )
         plan = (
-            self._plan(plain, found, rules, extra, charted, owner, normalized)
-            if charted or lazy_any
+            self._plan(
+                plain, run_found, rules, run_extra, run_charted, owner, normalized
+            )
+            if run_charted or lazy_any
             else None
         )
         if refinement is None or base is None:
@@ -710,16 +715,9 @@ class _Expander:
         -------
         AgendaPlan
             The plan and what its atoms and rules stand for.
-
-        Raises
-        ------
-        LexicalError
-            If a rule would take a placeholder or a wrapped item whole.
         """
         lazy = [i for i in found if i.lazy]
-        atoms = frozenset((*plain.atoms, *((WRAPPER,) if charted else ())))
-        if charted and lazy:
-            _check_charted(_unwrapped(charted), lambda n: n in atoms, owner)
+        atoms = frozenset((*plain.atoms, *chart_atoms(charted)))
         ordinary = specialize(
             lazy, rules, lambda n: n in atoms, owner, per_word=normalized
         )
@@ -728,7 +726,7 @@ class _Expander:
             [r for r in extra if r.name != LIFT],
             lambda n: n in atoms,
             owner,
-            wrapper=WRAPPER,
+            wrap=lambda category: wrapped(category, 0),
             suffix="lazy_lexical",
             per_word=normalized,
         )
@@ -782,7 +780,7 @@ class _Expander:
                     dict.fromkeys(
                         (
                             *plain.atoms,
-                            *((WRAPPER,) if charted else ()),
+                            *chart_atoms(charted),
                             *placeholder_atoms,
                         )
                     )
@@ -1330,57 +1328,6 @@ def _unwrapped(charted: Sequence[ReadRule]) -> tuple[SequentRule, ...]:
         )
         for r in charted
     )
-
-
-def _check_charted(
-    rules: Sequence[SequentRule], is_atom: Callable[[str], bool], owner: str
-) -> None:
-    """Refuse a rule that could take a lexical item before its lexical rules.
-
-    Parameters
-    ----------
-    rules : Sequence[SequentRule]
-        The deduction's rules.
-    is_atom : Callable[[str], bool]
-        Whether a name is an atom.
-    owner : str
-        The deduction, for diagnostics.
-
-    Raises
-    ------
-    LexicalError
-        If a premise's category is a bare variable no other premise
-        constrains.
-    """
-    for rule in rules:
-        premises = [from_object(p, is_atom, owner=owner) for p in rule.premises]
-        for index, premise in enumerate(premises):
-            if (
-                not isinstance(premise, Node)
-                or premise.head != "span"
-                or len(premise.args) < 3
-                or isinstance(premise.args[2], Node)
-            ):
-                continue
-            name = render(premise.args[2])
-            constrained = any(
-                isinstance(other, Node)
-                and len(other.args) >= 3
-                and isinstance(other.args[2], Node)
-                and name in render(other.args[2])
-                for position, other in enumerate(premises)
-                if position != index
-            )
-            if not constrained:
-                raise LexicalError(
-                    f"{owner}: rule {rule.name!r} takes an item whose category is the "
-                    f"bare variable {name} with nothing else constraining it, so it "
-                    f"would take a lexical item wrapped for the lexical rules in the "
-                    f"chart ({WRAPPER}) besides its {LIFT}ed copy; compile the lexical "
-                    "rules instead",
-                    rule.line,
-                    rule.col,
-                )
 
 
 def _normalized(declaration: DeductionDecl) -> bool:

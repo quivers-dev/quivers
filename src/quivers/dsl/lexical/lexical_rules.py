@@ -6,15 +6,19 @@ mode (the default) closes the lexicon when the deduction is expanded: each
 entry the premise matches yields a new entry, and entries derived this way
 are closed again, up to the rule's ``bound`` (one application by default).
 A rule in ``chart`` mode is a weighted unary rule over lexical items
-instead: it applies once, to the lexicon's items and to nothing a rule
-derives, so the deduction is the one compile mode gives with a bound of one.
-The deduction every reader sees has the entries it derives, each naming the
-rule (`chart_lexicon`); the agenda engine applies it in the chart (`quivers.dsl.ast_nodes.plans`), where the lexicon's items are wrapped as
-``__lexical_item(C)``, the generated rule ``__lexical_lift`` unwraps them,
-and the lexical rule takes a wrapped item to an ordinary one. Either way a
-``learnable`` lexical rule has one learned weight, the family
-``__lexical_rule_<r>``: an entry it derives multiplies it into its source
-entry's weight, and the chart rule reads it.
+instead, applied to the lexicon's items and to the items the chart rules
+derive from them, up to the largest ``bound`` of the chart rules, and to
+nothing an ordinary rule derives; so the deduction is the one compile mode
+gives with the same bound. The deduction every reader sees has the entries
+it derives, each naming the rule (`chart_lexicon`); the agenda engine
+applies it in the chart (`quivers.dsl.ast_nodes.plans`), where a lexical
+item is wrapped as ``__lexical_item(C, __lexical_level_<d>)``, ``d`` the
+number of chart rule applications that derived it, the generated rule
+``__lexical_lift`` unwraps it at any level, and the lexical rule has one
+copy per level below the bound, taking a wrapped item at its level to one
+at the next. Either way a ``learnable`` lexical rule has one learned weight,
+the family ``__lexical_rule_<r>``: an entry it derives multiplies it into
+its source entry's weight, and every copy of the chart rule reads it.
 """
 
 from __future__ import annotations
@@ -49,8 +53,79 @@ MODES = ("compile", "chart")
 WRAPPER = "__lexical_item"
 """The atom wrapping a lexical item's category when lexical rules run in the chart."""
 
+LEVEL = "__lexical_level"
+"""The prefix of the atoms counting the chart rule applications behind a lexical item."""
+
 LIFT = "__lexical_lift"
 """The generated rule that unwraps a lexical item."""
+
+
+def level(depth: int) -> str:
+    """The atom marking a lexical item a number of chart rule applications derived.
+
+    Parameters
+    ----------
+    depth : int
+        The number of applications.
+
+    Returns
+    -------
+    str
+        ``__lexical_level_<depth>``, a hidden name.
+    """
+    return f"{LEVEL}_{depth}"
+
+
+def wrapped(category: Term, depth: int) -> Term:
+    """A lexical item's category as the chart's lexical rules read it.
+
+    Parameters
+    ----------
+    category : Term
+        The category.
+    depth : int
+        The number of chart rule applications that derived the item.
+
+    Returns
+    -------
+    Term
+        ``__lexical_item(category, __lexical_level_<depth>)``.
+    """
+    return Node(head=WRAPPER, args=(category, Node(head=level(depth))), form="apply")
+
+
+def chart_depth(rules: Sequence[ReadRule]) -> int:
+    """The number of chart rule applications a lexical item may have behind it.
+
+    Parameters
+    ----------
+    rules : Sequence[ReadRule]
+        The lexical rules in ``chart`` mode.
+
+    Returns
+    -------
+    int
+        Their largest ``bound``, or zero for none.
+    """
+    return max((rule.bound for rule in rules), default=0)
+
+
+def chart_atoms(rules: Sequence[ReadRule]) -> tuple[str, ...]:
+    """The atoms the chart's lexical rules add to a deduction's plan.
+
+    Parameters
+    ----------
+    rules : Sequence[ReadRule]
+        The lexical rules in ``chart`` mode.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The wrapper and one level atom per depth, or none without rules.
+    """
+    if not rules:
+        return ()
+    return (WRAPPER, *(level(depth) for depth in range(chart_depth(rules) + 1)))
 
 
 def family_of_rule(name: str) -> str:
@@ -132,14 +207,6 @@ class ReadRule:
                         option.col or rule.col,
                     )
                 self.bound = int(value.value)
-        if self.mode == "chart" and any(o.key == "bound" for o in rule.options):
-            raise LexicalError(
-                f"{where}: a lexical rule in chart mode applies once, to lexical "
-                "items, since its conclusion is no lexical item; bound counts the "
-                "applications of a compiled lexical rule",
-                rule.line,
-                rule.col,
-            )
         self.premise = from_object(rule.premise, is_atom, owner=where)
         self.conclusion = from_object(rule.conclusion, is_atom, owner=where)
         for item in (self.premise, self.conclusion):
@@ -318,8 +385,9 @@ def chart_lexicon(
 ) -> tuple[tuple[Instance, str], ...]:
     """The entries lexical rules in chart mode derive from a lexicon.
 
-    A chart lexical rule takes a lexical item to an item no lexical rule
-    reads, so it applies once, to each entry its premise matches.
+    The chart rules close the lexicon as compiled rules do: each round
+    applies every rule to the entries the previous round derived, up to the
+    rules' largest ``bound``.
 
     Parameters
     ----------
@@ -332,15 +400,40 @@ def chart_lexicon(
     -------
     tuple[tuple[Instance, str], ...]
         Each derived entry, reading its source's weights and the rule's,
-        and the rule deriving it.
+        and the rule deriving it, chain by chain.
     """
     derived: list[tuple[Instance, str]] = []
-    for instance in found:
-        for rule in rules:
-            result = rule.apply(instance)
-            if result is not None:
-                derived.append((result, rule.rule.name))
+    frontier = list(found)
+    for _ in range(chart_depth(rules)):
+        step = [
+            (result, rule.rule.name)
+            for instance in frontier
+            for rule in rules
+            if (result := rule.apply(instance)) is not None
+        ]
+        derived.extend(step)
+        frontier = [instance for instance, _ in step]
+        if not frontier:
+            break
     return tuple(derived)
+
+
+def level_rule(name: str, depth: int) -> str:
+    """The plan's copy of a chart lexical rule taking items at one level.
+
+    Parameters
+    ----------
+    name : str
+        The lexical rule.
+    depth : int
+        The level of the items the copy takes.
+
+    Returns
+    -------
+    str
+        ``<name>__level<depth>``.
+    """
+    return f"{name}__level{depth}"
 
 
 def chart_rules(rules: Sequence[ReadRule]) -> tuple[SequentRule, ...]:
@@ -354,13 +447,15 @@ def chart_rules(rules: Sequence[ReadRule]) -> tuple[SequentRule, ...]:
     Returns
     -------
     tuple[SequentRule, ...]
-        ``__lexical_lift`` and one rule per lexical rule, its premise wrapped.
+        ``__lexical_lift``, which unwraps a lexical item at any level, and
+        one copy of each lexical rule per level below the largest bound,
+        taking a wrapped item at its level to one at the next.
     """
     forms = any(rule.forms for rule in rules)
     variables: list[Term] = [
         Variable(name="I"),
         Variable(name="J"),
-        Node(head=WRAPPER, args=(Variable(name="X"),), form="apply"),
+        Node(head=WRAPPER, args=(Variable(name="X"), Variable(name="L")), form="apply"),
     ]
     if forms:
         variables.append(Variable(name="F"))
@@ -382,37 +477,56 @@ def chart_rules(rules: Sequence[ReadRule]) -> tuple[SequentRule, ...]:
             ),
         )
     ]
-    for rule in rules:
-        premise = rule.premise
-        assert isinstance(premise, Node)
-        wrapped = premise.with_(
-            args=(
-                premise.args[0],
-                premise.args[1],
-                Node(head=WRAPPER, args=(premise.args[2],), form="apply"),
-                *premise.args[3:],
-            )
-        )
-        generated.append(
-            SequentRule(
-                name=rule.rule.name,
-                premises=(to_object(wrapped, rule.rule.line, rule.rule.col),),
-                conclusion=to_object(rule.conclusion, rule.rule.line, rule.rule.col),
-                line=rule.rule.line,
-                col=rule.rule.col,
-                options=(
-                    (
-                        OptionEntry(
-                            key="shared",
-                            value=OptionName(value=family_of_rule(rule.rule.name)),
+    for depth in range(chart_depth(rules)):
+        for rule in rules:
+            premise, conclusion = rule.premise, rule.conclusion
+            assert isinstance(premise, Node) and isinstance(conclusion, Node)
+            generated.append(
+                SequentRule(
+                    name=level_rule(rule.rule.name, depth),
+                    premises=(
+                        to_object(
+                            _at_level(premise, depth), rule.rule.line, rule.rule.col
                         ),
-                    )
-                    if rule.learnable
-                    else ()
-                ),
+                    ),
+                    conclusion=to_object(
+                        _at_level(conclusion, depth + 1), rule.rule.line, rule.rule.col
+                    ),
+                    line=rule.rule.line,
+                    col=rule.rule.col,
+                    options=(
+                        (
+                            OptionEntry(
+                                key="shared",
+                                value=OptionName(value=family_of_rule(rule.rule.name)),
+                            ),
+                        )
+                        if rule.learnable
+                        else ()
+                    ),
+                )
             )
-        )
     return tuple(generated)
+
+
+def _at_level(item: Node, depth: int) -> Node:
+    """A lexical rule's item with its category wrapped at a level.
+
+    Parameters
+    ----------
+    item : Node
+        The rule's premise or conclusion, ``span(i, j, C[, m])``.
+    depth : int
+        The level.
+
+    Returns
+    -------
+    Node
+        ``span(i, j, __lexical_item(C, __lexical_level_<depth>)[, m])``.
+    """
+    return item.with_(
+        args=(item.args[0], item.args[1], wrapped(item.args[2], depth), *item.args[3:])
+    )
 
 
 def wrap(instance: Instance) -> Instance:
@@ -426,22 +540,27 @@ def wrap(instance: Instance) -> Instance:
     Returns
     -------
     Instance
-        The entry with its category wrapped as ``__lexical_item(C)``.
+        The entry with its category wrapped at level zero,
+        ``__lexical_item(C, __lexical_level_0)``.
     """
-    return instance.with_(
-        category=Node(head=WRAPPER, args=(instance.category,), form="apply")
-    )
+    return instance.with_(category=wrapped(instance.category, 0))
 
 
 __all__ = [
+    "LEVEL",
     "LIFT",
     "MODES",
     "WRAPPER",
     "ReadRule",
+    "chart_atoms",
+    "chart_depth",
     "chart_lexicon",
     "chart_rules",
     "compile_lexical_rules",
     "family_of_rule",
+    "level",
+    "level_rule",
     "share_weights",
     "wrap",
+    "wrapped",
 ]

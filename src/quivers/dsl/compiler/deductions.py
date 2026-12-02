@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Hashable, Mapping
-from typing import Never, cast
+from typing import cast
 
 import didactic.api as dx
 import torch
@@ -17,6 +17,7 @@ from quivers.dsl.ast_nodes import (
     LexiconCategoryFixed,
     LexiconCategoryRestricted,
     LexiconCategoryWildcard,
+    ObjectExpr,
     TypeName,
 )
 from quivers.dsl.ast_nodes import (
@@ -47,6 +48,8 @@ from quivers.dsl.deduction_schemata import (
     shared_weight_key,
 )
 from quivers.dsl.compiler._deduction_positions import (
+    pattern_arguments,
+    pattern_symbol,
     position_slots,
 )
 from quivers.dsl.compiler._deduction_productions import (
@@ -82,6 +85,7 @@ from quivers.stochastic.agenda import (
     DeductionSystem,
     InferenceRule,
     Item,
+    Pattern,
     Wildcard,
     cky_agenda,
     depth_first_agenda,
@@ -101,14 +105,26 @@ from quivers.dsl.semirings.instances import (
     deduction_semiring,
 )
 from quivers.dsl.compiler._lexicon_files import load_lexicon_tsv
-from quivers.dsl.compiler._deduction_reveal import lexical_reveal
+from quivers.dsl.compiler._deduction_reveal import generated_items, lexical_reveal
+from quivers.dsl.compiler._deduction_operations import (
+    ItemValues,
+    rule_computed_weight,
+    rule_guard,
+    with_fixed,
+)
 from quivers.dsl.ast_nodes.plans import AgendaPlan
+from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import FamilyId
+from quivers.qiec.module import QiecModule
 from quivers.qiec.kinds import NAT, IndexBinder
 from quivers.qiec.rules import ComputedRuleWeight, Judgment
-from quivers.qiec.types import IndexConstructor, IndexTerm, IndexVariable
+from quivers.qiec.types import IndexConstructor, IndexLiteral, IndexTerm, IndexVariable
 from quivers.dsl.compiler._deduction_presentation import (
+    TERM_ITEM,
+    DeductionPresentation,
     DeductionPresentationError,
+    DeductionRule,
+    category_term,
     chart_category,
     deduction_guard_names,
     deduction_presentation,
@@ -174,16 +190,6 @@ _SEQUENT_RULE_OPTION_KEYS: frozenset[str] = frozenset(
     {"learnable", "parent", "bounded", "weight", "guard", SHARED_OPTION}
 )
 _LEXICON_ENTRY_OPTION_KEYS: frozenset[str] = frozenset({"learnable"})
-
-
-def _require_checked_rule_weight(*_arguments: object) -> torch.Tensor:
-    """Refuse calls through an extracted legacy inference rule."""
-    raise ValueError("computed rule weights require checked QVR execution")
-
-
-def _require_checked_rule_guards(*_arguments: object) -> Never:
-    """Refuse the legacy agenda when the presentation has checked guards."""
-    raise ValueError("rule guards require checked QVR execution")
 
 
 def _binds_over_matches(term: IndexTerm, binders: frozenset[str]) -> bool:
@@ -737,7 +743,7 @@ def _make_rule_weight_fn(
         key = _bindings_key(
             {
                 name: keyed(value)
-                for name, value in {**bindings, **fixed_bindings}.items()
+                for name, value in with_fixed(bindings, fixed_bindings).items()
                 if name not in positions
             }
         )
@@ -952,6 +958,206 @@ def _make_production_weight_fn(
     return weight_fn
 
 
+def _conjunction(
+    *conditions: Callable[[Bindings], bool] | None,
+) -> Callable[[Bindings], bool] | None:
+    """The side condition holding when each of several holds.
+
+    Parameters
+    ----------
+    *conditions : Callable[[Bindings], bool] | None
+        The conditions, ``None`` for one that always holds.
+
+    Returns
+    -------
+    Callable[[Bindings], bool] | None
+        Their conjunction, evaluated in order, or ``None`` when none is given.
+    """
+    present = tuple(condition for condition in conditions if condition is not None)
+    if not present:
+        return None
+    if len(present) == 1:
+        return present[0]
+
+    def holds(bindings: Bindings) -> bool:
+        """Whether every condition holds of a firing.
+
+        Parameters
+        ----------
+        bindings : Bindings
+            The firing's chart values.
+
+        Returns
+        -------
+        bool
+            The conjunction.
+        """
+        return all(condition(bindings) for condition in present)
+
+    return holds
+
+
+def _fixed_value(presented: DeductionPresentation, expr: ObjectExpr) -> Pattern:
+    """The chart pattern of a value a specialization fixed.
+
+    A specialization fixes a category variable to a category, and a premise
+    that is a bare variable to the item the specialized premise spells, an
+    item of the deduction's span family whose positions and meaning are
+    variables of the specialized rule.
+
+    Parameters
+    ----------
+    presented : DeductionPresentation
+        The deduction's presentation.
+    expr : ObjectExpr
+        The fixed value as written.
+
+    Returns
+    -------
+    Pattern
+        The value in the chart representation, with a `Wildcard` per
+        variable of the specialized rule.
+    """
+    symbol = pattern_symbol(expr)
+    families = [
+        family for family, decl in presented.families.items() if decl.name == symbol
+    ]
+    if not families:
+        return chart_category(presented, expr)
+    (family,) = families
+    start, end, *rest = pattern_arguments(expr)
+    positions = tuple(
+        IndexLiteral(value=int(position.name), sort=NAT)
+        if position.name.isdigit()
+        else IndexVariable(name=position.name, sort=NAT)
+        for position in (start, end)
+        if isinstance(position, TypeName)
+    )
+    assert len(positions) == 2
+    return presented.chart_pattern(
+        Judgment(
+            family=family,
+            arguments=(
+                *positions,
+                *(category_term(presented, argument) for argument in rest),
+            ),
+        )
+    )
+
+
+def _term_premises(
+    presented: DeductionPresentation, presented_rule: DeductionRule
+) -> Callable[[Bindings], bool] | None:
+    """The side condition that a term premise written as a variable takes a term.
+
+    A bare variable item ranges over the term form and the forms whose head
+    holds positions, one presented rule per form. At the term form the
+    premise's chart pattern is the variable alone, which would match an
+    item of a positioned form as well, so that firing would be the
+    positioned instance's firing a second time. The condition keeps the
+    term instance to terms: a value spelled with a positioned form's head
+    is that form's item, since such a head is no term constructor.
+
+    Parameters
+    ----------
+    presented : DeductionPresentation
+        The deduction's presentation.
+    presented_rule : DeductionRule
+        The presented rule.
+
+    Returns
+    -------
+    Callable[[Bindings], bool] | None
+        The condition, or ``None`` when no premise is a term variable or
+        the deduction has no positioned form.
+    """
+    names = tuple(
+        pattern.name
+        for premise in presented_rule.rule.premises
+        if presented.families[premise.judgment.family].name == TERM_ITEM
+        and isinstance(pattern := presented.chart_pattern(premise.judgment), Wildcard)
+    )
+    heads = frozenset(
+        presented.forms[decl.name].text if decl.name in presented.forms else decl.name
+        for decl in presented.families.values()
+        if decl.name != TERM_ITEM
+    )
+    if not names or not heads:
+        return None
+
+    def holds(bindings: Bindings) -> bool:
+        """Whether each term variable premise took a term.
+
+        Parameters
+        ----------
+        bindings : Bindings
+            The firing's chart values.
+
+        Returns
+        -------
+        bool
+            Whether no such premise took a positioned form's item.
+        """
+        return not any(
+            isinstance(value := bindings[name], tuple)
+            and bool(value)
+            and value[0] in heads
+            for name in names
+        )
+
+    return holds
+
+
+def _judgment_forms(presented_rule: DeductionRule) -> tuple[FamilyId, ...]:
+    """The judgment forms of a presented rule's premises and conclusion.
+
+    A rule whose premise or conclusion is a bare variable is presented as
+    one instance per form the variable takes; a rule specialized from it
+    has the forms of exactly one of them.
+
+    Parameters
+    ----------
+    presented_rule : DeductionRule
+        The presented rule.
+
+    Returns
+    -------
+    tuple[FamilyId, ...]
+        The premises' forms in order, then the conclusion's.
+    """
+    rule = presented_rule.rule
+    return (
+        *(premise.judgment.family for premise in rule.premises),
+        rule.conclusion.family,
+    )
+
+
+def _item_declarations(
+    module: QiecModule, deduction: str
+) -> tuple[FamilyDecl, tuple[ConstructorDecl, ...]] | None:
+    """A deduction's checked item family and its constructors.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    deduction : str
+        The deduction.
+
+    Returns
+    -------
+    tuple[FamilyDecl, tuple[ConstructorDecl, ...]] | None
+        The family ``<D>.Item`` and its constructors in family order, or
+        ``None`` when the module declares none.
+    """
+    family_id = FamilyId.derive(module.module, "family", member_name(deduction, "Item"))
+    family = next((item for item in module.families if item.id == family_id), None)
+    if family is None:
+        return None
+    constructors = {item.id: item for item in module.constructors}
+    return family, tuple(constructors[identity] for identity in family.constructors)
+
+
 class _DeductionsMixin:
     """Mixin: deduction-block compilation methods.
 
@@ -1083,26 +1289,48 @@ class _DeductionsMixin:
             if module is not None
             else None
         )
-        item_declarations = None
-        if module is not None:
-            family_id = FamilyId.derive(
-                module.module, "family", member_name(decl.name, "Item")
-            )
-            family = next(
-                (item for item in module.families if item.id == family_id), None
-            )
-            if family is not None:
-                constructors = {item.id: item for item in module.constructors}
-                item_declarations = (
-                    family,
-                    tuple(constructors[identity] for identity in family.constructors),
-                )
+        item_declarations = (
+            _item_declarations(module, decl.name) if module is not None else None
+        )
         try:
             presented = deduction_presentation(
                 decl, guards, item_declarations=item_declarations
             )
         except DeductionPresentationError as refusal:
             raise CompileError(str(refusal), refusal.line, refusal.col) from refusal
+        # A rule's computed weight is a checked computation of the module,
+        # which the agenda evaluates on each firing's bindings.
+        computed_weights = {
+            item.rule.weight.operation
+            for item in presented.rules
+            if isinstance(item.rule.weight, ComputedRuleWeight)
+        }
+        if computed_weights and module is None:
+            module = cast(_ProgramsMixin, self).qiec_module
+            if module is None:
+                raise CompileError(
+                    f"deduction {decl.name!r}: a computed rule weight is a "
+                    "computation of the checked module, and the source has none",
+                    decl.line,
+                    decl.col,
+                )
+            item_declarations = _item_declarations(module, decl.name)
+        operations = (
+            {
+                item.name: item
+                for item in module.computations
+                if item.name in computed_weights
+            }
+            if module is not None and computed_weights
+            else {}
+        )
+        item_values = (
+            ItemValues(*item_declarations) if item_declarations is not None else None
+        )
+        presented_by_name: dict[str, list[DeductionRule]] = {}
+        for item in presented.rules:
+            presented_by_name.setdefault(item.source.name, []).append(item)
+        generated = generated_items(plan, presented) if plan is not None else None
         _uses_lf = presented.uses_forms
 
         # A deduction's span items are those its lexicon builds and its
@@ -1361,8 +1589,36 @@ class _DeductionsMixin:
             rule_positions[sr.name] = (
                 rule_positions.get(sr.name, frozenset()) | positions
             )
-            if isinstance(presented_rule.rule.weight, ComputedRuleWeight):
-                weight_fn = _require_checked_rule_weight
+            # A rule the plan specializes to a lazily instantiated entry
+            # stands for its source rule with the variables the
+            # specialization fixed, so it runs the source rule's guard and
+            # computed weight on its own bindings and the fixed ones.
+            source_rule = plan.sources.get(sr.name) if plan is not None else None
+            operated = presented_rule
+            if source_rule is not None:
+                (operated,) = [
+                    candidate
+                    for candidate in presented_by_name[source_rule]
+                    if _judgment_forms(candidate) == _judgment_forms(presented_rule)
+                ]
+            fixed_values: dict[str, Pattern] = (
+                {
+                    binding.name: _fixed_value(presented, binding.value)
+                    for binding in sr.weight_source.bindings
+                }
+                if sr.weight_source is not None
+                else {}
+            )
+            if isinstance(operated.rule.weight, ComputedRuleWeight):
+                assert module is not None and item_values is not None
+                weight_fn = rule_computed_weight(
+                    presented,
+                    operated.rule,
+                    operations[operated.rule.weight.operation],
+                    module,
+                    item_values,
+                    fixed_values,
+                )
             elif sr.weight_source is not None:
                 # A rule specialized to a lazily instantiated entry reads
                 # its source rule's weight on the source's own bindings:
@@ -1370,10 +1626,7 @@ class _DeductionsMixin:
                 # A rule a refinement inherits reads its base rule's weight
                 # on the forgetful images of its bindings, from the base's
                 # parameters.
-                fixed = {
-                    binding.name: chart_category(presented, binding.value)
-                    for binding in sr.weight_source.bindings
-                }
+                fixed = fixed_values
                 if sr.weight_source.deduction:
                     weight_fn = _make_transported_weight_fn(
                         sources=self._rule_weight_sources,
@@ -1382,8 +1635,7 @@ class _DeductionsMixin:
                         positions=positions,
                         fixed=fixed,
                         images={
-                            image.atom: image.image
-                            for image in sr.weight_source.images
+                            image.atom: image.image for image in sr.weight_source.images
                         },
                     )
                 else:
@@ -1443,10 +1695,18 @@ class _DeductionsMixin:
                     premises=premises,
                     conclusion=conclusion,
                     weight_fn=weight_fn,
-                    side_condition=(
-                        _require_checked_rule_guards
-                        if presented_rule.rule.side_condition is not None
-                        else None
+                    side_condition=_conjunction(
+                        _term_premises(presented, presented_rule),
+                        (
+                            generated.exclusion(sr.name, premises)
+                            if generated is not None
+                            else None
+                        ),
+                        (
+                            rule_guard(presented, operated.rule, fixed_values)
+                            if operated.rule.side_condition is not None
+                            else None
+                        ),
                     ),
                     canonical=_canonical_conclusion(
                         presented_rule.rule.conclusion, frozenset(decl.binders)
@@ -1945,11 +2205,7 @@ class _DeductionsMixin:
             name=decl.name,
             rules=tuple(inference_rules),
             semiring=semiring,
-            axiom_injector=(
-                _require_checked_rule_guards
-                if presented.presentation.conditions
-                else axiom_injector
-            ),
+            axiom_injector=axiom_injector,
             goal=_goal,
             goal_extent=goal_extent,
             agenda_factory=agenda_factory,

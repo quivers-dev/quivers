@@ -6,9 +6,11 @@ tied across the groups its instances join. A lazily instantiated entry's
 instances are productions too, though no axioms: a rule specialized to the
 placeholder reads its source rule's production and the consumed
 instance's, so lazy and bounded instantiation give every sentence the same
-goal weight. A refinement's inherited rule is a production of the
-refinement whose free log-weight is its base rule's. The tests pin these
-on both engines, before and after a gradient step.
+goal weight. An entry a chart lexical rule derives is a production of its
+category too, so the chart and the compiled lexicon agree. A refinement's
+inherited rule is a production of the refinement whose free log-weight is
+its base rule's. The tests pin these on both engines, before and after a
+gradient step.
 """
 
 from __future__ import annotations
@@ -105,6 +107,53 @@ def test_the_reference_machine_agrees(mode: str) -> None:
         for s in SENTENCES
     ]
     assert found == pytest.approx(expected, abs=1e-6)
+
+
+def _predicative(mode: str, rule: str) -> str:
+    """The grammar with a lexical rule making a verb phrase a predicate.
+
+    Parameters
+    ----------
+    mode : str
+        ``bounded`` or ``lazy``, for "and".
+    rule : str
+        ``compile`` or ``chart``, for the lexical rule.
+
+    Returns
+    -------
+    str
+        The source.
+    """
+    return GRAMMAR.replace("MODE", mode).replace(
+        "    lexicon\n",
+        "    rule s_pred : span(I, K, NP), span(K, J, Bwd(S, NP)) |- span(I, J, S) "
+        "#[learnable]\n"
+        "    lexical rule pred : span(I, J, VP) |- span(I, J, Bwd(S, NP)) "
+        f"#[learnable, mode={rule}, bound=2]\n    lexicon\n",
+    )
+
+
+def test_a_chart_lexical_rule_reads_the_derived_entries_productions() -> None:
+    # Normalized, a derived entry weighs its own production, so the chart
+    # and the compiled lexicon agree before and after a step, with lazy or
+    # bounded "and".
+    programs = [
+        loads(_predicative(mode, rule))
+        for mode in ("bounded", "lazy")
+        for rule in ("compile", "chart")
+    ]
+    expected = _goals(programs[0])
+    assert all(value > -1e300 for value in expected), expected
+    for program in programs[1:]:
+        assert _goals(program) == pytest.approx(expected, abs=1e-6)
+    for program in programs:
+        found = run_deduction(program.qiec, "Coord", tokens=SENTENCES[0].split())
+        assert float(found.weight) == pytest.approx(expected[0], abs=1e-6)
+        _step(program)
+    after = _goals(programs[0])
+    assert after != pytest.approx(expected, abs=1e-6)
+    for program in programs[1:]:
+        assert _goals(program) == pytest.approx(after, abs=1e-6)
 
 
 REFINED = """object Word : FinSet 12

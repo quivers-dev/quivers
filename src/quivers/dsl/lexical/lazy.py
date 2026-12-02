@@ -22,17 +22,22 @@ Every item and application the run hands out is read back through the
 plan's reveal, which maps a placeholder to the instances it stands for and
 a specialized application to its source rule's.
 
-A specialized rule takes neither its source's guard nor its computed
-weight (`OPERATION_OPTIONS`): the agenda engine evaluates neither and
-refuses a deduction whose rules have one, which the source rule, kept in
-the plan, still carries.
+A specialized rule carries neither its source's guard nor its computed
+weight (`OPERATION_OPTIONS`), whose signatures are the source rule's
+telescope: the agenda engine runs the source rule's, read through the
+plan's record of the rule's source, on the specialized rule's bindings and
+the variables the specialization fixed.
 
-One refusal is necessary: a rule premise whose category is a bare variable
-that no other premise constrains takes every item, so it would take the
-placeholder itself, an item that stands for every instance at once and is
-not one of them; specializing such a premise would instantiate the entry
-at every category the variable can take, which is bounded instantiation.
-The rule is refused, and the entry is instantiated bounded instead.
+A premise whose category is a variable nothing else constrains, or a
+premise that is a bare variable, unifies with every instance, so it is
+specialized to each, which is bounded instantiation for that rule alone.
+Such a premise would also match the placeholder item itself, which stands
+for every instance at once and is none of them; the agenda engine gives no
+premise of a rule an item the plan generates unless the premise was
+specialized to take it (`quivers.dsl.compiler.deductions`). A bare
+premise binds a whole item, which a specialized rule has to spell; where a
+term of the rule also holds the variable, the spelled item would hold its
+chart positions as terms, so that rule is refused.
 """
 
 from __future__ import annotations
@@ -61,7 +66,7 @@ from quivers.dsl.lexical.universe import SPAN_HEAD
 
 OPERATION_OPTIONS = frozenset({"guard", "weight"})
 """Rule options naming a computation over the rule's matched variables, which
-a specialized rule does not take."""
+a specialized rule reads from its source rather than carrying."""
 
 
 def placeholder(source: int, meaning_class: int) -> str:
@@ -120,7 +125,7 @@ def specialize(
     is_atom: Callable[[str], bool],
     owner: str,
     *,
-    wrapper: str = "",
+    wrap: Callable[[Term], Term] | None = None,
     suffix: str = "lazy",
     per_word: bool = False,
 ) -> Specialization:
@@ -136,9 +141,9 @@ def specialize(
         Whether a name is an atom.
     owner : str
         The deduction, for diagnostics.
-    wrapper : str
-        The atom wrapping a lexical item's category when the rules take
-        wrapped items (lexical rules in the chart), or empty.
+    wrap : Callable[[Term], Term] | None
+        Wraps a lexical item's category when the rules take wrapped items
+        (lexical rules in the chart), or ``None``.
     suffix : str
         What a specialized rule's name adds to its source's.
     per_word : bool
@@ -155,7 +160,8 @@ def specialize(
     Raises
     ------
     LexicalError
-        If a rule would accept the uninstantiated item.
+        If a premise that is a bare variable would be specialized while
+        the variable also occurs inside a term of the rule.
     """
     if not lazy:
         return Specialization()
@@ -203,10 +209,12 @@ def specialize(
     specialized: list[SequentRule] = []
     instances: dict[str, dict[int, Term]] = {}
     consumed: dict[str, tuple[tuple[str, str, Term], ...]] = {}
+    arity = _span_arity(read)
     for rule, premises, conclusion in read:
-        assignments = _assignments(premises, items, wrapper)
+        assignments = _assignments(premises, items, wrap, arity)
         if not assignments:
             continue
+        _check_whole_items(rule, premises, conclusion, assignments, owner)
         for number, (chosen, unifier) in enumerate(assignments):
             made = _specialized_rule(
                 rule,
@@ -215,7 +223,7 @@ def specialize(
                 chosen,
                 unifier,
                 f"{rule.name}__{suffix}{number}",
-                wrapper,
+                wrap,
             )
             specialized.append(made)
             instances[made.name] = {
@@ -225,10 +233,6 @@ def specialize(
                 (name, instance.word, instance.category)
                 for _, (instance, name) in sorted(chosen.items())
             )
-    atoms = frozenset(names.values())
-    _check_isolated(
-        (*rules, *specialized), lambda name: name in atoms or is_atom(name), owner
-    )
     return Specialization(
         placeholders=tuple(placeholders.values()),
         rules=tuple(specialized),
@@ -238,10 +242,93 @@ def specialize(
     )
 
 
+def _check_whole_items(
+    rule: SequentRule,
+    premises: Sequence[Term],
+    conclusion: Term,
+    assignments: Sequence[
+        tuple[Mapping[int, tuple[Instance, str]], Mapping[str, Term]]
+    ],
+    owner: str,
+) -> None:
+    """Refuse a whole item a specialization would have to spell inside a term.
+
+    A premise that is a bare variable binds a whole item. Specialized, the
+    premise takes the plan's item for the instance, so the instance item is
+    never bound to the variable: the specialized rule spells it, and its
+    chart positions are then held inside a term, where a deduction's pattern
+    language keeps positions apart from terms.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        The rule.
+    premises : Sequence[Term]
+        Its premises as terms.
+    conclusion : Term
+        Its conclusion as a term.
+    assignments : Sequence[tuple[Mapping[int, tuple[Instance, str]], Mapping[str, Term]]]
+        Its specializations: the premises each takes an instance at, and
+        the unifier.
+    owner : str
+        The deduction, for diagnostics.
+
+    Raises
+    ------
+    LexicalError
+        If a specialized premise is a bare variable that occurs inside a
+        term of another premise or of the conclusion.
+    """
+    for position in sorted({index for chosen, _ in assignments for index in chosen}):
+        premise = premises[position]
+        if not isinstance(premise, Variable):
+            continue
+        others = [term for index, term in enumerate(premises) if index != position]
+        if any(
+            isinstance(term, Node) and premise.name in variables_of(term)
+            for term in [*others, conclusion]
+        ):
+            raise LexicalError(
+                f"{owner}: rule {rule.name!r} takes a whole item as {premise.name} "
+                f"and holds {premise.name} inside a term; a rule that meets a lazily "
+                "instantiated entry or a chart lexical rule's entry there would have "
+                "to spell the item, holding its positions as terms, which a "
+                "deduction keeps apart; instantiate the entry bounded, or compile "
+                "the lexical rule",
+                rule.line,
+                rule.col,
+            )
+
+
+def _span_arity(read: Sequence[tuple[SequentRule, tuple[Term, ...], Term]]) -> int:
+    """The number of slots of a span item in the rules' deduction.
+
+    Parameters
+    ----------
+    read : Sequence[tuple[SequentRule, tuple[Term, ...], Term]]
+        Each rule with its premises and conclusion as terms.
+
+    Returns
+    -------
+    int
+        Four when a span pattern carries a logical form, else three.
+    """
+    for _, premises, conclusion in read:
+        for term in (*premises, conclusion):
+            if (
+                isinstance(term, Node)
+                and term.head == SPAN_HEAD
+                and len(term.args) == 4
+            ):
+                return 4
+    return 3
+
+
 def _assignments(
     premises: Sequence[Term],
     items: Sequence[tuple[Instance, str]],
-    wrapper: str,
+    wrap: Callable[[Term], Term] | None,
+    arity: int,
 ) -> list[tuple[dict[int, tuple[Instance, str]], dict[str, Term]]]:
     """Every way a rule's premises unify with lazy instances.
 
@@ -256,8 +343,11 @@ def _assignments(
         The rule's premises.
     items : Sequence[tuple[Instance, str]]
         Each lazy instance and its placeholder atom.
-    wrapper : str
-        The atom wrapping item categories, or empty.
+    wrap : Callable[[Term], Term] | None
+        Wraps item categories, or ``None``.
+    arity : int
+        The slots of a span item, which a premise that is a bare variable
+        takes the instance's item with.
 
     Returns
     -------
@@ -291,10 +381,14 @@ def _assignments(
             return
         extend(position + 1, chosen, equations)
         premise = premises[position]
-        if not isinstance(premise, Node) or premise.head != SPAN_HEAD:
+        if isinstance(premise, Variable):
+            slots = arity
+        elif isinstance(premise, Node) and premise.head == SPAN_HEAD:
+            slots = len(premise.args)
+        else:
             return
         for instance, name in items:
-            item = _item(premise, instance, f"__lazy{position}", wrapper)
+            item = _item(slots, instance, f"__lazy{position}", wrap)
             if item is None:
                 continue
             trial = [*equations, (item, premise)]
@@ -306,19 +400,21 @@ def _assignments(
     return found
 
 
-def _item(premise: Node, instance: Instance, suffix: str, wrapper: str) -> Term | None:
+def _item(
+    slots: int, instance: Instance, suffix: str, wrap: Callable[[Term], Term] | None
+) -> Term | None:
     """A lazy instance's item, shaped like a premise.
 
     Parameters
     ----------
-    premise : Node
-        A span premise.
+    slots : int
+        The number of slots of the premise's span.
     instance : Instance
         The instance.
     suffix : str
         Renames the item's variables apart.
-    wrapper : str
-        The atom wrapping the category, or empty.
+    wrap : Callable[[Term], Term] | None
+        Wraps the category, or ``None``.
 
     Returns
     -------
@@ -327,19 +423,19 @@ def _item(premise: Node, instance: Instance, suffix: str, wrapper: str) -> Term 
         meaning variable, or None when the premise is no span of three or
         four slots.
     """
-    if len(premise.args) not in (3, 4):
+    if slots not in (3, 4):
         return None
     category: Term = instance.category
-    if wrapper:
-        category = Node(head=wrapper, args=(category,), form="apply")
-    slots: list[Term] = [
+    if wrap is not None:
+        category = wrap(category)
+    item: list[Term] = [
         Variable(name=f"I{suffix}"),
         Variable(name=f"J{suffix}"),
         category,
     ]
-    if len(premise.args) == 4:
-        slots.append(Variable(name=f"M{suffix}"))
-    return Node(head=SPAN_HEAD, args=tuple(slots), form="apply")
+    if slots == 4:
+        item.append(Variable(name=f"M{suffix}"))
+    return Node(head=SPAN_HEAD, args=tuple(item), form="apply")
 
 
 def _solve(equations: Sequence[tuple[Term, Term]]) -> dict[str, Term] | None:
@@ -370,7 +466,7 @@ def _specialized_rule(
     chosen: dict[int, tuple[Instance, str]],
     unifier: dict[str, Term],
     name: str,
-    wrapper: str,
+    wrap: Callable[[Term], Term] | None,
 ) -> SequentRule:
     """One specialization of a rule.
 
@@ -388,33 +484,31 @@ def _specialized_rule(
         Their joint unifier.
     name : str
         The specialized rule's name.
-    wrapper : str
-        The atom wrapping item categories, or empty.
+    wrap : Callable[[Term], Term] | None
+        Wraps item categories, or ``None``.
 
     Returns
     -------
     SequentRule
-        The rule, reading its source's weight and taking none of its
-        operations; a specialized premise takes the placeholder item and
-        keeps the premise's own meaning pattern.
+        The rule, reading its source's weight, guard, and computed weight
+        rather than carrying them; a specialized premise takes the
+        placeholder item and keeps the premise's own meaning pattern.
     """
     line, col = rule.line, rule.col
     written: list[Term] = []
     for index, premise in enumerate(premises):
         if index in chosen:
-            assert isinstance(premise, Node)
+            # A premise that is a bare variable is the instance's item
+            # under the unifier, so either way its slots are the unified
+            # premise's, the category taking the placeholder.
+            unified = substitute(premise, unifier)
+            assert isinstance(unified, Node) and unified.head == SPAN_HEAD
             _, atom_name = chosen[index]
             category: Term = Node(head=atom_name)
-            if wrapper:
-                category = Node(head=wrapper, args=(category,), form="apply")
-            slots: list[Term] = [
-                substitute(premise.args[0], unifier),
-                substitute(premise.args[1], unifier),
-                category,
-            ]
-            if len(premise.args) == 4:
-                slots.append(substitute(premise.args[3], unifier))
-            written.append(Node(head=SPAN_HEAD, args=tuple(slots), form="apply"))
+            if wrap is not None:
+                category = wrap(category)
+            slots = (*unified.args[:2], category, *unified.args[3:])
+            written.append(Node(head=SPAN_HEAD, args=slots, form="apply"))
         else:
             written.append(substitute(premise, unifier))
     result = substitute(conclusion, unifier)
@@ -445,79 +539,6 @@ def _specialized_rule(
 
 _WEIGHT_OPTIONS = frozenset({"learnable", "parent", "bounded", "shared"})
 """Options a specialized rule takes from its source through its weight."""
-
-
-def _check_isolated(
-    rules: Sequence[SequentRule], is_atom: Callable[[str], bool], owner: str
-) -> None:
-    """Refuse a rule that could take an uninstantiated lazy item.
-
-    Parameters
-    ----------
-    rules : Sequence[SequentRule]
-        Every rule, source and specialized.
-    is_atom : Callable[[str], bool]
-        Whether a name is an atom.
-    owner : str
-        The deduction, for diagnostics.
-
-    Raises
-    ------
-    LexicalError
-        If a span premise's category is a variable that occurs inside a
-        constructor of no other premise.
-    """
-    for rule in rules:
-        premises = [
-            from_object(p, is_atom, owner=f"{owner}: rule {rule.name!r}")
-            for p in rule.premises
-        ]
-        for index, premise in enumerate(premises):
-            if not isinstance(premise, Node) or premise.head != SPAN_HEAD:
-                continue
-            if len(premise.args) < 3 or not isinstance(premise.args[2], Variable):
-                continue
-            name = premise.args[2].name
-            nested = any(
-                _nested(name, other)
-                for position, other in enumerate(premises)
-                if position != index
-            )
-            if not nested:
-                raise LexicalError(
-                    f"{owner}: rule {rule.name!r} takes an item whose category is "
-                    f"the bare variable {name} with nothing else constraining it, so "
-                    "it would take a lazily instantiated entry's placeholder item, "
-                    "which stands for every instance at once, and specializing it "
-                    "would instantiate the entry at every category the variable "
-                    "can take; instantiate the entry bounded",
-                    rule.line,
-                    rule.col,
-                )
-
-
-def _nested(name: str, term: Term) -> bool:
-    """Whether a variable occurs inside a constructor of a term's category.
-
-    Parameters
-    ----------
-    name : str
-        The variable.
-    term : Term
-        An item.
-
-    Returns
-    -------
-    bool
-        Whether the variable occurs strictly inside a category position.
-    """
-    if not isinstance(term, Node):
-        return False
-    categories = term.args[2:3] if term.head == SPAN_HEAD else term.args
-    return any(
-        isinstance(category, Node) and name in variables_of(category)
-        for category in categories
-    )
 
 
 __all__ = [

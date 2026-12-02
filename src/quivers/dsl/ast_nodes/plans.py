@@ -13,8 +13,10 @@ of its own:
 * a placeholder atom ``__lazy_<k>_<m>`` stands for the instances of a lazy
   entry at one meaning, and rules specialized to it consume it as each
   instance (`quivers.dsl.lexical.lazy`);
-* the wrapper atom ``__lexical_item(C)`` marks a lexical item, which only a
-  chart lexical rule and the generated rule ``__lexical_lift`` read
+* the wrapper atom ``__lexical_item(C, __lexical_level_<d>)`` marks a
+  lexical item that ``d`` chart lexical rule applications derived, which
+  only the copies of the chart lexical rules at level ``d`` and the
+  generated rule ``__lexical_lift`` read
   (`quivers.dsl.lexical.lexical_rules`).
 
 Those atoms never leave the engine. The plan records what each of them, and
@@ -24,9 +26,9 @@ application of a run back through that record before handing it out
 its instances, a wrapped item for nothing (the lift's conclusion carries
 it), and a specialized application for its source rule's application to
 the instance it consumed. Neither the lift nor a chart lexical rule is a
-rule of the deduction: the conclusion of either application is an axiom
-occurrence, the lift's of a lexical item and a lexical rule's of the entry
-it derives.
+rule of the deduction: a lexical rule concludes a wrapped item, and the
+lift's conclusion is an axiom occurrence of the lexical item it unwraps,
+a written entry's or one a lexical rule derives.
 """
 
 from __future__ import annotations
@@ -65,8 +67,9 @@ class AgendaPlan(dx.Model):
     lift
         The rule unwrapping a lexical item, or empty.
     lexical
-        The chart lexical rules, each a rule of the plan whose conclusion is
-        an entry of the deduction.
+        The plan's copies of the chart lexical rules, one per lexical rule
+        and level, each concluding a wrapped item the lift reads as an
+        entry of the deduction.
     """
 
     deduction: DeductionDecl = dx.field(opaque=True)

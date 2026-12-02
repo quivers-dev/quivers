@@ -55,7 +55,14 @@ of instances $\theta_k$ for $k \in P$ such that the premises $p_k$ and the insta
 joint most general unifier $\sigma$, the specialized rule
 $r_\sigma : p'_1, \dots, p'_m \vdash q\sigma$ has $p'_k = \mathrm{span}(I_k\sigma, J_k\sigma, \lambda_w)$
 for $k \in P$ and $p'_k = p_k\sigma$ otherwise. Its weight is $r$'s weight on the binding
-$\beta \cup \sigma|_{\mathrm{vars}(r)}$, where $\beta$ is the specialized rule's own match.
+$\beta \cup \sigma|_{\mathrm{vars}(r)}$, where $\beta$ is the specialized rule's own match, and
+so are its guard and its computed weight: $r_\sigma$ fires on $\beta$ exactly when $r$'s guard holds
+of $\beta \cup \sigma|_{\mathrm{vars}(r)}$, and multiplies in $r$'s computed weight there. A premise
+$p_k$ that is a bare variable, or whose category is one, unifies with every instance, so its
+specializations are $r$ at every instance. A bare variable $p_k = X$ then stands for the item
+$\mathrm{span}(I_k, J_k, C\theta)$ itself, so where a term of $r$ also holds $X$, $q\sigma$
+would hold the positions $I_k, J_k$ inside a term; positions and terms are disjoint sorts of the
+pattern language, so such an $r$ is refused beside a lazy entry.
 
 The plan's run is read back through the *reveal* $\rho$, a map from the plan's items and
 applications to the deduction's: $\rho$ sends $\mathrm{span}(i, i{+}1, \lambda_w)$ to the items
@@ -63,8 +70,11 @@ $\mathrm{span}(i, i{+}1, C\theta)$ of every instance $\theta$, each with the pla
 and an application of $r_\sigma$ to the application of $r$ whose premise $k \in P$ is the instance
 $\theta_k$'s item. The engine applies $\rho$ to every result before it leaves the engine. Since
 $\lambda_w$ occurs in no rule but the specialized ones, $\rho$ of the lazy chart is the bounded
-chart, its hyperedges, axiom occurrences, and goal items included, as long as no rule takes
-$\lambda_w$ through a bare variable premise, which is refused. No value of $\mathrm{Item}_D$ is
+chart, its hyperedges, axiom occurrences, and goal items included, provided no rule takes the
+item of $\lambda_w$ but at a position $P$ wrote it into: the engine runs each rule with the side
+condition that no variable binds $\lambda_w$, nor, where the variable is a premise or a premise's
+argument, an item of category $\lambda_w$, so the rule as written takes only the instances its
+specializations do not. No value of $\mathrm{Item}_D$ is
 built from $\lambda_w$, so a fold or `case` over $\mathrm{Item}_D$ is total without a clause for it.
 
 ## 5. Semantic types and the typing check
@@ -81,15 +91,22 @@ A lexical rule $\ell : \mathrm{span}(I, J, C_p, M_p) \vdash \mathrm{span}(I, J, 
 learned weight $\omega_\ell$ is read in one of two ways. Compiled, it adds for each entry
 $(w, C, M, \omega)$ with a match $\theta$ of $(C_p, M_p)$ against $(C, M)$ the entry
 $(w, C_c\theta, M_c\theta, \omega \otimes \omega_\ell)$, closed under up to `bound` applications.
-In the chart, every entry's item is wrapped as $\mathrm{span}(i, i{+}1, \iota(C), M)$, a rule
-$\mathrm{span}(I, J, \iota(X), F) \vdash \mathrm{span}(I, J, X, F)$ of unit weight unwraps it, and
-$\ell$ becomes $\mathrm{span}(I, J, \iota(C_p), M_p) \vdash \mathrm{span}(I, J, C_c, M_c)$ of weight
-$\omega_\ell$. In both, each lexical derivation through $\ell$ weighs $\omega \otimes \omega_\ell$,
-so the two give the same item weights, and both differentiate $\omega_\ell$. The chart reading,
-like lazy instantiation, is a plan of the deduction the compiled reading gives with a bound of
-one: its reveal sends a wrapped item to nothing and makes the conclusion of the unwrapping rule and
-of $\ell$ an axiom occurrence, of the lexical item and of the derived entry, so the revealed chart
-is the compiled one and $\iota$ is no constructor of $\mathrm{Item}_D$.
+In the chart, with $n$ the largest bound of the chart's lexical rules, every entry's item is wrapped
+as $\mathrm{span}(i, i{+}1, \iota(C, 0), M)$, a rule
+$\mathrm{span}(I, J, \iota(X, L), F) \vdash \mathrm{span}(I, J, X, F)$ of unit weight unwraps it at
+any level $L$, and $\ell$ becomes, for each level $d < n$,
+$\mathrm{span}(I, J, \iota(C_p, d), M_p) \vdash \mathrm{span}(I, J, \iota(C_c, d{+}1), M_c)$ of
+weight $\omega_\ell$. In both, each lexical derivation through $\ell$ weighs
+$\omega \otimes \omega_\ell$, and a chain of lexical rules is at most $n$ long, so the two give the
+same item weights, and both differentiate $\omega_\ell$. The chart reading, like lazy
+instantiation, is a plan of the deduction the compiled reading gives with bound $n$: its reveal
+sends a wrapped item to nothing, an application of $\ell$ to none, and the conclusion of the
+unwrapping rule to an axiom occurrence of the lexical item it unwraps, so the revealed chart is the
+compiled one and $\iota$ is no constructor of $\mathrm{Item}_D$. A rule of the deduction takes no
+wrapped item: a variable bound to one, where it is a premise or a premise's argument, fails the
+side condition of §4. Under `normalize=lhs` a derived entry's weight is the normalized weight of
+its own production, which no factor of its source item's weight enters, so the plan reads each
+derived entry as an entry.
 
 ## 7. Refinements as ornaments
 

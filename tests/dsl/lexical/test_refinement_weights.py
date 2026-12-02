@@ -119,6 +119,14 @@ def test_guards_and_computed_weights_transport() -> None:
     for sentence in ("the dog sleep", "the dogs sleeps"):
         agree = run_deduction(program.qiec, "Agree", tokens=sentence.split()).weight
         assert float(agree) < -1e300, sentence
+    # The agenda runs the transported guard and weight as the reference
+    # machine does.
+    for sentence in (*GRAMMATICAL, "the dog sleep", "the dogs sleeps"):
+        for name in ("CCG", "Agree"):
+            expected = run_deduction(program.qiec, name, tokens=sentence.split())
+            assert _goal(program, name, sentence) == pytest.approx(
+                float(expected.weight), abs=1e-6
+            ), (name, sentence)
 
 
 def test_lazy_entries_read_transported_guards_with_fixed_variables() -> None:
@@ -141,3 +149,8 @@ def test_lazy_entries_read_transported_guards_with_fixed_variables() -> None:
                 name,
                 sentence,
             )
+            # A rule specialized from an inherited rule runs the
+            # transported guard and weight on the agenda too.
+            assert _goal(program, name, sentence) == pytest.approx(
+                float(expected), abs=1e-6
+            ), (name, sentence)

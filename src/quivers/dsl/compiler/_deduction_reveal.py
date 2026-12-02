@@ -15,14 +15,21 @@ every rule-attached loss reads (`quivers.stochastic.agenda.ChartReveal`):
 * an application of a rule specialized to a placeholder is an application
   of its source rule to the instance it consumed;
 * an application of the lift or of a chart lexical rule is no step of the
-  deduction: its conclusion is an axiom occurrence, the lift's of the
-  lexical item, the lexical rule's of the entry it derives
+  deduction: a lexical rule's conclusion is a wrapped item, which stands
+  for nothing, and the lift's is an axiom occurrence of the lexical item
+  it unwraps, a written entry's or one a lexical rule derives
   (`LexiconEntry.derived_by`).
+
+`GeneratedItems` keeps the plan's written rules off its generated items: a
+premise whose category, or which itself, is a bare variable would match a
+placeholder item, which stands for every instance at once and is none of
+them, or a wrapped item, which only the lift and a chart lexical rule read.
+A rule takes a generated item only where the plan wrote it in.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 import torch
 
@@ -34,7 +41,7 @@ from quivers.dsl.compiler._deduction_presentation import (
 from quivers.dsl.ast_nodes import TypeName
 from quivers.dsl.ast_nodes.objects import ObjectExpr
 from quivers.dsl.ast_nodes.plans import AgendaPlan
-from quivers.stochastic.agenda import ChartReveal, Item
+from quivers.stochastic.agenda import Bindings, ChartReveal, Item, Pattern, Wildcard
 from quivers.stochastic.productions import ProductionKey, ProductionWeights
 from quivers.stochastic.semiring import ChartSemiring
 
@@ -123,7 +130,7 @@ class LexicalReveal(ChartReveal):
         if (
             self.wrapper
             and isinstance(category, tuple)
-            and len(category) == 2
+            and len(category) == 3
             and category[0] == self.wrapper
         ):
             return (*item[:3], category[1], *item[4:])
@@ -341,4 +348,170 @@ def lexical_reveal(
     )
 
 
-__all__ = ["LexicalReveal", "lexical_reveal"]
+class GeneratedItems:
+    """The categories an agenda plan generates, which no written premise takes.
+
+    A placeholder is the category of a lazy entry's item, wrapped or not,
+    and a wrapped category the category of a lexical item. The plan's rules
+    take one only where the plan wrote it in: a specialized rule's chosen
+    premise, a chart lexical rule's wrapped premise, and the lift, which
+    unwraps every lexical item. Anywhere else a variable that binds one
+    would take an item that stands for several, or for none, of the
+    deduction's.
+
+    Parameters
+    ----------
+    placeholders : frozenset[HeldValue]
+        The placeholder categories, in the chart representation.
+    wrapper : str
+        The atom wrapping lexical items, or empty.
+    lift : str
+        The rule unwrapping a lexical item, which takes every one, or empty.
+    """
+
+    def __init__(
+        self, placeholders: frozenset[HeldValue], wrapper: str, lift: str
+    ) -> None:
+        self.placeholders = placeholders
+        self.wrapper = wrapper
+        self.lift = lift
+
+    def generated(self, value: HeldValue) -> bool:
+        """Whether a chart value is a generated category.
+
+        Parameters
+        ----------
+        value : HeldValue
+            A chart value.
+
+        Returns
+        -------
+        bool
+            Whether it is a placeholder or a wrapped category.
+        """
+        if not isinstance(value, tuple):
+            return False
+        if self.wrapper and len(value) == 3 and value[0] == self.wrapper:
+            return True
+        return value in self.placeholders
+
+    def exclusion(
+        self, rule: str, premises: Sequence[Pattern]
+    ) -> Callable[[Bindings], bool] | None:
+        """The condition keeping a rule's variables off generated items.
+
+        A placeholder occurs only as an item's category or as the argument
+        of a wrapper, and a wrapped category only as an item's category. So
+        a variable takes a generated item it was not written to take exactly
+        when it binds a placeholder, or when it is a premise or a premise's
+        argument and binds a wrapped category or an item with one.
+
+        Parameters
+        ----------
+        rule : str
+            The rule.
+        premises : Sequence[Pattern]
+            Its premises.
+
+        Returns
+        -------
+        Callable[[Bindings], bool] | None
+            Whether a firing takes no generated item it was not written to
+            take, or ``None`` when the plan generates nothing, the rule is
+            the lift, or the rule has no variable.
+        """
+        if (not self.placeholders and not self.wrapper) or rule == self.lift:
+            return None
+        exposed: list[str] = []
+        nested: list[str] = []
+        for premise in premises:
+            if isinstance(premise, Wildcard):
+                exposed.append(premise.name)
+            elif isinstance(premise, tuple):
+                for part in premise:
+                    if isinstance(part, Wildcard):
+                        exposed.append(part.name)
+                    else:
+                        nested.extend(_variables(part))
+        top = tuple(dict.fromkeys(exposed))
+        inner = tuple(name for name in dict.fromkeys(nested) if name not in top)
+        if not top and not inner:
+            return None
+
+        def admits(bindings: Bindings) -> bool:
+            """Whether the firing takes no generated item it was not written to.
+
+            Parameters
+            ----------
+            bindings : Bindings
+                A firing's chart values.
+
+            Returns
+            -------
+            bool
+                Whether its variables bind no placeholder, and its exposed
+                variables no generated category or item.
+            """
+            for name in inner:
+                value = bindings[name]
+                if isinstance(value, tuple) and value in self.placeholders:
+                    return False
+            for name in top:
+                value = bindings[name]
+                if self.generated(value) or (
+                    isinstance(value, tuple)
+                    and any(self.generated(part) for part in value[1:])
+                ):
+                    return False
+            return True
+
+        return admits
+
+
+def _variables(pattern: Pattern) -> list[str]:
+    """The variables of a pattern, in order of occurrence.
+
+    Parameters
+    ----------
+    pattern : Pattern
+        A pattern.
+
+    Returns
+    -------
+    list[str]
+        Its variables.
+    """
+    if isinstance(pattern, Wildcard):
+        return [pattern.name]
+    if isinstance(pattern, tuple):
+        return [name for part in pattern for name in _variables(part)]
+    return []
+
+
+def generated_items(
+    plan: AgendaPlan, presented: DeductionPresentation
+) -> GeneratedItems:
+    """The categories an agenda plan generates, in the chart representation.
+
+    Parameters
+    ----------
+    plan : AgendaPlan
+        The plan.
+    presented : DeductionPresentation
+        The plan's presentation, which spells its categories.
+
+    Returns
+    -------
+    GeneratedItems
+        Its placeholder categories, its wrapper, and its lift.
+    """
+    return GeneratedItems(
+        frozenset(
+            chart_category(presented, TypeName(name=name)) for name in plan.placeholders
+        ),
+        plan.wrapper,
+        plan.lift,
+    )
+
+
+__all__ = ["GeneratedItems", "LexicalReveal", "generated_items", "lexical_reveal"]

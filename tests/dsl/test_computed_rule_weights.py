@@ -278,7 +278,7 @@ def test_weight_policies_do_not_mix(source, reason) -> None:
         load_source(source)
 
 
-def test_presentation_keeps_weight_requirement_without_legacy_parameter(
+def test_presentation_keeps_the_computed_weight_and_the_agenda_runs_it(
     compiled,
 ) -> None:
     deduction = compiled.deductions["Mix"]
@@ -293,8 +293,18 @@ def test_presentation_keeps_weight_requirement_without_legacy_parameter(
         "lex_weight_1",
     }
 
-    with pytest.raises(ValueError, match="require checked QVR execution"):
-        deduction.run(("x", "y"))
+    # The agenda evaluates the computation on each firing: the split at one
+    # gives combine(A) 0.2, combine(B) 0.6, and repeated(A) one.
+    parameters = dict(deduction.modules["_axiom_module"].named_parameters())
+    weights = torch.tensor([-0.4, 0.25])
+    with torch.no_grad():
+        for parameter, value in zip(parameters.values(), weights, strict=True):
+            parameter.fill_(value)
+    a, b = weights.exp().unbind()
+    goal = deduction(["x", "y"]).goal_weight()
+    torch.testing.assert_close(goal, (0.2 * a + 0.6 * b + a).log())
+    (gradient,) = torch.autograd.grad(goal, [parameters["lex_weight_0"]])
+    torch.testing.assert_close(gradient, (1.2 * a / (0.2 * a + 0.6 * b + a)))
     module = compiled.qiec
     missing = module.with_(
         computations=tuple(item for item in module.computations if item.name != "mass")

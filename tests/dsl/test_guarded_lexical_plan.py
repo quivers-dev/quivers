@@ -33,7 +33,8 @@ DATA = {"sentence": ("x", "y")}
 
 
 def _source(selector, accepts_off):
-    text = SOURCE.replace(", start=S]", "]").replace(
+    assert " [start=S]\n" in SOURCE
+    text = SOURCE.replace(" [start=S]\n", "\n").replace(
         "    lexicon",
         "    rule alternate : span(I, K, A, On), span(K, J, B, plain) "
         "|- span(I, J, B, On)\n    lexicon",

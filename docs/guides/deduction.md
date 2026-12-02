@@ -628,10 +628,12 @@ are rejected at the application.
 
 Computed weights contribute to raw inside mass. They cannot be combined
 with `normalize=lhs`, inherited through `parent`, or attached to a
-`learnable` or `bounded` rule. The checked reference machine can execute
-them through `parse` or `run_deduction`. The classic agenda, packed
-outcome and proof queries, and the exact linear planner require weight
-policies they can evaluate independently and refuse these operations.
+`learnable` or `bounded` rule. The checked reference machine executes
+them through `parse` or `run_deduction`, and the agenda engine evaluates
+the computation on each firing's bindings and multiplies its log weight
+into the conclusion's, so the two give the same chart. Packed outcome and
+proof queries and the exact linear planner require weight policies they
+can evaluate independently and refuse these operations.
 
 ### Guards on matched coordinates
 
@@ -718,9 +720,11 @@ word RAM model with expected hashing. The trace measures $D$ directly.
 Refits reconstruct the chart and repeat the guards. Their decisions fix
 support for the weight derivative and add no reverse tape.
 
-The legacy agenda and external targets refuse guarded executions. Proof
-values, packed Boolean proof interpretations, and the linear-cycle
-executor require unconditional rules.
+The agenda engine evaluates a guard when its rule fires and adds no
+hyperedge when it is false, as the reference machine does; external
+targets refuse guarded executions. Proof values, packed Boolean proof
+interpretations, and the linear-cycle executor require unconditional
+rules.
 
 ### Cyclic inside weights and finite-height proofs
 

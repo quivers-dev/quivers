@@ -20,6 +20,7 @@ import torch
 from quivers.dsl import loads, parse
 from quivers.dsl.lexical import LexicalError, expand_lexical
 from quivers.qiec.program_runtime import run_deduction
+from tests.dsl._semiring_sources import with_semiring
 
 GRAMMAR = """object Word : FinSet 12
 
@@ -93,13 +94,16 @@ def _step(program) -> None:
     optimizer.step()
 
 
-def _agree(bounded, lazy) -> None:
+def _agree(bounded, lazy, rel: float = 0.0) -> None:
     for sentence in SENTENCES:
         expected = _run(bounded, sentence)
         found = _run(lazy, sentence)
         assert found[0].keys() == expected[0].keys(), sentence
         for item, weight in expected[0].items():
-            assert found[0][item] == pytest.approx(weight, abs=1e-9), (sentence, item)
+            assert found[0][item] == pytest.approx(weight, rel=rel, abs=1e-9), (
+                sentence,
+                item,
+            )
         assert found[1:] == expected[1:], sentence
         assert not any("__" in repr(item) for item in found[0]), sentence
 
@@ -182,13 +186,71 @@ def test_a_meaning_with_a_binder_travels_in_the_placeholder_item() -> None:
     _agree(bounded, lazy)
 
 
-def test_a_rule_that_would_take_the_uninstantiated_item_is_refused() -> None:
-    source = _grammar("lazy").replace(
-        "    lexicon\n",
-        "    rule pair : span(I, K, Y), span(K, J, Z) |- span(I, J, S)\n    lexicon\n",
+@pytest.mark.parametrize(
+    ("rule", "semiring"),
+    [
+        ("rule pair : span(I, K, Y), span(K, J, Z) |- span(I, J, S)", None),
+        # Every item is an X, Mark(S) among them, so the rule is a cycle,
+        # which a closed semiring sums.
+        ("rule mark : X |- Mark(S)", "Boolean"),
+    ],
+)
+def test_an_unconstrained_premise_takes_each_instance_and_never_the_placeholder(
+    rule: str, semiring: str | None
+) -> None:
+    # The premise is specialized to every instance, and the rule as written
+    # never takes the placeholder item, so the lazy chart is the bounded one.
+    header = "[start=S" if semiring is None else f"[semiring={semiring}, start=S"
+    bounded, lazy = (
+        loads(
+            with_semiring(
+                _grammar(mode)
+                .replace("[start=S", header, 1)
+                .replace("and_c\n", "and_c, Mark\n", 1)
+                .replace("    lexicon\n", f"    {rule}\n    lexicon\n")
+            )
+        )
+        for mode in ("bounded", "lazy")
     )
-    with pytest.raises(LexicalError, match="rule 'pair' takes an item whose category"):
+    # Specialized to each instance, the rule sums a goal's float32 weights
+    # in the agenda's order rather than the bounded chart's, so a weight
+    # agrees to float32 precision rather than to the bit.
+    _agree(bounded, lazy, rel=1e-6)
+
+
+def test_a_bare_variable_premise_fires_once_on_each_item() -> None:
+    # A bare variable item is one presented rule per form; the term form's
+    # instance takes terms only, so a span item is not taken twice.
+    program = loads(
+        with_semiring(
+            _grammar("bounded")
+            .replace("[start=S", "[semiring=Boolean, start=S", 1)
+            .replace("and_c\n", "and_c, Mark\n", 1)
+            .replace("    lexicon\n", "    rule mark : X |- Mark(S)\n    lexicon\n")
+        )
+    )
+    _, applications, _, _ = _run(program, "john sleeps")
+    marked = {
+        premises: count
+        for (rule, premises, _), count in applications.items()
+        if rule == "mark"
+    }
+    assert (("span", 0, 1, ("atom", "NP")),) in marked
+    assert (("Mark", ("atom", "S")),) in marked
+    assert set(marked.values()) == {1}
+
+
+def test_a_whole_item_held_inside_a_term_is_refused_where_it_meets_a_lazy_entry() -> (
+    None
+):
+    source = (
+        _grammar("lazy")
+        .replace("and_c\n", "and_c, Mark\n", 1)
+        .replace("    lexicon\n", "    rule mark : X |- Mark(X)\n    lexicon\n")
+    )
+    with pytest.raises(LexicalError, match="takes a whole item as X"):
         expand_lexical(parse(source), module_name="t", file_path="t.qvr")
+    loads(source.replace("instantiate=lazy", "instantiate=bounded"))
 
 
 def test_an_unknown_instantiation_is_refused() -> None:
