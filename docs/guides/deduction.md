@@ -101,6 +101,14 @@ write them in Steedman notation, with the result leftmost [@steedman2000syntacti
 `X/Y, Y/Z ⊢ X/Z`. The declaration compiles to a `DeductionSystem` registered under
 its name, here `CG`.
 
+A lexicon may also state its entries schematically: a polymorphic entry ranges over a
+declared set of categories (`"and" : ∀ X in Conj. Fwd(Bwd(X, X), X) = coord[X]`), its
+meaning may be synthesized from each category's semantic type, a template states a
+family of entries once, a lexical rule derives entries from entries, and a refinement
+adds features such as number to another deduction's atoms. Each is expanded into
+ordinary atoms, rules, and entries before the deduction runs
+([Lexicons](../reference/qvr/lexical-entries.md)).
+
 ## Charts as first-class differentiable values
 
 Running a deduction returns a

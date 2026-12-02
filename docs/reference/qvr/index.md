@@ -31,6 +31,7 @@ and diagnostic codes.
 | write a model with draws, observations, calls, [marginalization](probabilistic-programs.md#exact-marginalization), groups, or scans | [Probabilistic programs](probabilistic-programs.md) |
 | see what parsers, deductions, and structural models elaborate to | [Generated computation graphs](generated-computations.md) |
 | declare a language of terms with binding, its equations and normal forms, or a typing judgment over it | [Object languages: syntax, equations, and judgments](object-languages.md) |
+| give a lexicon polymorphic entries, synthesized meanings, templates, or lexical rules, or refine a deduction with features | [Lexicons: polymorphic entries, lexical rules, and refinements](lexical-entries.md) |
 | split a program across files, import, open, export, or name a generated declaration | [Modules](modules.md) |
 | declare an algebraic theory, compose theories, map one into another with a view, or check a model of one | [Theories, views, and models](theories.md) |
 | depend on other packages, lock and build a package, compute its next version, publish it to an index, or migrate dependents across a dependency change | [Packages, lockfiles, and versions](packages.md) |

@@ -1,0 +1,236 @@
+# Lexicons: polymorphic entries, lexical rules, and refinements
+
+A [deduction](../../guides/deduction.md#qvr-syntax)'s lexicon need not list every entry. A
+category set names a family of categories, a polymorphic entry ranges over one, its meaning can be
+synthesized from the semantic type of each category it takes, a template states the shape of a
+family of entries once, a lexical rule derives entries from entries, and a refinement adds features
+to the atoms of another deduction. Every one of these is expanded into ordinary atoms, rules, and
+entries before any engine reads the deduction
+([`quivers.dsl.lexical.expand_lexical`][quivers.dsl.lexical.expand_lexical]), so the reference
+machine, the compiled runtime, and every transpile target run the expanded deduction, and a
+refusal is reported at check time with code `qiec-lexicon`.
+
+| Form | Where | Meaning |
+| --- | --- | --- |
+| `categories Conj = S, N, Bwd(Conj, Arg)` | body line | a set of categories |
+| `semantics Ty` and `Fwd(A, B) => Arr(B, A)` lines | body block | the semantic type of each category, checked by the judgment `Ty` |
+| `"and" : ∀ X in Conj. Fwd(Bwd(X, X), X) = coord[X]` | lexicon entry | one entry per category of `Conj` |
+| `coord[X]` | an entry's meaning | the meaning the meta computation `coord` synthesizes from the semantic type of `X` |
+| `template noun(p) : N = Lam(x, App(p, x))` | body line | entries `"dog" : noun = dog` take `N` and `Lam(x, App(dog, x))` |
+| `#[shared = F]` | an entry or a template | the entry reads the learned weight family `F` |
+| `lexical rule r : span(I, J, NP, x) \|- span(I, J, C, M)` | body line | a unary rule over lexical items |
+| `refines Base` | body line | the deduction refines `Base` |
+| `atoms NP[num : Num]`, `NP[sg]`, `NP[n]` | atoms line, categories | an atom with a feature over the set `Num` |
+
+The words `categories`, `semantics`, `template`, `lexical`, and `refines` are keywords only at the
+start of a deduction body line, so each can still name an atom, a rule, or a program. A category
+variable is bound by the token `∀`.
+
+## Category sets
+
+```text
+categories Arg = NP, N, Bwd(S, NP)
+categories Conj = S, N, Bwd(Conj, Arg), Fwd(Conj, Arg)
+```
+
+A set is the least set of categories that holds each member, where a member names a declared set
+at every position it may take any category of that set. A declaration is thus a
+[regular tree grammar](https://en.wikipedia.org/wiki/Regular_tree_grammar) whose nonterminals are
+the sets: `Conj` holds `S`, `N`, and every category built from them by applying `Bwd` or `Fwd` to
+an argument in `Arg`. Membership is decided by recursion on a category. A set that contains itself
+under a constructor is infinite; one that contains itself with no constructor in between is
+refused, since its members would not be decided by their shape.
+
+## Polymorphic entries
+
+```text
+"and" : ∀ X in Conj. Fwd(Bwd(X, X), X) = and_c #[learnable]
+```
+
+A polymorphic entry is one entry for every assignment of categories to its variables:
+
+* a variable over a finite set takes every member of the set;
+* a variable over an infinite set takes the members the grammar *attests* up to a bound: the
+  categories the deduction's rules derive from the categories of its monomorphic entries, and every
+  part of one, of constructor depth at most the entry's `#[bound=n]`, else the deduction's `depth`.
+  Without either, the entry is refused, naming the set.
+
+The instances of one entry read one learned weight, the family the entry stands for, so a
+`#[learnable]` polymorphic entry trains one weight on every use of any of its instances. A
+category variable may occur in the meaning, where it stands for its category as a term.
+
+With `#[instantiate=lazy]` no instance of the entry is an axiom of the chart. Each token of the
+entry's word contributes one item whose category stands for the entry with its variables unbound,
+and every rule premise that can take an instance is specialized: in the specialized rule that
+premise takes the entry's item, and the rest of the rule is instantiated by the
+[unifier](https://en.wikipedia.org/wiki/Unification_(computer_science)) of the premise and the
+instance. An instance thus enters the chart only as part of what a rule derives from it, and every
+derived item has the weight bounded instantiation gives it, since a specialized rule reads its
+source rule's learned weight on the source's own bindings. Lazy instantiation is refused for an
+entry whose meaning applies a binder (a rule pattern cannot hold one), beside a rule with a premise
+whose category is a variable nothing else constrains (it would take the uninstantiated item), and
+in a refinement.
+
+## Semantic types and synthesized meanings
+
+<!-- compile: false -->
+```qvr
+semantics Ty
+    S => T
+    NP => E
+    N => Arr(E, T)
+    Fwd(A, B) => Arr(B, A)
+    Bwd(A, B) => Arr(B, A)
+```
+
+The clauses give each category its semantic type by structural recursion: the first clause whose
+category pattern matches gives the type, each pattern variable standing for the type of the
+category it matched. The types are terms of the syntax that the judgment `Ty(ctx, term, type)`
+types ([Object languages](object-languages.md#judgments)), and every meaning the lexicon
+assigns, written or synthesized, must have a derivation of `Ty` in the empty context at the
+semantic type of its category; otherwise the entry is refused, naming the type, the category, and
+the constraint that failed.
+
+A meaning `coord[X]` calls the [meta computation](meta-and-deriving.md) `coord` on the semantic
+type of the category `X` takes. The computation receives the type as a `SynValue` (a nullary
+constructor `E` as `ValueVar("E")`, an application `Arr(E, T)` as `ValueCall("Arr", ...)`) and
+returns the meaning as one. Generalized conjunction recurs on the type:
+
+<!-- compile: false -->
+```qvr
+meta define conj(t : SynValue, m : SynValue, n : SynValue, depth : Int) : SynValue !{refusal} =
+    case t
+        ValueCall("Arr", SeqCons(_, SeqCons(result, SeqNil))) =>
+            let x = "x" + string(depth)
+            let left = ValueCall("App", SeqCons(m, SeqCons(ValueVar(x), SeqNil)))
+            let right = ValueCall("App", SeqCons(n, SeqCons(ValueVar(x), SeqNil)))
+            let body <- conj(result, left, right, depth + 1)
+            return ValueCall("Lam", SeqCons(ValueVar(x), SeqCons(body, SeqNil)))
+        ValueVar("T") =>
+            return ValueCall("And", SeqCons(m, SeqCons(n, SeqNil)))
+        _ =>
+            let refused <- refuse[SynValue]("generalized conjunction needs a type ending in T")
+            return refused
+
+meta define coord(t : SynValue) : SynValue !{refusal} =
+    let body <- conj(t, ValueVar("p"), ValueVar("q"), 0)
+    return ValueCall("Lam", SeqCons(ValueVar("q"), SeqCons(ValueCall("Lam", SeqCons(ValueVar("p"), SeqCons(body, SeqNil))), SeqNil)))
+```
+
+With these, `"and" : ∀ X in Conj. Fwd(Bwd(X, X), X) = coord[X]` gives `"and"` the meaning
+`Lam(q, Lam(p, Lam(x0, And(App(p, x0), App(q, x0)))))` at `Bwd(S, NP)`, the same entry a writer
+would give by hand. A refusal of the meta computation, or a synthesized meaning with no typing, is
+reported at the entry.
+
+## Templates and shared weights
+
+<!-- compile: false -->
+```qvr
+template noun(p) : N = Lam(x, App(p, x)) #[learnable]
+lexicon
+    "dog" : noun = dog
+    "cat" : noun = cat
+```
+
+An entry whose category names a template takes the template's category and the template's meaning
+with the parameter replaced by the entry's meaning, and the template's options followed by its own.
+A template's category may be polymorphic. Options of an entry or a template:
+
+| Option | Meaning |
+| --- | --- |
+| `learnable` | the entry has a learned weight |
+| `shared = F` | the entry reads the learned weight family `F`, one weight shared by every entry and rule naming `F` |
+| `bound = n` | the depth bound of a polymorphic entry's attested categories |
+| `instantiate = bounded \| lazy` | how a polymorphic entry is instantiated |
+
+## Lexical rules
+
+```text
+lexical rule raise : span(I, J, NP, x) |- span(I, J, Fwd(S, Bwd(S, NP)), Lift(x)) #[learnable]
+```
+
+A lexical rule derives a lexical item from a lexical item over the same span. In `compile` mode
+(the default), expansion closes the lexicon under the rule: each entry its premise matches yields
+an entry for the conclusion, and entries derived this way are closed again, up to `#[bound=n]`
+applications (one by default). In `chart` mode (`#[mode=chart]`) the rule is a weighted unary rule
+of the chart over lexical items only: the lexicon's items are wrapped as `__lexical_item(C)`, the
+generated rule `__lexical_lift` unwraps them, and the lexical rule takes a wrapped item to an
+ordinary one, so it never applies to an item a rule derived. Either way a `learnable` lexical rule
+has one learned weight, the family `__lexical_rule_<r>`: a compiled entry multiplies it into its
+source entry's weight, and the chart rule reads it, so both modes give the same weights. A lexical
+rule in chart mode is refused beside a rule with a premise whose category is a variable nothing
+else constrains, which would take the wrapped items too.
+
+## Refinements
+
+<!-- compile: qiec -->
+```qvr
+object Word : FinSet 8
+
+deduction CCG : Word -> Word [start=S, depth=4]
+    atoms S, NP, N, Fwd, Bwd, span, the, dog, sleeps
+    rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
+    rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X)
+    lexicon
+        "the" : Fwd(NP, N) = the
+        "dog", "dogs" : N = dog
+        "sleeps", "sleep" : Bwd(S, NP) = sleeps
+
+deduction Agree : Word -> Word [start=S, depth=4]
+    refines CCG
+    atoms NP[num : Num], N[num : Num], sg, pl
+    categories Num = sg, pl
+    lexicon
+        "the" : ∀ n in Num. Fwd(NP[n], N[n]) = the
+        "dog" : N[sg] = dog
+        "dogs" : N[pl] = dog
+        "sleeps" : Bwd(S, NP[sg]) = sleeps
+        "sleep" : Bwd(S, NP[pl]) = sleeps
+```
+
+`refines CCG` adds features to atoms of `CCG`: `NP[num : Num]` makes `NP` a family of atoms, one
+per member of the finite set of atoms `Num`, written `NP[sg]` and `NP[pl]` (and named `NP__sg`,
+`NP__pl` in the item family). A rule written over a feature variable, `NP[n]`, is one rule per
+value. `Agree` accepts *the dog sleeps* and *the dogs sleep* and rejects *the dog sleep*, all of
+which `CCG` accepts.
+
+A refinement inherits every part of its base it does not restate: rules, entries, templates,
+lexical rules, category sets, and semantics. A base rule or entry that mentions an atom the
+refinement gives features is inherited only when restated, since its features are undetermined; a
+rule is restated by declaring one of the same name. A category set's members are read through the
+forgetful map, so `Conj` of the base holds `NP[sg]` when it holds `NP`.
+
+The *forgetful map* sends `NP[sg]` to `NP` and every other symbol to itself. The compiler checks
+that a refinement only restricts its base: the image of every refined rule must be an instance of
+a base rule, and the image of every refined entry must be an entry of the base, else the rule or
+entry is refused, naming its image. The image of every derivation of the refinement is then a
+derivation of the base. The map is generated as the derived instance `Agree.Item.forget` (class
+`Forget` of the meta library), and on host derivations as
+[`Refinement.forget_derivation`][quivers.dsl.lexical.Refinement.forget_derivation], with
+[`Program.refinements`][quivers.program.Program] giving each refinement's
+[`Refinement`][quivers.dsl.lexical.Refinement].
+
+Every class the base derives for its item family is derived for the refinement's too. A signature
+morphism (`Quote[T via q]`, `Include[T via q]`) is transported along the forgetful map: the
+refinement's `Agree.Item.quote` keeps the base's clause for the image of each constructor and
+recurs over the refined family. When `T` has an equality instance, a generated
+[property](testing.md#properties) states that the transported reification is the base's
+reification after forgetting, and `qvr test` checks it. A function written over the base's items
+transports by applying it to `Agree.Item.forget(x)`.
+
+## Refusals
+
+| Refused | Because |
+| --- | --- |
+| a variable over an infinite set with no bound | its instances are infinitely many |
+| a set that contains itself with no constructor in between | membership would not be decided by shape |
+| a meaning with no typing at its category's semantic type | the semantics declare the type every meaning has |
+| `coord[X]` without `semantics` | synthesis reads the semantic type of `X` |
+| a lazy entry whose meaning has a binder | the meaning is written into rule patterns |
+| a lazy entry or a chart lexical rule beside an unconstrained bare premise | that premise would take the unexpanded item |
+| a lexical rule whose conclusion leaves its premise's span | a lexical item covers its word |
+| a refined rule or entry whose image is not in the base | a refinement restricts its base |
+| `NP` written bare where it has features, or `NP[v]` with `v` outside its set | features are part of the atom |
+| `normalize=lhs` with shared or specialized weights | a production's weight is one weight of its group |
+
+The typing and expansion rules are stated in [Lexicons](../../semantics/lexical-entries.md).
