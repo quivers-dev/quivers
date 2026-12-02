@@ -60,16 +60,26 @@ The instances of one entry read one learned weight, the family the entry stands 
 category variable may occur in the meaning, where it stands for its category as a term.
 
 With `#[instantiate=lazy]` no instance of the entry is an axiom of the chart. Each token of the
-entry's word contributes one item whose category stands for the entry with its variables unbound,
-and every rule premise that can take an instance is specialized: in the specialized rule that
-premise takes the entry's item, and the rest of the rule is instantiated by the
-[unifier](https://en.wikipedia.org/wiki/Unification_(computer_science)) of the premise and the
-instance. An instance thus enters the chart only as part of what a rule derives from it, and every
-derived item has the weight bounded instantiation gives it, since a specialized rule reads its
-source rule's learned weight on the source's own bindings. Lazy instantiation is refused for an
-entry whose meaning applies a binder (a rule pattern cannot hold one), beside a rule with a premise
-whose category is a variable nothing else constrains (it would take the uninstantiated item), and
-in a refinement.
+entry's word contributes one item whose category stands for the entry with its variables unbound
+and whose meaning is the entry's, and every rule premise that can take an instance is specialized:
+in the specialized rule that premise takes the entry's item, keeping its meaning pattern, and the
+rest of the rule is instantiated by the
+[unifier](https://en.wikipedia.org/wiki/Unification_(computer_science)) of the premise's category
+and the instance's. An instance thus enters the chart only as part of what a rule derives from it,
+and every derived item has the weight bounded instantiation gives it, since a specialized rule
+reads its source rule's learned weight on the source's own bindings. The meaning travels in the
+item rather than in a rule pattern, so it may apply a binder. An instance whose category is the
+start category is a goal by itself, which no rule premise reaches, so it is an axiom. Lazy
+instantiation composes with lexical rules in chart mode (the chart lexical rules are specialized
+too) and with refinements (a lazy entry of a refinement forgets to the lazy entry of its base), and
+under `normalize=lhs` each instance is a production of its category that is no axiom: a specialized
+rule reads its source rule's production and the consumed instance's.
+
+One combination is refused, and the refusal is necessary rather than a convenience: a rule whose
+premise is a bare category variable that no other premise constrains. That premise takes every
+item, so it would take the entry's item itself, which stands for every instance at once and is
+none of them; specializing the premise instead would instantiate the entry at every category the
+variable ranges over, which is bounded instantiation. Instantiate such an entry bounded.
 
 ## Semantic types and synthesized meanings
 
@@ -159,7 +169,9 @@ ordinary one, so it never applies to an item a rule derived. Either way a `learn
 has one learned weight, the family `__lexical_rule_<r>`: a compiled entry multiplies it into its
 source entry's weight, and the chart rule reads it, so both modes give the same weights. A lexical
 rule in chart mode is refused beside a rule with a premise whose category is a variable nothing
-else constrains, which would take the wrapped items too.
+else constrains: that premise would take the wrapped items, which are lexical items no rule but a
+lexical rule or the lift may read, and no specialization can exclude them from a premise that
+takes every item.
 
 ## Refinements
 
@@ -195,10 +207,21 @@ value. `Agree` accepts *the dog sleeps* and *the dogs sleep* and rejects *the do
 which `CCG` accepts.
 
 A refinement inherits every part of its base it does not restate: rules, entries, templates,
-lexical rules, category sets, and semantics. A base rule or entry that mentions an atom the
-refinement gives features is inherited only when restated, since its features are undetermined; a
-rule is restated by declaring one of the same name. A category set's members are read through the
-forgetful map, so `Conj` of the base holds `NP[sg]` when it holds `NP`.
+lexical rules, category sets, and semantics. A base part that reads an atom the refinement gives
+features bare is inherited only when restated, since its features are undetermined: a rule,
+lexical rule, or category set naming one, a template or entry whose category names one, and
+anything ranging over or naming such a set or template. A rule is restated by declaring one of the
+same name.
+
+An inherited rule is the base's rule, not a copy. It reads the base rule's learned weight on the
+forgetful images of its bindings, so training the refinement trains the base, and a sentence both
+accept gets the same rule weights from either; under `normalize=lhs` its free log-weight is the base
+rule's. Its guard is the base guard transported to refined items: each branch on a base
+constructor becomes a branch on every refined constructor that forgets to it, generated as
+`__lexical_<R>_guard_<g>` (a guard may call no computation, so it cannot forget its items itself).
+Its computed weight is the base weight read on the forgotten items, generated as
+`__lexical_<R>_weight_<w>`, which applies `R.Item.forget` to each item and calls `w`. A restated
+rule keeps parameters of its own: restating is how a refinement opts out of sharing.
 
 The *forgetful map* sends `NP[sg]` to `NP` and every other symbol to itself. The compiler checks
 that a refinement only restricts its base: the image of every refined rule must be an instance of
@@ -226,11 +249,12 @@ transports by applying it to `Agree.Item.forget(x)`.
 | a set that contains itself with no constructor in between | membership would not be decided by shape |
 | a meaning with no typing at its category's semantic type | the semantics declare the type every meaning has |
 | `coord[X]` without `semantics` | synthesis reads the semantic type of `X` |
-| a lazy entry whose meaning has a binder | the meaning is written into rule patterns |
-| a lazy entry or a chart lexical rule beside an unconstrained bare premise | that premise would take the unexpanded item |
+| a lazy entry or a chart lexical rule beside an unconstrained bare premise | that premise would take the unexpanded item, and specializing it is bounded instantiation |
+| a lazy entry beside a rule with a guard or a computed weight | the operation reads the rule's matched fields, which a specialized rule no longer matches |
+| a lazy refinement entry whose base counterpart is bounded | no item of the base stands for the uninstantiated entry |
+| an inherited guard that builds a base item | a base item has no single refinement |
 | a lexical rule whose conclusion leaves its premise's span | a lexical item covers its word |
 | a refined rule or entry whose image is not in the base | a refinement restricts its base |
 | `NP` written bare where it has features, or `NP[v]` with `v` outside its set | features are part of the atom |
-| `normalize=lhs` with shared or specialized weights | a production's weight is one weight of its group |
 
 The typing and expansion rules are stated in [Lexicons](../../semantics/lexical-entries.md).

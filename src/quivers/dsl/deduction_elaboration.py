@@ -497,6 +497,11 @@ class _Entry(QiecModel):
         The shared weight families the entry also reads
         (`LexiconEntry.weights`), each one learned weight under the member
         ``family.<F>``.
+    role
+        ``"instance"`` for an instance of a lazily instantiated entry in a
+        normalized grammar, a production and no axiom; ``"placeholder"`` for
+        the entry it stands behind, an axiom and no production; otherwise
+        ``"axiom"``.
     """
 
     word: str
@@ -504,6 +509,7 @@ class _Entry(QiecModel):
     form: Pattern | None = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     learnable: bool
     families: tuple[str, ...] = ()
+    role: Literal["axiom", "instance", "placeholder"] = "axiom"
 
 
 class _Group(QiecModel):
@@ -652,6 +658,11 @@ class _System(QiecModel):
     fresh_cell
         Owned one-element cell.
         The count of fresh locals minted so far.
+    entry_productions_cell
+        Owned one-element cell.
+        For a normalized system, each inline lexicon entry's expanded
+        entries' indices, which a rule specialized to a lazily
+        instantiated entry reads the consumed instance's production by.
     """
 
     decl: DeductionDecl = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
@@ -741,6 +752,9 @@ class _System(QiecModel):
     )
     fresh_cell: list[int] = dx.field(
         default_factory=lambda: [0], opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    entry_productions_cell: list[tuple[tuple[int, ...], ...]] = dx.field(
+        default_factory=lambda: [()], opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
     @property
@@ -2267,6 +2281,7 @@ class _DeductionElaboration:
                 )
             system.normalized_cell[0] = True
             system.groups_cell[0] = analysis.groups
+            system.entry_productions_cell[0] = analysis.entries
             system.table.update(
                 {
                     production.key: position
@@ -2574,8 +2589,10 @@ class _DeductionElaboration:
                 bool,
                 tuple[str, ...],
                 tuple[str, ...],
+                Literal["axiom", "instance", "placeholder"],
             ]
         ] = []
+        placeholders = frozenset(e.stands_for for e in declaration.lexicon) - {""}
         for entry in declaration.lexicon:
             learnable = get_option_flag(entry.options, "learnable")
             if isinstance(entry.category, LexiconCategoryFixed):
@@ -2604,8 +2621,18 @@ class _DeductionElaboration:
                 if isinstance(entry.category, LexiconCategoryFixed)
                 else None
             )
+            role: Literal["axiom", "instance", "placeholder"] = (
+                "instance"
+                if entry.stands_for
+                else "placeholder"
+                if fixed is not None
+                and getattr(fixed.category, "name", None) in placeholders
+                else "axiom"
+            )
             for word in entry.words:
-                raw.append((word, fixed, entry.lf, learnable, candidates, entry.weights))
+                raw.append(
+                    (word, fixed, entry.lf, learnable, candidates, entry.weights, role)
+                )
         if declaration.lexicon_from_file is not None:
             learnable = get_option_flag(
                 declaration.lexicon_from_file_options, "learnable"
@@ -2621,10 +2648,11 @@ class _DeductionElaboration:
                         learnable,
                         (),
                         (),
+                        "axiom",
                     )
                 )
         binders = frozenset(declaration.binders)
-        for word, fixed, form_expr, learnable, candidates, families in raw:
+        for word, fixed, form_expr, learnable, candidates, families, role in raw:
             form = (
                 self._form_pattern(form_expr, atoms, binders, system, declaration)
                 if system.uses_forms_cell[0] and form_expr is not None
@@ -2643,6 +2671,7 @@ class _DeductionElaboration:
                         form=form,
                         learnable=learnable,
                         families=families,
+                        role=role,
                     )
                 )
             else:
@@ -2654,6 +2683,7 @@ class _DeductionElaboration:
                             form=form,
                             learnable=True,
                             families=families,
+                            role=role,
                         )
                     )
         if system.entries:
@@ -3158,7 +3188,7 @@ class _DeductionElaboration:
                 production.key
                 for group in system.groups_cell[0]
                 if len(group.productions) > 1
-                and any(member.learnable for member in group.productions)
+                and any(member.free for member in group.productions)
                 for production in group.productions
             }
             lexical_learned = any(
@@ -3462,7 +3492,7 @@ class _DeductionElaboration:
         if system.normalized_cell[0] and not weighted:
             for index, group in enumerate(system.groups_cell[0]):
                 if len(group.productions) > 1 and any(
-                    member.learnable for member in group.productions
+                    member.free for member in group.productions
                 ):
                     normalizers.append(
                         (
@@ -4503,6 +4533,10 @@ class _Context:
             learned log weight of a learnable entry under a log semiring,
             or the unit.
         """
+        if self.system.normalized_cell[0] and entry.role == "placeholder":
+            # The instances' production weights are read by the rules that
+            # consume the placeholder.
+            return then(self.weight_of(None))
         if self.system.normalized_cell[0]:
             return self.production_weight(("lexicon", index), then)
         if not self.system.semiring.log_weights:
@@ -4570,9 +4604,14 @@ class _Context:
         tokens = Local(name="tokens", type=signature.parameters[1])
         entries = self.system.entries
         token = self.system.local("token", STRING)
+        # An instance of a lazily instantiated entry enters the chart
+        # through its placeholder, so it is no axiom.
+        axioms = tuple(
+            index for index, entry in enumerate(entries) if entry.role != "instance"
+        )
         alternatives = TensorValue(
-            items=tuple(_int(index) for index in range(len(entries))),
-            result_type=tensor_type(INT, (IndexLiteral(value=len(entries), sort=NAT),)),
+            items=tuple(_int(index) for index in axioms),
+            result_type=tensor_type(INT, (IndexLiteral(value=len(axioms), sort=NAT),)),
         )
 
         def entry_body(index: int, entry: _Entry) -> Computation:
@@ -4638,7 +4677,7 @@ class _Context:
                 self.choose(
                     alternatives,
                     INT,
-                    IndexLiteral(value=len(entries), sort=NAT),
+                    IndexLiteral(value=len(axioms), sort=NAT),
                     "lexicon",
                     "choose",
                 ),
@@ -5570,6 +5609,26 @@ class _Context:
                 ),
             )
         if self.system.normalized_cell[0]:
+            specialized = rule.source.weight_source
+            if specialized is not None and not specialized.deduction:
+                # A rule specialized to a lazily instantiated entry stands
+                # for its source rule applied to the instance it consumes.
+                source_rule = next(
+                    item
+                    for item in self.system.rules
+                    if item.source.name == specialized.rule
+                )
+                return self.production_weights(
+                    (
+                        ("rule", source_rule.presented.index),
+                        *(
+                            ("lexicon", index)
+                            for entry in specialized.entries
+                            for index in self.system.entry_productions_cell[0][entry]
+                        ),
+                    ),
+                    then,
+                )
             return self.production_weight(("rule", rule.presented.index), then)
         if self.system.semiring.log_weights and rule.reads_weight:
             return self.rule_weight(rule, index, bindings, then)
@@ -7171,6 +7230,78 @@ class _Context:
         key: ProductionKey,
         continue_with: Callable[[Value], Computation],
     ) -> Computation:
+        """Read a production's weight, an element of the carrier, then continue.
+
+        Parameters
+        ----------
+        key : ProductionKey
+            The production's address.
+        continue_with : Callable[[Value], Computation]
+            What to run with the weight.
+
+        Returns
+        -------
+        Computation
+            The reads, innermost the continuation.
+        """
+        return self.production_weights((key,), continue_with)
+
+    def production_weights(
+        self,
+        keys: tuple[ProductionKey, ...],
+        continue_with: Callable[[Value], Computation],
+    ) -> Computation:
+        """Read several productions' weights, multiplied, then continue.
+
+        A rule specialized to a lazily instantiated entry reads its source
+        rule's production and the consumed instance's.
+
+        Parameters
+        ----------
+        keys : tuple[ProductionKey, ...]
+            The productions' addresses, at least one.
+        continue_with : Callable[[Value], Computation]
+            What to run with the product, an element of the carrier.
+
+        Returns
+        -------
+        Computation
+            The reads, innermost the continuation.
+        """
+
+        def step(position: int, total: Value | None) -> Computation:
+            """Read the log-probabilities from a production on, summed.
+
+            Parameters
+            ----------
+            position : int
+                The next production.
+            total : Value | None
+                The log-probabilities read so far, summed.
+
+            Returns
+            -------
+            Computation
+                The reads, innermost the continuation.
+            """
+            if position == len(keys):
+                assert total is not None
+                return continue_with(self.weight_of(total))
+            return self.production_log_probability(
+                keys[position],
+                lambda real: step(
+                    position + 1,
+                    real if total is None else self.primitive("add_real", total, real),
+                ),
+            )
+
+        return step(0, None)
+
+    def production_log_probability(
+        self,
+        key: ProductionKey,
+        continue_with: Callable[[Value], Computation],
+    ) -> Computation:
         """Read a production's log-probability in its group, then continue.
 
         The production's group holds every rule and lexicon entry that
@@ -7188,7 +7319,7 @@ class _Context:
         key : ProductionKey
             The production's address.
         continue_with : Callable[[Value], Computation]
-            What to run with the weight, a carrier value.
+            What to run with the log-probability, a ``Real``.
 
         Returns
         -------
@@ -7203,21 +7334,19 @@ class _Context:
         )
         if len(group.productions) == 1:
             # A production alone in its group has probability one.
-            return continue_with(self.weight_of(LiteralValue(value=0.0, type=REAL)))
+            return continue_with(LiteralValue(value=0.0, type=REAL))
         if self.table is not None:
             entry = Gather(
                 value=Var(local=self.table),
                 index=_int(system.table[key]),
                 result_type=REAL,
             )
-            return continue_with(self.weight_of(entry))
+            return continue_with(entry)
         production = next(item for item in group.productions if item.key == key)
-        if not any(member.learnable for member in group.productions):
+        if not any(member.free for member in group.productions):
             # Every member has free log-weight zero: a uniform group.
             return continue_with(
-                self.weight_of(
-                    LiteralValue(value=-math.log(len(group.productions)), type=REAL)
-                )
+                LiteralValue(value=-math.log(len(group.productions)), type=REAL)
             )
 
         def normalized(own: Value) -> Computation:
@@ -7238,28 +7367,82 @@ class _Context:
                 REAL,
                 self.call(system.name(f"lhs{index}"), ()),
                 lambda normalizer: continue_with(
-                    self.weight_of(
-                        self.primitive("sub_real", own, Var(local=normalizer))
-                    )
+                    self.primitive("sub_real", own, Var(local=normalizer))
                 ),
             )
 
-        if not production.learnable:
-            return normalized(LiteralValue(value=0.0, type=REAL))
-        return self.bind(
-            "free",
-            REAL,
-            self.parameter(
-                self.production_parameter(production),
-                "productions",
-                group.label,
-                "parameter",
-            ),
-            lambda free: normalized(Var(local=free)),
+        return self.free_weight(
+            production,
+            normalized,
+            "productions",
+            group.label,
+            "parameter",
         )
 
-    def production_parameter(self, production: Production) -> ParameterName:
-        """The ``Param`` name of a learnable production's free weight.
+    def free_weight(
+        self,
+        production: Production,
+        then: Callable[[Value], Computation],
+        *path: str | int,
+    ) -> Computation:
+        """Read a production's free log-weight, then continue.
+
+        The free log-weight is the sum of the production's own learned
+        weight and the families it reads, zero for a production with
+        neither. A rule a refinement inherits reads its base rule's.
+
+        Parameters
+        ----------
+        production : Production
+            The production.
+        then : Callable[[Value], Computation]
+            What to run with the free log-weight, a ``Real``.
+        *path : str | int
+            The reads' origin below the computation.
+
+        Returns
+        -------
+        Computation
+            The reads, innermost the continuation.
+        """
+        names = self.production_parameters(production)
+        if not names:
+            return then(LiteralValue(value=0.0, type=REAL))
+
+        def read(position: int, total: Value | None) -> Computation:
+            """Read the free log-weights from one name on, summed.
+
+            Parameters
+            ----------
+            position : int
+                The next name.
+            total : Value | None
+                The weights read so far, summed.
+
+            Returns
+            -------
+            Computation
+                The reads, innermost the continuation.
+            """
+            if position == len(names):
+                assert total is not None
+                return then(total)
+            return self.bind(
+                "free",
+                REAL,
+                self.parameter(names[position], *path, *((position,) if position else ())),
+                lambda free: read(
+                    position + 1,
+                    Var(local=free)
+                    if total is None
+                    else self.primitive("add_real", total, Var(local=free)),
+                ),
+            )
+
+        return read(0, None)
+
+    def production_parameters(self, production: Production) -> tuple[ParameterName, ...]:
+        """The ``Param`` names a production's free log-weight sums.
 
         Parameters
         ----------
@@ -7268,19 +7451,29 @@ class _Context:
 
         Returns
         -------
-        ParameterName
-            ``<D>.rule.<r>:`` for a rule, ``<D>.lex.<i>`` for an entry.
+        tuple[ParameterName, ...]
+            ``<D>.rule.<r>:`` for a learnable rule (its base's, for a rule a
+            refinement inherits), ``<D>.lex.<i>`` for a learnable entry,
+            then ``<D>.family.<F>`` for each family an entry reads.
         """
         system = self.system
         if production.kind == "rule":
-            return self.parameter_name(
-                next(
-                    rule.weight_member
-                    for rule in system.rules
-                    if rule.presented.index == production.index
-                )
+            rule = next(
+                rule for rule in system.rules if rule.presented.index == production.index
             )
-        return self.parameter_name(f"lex.{production.index}")
+            source = rule.source.weight_source
+            if source is not None and source.deduction:
+                base = self.elaborator._deductions[source.deduction]
+                target = next(r for r in base.rules if r.source.name == source.rule)
+                if not target.learnable:
+                    return ()
+                return (self.parameter_name_of(base, target.weight_member),)
+            if not production.learnable:
+                return ()
+            return (self.parameter_name(rule.weight_member),)
+        names = [f"lex.{production.index}"] if production.learnable else []
+        names.extend(f"family.{family}" for family in production.families)
+        return tuple(self.parameter_name(name) for name in names)
 
     def normalizer(
         self, signature: ComputationSignature, group: ProductionGroup
@@ -7321,18 +7514,12 @@ class _Context:
             if position == len(group.productions):
                 return Return(value=self.log_sum_exp(values))
             production = group.productions[position]
-            if not production.learnable:
-                return read(position + 1, [*values, LiteralValue(value=0.0, type=REAL)])
-            return self.bind(
-                "free",
-                REAL,
-                self.parameter(
-                    self.production_parameter(production),
-                    "normalizers",
-                    group.label,
-                    position,
-                ),
-                lambda free: read(position + 1, [*values, Var(local=free)]),
+            return self.free_weight(
+                production,
+                lambda free: read(position + 1, [*values, free]),
+                "normalizers",
+                group.label,
+                position,
             )
 
         return self.computation(signature, (), read(0, []))

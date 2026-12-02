@@ -60,14 +60,29 @@ class Production(dx.Model):
         The production's name within its group: the rule's name, or the
         entry's word in double quotes.
     learnable : bool
-        Whether the production's log-weight is a learned parameter; a
-        production that is not learnable has log-weight zero.
+        Whether the production has a learned log-weight of its own.
+    families : tuple[str, ...]
+        The shared weight families the production also reads: its free
+        log-weight is the sum of its own and theirs, and a production with
+        neither has free log-weight zero.
     """
 
     kind: Literal["rule", "lexicon"]
     index: int
     label: str
     learnable: bool
+    families: tuple[str, ...] = ()
+
+    @property
+    def free(self) -> bool:
+        """Whether the production's free log-weight is learned.
+
+        Returns
+        -------
+        bool
+            Whether it has a weight of its own or reads a family.
+        """
+        return self.learnable or bool(self.families)
 
     @property
     def key(self) -> ProductionKey:

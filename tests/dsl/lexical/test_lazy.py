@@ -205,3 +205,15 @@ def test_an_instance_at_the_start_category_is_a_goal() -> None:
         assert float(found.detach()) == pytest.approx(
             float(expected.detach()), abs=1e-12
         )
+
+
+def test_the_words_of_one_entry_share_its_placeholder_item_once() -> None:
+    several = GRAMMAR.replace('"and" :', '"and", "or" :')
+    bounded = loads(several.replace("MODE", "bounded"))
+    lazy = loads(several.replace("MODE", "lazy"))
+    for sentence in ("john sleeps and snores", "john sleeps or mary snores"):
+        expected = bounded.deductions["Coord"](sentence.split()).goal_weight()
+        found = lazy.deductions["Coord"](sentence.split()).goal_weight()
+        assert float(found.detach()) == pytest.approx(
+            float(expected.detach()), abs=1e-12
+        )

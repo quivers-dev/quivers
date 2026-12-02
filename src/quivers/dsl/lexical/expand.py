@@ -79,8 +79,8 @@ from quivers.dsl.parser import parse
 from quivers.dsl.ast_nodes.qiec import QiecStaticArgument, QiecTypeName
 from quivers.qiec.names import member_name
 
-LEXICAL_OPTION = "normalize"
-"""The option whose ``lhs`` reading groups productions, which tied weights defeat."""
+NORMALIZE_OPTION = "normalize"
+"""The option whose ``lhs`` reading groups productions by left-hand side."""
 
 
 class LexicalExpansion(dx.Model):
@@ -568,7 +568,13 @@ class _Expander:
                 sources[rule.name] = rule.name
         logical_rules = (*rules, *extra)
         logical_entries = tuple((wrap(i) if charted else i).entry() for i in found)
-        ordinary = specialize(lazy, rules, lambda n: n in all_atoms, owner)
+        # A grammar normalized per left-hand side reads each consumed
+        # instance's production, which is its word's, so each word has a
+        # placeholder of its own.
+        normalized = _normalized(declaration)
+        ordinary = specialize(
+            lazy, rules, lambda n: n in all_atoms, owner, per_word=normalized
+        )
         lexical_wrapped = specialize(
             lazy,
             [r for r in extra if r.name != LIFT],
@@ -576,6 +582,7 @@ class _Expander:
             owner,
             wrapper=WRAPPER,
             suffix="lazy_lexical",
+            per_word=normalized,
         )
         specialized = (*ordinary.rules, *lexical_wrapped.rules)
         specializations = {
@@ -614,16 +621,36 @@ class _Expander:
         lexicon = [*eager, *placeholders]
         if charted:
             lexicon = [wrap(i) for i in lexicon]
-        rules = (*rules, *extra, *specialized)
-        if _weighted(lexicon, rules) and _normalized(declaration):
-            raise LexicalError(
-                f"{owner}: normalize=lhs gives each production one weight in its "
-                "group, which a shared weight family or a specialized rule's weight "
-                "does not have",
-                declaration.line,
-                declaration.col,
+        entries = [i.entry() for i in lexicon]
+        if normalized and lazy:
+            # Each instance is a production of its category, which the
+            # rules that consume its placeholder read; it is no axiom.
+            positions: dict[tuple[str, str, str], int] = {}
+            for instance, name in zip(lazy, ordinary.names, strict=True):
+                positions[(name, instance.word, render(instance.category))] = len(
+                    entries
+                )
+                entries.append(
+                    (wrap(instance) if charted else instance)
+                    .entry()
+                    .with_(stands_for=name)
+                )
+            consumed = {**ordinary.consumed, **lexical_wrapped.consumed}
+            specialized = tuple(
+                rule.with_(
+                    weight_source=rule.weight_source.with_(
+                        entries=tuple(
+                            positions[(name, word, render(category))]
+                            for name, word, category in consumed[rule.name]
+                        )
+                    )
+                )
+                if rule.weight_source is not None
+                else rule
+                for rule in specialized
             )
-        entries = tuple(i.entry() for i in lexicon)
+        rules = (*rules, *extra, *specialized)
+        entries = tuple(entries)
         # A feature value names a feature of an atom and nothing else, so it
         # is no atom of the expanded deduction unless a rule or a meaning
         # still mentions it.
@@ -720,7 +747,9 @@ class _Expander:
         """Make a refinement's inherited rules read the base rule's weight and guard.
 
         An inherited rule is the base's rule, so it reads the base rule's
-        learned weight on the forgetful images of its bindings, its guard is
+        learned weight on the forgetful images of its bindings (it keeps the
+        base rule's weighting options, which say how that weight is read,
+        and the engines read it from the base's parameters), its guard is
         the base guard transported to refined items, and its computed weight
         is the base weight read on the forgotten items. A rule specialized
         from an inherited rule reads the same base weight. A restated rule
@@ -778,7 +807,6 @@ class _Expander:
             for option in rule.options:
                 if option.key in _WEIGHTING:
                     reads = True
-                    continue
                 if option.key in ("guard", "weight") and isinstance(
                     option.value, OptionName
                 ):
@@ -1362,26 +1390,6 @@ def _check_charted(
                 )
 
 
-def _weighted(lexicon: Sequence[Instance], rules: Sequence[SequentRule]) -> bool:
-    """Whether expansion gave an entry or rule a weight of its own kind.
-
-    Parameters
-    ----------
-    lexicon : Sequence[Instance]
-        The entries.
-    rules : Sequence[SequentRule]
-        The rules.
-
-    Returns
-    -------
-    bool
-        Whether an entry reads a family or a rule reads a weight source.
-    """
-    return any(i.weights for i in lexicon) or any(
-        r.weight_source is not None for r in rules
-    )
-
-
 def _is_start(category: Term, start: str | None) -> bool:
     """Whether a category is a deduction's start atom.
 
@@ -1418,7 +1426,7 @@ def _normalized(declaration: DeductionDecl) -> bool:
     bool
         Whether ``normalize=lhs``.
     """
-    return get_option_name(declaration.options, LEXICAL_OPTION) == "lhs"
+    return get_option_name(declaration.options, NORMALIZE_OPTION) == "lhs"
 
 
 def _depth(declaration: DeductionDecl) -> int | None:

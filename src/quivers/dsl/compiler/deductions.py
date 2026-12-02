@@ -535,6 +535,7 @@ def _make_rule_weight_fn(
     rule_bounded: dict[str, bool],
     n_bounded: int = 1,
     fixed: Mapping[str, Hashable] | None = None,
+    transform: Callable[[Hashable], Hashable] | None = None,
 ) -> Callable:
     """Build the `weight_fn` for a learnable / parented rule.
 
@@ -576,6 +577,10 @@ def _make_rule_weight_fn(
         Bindings the key also covers, for a rule specialized from
         ``rule_name`` whose specialization fixed some of the source's
         variables.
+    transform : Callable[[Hashable], Hashable] | None
+        A map every bound value passes through before it is keyed: the
+        forgetful map, for a refinement's rule reading its base rule's
+        weight.
 
     Returns
     -------
@@ -589,6 +594,7 @@ def _make_rule_weight_fn(
         At firing time, if the parent chain cycles.
     """
     fixed_bindings = dict(fixed or {})
+    keyed = transform if transform is not None else (lambda value: value)
 
     # ``bounded=True`` parameterizes the rule weight as
     # ``-softplus(raw_param) - log(n_bounded)`` where ``n_bounded``
@@ -636,12 +642,9 @@ def _make_rule_weight_fn(
         # The key covers the non-position bindings only.
         key = _bindings_key(
             {
-                **{
-                    name: value
-                    for name, value in bindings.items()
-                    if name not in positions
-                },
-                **fixed_bindings,
+                name: keyed(value)
+                for name, value in {**bindings, **fixed_bindings}.items()
+                if name not in positions
             }
         )
         if semiring.log_weights:
@@ -715,20 +718,125 @@ def _make_shared_weight_fn(
     return weight_fn
 
 
+type _WeightSource = Callable[
+    [str, frozenset[str], Mapping[str, Hashable], Callable[[Hashable], Hashable] | None],
+    Callable | None,
+]
+"""Builds the weight function of a rule that reads one of a deduction's rule weights."""
+
+
+def _forget_chart(value: Hashable, images: Mapping[str, str]) -> Hashable:
+    """The forgetful image of a chart value: every atom renamed to its image.
+
+    Parameters
+    ----------
+    value : Hashable
+        A category, a meaning, or an item, as the chart holds it.
+    images : Mapping[str, str]
+        Each refined atom's base atom.
+
+    Returns
+    -------
+    Hashable
+        The value over the base's atoms.
+    """
+    if not isinstance(value, tuple) or not value:
+        return value
+    if len(value) == 2 and value[0] == TERM_ATOM_TAG and isinstance(value[1], str):
+        return (TERM_ATOM_TAG, images.get(value[1], value[1]))
+    head = value[0]
+    if isinstance(head, str):
+        head = images.get(head, head)
+    return (head, *(_forget_chart(part, images) for part in value[1:]))
+
+
+def _make_transported_weight_fn(
+    *,
+    sources: Mapping[str, _WeightSource],
+    deduction: str,
+    rule: str,
+    positions: frozenset[str],
+    fixed: Mapping[str, Hashable],
+    images: Mapping[str, str],
+) -> Callable:
+    """The weight function of a refinement's rule that reads its base rule's weight.
+
+    The base deduction's parameters are looked up when the rule first
+    fires, so the base may be compiled after its refinement.
+
+    Parameters
+    ----------
+    sources : Mapping[str, _WeightSource]
+        Each compiled deduction's rule-weight builder.
+    deduction : str
+        The base deduction.
+    rule : str
+        The base rule.
+    positions : frozenset[str]
+        The rule's position variables.
+    fixed : Mapping[str, Hashable]
+        Bindings a specialization fixed.
+    images : Mapping[str, str]
+        Each refined atom's base atom.
+
+    Returns
+    -------
+    Callable
+        The weight function: the premises' product times the base rule's
+        weight on the forgotten bindings.
+
+    Raises
+    ------
+    CompileError
+        At firing time, if the base deduction was not compiled.
+    """
+    built: list[Callable | None] = []
+
+    def weight_fn(bindings, premise_weights, semiring):
+        if not built:
+            source = sources.get(deduction)
+            if source is None:
+                raise CompileError(
+                    f"rule {rule!r} reads the weight of deduction {deduction!r}, "
+                    "which was not compiled"
+                )
+            built.append(
+                source(
+                    rule,
+                    positions,
+                    fixed,
+                    lambda value: _forget_chart(value, images),
+                )
+            )
+        inner = built[0]
+        if inner is not None:
+            return inner(bindings, premise_weights, semiring)
+        if not premise_weights:
+            return semiring.unit_like((), torch.empty(0))
+        total = premise_weights[0]
+        for weight in premise_weights[1:]:
+            total = semiring.times(total, weight)
+        return total
+
+    return weight_fn
+
+
 def _make_production_weight_fn(
-    key: ProductionKey, productions: ProductionWeights
+    keys: tuple[ProductionKey, ...], productions: ProductionWeights
 ) -> Callable:
     """Build the `weight_fn` of a rule whose weight is a production weight.
 
     The conclusion weight is the semiring product of the premise weights
-    and the rule's entry in the production table the run has made
+    and the rule's entries in the production table the run has made
     active: under ``normalize=lhs``, the rule's log-probability among
-    the productions of its left-hand side.
+    the productions of its left-hand side, and for a rule specialized to
+    a lazily instantiated entry, its source rule's and the consumed
+    instance's.
 
     Parameters
     ----------
-    key : ProductionKey
-        The rule's production address.
+    keys : tuple[ProductionKey, ...]
+        The production addresses the rule reads.
     productions : ProductionWeights
         The deduction's production weights.
 
@@ -740,7 +848,9 @@ def _make_production_weight_fn(
     """
 
     def weight_fn(bindings, premise_weights, semiring):
-        total = productions.weight(key)
+        total = productions.weight(keys[0])
+        for key in keys[1:]:
+            total = semiring.times(total, productions.weight(key))
         for weight in premise_weights:
             total = semiring.times(weight, total)
         return total
@@ -950,15 +1060,57 @@ class _DeductionsMixin:
         lexicon_weights: dict[int, torch.Tensor] = {}
 
         def _free_weight(production: Production) -> torch.Tensor:
-            if not production.learnable:
-                return torch.zeros(())
             if production.kind == "rule":
-                shared = shared_weight_key(decl.rules[production.index])
-                if shared is not None:
-                    return _family(shared)
-                name = decl.rules[production.index].name
-                return rule_param_dicts[name][BASE_WEIGHT_KEY]
-            return lexicon_weights[production.index]
+                rule = decl.rules[production.index]
+                source = rule.weight_source
+                if source is not None and source.deduction:
+                    # A rule a refinement inherits is its base's rule, whose
+                    # free weight it reads.
+                    base = self._rule_free_weights.get(source.deduction)
+                    if base is None:
+                        raise CompileError(
+                            f"rule {rule.name!r} reads the weight of deduction "
+                            f"{source.deduction!r}, which was not compiled"
+                        )
+                    return base(source.rule)
+                return _rule_free_weight(rule.name)
+            total = (
+                lexicon_weights[production.index]
+                if production.learnable
+                else torch.zeros(())
+            )
+            for family in production.families:
+                total = total + _family(family)
+            return total
+
+        def _rule_free_weight(name: str) -> torch.Tensor:
+            """One of this deduction's rules' free log-weight.
+
+            Parameters
+            ----------
+            name : str
+                The rule.
+
+            Returns
+            -------
+            torch.Tensor
+                Its shared family, its own weight, or zero when it learns
+                none.
+            """
+            rule = rules_by_name[name]
+            if not get_option_flag(rule.options, "learnable"):
+                return torch.zeros(())
+            shared = shared_weight_key(rule)
+            if shared is not None:
+                return _family(shared)
+            owned = rule_param_dicts.get(name)
+            if owned is None:
+                owned = nn.ParameterDict()
+                rule_param_dicts[name] = owned
+                rule_module.add_module(f"rule_{name}", owned)
+            if BASE_WEIGHT_KEY not in owned:
+                owned[BASE_WEIGHT_KEY] = nn.Parameter(torch.zeros(()))
+            return owned[BASE_WEIGHT_KEY]
 
         productions = (
             None
@@ -989,6 +1141,62 @@ class _DeductionsMixin:
         # specialisation to its parent rule; we resolve weight
         # composition by chaining lookups at run time.
         rule_parent: dict[str, str] = {}
+        if not hasattr(self, "_rule_weight_sources"):
+            self._rule_weight_sources: dict[str, _WeightSource] = {}
+            self._rule_free_weights: dict[str, Callable[[str], torch.Tensor]] = {}
+        rules_by_name = {sr.name: sr for sr in decl.rules}
+
+        def _source_weight_fn(
+            source: str,
+            positions: frozenset[str],
+            fixed: Mapping[str, Hashable],
+            transform: Callable[[Hashable], Hashable] | None,
+        ) -> Callable | None:
+            """The weight function of a rule that reads one of this deduction's rule weights.
+
+            Parameters
+            ----------
+            source : str
+                The rule of this deduction whose weight is read.
+            positions : frozenset[str]
+                The reading rule's position variables.
+            fixed : Mapping[str, Hashable]
+                Bindings the reading rule fixed.
+            transform : Callable[[Hashable], Hashable] | None
+                The map bound values pass through before they are keyed.
+
+            Returns
+            -------
+            Callable | None
+                The weight function, or None when the source learns no
+                weight.
+            """
+            source_rule = rules_by_name[source]
+            shared = shared_weight_key(source_rule)
+            if shared is not None:
+                return _make_shared_weight_fn(
+                    parameter=_family(shared),
+                    bounded=get_option_flag(source_rule.options, "bounded"),
+                    n_bounded=max(n_bounded_rules, 1),
+                )
+            if not (rule_learnable.get(source) or source in rule_parent):
+                return None
+            if source not in rule_param_dicts:
+                param_dict = nn.ParameterDict()
+                rule_param_dicts[source] = param_dict
+                rule_module.add_module(f"rule_{source}", param_dict)
+            return _make_rule_weight_fn(
+                rule_name=source,
+                positions=positions,
+                rule_parent=rule_parent,
+                rule_param_dicts=rule_param_dicts,
+                rule_learnable=rule_learnable,
+                rule_bounded=rule_bounded,
+                n_bounded=max(n_bounded_rules, 1),
+                fixed=fixed,
+                transform=transform,
+            )
+
         rule_names_declared = {sr.name for sr in decl.rules}
         # Count the rules whose weight is bounded-reparameterised: the
         # joint cap divides each bounded rule's per-firing factor by
@@ -1058,20 +1266,28 @@ class _DeductionsMixin:
                 # A rule specialized to a lazily instantiated entry reads
                 # its source rule's weight on the source's own bindings:
                 # the ones it matches and the ones the specialization fixed.
-                source = sr.weight_source.rule
-                if rule_learnable.get(source) or source in rule_parent:
-                    weight_fn = _make_rule_weight_fn(
-                        rule_name=source,
+                # A rule a refinement inherits reads its base rule's weight
+                # on the forgetful images of its bindings, from the base's
+                # parameters.
+                fixed = {
+                    binding.name: chart_category(presented, binding.value)
+                    for binding in sr.weight_source.bindings
+                }
+                if sr.weight_source.deduction:
+                    weight_fn = _make_transported_weight_fn(
+                        sources=self._rule_weight_sources,
+                        deduction=sr.weight_source.deduction,
+                        rule=sr.weight_source.rule,
                         positions=positions,
-                        rule_parent=rule_parent,
-                        rule_param_dicts=rule_param_dicts,
-                        rule_learnable=rule_learnable,
-                        rule_bounded=rule_bounded,
-                        n_bounded=max(n_bounded_rules, 1),
-                        fixed={
-                            binding.name: chart_category(presented, binding.value)
-                            for binding in sr.weight_source.bindings
+                        fixed=fixed,
+                        images={
+                            image.atom: image.image
+                            for image in sr.weight_source.images
                         },
+                    )
+                else:
+                    weight_fn = _source_weight_fn(
+                        sr.weight_source.rule, positions, fixed, None
                     )
             elif presented_rule.shared is not None:
                 weight_fn = _make_shared_weight_fn(
@@ -1097,9 +1313,29 @@ class _DeductionsMixin:
                     n_bounded=max(n_bounded_rules, 1),
                 )
             if productions is not None and productions.normalize:
-                weight_fn = _make_production_weight_fn(
-                    ("rule", rule_index), productions
-                )
+                source = sr.weight_source
+                if source is not None and not source.deduction:
+                    # A rule specialized to a lazily instantiated entry
+                    # stands for its source rule applied to the instance
+                    # it consumes, so it reads both productions' weights.
+                    keys: tuple[ProductionKey, ...] = (
+                        (
+                            "rule",
+                            next(
+                                index
+                                for index, rule in enumerate(decl.rules)
+                                if rule.name == source.rule
+                            ),
+                        ),
+                        *(
+                            ("lexicon", index)
+                            for entry in source.entries
+                            for index in analysis.entries[entry]
+                        ),
+                    )
+                else:
+                    keys = (("rule", rule_index),)
+                weight_fn = _make_production_weight_fn(keys, productions)
             inference_rules.append(
                 InferenceRule(
                     name=sr.name,
@@ -1197,6 +1433,11 @@ class _DeductionsMixin:
             # polymorphic entry, or entries a compiled lexical rule
             # derives, read one parameter per family.
             entry_families: list[tuple[str, ...]] = []
+            # An instance of a lazily instantiated entry in a normalized
+            # grammar is a production and no axiom; the placeholder entry
+            # it stands behind is an axiom and no production.
+            entry_roles: list[str] = []
+            placeholder_atoms = frozenset(e.stands_for for e in decl.lexicon) - {""}
             binders_set = frozenset(decl.binders)
             if decl.lexicon_from_file is not None:
                 check_option_keys(
@@ -1353,6 +1594,15 @@ class _DeductionsMixin:
                 # the same category pattern and logical form, with
                 # its own axiom rows (and, for latent categories, its
                 # own per-atom learnable weights).
+                role = (
+                    "instance"
+                    if entry.stands_for
+                    else "placeholder"
+                    if isinstance(entry.category, LexiconCategoryFixed)
+                    and getattr(entry.category.category, "name", None)
+                    in placeholder_atoms
+                    else "axiom"
+                )
                 for word in entry.words:
                     if fixed_category is not None:
                         entries.append(
@@ -1364,6 +1614,7 @@ class _DeductionsMixin:
                             )
                         )
                         entry_families.append(entry.weights)
+                        entry_roles.append(role)
                     else:
                         # Wildcard / restricted: expand to one axiom
                         # per candidate atom. Force learnable=True
@@ -1381,6 +1632,7 @@ class _DeductionsMixin:
                                 )
                             )
                             entry_families.append(entry.weights)
+                            entry_roles.append(role)
             # File-loaded lexicon: TSV with `word\tcategory\tlf` rows.
             if file_rows:
                 file_globals = self._lex_globals_for_structural()
@@ -1407,6 +1659,7 @@ class _DeductionsMixin:
                         (word, atom_term(category.name), lf_value, file_learnable)
                     )
                     entry_families.append(())
+                    entry_roles.append("axiom")
             # Allocate one learnable Parameter per learnable entry.
             # We keep the Parameter list on a small nn.Module so it
             # participates in `.parameters()` of any Program that
@@ -1428,6 +1681,7 @@ class _DeductionsMixin:
             # logical form for any chart span by looking it up.
             entries_local = tuple(entries)
             params_local = tuple(param_list)
+            roles_local = tuple(entry_roles)
             _lf_table: dict = {}
 
             def _lexicon_axioms(
@@ -1437,6 +1691,7 @@ class _DeductionsMixin:
                 _lf_table=_lf_table,
                 _one=semiring.one,
                 _productions=productions,
+                _roles=roles_local,
             ):
                 # `input_value` may be a list/tuple of token strings,
                 # OR a list of `(token, position)` pairs. We accept
@@ -1447,10 +1702,16 @@ class _DeductionsMixin:
                     if isinstance(tok, tuple) and len(tok) == 2:
                         tok = tok[0]
                     for idx, (word, cat_pat, lf_val, _learn) in enumerate(_entries):
-                        if word != tok:
+                        if word != tok or _roles[idx] == "instance":
                             continue
                         weight_params = _params[idx]
-                        if _productions is not None and _productions.normalize:
+                        if _roles[idx] == "placeholder" and (
+                            _productions is not None and _productions.normalize
+                        ):
+                            # The placeholder's instances' production
+                            # weights are read by the rules that consume it.
+                            weight_tensor = torch.tensor(float(_one))
+                        elif _productions is not None and _productions.normalize:
                             # A normalized grammar reads the entry's
                             # log-probability among its category's
                             # productions.
@@ -1603,6 +1864,8 @@ class _DeductionsMixin:
         # parameters in their optimizer.
         if axiom_module is not None:
             system.modules["_axiom_module"] = axiom_module
+        self._rule_weight_sources[decl.name] = _source_weight_fn
+        self._rule_free_weights[decl.name] = _rule_free_weight
         # Stash the rule-weight module so its parameters appear in
         # ``model.parameters()`` of any Program that references
         # this deduction. Empty if no rule declared `#[learnable]`.

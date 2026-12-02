@@ -82,11 +82,20 @@ class Specialization(dx.Model):
         Each specialized rule's instance category at each position that
         takes a placeholder, for reading a derivation back as one over the
         instances.
+    names
+        The placeholder atom of each lazy instance, in the order given.
+    consumed
+        Each specialized rule's consumed instances, in premise order: the
+        placeholder, the word, and the instance category.
     """
 
     placeholders: tuple[Instance, ...] = ()
     rules: tuple[SequentRule, ...] = dx.field(default=(), opaque=True)
     instances: Mapping[str, Mapping[int, Term]] = dx.field(
+        default_factory=dict, opaque=True
+    )
+    names: tuple[str, ...] = ()
+    consumed: Mapping[str, tuple[tuple[str, str, Term], ...]] = dx.field(
         default_factory=dict, opaque=True
     )
 
@@ -99,6 +108,7 @@ def specialize(
     *,
     wrapper: str = "",
     suffix: str = "lazy",
+    per_word: bool = False,
 ) -> Specialization:
     """The placeholder entries and specialized rules of lazy entries.
 
@@ -117,6 +127,11 @@ def specialize(
         wrapped items (lexical rules in the chart), or empty.
     suffix : str
         What a specialized rule's name adds to its source's.
+    per_word : bool
+        Whether each word of an entry has a placeholder of its own, so a
+        rule that consumes one knows the word: a grammar normalized per
+        left-hand side reads the consumed instance's production, which is
+        the word's.
 
     Returns
     -------
@@ -143,13 +158,19 @@ def specialize(
         )
         for rule in rules
     ]
-    classes: dict[tuple[int, str, tuple[str, ...], bool], int] = {}
+    classes: dict[tuple[int, str, tuple[str, ...], bool, str], int] = {}
     placeholders: dict[tuple[str, str], Instance] = {}
     names: dict[int, str] = {}
     for position, instance in enumerate(lazy):
         where = f"{owner}: lexicon entry {instance.word!r}"
         meaning = render(from_meaning(instance.meaning, owner=where))
-        key = (instance.source, meaning, instance.weights, instance.learnable)
+        key = (
+            instance.source,
+            meaning,
+            instance.weights,
+            instance.learnable,
+            instance.word if per_word else "",
+        )
         if key not in classes:
             classes[key] = sum(1 for k in classes if k[0] == instance.source)
         name = placeholder(instance.source, classes[key])
@@ -158,9 +179,18 @@ def specialize(
             (name, instance.word),
             instance.with_(category=Node(head=name)),
         )
-    items = [(instance, names[position]) for position, instance in enumerate(lazy)]
+    # One item per placeholder and category: the words a placeholder
+    # covers share its item, so a rule takes it once.
+    items: list[tuple[Instance, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for position, instance in enumerate(lazy):
+        mark = (names[position], render(instance.category))
+        if mark not in seen:
+            seen.add(mark)
+            items.append((instance, names[position]))
     specialized: list[SequentRule] = []
     instances: dict[str, dict[int, Term]] = {}
+    consumed: dict[str, tuple[tuple[str, str, Term], ...]] = {}
     for rule, premises, conclusion in read:
         assignments = _assignments(premises, items, wrapper)
         if not assignments:
@@ -189,6 +219,10 @@ def specialize(
             instances[made.name] = {
                 index: instance.category for index, (instance, _) in chosen.items()
             }
+            consumed[made.name] = tuple(
+                (name, instance.word, instance.category)
+                for _, (instance, name) in sorted(chosen.items())
+            )
     atoms = frozenset(names.values())
     _check_isolated(
         (*rules, *specialized), lambda name: name in atoms or is_atom(name), owner
@@ -197,6 +231,8 @@ def specialize(
         placeholders=tuple(placeholders.values()),
         rules=tuple(specialized),
         instances=instances,
+        names=tuple(names[position] for position in range(len(lazy))),
+        consumed=consumed,
     )
 
 

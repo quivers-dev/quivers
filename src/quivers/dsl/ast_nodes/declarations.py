@@ -528,6 +528,12 @@ class LexiconEntry(dx.Model):
     a written entry names them with ``#[shared = F]``, and lexicon
     expansion gives every instance of a polymorphic entry its entry's
     family and an entry a lexical rule derives the rule's family.
+
+    ``stands_for`` names, for an instance of a lazily instantiated entry
+    in a grammar normalized per left-hand side, the placeholder atom whose
+    item stands for it in the chart: such an entry is a production of its
+    category, read by the rules specialized to the placeholder, and no
+    axiom, and the placeholder's own entry is an axiom and no production.
     """
 
     words: tuple[str, ...]
@@ -537,6 +543,7 @@ class LexiconEntry(dx.Model):
     line: int = 0
     col: int = 0
     weights: tuple[str, ...] = ()
+    stands_for: str = ""
 
 
 class DeductionDecl(Statement):

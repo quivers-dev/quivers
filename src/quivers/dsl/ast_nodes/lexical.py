@@ -266,12 +266,18 @@ class SpecializedWeight(dx.Model):
     images
         The forgetful map on atoms, for a base rule: every binding is read
         through it.
+    entries
+        For a rule specialized to a lazily instantiated entry in a grammar
+        normalized per left-hand side, the positions in the lexicon of the
+        instances the specialization consumes, whose production weights
+        the rule also reads; empty otherwise.
     """
 
     rule: str
     bindings: tuple[FixedBinding, ...] = ()
     deduction: str = ""
     images: tuple[AtomImage, ...] = ()
+    entries: tuple[int, ...] = ()
 
 
 __all__ = [

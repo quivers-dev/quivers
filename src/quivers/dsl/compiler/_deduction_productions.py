@@ -101,10 +101,14 @@ class ProductionAnalysis(dx.Model):
         empty when refused.
     refusals : tuple[ProductionRefusal, ...]
         Every reason the groups are not fixed, in source order.
+    entries : tuple[tuple[int, ...], ...]
+        For each inline lexicon entry, the indices of its expanded
+        entries: one per word and candidate category.
     """
 
     groups: tuple[ProductionGroup, ...] = ()
     refusals: tuple[ProductionRefusal, ...] = ()
+    entries: tuple[tuple[int, ...], ...] = ()
 
 
 def normalization_mode(
@@ -378,6 +382,15 @@ def production_groups(
     ProductionAnalysis
         The groups when every production's left-hand side and weight
         are fixed at compile time, else every reason they are not.
+
+    Notes
+    -----
+    A rule specialized to a lazily instantiated entry (one whose
+    ``weight_source`` names a rule of the same deduction) is no
+    production: it reads its source rule's production weight and the
+    consumed instance's. The instances are productions of their
+    categories that are no axioms (``stands_for``), and the placeholder
+    entry they stand behind is an axiom that is no production.
     """
     refusals: list[ProductionRefusal] = []
     if not semiring.log_weights:
@@ -421,9 +434,14 @@ def production_groups(
         if refusal is not None:
             refusals.append(refusal)
     atoms = frozenset(decl.atoms)
+    placeholders = frozenset(entry.stands_for for entry in decl.lexicon) - {""}
     lexical: list[tuple[str, ObjectExpr | str, bool, int, int]] = []
+    families: list[tuple[str, ...]] = []
+    productive: list[bool] = []
+    owned: list[tuple[int, ...]] = []
     for entry in decl.lexicon:
         learnable = get_option_flag(entry.options, "learnable")
+        first = len(lexical)
         for word in entry.words:
             category = entry.category
             if isinstance(category, LexiconCategoryFixed):
@@ -438,12 +456,22 @@ def production_groups(
                 lexical.extend(
                     (word, atom, True, entry.line, entry.col) for atom in category.atoms
                 )
+        count = len(lexical) - first
+        stands_behind = (
+            isinstance(entry.category, LexiconCategoryFixed)
+            and getattr(entry.category.category, "name", None) in placeholders
+        )
+        families.extend([entry.weights] * count)
+        productive.extend([not stands_behind] * count)
+        owned.append(tuple(range(first, len(lexical))))
     if decl.lexicon_from_file is not None:
         learnable = get_option_flag(decl.lexicon_from_file_options, "learnable")
         lexical.extend(
             (word, category, learnable, decl.line, decl.col)
             for word, category in file_rows
         )
+        families.extend([()] * len(file_rows))
+        productive.extend([True] * len(file_rows))
     for word, category, _learnable, line, col in lexical:
         if isinstance(category, str):
             continue
@@ -479,6 +507,9 @@ def production_groups(
 
     keys: dict[tuple[str, str], list[Production]] = {}
     for index, rule in enumerate(decl.rules):
+        source = rule.weight_source
+        if source is not None and not source.deduction:
+            continue
         key = _left_hand_side(rule.conclusion, slots)
         keys.setdefault(key, []).append(
             Production(
@@ -489,6 +520,8 @@ def production_groups(
             )
         )
     for index, (word, category, learnable, line, col) in enumerate(lexical):
+        if not productive[index]:
+            continue
         label = category if isinstance(category, str) else render_pattern(category)
         members = keys.setdefault(("span", label), [])
         shown = f'"{word}"'
@@ -505,7 +538,13 @@ def production_groups(
                 )
             )
         members.append(
-            Production(kind="lexicon", index=index, label=shown, learnable=learnable)
+            Production(
+                kind="lexicon",
+                index=index,
+                label=shown,
+                learnable=learnable,
+                families=families[index],
+            )
         )
     labels: dict[str, tuple[str, str]] = {}
     for key in keys:
@@ -528,7 +567,8 @@ def production_groups(
         groups=tuple(
             ProductionGroup(label=key[1], productions=tuple(members))
             for key, members in keys.items()
-        )
+        ),
+        entries=tuple(owned),
     )
 
 
