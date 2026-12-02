@@ -4,7 +4,8 @@
 
 Semirings as theories, and the instances deductions run in.
 
-A deduction's weights live in a commutative semiring: derivations of an
+A deduction's weights live in a commutative
+[semiring](https://en.wikipedia.org/wiki/Semiring): derivations of an
 item are summed and the weights along one derivation are multiplied.
 `Semiring` states the laws that make that sum independent of evaluation
 order. `ClosedSemiring` adds a closure `star(x)`, the sum of all powers
@@ -36,7 +37,8 @@ The carrier of a semiring.
 
 `theory ClosedSemiring`
 
-A semiring with a closure: `star(x)` solves `w = 1 + x w`.
+A [closed semiring](https://en.wikipedia.org/wiki/Semiring#Closed_semirings),
+one with a closure: `star(x)` solves `w = 1 + x w`.
 
 ## `Counting` (semiring)
 
@@ -54,7 +56,8 @@ The Goedel semiring of the unit interval under maximum and minimum.
 
 `semiring LogProb : Semiring = algebra LogProb on LogWeight`
 
-The log semiring: log-sum-exp and addition of log weights.
+The log semiring: [log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp) and
+addition of log weights.
 
 ## `OmegaContinuousSemiring` (theory)
 
@@ -73,8 +76,8 @@ A commutative semiring: the laws a chart's sums and products rely on.
 
 `semiring Tropical : OmegaContinuousSemiring = algebra Tropical on Real`
 
-The tropical semiring of least costs over the nonnegative reals with
-infinity.
+The [tropical semiring](https://en.wikipedia.org/wiki/Tropical_semiring) of
+least costs over the nonnegative reals with infinity.
 
 ## `Viterbi` (semiring)
 

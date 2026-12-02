@@ -1,6 +1,7 @@
 # Semirings as theories, and the instances deductions run in.
 #
-# A deduction's weights live in a commutative semiring: derivations of an
+# A deduction's weights live in a commutative
+# [semiring](https://en.wikipedia.org/wiki/Semiring): derivations of an
 # item are summed and the weights along one derivation are multiplied.
 # `Semiring` states the laws that make that sum independent of evaluation
 # order. `ClosedSemiring` adds a closure `star(x)`, the sum of all powers
@@ -31,7 +32,8 @@ export theory Semiring
         distrib : times(x, plus(y, z)) = plus(times(x, y), times(x, z))
         annihilate : times(zero, x) = zero
 
-#! A semiring with a closure: `star(x)` solves `w = 1 + x w`.
+#! A [closed semiring](https://en.wikipedia.org/wiki/Semiring#Closed_semirings),
+#! one with a closure: `star(x)` solves `w = 1 + x w`.
 export theory ClosedSemiring
     include Semiring
     operations
@@ -47,7 +49,8 @@ export theory OmegaContinuousSemiring
         sum_star : star(plus(x, y)) = times(star(times(star(x), y)), star(x))
         product_star : star(times(x, y)) = plus(one, times(x, times(star(times(y, x)), y)))
 
-#! The log semiring: log-sum-exp and addition of log weights.
+#! The log semiring: [log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp) and
+#! addition of log weights.
 export semiring LogProb : Semiring = algebra LogProb on LogWeight
 
 #! The max-plus semiring of best derivations over log weights.
@@ -59,8 +62,8 @@ export semiring Boolean : OmegaContinuousSemiring = algebra Boolean on Bool
 #! The counting semiring of derivation counts.
 export semiring Counting : Semiring = algebra Counting on Int
 
-#! The tropical semiring of least costs over the nonnegative reals with
-#! infinity.
+#! The [tropical semiring](https://en.wikipedia.org/wiki/Tropical_semiring) of
+#! least costs over the nonnegative reals with infinity.
 export semiring Tropical : OmegaContinuousSemiring = algebra Tropical on Real
     assume sum_star, product_star
 
