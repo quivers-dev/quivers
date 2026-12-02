@@ -64,6 +64,7 @@ from quivers.qiec._packed_boolean_interpretation import (
     check_packed_boolean_bindings,
 )
 from quivers.qiec._proof_interpretation import bind_operands
+from quivers.qiec.axes import registration_order
 from quivers.qiec.checking import _plated_sample_type
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.effects import EMPTY_ROW, render_row
@@ -2007,6 +2008,12 @@ class _Elaborator(
         self.index_sorts: dict[str, UserIndexSort] = {}
         self.families: dict[str, FamilyDecl] = {}
         self.constructors: dict[str, ConstructorDecl] = {}
+        # Each family's lowered constructors with their written names, and
+        # the families whose constructors are being lowered.
+        self._family_constructors: dict[
+            str, tuple[tuple[str, ConstructorDecl], ...]
+        ] = {}
+        self._declaring_families: set[str] = set()
         # For each constructor whose fields bind variables, the variable
         # constructors each field binds, read by binder patterns.
         self.constructor_bindings: dict[
@@ -2376,6 +2383,13 @@ class _Elaborator(
     def _declare_constructors(self) -> None:
         """Lower every constructor against the family that declares it.
 
+        A family's constructors are lowered when a tensor axis first ranges
+        over the family, or else in source order, so a field may index a
+        tensor by a finite family or record declared anywhere in the
+        source. Constructors keep their source-order names either way: the
+        first constructor of a name is known by it, a later one by its
+        family's name and its own.
+
         Raises
         ------
         QiecDiagnosticError
@@ -2385,68 +2399,93 @@ class _Elaborator(
             tuple[surface.QiecFamilyDecl, ...], self._items(surface.QiecFamilyDecl)
         )
         for declaration in declarations:
-            family = self.families[declaration.name]
-            family_scope = family.parameters
-            family_binder_names = {
-                binder.name for binder in (*family.parameters, *family.indices)
-            }
-            seen: set[str] = set()
-            for position, authored in enumerate(declaration.constructors):
-                if authored.name in seen:
-                    self._fail(
-                        authored,
-                        f"duplicate constructor name {authored.name!r} in family "
-                        f"{declaration.name!r}",
-                        code="qiec-index",
-                    )
-                seen.add(authored.name)
-                for binder in authored.binders:
-                    if binder.name in family_binder_names:
-                        self._fail(
-                            binder,
-                            f"constructor {authored.name!r} shadows family binder "
-                            f"{binder.name!r}",
-                            code="qiec-index",
-                        )
-                telescope = self._lower_telescope(authored.binders)
-                scope = (*family_scope, *telescope)
-                fields = tuple(
-                    FieldDef(
-                        name=f"arg{field_position}", type=self._lower_type(item, scope)
-                    )
-                    for field_position, item in enumerate(authored.arguments)
-                )
-                result = self._lower_type(authored.result, scope)
-                if not isinstance(result, TypeApplication) or (
-                    result.constructor != family.type_constructor
-                ):
-                    self._fail(
-                        authored.result,
-                        f"constructor {authored.name!r} must return {family.name!r}",
-                        code="qiec-index",
-                    )
-                parameter_count = len(family.parameters)
-                expected_parameters = tuple(
-                    self._binder_variable(binder) for binder in family.parameters
-                )
-                if result.arguments[:parameter_count] != expected_parameters:
-                    self._fail(
-                        authored.result,
-                        "GADT constructor results must preserve family parameters",
-                        code="qiec-index",
-                    )
-                constructor = ConstructorDecl(
-                    id=family.constructors[position],
-                    family=family.id,
-                    name=authored.name,
-                    telescope=telescope,
-                    fields=fields,
-                    result_indices=result.arguments[parameter_count:],
-                )
-                key = authored.name
+            self._declare_family_constructors(declaration)
+        for declaration in declarations:
+            for name, constructor in self._family_constructors[declaration.name]:
+                key = name
                 if key in self.constructors:
-                    key = f"{declaration.name}.{authored.name}"
+                    key = f"{declaration.name}.{name}"
                 self.constructors[key] = constructor
+
+    def _declare_family_constructors(self, declaration: surface.QiecFamilyDecl) -> None:
+        """Lower one family's constructors, once.
+
+        Parameters
+        ----------
+        declaration : surface.QiecFamilyDecl
+            The family.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a constructor is duplicated, does not return its family,
+            or shadows a family binder.
+        """
+        if declaration.name in self._family_constructors:
+            return
+        self._declaring_families.add(declaration.name)
+        declared: list[tuple[str, ConstructorDecl]] = []
+        family = self.families[declaration.name]
+        family_scope = family.parameters
+        family_binder_names = {
+            binder.name for binder in (*family.parameters, *family.indices)
+        }
+        seen: set[str] = set()
+        for position, authored in enumerate(declaration.constructors):
+            if authored.name in seen:
+                self._fail(
+                    authored,
+                    f"duplicate constructor name {authored.name!r} in family "
+                    f"{declaration.name!r}",
+                    code="qiec-index",
+                )
+            seen.add(authored.name)
+            for binder in authored.binders:
+                if binder.name in family_binder_names:
+                    self._fail(
+                        binder,
+                        f"constructor {authored.name!r} shadows family binder "
+                        f"{binder.name!r}",
+                        code="qiec-index",
+                    )
+            telescope = self._lower_telescope(authored.binders)
+            scope = (*family_scope, *telescope)
+            fields = tuple(
+                FieldDef(
+                    name=f"arg{field_position}", type=self._lower_type(item, scope)
+                )
+                for field_position, item in enumerate(authored.arguments)
+            )
+            result = self._lower_type(authored.result, scope)
+            if not isinstance(result, TypeApplication) or (
+                result.constructor != family.type_constructor
+            ):
+                self._fail(
+                    authored.result,
+                    f"constructor {authored.name!r} must return {family.name!r}",
+                    code="qiec-index",
+                )
+            parameter_count = len(family.parameters)
+            expected_parameters = tuple(
+                self._binder_variable(binder) for binder in family.parameters
+            )
+            if result.arguments[:parameter_count] != expected_parameters:
+                self._fail(
+                    authored.result,
+                    "GADT constructor results must preserve family parameters",
+                    code="qiec-index",
+                )
+            constructor = ConstructorDecl(
+                id=family.constructors[position],
+                family=family.id,
+                name=authored.name,
+                telescope=telescope,
+                fields=fields,
+                result_indices=result.arguments[parameter_count:],
+            )
+            declared.append((authored.name, constructor))
+        self._family_constructors[declaration.name] = tuple(declared)
+        self._declaring_families.discard(declaration.name)
 
     def _declare_effect_headers(self) -> None:
         """Collect each effect's name and static telescope.
@@ -2842,7 +2881,13 @@ class _Elaborator(
                 self._fail_kernel(
                     family_nodes[family.name], error, fallback="qiec-index"
                 )
-        for constructor in self.constructors.values():
+        # A field indexing a tensor by a finite family is checked against
+        # that family's constructors, so they are registered first; a
+        # family whose fields index tensors by itself was refused when its
+        # constructors were lowered.
+        for constructor in registration_order(
+            self.families.values(), self.constructors.values()
+        ):
             try:
                 self.registry.register_constructor(constructor)
             except (KernelError, TypeError, ValueError, dx.ValidationError) as error:

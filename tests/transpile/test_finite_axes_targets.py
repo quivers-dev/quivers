@@ -98,3 +98,98 @@ def test_the_index_map_gives_the_layout_targets_read() -> None:
     ]
     predict = [item for item in layout["parameters"] if item["entry"] == "predict"]
     assert [item["parameter"] for item in predict] == ["ability", "difficulty"]
+
+
+DECLARED_AFTER = """family Prior : Type
+    constructor Table : Real[Subject, World] -> Prior
+
+record World {linguist : Bool, knows : Bool}
+
+family Subject : Type
+    constructor Ann : Subject
+    constructor Bo : Subject
+    constructor Cy : Subject
+
+define predict(ability : Real[Subject], bias : Real[World]) : Real[Subject, World] !{} =
+    return for s : Subject, w : World. ability[s] - bias[w]
+
+object Out : Real 1
+
+program irt(y : Real[Subject, World]) : Subject -> Out
+    let ability : Subject <- sample Normal(loc=0.0, scale=1.0)
+    let bias : World <- sample Normal(loc=0.0, scale=1.0)
+    let eta <- predict(ability, bias)
+    score fit = sum over s : Subject, w : World. eta[s, w] * y[s, w]
+    return ability
+
+export irt
+"""
+"""A record axis and a nullary family axis, both declared after a family using them."""
+
+
+DECLARED_RENDERED: dict[str, tuple[str, ...]] = {
+    "pyro": ('pyro.plate("Subject" ,3)', ",4) :", "eta[1,2]*y[1,2]"),
+    "numpyro": ('numpyro.plate("Subject" ,3)', ",4) :", "eta[1,2]*y[1,2]"),
+    "pymc": ('"Subject" :np.arange(3)', "eta[1,2]*y[1,2]"),
+    "edward2": ("eta[1,2]*y[1,2]",),
+    "webppl": ("eta[1][2]*y[1][2]",),
+    "turing": (
+        "filldist(Normal(0, 1) , 3)",
+        "filldist(Normal(0, 1) , 4)",
+        "eta[2,3] .* y[2,3]",
+    ),
+    "gen": ("for m_Subject in 1:3", "eta[2,3] .* y[2,3]"),
+    "church": ("(iota 3)", "(iota 4)"),
+}
+"""Each rendering target, with text its program must contain: the entry of
+subject ``Bo`` (position 1) and world ``{knows = true, linguist = false}``
+(position 2) is ``y[1, 2]`` on a zero-based target and ``y[2, 3]`` on a
+one-based one."""
+
+
+def test_every_target_is_covered_for_declared_axes() -> None:
+    assert set(DECLARED_RENDERED) == set(RENDERED)
+
+
+@pytest.mark.parametrize("target", sorted(DECLARED_RENDERED))
+def test_record_and_nullary_family_axes_render(target: str) -> None:
+    rendered = transpile(parse(DECLARED_AFTER), target=target).decode()
+    for fragment in DECLARED_RENDERED[target]:
+        assert fragment in rendered
+
+
+@pytest.mark.parametrize("target", sorted(REFUSED))
+def test_record_and_nullary_family_axes_refuse_by_capability(target: str) -> None:
+    with pytest.raises(UnsupportedConstruct, match=REFUSED[target]):
+        transpile(parse(DECLARED_AFTER), target=target)
+
+
+def test_the_index_map_lays_a_record_axis_out_by_label() -> None:
+    module = Compiler(parse(DECLARED_AFTER)).qiec_module
+    assert module is not None
+    layout = json.loads(index_map(module).to_json())
+    response = next(
+        item
+        for item in layout["parameters"]
+        if item["entry"] == "irt" and item["parameter"] == "y"
+    )
+    assert response["type"] == "Real[Subject, {knows : Bool, linguist : Bool}]"
+    assert response["axes"] == [
+        {
+            "name": "Subject",
+            "extent": 3,
+            "coordinates": ["Ann", "Bo", "Cy"],
+            "named": True,
+        },
+        {
+            "name": "{knows : Bool, linguist : Bool}",
+            "extent": 4,
+            "coordinates": [
+                "{knows = false, linguist = false}",
+                "{knows = false, linguist = true}",
+                "{knows = true, linguist = false}",
+                "{knows = true, linguist = true}",
+            ],
+            "named": True,
+        },
+    ]

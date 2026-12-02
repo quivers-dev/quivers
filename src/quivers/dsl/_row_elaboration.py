@@ -774,9 +774,15 @@ class _RowElaboration:
     ----------
     record_types : dict[str, tuple[Telescope, RecordType]]
         Each ``record`` declaration's binders and the type it names.
+    _record_declarations : dict[str, QiecRecordDecl]
+        The first ``record`` declaration of each name, in source order.
+    _record_sources : dict[str, QiecRecordDecl]
+        The declaration each lowered or lowering record name came from.
     """
 
     record_types: dict[str, tuple[Telescope, RecordType]]
+    _record_declarations: dict[str, QiecRecordDecl]
+    _record_sources: dict[str, QiecRecordDecl]
     _case_macros: dict[str, LetExprCaseValue]
     _arrow_row_path: tuple[str | int, ...]
     _anf_serial: int
@@ -788,6 +794,11 @@ class _RowElaboration:
     def _init_rows(self: _Elaborator) -> None:
         """Start the pass's tables empty."""
         self.record_types = {}
+        self._record_declarations = {}
+        for item in self.statements:
+            if isinstance(item, QiecRecordDecl):
+                self._record_declarations.setdefault(item.name, item)
+        self._record_sources = {}
         self._case_macros = {}
         self._arrow_row_path = ("rows",)
         self._anf_serial = 0
@@ -996,7 +1007,7 @@ class _RowElaboration:
     # -----------------------------------------------------------------
 
     def _declare_records(self: _Elaborator) -> None:
-        """Lower every ``record`` declaration to the type it names.
+        """Lower every ``record`` declaration not yet lowered on first use.
 
         Raises
         ------
@@ -1007,27 +1018,78 @@ class _RowElaboration:
         for declaration in cast(
             tuple[QiecRecordDecl, ...], self._items(QiecRecordDecl)
         ):
-            if declaration.name in self.record_types or declaration.name in (
-                self.families
-            ):
-                self._fail(
-                    declaration,
-                    f"record type {declaration.name!r} is already declared",
-                    code="qiec-kind",
-                )
-            if any(
-                isinstance(binder, QiecRowPredicate) for binder in declaration.binders
-            ):
-                self._fail(
-                    declaration,
-                    f"record type {declaration.name!r} states a row predicate; a "
-                    "predicate belongs to the computation that relies on it",
-                    code="qiec-row",
-                )
+            if self._record_sources.get(declaration.name) is not declaration:
+                self._declare_record(declaration)
+
+    def _record_named(
+        self: _Elaborator, name: str
+    ) -> tuple[Telescope, RecordType] | None:
+        """The binders and type a record name declares, lowered on first use.
+
+        A record is lowered when a type first names it, so a declaration
+        lowered before the records, such as a family constructor's field,
+        may name a record declared anywhere in the source.
+
+        Parameters
+        ----------
+        name : str
+            A type name.
+
+        Returns
+        -------
+        tuple[Telescope, RecordType] or None
+            The record's binders and type, or None when no record declares
+            the name or its declaration is being lowered.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the record's declaration is refused.
+        """
+        if name not in self._record_sources:
+            declaration = self._record_declarations.get(name)
+            if declaration is not None:
+                self._declare_record(declaration)
+        return self.record_types.get(name)
+
+    def _declare_record(self: _Elaborator, declaration: QiecRecordDecl) -> None:
+        """Lower one ``record`` declaration to the type it names.
+
+        Parameters
+        ----------
+        declaration : QiecRecordDecl
+            The declaration.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the record's name is already a record's or a family's, or its
+            telescope states a row predicate.
+        """
+        if declaration.name in self._record_sources or declaration.name in (
+            self.families
+        ):
+            self._fail(
+                declaration,
+                f"record type {declaration.name!r} is already declared",
+                code="qiec-kind",
+            )
+        if any(isinstance(binder, QiecRowPredicate) for binder in declaration.binders):
+            self._fail(
+                declaration,
+                f"record type {declaration.name!r} states a row predicate; a "
+                "predicate belongs to the computation that relies on it",
+                code="qiec-row",
+            )
+        self._record_sources[declaration.name] = declaration
+        saved_path = self._arrow_row_path
+        try:
             telescope = self._lower_telescope(declaration.binders)
             self._arrow_row_path = ("records", declaration.name)
             record = self._lower_type(declaration.type, telescope)
-            self.record_types[declaration.name] = (telescope, cast(RecordType, record))
+        finally:
+            self._arrow_row_path = saved_path
+        self.record_types[declaration.name] = (telescope, cast(RecordType, record))
 
     def _lower_type_row(
         self: _Elaborator,
@@ -1163,14 +1225,17 @@ class _RowElaboration:
             if isinstance(authored, surface.QiecTypeApplication)
             else None
         )
-        if name is None or name not in self.record_types:
+        if name is None:
             return None
         if isinstance(authored, surface.QiecTypeName) and (
             (static_bindings or {}).get(name) is not None
             or any(binder.name == name for binder in scope)
         ):
             return None
-        telescope, record = self.record_types[name]
+        declared = self._record_named(name)
+        if declared is None:
+            return None
+        telescope, record = declared
         written = (
             authored.static_arguments
             if isinstance(authored, surface.QiecTypeApplication)

@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, cast
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.ast_nodes.axes import (
     LetAxisBinder,
@@ -61,6 +61,8 @@ from quivers.qiec.axes import (
 )
 from quivers.qiec.canonical import BUILTIN_TYPE_CONSTRUCTORS, tensor_shape, tensor_type
 from quivers.qiec.checking import CheckContext
+from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
+from quivers.qiec.identifiers import ConstructorId, FamilyId
 from quivers.qiec.kinds import NAT, IndexBinder, Telescope, TypeBinder, UserIndexSort
 from quivers.qiec.terms import (
     Comprehension,
@@ -164,6 +166,30 @@ def _contains_var(value: object, name: str) -> bool:
     return False
 
 
+class _DeclarationTables(QiecModel):
+    """The families and constructors declared so far, by identity.
+
+    The kernel registry holds a module's declarations once they are all
+    lowered; a family constructor's field may index a tensor by a family
+    lowered just before it, so an axis formed while declarations are
+    lowered reads these tables.
+
+    Parameters
+    ----------
+    families : dict[FamilyId, FamilyDecl]
+        The declared families.
+    constructors : dict[ConstructorId, ConstructorDecl]
+        The lowered constructors.
+    """
+
+    families: dict[FamilyId, FamilyDecl] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    constructors: dict[ConstructorId, ConstructorDecl] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+
 class _AxisElaboration:
     """Tensors indexed by finite types, mixed into the elaborator.
 
@@ -228,7 +254,7 @@ class _AxisElaboration:
         if (
             name == "Tensor"
             and name not in self.families
-            and name not in self.record_types
+            and self._record_named(name) is None
         ):
             self._fail(
                 authored,
@@ -292,8 +318,9 @@ class _AxisElaboration:
         if name in self.families:
             family = self.families[name]
             return not (*family.parameters, *family.indices)
-        if name in self.record_types:
-            return not self.record_types[name][0]
+        record = self._record_named(name)
+        if record is not None:
+            return not record[0]
         builtin = BUILTIN_TYPE_CONSTRUCTORS.get(name)
         if builtin is not None:
             return not builtin.telescope
@@ -371,7 +398,8 @@ class _AxisElaboration:
         if name in self.families:
             family = self.families[name]
             return not (*family.parameters, *family.indices)
-        return name in self.record_types and not self.record_types[name][0]
+        record = self._record_named(name)
+        return record is not None and not record[0]
 
     def _tensor_over(
         self: _Elaborator,
@@ -455,9 +483,98 @@ class _AxisElaboration:
         if axis is None:
             axis = self._lower_type(authored, scope, static_bindings)
         try:
-            return axis_extent(axis, self.registry)
+            self._declare_enumerated_families(axis, frozenset())
+            return axis_extent(axis, self._declaration_tables())
         except FiniteAxisError as error:
             self._fail(authored, error.message, code=error.code)
+
+    def _declaration_tables(self: _Elaborator) -> _DeclarationTables:
+        """The families and constructors declared so far, by identity.
+
+        Returns
+        -------
+        _DeclarationTables
+            The registry's declarations with every family and constructor
+            the elaborator has lowered.
+        """
+        families = dict(self.registry.families)
+        families.update((family.id, family) for family in self.families.values())
+        constructors = dict(self.registry.constructors)
+        constructors.update(
+            (constructor.id, constructor) for constructor in self.constructors.values()
+        )
+        constructors.update(
+            (constructor.id, constructor)
+            for declared in self._family_constructors.values()
+            for _, constructor in declared
+        )
+        return _DeclarationTables(families=families, constructors=constructors)
+
+    def _declare_enumerated_families(
+        self: _Elaborator, axis: AxisType, visiting: frozenset[str]
+    ) -> None:
+        """Lower the constructors of every family enumerating an axis reads.
+
+        A family's constructors are lowered in source order unless an axis
+        ranges over the family first; this lowers them, and those of the
+        families their fields name, before the axis is enumerated.
+
+        Parameters
+        ----------
+        axis : AxisType
+            The type an axis ranges over.
+        visiting : frozenset[str]
+            The families whose fields are being walked around this one.
+
+        Raises
+        ------
+        FiniteAxisError
+            If a family's constructors are being lowered when an axis
+            ranges over it, so a field of the family indexes a tensor by
+            the family itself.
+        QiecDiagnosticError
+            If a constructor's declaration is refused.
+        """
+        if isinstance(axis, UserIndexSort):
+            return
+        components = product_components(axis)
+        if components is not None:
+            for component in components:
+                self._declare_enumerated_families(component, visiting)
+            return
+        if isinstance(axis, (RecordType, VariantType)):
+            for field in axis.row.fields:
+                self._declare_enumerated_families(field.type, visiting)
+            return
+        if not isinstance(axis, TypeApplication):
+            return
+        family = family_of(axis, self._declaration_tables())
+        if family is None or family.name in visiting:
+            return
+        if family.name in self._declaring_families:
+            raise FiniteAxisError(
+                f"{render_axis(axis)} cannot index a tensor axis: a field of its "
+                "constructors indexes a tensor by it, so its values are not "
+                "finitely many"
+            )
+        source = next(
+            (
+                item
+                for item in cast(
+                    tuple[surface.QiecFamilyDecl, ...],
+                    self._items(surface.QiecFamilyDecl),
+                )
+                if item.name == family.name
+            ),
+            None,
+        )
+        if source is not None:
+            self._declare_family_constructors(source)
+        constructors = self._declaration_tables().constructors
+        for identity in family.constructors:
+            constructor = constructors[identity]
+            for field in constructor_field_types(family, constructor, axis):
+                self._declare_enumerated_families(field, visiting | {family.name})
 
     # -----------------------------------------------------------------
     # values

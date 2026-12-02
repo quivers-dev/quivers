@@ -125,6 +125,7 @@ naming them, so standalone categorical declarations remain rejected.
 QIEC_SURFACE: frozenset[str] = frozenset(
     {
         "index_decl",
+        "record_decl",
         "indexed_family_decl",
         "effect_decl",
         "effect_instance_decl",

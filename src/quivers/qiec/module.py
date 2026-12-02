@@ -23,6 +23,7 @@ from quivers.qiec.checking import (
     infer_computation,
 )
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
+from quivers.qiec.axes import FiniteAxisError, registration_order
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
@@ -798,7 +799,13 @@ def declaration_registry(module: QiecModule) -> KernelRegistry:
     )
     for family in module.families:
         registry.register_family(family)
-    for constructor in module.constructors:
+    # A field indexing a tensor by a finite family is checked against that
+    # family's constructors, so they are registered first.
+    try:
+        constructors = registration_order(module.families, module.constructors)
+    except FiniteAxisError as error:
+        raise KernelError(error.message, error.code) from error
+    for constructor in constructors:
         registry.register_constructor(constructor)
     for effect in module.effects:
         registry.register_effect(effect)

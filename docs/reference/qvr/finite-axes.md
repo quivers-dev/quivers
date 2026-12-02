@@ -45,6 +45,39 @@ A tensor over a finite type is a different type from one over `Fin n` of the sam
 one over another type of that size, so `Real[World]` is never passed where `Real[Fin 4]` is
 expected. `Fin n` is written only as an axis; the positions it ranges over are `Int` values.
 
+A family's constructor may carry a tensor over a record or over a family of nullary constructors,
+and the axis's type may be declared before or after the family that uses it. A prior over worlds
+and a table over places are fields like any other:
+
+<!-- compile: qiec -->
+```qvr
+family Prior : Type
+    constructor Table : Real[World] -> Prior
+
+family Box : Type
+    constructor Cell : Real[Place] -> Box
+
+record World {linguist : Bool, knows : Bool}
+
+family Place : Type
+    constructor Here : Place
+    constructor There : Place
+
+define weight(p : Prior, w : World) : Real !{} =
+    case p
+        Table(t) =>
+            return t[w]
+
+define total(b : Box) : Real !{} =
+    case b
+        Cell(t) =>
+            return sum over x : Place. t[x]
+```
+
+The number of entries of such a field is the number of values of its axis's type, so that type
+cannot reach back to the family: a family whose constructor carries `Real[F]` with `F` the family
+itself, or `Real[G]` with `G` carrying a tensor over the first family, is refused with `qiec-axis`.
+
 ## Tabulation
 
 `for w : World. e` is the tensor whose entry at each element `w` of `World` is `e`. Several
@@ -174,4 +207,8 @@ Every transpile target receives positional arrays: axis names stop at the first-
 the canonical order of its type. `qvr transpile --index-map FILE` writes the layout of every
 tensor-typed parameter as JSON, each axis with its name, its extent, and its coordinate at each
 position, so data can be laid out for a target and results read back.
-[`index_map`][quivers.transpile.axis_layout.index_map] returns the same map.
+[`index_map`][quivers.transpile.axis_layout.index_map] returns the same map. A record type is known by
+its fields rather than by its declared name, so an axis over `World` above is named
+`{knows : Bool, linguist : Bool}` in the map, with coordinates such as
+`{knows = false, linguist = true}`; a target that names its plates or dimensions uses that spelling
+made into an identifier.

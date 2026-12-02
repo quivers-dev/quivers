@@ -47,7 +47,7 @@ type, an open row, an abstract type variable.
 from __future__ import annotations
 
 import weakref
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from itertools import product as cartesian
 from typing import Protocol, cast
 
@@ -743,6 +743,102 @@ def axis_extent(axis: AxisType, registry: Declarations) -> AxisExtent:
     return AxisExtent(value=axis_cardinality(axis, registry), sort=NAT, axis=axis)
 
 
+def registration_order(
+    families: Iterable[FamilyDecl], constructors: Iterable[ConstructorDecl]
+) -> tuple[ConstructorDecl, ...]:
+    """Order constructors so each follows those its fields' axes enumerate.
+
+    A constructor field of type ``Real[T]`` has an axis whose extent is the
+    number of values of ``T``, which the constructors of the families ``T``
+    reaches determine, so checking the field reads them. Families keep
+    their given order where no axis relates them, and each family's
+    constructors keep theirs; the order depends only on the declarations,
+    not on the order a lowering produced them in.
+
+    Parameters
+    ----------
+    families : Iterable[FamilyDecl]
+        The families the constructors belong to.
+    constructors : Iterable[ConstructorDecl]
+        The constructors, grouped by family in their declared order.
+
+    Returns
+    -------
+    tuple[ConstructorDecl, ...]
+        The constructors, each family's after those of every family its
+        fields' axes reach.
+
+    Raises
+    ------
+    FiniteAxisError
+        If a field of a family's constructors indexes a tensor by a type
+        that reaches the family itself.
+    """
+    declared = tuple(families)
+    by_type = {family.type_constructor.id: family for family in declared}
+    names = {family.id: family.name for family in declared}
+    grouped: dict[FamilyId, list[ConstructorDecl]] = {}
+    for constructor in constructors:
+        grouped.setdefault(constructor.family, []).append(constructor)
+
+    def reach(type_: AxisType, seen: dict[FamilyId, None]) -> None:
+        if isinstance(type_, UserIndexSort):
+            return
+        components = product_components(type_)
+        if components is not None:
+            for component in components:
+                reach(component, seen)
+            return
+        if isinstance(type_, (RecordType, VariantType)):
+            for field in type_.row.fields:
+                reach(field.type, seen)
+            return
+        if not isinstance(type_, TypeApplication):
+            return
+        family = by_type.get(type_.constructor.id)
+        if family is None or family.id in seen:
+            return
+        seen[family.id] = None
+        for constructor in grouped.get(family.id, ()):
+            for field in constructor_field_types(family, constructor, type_):
+                reach(field, seen)
+
+    def dependencies(family: FamilyId) -> tuple[FamilyId, ...]:
+        seen: dict[FamilyId, None] = {}
+        for constructor in grouped[family]:
+            for field in constructor.fields:
+                for shape in named_extents(field.type):
+                    for dimension in shape.dimensions:
+                        if isinstance(dimension, AxisExtent):
+                            reach(dimension.axis, seen)
+        return tuple(seen)
+
+    ordered: list[ConstructorDecl] = []
+    finished: set[FamilyId] = set()
+    open_: set[FamilyId] = set()
+
+    def visit(family: FamilyId) -> None:
+        if family in finished:
+            return
+        if family in open_:
+            raise FiniteAxisError(
+                f"{names[family]} cannot index a tensor axis: "
+                "a field of its constructors indexes a tensor by a type that "
+                "reaches it, so its values are not finitely many"
+            )
+        open_.add(family)
+        for dependency in dependencies(family):
+            if dependency in grouped:
+                visit(dependency)
+        open_.discard(family)
+        finished.add(family)
+        ordered.extend(grouped[family])
+
+    for family in tuple(grouped):
+        visit(family)
+    return tuple(ordered)
+
+
 def named_extents(root: object) -> Iterator[ShapeIndex]:
     """Every shape under a static term or kernel node that names an axis.
 
@@ -1124,5 +1220,6 @@ __all__ = [
     "named_extents",
     "positional_dimension",
     "product_components",
+    "registration_order",
     "tensor_axes",
 ]
