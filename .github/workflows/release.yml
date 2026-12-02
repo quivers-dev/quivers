@@ -76,8 +76,8 @@ jobs:
           CIBW_TEST_REQUIRES: >-
             blake3==1.0.11
             didactic==0.18.2
-            panproto==0.77.0
-            panproto-grammars-all==0.77.0
+            panproto==0.79.0
+            panproto-grammars-all==0.79.0
           CIBW_TEST_COMMAND: >-
             python "{project}/tools/release_wheel_smoke.py" "{project}"
         with:

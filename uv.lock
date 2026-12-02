@@ -1652,29 +1652,29 @@ wheels = [
 
 [[package]]
 name = "panproto"
-version = "0.78.0"
+version = "0.79.0"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2c/75/dc782754f4a0f2f4b7076467df7c49a10c4d0d24af7a346da99c9b4600fd/panproto-0.78.0-cp313-abi3-macosx_10_12_x86_64.whl", hash = "sha256:5ef79b30efe1ef3ff2611b8ba2bd500d69ec6741e688d8c92d4769e846ab902c", size = 15362277, upload-time = "2026-11-25T05:16:48.844Z" },
-    { url = "https://files.pythonhosted.org/packages/29/49/8949ff3237b7863c4e421918fa8a92a207dacbd6e458a5fdb3e1705a84ad/panproto-0.78.0-cp313-abi3-macosx_11_0_arm64.whl", hash = "sha256:09f6034f374fd03340738e314d91af7e555f07dfdc5a0cad24dfeeca979b4188", size = 14262198, upload-time = "2026-11-25T05:16:51.2Z" },
-    { url = "https://files.pythonhosted.org/packages/02/60/eb0ef7536f3fcb2e76879a21b733f57e81e725da08e7d5c9a22d5297cc1f/panproto-0.78.0-cp313-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:65f0cc10d0b1d00e61b24befcc878348c383e8514f7bfaf26d4ae2ea293e15ae", size = 14406874, upload-time = "2026-11-25T05:16:53.524Z" },
-    { url = "https://files.pythonhosted.org/packages/0b/2a/f7533d873662a183d6b9fee18ef0e003414d24936141e0167309259dc232/panproto-0.78.0-cp313-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:ac49e546047bdad22ed9f023fcddf571ce62a0a76a2bf4125ab238dca1d27521", size = 15737723, upload-time = "2026-11-25T05:16:55.772Z" },
-    { url = "https://files.pythonhosted.org/packages/2e/f0/85bad2663540479f09f97c311660261edee95968ed06fdcfa42f437a429f/panproto-0.78.0-cp313-abi3-win_amd64.whl", hash = "sha256:ebc998d4940241c536a291b0ec56a5c33ee55df8a16e1d5536ee4ef7c8aeedd4", size = 17080894, upload-time = "2026-11-25T05:16:57.88Z" },
+    { url = "https://files.pythonhosted.org/packages/72/dc/a6d1d87da6800ccdc644f5111cae1ac9972b70d3e14ef819a64ca2abfc3a/panproto-0.79.0-cp313-abi3-macosx_10_12_x86_64.whl", hash = "sha256:0efa5ab39513fd171f4d6f478703311760b9b67a8e019e9bfe5618e0703f5ee2", size = 16068981, upload-time = "2026-12-02T21:49:19.056Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/ca/114ef5c7603f9f15bafb5fd2ff77b653598ebd5a3b1b272d46a6715d5c01/panproto-0.79.0-cp313-abi3-macosx_11_0_arm64.whl", hash = "sha256:7b16e806886098bac6ca863fcf993f2747ff0daf5e0ad541763e157630976a24", size = 14849855, upload-time = "2026-12-02T21:49:22.359Z" },
+    { url = "https://files.pythonhosted.org/packages/34/37/792653c1d88b25220076ab2cfafe7a77abeae9ff3fb8cb2ed2dd0be566d7/panproto-0.79.0-cp313-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:3c5868d8d3cf21d450eeb781acf91de28f77eee5acfe1655078437e52d205d53", size = 14992707, upload-time = "2026-12-02T21:49:24.894Z" },
+    { url = "https://files.pythonhosted.org/packages/55/19/1ec5f99f7ea6b20eec2b0cd39c66a09e1b33ce394d84d28d087530b0681c/panproto-0.79.0-cp313-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:6abe2698fa5867a49aae62d7f45c2a71dbe463db56ee5c172a37f2370a4fac52", size = 16431013, upload-time = "2026-12-02T21:49:27.612Z" },
+    { url = "https://files.pythonhosted.org/packages/48/b5/268d9b3a9c1c5afbfbd8d7e69d81015917a496a09be416099e967943c81a/panproto-0.79.0-cp313-abi3-win_amd64.whl", hash = "sha256:ab02b9179360fba5bf68619a666e38a4f553eb2539af37a40daf6f03a880d1b4", size = 17807867, upload-time = "2026-12-02T21:49:30.346Z" },
 ]
 
 [[package]]
 name = "panproto-grammars-all"
-version = "0.78.0"
+version = "0.79.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "panproto" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0e/3a/a2000d72172979318b50baa6239bd23e592c1d5f653834efe124356cef82/panproto_grammars_all-0.78.0-cp313-abi3-macosx_10_12_x86_64.whl", hash = "sha256:36ae9dc6dd1340c4c142edfde9597f9d26b1450681f76a59d44617d97e35bdf0", size = 24855989, upload-time = "2026-11-25T05:34:24.336Z" },
-    { url = "https://files.pythonhosted.org/packages/29/82/e715a55e7ab4d385fc97cc26d4630df6008c596ad639201d49f1b192a4ec/panproto_grammars_all-0.78.0-cp313-abi3-macosx_11_0_arm64.whl", hash = "sha256:75279152e98e21dc12322c6e2a91fa6529b58e877d680b24f443a38994a40c95", size = 26952506, upload-time = "2026-11-25T05:34:26.981Z" },
-    { url = "https://files.pythonhosted.org/packages/00/d2/a54ceb8e6fd5d1e8cece597b9446885dcbce8b12ef8301abc6fa0b6bb2fb/panproto_grammars_all-0.78.0-cp313-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:2b6edfaec013be42d64c8817a822b6f5d29e7effc69978658973e5fdf8e5bf88", size = 24867720, upload-time = "2026-11-25T05:34:29.949Z" },
-    { url = "https://files.pythonhosted.org/packages/ca/a8/30e9c996671770baebb7ad33f63edef70c4ecc5f590db7101503446db793/panproto_grammars_all-0.78.0-cp313-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:2a09551698812efcd66fe3097fea9727346bd39f9d5d45023e4ea29b478cb2cb", size = 25192544, upload-time = "2026-11-25T05:34:32.609Z" },
-    { url = "https://files.pythonhosted.org/packages/ba/d8/0d43eb4caa15783a0d348ddd60685735bedf26b44d37ce8c4c5cc9424e5d/panproto_grammars_all-0.78.0-cp313-abi3-win_amd64.whl", hash = "sha256:e0f943315200ffd6c34b48eb00068abdd3ebb1772d2d43f0a0883fc13d0f254b", size = 24276710, upload-time = "2026-11-25T05:34:35.348Z" },
+    { url = "https://files.pythonhosted.org/packages/45/c7/8c9a0438638982f359854c3e28427ed926af5b60eb22955a17f1647ac57d/panproto_grammars_all-0.79.0-cp313-abi3-macosx_10_12_x86_64.whl", hash = "sha256:69e9771a574e3c9b8ed7e164584970a1012e9745c215c41620f46b4db2d7bdc6", size = 24855921, upload-time = "2026-12-02T22:57:32.25Z" },
+    { url = "https://files.pythonhosted.org/packages/5a/17/e910e4ae65cad54bbf047ac1d61aa08f2f84d03d3e8b3df0adbfa65625ce/panproto_grammars_all-0.79.0-cp313-abi3-macosx_11_0_arm64.whl", hash = "sha256:e07b45238320462bff6a553a593e158b688788d0b0e068fa1157cc77aa35cc87", size = 26953021, upload-time = "2026-12-02T22:57:34.976Z" },
+    { url = "https://files.pythonhosted.org/packages/79/68/9287a2200fa7227a342956512f854e79beba3d2c32bba4c435011f15f373/panproto_grammars_all-0.79.0-cp313-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:2cb0f1f57c4c86758bce5c67a350701ba25d8bfc719531b58be2889fce513881", size = 24867672, upload-time = "2026-12-02T22:57:38.167Z" },
+    { url = "https://files.pythonhosted.org/packages/25/ab/7a90fd28a964029229a99777719756bdd64a65b46f29925d9e4567596497/panproto_grammars_all-0.79.0-cp313-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:8da78860509e68d129a023933b8c19b5082bbc8309a1efc216c080fca2a4c1ad", size = 25192574, upload-time = "2026-12-02T22:57:41.159Z" },
+    { url = "https://files.pythonhosted.org/packages/90/c5/b33dd8b4be1bf2a8136b7fa32b11185f3401655d733edfd7abe7c1319b0a/panproto_grammars_all-0.79.0-cp313-abi3-win_amd64.whl", hash = "sha256:e7facfc0ac3a90a689d10a83586929d37a34507f8e35f15a0f74aeff0b8afd64", size = 24276649, upload-time = "2026-12-02T22:57:47.774Z" },
 ]
 
 [[package]]
@@ -2199,7 +2199,7 @@ wheels = [
 
 [[package]]
 name = "quivers"
-version = "0.72.1"
+version = "0.73.0"
 source = { editable = "." }
 dependencies = [
     { name = "blake3" },
@@ -2297,8 +2297,8 @@ requires-dist = [
     { name = "numpy", marker = "extra == 'diagnostics'" },
     { name = "numpy", marker = "extra == 'formulas'" },
     { name = "pandas", marker = "extra == 'dev'" },
-    { name = "panproto", specifier = ">=0.77.0" },
-    { name = "panproto-grammars-all", specifier = ">=0.77.0" },
+    { name = "panproto", specifier = ">=0.79.0" },
+    { name = "panproto-grammars-all", specifier = ">=0.79.0" },
     { name = "polars", marker = "extra == 'dev'" },
     { name = "prompt-toolkit", marker = "extra == 'repl'", specifier = ">=3.0" },
     { name = "pyarrow", marker = "extra == 'dev'" },
