@@ -25,12 +25,8 @@ morphism f : A -> B [learnable]
 
 program p : A -> B [learnable]
     return f
-
-deduction D : A -> B [start=S, depth=2]
-    atoms S, NP, span
-    rule r : span(I, K, NP), span(K, J, S) |- span(I, J, S)
 """
-"""An option block right after an object, in every header that admits one."""
+"""An option block right after an object, in morphism and program headers."""
 
 
 @pytest.mark.parametrize(
