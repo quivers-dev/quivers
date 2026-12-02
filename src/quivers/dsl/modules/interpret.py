@@ -30,7 +30,9 @@ from quivers.dsl.ast_nodes import (
     QiecComputationDecl,
     QiecFamilyDecl,
     QiecIndexDecl,
+    SpliceDecl,
     Statement,
+    StaticAssertDecl,
 )
 from quivers.dsl.modules.elaborate import (
     LawObligation,
@@ -45,6 +47,12 @@ from quivers.dsl.modules.identity import (
     flat_name,
 )
 from quivers.dsl.modules.interface import ModuleInterface
+from quivers.dsl.modules.quoted_names import (
+    NameParameters,
+    NameResolver,
+    module_name_resolver,
+    resolve_quoted_names,
+)
 from quivers.dsl.modules.resolve import CheckedModule, Symbol
 from quivers.dsl.parser._registry import NameUse, NameView
 from quivers.dsl.ast_nodes.notation import OpenNotationDecl
@@ -305,6 +313,64 @@ def _line_count(text: str) -> int:
     return text.count("\n") + 1
 
 
+class _Hygiene:
+    """Resolve the quoted names of one module's meta code.
+
+    Parameters
+    ----------
+    graph : ModuleGraph
+        The checked graph.
+    identity : ModuleIdentity
+        The module whose statements are resolved.
+    line_offset : int
+        How far the module's lines are shifted in the flat program.
+    names : NameParameters
+        The name parameters of the computations of this module and of
+        every module before it.
+    """
+
+    def __init__(
+        self,
+        graph: ModuleGraph,
+        identity: ModuleIdentity,
+        line_offset: int,
+        names: NameParameters,
+    ) -> None:
+        self.graph = graph
+        self.identity = identity
+        self.line_offset = line_offset
+        self.names = names
+        self._resolver: NameResolver | None = None
+
+    def apply(self, statement: Statement) -> Statement:
+        """A statement with its quoted names resolved where it was written.
+
+        Parameters
+        ----------
+        statement : Statement
+            A statement of the module.
+
+        Returns
+        -------
+        Statement
+            A meta declaration, splice, or static assertion of a file-level
+            module with each quoted name resolved in the module's scope
+            (`quivers.dsl.modules.quoted_names`); any other statement
+            unchanged. A module an application or a sealing produces has no
+            file scope; its meta code is its source module's, resolved there.
+        """
+        if (
+            not isinstance(statement, MetaDecl | SpliceDecl | StaticAssertDecl)
+            or self.identity not in self.graph.checked
+        ):
+            return statement
+        if self._resolver is None:
+            self._resolver = module_name_resolver(
+                self.graph, self.identity, self.line_offset
+            )
+        return resolve_quoted_names(statement, self._resolver, names=self.names)
+
+
 def meta_only_modules(graph: ModuleGraph) -> frozenset[ModuleIdentity]:
     """The modules of a graph that serve its meta phase only.
 
@@ -420,6 +486,7 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
         return _interpret_module_language(
             graph, offsets, phase_one, interfaces, spans, next_line
         )
+    names = NameParameters()
     for identity in graph.order:
         loaded = graph.loaded[identity]
         checked = graph.checked[identity]
@@ -439,6 +506,8 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
                 )
             walked = walked.with_(statements=scoped, tests=scoped_tests)
         is_root = identity == graph.root
+        names = names.learn(walked.statements)
+        hygiene = _Hygiene(graph, identity, offsets[identity], names)
         for statement in walked.statements:
             if isinstance(statement, MODULE_STATEMENT_TYPES):
                 continue
@@ -449,14 +518,16 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
                     statement, QiecComputationDecl | QiecFamilyDecl | QiecIndexDecl
                 ):
                     statements.append(
-                        MetaDecl(
-                            declaration=statement,
-                            line=statement.line,
-                            col=statement.col,
+                        hygiene.apply(
+                            MetaDecl(
+                                declaration=statement,
+                                line=statement.line,
+                                col=statement.col,
+                            )
                         )
                     )
                 continue
-            statements.append(statement)
+            statements.append(hygiene.apply(statement))
         if is_root:
             tests = walked.tests
             experiments = walked.experiments
@@ -484,21 +555,26 @@ def _assemble(
     Elaboration has already scoped each region's notation lexically.
     """
     statements: list[Statement] = []
+    names = NameParameters()
     for identity, emitted in files:
+        names = names.learn(emitted)
+        hygiene = _Hygiene(graph, identity, 0, names)
         for statement in emitted:
             if identity in phase_one:
                 if isinstance(
                     statement, QiecComputationDecl | QiecFamilyDecl | QiecIndexDecl
                 ):
                     statements.append(
-                        MetaDecl(
-                            declaration=statement,
-                            line=statement.line,
-                            col=statement.col,
+                        hygiene.apply(
+                            MetaDecl(
+                                declaration=statement,
+                                line=statement.line,
+                                col=statement.col,
+                            )
                         )
                     )
                 continue
-            statements.append(statement)
+            statements.append(hygiene.apply(statement))
     return statements
 
 
