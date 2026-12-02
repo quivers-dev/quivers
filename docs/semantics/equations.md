@@ -11,7 +11,7 @@ procedure that suits it:
    typing judgment (§5);
 3. every other law, such as associativity and commutativity, by equality saturation (§6).
 
-[`SignatureTheory`][quivers.structural.theory.SignatureTheory] holds the checked theory and its
+[`SignatureTheory`][quivers.structural.theories.theory.SignatureTheory] holds the checked theory and its
 procedures, and §8 describes the checked computations generated from the rules.
 
 ```qvr
@@ -148,10 +148,10 @@ express. A law outside this class is refused with the property it lacks.
 
 ## 7. Deciding the theory
 
-[`SignatureTheory.normalize`][quivers.structural.theory.SignatureTheory.normalize] applies rewriting,
+[`SignatureTheory.normalize`][quivers.structural.theories.theory.SignatureTheory.normalize] applies rewriting,
 then normalization by evaluation, then saturation, and repeats until the term no longer changes.
 Each step replaces a term by one the theory proves equal, so the result is equal to the input.
-[`SignatureTheory.equal_modulo`][quivers.structural.theory.SignatureTheory.equal_modulo] compares the
+[`SignatureTheory.equal_modulo`][quivers.structural.theories.theory.SignatureTheory.equal_modulo] compares the
 normal forms of two terms and, when the theory has saturation laws, also saturates both terms
 together.
 

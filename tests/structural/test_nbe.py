@@ -15,8 +15,8 @@ import random
 import pytest
 
 from quivers.structural.binding import instantiate, weaken
-from quivers.structural.judgments import JudgmentFailure
-from quivers.structural.nbe import (
+from quivers.structural.theories.judgments import JudgmentFailure
+from quivers.structural.theories.nbe import (
     NormalizationError,
     Normalizer,
     attach_types,

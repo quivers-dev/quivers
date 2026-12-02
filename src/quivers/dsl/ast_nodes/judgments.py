@@ -1,7 +1,7 @@
 """AST nodes of ``judgment`` declarations.
 
 A judgment declares a moded relation over the terms of a signature and
-the rules that derive it; see `quivers.structural.judgments` for its
+the rules that derive it; see `quivers.structural.theories.judgments` for its
 readings.
 """
 

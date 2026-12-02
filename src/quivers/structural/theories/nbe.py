@@ -36,7 +36,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.structural.binding import BOUND_VAR
-from quivers.structural.judgments import (
+from quivers.structural.theories.judgments import (
     Atom,
     ContextValue,
     Derivation,

@@ -25,7 +25,7 @@ from quivers.dsl import ast_nodes as surface
 from quivers.dsl.compiler._prelude import CompileError
 from quivers.structural.binding import BOUND_VAR
 from quivers.structural.egraph import CostModel, SaturationError
-from quivers.structural.judgments import (
+from quivers.structural.theories.judgments import (
     ContextValue,
     JudgmentArgument,
     JudgmentError,
@@ -49,7 +49,7 @@ from quivers.structural.rewriting import (
     make_equation,
 )
 from quivers.structural.signature import Signature, Term, TermArg, bound_var
-from quivers.structural.theory import SignatureTheory
+from quivers.structural.theories.theory import SignatureTheory
 
 _EQUATION_OPTIONS = frozenset({"strategy", "cost", "typing"})
 _JUDGMENT_OPTIONS = frozenset({"lexicon"})

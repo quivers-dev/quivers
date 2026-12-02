@@ -53,6 +53,7 @@ from quivers.dsl.lexical.features import (
     read_features,
 )
 from quivers.dsl.lexical.lazy import (
+    Specialization,
     placeholder,
     specialize,
 )
@@ -71,8 +72,10 @@ from quivers.dsl.lexical.refinement import (
     Refinement,
     check_restriction,
     inherit,
+    transport_guard,
+    transport_weight,
 )
-from quivers.dsl.lexical.semantics import to_syntax
+from quivers.dsl.lexical.semantics import SemanticTypes, judgment_systems, to_syntax
 from quivers.dsl.lexical.synthesis import (
     SynthesisCall,
     synthesize,
@@ -142,9 +145,12 @@ __all__ = [
     "from_meaning",
     "from_object",
     "inherit",
+    "transport_guard",
+    "transport_weight",
     "instances",
     "instantiate_rules",
     "match",
+    "Specialization",
     "placeholder",
     "read_features",
     "rename",
@@ -157,6 +163,8 @@ __all__ = [
     "synthesize",
     "to_meaning",
     "to_object",
+    "SemanticTypes",
+    "judgment_systems",
     "to_syntax",
     "unify",
     "uses_lexical_surface",

@@ -142,7 +142,7 @@ equality saturation by its shape
 syntax or the equation, naming the rule and, for a critical pair, the peak and the two normal forms.
 
 The checked theory is `Program.theories[name]`, a
-[`SignatureTheory`][quivers.structural.theory.SignatureTheory] with `normalize` and `equal_modulo`.
+[`SignatureTheory`][quivers.structural.theories.theory.SignatureTheory] with `normalize` and `equal_modulo`.
 When the rules are in the supported fragment, the module also contains `Σ.S.rewrite`,
 `Σ.S.normalize`, `Σ.S.equal_modulo`, `Σ.S.step` under `strategy=outermost`, and the normalizing
 builders `Σ.S.build.C` under `strategy=nodewise`
@@ -178,7 +178,7 @@ compile time, and an entry without a typing fails `qvr check` at the entry. The 
 declaration can start, so each can still name a program, a parameter, or an atom.
 
 The compiled judgment is `Program.judgments[name]`, a
-[`JudgmentSystem`][quivers.structural.judgments.JudgmentSystem] with `solve`, `infer`, and `chart`
+[`JudgmentSystem`][quivers.structural.theories.judgments.JudgmentSystem] with `solve`, `infer`, and `chart`
 ([Judgments](../../semantics/judgments.md)).
 
 ## Deduction binders

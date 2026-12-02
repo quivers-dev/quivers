@@ -56,7 +56,7 @@ from quivers.structural.patterns import (
     PatternVariable,
 )
 from quivers.structural.rewriting import Equation, Strategy
-from quivers.structural.theory import SignatureTheory
+from quivers.structural.theories.theory import SignatureTheory
 
 
 class NormalizerRefusal(ValueError):

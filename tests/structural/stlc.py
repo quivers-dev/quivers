@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import random
 
-from quivers.structural.judgments import (
+from quivers.structural.theories.judgments import (
     JudgmentArgument,
     JudgmentForm,
     JudgmentRule,

@@ -71,8 +71,8 @@ A well-moded judgment runs as a syntax-directed search. For a goal $J(\vec u)$ w
    unifiers on Miller's fragment [@miller1991logic; @abel2011higher].
 
 A derivation is a tree of rule instances whose leaves are axioms and `lookup` facts.
-[`JudgmentSystem.solve`][quivers.structural.judgments.JudgmentSystem.solve] yields every derivation
-of a goal, and [`JudgmentSystem.infer`][quivers.structural.judgments.JudgmentSystem.infer] the outputs
+[`JudgmentSystem.solve`][quivers.structural.theories.judgments.JudgmentSystem.solve] yields every derivation
+of a goal, and [`JudgmentSystem.infer`][quivers.structural.theories.judgments.JudgmentSystem.infer] the outputs
 of the first. When no derivation exists, the failure reported is the one that got furthest: the
 search ranks failed attempts by the kind of constraint that failed and by depth, and reports the
 unsolvable constraint, such as `cannot unify Base('o') with Base('nat')`, with the goal it arose in.
@@ -84,7 +84,7 @@ well-typed term, which the test suite checks differentially on seeded random ter
 
 A judgment is a deduction in the sense of [Weighted deduction](grammar.md): its items are judgment
 instances, its rules are the declared rules, and its least fixed point in the Boolean semiring is
-derivability. [`JudgmentSystem.chart`][quivers.structural.judgments.JudgmentSystem.chart] builds the
+derivability. [`JudgmentSystem.chart`][quivers.structural.theories.judgments.JudgmentSystem.chart] builds the
 derivation hypergraph of a goal and evaluates it with the agenda engine of the deduction runtime, so a
 judgment runs on the same chart as a grammar, under any chart semiring. With rule weights declared by
 the pragma `#[weight=w]`, the log-probability semiring gives the total weight of a goal's derivations

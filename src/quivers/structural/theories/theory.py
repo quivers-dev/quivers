@@ -9,7 +9,7 @@ it:
   established or recorded as assumed;
 - laws that make up a type-directed structure (functions with beta and
   eta, products with surjective pairing, a monad) to normalization by
-  evaluation over the typing judgment, `quivers.structural.nbe`;
+  evaluation over the typing judgment, `quivers.structural.theories.nbe`;
 - every other law to equality saturation with the declared extraction
   cost, `quivers.structural.egraph`.
 
@@ -24,8 +24,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from quivers.structural.egraph import CostModel, Saturation
-from quivers.structural.judgments import JudgmentSystem
-from quivers.structural.nbe import (
+from quivers.structural.theories.judgments import JudgmentSystem
+from quivers.structural.theories.nbe import (
     Normalizer,
     TypeDirectedStructure,
     attach_types,

@@ -32,7 +32,7 @@ from quivers.qiec._models import QiecModel
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl._object_languages import compile_theory
-from quivers.structural.theory import SignatureTheory
+from quivers.structural.theories.theory import SignatureTheory
 from quivers.dsl._signature_normalizer import NormalizerRefusal, SignatureNormalizer
 from quivers.dsl._signature_operations import SignatureOperations
 from quivers.dsl.compiler.structural import (

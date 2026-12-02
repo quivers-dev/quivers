@@ -5,4 +5,4 @@ decided by evaluating a term into a semantic domain and reading it back at its t
 are recognized from the shapes of the declared laws
 ([Equations and normalization §5](../../semantics/equations.md#5-type-directed-laws-normalization-by-evaluation)).
 
-::: quivers.structural.nbe
+::: quivers.structural.theories.nbe

@@ -16,7 +16,7 @@ import pytest
 import torch
 
 from quivers.stochastic.semiring import BOOLEAN, LOG_PROB, VITERBI
-from quivers.structural.judgments import (
+from quivers.structural.theories.judgments import (
     ContextValue,
     JudgmentError,
     JudgmentFailure,
@@ -24,7 +24,7 @@ from quivers.structural.judgments import (
     probability_weights,
     rule_from_text,
 )
-from quivers.structural.nbe import _ground
+from quivers.structural.theories.nbe import _ground
 from quivers.structural.patterns import from_term
 from quivers.structural.signature import Term, bound_var
 from tests.structural import stlc

@@ -17,8 +17,8 @@ import pytest
 from quivers.dsl import load, loads, parse
 from quivers.dsl.emit import module_to_source
 from quivers.dsl.compiler._prelude import CompileError
-from quivers.structural.judgments import ContextValue
-from quivers.structural.nbe import _ground
+from quivers.structural.theories.judgments import ContextValue
+from quivers.structural.theories.nbe import _ground
 from quivers.structural.signature import Term
 from tests.structural import stlc
 from tests.structural.stlc import HandInference, canonical_type

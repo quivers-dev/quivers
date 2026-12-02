@@ -58,9 +58,9 @@ from quivers.dsl._object_languages import (
     compile_theory,
     discharge_lexicon,
 )
-from quivers.structural.judgments import JudgmentSystem
+from quivers.structural.theories.judgments import JudgmentSystem
 from quivers.structural.rewriting import RewriteError
-from quivers.structural.theory import SignatureTheory
+from quivers.structural.theories.theory import SignatureTheory
 from quivers.dsl.compiler._prelude import (
     CompileError,
     _decode_vocab_literal,
