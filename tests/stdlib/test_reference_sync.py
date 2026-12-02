@@ -108,6 +108,14 @@ WITHOUT_EXAMPLES: dict[str, dict[str, str]] = {
         "V1",
         "V2",
     ),
+    "std.syntax.typed_lambda.derive": {
+        "declare_terms": "the declaration splice builds families over the caller's index; "
+        "docs/reference/qvr/object-languages.md and the reindexed CCG example check it",
+    },
+    "std.syntax.typed_lambda.named": {
+        "define_named": "a declaration splice runs at check time; "
+        "docs/reference/qvr/object-languages.md and the reindexed CCG example check it",
+    },
     "std.syntax.types": {
         "Ty": "a judgment is run from the host (Program.judgments), which "
         "tests/stdlib/test_typing_judgment.py checks against algorithm W",

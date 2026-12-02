@@ -14,4 +14,6 @@ The package `std` ships with quivers: every module loader serves it first, so `i
 | [`std.semiring`](semiring.qvr.md) | Semirings as theories, and the instances deductions run in. |
 | [`std.syntax.lambda`](syntax/lambda.qvr.md) | The simply typed lambda calculus with products and a [monad](https://en.wikipedia.org/wiki/Monad_(functional_programming)). |
 | [`std.syntax.typed_lambda`](syntax/typed_lambda.qvr.md) | Intrinsically typed terms of the simply typed lambda calculus. `Term(g, t)` has type `t` in context `g`, and `Bound(g, t)` selects a binder of type `t` in that context. `Empty` is the empty context. `Extend(t, g)` adds an innermost binder of type `t`. |
+| [`std.syntax.typed_lambda.derive`](syntax/typed_lambda/derive.qvr.md) | Generate intrinsically typed lambda terms over a local index sort. |
+| [`std.syntax.typed_lambda.named`](syntax/typed_lambda/named.qvr.md) | Author closed intrinsically typed lambda terms with named binders. A declaration splice resolves binders to the typed term constructors declared by the caller. The generated declaration is checked normally. |
 | [`std.syntax.types`](syntax/types.qvr.md) | Simple types of std.syntax.lambda: their unification, and the typing judgment of the calculus. |

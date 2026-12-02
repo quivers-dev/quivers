@@ -46,8 +46,9 @@ Terms of a syntax may also be written in user notation, `[| λx. x |]`, with bin
 Use `syntax` when you want named binders in source and a separate typing `judgment`.
 For an intrinsically typed representation, an indexed family can encode the typing
 rules in its constructors. The [weighted CCG example](source/reindexed_question.qvr)
-uses [`std.syntax.typed_lambda`](../stdlib/syntax/typed_lambda.qvr.md). Its family
-`Bound(g, t)` selects a binder of type `t` in context `g`. `Here` and `There`
+uses the [standard-library term builder](../stdlib/syntax/typed_lambda/derive.qvr.md)
+with its own index of semantic types. The family `Bound(g, t)` selects a binder
+of type `t` in context `g`. `Here` and `There`
 are defined once for all variables. Each `Lam` extends the context, and repeated
 `There` steps reach any enclosing binder. QVR infers their static arguments from
 the surrounding term.
@@ -63,6 +64,24 @@ define first() : Term(Empty, Arr(Base, Arr(Next(Base), Base))) !{} =
 
 This builds $\lambda x.\,\lambda y.\,x$. The type of `x` is `Base`, and the
 type of the skipped binder `y` is `Next(Base)`.
+
+[`std.syntax.typed_lambda.named`](../stdlib/syntax/typed_lambda/named.qvr.md)
+uses a declaration splice to resolve named binders before checking the term.
+Here is the same definition written with names and a locally declared index.
+
+<!-- compile: qiec -->
+```qvr
+import std.syntax.typed_lambda.derive as Terms
+import std.syntax.typed_lambda.named as N
+
+index Ty = Base | Next(Ty) | Arr(Ty, Ty) | Empty | Extend(Ty, Ty)
+$Terms.declare_terms()
+
+$N.define_named(([|
+    define first() : Term(Empty, Arr(Base, Arr(Next(Base), Base))) !{} =
+        return x -> y -> x
+|] : SynDecl))
+```
 
 ## The families of a syntax
 

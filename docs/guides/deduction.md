@@ -1301,9 +1301,12 @@ source types to a single target representation. The
 [weighted CCG example](../reference/qvr/source/reindexed_question.qvr)
 uses one semantic operation per combinatory rule and distinguishes two
 weighted lexical readings of the same token. Its lexical operations
-build lambda terms from the [standard library](../reference/stdlib/syntax/typed_lambda.qvr.md).
-For instance, `Lam(App(Var(V0()), Const("Jo")))` represents
-$\lambda p.\,p(\mathrm{Jo})$. `V0()` stands for `Here`, the innermost binder.
+build lambda terms over the example's own `Ty` index, using the
+[standard-library term builder](../reference/stdlib/syntax/typed_lambda/derive.qvr.md).
+The [named lambda splice](../reference/stdlib/syntax/typed_lambda/named.qvr.md)
+turns `property -> property("Jo")` into `Lam(App(Var(Here), Const("Jo")))` before
+the compiler checks the term. When writing the term with constructors, `V0()`
+stands for `Here`, the innermost binder.
 `V1()` and `V2()` abbreviate one and two applications of `There`, which
 can be repeated for any depth. The index on `Bound` records the type of
 the binder each reference selects. Both examples show the same

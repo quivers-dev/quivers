@@ -1,10 +1,15 @@
 import std.grammar.ccg as C
 import std.semiring
 
-import std.syntax.typed_lambda as L
-open L
+import std.syntax.typed_lambda.derive as Terms
+import std.syntax.typed_lambda.named as Named
 
-# Base is entity, Next(Base) is degree, and Next(Next(Base)) is proposition.
+index Ty = Entity | Deg | Proposition | Arr(Ty, Ty) | Empty | Extend(Ty, Ty)
+$Terms.declare_terms()
+
+pattern V0() = Here
+pattern V1() = There(Here)
+
 family Expr(t : Ty) : Type
     constructor Pure[a : Ty] : Term(Empty, a) -> Expr(a)
     constructor ApplyR[a : Ty, b : Ty] : Expr(Arr(a, b)) * Expr(a) -> Expr(b)
@@ -30,11 +35,11 @@ deduction Scale[W = std.semiring.LogProb] : Word -> Word [start=Q, proof_nodes=1
         "?" : Bwd(Q, Q) #[entry=mark_word]
 
 index map Sem : Scale.Term -> Ty
-    NP => Base
-    AP => Arr(Base, Next(Next(Base)))
-    DEG => Next(Base)
-    S => Next(Next(Base))
-    Q => Arr(Next(Base), Next(Next(Base)))
+    NP => Entity
+    AP => Arr(Entity, Proposition)
+    DEG => Deg
+    S => Proposition
+    Q => Arr(Deg, Proposition)
     Bwd(result, argument) => Arr(argument, result)
     Fwd(result, argument) => Arr(argument, result)
 
@@ -62,26 +67,30 @@ define compose_right[a : Ty, b : Ty, c : Ty](f : Expr(Arr(b, c)), g : Expr(Arr(a
 define compose_left[a : Ty, b : Ty, c : Ty](g : Expr(Arr(a, b)), f : Expr(Arr(b, c))) : Expr(Arr(a, c)) !{} =
     return ComposeL(g, f)
 
-# λadjective. λclause. λdegree. clause (adjective degree)
-define how_meaning() : Expr(Arr(Arr(Next(Base), Arr(Base, Next(Next(Base)))), Arr(Arr(Arr(Base, Next(Next(Base))), Next(Next(Base))), Arr(Next(Base), Next(Next(Base)))))) !{} =
-    return Pure(Lam(Lam(Lam(App(Var(V1()), App(Var(V2()), Var(V0())))))))
+$Named.define_named(([|
+    define how_meaning() : Expr(Arr(Arr(Deg, Arr(Entity, Proposition)), Arr(Arr(Arr(Entity, Proposition), Proposition), Arr(Deg, Proposition)))) !{} =
+        return Pure(adjective -> clause -> degree -> clause(adjective(degree)))
+|] : SynDecl))
 
 # λdegree. λperson. AtLeastHeight degree person
-define tall_meaning() : Expr(Arr(Next(Base), Arr(Base, Next(Next(Base))))) !{} =
-    let height = (Const("AtLeastHeight") : Term(Extend(Base, Extend(Next(Base), Empty)), Arr(Next(Base), Arr(Base, Next(Next(Base))))))
+define tall_meaning() : Expr(Arr(Deg, Arr(Entity, Proposition))) !{} =
+    let height = (Const("AtLeastHeight") : Term(Extend(Entity, Extend(Deg, Empty)), Arr(Deg, Arr(Entity, Proposition))))
     return Pure(Lam(Lam(App(App(height, Var(V1())), Var(V0())))))
 
-define is_meaning() : Expr(Arr(Arr(Base, Next(Next(Base))), Arr(Base, Next(Next(Base))))) !{} =
+define is_meaning() : Expr(Arr(Arr(Entity, Proposition), Arr(Entity, Proposition))) !{} =
     return Pure(Lam(Var(V0())))
 
-# λproperty. property Jo
-define jo_meaning() : Expr(Arr(Arr(Base, Next(Next(Base))), Next(Next(Base)))) !{} =
-    return Pure(Lam(App(Var(V0()), Const("Jo"))))
+$Named.define_named(([|
+    define jo_meaning() : Expr(Arr(Arr(Entity, Proposition), Proposition)) !{} =
+        return Pure(property -> property("Jo"))
+|] : SynDecl))
 
-define bo_meaning() : Expr(Arr(Arr(Base, Next(Next(Base))), Next(Next(Base)))) !{} =
-    return Pure(Lam(App(Var(V0()), Const("OtherJo"))))
+$Named.define_named(([|
+    define bo_meaning() : Expr(Arr(Arr(Entity, Proposition), Proposition)) !{} =
+        return Pure(property -> property("OtherJo"))
+|] : SynDecl))
 
-define mark_meaning() : Expr(Arr(Arr(Next(Base), Next(Next(Base))), Arr(Next(Base), Next(Next(Base))))) !{} =
+define mark_meaning() : Expr(Arr(Arr(Deg, Proposition), Arr(Deg, Proposition))) !{} =
     return Pure(Lam(Var(V0())))
 
 define question_mass(rows : meaning.Proofs) : Real !{} =

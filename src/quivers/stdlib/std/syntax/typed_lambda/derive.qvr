@@ -1,0 +1,20 @@
+# Generate intrinsically typed lambda terms over a local index sort.
+
+#! Declare `Bound(g, t)` and `Term(g, t)` over the caller's `Ty` sort.
+#! The sort uses `Arr(a, b)` for a function type and `Extend(a, g)` to
+#! extend a context. The caller chooses the primitive types and can use
+#! `Empty` for a context with no binders.
+export meta define declare_terms() : Seq[SynDecl] !{} =
+    let bound = ([|
+        family Bound(g : Ty, t : Ty) : Type
+            constructor Here[c : Ty, a : Ty] : Bound(Extend(a, c), a)
+            constructor There[c : Ty, a : Ty, b : Ty] : Bound(c, a) -> Bound(Extend(b, c), a)
+    |] : SynDecl)
+    let term = ([|
+        family Term(g : Ty, t : Ty) : Type
+            constructor Const[c : Ty, a : Ty] : String -> Term(c, a)
+            constructor Var[c : Ty, a : Ty] : Bound(c, a) -> Term(c, a)
+            constructor Lam[c : Ty, a : Ty, b : Ty] : Term(Extend(a, c), b) -> Term(c, Arr(a, b))
+            constructor App[c : Ty, a : Ty, b : Ty] : Term(c, Arr(a, b)) * Term(c, a) -> Term(c, b)
+    |] : SynDecl)
+    return SeqCons(bound, SeqCons(term, SeqNil))

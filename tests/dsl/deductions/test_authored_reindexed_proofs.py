@@ -140,7 +140,7 @@ def test_lexical_entry_without_logical_form_requires_a_name():
 @pytest.mark.parametrize(
     ("old", "new", "diagnostic"),
     [
-        ("    DEG => Next(Base)\n", "", "missing index map clauses.*DEG"),
+        ("    DEG => Deg\n", "", "missing index map clauses.*DEG"),
         (
             "reindex=Sem, mapped=semantic_type",
             "mapped=semantic_type",
@@ -150,6 +150,16 @@ def test_lexical_entry_without_logical_form_requires_a_name():
             "mapped=semantic_type] : Scale -> Expr(semantic_type)",
             "mapped=x2] : Scale -> Expr(x2)",
             "mapped name 'x2' already names a source proof index",
+        ),
+        (
+            'property -> property("Jo")',
+            "property -> missing",
+            "unbound lambda variable: missing",
+        ),
+        (
+            'property -> property("Jo")',
+            "property -> property(property)",
+            "qiec-index",
         ),
         (
             "axiom jo_word = jo_meaning",
