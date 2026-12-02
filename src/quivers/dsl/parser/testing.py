@@ -35,7 +35,7 @@ TEST_KINDS: dict[str, TestKind] = {
 """The declaration vertices that declare test bodies, by the kind each
 declares."""
 
-_EXAMPLE_HEAD = re.compile(
+EXAMPLE_HEAD = re.compile(
     r'^(?P<indent>\s*)example\s+(?P<title>"(?:[^"\\]|\\.)*")\s*:\s*$'
 )
 """A doc-comment line opening an example block: ``example "title":``."""
@@ -261,7 +261,7 @@ def doc_examples(
     position = 0
     while position < len(lines):
         line_number, text = lines[position]
-        head = _EXAMPLE_HEAD.match(text)
+        head = EXAMPLE_HEAD.match(text)
         position += 1
         if head is None:
             continue

@@ -37,7 +37,12 @@ class InterfaceEntry(dx.Model):
     signature : str
         The declaring source line of each declaration, for documentation.
     docs : tuple[str, ...]
-        The declaration's doc-comment lines.
+        The declaration's doc-comment lines, once per declaring statement.
+    declared_with : str
+        The name a declaration that declares several names is known by,
+        when it is not this one: ``List`` for its constructor ``Cons``, the
+        syntax ``Lambda`` for its constructor ``App``. Empty for the head of
+        a declaration.
     """
 
     name: str
@@ -46,6 +51,7 @@ class InterfaceEntry(dx.Model):
     kinds: tuple[str, ...] = ()
     signature: str = ""
     docs: tuple[str, ...] = ()
+    declared_with: str = ""
 
 
 class ModuleInterface(dx.Model):
@@ -129,6 +135,7 @@ class ModuleInterface(dx.Model):
                     "kinds": list(entry.kinds),
                     "signature": entry.signature,
                     "docs": list(entry.docs),
+                    "declared_with": entry.declared_with,
                 }
                 for entry in self.entries
             ],

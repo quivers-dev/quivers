@@ -36,8 +36,8 @@ from quivers.dsl.modules.errors import (
 from quivers.dsl.modules.identity import ModuleIdentity, module_display
 from quivers.dsl.modules.interface import InterfaceEntry, ModuleInterface
 from quivers.dsl.modules.loader import ModuleSource
+from quivers.dsl.parser.names import value_members
 from quivers.dsl.parser.scopes import (
-    VALUE_DECLARATION_KINDS,
     Declared,
     FileNames,
     ImportedName,
@@ -454,12 +454,8 @@ def _split_remainder(
         return (), 0
     if occurrence.position == "request":
         return remainder, 0
-    if (
-        occurrence.position == "morphism"
-        and set(symbol.kinds) <= VALUE_DECLARATION_KINDS
-    ):
-        return (), len(remainder)
-    return remainder, 0
+    members = value_members(occurrence.position, symbol.kinds, remainder)
+    return remainder[: len(remainder) - members], members
 
 
 def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
@@ -545,6 +541,7 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
         name_end=name_end,
     )
 
+
 def resolve_occurrence(scope: ModuleScope, occurrence: Occurrence) -> Resolution | None:
     """Resolve one reference token in a scope.
 
@@ -613,8 +610,21 @@ def _interface(
             entries[entry.name] = entry
             origins[entry.name] = location
 
+    def statement_head(item: Declared) -> str:
+        """The name of the first declaration in the item's statement."""
+        peers = (
+            peer
+            for peer in scope.names.declarations
+            if peer.statement == item.statement and peer.region == item.region
+        )
+        return min(peers, key=lambda peer: peer.start).name
+
     def own_entry(name: str) -> InterfaceEntry:
         declared = scope.own[name]
+        statements: dict[int, Declared] = {}
+        for item in declared:
+            statements.setdefault(item.statement, item)
+        heads = {statement_head(item) for item in declared}
         return InterfaceEntry(
             name=name,
             origin=scope.identity,
@@ -623,7 +633,8 @@ def _interface(
             signature="\n".join(
                 _signature_line(scope.source.text, item) for item in declared
             ),
-            docs=tuple(line for item in declared for line in item.docs),
+            docs=tuple(line for item in statements.values() for line in item.docs),
+            declared_with="" if name in heads else min(heads),
         )
 
     for item in scope.names.declarations:
@@ -666,6 +677,9 @@ def _interface(
                 kinds=symbol.kinds,
                 signature=origin_entry.signature if origin_entry is not None else "",
                 docs=origin_entry.docs if origin_entry is not None else (),
+                declared_with=origin_entry.declared_with
+                if origin_entry is not None
+                else "",
             ),
             location,
         )
