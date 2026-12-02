@@ -277,6 +277,10 @@ def test_program_runtime_parameters_have_lexical_declaration_identity() -> None:
     # An observed response is a use of the header value, not a second binder.
     response = document.find_decl("y", line=5, col=12)
     assert getattr(response, "line", 0) == 3
+    header = PROGRAM_SOURCE.splitlines()[2].index("y :")
+    assert _reference_positions(document, "y", line=5, col=12) == {(2, header), (5, 12)}
+    implicit = document.find_decl("z", line=10, col=12)
+    assert getattr(implicit, "line", 0) == 11
     hover = _render_hover(document, "x", line=4, col=17)
     assert hover is not None
     assert "x : Real[Fin Row]" in hover

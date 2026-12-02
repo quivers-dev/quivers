@@ -40,9 +40,12 @@ def test_scalar_header_keeps_its_canonical_declaration_in_scope_and_lsp():
     assert "Real" in session.dispatch(":type p::y").body
     doc = DocumentState(uri="file:///tmp/scalar-telescope.qvr")
     doc.update(source=SCALAR, version=1)
-    visible = doc.visible_qiec_locals(line=3, col=15)
+    visible = doc.visible_qiec_locals(line=2, col=15)
     assert [node.name for node in visible] == ["x", "y"]
     assert all(isinstance(node, QiecValueParameter) for node in visible)
+    later = doc.visible_qiec_locals(line=3, col=15)
+    assert [node.name for node in later] == ["x", "y", "b"]
+    assert later[:2] == visible
 
 
 @pytest.mark.parametrize(
@@ -137,27 +140,43 @@ export f
     assert names == ["A", "B"]
 
 
+@pytest.mark.parametrize("file_uri", [True, False], ids=["file", "untitled"])
 @pytest.mark.parametrize(
-    "source,expected",
+    "source,code,expected",
     [
-        ("object R:Real 1\nexport missing\n", "undefined morphism"),
         (
-            "object A:FinSet 2\nobject B:FinSet 3\nobject C:FinSet 4\nmorphism f:A->B\nmorphism g:C->A\nexport f >> g\n",
+            "object R:Real 1\nexport missing\n",
+            "export-unknown",
+            "names no declaration",
+        ),
+        (
+            "object A:FinSet 2\nmorphism f:A->A\nexport f >> f\n",
+            "export-expression",
+            "exports an expression",
+        ),
+        (
+            "object A:FinSet 2\nobject B:FinSet 3\nobject C:FinSet 4\n"
+            "morphism f:A->B\nmorphism g:C->A\ndefine h = f >> g\nexport h\n",
+            "compile",
             "cannot compose",
         ),
     ],
 )
 def test_cli_and_lsp_validate_exports_through_the_same_compiler(
-    source, expected, tmp_path
+    source, code, expected, file_uri, tmp_path
 ):
     path = tmp_path / "export.qvr"
     path.write_text(source)
     diagnostics = check_file(path)
-    doc = DocumentState(uri=path.as_uri())
+    doc = DocumentState(uri=path.as_uri() if file_uri else "untitled:export.qvr")
     doc.update(source=source, version=1)
-    assert diagnostics and doc.diagnostics
-    assert expected in diagnostics[0].message.lower()
-    assert diagnostics[0].message == doc.diagnostics[0].message
+    assert len(diagnostics) == len(doc.diagnostics) == 1
+    (checked,) = diagnostics
+    (reported,) = doc.diagnostics
+    assert checked.code == reported.code == code
+    assert (checked.line, checked.col) == (reported.line, reported.col)
+    assert expected in checked.message.lower()
+    assert checked.message == reported.message
 
 
 @pytest.mark.parametrize(

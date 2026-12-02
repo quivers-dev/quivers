@@ -17,6 +17,7 @@ from quivers.cli.repl_session import Diagnostic
 from quivers.dsl import Compiler, ParseError, parse
 from quivers.dsl.ast_nodes import (
     DefineDecl,
+    ExportDecl,
     ImportDecl,
     Module,
     ProgramDecl,
@@ -53,7 +54,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecValueParameter,
 )
 from quivers.dsl.constraints import check_constraints
-from quivers.dsl.modules import ModuleError, SourceMap, interpret
+from quivers.dsl.modules import ModuleError, SourceMap, interpret, interpret_source
 from quivers.lsp.holes import hole_diagnostics
 from quivers.lsp.workspace import Workspace, file_of_uri
 from quivers.dsl.qiec_tooling import (
@@ -244,12 +245,11 @@ class DocumentState:
     def _flat_module(self, module: Module) -> Module | None:
         """The program the document's diagnostics are computed on.
 
-        A document without imports is its own program. One with imports is
-        the root of a module graph, read through the workspace (open
-        buffers over the files below its roots) and interpreted into one
-        flat program; a refusal of the module system becomes a diagnostic,
-        at its own position when it lies in this document and at the first
-        import otherwise.
+        A document with an import or an export is checked as the root of
+        a module graph. The workspace reads open buffers over the files
+        below its roots. A refusal of the module system becomes a
+        diagnostic at its position in this document or at the first
+        import for a refusal elsewhere.
 
         Parameters
         ----------
@@ -263,10 +263,12 @@ class DocumentState:
             (the refusal is then recorded).
         """
         imports = [item for item in module.statements if isinstance(item, ImportDecl)]
-        if not imports:
+        if not imports and not any(
+            isinstance(item, ExportDecl) for item in module.statements
+        ):
             return module
         file = file_of_uri(self.uri)
-        if file is None:
+        if imports and file is None:
             self.diagnostics.append(
                 Diagnostic(
                     message="a document with imports must be a file below a module root",
@@ -277,14 +279,19 @@ class DocumentState:
                 )
             )
             return None
-        self.workspace.open(file, self.source)
         try:
-            flat = interpret(self.workspace.graph_for(file))
+            if file is None:
+                flat = interpret_source(self.source, label=self.uri)
+            else:
+                self.workspace.open(file, self.source)
+                flat = interpret(self.workspace.graph_for(file))
             self._source_map = flat.source_map
             self._root_lines = flat.source_map.spans[0].line_count
         except ModuleError as error:
             location = error.diagnostic.location
-            here = Path(location.file).resolve() == file.resolve()
+            here = not imports or (
+                file is not None and Path(location.file).resolve() == file.resolve()
+            )
             self.diagnostics.append(
                 Diagnostic(
                     message=error.diagnostic.message
@@ -303,8 +310,8 @@ class DocumentState:
                     message=str(error),
                     severity="error",
                     code="parse",
-                    line=imports[0].line,
-                    col=imports[0].col,
+                    line=imports[0].line if imports else 0,
+                    col=imports[0].col if imports else 0,
                 )
             )
             return None
@@ -439,16 +446,23 @@ class DocumentState:
                 runtime_program_parameters,
             )
 
+            runtime_parameters = runtime_program_parameters(owner)
             visible.extend(
                 local
                 for local in (
                     *static_program_parameters(owner),
-                    *runtime_program_parameters(owner),
+                    *runtime_parameters,
                 )
                 if _binder_has_entered_scope(local, source_line, source_col)
             )
             visible.extend(
-                _visible_step_locals(owner.draws, source_lines, source_line, source_col)
+                _visible_step_locals(
+                    owner.draws,
+                    source_lines,
+                    source_line,
+                    source_col,
+                    frozenset(parameter.name for parameter in runtime_parameters),
+                )
             )
         elif isinstance(owner, QiecFamilyDecl):
             visible.extend(
@@ -757,13 +771,15 @@ def _visible_step_locals(
     source_lines: list[str],
     source_line: int,
     source_col: int,
+    runtime_parameters: frozenset[str],
 ) -> tuple[QiecLocalBinding, ...]:
     """Return the program step binders visible at a source position.
 
     A step's names are in scope from the line after the step, and at
-    their own tokens; a step's right-hand side reads the names bound
-    before it. The binders of a marginalization's scope are visible
-    after them in the same way.
+    their own tokens. A step's right-hand side reads the names bound
+    before it, and an observation of a runtime parameter uses that
+    parameter's binding. The binders of a marginalization's scope are
+    visible after them in the same way.
 
     Parameters
     ----------
@@ -775,6 +791,8 @@ def _visible_step_locals(
         The 1-based line of the position.
     source_col : int
         The 0-based byte column of the position.
+    runtime_parameters : frozenset[str]
+        The names bound in the program's runtime telescope.
 
     Returns
     -------
@@ -796,6 +814,8 @@ def _visible_step_locals(
             if match is None:
                 continue
             cursor = match.end()
+            if isinstance(step, ObserveStep) and name in runtime_parameters:
+                continue
             binding = QiecLocalBinding(name=name, line=line, col=match.start())
             if source_line > line or _position_covers_name(
                 binding, source_line, source_col
@@ -803,7 +823,13 @@ def _visible_step_locals(
                 visible.append(binding)
         if isinstance(step, MarginalizeStep):
             visible.extend(
-                _visible_step_locals(step.scope, source_lines, source_line, source_col)
+                _visible_step_locals(
+                    step.scope,
+                    source_lines,
+                    source_line,
+                    source_col,
+                    runtime_parameters,
+                )
             )
     return tuple(visible)
 
