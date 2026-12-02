@@ -28,15 +28,25 @@ deduction Small : Word -> Word [start=S]
 deduction Large : Word -> Word [start=S]
     extends Composition
     lexicon Words
+
+deduction Axiomatic : Word -> Word [start=S, tolerance=0.001]
+    extends CCGCore
 """
 
 READER = """
-define width(module D : Deduction extends CCGCore, item : D.Item) : Int !{} =
+define category(module D : Deduction extends CCGCore, item : D.Item) : D.Item !{} =
     case item
         D.span(i, j, category) =>
-            return j - i
+            return category
         _ =>
-            return 0
+            return item
+
+define reversed(module D : Deduction extends CCGCore, item : D.Item) : D.Item !{} =
+    case item
+        D.span(i, j, category) =>
+            return D.span(j, i, category)
+        _ =>
+            return item
 
 define slashes(module D : Deduction extends CCGCore, item : D.Item) : Int !{} =
     case item
@@ -55,9 +65,11 @@ define slashes(module D : Deduction extends CCGCore, item : D.Item) : Int !{} =
             return 0
 
 define main(n : Int) : Int !{} =
-    let a <- width(Small, Small.span(0, n, Small.S))
-    let b <- width(Large, Large.span(1, n, Large.NP))
-    let c <- slashes(Small, Small.span(0, 2, Small.Fwd(Small.NP, Small.N)))
-    let d <- slashes(Large, Large.span(0, 2, Large.Bwd(Large.Fwd(Large.S, Large.Raised), Large.NP)))
-    return a * 1000 + b * 100 + c * 10 + d
+    let small <- category(Small, Small.span(0, n, Small.Fwd(Small.NP, Small.N)))
+    let a <- slashes(Small, small)
+    let large <- reversed(Large, Large.span(0, n, Large.Bwd(Large.Fwd(Large.S, Large.Raised), Large.NP)))
+    let b <- slashes(Large, large)
+    let axiomatic <- category(Axiomatic, Axiomatic.span(Axiomatic.NP, Axiomatic.S, Axiomatic.Fwd(Axiomatic.Bwd(Axiomatic.S, Axiomatic.NP), Axiomatic.NP)))
+    let c <- slashes(Axiomatic, axiomatic)
+    return a * 100 + b * 10 + c
 """

@@ -36,6 +36,10 @@ from quivers.dsl.ast_nodes import (
 #: The constructor of the items a lexicon injects.
 SPAN_SYMBOL = "span"
 
+#: The item holding a canonically numbered bound variable of a deduction
+#: that declares binders.
+BOUND_SYMBOL = "bound"
+
 #: For each applied symbol, which of its slots hold positions.
 type PositionSlots = dict[str, list[bool]]
 
@@ -124,21 +128,13 @@ def is_pattern_variable(expr: ObjectExpr, atoms: frozenset[str]) -> bool:
     )
 
 
-def position_slots(
-    decl: DeductionDecl, *, lexicalized: bool | None = None
-) -> PositionSlots:
+def position_slots(decl: DeductionDecl) -> PositionSlots:
     """Infer which slot of each applied symbol holds a chart position.
 
     Parameters
     ----------
     decl : DeductionDecl
         The deduction.
-    lexicalized : bool | None
-        Whether the deduction reads its axioms off a sentence through a
-        lexicon, which makes the first two slots of ``span`` positions;
-        ``None`` reads it from the deduction (`has_lexicon`). A deduction
-        signature has no lexicon of its own and describes the lexicalized
-        deductions extending it.
 
     Returns
     -------
@@ -190,7 +186,7 @@ def position_slots(
     for rule in decl.rules:
         for pattern in (*rule.premises, rule.conclusion):
             register(pattern)
-    if has_lexicon(decl) if lexicalized is None else lexicalized:
+    if has_lexicon(decl):
         flags = ensure(SPAN_SYMBOL, 2)
         flags[0] = flags[1] = True
 
@@ -404,6 +400,7 @@ def rule_position_variables(
 
 
 __all__ = [
+    "BOUND_SYMBOL",
     "SPAN_SYMBOL",
     "MisplacedPosition",
     "PositionSlots",

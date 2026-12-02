@@ -94,9 +94,17 @@ a row $\rho$ of the constructors the other parts add: $G.\mathrm{Item} = \mathrm
 \rho]$ in the sense of extensible variants [@morris2019abstracting]. The inclusion
 $\iota_G : S.\mathrm{Item} \to G.\mathrm{Item}$ sends each core constructor to its image.
 
+The sorts of the core's slots are those $S$'s own rules fix. A slot a numeral fills is a
+position, a slot an atom, an application, or a bound variable fills is an item, and the relation
+"a rule fills both with one variable" generates classes of slots that share a sort in every
+extension, because in each extension one variable fills them all. A class with a fixed slot has
+that slot's sort; every other class is *open*, and its sort is a parameter of the signature that
+each extension instantiates: `span`'s positions are $\mathrm{Int}$ in a lexicalized extension and
+items in one that takes its axioms as input.
+
 Generic code over $S$ is typed against `Deduction extends S`. Its body is checked once, at an item
-family with $S$'s constructors and one constructor $\star$ that no code can name, standing for
-$\rho$. A case analysis must therefore cover $\star$, with a wildcard, and so it cannot assume that
+family with $S$'s constructors, an abstract type for each open class, and one constructor $\star$
+that no code can name, standing for $\rho$. A case analysis must therefore cover $\star$, with a wildcard, and so it cannot assume that
 $S$'s constructors are all there are; a constructor of $\rho$ cannot be named at all. Each call is
 specialized at the deduction passed, where $\star$ is replaced by the actual row. A deduction
 matches the signature when it includes $S$ and gives $S$'s constructors the slots $S$ gives them.
@@ -115,7 +123,11 @@ The core's fold is *natural* along the inclusion when
 
 $$\mathrm{fold}_{q_G} \circ \iota_G = \mathrm{fold}_{q_S},$$
 
-which holds when $q_G$ restricted to $S$'s constructors is $q_S$. Each extension's law is
+which holds when $q_G$ restricted to $S$'s constructors is $q_S$. Binding items are no
+exception: a bound variable is the item $\mathrm{bound}(k)$ with $k$ its canonical number in
+binding order, so the item term algebra is first-order, alpha-equivalent terms are equal items,
+$\iota_G$ keeps every number and hence every binding, and a binder's clause receives the
+abstraction as its bound-variable item and its body. Each extension's law is
 generated as a property over $S.\mathrm{Item}$ and checked by `qvr test`; it fails exactly when
 the extension's own clause for a core constructor disagrees with the core's.
 

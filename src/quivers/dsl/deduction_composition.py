@@ -144,7 +144,7 @@ class _Composition:
 
     def add_atom(self, atom: str, declared: _Declared) -> None:
         """Add an atom, refusing a second declaration of its name."""
-        existing = self.atoms.get(atom)
+        existing = self.atoms.get(atom) or self.binders.get(atom)
         if existing is None:
             self.atoms[atom] = declared
             return
@@ -163,7 +163,7 @@ class _Composition:
 
     def add_binder(self, binder: str, declared: _Declared) -> None:
         """Add a binder constructor, refusing a second declaration."""
-        existing = self.binders.get(binder)
+        existing = self.binders.get(binder) or self.atoms.get(binder)
         if existing is not None and existing.origin != declared.origin:
             raise CompositionError(
                 f"{self.description}: binder {binder!r} is declared by "
@@ -252,10 +252,12 @@ class _Composition:
         self._check_heads(signature, name)
 
     def atoms_of(self, signature: str) -> frozenset[str]:
-        """The atoms a signature declares or includes."""
+        """The atoms and binders a signature declares or includes."""
         closure = self.closures.get(signature, frozenset({signature}))
         return frozenset(
-            atom for atom, declared in self.atoms.items() if declared.origin in closure
+            symbol
+            for symbol, declared in (*self.atoms.items(), *self.binders.items())
+            if declared.origin in closure
         )
 
     def _check_heads(self, signature: DeductionSignatureDecl, name: str) -> None:
@@ -627,8 +629,11 @@ def _compose(
         (item, deduction.name) for item in deduction.instantiations
     )
     origins = tuple(
-        SymbolOrigin(symbol=atom, origin=declared.origin)
-        for atom, declared in composition.atoms.items()
+        SymbolOrigin(symbol=symbol, origin=declared.origin)
+        for symbol, declared in (
+            *composition.atoms.items(),
+            *composition.binders.items(),
+        )
     )
     rule_origins = tuple(
         SymbolOrigin(symbol=rule.name, origin=origin) for rule, origin in rules
@@ -637,8 +642,11 @@ def _compose(
         DeductionCore(
             name=name,
             symbols=tuple(
-                atom
-                for atom, declared in composition.atoms.items()
+                symbol
+                for symbol, declared in (
+                    *composition.atoms.items(),
+                    *composition.binders.items(),
+                )
                 if declared.origin in composition.closures[name]
             ),
             deriving=signatures[name].deriving,

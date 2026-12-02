@@ -147,24 +147,35 @@ so `shared` with `parent` or with a computed `weight` is refused.
 
 <!-- compile: cumulative -->
 ```qvr
-define width(module D : Deduction extends CCGCore, item : D.Item) : Int !{} =
+define category(module D : Deduction extends CCGCore, item : D.Item) : D.Item !{} =
     case item
         D.span(i, j, category) =>
-            return j - i
+            return category
         _ =>
-            return 0
+            return item
 ```
 
 `Deduction extends S` is the signature of every deduction extending `S`: its members are the item
-family `Item` and one constructor per atom of `S`, named `D.span`, `D.Fwd`. The body is checked
+family `Item` and one constructor per atom and binder of `S`, named `D.span`, `D.Fwd` (and `D.bound`,
+the bound-variable item, when `S` has binders). The body is checked
 once, against an item family that has the core's constructors and one more that no code can name,
 standing for every constructor an extension adds; a case that covers only the core's
 constructors is therefore refused (`module-abstraction`), and a constructor the core lacks is
-unknown (`name-unknown`). Each call `width(CCG, item)` is specialized at the deduction passed
+unknown (`name-unknown`). Each call `category(CCG, item)` is specialized at the deduction passed
 ([signatures and functors](signatures-and-functors.md#module-parameters-of-computations)); a
 deduction that does not extend `S`, a module passed instead of a deduction, and a deduction that
-types a core constructor's slots otherwise are refused (`signature-mismatch`). A deduction
-signature describes lexicalized deductions: the first two slots of `span` are positions.
+types a core constructor's slots otherwise are refused (`signature-mismatch`).
+
+A constructor's slots are typed as `S`'s own rules type them. A slot they fill with a numeral (or
+a variable shared with such a slot) is `Int`; a slot they fill with an atom or an application, a
+binder's bound variable, and any slot a variable connects to one, is an item; every other slot
+belongs to an *open class*, the slots a shared variable connects, whose sort each extension fixes.
+`span`'s first two slots are such a class in `CCGCore`: positions (`Int`) in a deduction reading a
+sentence through a lexicon, items in one taking its axioms as input. Generic code holds an open
+slot abstractly, so `category` and `D.span(j, i, category)` check while `j - i` is refused
+(`module-abstraction`), and the same generic code runs on both kinds of extension. A deduction
+matches when it gives every fixed slot the sort `S` gives it and every slot of an open class one
+sort.
 
 ## Reification along an extension
 
@@ -184,6 +195,20 @@ A signature may derive classes for its item family `S.Item`, whose constructors 
 A constructor no part gives a clause for is refused, naming it and the declaration that
 introduces it: `the fold Quote[Category] over CCG.Item has no algebra for constructor CCG.dog,
 which lexicon module Nominals introduces`. There is no default clause.
+
+Binders take part like any other constructor. A term's bound variables are items
+`S.bound(k)`, numbered canonically in binding order, so alpha-equivalent terms are one item and a
+binder's first slot holds the variable it binds. `S.Item` then has the binders `S` declares and
+`S.bound`; the inclusion keeps every number and so preserves binding; a fold's clause for a
+binder receives the abstraction, the bound variable (`arg0`, folded by the clause for `S.bound`)
+and the body (`arg1`); and the naturality law is checked over binding items as over first-order
+ones. A deduction that declares binders has `bound` among its constructors whether or not an
+entry uses one, so every extension of one signature has the same constructors.
+
+`S.Item` is one family of the module. Its classes are folds whose clauses read each slot at one
+type, so two extensions that give an open slot of `S` different sorts (one lexicalized, one
+taking axioms as input) cannot share them; that is refused, and the classes belong in a signature
+for each sort.
 
 ## Classifying an extension
 

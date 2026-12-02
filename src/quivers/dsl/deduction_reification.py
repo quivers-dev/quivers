@@ -22,6 +22,17 @@ composed deduction ``G`` extending ``S`` then gets
   ``eq``. The law fails exactly when an extension's own clause for a core
   constructor disagrees with the core's.
 
+Binders take part like other constructors: a term's bound variables are
+items ``bound(k)`` numbered canonically in binding order, so the item term
+algebra is first-order, alpha-equivalent terms are equal items, and the
+inclusion, which keeps every number, preserves binding.
+
+``S.Item`` is one family per module, typed as the extensions type it. The
+classes ``S`` derives are folds whose clauses read each slot at one type, so
+when two extensions give an open slot of ``S`` (`slot_classes`) different
+sorts, one a position and the other an item, no one algebra serves both;
+that is refused, and the classes belong in a signature for each sort.
+
 Everything here is surface QVR generated from the composed deduction, so
 it elaborates and checks like hand-written code.
 """
@@ -35,6 +46,8 @@ from quivers.dsl.ast_nodes import (
     DeductionDecl,
     DerivingClass,
     DerivingDecl,
+    LetExprCall,
+    LetExprNode,
     LexiconCategoryFixed,
     MetaDecl,
     Module,
@@ -43,8 +56,10 @@ from quivers.dsl.ast_nodes import (
     QiecFamilyDecl,
     Statement,
     TestDecl,
+    TypeName,
 )
 from quivers.dsl.compiler._deduction_positions import (
+    BOUND_SYMBOL,
     pattern_arguments,
     pattern_symbol,
     position_slots,
@@ -76,29 +91,19 @@ class ReificationError(ValueError):
         self.col = col
 
 
-def slot_sorts(
-    decl: DeductionDecl, *, lexicalized: bool | None = None
-) -> dict[str, tuple[str, ...]]:
-    """Each symbol of a deduction and the sorts of its slots.
+def _arities(decl: DeductionDecl) -> dict[str, int]:
+    """Each symbol of a deduction and how many slots it has.
 
-    A slot is ``Int`` where it holds a chart position (`position_slots`)
-    and an item otherwise; an atom never applied is nullary. This is the
-    item family the deduction's elaboration declares.
-
-    Parameters
-    ----------
-    decl : DeductionDecl
-        A composed deduction.
-    lexicalized : bool | None
-        Whether to read it as reading a sentence through a lexicon
-        (`position_slots`); ``None`` reads that from the deduction.
-
-    Returns
-    -------
-    dict[str, tuple[str, ...]]
-        ``"int"`` or ``"item"`` per slot, by symbol, in declaration order.
+    The symbols are its atoms, its binder constructors, and, when it
+    declares binders, `BOUND_SYMBOL`, the item of a canonically numbered
+    bound variable. An atom's arity is the one its rules, its lexicon's
+    categories, and its lexicon's logical forms apply it at; an atom never
+    applied is nullary.
     """
     arities: dict[str, int] = {atom: 0 for atom in decl.atoms}
+    arities.update({binder: 0 for binder in decl.binders})
+    if decl.binders:
+        arities[BOUND_SYMBOL] = 1
 
     def visit(expr: ObjectExpr) -> None:
         symbol = pattern_symbol(expr)
@@ -109,21 +114,149 @@ def slot_sorts(
         for argument in arguments:
             visit(argument)
 
+    def form(node: LetExprNode) -> None:
+        if isinstance(node, LetExprCall):
+            arities[node.func] = max(arities.get(node.func, 0), len(node.args))
+            for argument in node.args:
+                form(argument)
+
     for rule in decl.rules:
         for pattern in (*rule.premises, rule.conclusion):
             visit(pattern)
     for entry in decl.lexicon:
         if isinstance(entry.category, LexiconCategoryFixed):
             visit(entry.category.category)
-    flags = position_slots(decl, lexicalized=lexicalized)
+        form(entry.lf)
+    return arities
+
+
+def slot_sorts(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
+    """Each symbol of a deduction and the sorts of its slots.
+
+    A slot is ``Int`` where it holds a chart position (`position_slots`)
+    or a bound variable's number, and an item otherwise. This is the item
+    family the deduction's elaboration declares.
+
+    Parameters
+    ----------
+    decl : DeductionDecl
+        A composed deduction.
+
+    Returns
+    -------
+    dict[str, tuple[str, ...]]
+        ``"int"`` or ``"item"`` per slot, by symbol: atoms in declaration
+        order, then binders, then the bound-variable item.
+    """
+    flags = position_slots(decl)
     sorts: dict[str, tuple[str, ...]] = {}
-    for symbol, arity in arities.items():
+    for symbol, arity in _arities(decl).items():
+        if symbol == BOUND_SYMBOL and decl.binders:
+            sorts[symbol] = ("int",)
+            continue
         marks = flags.get(symbol, [])
         sorts[symbol] = tuple(
             "int" if position < len(marks) and marks[position] else "item"
             for position in range(arity)
         )
     return sorts
+
+
+def slot_classes(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
+    """The slot sorts a deduction signature fixes, and those it leaves open.
+
+    A signature has no lexicon of its own, so whether a slot holds a chart
+    position may be decided only by the deduction extending it: ``span``'s
+    first two slots are positions in a deduction that reads a sentence
+    through a lexicon and items in one that takes its axioms as input. A
+    slot is
+
+    * ``"int"`` when the signature's rules make it a position (a numeral
+      fills it, or a variable shared with such a slot);
+    * ``"item"`` when they fill it with an atom or an application (which
+      no position slot holds), when it is a binder's bound variable, or
+      when a variable connects it with such a slot;
+    * ``"slot<k>"`` otherwise: one of the open classes, numbered in order
+      of appearance, of slots the rules connect by shared variables. Every
+      slot of a class has one sort in any deduction extending the
+      signature, since a shared variable fills them all, and that sort is
+      the extension's to fix.
+
+    Parameters
+    ----------
+    decl : DeductionDecl
+        A deduction signature's atoms, binders, and rules (schema
+        instances included), as a deduction with no lexicon.
+
+    Returns
+    -------
+    dict[str, tuple[str, ...]]
+        The sort or class of each slot, by symbol, ordered as `slot_sorts`.
+    """
+    arities = _arities(decl)
+    flags = position_slots(decl)
+    atoms = frozenset(decl.atoms) | frozenset(decl.binders)
+    parent: dict[tuple[str, int], tuple[str, int]] = {}
+
+    def find(slot: tuple[str, int]) -> tuple[str, int]:
+        while parent.setdefault(slot, slot) != slot:
+            slot = parent[slot]
+        return slot
+
+    def union(left: tuple[str, int], right: tuple[str, int]) -> None:
+        parent[find(left)] = find(right)
+
+    forced: dict[tuple[str, int], str] = {}
+    for symbol, marks in flags.items():
+        for position, positional in enumerate(marks):
+            if positional:
+                forced[(symbol, position)] = "int"
+    for binder in decl.binders:
+        if arities.get(binder, 0):
+            forced.setdefault((binder, 0), "item")
+    for rule in decl.rules:
+        variables: dict[str, tuple[str, int]] = {}
+
+        def visit(expr: ObjectExpr) -> None:
+            symbol = pattern_symbol(expr)
+            if symbol is None:
+                return
+            for position, argument in enumerate(pattern_arguments(expr)):
+                slot = (symbol, position)
+                find(slot)
+                if isinstance(argument, TypeName) and argument.name not in atoms:
+                    if argument.name.isdigit():
+                        forced[slot] = "int"
+                    elif argument.name in variables:
+                        union(slot, variables[argument.name])
+                    else:
+                        variables[argument.name] = slot
+                    continue
+                forced.setdefault(slot, "item")
+                visit(argument)
+
+        for pattern in (*rule.premises, rule.conclusion):
+            visit(pattern)
+    decided: dict[tuple[str, int], str] = {}
+    for slot, sort in forced.items():
+        root = find(slot)
+        if decided.get(root) != "int":
+            decided[root] = sort
+    classes: dict[tuple[str, int], str] = {}
+    out: dict[str, tuple[str, ...]] = {}
+    for symbol, arity in arities.items():
+        if symbol == BOUND_SYMBOL and decl.binders:
+            out[symbol] = ("int",)
+            continue
+        sorts: list[str] = []
+        for position in range(arity):
+            root = find((symbol, position))
+            sort = decided.get(root)
+            if sort is None:
+                sort = classes.setdefault(root, f"slot{len(classes)}")
+            sorts.append(sort)
+        out[symbol] = tuple(sorts)
+    return out
 
 
 def _origin_names(decl: DeductionDecl) -> dict[str, str]:
@@ -161,6 +294,22 @@ def _parse_statements(source: str, line: int, col: int) -> tuple[Statement, ...]
     )
 
 
+def _core_constructors(
+    core: DeductionCore, deduction: DeductionDecl
+) -> tuple[str, ...]:
+    """The constructors of a signature's item family.
+
+    Its atoms and binders, and, when it has binders, the item of a bound
+    variable: a binder's first slot holds that item, numbered canonically
+    by binding order, so alpha-equivalent terms are one item and the
+    inclusion, which keeps every number, preserves binding.
+    """
+    binders = frozenset(deduction.binders)
+    if any(symbol in binders for symbol in core.symbols):
+        return (*core.symbols, BOUND_SYMBOL)
+    return core.symbols
+
+
 def _family(
     core: DeductionCore,
     sorts: Mapping[str, tuple[str, ...]],
@@ -169,7 +318,7 @@ def _family(
     """The core's item family, its constructors typed as the extension types them."""
     family = member_name(core.name, "Item")
     lines = [f"family {_FAMILY} : Type"]
-    for position, symbol in enumerate(core.symbols):
+    for position, symbol in enumerate(_core_constructors(core, deduction)):
         fields = ["Int" if sort == "int" else family for sort in sorts.get(symbol, ())]
         signature = " * ".join(fields) + f" -> {family}" if fields else family
         lines.append(f"    constructor __c{position} : {signature}")
@@ -182,7 +331,7 @@ def _family(
             name=member_name(core.name, symbol), line=deduction.line, col=deduction.col
         )
         for constructor, symbol in zip(
-            statement.constructors, core.symbols, strict=True
+            statement.constructors, _core_constructors(core, deduction), strict=True
         )
     )
     return statement.with_(name=family, constructors=constructors)
@@ -196,7 +345,7 @@ def _inclusion(
     core_item = member_name(core.name, "Item")
     item = member_name(deduction.name, "Item")
     lines = [f"define __include(x : {core_item}) : {item} !{{}} =", "    case x"]
-    for symbol in core.symbols:
+    for symbol in _core_constructors(core, deduction):
         fields = sorts.get(symbol, ())
         source = member_name(core.name, symbol)
         target = member_name(deduction.name, symbol)
@@ -418,9 +567,8 @@ def reify_cores(module: Module) -> Module:
     Raises
     ------
     ReificationError
-        If a signature deriving classes declares binders, two extensions
-        type a core constructor differently, or a fold names more than one
-        target type.
+        If two extensions type a core constructor differently, or a fold
+        names more than one target type.
     """
     if not any(
         isinstance(statement, DeductionDecl)
@@ -440,14 +588,6 @@ def reify_cores(module: Module) -> Module:
             statements.append(statement)
             continue
         deduction = statement
-        if deduction.binders:
-            raise ReificationError(
-                f"deduction {deduction.name}: its signatures derive classes, which "
-                "needs the inclusion of their first-order item families; a deduction "
-                "with binders has none",
-                deduction.line,
-                deduction.col,
-            )
         sorts = slot_sorts(deduction)
         origins = _origin_names(deduction)
         cores = {core.name for core in deduction.cores}
@@ -466,6 +606,22 @@ def reify_cores(module: Module) -> Module:
             for symbol, origin in origins.items()
             if origin != deduction.name
         }
+        if deduction.binders:
+            # The bound-variable item belongs to every part declaring a
+            # binder; its description names the first.
+            binding = [origins[binder] for binder in deduction.binders]
+            own_constructors[member_name(deduction.name, BOUND_SYMBOL)] = (
+                own_constructors[member_name(deduction.name, deduction.binders[0])]
+            )
+            renaming.update(
+                {
+                    member_name(origin, BOUND_SYMBOL): member_name(
+                        deduction.name, BOUND_SYMBOL
+                    )
+                    for origin in binding
+                    if origin != deduction.name
+                }
+            )
         derived = {_class_key(item): item for item in deduction.deriving}
         inherited: dict[str, list[str]] = {}
         for core in reversed(deduction.cores):
@@ -476,10 +632,16 @@ def reify_cores(module: Module) -> Module:
             if known is not None and known[0].with_(line=0, col=0) != family.with_(
                 line=0, col=0
             ):
+                # The signature's derived classes are folds whose clauses
+                # read each slot at one type, so one algebra cannot serve an
+                # extension where an open slot is a position and another
+                # where it is an item: the two need two algebras, hence two
+                # signatures.
                 raise ReificationError(
                     f"deductions {known[1]} and {deduction.name} both extend "
-                    f"{core.name} but type its constructors differently, so "
-                    f"{member_name(core.name, 'Item')} would be two families",
+                    f"{core.name} but give its open slots different sorts, and "
+                    f"the classes {core.name} derives read each slot at one "
+                    "type; derive them in a signature for each sort",
                     deduction.line,
                     deduction.col,
                 )
@@ -542,4 +704,4 @@ def reify_cores(module: Module) -> Module:
     return module.with_(statements=tuple(statements), tests=(*module.tests, *laws))
 
 
-__all__ = ["ReificationError", "reify_cores", "slot_sorts"]
+__all__ = ["ReificationError", "reify_cores", "slot_classes", "slot_sorts"]

@@ -46,10 +46,11 @@ from quivers.dsl.ast_nodes import (
     QiecFamilyConstructor,
     QiecIndexName,
     DeductionDecl,
+    DeductionExtension,
     DeductionSignatureDecl,
+    Module,
+    QiecUserIndexSort,
     DeductionSpec,
-    LexiconDecl,
-    SequentRule,
     TypeName,
     ExportDecl,
     LetExprCall,
@@ -76,7 +77,8 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.dsl.ast_nodes.testing import TestDecl
-from quivers.dsl.deduction_reification import slot_sorts
+from quivers.dsl.deduction_composition import CompositionError, compose_deductions
+from quivers.dsl.deduction_reification import slot_classes, slot_sorts
 from quivers.dsl.modules.errors import ModuleError, SourceLocation, module_error
 from quivers.dsl.modules.generativity import PROGRAM_INSTANCES, allocation
 from quivers.dsl.modules.graph import ModuleGraph
@@ -835,6 +837,7 @@ class ModuleSystem:
         self._values: dict[ModuleIdentity, ModuleValue] = {}
         self._signatures: dict[ModuleIdentity, SignatureValue] = {}
         self._deduction_signatures: dict[ModuleIdentity, SignatureValue] = {}
+        self._composed_cache: dict[ModuleIdentity, DeductionDecl] = {}
         self._evaluating: list[ModuleIdentity] = []
         self._seals: dict[ModuleIdentity, Seal] = {}
         self._realized: dict[tuple[ModuleIdentity, str, Mode], Realization] = {}
@@ -2055,63 +2058,114 @@ class ModuleSystem:
             raise TypeError(f"{module_display(identity)} has no declaration")
         return walked
 
-    def _deduction_probe(self, identity: NestedModule) -> DeductionDecl:
-        """A deduction or signature with every atom and rule it includes.
+    def _composed(self, identity: NestedModule) -> DeductionDecl:
+        """A deduction, or a signature, composed from the parts it names.
 
-        The probe is what slot sorts are inferred from: the atoms and the
-        rules (schemata aside) of the signatures it extends, its own, and,
-        for a deduction, the atoms and entries of its lexicon modules.
+        The parts are walked as the checking program has them, so their
+        names are flat, and composed by `compose_deductions` exactly as the
+        program will be: a signature's schemata are instantiated, and a
+        deduction takes its lexicon modules. A signature is composed as a
+        deduction extending it with nothing of its own and no lexicon.
+
+        Parameters
+        ----------
+        identity : NestedModule
+            A deduction or a deduction signature.
+
+        Returns
+        -------
+        DeductionDecl
+            The composed deduction.
+
+        Raises
+        ------
+        ModuleError
+            If the parts do not compose.
         """
-        atoms: list[str] = []
-        rules: list[SequentRule] = []
+        found = self._composed_cache.get(identity)
+        if found is not None:
+            return found
+        parts: list[Statement] = []
         for core in self.deduction_closure(identity):
             signature = self._walked(core, "deduction_signature")
             assert isinstance(signature, DeductionSignatureDecl)
-            atoms.extend(atom for atom in signature.atoms if atom not in atoms)
-            rules.extend(rule for rule in signature.rules if not rule.parameters)
-        found = self._declared_as(identity, frozenset({"deduction_decl"}))
-        if found is None:
-            return DeductionDecl(
-                name=identity.name,
-                domain=TypeName(name=identity.name),
-                codomain=TypeName(name=identity.name),
-                atoms=tuple(atoms),
-                rules=tuple(rules),
+            parts.append(signature.with_(deriving=()))
+        declared = self._declared_as(identity, frozenset({"deduction_decl"}))
+        if declared is None:
+            signature = parts[-1]
+            assert isinstance(signature, DeductionSignatureDecl)
+            context, vid = self._declared_as(identity, _DEDUCTION_STATEMENTS) or (
+                None,
+                "",
             )
-        context, vid = found
-        tree = self.tree(context.region)
-        entries = []
-        for child in tree.positional(vid):
-            if tree.kind(child) != "deduction_lexicon_modules":
-                continue
-            for name in tree.fields(child, "lexicons"):
-                lexicon = self._walked(
-                    self._declaration_named(context, name, "lexicon", "lexicon module"),
-                    "lexicon",
-                )
-                assert isinstance(lexicon, LexiconDecl)
-                atoms.extend(atom for atom in lexicon.atoms if atom not in atoms)
-                entries.extend(lexicon.entries)
-        deduction = self._walked(identity, "deduction")
-        assert isinstance(deduction, DeductionDecl)
-        atoms.extend(atom for atom in deduction.atoms if atom not in atoms)
-        return deduction.with_(
-            atoms=tuple(atoms),
-            rules=(*rules, *(rule for rule in deduction.rules if not rule.parameters)),
-            lexicon=(*entries, *deduction.lexicon),
-            extends=(),
-            lexicons=(),
-            instantiations=(),
+            assert context is not None
+            deduction = DeductionDecl(
+                name=signature.name + "#items",
+                domain=TypeName(name=signature.name),
+                codomain=TypeName(name=signature.name),
+                extends=(DeductionExtension(name=signature.name),),
+            )
+        else:
+            context, vid = declared
+            tree = self.tree(context.region)
+            for child in tree.positional(vid):
+                if tree.kind(child) != "deduction_lexicon_modules":
+                    continue
+                for name in tree.fields(child, "lexicons"):
+                    parts.append(
+                        self._walked(
+                            self._declaration_named(
+                                context, name, "lexicon", "lexicon module"
+                            ),
+                            "lexicon",
+                        )
+                    )
+            walked = self._walked(identity, "deduction")
+            assert isinstance(walked, DeductionDecl)
+            deduction = walked.with_(deriving=())
+        sorts: dict[str, Statement] = {}
+        rules = [
+            rule
+            for part in (*parts, deduction)
+            if isinstance(part, DeductionSignatureDecl | DeductionDecl)
+            for rule in part.rules
+        ]
+        for rule in rules:
+            for binder in rule.parameters:
+                if isinstance(binder, QiecIndexBinder) and isinstance(
+                    binder.sort, QiecUserIndexSort
+                ):
+                    symbol = self._named.get(binder.sort.name)
+                    if symbol is not None and binder.sort.name not in sorts:
+                        declaration = self.declaration(symbol, "checking")
+                        if declaration is not None:
+                            sorts[binder.sort.name] = declaration
+        try:
+            module = compose_deductions(
+                Module(statements=(*sorts.values(), *parts, deduction))
+            )
+        except CompositionError as error:
+            raise module_error(
+                "signature-item", str(error), self.vertex_location(context.region, vid)
+            ) from error
+        composed = next(
+            statement
+            for statement in module.statements
+            if isinstance(statement, DeductionDecl) and statement.name == deduction.name
         )
+        self._composed_cache[identity] = composed
+        return composed
 
     def deduction_signature_value(self, identity: NestedModule) -> SignatureValue:
         """The signature ``Deduction extends S`` of a deduction signature ``S``.
 
         Its items are the item family ``Item`` and its constructors, one
-        per atom ``S`` declares or includes, typed as the lexicalized
-        deductions extending ``S`` type them: a slot is a chart position
-        where ``S``'s rules make it one and in the first two slots of
-        ``span``, and an item otherwise.
+        per atom and binder ``S`` declares or includes (and the bound
+        variable item when it has binders), with the slot sorts ``S``'s own
+        rules fix (`slot_classes`): a slot is a chart position or an item
+        where they decide it, and otherwise belongs to an open class whose
+        sort each extension fixes, so generic code holds such a slot
+        abstractly.
 
         Parameters
         ----------
@@ -2126,7 +2180,8 @@ class ModuleSystem:
         Raises
         ------
         ModuleError
-            If ``S`` extends an unknown signature or extends itself.
+            If ``S`` extends an unknown signature or extends itself, or its
+            parts do not compose.
         """
         found = self._deduction_signatures.get(identity)
         if found is not None:
@@ -2135,8 +2190,7 @@ class ModuleSystem:
         if declared is None:
             raise TypeError(f"{module_display(identity)} is no deduction signature")
         context, vid = declared
-        probe = self._deduction_probe(identity)
-        sorts = slot_sorts(probe, lexicalized=True)
+        sorts = slot_classes(self._composed(identity))
         location = self.vertex_location(context.region, vid)
         value = SignatureValue(
             identity=identity,
@@ -2151,19 +2205,19 @@ class ModuleSystem:
                 ),
                 *(
                     SignatureItem(
-                        name=atom,
+                        name=symbol,
                         kind="constructor",
                         form="member",
                         statement=vid,
                         line=location.line,
                         column=location.column,
                     )
-                    for atom in probe.atoms
+                    for symbol in sorts
                 ),
             ),
             deduction=tuple(
-                DeductionSymbol(name=atom, sorts=sorts.get(atom, ()))
-                for atom in probe.atoms
+                DeductionSymbol(name=symbol, sorts=slots)
+                for symbol, slots in sorts.items()
             ),
         )
         self._deduction_signatures[identity] = value
@@ -2180,13 +2234,14 @@ class ModuleSystem:
         Returns
         -------
         ModuleValue | None
-            The deduction's interface (``Item`` and a constructor per
-            atom), or ``None`` when the name declares no deduction.
+            The deduction's interface (``Item`` and a constructor per atom,
+            binder, and bound variable), or ``None`` when the name declares
+            no deduction.
         """
         if self._declared_as(identity, frozenset({"deduction_decl"})) is None:
             return None
-        probe = self._deduction_probe(identity)
-        names = {"Item": "family", **{atom: "constructor" for atom in probe.atoms}}
+        sorts = slot_sorts(self._composed(identity))
+        names = {"Item": "family", **{symbol: "constructor" for symbol in sorts}}
         return ModuleValue(
             identity=identity,
             interface=ModuleInterface(
@@ -2203,22 +2258,36 @@ class ModuleSystem:
 
     def _deduction_skolem(
         self, signature: SignatureValue, module: ModuleIdentity
-    ) -> QiecFamilyDecl:
+    ) -> tuple[QiecFamilyDecl, ...]:
         """The checking program's item family of a ``Deduction extends S`` parameter.
 
         It has the core's constructors and one more no code can name, the
         extension's constructors, so a case over it covers that one with a
-        wildcard: generic code never assumes the core is all there is.
+        wildcard: generic code never assumes the core is all there is. A
+        slot of an open class (`slot_classes`) has an abstract type of its
+        own, one per class, so generic code can pass such a slot on but
+        not assume it is a position or an item.
+
+        Returns
+        -------
+        tuple[QiecFamilyDecl, ...]
+            The item family first, then one abstract family per open class.
         """
         family = flat_name(module, "Item")
         item = QiecTypeName(name=family)
+        classes: dict[str, str] = {}
+
+        def slot_type(sort: str) -> QiecTypeName:
+            if sort == "int":
+                return QiecTypeName(name="Int")
+            if sort == "item":
+                return item
+            return QiecTypeName(name=classes.setdefault(sort, f"{family}#{sort}"))
+
         constructors = [
             QiecFamilyConstructor(
                 name=flat_name(module, symbol.name),
-                arguments=tuple(
-                    QiecTypeName(name="Int") if sort == "int" else item
-                    for sort in symbol.sorts
-                ),
+                arguments=tuple(slot_type(sort) for sort in symbol.sorts),
                 result=item,
             )
             for symbol in signature.deduction or ()
@@ -2226,8 +2295,22 @@ class ModuleSystem:
         constructors.append(
             QiecFamilyConstructor(name=family + ABSTRACT_CONSTRUCTOR, result=item)
         )
-        return QiecFamilyDecl(
-            name=family, result_kind=QiecTypeKind(), constructors=tuple(constructors)
+        abstract = tuple(
+            _skolem(QiecFamilySpec(name=name, result_kind=QiecTypeKind()))
+            for name in classes.values()
+        )
+        assert all(isinstance(statement, QiecFamilyDecl) for statement in abstract)
+        return (
+            QiecFamilyDecl(
+                name=family,
+                result_kind=QiecTypeKind(),
+                constructors=tuple(constructors),
+            ),
+            *(
+                statement
+                for statement in abstract
+                if isinstance(statement, QiecFamilyDecl)
+            ),
         )
 
     def _match_deduction(
@@ -2278,17 +2361,24 @@ class ModuleSystem:
                 f"signature {core.name}",
                 location,
             )
-        sorts = slot_sorts(self._deduction_probe(deduction))
+        sorts = slot_sorts(self._composed(deduction))
+        fixed: dict[str, str] = {}
         for symbol in signature.deduction or ():
             actual = sorts.get(symbol.name, ())
-            if actual != symbol.sorts:
+            agrees = len(actual) == len(symbol.sorts)
+            for given, required in zip(actual, symbol.sorts, strict=False):
+                if required in ("int", "item"):
+                    agrees = agrees and given == required
+                else:
+                    agrees = agrees and fixed.setdefault(required, given) == given
+            if not agrees:
                 raise module_error(
                     "signature-mismatch",
                     f"{prefix}: deduction {deduction.name} gives constructor "
                     f"{symbol.name!r} the slots ({', '.join(actual)}), and "
                     f"Deduction extends {core.name} the slots "
-                    f"({', '.join(symbol.sorts)}): a lexicalized deduction's span "
-                    "positions are Int",
+                    f"({', '.join(symbol.sorts)}), where a slot of an open class "
+                    "takes one sort in every slot of the class",
                     location,
                 )
         return realization
@@ -3362,7 +3452,7 @@ class ModuleSystem:
             signature = self.parameter_signature(module)
             if signature.deduction is not None:
                 return (
-                    self._deduction_skolem(signature, module)
+                    self._deduction_skolem(signature, module)[0]
                     if symbol.name == "Item"
                     else None
                 )
@@ -3504,7 +3594,8 @@ class ModuleSystem:
     def _notation_resolvers(self, context: Context) -> tuple[ModuleNotations, ...]:
         """Who resolves notation references in a region: it, then its file."""
         interfaces = {
-            identity: self.graph.checked[identity].interface for identity in self.graph.order
+            identity: self.graph.checked[identity].interface
+            for identity in self.graph.order
         }
         region = self.checked(context.region).with_(module_identity=context.identity)
         resolvers = [ModuleNotations(region, interfaces, self.root)]
@@ -3530,7 +3621,9 @@ class ModuleSystem:
             errors: list[QiecDiagnosticError] = []
             for resolver in self._notation_resolvers(context):
                 try:
-                    found = resolver.resolve(statement.target, statement.line, statement.col)
+                    found = resolver.resolve(
+                        statement.target, statement.line, statement.col
+                    )
                     break
                 except QiecDiagnosticError as error:
                     errors.append(error)
@@ -4411,7 +4504,7 @@ class ModuleSystem:
                 else:
                     continue
                 if signature.deduction is not None:
-                    out.append(self._deduction_skolem(signature, module))
+                    out.extend(self._deduction_skolem(signature, module))
                     continue
                 context = self.signature_context(signature, module)
                 seen: set[int] = set()

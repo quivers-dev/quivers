@@ -39,8 +39,10 @@ def _refusal(source: str) -> ModuleError:
 
 
 def test_one_reader_works_across_two_extensions_of_the_core() -> None:
-    # width: 3 and 2; slashes: one in Fwd(NP, N), two in Bwd(Fwd(S, Raised), NP).
-    assert _main(EXTENSIONS + READER, 3) == 3212
+    # One slash in Fwd(NP, N), two in Bwd(Fwd(S, Raised), NP) and in
+    # Fwd(Bwd(S, NP), NP): the readers work on a lexicalized extension, on one
+    # with composition, and on one with no lexicon, whose spans hold items.
+    assert _main(EXTENSIONS + READER, 3) == 122
 
 
 def test_the_reader_is_specialized_at_each_deduction() -> None:
@@ -51,12 +53,33 @@ def test_the_reader_is_specialized_at_each_deduction() -> None:
         if isinstance(statement, QiecComputationDecl)
     }
     assert {
-        "main.width(main.Small):width",
-        "main.width(main.Large):width",
+        "main.category(main.Small):category",
+        "main.category(main.Axiomatic):category",
+        "main.reversed(main.Large):reversed",
         "main.slashes(main.Small):slashes",
         "main.slashes(main.Large):slashes",
+        "main.slashes(main.Axiomatic):slashes",
     } <= names
-    assert "width" not in names
+    assert "category" not in names
+
+
+def test_generic_code_holds_an_open_slot_abstractly() -> None:
+    # Whether span's first slots are positions is the extension's to fix:
+    # Int in a lexicalized deduction, an item in one with no lexicon. So
+    # generic code may pass them on but not subtract them.
+    error = _refusal(
+        EXTENSIONS
+        + """
+define width(module D : Deduction extends CCGCore, item : D.Item) : Int !{} =
+    case item
+        D.span(i, j, category) =>
+            return j - i
+        _ =>
+            return 0
+"""
+    )
+    assert error.code == "module-abstraction"
+    assert "main.width#D:Item#slot0" in str(error)
 
 
 def test_a_case_that_assumes_the_core_is_all_there_is_is_refused() -> None:
@@ -151,7 +174,7 @@ module Plain
         constructor One : Item
 
 define other(n : Int) : Int !{} =
-    let a <- width(Plain, Plain.One)
+    let a <- category(Plain, Plain.One)
     return a
 """
     )
@@ -159,21 +182,28 @@ define other(n : Int) : Int !{} =
     assert "Deduction extends CCGCore takes a deduction" in str(error)
 
 
-def test_a_deduction_that_types_the_core_otherwise_is_refused() -> None:
+def test_a_deduction_that_types_a_fixed_slot_otherwise_is_refused() -> None:
+    # The core's rules fill span's third slot with categories, so it holds
+    # an item in every extension; a rule making it a position breaks that.
     error = _refusal(
         EXTENSIONS
         + READER
         + """
-deduction Axiomatic : Word -> Word [start=S]
+deduction Odd : Word -> Word [start=S]
     extends CCGCore
+    lexicon Words
+    rule zero : span(I, J, X) |- span(I, J, 0)
 
 define other(n : Int) : Int !{} =
-    let a <- width(Axiomatic, Axiomatic.S)
+    let a <- slashes(Odd, Odd.S)
     return a
 """
     )
     assert error.code == "signature-mismatch"
-    assert "gives constructor 'span' the slots (item, item, item)" in str(error)
+    # The numeral makes span's third slot a position, and with it every slot
+    # a shared variable connects to it, such as Fwd's.
+    assert "gives constructor 'Fwd' the slots (int, int)" in str(error)
+    assert "Deduction extends CCGCore the slots (item, item)" in str(error)
 
 
 def test_a_signature_bound_must_name_a_deduction_signature() -> None:
