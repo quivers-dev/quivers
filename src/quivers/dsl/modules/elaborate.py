@@ -120,6 +120,8 @@ from quivers.dsl.parser.scopes import FileNames, Region
 from quivers.dsl.parser.scopes import top_level_statements as top_level
 from quivers.qiec.names import member_name
 
+__all__: list[str] = []
+
 type Mode = Literal["runtime", "checking"]
 """Which flat program a name is realized for.
 

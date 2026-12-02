@@ -166,6 +166,7 @@ from quivers.dsl.ast_nodes.program_steps import (
     ScoreStep,
     VectorisedObserveStep,
     atom_to_draw_arg,
+    ApplyBinding,
 )
 from quivers.dsl.ast_nodes.meta import (
     META_STATEMENT_TYPES,
@@ -341,6 +342,7 @@ from quivers.dsl.ast_nodes.objects import (
     ObjectExpr,
     TypeName,
     ObjectProduct,
+    ObjectSequence,
     ObjectSlash,
     ObjectSpine,
     ObjectFeatures,
@@ -358,6 +360,7 @@ from quivers.dsl.ast_nodes.lexical import (
     SemanticsDecl,
     SpecializedWeight,
 )
+from quivers.dsl.ast_nodes.plans import AgendaPlan
 from quivers.dsl.ast_nodes.deduction_parts import (
     DeductionCore,
     DeductionExtension,
@@ -735,6 +738,7 @@ __all__ = [
     "ObjectSlash",
     "VectorisedObserveStep",
     "VertexKindDecl",
+    "ApplyBinding",
 ]
 __all__ += [
     "LetExprCaseBranch",
@@ -774,6 +778,7 @@ __all__ += [
     "DeductionSignatureDecl",
     "LexiconDecl",
     "LexiconReference",
+    "ObjectSequence",
     "ObjectSpine",
     "ObjectFeatures",
     "AtomFeature",
@@ -787,6 +792,7 @@ __all__ += [
     "SemanticClause",
     "SemanticsDecl",
     "SpecializedWeight",
+    "AgendaPlan",
     "RuleInstantiation",
     "SchemaCondition",
     "SchemaConstraint",
