@@ -41,6 +41,7 @@ from typing import Literal, cast
 import didactic.api as dx
 import torch
 
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.incremental.engine import engine_identity
 from quivers.incremental.identity import statements_digest
 from quivers.incremental.store import ArtifactStore
@@ -216,7 +217,7 @@ class FitCacheEvent(dx.Model):
     hit: bool
 
 
-class CachedRun(dx.Model):
+class CachedRun(ValueModel):
     """A run's result, as `qvr run --json` prints it.
 
     Parameters
@@ -226,12 +227,12 @@ class CachedRun(dx.Model):
     hit : bool
         Whether the payload came from the store.
     payload : JsonValue
-        The run's JSON data.
+        The run's mutable JSON data, compared by identity.
     """
 
     key: str
     hit: bool
-    payload: JsonValue = dx.field(opaque=True)
+    payload: JsonValue = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
 
 
 def _encoded_digest(codec: _Codec, encoded: JsonValue) -> str:

@@ -34,6 +34,7 @@ import didactic.api as dx
 import torch
 
 from quivers import __version__
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.diagnostics.convergence import summary
 from quivers.experiments.data import read_pinned
 from quivers.experiments.errors import ExperimentError
@@ -54,7 +55,7 @@ RECORD_NAMESPACE = "experiment"
 """The artifact-store namespace experiment records are kept in."""
 
 
-class PointRun(dx.Model):
+class PointRun(ValueModel):
     """The record of one point of an experiment.
 
     Parameters
@@ -66,13 +67,13 @@ class PointRun(dx.Model):
     hit : bool
         Whether the record came from the store.
     record : JsonValue
-        The record.
+        The record as mutable JSON data, compared by identity.
     """
 
     point: ExperimentPoint
     key: str
     hit: bool
-    record: JsonValue = dx.field(opaque=True)
+    record: JsonValue = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
 
 
 def record_key(point_hash: str, engine: str) -> str:

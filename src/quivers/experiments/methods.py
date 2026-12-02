@@ -16,6 +16,7 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.inference import MCMC, NUTSKernel
 from quivers.inference.pathfinder import Pathfinder
 from quivers.modeling.methods import MCMCMethod, PathfinderMethod, VariationalMethod
@@ -76,7 +77,7 @@ type RunBuilder = Callable[[Mapping[str, OptionValue]], RunSettings]
 """Builds a run's settings from its options."""
 
 
-class ExperimentMethod(dx.Model):
+class ExperimentMethod(ValueModel):
     """An inference method an experiment can name.
 
     Parameters
@@ -90,17 +91,21 @@ class ExperimentMethod(dx.Model):
     description : str
         What it does.
     build_run : RunBuilder | None
-        For a run method, its settings.
+        For a run method, the settings builder, compared by identity.
     build_fit : FitBuilder | None
-        For a fit method, the inference method.
+        For a fit method, the inference method builder, compared by identity.
     """
 
     name: str
     kind: MethodKind
     options: tuple[MethodOption, ...] = ()
     description: str = ""
-    build_run: RunBuilder | None = dx.field(default=None, opaque=True)
-    build_fit: FitBuilder | None = dx.field(default=None, opaque=True)
+    build_run: RunBuilder | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    build_fit: FitBuilder | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
 
     def option(self, name: str) -> MethodOption | None:
         """One option by name.

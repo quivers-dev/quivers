@@ -33,6 +33,7 @@ from typing import Literal, cast
 
 import didactic.api as dx
 
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl import Compiler, check_module_language
 from quivers.dsl.ast_nodes import (
     LetExprVar,
@@ -188,7 +189,7 @@ class SourceFile(dx.Model):
     swhid: str
 
 
-class ExperimentPlan(dx.Model):
+class ExperimentPlan(ValueModel):
     """An experiment resolved against its program, ready to run or hash.
 
     Parameters
@@ -237,7 +238,7 @@ class ExperimentPlan(dx.Model):
     module : QiecModule
         The checked module the entry runs in.
     model : Model | None
-        For a fit, the model of the program.
+        For a fit, the live model of the program, compared by identity.
     """
 
     name: str
@@ -259,8 +260,8 @@ class ExperimentPlan(dx.Model):
     sources: tuple[SourceFile, ...]
     links: tuple[ExperimentLink, ...]
     handlers: tuple[str, ...]
-    module: QiecModule = dx.field(opaque=True)
-    model: Model | None = dx.field(default=None, opaque=True)
+    module: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    model: Model | None = dx.field(default=None, opaque=True, extras=OPAQUE_BY_IDENTITY)
 
     def option_values(self) -> dict[str, OptionValue]:
         """The method's options as values.

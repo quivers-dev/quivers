@@ -10,6 +10,7 @@ and every refusal names its clause's line.
 from __future__ import annotations
 
 import json
+import pickle
 from pathlib import Path
 
 import pytest
@@ -23,6 +24,7 @@ from quivers.experiments import (
 )
 from typing import cast
 
+from quivers.experiments.plan import ExperimentPoint
 from quivers.qiec.entries import invoke_entry
 from quivers.qiec.serialization import JsonValue
 
@@ -41,6 +43,20 @@ from tests.experiments._support import (
 
 def _value(run: PointRun) -> JsonValue:
     return at(run.record, "outputs", "result", "value")
+
+
+def test_point_run_keeps_mutable_json_data() -> None:
+    point = ExperimentPoint(index=(), sweep=(), hash="point")
+    entries: list[JsonValue] = [1]
+    run = PointRun(point=point, key="key", hit=False, record={"entries": entries})
+    original_hash = hash(run)
+
+    assert run == run.with_(hit=False)
+    assert run != run.with_(record={"entries": [1]})
+    entries.append(2)
+    recovered = pickle.loads(pickle.dumps(run))
+    assert recovered.record == json.loads(json.dumps(run.record)) == {"entries": [1, 2]}
+    assert hash(run) == original_hash
 
 
 def test_running_twice_reuses_every_record(tmp_path: Path) -> None:

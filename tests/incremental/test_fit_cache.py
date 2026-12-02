@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import pickle
 from pathlib import Path
 import re
 
@@ -10,7 +11,7 @@ import pytest
 import torch
 
 from quivers.family_catalog import FamilyCatalog
-from quivers.incremental.fits import FitCache, FitCacheError
+from quivers.incremental.fits import CachedRun, FitCache, FitCacheError
 from quivers.incremental.identity import check_source
 from quivers.incremental.store import ArtifactStore
 from quivers.inference import MCMC, NUTSKernel
@@ -18,6 +19,7 @@ from quivers.modeling import MCMCMethod, Model, ModelFit, VariationalMethod
 from quivers.qiec.content_hash import module_hashes
 from quivers.qiec.families import FAMILIES
 from quivers.qiec.numbers import NumberDomain
+from quivers.qiec.serialization import JsonValue
 
 SOURCE = """\
 define scale_by(b : Real, k : Real) : Real !{} =
@@ -37,6 +39,19 @@ export regression
 DATA = {"x": torch.tensor([0.5, -1.0, 2.0]), "y": torch.tensor([-0.25, 0.5, 1.5])}
 STEPS = 20
 """Optimization steps per fit: enough to move the guide off its initialization."""
+
+
+def test_cached_run_keeps_mutable_json_data() -> None:
+    entries: list[JsonValue] = [1]
+    run = CachedRun(key="key", hit=True, payload={"entries": entries})
+    original_hash = hash(run)
+
+    assert run == run.with_(hit=True)
+    assert run != run.with_(payload={"entries": [1]})
+    entries.append(2)
+    recovered = pickle.loads(pickle.dumps(run))
+    assert recovered.payload == {"entries": [1, 2]}
+    assert hash(run) == original_hash
 
 
 def rename(source: str, mapping: Mapping[str, str]) -> str:
