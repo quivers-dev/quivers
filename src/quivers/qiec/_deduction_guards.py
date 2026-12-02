@@ -28,7 +28,7 @@ from quivers.qiec.terms import (
     Var,
 )
 from quivers.qiec.types import BOOL, INT, TypeApplication
-from quivers.qiec.names import MEMBER_SEPARATOR
+from quivers.qiec.names import is_member_of, member_name, member_path, member_prefix
 
 _OPERATIONS = frozenset(
     {
@@ -55,7 +55,9 @@ class _TermGuard(NamedComputation):
 
     The named computation keeps its existing identity, matched parameters,
     and pure Boolean body. The capture stores the generated unindexed item
-    family and its constructor declarations in family order.
+    family and its constructor declarations in family order. The guard's
+    origin module is the rule presentation, named by its deduction, so the
+    captured family is exactly that deduction's generated ``Item`` member.
     """
 
     id: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -92,7 +94,7 @@ class _TermGuard(NamedComputation):
         Mapping of str to ConstructorDecl
             The validated declarations for converting matched ground fields.
         """
-        prefix = self.item_family.name.removesuffix("Item")
+        prefix = member_prefix(self.origin.module)
         return MappingProxyType(
             {item.name.removeprefix(prefix): item for item in self.item_constructors}
         )
@@ -109,7 +111,7 @@ class _TermGuard(NamedComputation):
         """
         family = self.item_family
         if (
-            not family.name.endswith(f"{MEMBER_SEPARATOR}Item")
+            family.name != member_name(self.origin.module, "Item")
             or not family.closed
             or family.parameters
             or family.indices
@@ -118,7 +120,8 @@ class _TermGuard(NamedComputation):
             or any(
                 item.family != family.id
                 or item.id != ConstructorId.derive(family.id, "constructor", item.name)
-                or not item.name.startswith(family.name.removesuffix("Item"))
+                or not is_member_of(item.name, self.origin.module)
+                or len(member_path(item.name, self.origin.module)) != 1
                 or item.telescope
                 or item.result_indices
                 or any(field.type not in (INT, self.item_type) for field in item.fields)
