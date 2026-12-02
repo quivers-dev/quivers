@@ -11,14 +11,19 @@
 # completely.
 #
 # `Ty` is the typing judgment of the calculus: a context of the types of
-# the bound variables, a term, and its type. It runs as a checker and an
-# inferencer on the host, through `Program.judgments["Ty"]`.
+# the free variables, a term, and its type. It runs as a checker and an
+# inferencer on the host, through `Program.judgments["Ty"]`. A judgment's
+# rules match a name only as a literal, so `Ty` has no rule for `Const`:
+# a term's constants are typed as variables of its context, the outermost
+# entries, which is how a client grammar gives them their types.
 
 import std.data as D
 import std.syntax.lambda as L
 open L
 
 #! A substitution of types for unknowns.
+#! example "a binding resolves its unknown":
+#!     expect resolve(s=bind(s=empty(), name="a", t=Base("e")), t=Arrow(Unknown("a"), Unknown("b"))) == Arrow(Base("e"), Unknown("b"))
 export family Substitution : Type
     constructor Bindings : D.FiniteMap[String, Lambda.Type] -> Substitution
 
@@ -142,10 +147,10 @@ where
                 return second
 
 #! The typing judgment of the calculus: in a context of the types of the
-#! bound variables, a term has a type. A constant has the type it carries.
+#! free variables, a term has a type. Constants are variables of the
+#! context; `Const` has no rule.
 export judgment Ty(ctx : Context[Type] in, t : Term in, ty : Type out)
     rule variable : lookup(ctx, i, A) |- Ty(ctx, Term.var(i), A)
-    rule constant : |- Ty(ctx, Const(n, A), A)
     rule abstraction : Ty((ctx, x : A), M[x], B) |- Ty(ctx, Lam(x. M[x]), Arrow(A, B))
     rule application : Ty(ctx, F, Arrow(A, B)), Ty(ctx, N, A) |- Ty(ctx, App(F, N), B)
     rule pairing : Ty(ctx, M, A), Ty(ctx, N, B) |- Ty(ctx, Pair(M, N), Product(A, B))
