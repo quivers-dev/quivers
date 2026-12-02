@@ -20,10 +20,10 @@ which lie inside the element's span and so never overlap the enclosing
 ones. The rewrite needs no type information and keeps the meaning exactly:
 ``Fin d`` lowers to the extent ``d`` itself, so the elaborated kernel type
 is ``Tensor[A]([d1, ..., dk])`` as before, byte for byte, and every
-computation, entry, and type keeps its hash. The feature is declared
-semantic only because a program's structure declaration records its
-parameter types as written, so its hash follows the spelling. A file that declares its own family named ``Tensor`` keeps
-its spelling, since there ``Tensor[...]`` applies that family.
+computation, entry, type, and structure keeps its hash, since a program's
+structure declaration is hashed by its elaboration. A file that declares
+its own family named ``Tensor`` keeps its spelling, since there
+``Tensor[...]`` applies that family.
 
 Probe: ``qiec_type_application`` and ``qiec_shape_index`` survive unchanged
 in shape; their meaning changes only for the head ``Tensor``. Every shape
@@ -281,12 +281,6 @@ FEATURE = Feature(
     name="tensor_axes",
     vertex_collectors={"qiec_type_application": _collect_tensor},
     source_rule_coverage=frozenset(),
-    semantic=(
-        "a program's structure declaration records its parameter types as "
-        "written, so respelling Tensor[A]([n]) as A[Fin n] changes that "
-        "record's hash although the elaborated computations, entries, and "
-        "types are unchanged"
-    ),
     probes=(
         IdentityProbe(name="over-as-option-key-and-local", source=_OVER),
         IdentityProbe(name="own-tensor-family", source=_OWN_TENSOR),
