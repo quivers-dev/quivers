@@ -77,6 +77,7 @@ class ReindexedSource:
     entry_names: tuple[str, ...]
     entry_categories: tuple[Ground, ...]
     slots: dict[tuple[str, str], tuple[ConstructorId, ...]]
+    mapped_name: str | None
 
 
 def proof_selector(call: LetExprCall) -> LetExprVar | None:
@@ -89,8 +90,8 @@ def proof_selector(call: LetExprCall) -> LetExprVar | None:
 
 
 def declares_reindexing(declaration: QiecInterpretationDecl) -> bool:
-    """Determine whether the interpretation selects a static map."""
-    return any(option.key == "reindex" for option in declaration.options)
+    """Determine whether the interpretation uses the reindexing options."""
+    return any(option.key in {"reindex", "mapped"} for option in declaration.options)
 
 
 def declare_index_maps(elaborator: _Elaborator) -> dict[str, IndexMap]:
@@ -164,22 +165,30 @@ def declare_reindexed_source(
     maps: dict[str, IndexMap],
 ) -> ReindexedSource:
     """Register the companion proof family before checking computation signatures."""
-    options = declaration.options
-    option = options[0].value
-    if (
-        len(options) != 1
-        or options[0].key != "reindex"
-        or not isinstance(option, OptionName)
-    ):
+    options: dict[str, str] = {}
+    for option in declaration.options:
+        if (
+            option.key not in {"reindex", "mapped"}
+            or option.key in options
+            or not isinstance(option.value, OptionName)
+        ):
+            elaborator._fail(
+                option,
+                "expected reindex=MAP and, optionally, mapped=NAME",
+                code=REINDEX_CODE,
+            )
+        options[option.key] = option.value.value
+    map_name = options.get("reindex")
+    if map_name is None:
         elaborator._fail(
             declaration,
-            "expected one reindex option naming an index map",
+            "mapped=NAME requires reindex=MAP",
             code=REINDEX_CODE,
         )
-    mapping = maps.get(option.value)
+    mapping = maps.get(map_name)
     if mapping is None:
         elaborator._fail(
-            declaration, f"unknown index map {option.value!r}", code=REINDEX_CODE
+            declaration, f"unknown index map {map_name!r}", code=REINDEX_CODE
         )
     aliases = tuple(entry.entry_name for entry in system.entries)
     entries = tuple(
@@ -232,6 +241,7 @@ def declare_reindexed_source(
         names,
         entries,
         {key: tuple(ids) for key, ids in slots.items()},
+        options.get("mapped"),
     )
 
 
@@ -400,6 +410,19 @@ def lower_reindexed_interpretation(
         for position, binder in enumerate(judgment.indices)
         if isinstance(binder, IndexBinder)
     }
+    if source.mapped_name is not None:
+        binder = judgment.indices[-1]
+        assert isinstance(binder, IndexBinder)
+        image = IndexVariable(name=binder.name, sort=binder.sort)
+        if aliases.get(source.mapped_name, image) != image or any(
+            index.name == source.mapped_name for index in judgment.indices[:-1]
+        ):
+            elaborator._fail(
+                declaration,
+                f"mapped name {source.mapped_name!r} already names a source proof index",
+                code=REINDEX_CODE,
+            )
+        aliases[source.mapped_name] = image
     carrier = elaborator._lower_type(
         declaration.carrier, judgment.indices, static_bindings=aliases
     )

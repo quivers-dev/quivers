@@ -539,6 +539,7 @@ TREE_SCOPES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "qiec_instance_computation": (frozenset({"name"}), frozenset({"body"})),
     "qiec_case_motive": (frozenset({"indices"}), frozenset({"result"})),
     "qiec_index_map_clause": (frozenset({"parameters"}), frozenset({"body"})),
+    "interpretation_decl": (frozenset({"options"}), frozenset({"carrier"})),
     "let_lambda": (frozenset({"param"}), frozenset({"body"})),
     "let_factor": (frozenset({"binders"}), frozenset({"body", "cases"})),
     "let_tabulation": (frozenset({"binders"}), frozenset({"body"})),
@@ -1221,8 +1222,13 @@ class _Walk:
             current = stack.pop()
             if self.tree.kind(current) == "identifier":
                 kind, field = self.position_of(current)
-                if (kind, field) in BINDER_POSITIONS or self.is_pattern_binder(
-                    current, kind, field
+                if (
+                    (kind, field) in BINDER_POSITIONS
+                    or self.is_pattern_binder(current, kind, field)
+                    or (
+                        (kind, field) == ("option_entry", "value")
+                        and self.interpretation_option(current) == "mapped"
+                    )
                 ):
                     names.add(self.tree.text(current).split(".")[0])
                 continue
@@ -1295,12 +1301,13 @@ class _Walk:
                 )
             )
             return
+        option = (
+            self.interpretation_option(vid)
+            if (kind, field) == ("option_entry", "value")
+            else None
+        )
         if self.closed_depth or (
-            (kind, field) in LABEL_POSITIONS
-            and not (
-                (kind, field) == ("option_entry", "value")
-                and self.is_reindex_reference(vid)
-            )
+            (kind, field) in LABEL_POSITIONS and option not in {"reindex", "mapped"}
         ):
             self.occurrences.append(Occurrence(role="label", **common))
             return
@@ -1336,6 +1343,7 @@ class _Walk:
         if (
             (kind, field) in BINDER_POSITIONS
             or declaration_kind is not None
+            or option == "mapped"
             or self.is_pattern_binder(vid, kind, field)
         ):
             if "." in text:
@@ -1351,14 +1359,14 @@ class _Walk:
             Occurrence(role="reference", local=head in env, position=position, **common)
         )
 
-    def is_reindex_reference(self, vid: str) -> bool:
-        """Whether an option value refers to an interpretation's index map."""
+    def interpretation_option(self, vid: str) -> str | None:
+        """Return the key of an option in an interpretation header."""
         entry, _ = self.parents[vid]
         block, _ = self.parents[entry]
         if self.position_of(block) != ("interpretation_decl", "options"):
-            return False
+            return None
         key = self.tree.field(entry, "key")
-        return key is not None and self.tree.text(key) == "reindex"
+        return None if key is None else self.tree.text(key)
 
     def is_pun(self, vid: str, kind: str, field: str) -> bool:
         """Whether a token is a pun of a step's bindings.

@@ -433,6 +433,45 @@ def test_reindexed_ccg_index_map_has_outline_hover_and_completion() -> None:
     assert candidate.kind == lsp.CompletionItemKind.Function
     assert candidate.detail == mapping.detail
 
+    binder_line, binder_col = _find(source, "mapped=semantic_type")
+    carrier_line, carrier_col = _find(source, "Expr(semantic_type)")
+    use = lsp.Position(line=carrier_line, character=carrier_col + len("Expr(semantic_"))
+    target = header.split(" -> ", 1)[1]
+    for at in (
+        lsp.Position(line=binder_line, character=binder_col + len("mapped=sem")),
+        use,
+    ):
+        binder_hover = features[lsp.TEXT_DOCUMENT_HOVER](
+            lsp.HoverParams(text_document=document, position=at)
+        )
+        assert binder_hover is not None
+        assert f"semantic_type : {target}" in binder_hover.contents.value
+
+    definition = features[lsp.TEXT_DOCUMENT_DEFINITION](
+        lsp.DefinitionParams(text_document=document, position=use)
+    )
+    assert definition and definition[0].range.start == lsp.Position(
+        line=binder_line, character=binder_col + len("mapped=")
+    )
+
+    binding_completions = features[lsp.TEXT_DOCUMENT_COMPLETION](
+        lsp.CompletionParams(text_document=document, position=use)
+    )
+    binder = next(
+        item for item in binding_completions.items if item.label == "semantic_type"
+    )
+    assert binder.kind == lsp.CompletionItemKind.TypeParameter
+    assert binder.detail == f"semantic_type : {target}"
+
+    clause_line, clause_col = _find(source, "axiom jo_word")
+    clause_completions = features[lsp.TEXT_DOCUMENT_COMPLETION](
+        lsp.CompletionParams(
+            text_document=document,
+            position=lsp.Position(line=clause_line, character=clause_col),
+        )
+    )
+    assert all(item.label != "semantic_type" for item in clause_completions.items)
+
 
 def test_rename_edits_every_reference_of_a_call_target() -> None:
     from quivers.lsp.server import _find_references, _renameable_declaration

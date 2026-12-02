@@ -54,9 +54,13 @@ def test_authored_ccg_folds_reindexed_proofs(checked_ccg, punctuation):
 
 
 def test_lexical_jo_meanings_build_closed_lambda_terms(checked_ccg):
-    constructors = {node.id: node.name for node in checked_ccg.constructors}
+    constructors = {
+        node.id: node.name.rsplit(":", 1)[-1] for node in checked_ccg.constructors
+    }
 
     def shape(node):
+        if isinstance(node, str):
+            return node
         assert isinstance(node, RuntimeConstructor)
         return constructors[node.constructor], tuple(
             shape(child) for child in node.fields
@@ -64,7 +68,7 @@ def test_lexical_jo_meanings_build_closed_lambda_terms(checked_ccg):
 
     for computation, constant in (("jo_meaning", "Jo"), ("bo_meaning", "OtherJo")):
         value = run_named(checked_ccg, computation).value
-        body = ("App", (("Var", (("Here", ()),)), (constant, ())))
+        body = ("App", (("Var", (("Here", ()),)), ("Const", (constant,))))
         assert shape(value) == ("Pure", (("Lam", (body,)),))
 
 
@@ -97,8 +101,25 @@ export ordinary
     assert float(compiled.run("ordinary", data=data).value) == 2.0
 
 
-def test_authored_ir_translation_preserves_source_type_distinctions():
-    compiled = load_source((EXAMPLES / "reindexed_ir.qvr").read_text())
+@pytest.mark.parametrize(
+    ("positional", "forms"), [(False, False), (True, False), (False, True)]
+)
+def test_authored_ir_translation_preserves_source_type_distinctions(positional, forms):
+    source = (EXAMPLES / "reindexed_ir.qvr").read_text()
+    if positional:
+        source = source.replace(
+            "[reindex=Layout, mapped=representation] : Expressions -> Code(representation)",
+            "[reindex=Layout] : Expressions -> Code(x3)",
+        )
+    if forms:
+        source = source.replace(
+            "span(I, K, Fn(A, B)), span(K, J, A) |- span(I, J, B)",
+            "span(I, K, Fn(A, B), F), span(K, J, A, X) |- span(I, J, B, X)",
+        )
+        source = source.replace("#[entry=callee]", "= SrcInt #[entry=callee]")
+        source = source.replace("#[entry=boolean]", "= SrcBool #[entry=boolean]")
+        source = source.replace("[i, j, c, layout]", "[i, j, c, form, layout]")
+    compiled = load_source(source)
     accepts = compiled.run("example", data={"sentence": ("f", "bool")})
     refuses = compiled.run("example", data={"sentence": ("f", "flag")})
     assert float(accepts.value) == 1.0
@@ -119,7 +140,17 @@ def test_lexical_entry_without_logical_form_requires_a_name():
 @pytest.mark.parametrize(
     ("old", "new", "diagnostic"),
     [
-        ("    DEG => Deg\n", "", "missing index map clauses.*DEG"),
+        ("    DEG => Next(Base)\n", "", "missing index map clauses.*DEG"),
+        (
+            "reindex=Sem, mapped=semantic_type",
+            "mapped=semantic_type",
+            "mapped=NAME requires reindex=MAP",
+        ),
+        (
+            "mapped=semantic_type] : Scale -> Expr(semantic_type)",
+            "mapped=x2] : Scale -> Expr(x2)",
+            "mapped name 'x2' already names a source proof index",
+        ),
         (
             "axiom jo_word = jo_meaning",
             "axiom jo_word = tall_meaning",

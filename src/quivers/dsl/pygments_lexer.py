@@ -288,6 +288,10 @@ def _contextual_token_parts(
                 (Punctuation, dot),
                 (Name.Function, operation),
             )
+    if parent_kind in {"qiec_index_name", "qiec_type_name"} and _mapped_carrier_index(
+        node
+    ):
+        return ((Name.Variable.Parameter, text),)
     if parent_kind not in {"option_entry", "pragma_entry"}:
         return ()
     entry = node.parent
@@ -297,14 +301,58 @@ def _contextual_token_parts(
     if group is None or key is None:
         return ()
     owner = group.parent
-    if (key.text == b"entry" and group.type == "lexicon_pragma") or (
-        key.text == b"reindex"
-        and group.type == "option_block"
+    if key.text == b"entry" and group.type == "lexicon_pragma":
+        return ((Name.Decorator if field_name == "key" else Name.Function, text),)
+    if (
+        group.type == "option_block"
         and owner is not None
         and owner.type == "interpretation_decl"
     ):
-        return ((Name.Decorator if field_name == "key" else Name.Function, text),)
+        if key.text == b"reindex":
+            return ((Name.Decorator if field_name == "key" else Name.Function, text),)
+        if key.text == b"mapped":
+            return (
+                (
+                    Name.Decorator if field_name == "key" else Name.Variable.Parameter,
+                    text,
+                ),
+            )
     return ()
+
+
+def _mapped_carrier_index(node: tree_sitter.Node) -> bool:
+    """Recognize uses of the named mapped index in an interpretation carrier.
+
+    Parameters
+    ----------
+    node
+        An identifier in an index or type expression.
+
+    Returns
+    -------
+    bool
+        Whether the identifier spells the binder declared by the enclosing
+        interpretation's ``mapped`` option and occurs inside its carrier.
+    """
+    owner = node.parent
+    while owner is not None and owner.type != "interpretation_decl":
+        owner = owner.parent
+    if owner is None:
+        return False
+    carrier = owner.child_by_field_name("carrier")
+    options = owner.child_by_field_name("options")
+    if (
+        carrier is None
+        or options is None
+        or not carrier.start_byte <= node.start_byte < carrier.end_byte
+    ):
+        return False
+    for entry in options.named_children:
+        key = entry.child_by_field_name("key")
+        value = entry.child_by_field_name("value")
+        if key is not None and key.text == b"mapped" and value is not None:
+            return value.text == node.text
+    return False
 
 
 # ---------------------------------------------------------------------------

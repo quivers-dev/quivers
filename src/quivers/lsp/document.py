@@ -20,6 +20,7 @@ from quivers.dsl.ast_nodes import (
     ExportDecl,
     ImportDecl,
     Module,
+    OptionName,
     ProgramDecl,
     ProgramParam,
     Statement,
@@ -48,6 +49,9 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecHandlerOperationClause,
     QiecHandlerReturnClause,
     QiecIfComputation,
+    QiecIndexBinder,
+    QiecIndexMapDecl,
+    QiecInterpretationDecl,
     QiecLocalBinding,
     QiecSequenceComputation,
     QiecTypeName,
@@ -69,6 +73,7 @@ from quivers.dsl.qiec_tooling import (
 from quivers.qiec import QiecModule
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.module import validate_module
+from quivers.qiec.names import source_spelling
 
 
 class EnvBinding(Protocol):
@@ -547,7 +552,89 @@ class DocumentState:
             visible.extend(
                 _visible_computation_locals(owner.body, source_line, source_col)
             )
+        elif isinstance(owner, QiecInterpretationDecl):
+            binder = self._mapped_index_binder(owner, source_lines)
+            if binder is not None and (
+                _position_covers_name(binder, source_line, source_col)
+                or (
+                    source_line == owner.carrier.line
+                    and owner.carrier.col <= source_col
+                )
+            ):
+                visible.append(binder)
         return tuple(visible)
+
+    def _mapped_index_binder(
+        self, declaration: QiecInterpretationDecl, source_lines: list[str]
+    ) -> QiecIndexBinder | None:
+        """Find the declared name and target sort of a reindexed carrier binder.
+
+        Parameters
+        ----------
+        declaration
+            The interpretation containing the map and binder options.
+        source_lines
+            The authored document's lines, used to locate the option value.
+
+        Returns
+        -------
+        QiecIndexBinder or None
+            The named static index, when its options resolve to a map.
+        """
+        options = {option.key: option for option in declaration.options}
+        mapped = options.get("mapped")
+        reindex = options.get("reindex")
+        if (
+            mapped is None
+            or reindex is None
+            or not isinstance(mapped.value, OptionName)
+            or not isinstance(reindex.value, OptionName)
+            or not 1 <= mapped.line <= len(source_lines)
+        ):
+            return None
+        name = mapped.value.value
+        position = (
+            source_lines[mapped.line - 1]
+            .encode("utf-8")
+            .find(name.encode("utf-8"), mapped.col + len(mapped.key))
+        )
+        if position < 0:
+            return None
+
+        maps = {
+            statement.name: statement.target
+            for statement in self.module.statements
+            if isinstance(statement, QiecIndexMapDecl)
+        }
+        target = maps.get(reindex.value.value)
+        if target is None and self.flat_module is not None:
+            map_name = next(
+                (
+                    option.value.value
+                    for item in self.flat_module.statements
+                    if isinstance(item, QiecInterpretationDecl)
+                    and item.name == declaration.name
+                    for option in item.options
+                    if option.key == "reindex" and isinstance(option.value, OptionName)
+                ),
+                None,
+            )
+            target = next(
+                (
+                    item.target
+                    for item in self.flat_module.statements
+                    if isinstance(item, QiecIndexMapDecl) and item.name == map_name
+                ),
+                None,
+            )
+        if target is None:
+            return None
+        return QiecIndexBinder(
+            name=name,
+            sort=target.with_(name=source_spelling(target.name)),
+            line=mapped.line,
+            col=position,
+        )
 
     def find_qiec_binding(
         self,

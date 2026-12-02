@@ -455,6 +455,8 @@ def test_real_textual_app_exposes_reindexed_ccg_index_map() -> None:
             for fragment, spelling, role in (
                 ("index map Sem", "Sem", "function"),
                 ("reindex=Sem", "reindex", "attribute"),
+                ("mapped=semantic_type", "mapped", "attribute"),
+                ("mapped=semantic_type", "semantic_type", "variable.parameter"),
                 ("entry=jo_word", "jo_word", "label"),
             ):
                 row, line = next(

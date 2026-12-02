@@ -369,6 +369,7 @@ _TOKEN_CLASSES: tuple[tuple[_TokenType, str], ...] = (
     (Punctuation, "punctuation"),
     (Operator, "operator"),
     (Name.Class, "type"),
+    (Name.Variable.Parameter, "type"),
     (Name.Function, "function"),
     (Name.Builtin, "function"),
     (Name.Constant, "keyword"),

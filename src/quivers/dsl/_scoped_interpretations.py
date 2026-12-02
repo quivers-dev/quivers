@@ -75,7 +75,7 @@ def declare_scoped_types(elaborator: _Elaborator) -> dict[str, ScopedSource]:
         structural = elaborator._structural_signatures.get(name)
         if structural is None:
             if any(
-                option.key not in {"pre_fold", "reindex"}
+                option.key not in {"pre_fold", "reindex", "mapped"}
                 for option in declaration.options
             ):
                 elaborator._fail(

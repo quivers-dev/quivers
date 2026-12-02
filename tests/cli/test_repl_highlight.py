@@ -210,6 +210,8 @@ def test_reindexed_ccg_highlights_map_options_and_named_entries() -> None:
         ("type", "Scale.Term"),
         ("type", target_sort),
         ("decorator", "reindex"),
+        ("decorator", "mapped"),
+        ("type", "semantic_type"),
         ("decorator", "#["),
         ("decorator", "entry"),
         ("function", "jo_word"),
@@ -223,11 +225,19 @@ def test_reindexed_ccg_highlights_map_options_and_named_entries() -> None:
             if start <= offset < start + len(marker)
         ]
         assert tokens == [Name.Decorator, Operator, Name.Function]
-    ordinary = "define f(entry : Int, reindex : Int) : Int !{} =\n    return entry\n"
+    assert [
+        token
+        for _, token, text in QvrLexer().get_tokens_unprocessed(source)
+        if text == "semantic_type"
+    ] == [Name.Variable.Parameter, Name.Variable.Parameter]
+    ordinary = (
+        "define f(entry : Int, reindex : Int, mapped : Int) : Int !{} =\n"
+        "    return entry + mapped\n"
+    )
     assert {
         token
         for _, token, text in QvrLexer().get_tokens_unprocessed(ordinary)
-        if text in {"entry", "reindex"}
+        if text in {"entry", "reindex", "mapped"}
     } == {Name.Variable}
 
 

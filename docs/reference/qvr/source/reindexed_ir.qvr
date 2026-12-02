@@ -25,7 +25,7 @@ index map Layout : Expressions.Term -> Rep
     SrcInt => WordRep
     Fn(argument, result) => Function(argument, result)
 
-interpret emit_code [reindex=Layout] : Expressions -> Code(x3)
+interpret emit_code [reindex=Layout, mapped=representation] : Expressions -> Code(representation)
     rule invoke = emit_invoke
     axiom callee = emit_callee
     axiom boolean = emit_bool

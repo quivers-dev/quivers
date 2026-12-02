@@ -12,7 +12,7 @@ import torch
 import quivers
 from quivers.cli.migrations import CHAIN, compose_migration, vcs_coverage_report
 from quivers.cli.migrations import _grammar as migration_grammar
-from quivers.dsl import parse
+from quivers.dsl import loads, parse
 from quivers.dsl import _grammar_build as grammar_build
 from quivers.dsl.pygments_lexer import QvrLexer
 from quivers.cli import check_file as check_one
@@ -68,6 +68,14 @@ def main() -> None:
         raise SystemExit("installed-wheel parser returned the wrong module")
     if not list(QvrLexer().get_tokens("index Nat = Z | S(Nat)\n")):
         raise SystemExit("installed-wheel highlighter returned no tokens")
+
+    question_source = project / "docs/reference/qvr/source/reindexed_question.qvr"
+    question = loads(question_source.read_text(encoding="utf-8"))
+    question_run = question.run(
+        "example", data={"sentence": ("how", "tall", "is", "jo", "?")}
+    )
+    if float(question_run.value) != 2.0:
+        raise SystemExit("installed-wheel reindexed CCG proofs lost a lexical reading")
 
     law_source = parse(
         """\
