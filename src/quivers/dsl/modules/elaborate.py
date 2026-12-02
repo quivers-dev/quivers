@@ -317,15 +317,18 @@ class _Obligation(dx.Model):
         The application.
     prefix : str
         The match's diagnostic prefix.
-    fixed : tuple[tuple[str, str], ...]
-        The sort the deduction gives each open class of the signature.
+    classes : tuple[str, ...]
+        The open classes of the signature the deduction instantiates.
+    sorts : tuple[str, ...]
+        The sort it gives each, in order.
     """
 
     requirer: ParameterModule
     deduction: NestedModule
     location: SourceLocation
     prefix: str
-    fixed: tuple[tuple[str, str], ...] = ()
+    classes: tuple[str, ...] = ()
+    sorts: tuple[str, ...] = ()
 
 
 class SharingSpec(dx.Model):
@@ -1694,7 +1697,13 @@ class ModuleSystem:
         context = self.context(applied)
         for parameter, argument in zip(parameters, arguments, strict=True):
             signature = self.signature_expr(parameter.signature, context)
-            self.match(argument, signature, location, parameter=parameter.name)
+            self.match(
+                argument,
+                signature,
+                location,
+                parameter=parameter.name,
+                requirer=ParameterModule(functor=functor.identity, name=parameter.name),
+            )
         if applied not in self.created:
             self.created.append(applied)
         return self.value(applied)
@@ -2312,13 +2321,28 @@ class ModuleSystem:
         wildcard: generic code never assumes the core is all there is. A
         slot of an open class (`slot_classes`) has an abstract type of its
         own, one per class, so generic code can pass such a slot on but
-        not assume it is a position or an item.
+        not assume it is a position or an item. An open atom
+        (`DeductionSymbol.open`) has the arity and slot sorts its uses
+        require (`deduction_requirements`), and one no use names is left to
+        the wildcard with the extension's constructors.
+
+        Parameters
+        ----------
+        signature : SignatureValue
+            The parameter's signature, ``Deduction extends S``.
+        module : ModuleIdentity
+            The parameter.
 
         Returns
         -------
         tuple[QiecFamilyDecl, ...]
             The item family first, then one abstract family per open class.
         """
+        required = (
+            self.deduction_requirements(module)
+            if isinstance(module, ParameterModule)
+            else {}
+        )
         family = flat_name(module, "Item")
         item = QiecTypeName(name=family)
         classes: dict[str, str] = {}
@@ -2330,13 +2354,18 @@ class ModuleSystem:
                 return item
             return QiecTypeName(name=classes.setdefault(sort, f"{family}#{sort}"))
 
+        shapes = [
+            (symbol.name, required[symbol.name].sorts if symbol.open else symbol.sorts)
+            for symbol in signature.deduction or ()
+            if not symbol.open or symbol.name in required
+        ]
         constructors = [
             QiecFamilyConstructor(
-                name=flat_name(module, symbol.name),
-                arguments=tuple(slot_type(sort) for sort in symbol.sorts),
+                name=flat_name(module, name),
+                arguments=tuple(slot_type(sort) for sort in sorts),
                 result=item,
             )
-            for symbol in signature.deduction or ()
+            for name, sorts in shapes
         ]
         constructors.append(
             QiecFamilyConstructor(name=family + ABSTRACT_CONSTRUCTOR, result=item)
@@ -2365,8 +2394,15 @@ class ModuleSystem:
         signature: SignatureValue,
         location: SourceLocation,
         prefix: str,
+        requirer: ParameterModule | None,
     ) -> dict[str, Symbol]:
-        """Check that a deduction extends a signature (see `match`)."""
+        """Check that a deduction extends a signature (see `match`).
+
+        The deduction gives every atom the signature's rules apply the
+        slot sorts they fix, and every open atom the generic code of
+        ``requirer`` names what its uses require (`_require`): at once
+        when that code is read, else once the checking program reads it.
+        """
         core = signature.identity
         assert isinstance(core, NestedModule)
         realization = {
@@ -2410,6 +2446,8 @@ class ModuleSystem:
         sorts = slot_sorts(self._composed(deduction))
         fixed: dict[str, str] = {}
         for symbol in signature.deduction or ():
+            if symbol.open:
+                continue
             actual = sorts.get(symbol.name, ())
             agrees = len(actual) == len(symbol.sorts)
             for given, required in zip(actual, symbol.sorts, strict=False):
@@ -2427,7 +2465,194 @@ class ModuleSystem:
                     "takes one sort in every slot of the class",
                     location,
                 )
+        if requirer is None or not any(
+            symbol.open for symbol in signature.deduction or ()
+        ):
+            return realization
+        obligation = _Obligation(
+            requirer=requirer,
+            deduction=deduction,
+            location=location,
+            prefix=prefix,
+            classes=tuple(sorted(fixed)),
+            sorts=tuple(fixed[name] for name in sorted(fixed)),
+        )
+        if self._requirements is not None:
+            self._require(obligation)
+        elif obligation not in self._obligations:
+            self._obligations.append(obligation)
         return realization
+
+    def deduction_requirements(
+        self, parameter: ParameterModule
+    ) -> dict[str, DeductionRequirement]:
+        """What a parameter's generic code requires of its signature's open atoms.
+
+        Parameters
+        ----------
+        parameter : ParameterModule
+            A ``Deduction extends S`` parameter.
+
+        Returns
+        -------
+        dict[str, DeductionRequirement]
+            The requirement on each open atom its generic code names, by
+            atom; empty until the checking program is walked, the walk that
+            reads the uses (`quivers.dsl.modules.generic_uses`).
+        """
+        if self._requirements is None:
+            return {}
+        return self._requirements.get(parameter, {})
+
+    def _read_requirements(
+        self, files: list[tuple[ModuleIdentity, list[Statement]]]
+    ) -> None:
+        """Read the requirements of generic code from the checking program.
+
+        Every ``Deduction extends S`` parameter generic code names is read,
+        each deduction already passed for one is checked against them
+        (`_require`), and each generic computation's interface entry
+        states them, so `qvr doc` shows them and the interface's digest
+        covers them.
+
+        Parameters
+        ----------
+        files : list[tuple[ModuleIdentity, list[Statement]]]
+            The checking program's statements, by file.
+
+        Raises
+        ------
+        ModuleError
+            If generic code uses an open atom inconsistently
+            (``module-abstraction``) or a deduction passed for it gives an
+            open atom other slots (``signature-mismatch``).
+        """
+        parameters: dict[ParameterModule, dict[str, tuple[str, ...] | None]] = {}
+        for module in self.skolems:
+            if not isinstance(module, ParameterModule):
+                continue
+            signature = self.parameter_signature(module)
+            if signature.deduction is None:
+                continue
+            parameters[module] = {
+                symbol.name: None if symbol.open else symbol.sorts
+                for symbol in signature.deduction
+            }
+        self._requirements = infer_requirements(
+            (statement for _, statements in files for statement in statements),
+            parameters,
+            self._flat_location,
+        )
+        for obligation in self._obligations:
+            self._require(obligation)
+        self._obligations = []
+        self._state_requirements()
+
+    def _require(self, obligation: _Obligation) -> None:
+        """Check a deduction against what its parameter's generic code requires.
+
+        Parameters
+        ----------
+        obligation : _Obligation
+            The deduction, the parameter it is passed for, and where.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-mismatch`` at the application, naming the
+            atom, the slots the generic code needs and the use fixing them,
+            and the slots the deduction gives.
+        """
+        required = self.deduction_requirements(obligation.requirer)
+        if not required:
+            return
+        sorts = slot_sorts(self._composed(obligation.deduction))
+        fixed = dict(zip(obligation.classes, obligation.sorts, strict=True))
+        generic = module_display(obligation.requirer.functor)
+        name = obligation.requirer.name
+        for atom, requirement in required.items():
+            actual = sorts.get(atom, ())
+            needed = render_slots(requirement.sorts)
+            if len(actual) != len(requirement.sorts):
+                raise module_error(
+                    "signature-mismatch",
+                    f"{obligation.prefix}: {generic} needs {name}.{atom} with "
+                    f"{len(requirement.sorts)} slot(s) {needed}, fixed by its use "
+                    f"at {requirement.use.render()}, and deduction "
+                    f"{obligation.deduction.name} gives {atom!r} the slots "
+                    f"{render_slots(actual)}",
+                    obligation.location,
+                    related=(requirement.use,),
+                )
+            for position, (given, sort) in enumerate(
+                zip(actual, requirement.sorts, strict=True)
+            ):
+                agrees = (
+                    given == sort
+                    if sort in ("int", "item")
+                    else fixed.setdefault(sort, given) == given
+                )
+                if agrees:
+                    continue
+                use = requirement.fixes[position]
+                raise module_error(
+                    "signature-mismatch",
+                    f"{obligation.prefix}: {generic} needs {name}.{atom} with the "
+                    f"slots {needed}, slot {position + 1} fixed by its use at "
+                    f"{use.render()}, and deduction {obligation.deduction.name} "
+                    f"gives {atom!r} the slots {render_slots(actual)}, where the "
+                    "slots of one class take one sort",
+                    obligation.location,
+                    related=(use,),
+                )
+
+    def _state_requirements(self) -> None:
+        """Add each generic computation's requirements to its interface entries.
+
+        An entry naming the computation, in its declaring module or in one
+        re-exporting it, gets one ``requires D.atom(...)`` line per
+        requirement after its declaring line.
+        """
+        stated: dict[tuple[ModuleIdentity, str], tuple[str, ...]] = {}
+        for parameter, required in (self._requirements or {}).items():
+            functor = parameter.functor
+            if not isinstance(functor, NestedModule) or not required:
+                continue
+            key = (functor.parent, functor.name)
+            stated[key] = (
+                *stated.get(key, ()),
+                *(
+                    requirement.render(parameter.name)
+                    for _, requirement in sorted(required.items())
+                ),
+            )
+        if not stated:
+            return
+        for identity, checked in list(self.graph.checked.items()):
+            entries = tuple(
+                _with_requirements(
+                    entry, stated.get((entry.origin, entry.origin_name), ())
+                )
+                for entry in checked.interface.entries
+            )
+            if entries != checked.interface.entries:
+                self.graph.checked[identity] = checked.with_(
+                    interface=checked.interface.with_(entries=entries)
+                )
+
+    def _flat_location(self, line: int, column: int) -> SourceLocation:
+        """The source location of a flat-program line.
+
+        Each file's lines follow the files before it (``offsets``), so a
+        line belongs to the file with the greatest offset below it.
+        """
+        files = [identity for identity, offset in self.offsets.items() if offset < line]
+        if not files:
+            raise TypeError(f"flat line {line} precedes every file")
+        identity = max(files, key=lambda item: self.offsets[item])
+        return self.location(
+            RegionRef(file=identity), line - self.offsets[identity], column
+        )
 
     def hole_signature(self, hole: HoleModule) -> SignatureValue:
         """The signature a hole of the package is checked against.
@@ -2584,6 +2809,7 @@ class ModuleSystem:
             frozenset(),
             {},
         ),
+        requirer: ParameterModule | None = None,
     ) -> dict[str, Symbol]:
         """Check that a module matches a signature.
 
@@ -2609,6 +2835,9 @@ class ModuleSystem:
             parameter may mention, and what a call gives for them (``None``
             when it leaves them to inference; such a constraint is then
             checked with the instance).
+        requirer : ParameterModule | None
+            The parameter of generic code the module is passed for, whose
+            uses fix what a ``Deduction extends S`` signature leaves open.
 
         Returns
         -------
@@ -2633,7 +2862,7 @@ class ModuleSystem:
             f" of parameter {parameter}" if parameter else ""
         )
         if signature.deduction is not None:
-            return self._match_deduction(value, signature, location, prefix)
+            return self._match_deduction(value, signature, location, prefix, requirer)
         realization: dict[str, Symbol] = {}
         for item in signature.items:
             entry = value.interface.get(item.name)
@@ -4211,6 +4440,7 @@ class ModuleSystem:
                 location,
                 parameter=parameter.name,
                 binders=binders,
+                requirer=ParameterModule(functor=template, name=parameter.name),
             )
         solution = self.binder_solution(instance)
         statics = static_arguments
@@ -4594,6 +4824,7 @@ class ModuleSystem:
             files.append((identity, out))
         if mode == "runtime":
             return files, []
+        self._read_requirements(files)
         for hole, link in sorted(
             self.graph.links.items(), key=lambda item: item[0].path
         ):
@@ -4970,6 +5201,28 @@ def template_name(identity: ModuleIdentity) -> str:
     if not isinstance(identity, NestedModule):
         raise TypeError(f"{module_display(identity)} is not a computation")
     return identity.name
+
+
+def _with_requirements(entry: InterfaceEntry, lines: tuple[str, ...]) -> InterfaceEntry:
+    """An interface entry with requirement lines after its declaring line.
+
+    Parameters
+    ----------
+    entry : InterfaceEntry
+        A generic computation's entry.
+    lines : tuple[str, ...]
+        Its ``requires`` lines.
+
+    Returns
+    -------
+    InterfaceEntry
+        The entry, each line it lacks appended to its signature.
+    """
+    present = entry.signature.splitlines()
+    missing = [line for line in lines if line not in present]
+    if not missing:
+        return entry
+    return entry.with_(signature="\n".join((*present, *missing)))
 
 
 def _unwrap(tree: _Tree, vid: str) -> str:
