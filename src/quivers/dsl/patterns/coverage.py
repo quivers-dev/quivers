@@ -29,7 +29,7 @@ from collections.abc import Callable, Iterator
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE, ValueModel
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.patterns.resolution import (
     RAlternative,
     RAs,
@@ -176,7 +176,7 @@ class _Nabla(ValueModel):
         return variable
 
 
-class _Space(dx.Model):
+class _Space(ValueModel):
     """The variables of one analysis and the oracle over their types.
 
     Parameters
@@ -187,9 +187,9 @@ class _Space(dx.Model):
         The type of every variable.
     """
 
-    structure_of: StructureUnder = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    structure_of: StructureUnder = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     types: dict[int, TypeExpr] = dx.field(
-        default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
     def fresh(self, type_: TypeExpr) -> int:

@@ -18,7 +18,7 @@ from typing import Literal
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE, ValueModel
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.ast_nodes import (
     LetExprBool,
     LetExprLiteral,
@@ -279,7 +279,7 @@ def resolution_statics(
     return structure.field_types(alternative, structure.skolems(alternative, scope))
 
 
-class PatternResolver(dx.Model):
+class PatternResolver(ValueModel):
     """Resolves the authored patterns of one module.
 
     Parameters
@@ -290,7 +290,7 @@ class PatternResolver(dx.Model):
         The module's pattern synonyms, by name.
     """
 
-    structure_of: StructureOf = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    structure_of: StructureOf = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     synonyms: Mapping[str, QiecPatternSynonymDecl] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
     )

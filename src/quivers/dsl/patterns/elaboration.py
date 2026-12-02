@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, cast
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE, ValueModel
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.pure_builtins import HOST_ONLY_BUILTINS, PURE_BUILTINS
 from quivers.dsl.patterns.coverage import Clause, Redundancy, check_coverage
@@ -210,7 +210,7 @@ class _Selector(ValueModel):
         )
 
 
-class _Region(dx.Model):
+class _Region(ValueModel):
     """How the leaves of one part of a tree are lowered.
 
     Parameters
@@ -233,10 +233,10 @@ class _Region(dx.Model):
 
     select: bool = False
     arms: dict[int, _Arm] = dx.field(
-        default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     minted: set[object] = dx.field(
-        default_factory=set, opaque=True, extras=OPAQUE_BY_VALUE
+        default_factory=set, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     selector: _Selector | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
@@ -245,7 +245,7 @@ class _Region(dx.Model):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     unshareable: list[bool] = dx.field(
-        default_factory=list, opaque=True, extras=OPAQUE_BY_VALUE
+        default_factory=list, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
 

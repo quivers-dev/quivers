@@ -23,7 +23,7 @@ from typing import Literal
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.dsl.patterns.resolution import (
     RAlternative,
     RAs,
@@ -304,7 +304,7 @@ type TypeAt = Callable[[Occurrence], TypeExpr]
 """The type of an occurrence."""
 
 
-class _Compiler(dx.Model):
+class _Compiler(ValueModel):
     """Builds a decision tree.
 
     Parameters
@@ -317,12 +317,12 @@ class _Compiler(dx.Model):
         The nodes built so far.
     """
 
-    structure_of: StructureUnder = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    structure_of: StructureUnder = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     types: dict[Occurrence, TypeExpr] = dx.field(
-        default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     nodes: list[Node] = dx.field(
-        default_factory=list, opaque=True, extras=OPAQUE_BY_VALUE
+        default_factory=list, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
     def add(self, build: Callable[[int], Node]) -> int:
