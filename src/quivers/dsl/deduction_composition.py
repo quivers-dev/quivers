@@ -28,7 +28,11 @@ written by hand. The union is a colimit over the shared parts, by origin:
 * a lexicon module is typed against a signature: every atom its entries'
   categories use is an atom of that signature or of a signature it
   extends, and the deduction taking it must extend that signature;
-* a signature's rules apply only atoms it declares or includes.
+* a signature's rules apply only atoms it declares or includes, and a
+  rule's identifiers are resolved where the rule is written: an atom
+  declared downstream, by an extension or a lexicon, never captures one
+  of its pattern variables or bound names, which are renamed apart from
+  every atom of the composed deduction (`_hygienic`).
 
 Rule schemata (`quivers.dsl.deduction_schemata`) are instantiated over the
 composed rule set: a ``rules`` line in a signature or in the deduction
@@ -47,6 +51,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
+
 from quivers.dsl.ast_nodes import (
     DeductionCore,
     DeductionDecl,
@@ -59,8 +64,12 @@ from quivers.dsl.ast_nodes import (
     LexiconDecl,
     LexiconEntry,
     Module,
+    ObjectCoproduct,
     ObjectEffectApply,
     ObjectExpr,
+    ObjectFeatures,
+    ObjectProduct,
+    ObjectSlash,
     ObjectSpine,
     QiecIndexDecl,
     RuleInstantiation,
@@ -251,6 +260,24 @@ class _Composition:
         self.included.append(name)
         self._check_heads(signature, name)
 
+    def visible(self, origin: str) -> frozenset[str]:
+        """The atoms and binders in scope where a rule of one part is written.
+
+        Parameters
+        ----------
+        origin : str
+            The signature or deduction declaring the rule.
+
+        Returns
+        -------
+        frozenset[str]
+            A signature's own and included symbols; for the deduction
+            being composed, every symbol of the composition.
+        """
+        if origin in self.closures:
+            return self.atoms_of(origin)
+        return frozenset(self.atoms) | frozenset(self.binders)
+
     def atoms_of(self, signature: str) -> frozenset[str]:
         """The atoms and binders a signature declares or includes."""
         closure = self.closures.get(signature, frozenset({signature}))
@@ -357,7 +384,6 @@ class _Composition:
             another instance or the name of a rule, or a schema is
             ill-formed.
         """
-        atoms = frozenset(self.atoms)
         schemata = {
             name: (rule, declared)
             for name, (rule, declared) in self.rules.items()
@@ -407,7 +433,7 @@ class _Composition:
                         instance.col,
                     )
                 if rule.parameters:
-                    shape = canonical_rule(instance, atoms)
+                    shape = canonical_rule(instance, self.visible(declared.origin))
                     twin = seen.get(shape)
                     if twin is not None:
                         raise CompositionError(
@@ -422,7 +448,11 @@ class _Composition:
                 names[instance.name] = declared.origin
                 self._check_shared(instance)
                 rules.append((instance, declared.origin))
-        return rules
+        composed = frozenset(self.atoms) | frozenset(self.binders)
+        return [
+            (_hygienic(rule, self.visible(origin), composed), origin)
+            for rule, origin in rules
+        ]
 
     def _check_shared(self, rule: SequentRule) -> None:
         """Refuse a malformed ``shared`` pragma, or one with a parent."""
@@ -438,6 +468,134 @@ class _Composition:
                 rule.line,
                 rule.col,
             )
+
+
+def _hygienic(
+    rule: SequentRule, visible: frozenset[str], composed: frozenset[str]
+) -> SequentRule:
+    """A rule whose variables no atom of the composed deduction captures.
+
+    A rule's identifiers are resolved in the scope where it is written:
+    those naming a symbol visible there are constants, and every other one
+    is a pattern variable or a bound name, which the rule binds. Composing
+    the rule into a deduction that declares more symbols must not turn a
+    variable into a constant, so a variable spelled like a symbol of the
+    composed deduction is renamed to a fresh name; the rule is the same
+    rule, its guards reading their arguments by position.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        The rule, with its schema parameters instantiated.
+    visible : frozenset[str]
+        The symbols in scope where the rule is written.
+    composed : frozenset[str]
+        The symbols of the composed deduction.
+
+    Returns
+    -------
+    SequentRule
+        The rule, its captured variables renamed apart.
+    """
+    variables = {
+        name
+        for pattern in (*rule.premises, rule.conclusion)
+        for name in _identifiers(pattern)
+        if name not in visible and not name.isdigit()
+    }
+    captured = sorted(variables & composed)
+    if not captured:
+        return rule
+    taken = set(composed | variables)
+    renaming: dict[str, str] = {}
+    for name in captured:
+        suffix = 1
+        while f"{name}{suffix}" in taken:
+            suffix += 1
+        renaming[name] = f"{name}{suffix}"
+        taken.add(renaming[name])
+    return rule.with_(
+        premises=tuple(_renamed(premise, renaming) for premise in rule.premises),
+        conclusion=_renamed(rule.conclusion, renaming),
+    )
+
+
+def _parts(pattern: ObjectExpr) -> tuple[ObjectExpr, ...]:
+    """The immediate subpatterns of a pattern.
+
+    Parameters
+    ----------
+    pattern : ObjectExpr
+        The pattern.
+
+    Returns
+    -------
+    tuple[ObjectExpr, ...]
+        Its arguments, components, or features.
+    """
+    if isinstance(pattern, ObjectEffectApply):
+        return pattern.args
+    if isinstance(pattern, ObjectProduct | ObjectCoproduct):
+        return pattern.components
+    if isinstance(pattern, ObjectSlash):
+        return (pattern.result, pattern.argument)
+    if isinstance(pattern, ObjectSpine):
+        return (pattern.head,)
+    if isinstance(pattern, ObjectFeatures):
+        return pattern.features
+    return ()
+
+
+def _identifiers(pattern: ObjectExpr) -> Iterable[str]:
+    """Every identifier a pattern writes as a term, applied heads excluded.
+
+    Parameters
+    ----------
+    pattern : ObjectExpr
+        The pattern.
+
+    Yields
+    ------
+    str
+        The name of each `TypeName` in it.
+    """
+    pending = [pattern]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, TypeName):
+            yield value.name
+        pending.extend(_parts(value))
+
+
+def _renamed(pattern: ObjectExpr, renaming: Mapping[str, str]) -> ObjectExpr:
+    """A pattern with some of its identifiers renamed.
+
+    Parameters
+    ----------
+    pattern : ObjectExpr
+        The pattern.
+    renaming : Mapping[str, str]
+        New names by old.
+
+    Returns
+    -------
+    ObjectExpr
+        The pattern, each `TypeName` in ``renaming`` respelled.
+    """
+    if isinstance(pattern, TypeName):
+        return pattern.with_(name=renaming.get(pattern.name, pattern.name))
+    parts = tuple(_renamed(part, renaming) for part in _parts(pattern))
+    if isinstance(pattern, ObjectEffectApply):
+        return pattern.with_(args=parts)
+    if isinstance(pattern, ObjectProduct | ObjectCoproduct):
+        return pattern.with_(components=parts)
+    if isinstance(pattern, ObjectSlash):
+        return pattern.with_(result=parts[0], argument=parts[1])
+    if isinstance(pattern, ObjectSpine):
+        return pattern.with_(head=parts[0])
+    if isinstance(pattern, ObjectFeatures):
+        return pattern.with_(features=parts)
+    return pattern
 
 
 def _heads(pattern: ObjectExpr) -> Iterable[tuple[str, int, int]]:
