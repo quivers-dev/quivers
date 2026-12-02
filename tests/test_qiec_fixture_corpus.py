@@ -95,8 +95,7 @@ _REFUSALS: dict[str, dict[str, str]] = {
     },
     "D": {"bugs": "marginalize:grouped-index-map"},
     "E": {
-        target: "qiec:capability:search:Ambiguous.run"
-        for target in available_targets()
+        target: "qiec:capability:search:Ambiguous.run" for target in available_targets()
     },
     "F": {target: "param-source:mlp" for target in available_targets()},
 }

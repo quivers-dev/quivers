@@ -37,7 +37,9 @@ def main(args: argparse.Namespace) -> int:
         return 2
 
     try:
-        module = interpret_target(program, search_roots(getattr(args, "root", None))).module
+        module = interpret_target(
+            program, search_roots(getattr(args, "root", None))
+        ).module
     except Exception as e:  # noqa: BLE001
         print(f"qvr transpile: parse failed: {e}", flush=True)
         return 1

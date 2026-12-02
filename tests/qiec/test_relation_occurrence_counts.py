@@ -26,9 +26,7 @@ from tests.qiec.test_relation_runtime import _module, _request
 
 
 def _run(request, parameters, module=None):
-    module = (
-        _module(f"Real[Fin {len(request.arc_ids)}]") if module is None else module
-    )
+    module = _module(f"Real[Fin {len(request.arc_ids)}]") if module is None else module
     runtime = RuntimeConfiguration(
         selections=(),
         providers=(

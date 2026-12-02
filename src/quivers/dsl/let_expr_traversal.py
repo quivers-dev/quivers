@@ -720,9 +720,7 @@ def substitute_let_expr(
             inner_callees = {
                 key: value for key, value in active_callees.items() if key not in bound
             }
-            captures = replacement_names(
-                inner, inner_indices, inner_callees, node.body
-            )
+            captures = replacement_names(inner, inner_indices, inner_callees, node.body)
             axis_binders = list(node.binders)
             body = node.body
             for position, binder in enumerate(axis_binders):

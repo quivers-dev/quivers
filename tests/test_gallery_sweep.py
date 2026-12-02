@@ -119,9 +119,7 @@ def test_gallery_example_compiles(stem: str) -> None:
         assert name in deductions
 
 
-@pytest.mark.parametrize(
-    "stem", [stem for stem in gallery_stems() if is_package(stem)]
-)
+@pytest.mark.parametrize("stem", [stem for stem in gallery_stems() if is_package(stem)])
 def test_gallery_package_builds(stem: str) -> None:
     """Every module of a gallery package checks under the package rules:
     each import stays inside the package or reaches the standard library,

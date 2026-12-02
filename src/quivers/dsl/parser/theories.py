@@ -315,7 +315,9 @@ def walk_theory_decl(t: _Tree, vid: str, *, docs: tuple[str, ...] = ()) -> Theor
             o_line, o_col = t.line_col(operation)
             output = t.field(operation, "output")
             if output is None:
-                raise ParseError(f"line {o_line}, col {o_col}: an operation needs a sort")
+                raise ParseError(
+                    f"line {o_line}, col {o_col}: an operation needs a sort"
+                )
             operations.append(
                 TheoryOperationDecl(
                     name=_field_text(t, operation, "name"),

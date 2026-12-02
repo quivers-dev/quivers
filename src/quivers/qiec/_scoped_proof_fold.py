@@ -465,9 +465,7 @@ def _application(
         id=ComputationId.derive(
             syntax.module.module, fold.name, rule.id, position, "scoped-apply"
         ),
-        name=member_name(
-            fold.name, f"apply_{local_segment(rule.name)}_{position}"
-        ),
+        name=member_name(fold.name, f"apply_{local_segment(rule.name)}_{position}"),
         telescope=(TypeBinder(name=ambient.name),),
         parameters=(argument, *values),
         type=ComputationType(effects=call.effects, result=call.result_type),

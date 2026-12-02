@@ -62,8 +62,7 @@ string_graph latent
 def _compile_belief_source(source, request):
     size = len(request.words)
     result_type = (
-        "(String * String * Int * Bool * Real * Bool * "
-        f"LogWeight[Fin {size}] * Int)"
+        f"(String * String * Int * Bool * Real * Bool * LogWeight[Fin {size}] * Int)"
     )
     name = request.handler_name
     authored = (

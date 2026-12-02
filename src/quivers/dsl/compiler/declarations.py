@@ -1249,9 +1249,7 @@ class _DeclarationsMixin:
         factors = [
             factor
             for side in (domain, codomain)
-            for factor in (
-                side.components if isinstance(side, ProductSet) else (side,)
-            )
+            for factor in (side.components if isinstance(side, ProductSet) else (side,))
         ]
         axes = tuple(
             TensorAxis(

@@ -612,9 +612,7 @@ def test_unchanged_resume_forwards_the_existing_state_value():
     )
     # A resume that keeps the state is a reader, which evidence passing
     # compiles; the state transition is the scheme without it.
-    assert {row.method for row in _prepared(source)[1].rewrites} == {
-        "evidence-passing"
-    }
+    assert {row.method for row in _prepared(source)[1].rewrites} == {"evidence-passing"}
     raw, discharge = _prepared(source, evidence_passing=False)
     module = loads(dumps(discharge.module))
     (identity,) = discharge.rewrites[0].companions

@@ -190,8 +190,7 @@ def test_lower_roundtrip(stem: str) -> None:
     introduced = _introduced_deterministic_bindings(ir.body, source_bound)
     dangling = _unread_bindings(ir.body, introduced)
     assert not dangling, (
-        f"{stem}: introduced deterministic bindings were never read: "
-        f"{sorted(dangling)}"
+        f"{stem}: introduced deterministic bindings were never read: {sorted(dangling)}"
     )
     expected_body_len = _expected_body_step_count(expanded_program)
     body_step_count = _ir_body_step_count(ir.body) - len(introduced)

@@ -27,7 +27,9 @@ export p
 def test_unchanged_source_keeps_its_checked_contract_across_bindings():
     source = SOURCE.replace("FinSet _", "FinSet 3")
     # A fully closed interface needs no source specialization.
-    source = source.replace("program p[n:Nat]", "program p").replace("[Fin n]", "[Fin 2]")
+    source = source.replace("program p[n:Nat]", "program p").replace(
+        "[Fin n]", "[Fin 2]"
+    )
     with (
         patch(
             "quivers.modeling.model._lower_qvr_with_companions",

@@ -59,7 +59,9 @@ def test_rsa_program_log_joint_is_unchanged_by_the_split() -> None:
     data = {"listener_choice": 0, "heard_some": [True]}
     sites = {"raw_alpha": 0.0}
     whole = invoke_entry(single.qiec, "lexical_uncertainty_rsa", data=data, sites=sites)
-    layered = invoke_entry(split.qiec, "lexical_uncertainty_rsa", data=data, sites=sites)
+    layered = invoke_entry(
+        split.qiec, "lexical_uncertainty_rsa", data=data, sites=sites
+    )
     assert whole.log_joint is not None and layered.log_joint is not None
     assert float(layered.log_joint) == float(whole.log_joint)
     assert layered.value.tolist() == whole.value.tolist()
@@ -79,7 +81,9 @@ def test_rsa_modules_export_only_their_layers() -> None:
 
 def _split_ccg(root: Path) -> Path:
     body = "\n".join(
-        line for line in CCG.read_text(encoding="utf-8").splitlines() if not line.startswith("#")
+        line
+        for line in CCG.read_text(encoding="utf-8").splitlines()
+        if not line.startswith("#")
     )
     grammar, program = body.split("program score_sentence", 1)
     (root / "grammars").mkdir()

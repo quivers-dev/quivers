@@ -74,7 +74,9 @@ def _fixture(source=_GRAPH):
 
 def _module(request, source=_GRAPH):
     name = request.handler_name
-    report = "(String * String * Int * Bool * Real * Bool * LogWeight[Fin 3] * Int[Fin 3])"
+    report = (
+        "(String * String * Int * Bool * Real * Bool * LogWeight[Fin 3] * Int[Fin 3])"
+    )
     program = (
         source
         + f"""

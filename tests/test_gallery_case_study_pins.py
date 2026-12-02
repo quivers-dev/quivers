@@ -116,7 +116,18 @@ def test_the_ccg_package_licenses_the_same_strings() -> None:
 
 def test_the_custom_rules_package_licenses_the_same_strings() -> None:
     """Before and after, seven three-word strings parse (the page's count)."""
-    vocabulary = ["the", "dog", "cat", "Mary", "saw", "runs", "barks", "whom", "that", "today"]
+    vocabulary = [
+        "the",
+        "dog",
+        "cat",
+        "Mary",
+        "saw",
+        "runs",
+        "barks",
+        "whom",
+        "that",
+        "today",
+    ]
     assert _grammatical(gallery_deduction("custom_rules", "AB"), vocabulary, 3) == 7
 
 
@@ -223,7 +234,8 @@ def test_the_semantic_parser_counts_the_same_derivations() -> None:
     reads.
     """
     system = gallery_deduction(
-        "bayesian_semantics_case_study", "bayesian_semantics_case_study.grammar:SemanticParser"
+        "bayesian_semantics_case_study",
+        "bayesian_semantics_case_study.grammar:SemanticParser",
     )
     sentences = [
         ["linguist", "predicts"],
@@ -231,6 +243,7 @@ def test_the_semantic_parser_counts_the_same_derivations() -> None:
         ["every", "linguist", "surprises", "model"],
     ]
     counts = [
-        round(math.exp(float(system(words).goal_weight().detach()))) for words in sentences
+        round(math.exp(float(system(words).goal_weight().detach())))
+        for words in sentences
     ]
     assert counts == [6, 45, 378]

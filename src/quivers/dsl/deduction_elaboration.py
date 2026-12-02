@@ -7309,7 +7309,9 @@ class _Context:
             return self.bind(
                 "free",
                 REAL,
-                self.parameter(names[position], *path, *((position,) if position else ())),
+                self.parameter(
+                    names[position], *path, *((position,) if position else ())
+                ),
                 lambda free: read(
                     position + 1,
                     Var(local=free)
@@ -7320,7 +7322,9 @@ class _Context:
 
         return read(0, None)
 
-    def production_parameters(self, production: Production) -> tuple[ParameterName, ...]:
+    def production_parameters(
+        self, production: Production
+    ) -> tuple[ParameterName, ...]:
         """The ``Param`` names a production's free log-weight sums.
 
         Parameters
@@ -7338,7 +7342,9 @@ class _Context:
         system = self.system
         if production.kind == "rule":
             rule = next(
-                rule for rule in system.rules if rule.presented.index == production.index
+                rule
+                for rule in system.rules
+                if rule.presented.index == production.index
             )
             source = rule.source.weight_source
             if source is not None and source.deduction:

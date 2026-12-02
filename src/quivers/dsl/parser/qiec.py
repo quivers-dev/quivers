@@ -1835,9 +1835,7 @@ def _walk_pattern(t: _Tree, vid: str) -> QiecPattern:
 def _walk_request(t: _Tree, vid: str) -> QiecEffectRequest:
     line, col = t.line_col(vid)
     try:
-        instance, operation = split_request_target(
-            t, _required_field(t, vid, "target")
-        )
+        instance, operation = split_request_target(t, _required_field(t, vid, "target"))
     except ValueError as error:
         raise ParseError(f"line {line}, col {col}: {error}") from error
     return QiecEffectRequest(

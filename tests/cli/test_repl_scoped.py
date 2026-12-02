@@ -218,10 +218,7 @@ export p
     assert session.type_of("p::y").body == "y :: Real[Fin Row]"
     assert "y : Real[Fin Row]" in session.info("p::y").body
     assert "data y" not in session.info("p::y").body
-    assert (
-        "p(x : Real[Fin Row], y : Real[Fin Row])"
-        in session.browse("p").body
-    )
+    assert "p(x : Real[Fin Row], y : Real[Fin Row])" in session.browse("p").body
 
 
 def test_static_and_runtime_program_parameters_render_separate_telescopes():

@@ -127,9 +127,7 @@ def _finite_inventory() -> None:
 
 def _real_membership() -> object:
     return load_source(
-        INVENTORY_SOURCE.replace(
-            "membership : Bool[Fin n]", "membership : Real[Fin n]"
-        )
+        INVENTORY_SOURCE.replace("membership : Bool[Fin n]", "membership : Real[Fin n]")
     )
 
 

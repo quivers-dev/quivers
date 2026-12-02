@@ -128,9 +128,7 @@ def test_missing_row_condition_or_varying_scalar_fails_before_posterior_draws(
 ):
     source = (
         SOURCE.replace("program regression(", "program regression(alpha:Real, ")
-        .replace(
-            "y : Real[Fin Row]", "y : Real[Fin Row], z:Real[Fin Row]"
-        )
+        .replace("y : Real[Fin Row]", "y : Real[Fin Row], z:Real[Fin Row]")
         .replace("b * x", "b * x + z + alpha")
     )
     bound = Model(source).bind(
@@ -203,9 +201,7 @@ export p
 def test_upstream_observed_dependency_remains_conditioned_and_raw_scores_unchanged():
     source = SOURCE.replace(
         "    return b", "    observe z:Row <- Normal(loc=y,scale=1.0)\n    return b"
-    ).replace(
-        "y : Real[Fin Row]", "y : Real[Fin Row],z:Real[Fin Row]"
-    )
+    ).replace("y : Real[Fin Row]", "y : Real[Fin Row],z:Real[Fin Row]")
     data = {
         "x": torch.tensor([1.0, 2.0, 3.0]),
         "y": torch.tensor([10.0, 20.0, 30.0]),
@@ -396,9 +392,7 @@ export p
 def test_selected_source_response_accepts_explicit_upstream_observation_conditions():
     source = SOURCE.replace(
         "    return b", "    observe z : Row <- Normal(loc=y,scale=1.0)\n    return b"
-    ).replace(
-        "y : Real[Fin Row]", "y : Real[Fin Row],z : Real[Fin Row]"
-    )
+    ).replace("y : Real[Fin Row]", "y : Real[Fin Row],z : Real[Fin Row]")
     bound = Model(source).bind(
         {"x": torch.ones(3), "y": torch.zeros(3), "z": torch.zeros(3)}
     )

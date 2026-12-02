@@ -98,9 +98,7 @@ def test_missing_and_extra_inputs_fail():
 
 
 def test_implicit_data_uses_same_schema_without_separate_name_list():
-    model = Model(
-        SOURCE.replace("(x : Real[Fin Row], y : Real[Fin Row])", "")
-    )
+    model = Model(SOURCE.replace("(x : Real[Fin Row], y : Real[Fin Row])", ""))
     bound = model.bind({"x": torch.ones(3), "y": torch.zeros(3)})
     assert set(bound.schema.types) == {"x", "y"}
     assert bound.schema.observations == ("y",)

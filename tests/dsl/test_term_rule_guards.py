@@ -216,9 +216,7 @@ def test_same_shape_type_from_another_deduction_is_not_a_guard_argument():
     )
     start, stop = source.index("define select"), source.index("define read_mass")
     source = (
-        source[:start]
-        + source[start:stop].replace("Forms.", "Other.")
-        + source[stop:]
+        source[:start] + source[start:stop].replace("Forms.", "Other.") + source[stop:]
     )
     with pytest.raises(QiecDiagnosticError, match="own deduction's Item type"):
         load_source(source + "\nexport scalar\n")

@@ -1287,9 +1287,7 @@ def run_deduction(
     if not any(item.name == entry_name for item in module.computations):
         raise KeyError(f"module {module.module!r} has no deduction {name!r}")
     computation = next(
-        item
-        for item in module.computations
-        if item.name == member_name(name, "run")
+        item for item in module.computations if item.name == member_name(name, "run")
     )
     takes_tokens = len(computation.parameters) == 1
     if takes_tokens and (tokens is None or axioms is not None):

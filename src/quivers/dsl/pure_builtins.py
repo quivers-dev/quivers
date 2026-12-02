@@ -462,8 +462,10 @@ EAGER_BUILTINS: Mapping[str, Callable] = {
     "slice": lambda a, start, length: a[..., int(start) : int(start) + int(length)],
     "string": lambda a: str(int(a)),
     "string_hash": string_hash_value,
-    "string_compare": lambda a, b: (a.encode("utf-8") > b.encode("utf-8"))
-    - (a.encode("utf-8") < b.encode("utf-8")),
+    "string_compare": lambda a, b: (
+        (a.encode("utf-8") > b.encode("utf-8"))
+        - (a.encode("utf-8") < b.encode("utf-8"))
+    ),
 }
 
 #: Operator and operand type to the primitive that implements it.

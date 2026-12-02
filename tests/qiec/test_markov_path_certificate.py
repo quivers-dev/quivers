@@ -75,8 +75,7 @@ def _fixture(dtype=torch.float64):
 
 def _module(request):
     report = (
-        "(String * String * Bool * Real * String[Fin 4, Fin 2] "
-        "* Bool * Int[Fin 3])"
+        "(String * String * Bool * Real * String[Fin 4, Fin 2] * Bool * Int[Fin 3])"
     )
     name = request.handler_name
     source = (

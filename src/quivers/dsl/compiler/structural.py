@@ -731,8 +731,7 @@ class _StructuralMixin:
                 domain = sig.constructors[op].domain
             else:
                 raise CompileError(
-                    f"encoder {decl.name!r}: op {op!r} is not in syntax "
-                    f"{sig.name!r}",
+                    f"encoder {decl.name!r}: op {op!r} is not in syntax {sig.name!r}",
                     rule.line,
                     rule.col,
                 )

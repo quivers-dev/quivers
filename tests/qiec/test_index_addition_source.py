@@ -101,9 +101,7 @@ export sums
     assert bound.schema.describe()["x"]["type"] == "Real[Fin 5]"
     assert bound.schema.describe()["z"]["type"] == "Real[Fin 8]"
     # One shape alone cannot identify two unrelated extents.
-    ambiguous = source.replace(
-        "    z : Real[Fin nat_add(n, nat_add(m, m))],\n", ""
-    )
+    ambiguous = source.replace("    z : Real[Fin nat_add(n, nat_add(m, m))],\n", "")
     with pytest.raises(
         (CompileError, ValueError), match="extent|specializ|static|infer"
     ):

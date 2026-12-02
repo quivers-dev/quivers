@@ -63,9 +63,9 @@ def test_equal_closed_extents_do_not_align_grid_columns_or_replace_globals():
 
 
 def test_multi_axis_headers_keep_each_named_closed_axis_in_authored_order():
-    source = SOURCE.replace(
-        "x:Real[Fin Row]", "x:Real[Fin Other, Fin Row]"
-    ).replace("let mu=b*x+shift", "let mu=shift")
+    source = SOURCE.replace("x:Real[Fin Row]", "x:Real[Fin Other, Fin Row]").replace(
+        "let mu=b*x+shift", "let mu=shift"
+    )
     entry = lower_qvr_to_qiec(parse(source)).entries[0]
     assert next(p for p in entry.parameters if p.name == "x").axes == ("Other", "Row")
 

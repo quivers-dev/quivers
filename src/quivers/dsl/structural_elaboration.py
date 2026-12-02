@@ -107,9 +107,7 @@ class _StructuralSignature(QiecModel):
         The checked theory of its equations, if it declares any.
     """
 
-    declaration: surface.SyntaxDecl = dx.field(
-        opaque=True, extras=OPAQUE_BY_IDENTITY
-    )
+    declaration: surface.SyntaxDecl = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     root: str
     families: SignatureFamilies | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE

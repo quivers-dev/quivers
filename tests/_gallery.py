@@ -139,7 +139,9 @@ def program_deductions(program: Program) -> dict[str, DeductionSystem]:
     systems: dict[str, DeductionSystem] = {}
     for name, system in members.items():
         if not isinstance(name, str) or not isinstance(system, DeductionSystem):
-            raise TypeError(f"the program's deduction {name!r} is not a DeductionSystem")
+            raise TypeError(
+                f"the program's deduction {name!r} is not a DeductionSystem"
+            )
         systems[name] = system
     return systems
 
