@@ -288,7 +288,7 @@ arrow without `ArrowApply` has no monad counterpart.
 
 ## Worked example: scope-taking via Continuation
 
-The gallery grammar `docs/examples/source/quantifier_scope.qvr` derives quantifier
+The gallery grammar `docs/examples/source/quantifier_scope/quantifier_scope.qvr` derives quantifier
 scope with categories of continuations [@bumford2026effect]. Its rules write
 categories in Steedman notation, with the result leftmost: `Fwd(A, B)` is `A/B`,
 which takes a `B` on its right to give `A`, and `Bwd(A, B)` is `A\B`, which takes a

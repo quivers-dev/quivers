@@ -38,6 +38,7 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.constraints import check_constraints
 from quivers.dsl.pygments_lexer import QvrLexer
+from tests._gallery import gallery_root
 
 
 # ---------------------------------------------------------------------------
@@ -313,12 +314,12 @@ class TestPygmentsLexer:
 
     def test_full_example_round_trips(self):
         """Tokenise a full categorial-effects example and assert no Errors."""
-        repo = Path(__file__).resolve().parents[1]
-        ex = repo / "docs" / "examples" / "source" / "quantifier_scope.qvr"
+        root = gallery_root("quantifier_scope")
         lex = QvrLexer()
-        tokens = list(lex.get_tokens_unprocessed(ex.read_text()))
-        for _, tok, value in tokens:
-            assert tok is not Error, f"Error token at value={value!r}"
+        for source in sorted(root.parent.rglob("*.qvr")):
+            tokens = lex.get_tokens_unprocessed(source.read_text())
+            for _, token, value in tokens:
+                assert token is not Error, f"{source.name}: Error token at {value!r}"
 
 
 # ---------------------------------------------------------------------------

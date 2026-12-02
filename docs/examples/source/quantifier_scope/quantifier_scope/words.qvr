@@ -1,0 +1,23 @@
+# The lexicon: determiners map a noun to a Cont(NP) computation, and
+# every other word is a pure constant. Relations are curried object
+# first, so admire y x says that x admires y.
+
+import std.grammar.ccg.semantics as M
+import quantifier_scope.continuations (Continuations)
+
+#! The fragment's words.
+export lexicon Words for Continuations
+    atoms every_q, some_q, linguist_p, model_p, sleep_p, admire_p, kim, lee
+    "every" : Fwd(Cont(NP), N) = every_q #[learnable]
+    "some" : Fwd(Cont(NP), N) = some_q #[learnable]
+    "linguist" : N = linguist_p #[learnable]
+    "model" : N = model_p #[learnable]
+    "sleeps" : Bwd(S, NP) = sleep_p #[learnable]
+    "admires" : Fwd(Bwd(S, NP), NP) = admire_p #[learnable]
+    "Kim" : NP = kim #[learnable]
+    "Lee" : NP = lee #[learnable]
+
+#! The clauses quoting the words' meanings as `M.Atom` constants.
+export meta define word_constants : Seq[MorphClause] !{} =
+    let clauses <- M.atoms("Words", SeqCons("every_q", SeqCons("some_q", SeqCons("linguist_p", SeqCons("model_p", SeqCons("sleep_p", SeqCons("admire_p", SeqCons("kim", SeqCons("lee", SeqNil)))))))))
+    return clauses

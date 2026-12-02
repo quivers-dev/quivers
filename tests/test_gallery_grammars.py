@@ -19,13 +19,14 @@ against the compiled deduction rather than against its weights:
 from __future__ import annotations
 
 import itertools
-import re
 
 import pytest
 import torch
 
 from quivers._values import HeldValue
 from quivers.dsl import load, loads
+from quivers.dsl.compiler import deductions as deduction_compiler
+from quivers.program import Program
 from quivers.qiec.program_runtime import run_deduction
 from quivers.stochastic.agenda import DeductionSystem, Wildcard
 from tests._gallery import gallery_deduction, gallery_root, program_deductions
@@ -305,80 +306,28 @@ def test_cross_serial_description_parses_at_page_length() -> None:
     assert all(bool(torch.isfinite(system(list(s)).goal_weight())) for s in sentences)
 
 
-def _show(encoded: str) -> str:
-    """Render an agenda parameter's encoded category as the checked search shows it.
-
-    The agenda names a rule weight after its bindings, each category
-    spelled ``TS<head>_<argument>..._E`` with a string atom spelled
-    ``S<text>E`` (``_`` doubled inside it); the checked search keys the
-    same weight by ``show`` of each category, ``Head(argument, ...)``,
-    with an atom shown as its text.
-
-    Parameters
-    ----------
-    encoded : str
-        One binding's encoded category.
-
-    Returns
-    -------
-    str
-        The category as ``show`` renders it.
-    """
-
-    def parse(index: int) -> tuple[str, int]:
-        assert encoded.startswith("TS", index)
-        index += 2
-        head = re.match(r"[A-Za-z]+", encoded[index:])
-        assert head is not None
-        index += len(head.group(0))
-        arguments: list[str] = []
-        while encoded[index] == "_":
-            index += 1
-            if encoded.startswith("TS", index):
-                argument, index = parse(index)
-            else:
-                assert encoded[index] == "S"
-                end = encoded.index("E", index)
-                argument, index = encoded[index + 1 : end].replace("__", "_"), end
-            arguments.append(argument)
-        assert encoded[index] == "E"
-        if head.group(0) == "atom":
-            return arguments[0], index + 1
-        return f"{head.group(0)}({','.join(arguments)})", index + 1
-
-    shown, end = parse(0)
-    assert end == len(encoded)
-    return shown
-
-
-def _checked_key(deduction: str, parameter: str) -> str:
-    """The checked search's key for one agenda parameter.
-
-    Parameters
-    ----------
-    deduction : str
-        The deduction's name.
-    parameter : str
-        The agenda's parameter name.
-
-    Returns
-    -------
-    str
-        ``<deduction>.lex.<i>`` for a lexicon weight, and
-        ``<deduction>.rule.<rule>:<bindings>`` for a rule weight, the
-        non-position bindings sorted by variable and joined by ``|``.
-    """
+def _checked_key(
+    program: Program,
+    deduction: str,
+    parameter: str,
+    recorded: dict[str, dict[str, object]],
+) -> str:
+    """Read an agenda parameter's bindings as the checked search renders them."""
     if parameter.startswith("_axiom_module."):
         index = parameter.removeprefix("_axiom_module.lex_weight_")
         return f"{deduction}.lex.{index}"
-    _, rule, bindings = parameter.split(".")
-    name = rule.removeprefix("rule_")
-    if bindings == "BASE":
-        return f"{deduction}.rule.{name}:"
-    pairs = re.findall(r"([A-Z])_(TS.*?E)(?=_[A-Z]_TS|$)", bindings)
-    return f"{deduction}.rule.{name}:" + "|".join(
-        _show(encoded) for _, encoded in sorted(pairs)
-    )
+    prefix = "_rule_module.rule_"
+    assert parameter.startswith(prefix), parameter
+    name, bindings = parameter.removeprefix(prefix).rsplit(".", 1)
+    parts: list[str] = []
+    if bindings != "BASE":
+        for _, value in sorted(recorded[bindings].items()):
+            assert isinstance(value, tuple), value
+            item = program.chart_item(deduction, value)
+            spelling = program.run(f"{deduction}.show", item).value
+            assert isinstance(spelling, str)
+            parts.append(spelling)
+    return f"{deduction}.rule.{name}:" + "|".join(parts)
 
 
 @pytest.mark.parametrize(
@@ -391,7 +340,7 @@ def _checked_key(deduction: str, parameter: str) -> str:
     ],
 )
 def test_the_agenda_and_the_checked_search_agree(
-    stem: str, name: str, sentence: str
+    stem: str, name: str, sentence: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every learnable weight the sentence's chart reads is set to a
     distinct value on the agenda and passed under its checked key; the
@@ -403,6 +352,15 @@ def test_the_agenda_and_the_checked_search_agree(
     module = program.qiec
     assert module is not None, f"{stem} has no checked core"
     tokens = sentence.split()
+    encode = deduction_compiler._bindings_key
+    recorded: dict[str, dict[str, object]] = {}
+
+    def record(bindings: dict[str, object]) -> str:
+        key = encode(bindings)
+        assert recorded.setdefault(key, bindings) == bindings
+        return key
+
+    monkeypatch.setattr(deduction_compiler, "_bindings_key", record)
     system(tokens)
     generator = torch.Generator().manual_seed(7)
     values: dict[str, float] = {}
@@ -410,7 +368,7 @@ def test_the_agenda_and_the_checked_search_agree(
         for parameter_name, parameter in system.named_parameters():
             value = float(torch.randn((), generator=generator)) * 0.7
             parameter.fill_(value)
-            values[_checked_key(name, parameter_name)] = value
+            values[_checked_key(program, name, parameter_name, recorded)] = value
     assert any(".rule." in key for key in values)
     agenda = float(system(tokens).goal_weight().detach())
     checked = run_deduction(module, name, tokens=tokens, parameters=values).weight

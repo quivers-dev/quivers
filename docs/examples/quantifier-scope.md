@@ -6,90 +6,28 @@
 
 ## QVR source
 
+The manifest exposes the root module.
+
+```toml
+--8<-- "docs/examples/source/quantifier_scope/qvr.toml"
+```
+
+The continuations module adds the fragment's categories and the rules that combine quantified subjects and objects. These rules build terms in the continuation monad.
+
 ```qvr
-import std.semiring
+--8<-- "docs/examples/source/quantifier_scope/quantifier_scope/continuations.qvr"
+```
 
-# Quantifier Scope from Evaluation Order in the Continuation Monad
-#
-# A generalised quantifier has type (e -> t) -> t, which is Cont(e),
-# the continuation monad Cont(A) = (A -> t) -> t at A = e. A
-# determiner maps a noun, of type e -> t, to such a computation, so
-# "every" has type (e -> t) -> Cont(e). Composing a clause whose
-# subject and object both denote Cont(e) computations needs the
-# monad's applicative structure, and that structure has two lawful
-# evaluation orders. Evaluating the subject first gives surface scope;
-# evaluating the object first gives inverse scope (Barker 2002;
-# Shan and Barker 2006). The ambiguity is thus a choice between two
-# derivations, not between two lexical entries.
-#
-# Chart items are span(I, J, Cat, LF). Categories use the argument-
-# under convention (Fwd(A, B) = A/B, Bwd(B, A) = B\A) and Cont(A)
-# marks a span that denotes a Cont(A) computation. The deduction
-# runtime substitutes into rule conclusions and never beta-reduces,
-# so every rule builds its logical form directly in beta-normal form:
-#
-#   fwd_app  : A/B : F,  B : X           |- A : F(X)
-#   bwd_app  : B : X,    B\A : F         |- A : F(X)
-#   map_obj  : A/B : F,  Cont(B) : G     |- Cont(A) : Fmap(F, G)
-#   lower_s  : Cont(B) : G,  B\S : F     |- S : G(F)
-#   lower_o  : B : X,  Cont(B\S) : Fmap(F, G)
-#                                        |- S : G(\y. F(y)(X))
-#   surface  : Cont(B) : H,  Cont(B\S) : Fmap(F, G)
-#                                        |- S : H(\x. G(\y. F(y)(x)))
-#   inverse  : Cont(B) : H,  Cont(B\S) : Fmap(F, G)
-#                                        |- S : G(\y. H(\x. F(y)(x)))
-#
-# Fmap(F, G) is the normal form of map F G = \k. G(\y. k(F(y))): the
-# pure function F mapped over the object's computation G. lower_s and
-# lower_o are map followed by lowering (running the computation with
-# the identity continuation). surface and inverse are the two
-# applicative applications, left-to-right and right-to-left, followed
-# by lowering. A sentence with one quantifier has one derivation and
-# one reading; a transitive sentence with two has exactly two.
-#
-# The determiners denote GQ constants: App(App(every_q, P), Q) is
-# every(P)(Q), true when every P is a Q, and some_q likewise. Relations
-# are curried object first, App(App(admire_p, y), x) for "x admires y".
-# A rule's conclusion may not introduce a fresh name, so the clause
-# rules bind the reserved names x (subject) and y (object), declared
-# as atoms. Every term substituted under those binders is a closed
-# constant term from the lexicon, so no capture can occur.
+The lexicon module states the categories and meanings of the words.
 
-object Term : FinSet 16
+```qvr
+--8<-- "docs/examples/source/quantifier_scope/quantifier_scope/words.qvr"
+```
 
-object LogWeight : Real 1
+The root module extends [the semantic layer of categorial grammar](../reference/stdlib/grammar/ccg/semantics.qvr.md) to apply functors and quote chart items. It exports a program that scores sentences and a computation that normalizes their readings.
 
-deduction QScope[S = std.semiring.LogProb] : Term -> Term [start=S, depth=4]
-    atoms S, NP, N, Fwd, Bwd, Cont, span, App, Var, Lam, Fmap, x, y, every_q, some_q, linguist_p, model_p, sleep_p, admire_p, kim, lee
-    rule fwd_app : span(I, K, Fwd(A, B), F), span(K, J, B, X) |- span(I, J, A, App(F, X)) #[learnable]
-    rule bwd_app : span(I, K, B, X), span(K, J, Bwd(B, A), F) |- span(I, J, A, App(F, X)) #[learnable]
-    rule map_obj : span(I, K, Fwd(A, B), F), span(K, J, Cont(B), G) |- span(I, J, Cont(A), Fmap(F, G)) #[learnable]
-    rule lower_s : span(I, K, Cont(B), G), span(K, J, Bwd(B, S), F) |- span(I, J, S, App(G, F)) #[learnable]
-    rule lower_o : span(I, K, B, X), span(K, J, Cont(Bwd(B, S)), Fmap(F, G)) |- span(I, J, S, App(G, Lam(y, App(App(F, Var(y)), X)))) #[learnable]
-    rule surface : span(I, K, Cont(B), H), span(K, J, Cont(Bwd(B, S)), Fmap(F, G)) |- span(I, J, S, App(H, Lam(x, App(G, Lam(y, App(App(F, Var(y)), Var(x))))))) #[learnable]
-    rule inverse : span(I, K, Cont(B), H), span(K, J, Cont(Bwd(B, S)), Fmap(F, G)) |- span(I, J, S, App(G, Lam(y, App(H, Lam(x, App(App(F, Var(y)), Var(x))))))) #[learnable]
-    lexicon
-        "every"    : Fwd(Cont(NP), N)    = every_q    #[learnable]
-        "some"     : Fwd(Cont(NP), N)    = some_q     #[learnable]
-        "linguist" : N                   = linguist_p #[learnable]
-        "model"    : N                   = model_p    #[learnable]
-        "sleeps"   : Bwd(NP, S)          = sleep_p    #[learnable]
-        "admires"  : Fwd(Bwd(NP, S), NP) = admire_p   #[learnable]
-        "Kim"      : NP                  = kim        #[learnable]
-        "Lee"      : NP                  = lee        #[learnable]
-
-# The program scores a sentence by the chart's goal weight: the log-sum
-# over every derivation of S, and thus over both scope readings of a
-# doubly quantified sentence, of the learnable log-weights each
-# derivation uses. Its value is one real number, so the codomain is
-# LogWeight : Real 1. The token sequence enters as the data parameter
-# ``sentence``.
-program fit_scope : Term -> LogWeight
-    let chart = parse(QScope, sentence)
-    score log_Z = chart.goal_weight()
-    return log_Z
-
-export fit_scope
+```qvr
+--8<-- "docs/examples/source/quantifier_scope/quantifier_scope.qvr"
 ```
 
 ## Understanding the model
@@ -100,22 +38,21 @@ When only one constituent is a computation, composition is the monad's map: appl
 
 ## Walkthrough
 
-The deduction runtime builds a rule's conclusion by substitution and never beta-reduces (the [Montague NLI example](montague-nli.md#why-the-sentence-lf-is-built-in-normal-form) explains why). Each rule thus states the beta-normal form of its result directly, and each corresponds to one piece of the monadic structure:
+The application rules build an application of the functor's meaning to its argument's meaning. The determiners use this rule to combine with a noun and produce a `Cont(NP)` computation. The scope rules perform the following operations.
 
-| Rule | Premises and conclusion | Monadic reading |
-|---|---|---|
-| `fwd_app`, `bwd_app` | `A/B : F, B : X \|- A : F(X)` and its mirror image | ordinary application of pure values. The determiner applied to its noun yields `Cont(NP)` |
-| `map_obj` | `A/B : F, Cont(B) : G \|- Cont(A) : Fmap(F, G)` | map: `Fmap(F, G)` is the normal form of $\lambda k.\, G(\lambda y.\, k(F\,y))$ |
-| `lower_s` | `Cont(B) : G, B\S : F \|- S : G(F)` | map then lower, with the computation as subject |
-| `lower_o` | `B : X, Cont(B\S) : Fmap(F, G) \|- S : G(λy. F(y)(X))` | map then lower, with the computation inside the verb phrase |
-| `surface` | `Cont(B) : H, Cont(B\S) : Fmap(F, G) \|- S : H(λx. G(λy. F(y)(x)))` | left-to-right applicative application, then lower |
-| `inverse` | `Cont(B) : H, Cont(B\S) : Fmap(F, G) \|- S : G(λy. H(λx. F(y)(x)))` | right-to-left applicative application, then lower |
+| Rule | Operation |
+|---|---|
+| `map_obj` | Map the verb meaning $F$ over an object computation $G$, giving $\lambda k.\,G(\lambda y.\,k(F(y)))$. |
+| `lower_s` | Pass a pure verb phrase meaning $F$ to a quantified subject $G$, giving $G(F)$. |
+| `lower_o` | Apply the verb phrase computation to a pure subject meaning and lower the result. |
+| `surface` | Sequence the subject computation before the verb phrase computation and lower the result. |
+| `inverse` | Sequence the verb phrase computation before the subject computation and lower the result. |
 
-To check the last two rows, write the subject computation as $s$ and the verb phrase computation as $f = \lambda k.\, G(\lambda y.\, k(F\,y))$. Left-to-right application is $\lambda k.\, s(\lambda x.\, f(\lambda g.\, k(g\,x)))$, which reduces to $\lambda k.\, H(\lambda x.\, G(\lambda y.\, k(F\,y\,x)))$. Lowering with $k = \mathrm{id}$ gives the `surface` conclusion. Right-to-left application is $\lambda k.\, f(\lambda g.\, s(\lambda x.\, k(g\,x)))$, which lowers to the `inverse` conclusion.
+Write the subject computation as $H$ and the verb phrase computation as $\lambda k.\,G(\lambda y.\,k(F(y)))$. In the surface rule, lowering with the identity continuation reduces the clause meaning to $H(\lambda x.\,G(\lambda y.\,F(y)(x)))$. In the inverse rule it reduces the clause meaning to $G(\lambda y.\,H(\lambda x.\,F(y)(x)))$. The chart keeps the derivations and their unreduced meanings. The exported `reading` computation quotes each item and computes its normal form.
 
-There is no explicit unit rule. The applicative law $\mathrm{pure}\,f \circledast x = \mathrm{map}\,f\,x$ means that lifting a pure verb phrase with a unit rule and then applying would rederive exactly what `lower_s` derives, so the chart would hold two derivations of one reading and double its weight. The fragment keeps only the map form, and the Try-it checks with the Counting [semiring](https://ncatlab.org/nlab/show/rig) that every reading has exactly one derivation. A sentence with one quantifier thus has one reading, and a sentence with two has exactly two.
+An explicit rule for the applicative unit would add a second derivation of the reading that `lower_s` already derives, since $\mathrm{pure}\,f \circledast x = \mathrm{map}\,f\,x$. The Counting semiring check below verifies that each reading has one derivation. The `depth=4` bound admits every category the lexicon uses.
 
-Categories use Lambek notation [@lambek1958mathematics], as in the [type-logical example](type-logical.md): `Fwd(A, B)` is `A/B` and `Bwd(B, A)` is `B\A`. Logical forms use the determiner constants `every_q` and `some_q` applied to a restrictor and a scope, and curried relations with the object first, so `App(App(admire_p, y), x)` says that `x` admires `y`. A rule conclusion cannot mint a fresh variable, so the two clause rules bind the reserved names `x` and `y`, declared as atoms. Every term substituted under those binders is a closed constant from the lexicon, so no capture can occur, and the Try-it checks that both readings are closed. No rule closes a cycle and the `depth=4` bound admits every category the lexicon needs.
+Categories are written result first. For instance, `Fwd(A, B)` is $A/B$, and `Bwd(A, B)` is $B\backslash A$. The determiner constants `every_q` and `some_q` take a restrictor and a scope, while the relation `admire_p` takes the object before the subject. A rule conclusion introduces bound variables with `Lam`, and those occurrences are represented by de Bruijn indices when the item is quoted.
 
 `fit_scope` parses the data parameter `sentence` and scores the chart's goal weight, which for a doubly quantified sentence is the log-sum over both readings. That is the unnormalized string weight with the reading summed out. The judgment model below reads the per-reading weights from the same chart.
 
@@ -123,28 +60,48 @@ Categories use Lambek notation [@lambek1958mathematics], as in the [type-logical
 
 ### Check the logical forms of the readings
 
-The first block reads the logical forms of the full-sentence `S` items and checks them against hand-built terms: the two readings for the doubly quantified sentence and a single reading for each sentence with at most one quantifier. Both readings are in beta-normal form and closed.
+The first block normalizes the full-sentence readings and compares them to independently constructed terms. The two doubly quantified sentences each have two distinct readings, and the other four sentences have one reading each. The closed terms use de Bruijn indices, so index zero refers to the innermost binder.
 
 ```python
 import itertools
+import math
 import re
+from pathlib import Path
 
 import torch
 from quivers.dsl import load, loads
+from quivers.qiec.structural_runtime import host_result
+from quivers.structural import Term
 
-SOURCE = "docs/examples/source/quantifier_scope.qvr"
-ded = load(SOURCE).deductions["QScope"]
+PACKAGE = Path("docs/examples/source/quantifier_scope")
+SOURCE = PACKAGE / "quantifier_scope.qvr"
+program = load(SOURCE)
+ded = program.deductions["QScope"]
 
-# Logical-form constructors, mirroring the runtime's term encoding.
-const = lambda name: ("atom", name)
+const = lambda name: ("Const", name, ("Unknown", name))
 app = lambda f, a: ("App", f, a)
-lam = lambda v, body: ("Lam", const(v), body)
-var = lambda v: ("Var", const(v))
+lam = lambda body: ("Lam", body)
+var = lambda index: ("BoundVar", index)
+
+
+def local_names(term):
+    """A structural term with the standard library prefix removed."""
+    return (
+        term.op.removeprefix("std.syntax.lambda:"),
+        *(local_names(arg) if isinstance(arg, Term) else arg for arg in term.args),
+    )
+
+
+def normal_reading(item):
+    value = program.chart_item("QScope", item)
+    result = program.run("reading", value).value
+    (term,) = result.fields
+    return local_names(host_result(program.qiec, program, term))
 
 
 def readings(sentence):
-    """The logical forms of the S items spanning the whole sentence."""
-    return [item[4] for item, _ in ded(sentence.split()).goal_items]
+    chart = ded(sentence.split())
+    return [normal_reading(item) for item, _ in chart.goal_items]
 
 
 every_linguist = app(const("every_q"), const("linguist_p"))
@@ -152,74 +109,85 @@ some_model = app(const("some_q"), const("model_p"))
 admires = lambda obj, subj: app(app(const("admire_p"), obj), subj)
 
 # forall x. linguist(x) -> exists y. model(y) & admire(x, y)
-SURFACE = app(every_linguist, lam("x", app(some_model, lam("y", admires(var("y"), var("x"))))))
+SURFACE = app(every_linguist, lam(app(some_model, lam(admires(var(0), var(1))))))
 # exists y. model(y) & forall x. linguist(x) -> admire(x, y)
-INVERSE = app(some_model, lam("y", app(every_linguist, lam("x", admires(var("y"), var("x"))))))
+INVERSE = app(some_model, lam(app(every_linguist, lam(admires(var(1), var(0))))))
 
-two = readings("every linguist admires some model")
-assert len(two) == 2 and set(two) == {SURFACE, INVERSE}
-for sentence, expected in [
-    ("every linguist sleeps", app(every_linguist, const("sleep_p"))),
-    ("every linguist admires Lee", app(every_linguist, app(const("admire_p"), const("lee")))),
-    ("Kim admires some model", app(some_model, lam("y", admires(var("y"), const("kim"))))),
-    ("Kim admires Lee", admires(const("lee"), const("kim"))),
-]:
-    assert readings(sentence) == [expected], sentence
-print("two readings for the doubly quantified sentence, one for each other sentence")
-
+CASES = {
+    "every linguist admires some model": [SURFACE, INVERSE],
+    "some model admires every linguist": [
+        app(some_model, lam(app(every_linguist, lam(admires(var(0), var(1)))))),
+        app(every_linguist, lam(app(some_model, lam(admires(var(1), var(0)))))),
+    ],
+    "every linguist sleeps": [app(every_linguist, const("sleep_p"))],
+    "every linguist admires Lee": [
+        app(every_linguist, app(const("admire_p"), const("lee"))),
+    ],
+    "Kim admires some model": [app(some_model, lam(admires(var(0), const("kim"))))],
+    "Kim admires Lee": [admires(const("lee"), const("kim"))],
+}
 
 def no_redex(term):
-    """True when no App node has a Lam in function position."""
     if term[0] == "App":
         return term[1][0] != "Lam" and no_redex(term[1]) and no_redex(term[2])
     if term[0] == "Lam":
-        return no_redex(term[2])
+        return no_redex(term[1])
     return True
 
 
-def free_vars(term, bound=frozenset()):
-    if term[0] == "Var":
-        return set() if term[1] in bound else {term[1]}
+def closed(term, depth=0):
+    if term[0] == "BoundVar":
+        return 0 <= term[1] < depth
     if term[0] == "Lam":
-        return free_vars(term[2], bound | {term[1]})
+        return closed(term[1], depth + 1)
     if term[0] == "App":
-        return free_vars(term[1], bound) | free_vars(term[2], bound)
-    return set()
+        return closed(term[1], depth) and closed(term[2], depth)
+    return True
 
 
-for lf in two:
-    assert no_redex(lf) and not free_vars(lf)
+for sentence, expected in CASES.items():
+    chart = ded(sentence.split())
+    found = [normal_reading(item) for item, _ in chart.goal_items]
+    assert len(found) == len(expected) and set(found) == set(expected), sentence
+    goal = float(chart.goal_weight().detach())
+    assert math.isclose(goal, math.log(len(expected)), abs_tol=1e-7), sentence
+    assert all(no_redex(term) and closed(term) for term in found)
 ```
 
 The second block counts derivations in the Counting semiring and interprets the readings model-theoretically. Over every admiration relation between two linguists and two models, the inverse reading entails the surface reading and some relations make the surface reading true and the inverse reading false, as the logic requires.
 
 ```python
-# Count derivations with every weight at the semiring's one: each
-# reading must have exactly one, so no reading's weight is inflated by
-# a spurious duplicate derivation.
-grammar_only = open(SOURCE).read().split("# The program scores")[0]
-unweighted = re.sub(r"\s*#\[learnable\]", "", grammar_only)
-count = loads(unweighted.replace("std.semiring.LogProb", "std.semiring.Counting")).deductions["QScope"]
-for sentence, n_readings in [
-    ("every linguist admires some model", 2),
-    ("some model admires every linguist", 2),
-    ("every linguist sleeps", 1),
-    ("Kim admires some model", 1),
-]:
+# Give every rule and entry unit weight and count each reading.
+def unweighted(path):
+    return re.sub(r"[ \t]*#\[learnable\]", "", path.read_text())
+
+
+grammar_only = unweighted(SOURCE).split("#! The grammar's contribution")[0]
+count = loads(
+    grammar_only.replace("std.semiring.LogProb", "std.semiring.Counting").replace(
+        "M.Application per instance", "M.Application"
+    ),
+    modules={
+        "quantifier_scope.continuations": unweighted(PACKAGE / "quantifier_scope/continuations.qvr"),
+        "quantifier_scope.words": unweighted(PACKAGE / "quantifier_scope/words.qvr"),
+    },
+    roots=(PACKAGE,),
+).deductions["QScope"]
+for sentence, expected in CASES.items():
     per_reading = [int(w) for _, w in count(sentence.split()).goal_items]
-    assert per_reading == [1] * n_readings, (sentence, per_reading)
+    assert per_reading == [1] * len(expected), (sentence, per_reading)
 
 
-def denote(term, model, env=None):
+
+def denote(term, model, env=()):
     """Interpret a logical form in a finite model."""
-    env = env or {}
     tag = term[0]
-    if tag == "atom":
+    if tag == "Const":
         return model[term[1]]
-    if tag == "Var":
+    if tag == "BoundVar":
         return env[term[1]]
     if tag == "Lam":
-        return lambda d: denote(term[2], model, {**env, term[1]: d})
+        return lambda individual: denote(term[1], model, (individual, *env))
     return denote(term[1], model, env)(denote(term[2], model, env))
 
 
@@ -268,10 +236,10 @@ SENTENCE = "every linguist admires some model".split()
 EPSILON = 0.1            # judgment noise: p(report the wrong truth value)
 TRUE_PREFERENCE = 0.7    # p(surface reading)
 
-items = [item for item, _ in ded(SENTENCE).goal_items]
-truth = torch.tensor([[float(denote(item[4], SCENARIOS[s])) for item in items]
+terms = readings(" ".join(SENTENCE))
+truth = torch.tensor([[float(denote(term, SCENARIOS[s])) for term in terms]
                       for s in ("A", "B")])                  # (scenario, reading)
-surface_index = [item[4] for item in items].index(SURFACE)
+surface_index = terms.index(SURFACE)
 
 
 def reading_log_probs():
@@ -283,8 +251,8 @@ def reading_log_probs():
 
 def preference_parameters():
     named = dict(ded.named_parameters())
-    surface = next(p for n, p in named.items() if n.startswith("_rule_module.rule_surface."))
-    inverse = next(p for n, p in named.items() if n.startswith("_rule_module.rule_inverse."))
+    surface = next(p for n, p in named.items() if n.startswith("_rule_module.rule_") and "surface." in n)
+    inverse = next(p for n, p in named.items() if n.startswith("_rule_module.rule_") and "inverse." in n)
     return surface, inverse
 
 
@@ -324,7 +292,7 @@ for step in range(400):
     log_marginal = torch.logsumexp(reading_log_probs() + p_y_given_r.log(), dim=1)
     (-log_marginal.sum()).backward()
     optim.step()
-fitted = float(reading_log_probs().exp()[surface_index])
+fitted = float(reading_log_probs().exp()[surface_index].detach())
 
 # Only scenario A separates the readings; its closed-form maximum
 # likelihood estimate is (mean judgment - EPSILON) / (1 - 2 EPSILON).

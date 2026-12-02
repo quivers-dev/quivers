@@ -1,0 +1,50 @@
+# Quantifier Scope from Evaluation Order in the Continuation Monad
+#
+# The grammar extends the monadic combinators of
+# quantifier_scope.continuations with std.grammar.ccg.semantics's
+# application, which applies a determiner to its noun and a verb to its
+# object, and reads its words from quantifier_scope.words. A sentence
+# with one quantifier has one derivation; a transitive sentence with two
+# has exactly two, surface and inverse, and the chart's goal weight sums
+# over them. `reading` gives an item's meaning in normal form, a term of
+# std.syntax.lambda.
+
+import std.semiring
+import std.data as D
+import std.syntax.lambda as L
+import std.grammar.ccg.semantics as M
+import quantifier_scope.continuations (Scope, continuation_categories)
+import quantifier_scope.words (Words, word_constants)
+
+object Term : FinSet 16
+
+object LogWeight : Real 1
+
+meta define scope_quote : Morph !{} =
+    let categories <- continuation_categories()
+    let words <- word_constants()
+    let clauses <- seq_append[MorphClause](categories, words)
+    return Morph(clauses)
+
+#! The grammar: the monadic combinators, application, and the words.
+deduction QScope[W = std.semiring.LogProb] : Term -> Term [start=S, depth=4] deriving (Quote[M.Sign via scope_quote])
+    extends Scope, M.Reified, M.Application per instance
+    lexicon Words
+
+#! An item's meaning in normal form: `None` for an item whose meaning
+#! has a free variable, which no item of this grammar has.
+define reading(item : QScope.Item) : D.Option[L.Lambda.Term] !{} =
+    let sign <- QScope.Item.quote(item)
+    let lf <- M.normal_meaning(sign)
+    return lf
+
+#! The grammar's contribution to a probabilistic program: the log-sum
+#! over every derivation of S, and thus over both scope readings of a
+#! doubly quantified sentence, of the learnable log-weights each uses.
+program fit_scope : Term -> LogWeight
+    let chart = parse(QScope, sentence)
+    score log_Z = chart.goal_weight()
+    return log_Z
+
+export fit_scope
+export reading
