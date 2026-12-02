@@ -50,6 +50,7 @@ from quivers.structural.patterns import (
     PatternVariable,
     UnificationProblem,
     from_term,
+    render_pattern,
 )
 from quivers.structural.rewriting import Equation
 from quivers.structural.signature import Signature, Term, TermArg, bound_var
@@ -901,7 +902,9 @@ class Normalizer:
         problem = UnificationProblem(self.signature, {})
         if not problem.unify(left_type, right_type):
             return False
-        common = _ground(problem.full(left_type))
+        common_type = problem.full(left_type)
+        _require_data(common_type, self.signature)
+        common = _ground(common_type)
         environment = tuple(
             self.reflect(_variable_at_level(level), t)
             for level, t in enumerate(context)
@@ -1288,6 +1291,36 @@ def _variable_at_level(level: int) -> Residual:
 
 OPAQUE_TYPE = "?type"
 """The constructor an unsolved type variable is read as: an opaque base type."""
+
+
+def _require_data(pattern: PatternArgument, signature: Signature) -> None:
+    """Refuse a type with an undetermined data value.
+
+    An unsolved type variable is read as an opaque base type, but a data
+    value of a type, such as the name of a base type, has no such reading.
+
+    Parameters
+    ----------
+    pattern : PatternArgument
+        The type.
+    signature : Signature
+        Its signature.
+
+    Raises
+    ------
+    NormalizationError
+        If a data position of the type holds an unsolved variable.
+    """
+    if not isinstance(pattern, PatternApplication):
+        return
+    constructor = signature.constructor(pattern.op)
+    for sort, argument in zip(constructor.domain, pattern.args, strict=True):
+        if signature.sorts[sort].kind == "data" and isinstance(argument, Metavariable):
+            raise NormalizationError(
+                f"the type {render_pattern(pattern, signature)} has an undetermined "
+                f"data value {argument.name!r} of sort {sort!r}"
+            )
+        _require_data(argument, signature)
 
 
 def _ground(pattern: PatternArgument) -> Term:

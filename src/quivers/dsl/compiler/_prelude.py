@@ -557,6 +557,7 @@ class CompileError(Exception):
     """
 
     def __init__(self, message: str, line: int = 0, col: int = 0) -> None:
+        self.message = message
         self.line = line
         self.col = col
         loc = f"line {line}, col {col}: " if line else ""

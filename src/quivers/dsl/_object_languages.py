@@ -562,7 +562,77 @@ def discharge_lexicon(
             ) from error
 
 
+def check_object_languages(
+    declarations: Sequence[surface.JudgmentDecl],
+    statements: Sequence[object],
+    signatures: Mapping[str, Signature],
+    theories: Mapping[str, SignatureTheory],
+) -> dict[str, JudgmentSystem]:
+    """Build a module's judgments, bind them to theories, and check lexicons.
+
+    Every route that compiles a module checks its judgments here, so the
+    categorical compiler and the QIEC elaboration accept and refuse the
+    same rule sets.
+
+    Parameters
+    ----------
+    declarations : Sequence of JudgmentDecl
+        The module's judgments.
+    statements : Sequence[object]
+        The module's statements, for the deductions a judgment's
+        ``[lexicon=G]`` checks.
+    signatures : Mapping of str to Signature
+        The module's signatures.
+    theories : Mapping of str to SignatureTheory
+        The theories of its signatures' equations, whose typing judgments
+        are bound here.
+
+    Returns
+    -------
+    dict of str to JudgmentSystem
+        Each judgment's system, by judgment name.
+
+    Raises
+    ------
+    CompileError
+        If a judgment is ill-formed or ill-moded, a theory's typing
+        judgment is missing, or a checked lexical entry has no typing.
+    """
+    systems = compile_judgments(declarations, signatures)
+    for theory in theories.values():
+        try:
+            theory.attach_judgments(systems)
+        except RewriteError as error:
+            raise CompileError(str(error)) from error
+    deductions = {
+        statement.name: statement
+        for statement in statements
+        if isinstance(statement, surface.DeductionDecl)
+    }
+    for declaration in declarations:
+        for option in declaration.options:
+            if option.key != "lexicon":
+                continue
+            if not isinstance(option.value, surface.OptionName):
+                raise CompileError(
+                    f"judgment {declaration.name!r}: lexicon names a deduction",
+                    option.line,
+                    option.col,
+                )
+            deduction = deductions.get(option.value.value)
+            if deduction is None:
+                raise CompileError(
+                    f"judgment {declaration.name!r}: no deduction "
+                    f"{option.value.value!r} to check",
+                    option.line,
+                    option.col,
+                )
+            discharge_lexicon(declaration.name, systems[declaration.name], deduction)
+    return systems
+
+
 __all__ = [
+    "check_object_languages",
     "compile_judgments",
     "compile_theory",
     "discharge_lexicon",

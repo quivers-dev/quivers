@@ -20,7 +20,8 @@ both sides are in Miller's pattern fragment, with every metavariable
 applied to bound variables only, and they use the same metavariables.
 Instantiating such a law renames and never substitutes a term, which is
 exactly what slots express; the theory refuses other laws for this
-backend and names the property they lack.
+backend and names the property they lack. A data metavariable binds the
+data leaf at its position, and the other side puts that leaf back.
 """
 
 from __future__ import annotations
@@ -114,6 +115,15 @@ class Leaf(ValueModel):
     """
 
     value: DataLeaf = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+type MetaBinding = tuple[Ref, int] | str
+"""What a law's metavariable is bound to while it is applied.
+
+A metavariable at a term position is bound to a class, its slot images in
+the redex context extended by the metavariable's arity, with the arity; a
+data metavariable is bound to the key of its data leaf.
+"""
 
 
 def _leaf_key(value: DataLeaf) -> str:
@@ -613,8 +623,8 @@ class EGraph:
         pattern: PatternArgument,
         ref: Ref,
         depth: int,
-        binding: dict[str, tuple[Ref, int]],
-    ) -> Iterator[dict[str, tuple[Ref, int]]]:
+        binding: dict[str, MetaBinding],
+    ) -> Iterator[dict[str, MetaBinding]]:
         """Match a renaming pattern against a class.
 
         Parameters
@@ -627,7 +637,8 @@ class EGraph:
             The number of pattern binders around it.
         binding : dict
             Each metavariable's class, its slot images in the redex
-            context extended by the metavariable's arity, with the arity.
+            context extended by the metavariable's arity, with the arity;
+            a data metavariable's leaf key (`MetaBinding`).
 
         Yields
         ------
@@ -657,7 +668,11 @@ class EGraph:
             known = binding.get(pattern.name)
             if known is None:
                 yield {**binding, pattern.name: solution}
-            elif known[1] == arity and self.same(known[0], solution[0]):
+            elif (
+                not isinstance(known, str)
+                and known[1] == arity
+                and self.same(known[0], solution[0])
+            ):
                 yield binding
             return
         if isinstance(pattern, PatternApplication):
@@ -676,8 +691,8 @@ class EGraph:
         node: ENode,
         position: int,
         depth: int,
-        binding: dict[str, tuple[Ref, int]],
-    ) -> Iterator[dict[str, tuple[Ref, int]]]:
+        binding: dict[str, MetaBinding],
+    ) -> Iterator[dict[str, MetaBinding]]:
         """Match a node's children against a pattern's arguments in order.
 
         Parameters
@@ -709,6 +724,22 @@ class EGraph:
             argument, PatternApplication | Metavariable | PatternVariable
         )
         if child.ref is None:
+            if isinstance(argument, Metavariable):
+                known = binding.get(argument.name)
+                if known is None:
+                    yield from self._match_children(
+                        pattern,
+                        arities,
+                        node,
+                        position + 1,
+                        depth,
+                        {**binding, argument.name: child.leaf},
+                    )
+                elif known == child.leaf:
+                    yield from self._match_children(
+                        pattern, arities, node, position + 1, depth, binding
+                    )
+                return
             if not is_pattern and child.leaf == _leaf_key(argument):  # type: ignore[arg-type]
                 yield from self._match_children(
                     pattern, arities, node, position + 1, depth, binding
@@ -729,7 +760,7 @@ class EGraph:
     def build(
         self,
         pattern: PatternArgument,
-        binding: Mapping[str, tuple[Ref, int]],
+        binding: Mapping[str, MetaBinding],
         depth: int,
     ) -> Ref:
         """Add the instance of a renaming pattern.
@@ -739,7 +770,7 @@ class EGraph:
         pattern : PatternArgument
             The pattern.
         binding : Mapping
-            The metavariables' classes.
+            The metavariables' classes and data metavariables' leaf keys.
         depth : int
             The pattern binders around it.
 
@@ -759,6 +790,10 @@ class EGraph:
             found = binding.get(pattern.name)
             if found is None:
                 raise SaturationError(f"metavariable {pattern.name!r} is unbound")
+            if isinstance(found, str):
+                raise SaturationError(
+                    f"data metavariable {pattern.name!r} stands at a term position"
+                )
             ref, arity = found
             arguments: list[int] = []
             for argument in pattern.args:
@@ -777,7 +812,11 @@ class EGraph:
             children: list[Child] = []
             for position, argument in enumerate(pattern.args):
                 bound = len(constructor.bound_at(position))
-                if isinstance(
+                if isinstance(argument, Metavariable) and isinstance(
+                    datum := binding.get(argument.name), str
+                ):
+                    children.append(Child(ref=None, bound=bound, leaf=datum))
+                elif isinstance(
                     argument, PatternApplication | Metavariable | PatternVariable
                 ):
                     children.append(
@@ -992,7 +1031,7 @@ class Saturation:
             Whether it saturated within the limits.
         """
         for iteration in itertools.count(1):
-            matches: list[tuple[Equation, bool, Ref, dict[str, tuple[Ref, int]]]] = []
+            matches: list[tuple[Equation, bool, Ref, dict[str, MetaBinding]]] = []
             for law in self.laws:
                 for forward in (True, False):
                     source = law.left if forward else law.right

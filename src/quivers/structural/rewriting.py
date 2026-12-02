@@ -565,6 +565,69 @@ class RewriteSystem:
 # critical pairs
 
 
+class _GenericDatum(str):
+    """An unknown data value: the generic instance of a data metavariable.
+
+    A critical pair stands for every instance of its metavariables, so a
+    data metavariable the unifier leaves free is read as a value equal only
+    to itself. It is a string of its own type, and data leaves compare by
+    type as well as value, so it matches no literal of a rule and no other
+    generic value.
+    """
+
+    __slots__ = ()
+
+    def __eq__(self, other: object) -> bool:
+        """Equality with another generic value of the same name only.
+
+        Parameters
+        ----------
+        other : object
+            The other value.
+
+        Returns
+        -------
+        bool
+            ``True`` when it is a generic value with the same text.
+        """
+        return type(other) is _GenericDatum and str.__eq__(self, other)
+
+    def __ne__(self, other: object) -> bool:
+        """The negation of `__eq__`.
+
+        Parameters
+        ----------
+        other : object
+            The other value.
+
+        Returns
+        -------
+        bool
+            ``True`` unless the values are equal.
+        """
+        return not self.__eq__(other)
+
+    def __hash__(self) -> int:
+        """The hash of the text, consistent with equality.
+
+        Returns
+        -------
+        int
+            The hash.
+        """
+        return str.__hash__(self)
+
+    def __repr__(self) -> str:
+        """The generic value written as its metavariable's generic name.
+
+        Returns
+        -------
+        str
+            ``?n``.
+        """
+        return str.__str__(self)
+
+
 class CriticalPair(ValueModel):
     """An overlap of two rules and whether its two reducts join.
 
@@ -757,6 +820,8 @@ def _realize(
     if isinstance(pattern, PatternVariable):
         raise RewriteError("an unopened variable reached the critical pair builder")
     if isinstance(pattern, Metavariable):
+        if signature.sorts[problem.sorts[pattern.name].result].kind == "data":
+            return _GenericDatum(generic_name(pattern.name))
         arguments: list[TermArg] = []
         for argument in pattern.args:
             arguments.append(
@@ -884,12 +949,20 @@ def critical_pairs(
             problem = UnificationProblem(signature, outer.metas)
             sub, names, sorts = _subterm(problem, outer.left, path)
             frees = tuple(FreeVariable(name=n) for n in names)
+            data = frozenset(
+                meta
+                for meta, sort in renamed.metas.items()
+                if signature.sorts[sort.result].kind == "data"
+            )
             for meta, sort in renamed.metas.items():
                 problem.sorts[meta] = MetaSort(
-                    arguments=(*sorts, *sort.arguments), result=sort.result
+                    arguments=sort.arguments
+                    if meta in data
+                    else (*sorts, *sort.arguments),
+                    result=sort.result,
                 )
             try:
-                unified = problem.unify(sub, _raise(renamed.left, frees))
+                unified = problem.unify(sub, _raise(renamed.left, frees, data))
             except PatternError:
                 unified = False
             if not unified:
@@ -897,6 +970,7 @@ def critical_pairs(
             free_metas = {
                 occurrence.name
                 for occurrence in metavariables(problem.full(outer.left))
+                if signature.sorts[problem.sorts[occurrence.name].result].kind != "data"
             }
             extended = signature.with_(
                 constructors_t=(
@@ -918,9 +992,13 @@ def critical_pairs(
 
 
 def _raise(
-    pattern: PatternArgument, frees: tuple[FreeVariable, ...]
+    pattern: PatternArgument,
+    frees: tuple[FreeVariable, ...],
+    data: frozenset[str],
 ) -> PatternArgument:
-    """Apply every metavariable of a pattern to some free variables first.
+    """Apply every term metavariable of a pattern to some free variables first.
+
+    A data metavariable is not raised: a data value mentions no variable.
 
     Parameters
     ----------
@@ -928,6 +1006,8 @@ def _raise(
         The pattern.
     frees : tuple of FreeVariable
         The variables, outermost first.
+    data : frozenset of str
+        The data metavariables.
 
     Returns
     -------
@@ -935,13 +1015,15 @@ def _raise(
         The raised pattern.
     """
     if isinstance(pattern, Metavariable):
+        if pattern.name in data:
+            return pattern
         return Metavariable(
             name=pattern.name,
-            args=(*frees, *(_raise(a, frees) for a in pattern.args)),
+            args=(*frees, *(_raise(a, frees, data) for a in pattern.args)),
         )
     if isinstance(pattern, PatternApplication):
         return PatternApplication(
-            op=pattern.op, args=tuple(_raise(a, frees) for a in pattern.args)
+            op=pattern.op, args=tuple(_raise(a, frees, data) for a in pattern.args)
         )
     return pattern
 

@@ -39,6 +39,12 @@ counted from the innermost, as its ``T``. ``(ctx, x : A)`` extends a
 context, and the built-in judgment ``lookup(ctx, i, A)`` (modes ``in``,
 ``in``, ``out``) reads an entry. A variable of the scoped sort ``S`` is
 matched by the pattern ``S.var(i)``.
+
+A variable at a data position, such as the ``n`` of
+``rule constant : |- Ty(ctx, Const(n, A), A)``, stands for the data value
+there (a data metavariable of `quivers.structural.patterns`): matching the
+scoped term binds it, unification compares it with another data value by
+equality, and a rule passes it through to its premises and outputs.
 """
 
 from __future__ import annotations
@@ -73,7 +79,7 @@ from quivers.structural.patterns import (
     render_pattern,
     resolve,
 )
-from quivers.structural.signature import Signature, Term, bound_var
+from quivers.structural.signature import DataLeaf, Signature, Term, bound_var
 from quivers.stochastic.agenda import Bindings, InferenceRule, run_agenda
 from quivers.stochastic.semiring import ChartSemiring
 
@@ -230,8 +236,8 @@ class ContextValue(ValueModel):
     entries: tuple = dx.field(default=(), opaque=True, extras=OPAQUE_BY_VALUE)
 
 
-type GoalArgument = ContextValue | Term | Pattern
-"""A goal argument: a context, a scoped term, or a closed pattern."""
+type GoalArgument = ContextValue | Term | Pattern | DataLeaf
+"""A goal argument: a context, a scoped term, a closed pattern, or a data value."""
 
 
 class Goal(ValueModel):
@@ -493,7 +499,8 @@ class JudgmentSystem:
         Raises
         ------
         JudgmentError
-            If an atom has the wrong arity or an ill-sorted argument.
+            If an atom has the wrong arity or an ill-sorted argument, or a
+            variable index is also used as a data value.
         """
         metas: dict[str, MetaSort] = {}
         contexts: dict[str, str] = {}
@@ -566,6 +573,23 @@ class JudgmentSystem:
                         raise JudgmentError(f"rule {rule.name!r}: {error}") from error
                     continue
                 self._check_closed(rule, argument, declared.sort, metas)
+        indices = {
+            argument.index
+            for atom in (rule.conclusion, *rule.premises)
+            for argument in atom.arguments
+            if isinstance(argument, VariablePattern)
+        } | {
+            atom.arguments[1].name
+            for atom in rule.premises
+            if atom.judgment == LOOKUP and isinstance(atom.arguments[1], Metavariable)
+        }
+        for name in sorted(indices):
+            sort = metas.get(name)
+            if sort is not None and self.signature.sorts[sort.result].kind == "data":
+                raise JudgmentError(
+                    f"rule {rule.name!r}: {name!r} is a variable index and a data "
+                    f"value of sort {sort.result!r}"
+                )
         return {name: sort.result for name, sort in metas.items() if not sort.arguments}
 
     def _check_closed(
@@ -695,7 +719,7 @@ class JudgmentSystem:
 
     def infer(
         self, judgment: str, *arguments: GoalArgument | None
-    ) -> tuple[tuple[Pattern, ...], ...]:
+    ) -> tuple[tuple[PatternArgument, ...], ...]:
         """The outputs of every derivation of a goal.
 
         Parameters
@@ -707,9 +731,10 @@ class JudgmentSystem:
 
         Returns
         -------
-        tuple of tuple of Pattern
+        tuple of tuple of PatternArgument
             One tuple of outputs per derivation, with unsolved variables
-            left as metavariables.
+            left as metavariables; an output of a data sort is its data
+            value.
 
         Raises
         ------
@@ -721,7 +746,7 @@ class JudgmentSystem:
         failure = _Failure()
         sorts: dict = {}
         state = _State(UnificationProblem(self.signature, sorts), {}, {})
-        found: list[tuple[Pattern, ...]] = []
+        found: list[tuple[PatternArgument, ...]] = []
         outputs = [
             position
             for position, a in enumerate(self._form(judgment).arguments)
@@ -730,9 +755,7 @@ class JudgmentSystem:
         for _derivation, final in self._solve(goal, state, 0, failure):
             values = []
             for position in outputs:
-                value = final.problem.full(goal.arguments[position])
-                assert isinstance(value, PatternApplication | Metavariable)
-                values.append(value)
+                values.append(final.problem.full(goal.arguments[position]))
             found.append(tuple(values))
         if not found:
             raise JudgmentFailure(failure.message)
@@ -1513,7 +1536,7 @@ def _render_named(
 def _replace_terms(
     pattern: PatternArgument, terms: Mapping[str, Solution], signature: Signature
 ) -> PatternArgument:
-    """Replace variables bound to closed terms by those terms.
+    """Replace variables bound to closed terms or data values by them.
 
     Parameters
     ----------
@@ -1531,9 +1554,11 @@ def _replace_terms(
     """
     if isinstance(pattern, Metavariable) and not pattern.args:
         solution = terms.get(pattern.name)
-        if solution is not None and solution.arity == 0:
+        if solution is None or solution.arity != 0:
+            return pattern
+        if isinstance(solution.body, Term):
             return from_term(solution.body)
-        return pattern
+        return solution.body
     if isinstance(pattern, PatternApplication):
         return PatternApplication(
             op=pattern.op,

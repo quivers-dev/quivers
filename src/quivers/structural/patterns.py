@@ -15,6 +15,14 @@ from the innermost. A metavariable's solution is a `Solution`, a term in
 the context of the matched redex extended by the metavariable's arity, so
 ``M[N]`` instantiates it with `quivers.structural.binding.instantiate`.
 
+A metavariable may also stand at a data position, as the ``n`` of
+``Const(n, A)``: it is a *data metavariable*, of the data sort of that
+position, and takes no arguments. Matching binds it to the data value
+there, so its solution's body is that value; it unifies with a data value
+by equality, type included; and instantiation puts the value back. A
+metavariable is a data metavariable everywhere or nowhere: one used at a
+data position and at a term position is refused.
+
 Unification is computed in a locally nameless form: while it descends
 under a binder it opens the binder's variables as `FreeVariable` names, so
 a variable never changes its name as it moves between depths.
@@ -139,12 +147,34 @@ class Solution(ValueModel):
     ----------
     arity : int
         The number of variables the body binds; the last is index 0.
-    body : Term
-        The body, in the matched redex's context extended by ``arity``.
+    body : Term or DataLeaf
+        The body, in the matched redex's context extended by ``arity``;
+        for a data metavariable, the data value, with ``arity`` zero.
     """
 
     arity: int
-    body: Term = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    body: Term | DataLeaf = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+    def same(self, other: Solution) -> bool:
+        """Whether two solutions are equal, a data value's type included.
+
+        Parameters
+        ----------
+        other : Solution
+            The other solution.
+
+        Returns
+        -------
+        bool
+            ``True`` when both bind the same number of variables and have
+            equal bodies; data bodies must also have the same type, so
+            ``1`` and ``True`` differ.
+        """
+        if self.arity != other.arity:
+            return False
+        if isinstance(self.body, Term) or isinstance(other.body, Term):
+            return self.body == other.body
+        return _equal_leaf(self.body, other.body)
 
 
 def from_term(term: Term) -> Pattern:
@@ -306,6 +336,13 @@ def check_pattern_sorts(
             check_pattern_sorts(a, signature, context, None, metas)
             for a in pattern.args
         )
+        for argument, argument_sort in zip(pattern.args, argument_sorts, strict=True):
+            if signature.sorts[argument_sort].kind == "data":
+                raise PatternError(
+                    f"metavariable {pattern.name!r} is applied to "
+                    f"{render_pattern(argument, signature)}, a data value of sort "
+                    f"{argument_sort!r}; a metavariable's arguments are terms"
+                )
         known = metas.get(pattern.name)
         if known is None:
             if sort is None:
@@ -313,9 +350,16 @@ def check_pattern_sorts(
                     f"the sort of metavariable {pattern.name!r} is not determined "
                     "by its position"
                 )
+            if signature.sorts[sort].kind == "data" and argument_sorts:
+                raise PatternError(
+                    f"metavariable {pattern.name!r} stands for a data value of sort "
+                    f"{sort!r} and takes no arguments"
+                )
             metas[pattern.name] = MetaSort(arguments=argument_sorts, result=sort)
             found = sort
         else:
+            if sort is not None:
+                _check_kind(pattern.name, known.result, sort, signature)
             if known.arguments != argument_sorts:
                 raise PatternError(
                     f"metavariable {pattern.name!r} is applied to "
@@ -341,11 +385,16 @@ def check_pattern_sorts(
             declared = signature.sorts[argument_sort]
             inner = context + tuple(v.sort for v in constructor.bound_at(position))
             if declared.kind == "data":
-                if isinstance(
-                    argument, PatternApplication | Metavariable | PatternVariable
-                ):
+                if isinstance(argument, Metavariable):
+                    check_pattern_sorts(
+                        argument, signature, inner, argument_sort, metas
+                    )
+                    continue
+                if isinstance(argument, PatternApplication | PatternVariable):
                     raise PatternError(
-                        f"{pattern.op!r} takes a data value at position {position}"
+                        f"{pattern.op!r} takes a data value or a data metavariable "
+                        f"at position {position}, got "
+                        f"{render_pattern(argument, signature)}"
                     )
                 continue
             if declared.kind == "index":
@@ -372,6 +421,40 @@ def check_pattern_sorts(
             f"{sort!r} is required"
         )
     return found
+
+
+def _check_kind(name: str, known: str, sort: str, signature: Signature) -> None:
+    """Refuse a metavariable used as a data value and as a term.
+
+    Parameters
+    ----------
+    name : str
+        The metavariable.
+    known : str
+        The sort of its earlier occurrences.
+    sort : str
+        The sort its position here requires.
+    signature : Signature
+        The signature.
+
+    Raises
+    ------
+    PatternError
+        If exactly one of the two sorts is a data sort, naming both.
+    """
+    here = signature.sorts[sort].kind == "data"
+    there = signature.sorts[known].kind == "data"
+    if here == there:
+        return
+    if here:
+        raise PatternError(
+            f"metavariable {name!r} stands for a data value of sort {sort!r} here "
+            f"and for a term of sort {known!r} elsewhere"
+        )
+    raise PatternError(
+        f"metavariable {name!r} stands for a term of sort {sort!r} here and for a "
+        f"data value of sort {known!r} elsewhere"
+    )
 
 
 def check_miller_pattern(pattern: Pattern, signature: Signature) -> None:
@@ -446,8 +529,10 @@ def match(
 
     Matching a metavariable ``M[x_1, ..., x_k]`` succeeds when the term uses
     no variable bound inside the pattern other than the ``x_i``; its
-    solution abstracts them. A metavariable that occurs twice must match
-    alpha-equal terms. The term's own free variables pass through.
+    solution abstracts them. A data metavariable binds the data value at
+    its position. A metavariable that occurs twice must match alpha-equal
+    terms, or equal data values of the same type. The term's own free
+    variables pass through.
 
     Parameters
     ----------
@@ -477,15 +562,18 @@ def match(
                 return None
             continue
         if isinstance(current, Metavariable):
-            if not isinstance(value, Term):
+            if isinstance(value, Term):
+                solution = _abstract(value, current, depth, signature)
+                if solution is None:
+                    return None
+            elif current.args:
                 return None
-            solution = _abstract(value, current, depth, signature)
-            if solution is None:
-                return None
+            else:
+                solution = Solution(arity=0, body=value)
             known = found.get(current.name)
             if known is None:
                 found[current.name] = solution
-            elif known != solution:
+            elif not known.same(solution):
                 return None
             continue
         if isinstance(current, PatternApplication):
@@ -589,6 +677,8 @@ def instantiate_pattern(
                 f"metavariable {pattern.name!r} binds {solution.arity} variables, "
                 f"applied to {len(pattern.args)}"
             )
+        if not isinstance(solution.body, Term):
+            return solution.body
         values = []
         for argument in pattern.args:
             value = instantiate_pattern(argument, solutions, signature, depth)
@@ -631,7 +721,8 @@ class UnificationProblem:
     Metavariables are solved by bodies that bind their arguments and
     mention no other free variable: a metavariable that may depend on a
     variable takes it as an argument (it is raised over it). Fresh
-    metavariables are introduced by pruning.
+    metavariables are introduced by pruning. A data metavariable is solved
+    by a data value, and unifies with one only when they are equal.
 
     Parameters
     ----------
@@ -644,7 +735,7 @@ class UnificationProblem:
     def __init__(self, signature: Signature, sorts: Mapping[str, MetaSort]) -> None:
         self.signature = signature
         self.sorts: dict[str, MetaSort] = dict(sorts)
-        self.solved: dict[str, Pattern] = {}
+        self.solved: dict[str, PatternArgument] = {}
         self.free_sorts: dict[int, str] = {}
         self._fresh_free = itertools.count(1_000_000)
         self._fresh_meta = itertools.count()
@@ -807,10 +898,10 @@ class UnificationProblem:
                 zip(left.args, right.args, strict=True)
             ):
                 bound = constructor.bound_at(position)
-                if not isinstance(
-                    one,
-                    PatternApplication | Metavariable | PatternVariable | FreeVariable,
-                ):
+                nodes = (
+                    PatternApplication | Metavariable | PatternVariable | FreeVariable
+                )
+                if not isinstance(one, nodes) and not isinstance(two, nodes):
                     if not _equal_leaf(one, two):
                         return False
                     continue
@@ -908,7 +999,7 @@ class UnificationProblem:
         pruned = self._prune(other, occurrence.name, allowed)
         if pruned is None:
             return False
-        self.solved[occurrence.name] = self.close(pruned, xs)  # type: ignore[assignment]
+        self.solved[occurrence.name] = self.close(pruned, xs)
         return True
 
     def _prune(

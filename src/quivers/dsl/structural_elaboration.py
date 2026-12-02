@@ -3,7 +3,10 @@
 A term signature becomes its closed sort families (see
 `quivers.structural.families`), one per object sort, and the generated term
 operations of `quivers.dsl._signature_operations`, so its terms are ordinary
-QIEC data that computations build, analyze by cases, and pass around. A
+QIEC data that computations build, analyze by cases, and pass around. The
+module's judgments over its signatures are checked here by
+`quivers.dsl._object_languages.check_object_languages`, the check the
+categorical compiler makes, so both routes accept the same rule sets. A
 graph-shaped signature, whose values are graphs rather than terms, keeps an
 opaque family indexed by its vertex kinds.
 
@@ -31,7 +34,7 @@ from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.compiler._prelude import CompileError
-from quivers.dsl._object_languages import compile_theory
+from quivers.dsl._object_languages import check_object_languages, compile_theory
 from quivers.structural.theories.theory import SignatureTheory
 from quivers.dsl._signature_normalizer import NormalizerRefusal, SignatureNormalizer
 from quivers.dsl._signature_operations import SignatureOperations
@@ -100,6 +103,8 @@ class _StructuralSignature(QiecModel):
         The generated term operations of a term signature.
     normalizer
         The generated normalizer of its oriented rules, if it has any.
+    theory
+        The checked theory of its equations, if it declares any.
     """
 
     declaration: surface.SyntaxDecl = dx.field(
@@ -119,6 +124,9 @@ class _StructuralSignature(QiecModel):
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     normalizer: SignatureNormalizer | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    theory: SignatureTheory | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
@@ -280,6 +288,7 @@ class _StructuralElaboration:
                 continue
             signatures[declaration.name] = self._declare_term_signature(declaration)
         self._structural_signatures = signatures
+        self._check_object_languages(signatures)
 
         declarations = tuple(
             item
@@ -349,6 +358,52 @@ class _StructuralElaboration:
             )
         self._structural_components = components
 
+    def _check_object_languages(
+        self: _Elaborator, signatures: dict[str, _StructuralSignature]
+    ) -> None:
+        """Check the module's judgments as the categorical compiler does.
+
+        The judgments are built, bound to the theories of the signatures'
+        equations, and checked against the lexicons they name, by the same
+        `quivers.dsl._object_languages.check_object_languages` the
+        categorical compiler calls, so the two routes accept the same rule
+        sets.
+
+        Parameters
+        ----------
+        signatures : dict of str to _StructuralSignature
+            The declared signatures.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-kind``, at the rule, judgment, or lexical entry
+            the check refuses.
+        """
+        declarations = tuple(
+            statement
+            for statement in self.statements
+            if isinstance(statement, surface.JudgmentDecl)
+        )
+        if not declarations:
+            return
+        try:
+            check_object_languages(
+                declarations,
+                self.statements,
+                {
+                    name: _signature_from_declaration(structural.declaration)
+                    for name, structural in signatures.items()
+                },
+                {
+                    name: structural.theory
+                    for name, structural in signatures.items()
+                    if structural.theory is not None
+                },
+            )
+        except CompileError as error:
+            self._fail(error, error.message, code="qiec-kind")
+
     def _declare_term_signature(
         self: _Elaborator, declaration: surface.SyntaxDecl
     ) -> _StructuralSignature:
@@ -407,7 +462,9 @@ class _StructuralElaboration:
         try:
             theory = compile_theory(declaration, runtime)
         except CompileError as error:
-            self._fail(declaration, error.args[0], code="qiec-kind")
+            self._fail(
+                error if error.line else declaration, error.message, code="qiec-kind"
+            )
         if theory is not None and theory.rules.rules and operations.comparable:
             try:
                 normalizer = SignatureNormalizer(operations, theory)
@@ -430,6 +487,7 @@ class _StructuralElaboration:
             families=families,
             operations=operations,
             normalizer=normalizer,
+            theory=theory,
         )
 
     def _declare_graph_signature(

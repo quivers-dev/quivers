@@ -10,7 +10,9 @@ its sort families, next to the term operations of
   not a redex. Matching is a nested case analysis on the rule's left side;
   a repeated metavariable compares with ``eq``, and a metavariable under
   binders it does not take must not use them (``occurs``) and is lowered
-  out of them (``shift`` by a negative amount).
+  out of them (``shift`` by a negative amount). A data metavariable binds
+  the data field at its position, and a repeated one compares with the
+  primitive equality of its data.
 - ``Sig.S.normalize(t)``: innermost normalization (normalize the
   arguments, then the root, and the contractum again), or leftmost-outermost
   normalization under ``[strategy=outermost]``.
@@ -439,6 +441,17 @@ class SignatureNormalizer:
         if isinstance(pattern, Metavariable):
             sort = metas[pattern.name].result
             solved = state.solutions.get(pattern.name)
+            if ops.signature.sorts[sort].kind == "data":
+                if solved is None:
+                    return then(_Match({**state.solutions, pattern.name: (value, 0)}))
+                return ops.bind(
+                    "same",
+                    BOOL,
+                    ops._leaf_equal(solved[0], value),
+                    lambda same: If(
+                        condition=Var(local=same), then=then(state), otherwise=fail()
+                    ),
+                )
 
             def bind(local: Local) -> Computation:
                 """Record or compare the solution.
@@ -635,6 +648,8 @@ class SignatureNormalizer:
         if isinstance(pattern, Metavariable):
             local, arity = state.solutions[pattern.name]
             meta = metas[pattern.name]
+            if ops.signature.sorts[meta.result].kind == "data":
+                return then(Var(local=local))
             body: Computation = Return(value=Var(local=local))
             if depth:
                 body = ops.call(

@@ -125,6 +125,7 @@ syntax Lambda
 | `name : l = r` | a law, used in both directions |
 | `x y. body` | a scope binding `x` and `y` in `body`, as an argument of a constructor that binds them |
 | `M[a, b]` | the metavariable `M` of arity two, instantiated at `a` and `b` |
+| `C(n)` at a data position | the data metavariable `n`: it matches the data value there, takes no arguments, and must not also stand for a term |
 | `assume terminating` | record termination of the rules as an assumed law instead of proving it |
 
 The block's options are:
@@ -169,6 +170,7 @@ judgment Ty(ctx : Context[Type] in, t : Term in, ty : Type out)
 | `(ctx, x : A)` | `ctx` extended by a variable `x` with entry `A` |
 | `lookup(ctx, i, A)` | the entry `A` of variable `i` |
 | `S.var(i)` | a variable of the scoped sort, with index `i` |
+| `Const(n)` | `n` at a data position stands for the data value there; the rule passes it on to its premises and outputs |
 | `rule r[a, b] : ...` | a rule whose names `a`, `b` are schematic, renamed apart at each use |
 | `#[weight=w]` | the rule's weight on the chart |
 
