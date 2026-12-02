@@ -108,7 +108,7 @@ from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import EvaluationError, Evaluator, RuntimeConstructor
 from quivers.qiec.execution import run_named
 from quivers.qiec.module import QiecModule
-from quivers.qiec.names import MODULE_SEPARATOR, member_name
+from quivers.qiec.names import MODULE_SEPARATOR, member_name, source_spelling
 from quivers.qiec.serialization import dumps, loads
 from quivers.qiec.terms import (
     Bind,
@@ -239,6 +239,9 @@ class _DerivingRequest(dx.Model):
         The family's name, or ``None`` for a deduction's item family.
     deduction
         The deduction whose item family is meant, or ``None``.
+    shown
+        How diagnostics name the family, or ``None`` to name it by its
+        dotted source spelling.
     line
         The source line of the class in its clause.
     col
@@ -251,6 +254,7 @@ class _DerivingRequest(dx.Model):
     item: DerivingClass
     family: str | None = None
     deduction: str | None = None
+    shown: str | None = None
     line: int
     col: int
     anchor: int
@@ -1492,6 +1496,7 @@ class _MetaPhase:
         """
         line, col = request.line, request.col
         target = self._target_family(request, families)
+        shown = request.shown or source_spelling(target)
         family, constructors = families.families[target]
         instance = member_name(target, _method(request.item.name))
         if instance in families.computations or any(
@@ -1499,8 +1504,9 @@ class _MetaPhase:
             for statement in self.runtime
         ):
             raise self._fail(
-                f"deriving {request.item.name} for {target} refused: {target} "
-                f"already has the instance {instance}",
+                f"deriving {request.item.name} for {shown} refused: {shown} "
+                f"already has the instance "
+                f"{member_name(shown, _method(request.item.name))}",
                 code="qiec-deriving",
                 line=line,
                 col=col,
@@ -1534,7 +1540,7 @@ class _MetaPhase:
             code="qiec-deriving",
             line=line,
             col=col,
-            subject=f"deriving {request.item.name} for {target}",
+            subject=f"deriving {request.item.name} for {shown}",
         )
         handler = self.meta_computations[request.item.name]
         return self._generated(
@@ -1802,6 +1808,7 @@ def _deriving_requests(statements: Sequence[Statement]) -> tuple[_DerivingReques
                 _DerivingRequest(
                     item=item,
                     family=statement.family,
+                    shown=statement.shown or None,
                     line=item.line,
                     col=item.col,
                     anchor=position,

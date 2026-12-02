@@ -60,6 +60,7 @@ from quivers.dsl.ast_nodes.qiec import (
 )
 from quivers.dsl.compiler import Compiler, CompileError
 from quivers.dsl._data_inference import has_inferred_objects
+from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.emit import module_to_source, static_argument_to_source
 from quivers.dsl.qiec_lowering import (
     QIEC_STATEMENT_TYPES,
@@ -337,7 +338,16 @@ def analyze_module(
         if not has_qiec_surface(module):
             raise
         qiec_diags.append(qiec_diagnostic(error))
-        compiler = Compiler(non_qiec_module, lower_qiec=False)
+        # Composing deductions generates QIEC declarations of its own (a
+        # signature's item family, inclusions, and folds), so the ordinary
+        # declarations are those of the composed program.
+        try:
+            composed = compose_deductions(module)
+        except CompositionError as composition:
+            raise CompileError(
+                str(composition), composition.line, composition.col
+            ) from composition
+        compiler = Compiler(non_qiec_projection(composed), lower_qiec=False)
     compile_error: CompileError | None = None
     try:
         env = (
@@ -805,7 +815,9 @@ def pattern_bound_names(
             *pattern_bound_names(pattern.body),
         )
     if isinstance(pattern, QiecTuplePattern):
-        return tuple(name for item in pattern.items for name in pattern_bound_names(item))
+        return tuple(
+            name for item in pattern.items for name in pattern_bound_names(item)
+        )
     if isinstance(pattern, QiecRecordPattern):
         names: list[QiecLocalBinding | QiecTypeName] = []
         for field in pattern.fields:

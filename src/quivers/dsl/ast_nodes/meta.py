@@ -113,6 +113,11 @@ class DerivingDecl(Statement):
         The classes, in order.
     family
         The family's name.
+    shown
+        How diagnostics name the family when it is generated under a name
+        people do not write, such as a deduction signature's item family
+        at one sort instantiation (``std.grammar.ccg.Categorial.Item``);
+        empty to name it by ``family``.
     docs
         The doc comment lines attached to the declaration.
     line
@@ -125,6 +130,7 @@ class DerivingDecl(Statement):
 
     classes: tuple[DerivingClass, ...]
     family: str
+    shown: str = ""
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0

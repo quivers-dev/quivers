@@ -189,7 +189,14 @@ A signature may derive classes for its item family `S.Item`, whose constructors 
   (`CCG.Fwd`); the deduction's own clause for a constructor is taken first;
 - has the generated property `quote of S.Item is natural along its inclusion into CCG.Item`,
   which states that the deduction's fold of an included core item is the core's fold of it,
-  compared by the target's `eq`; `qvr test` runs it.
+  compared by the target's `eq`; `qvr test` runs it as a test of the module declaring the
+  deduction. A signature of an imported module is named by its module path, as in
+  `quote of std.grammar.ccg.Categorial.Item is natural along its inclusion into G.Item`, and
+  never by the sort instantiation below, which the deduction identifies.
+
+A refusal names the file and line of the declaration it concerns: a signature's own fold is
+refused where the signature derives it, even when an importing module triggered it, and a
+deduction's fold where the deduction is declared.
 
 Constructors are identified by origin, as composition identifies them, so a clause may name one
 through any part that reaches it: the signature declaring it, any included signature extending

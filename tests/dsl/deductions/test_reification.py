@@ -25,7 +25,7 @@ from quivers.testing.runner import check_module, run_test
 
 from tests.dsl.deductions._reification import SOURCE
 
-LAW = "quote of CCGCore.at_int.Item is natural along its inclusion into Grammar.Item"
+LAW = "quote of CCGCore.Item is natural along its inclusion into Grammar.Item"
 
 
 def _laws(source: str) -> list[tuple[str, str]]:
@@ -41,7 +41,8 @@ def test_the_core_family_and_the_inclusion_are_generated() -> None:
     (family,) = [
         statement
         for statement in module.statements
-        if isinstance(statement, QiecFamilyDecl) and statement.name == "CCGCore.at_int.Item"
+        if isinstance(statement, QiecFamilyDecl)
+        and statement.name == "CCGCore.at_int.Item"
     ]
     assert [constructor.name for constructor in family.constructors] == [
         "CCGCore.at_int.S",
@@ -107,7 +108,7 @@ def test_a_fold_missing_an_extension_constructor_is_refused() -> None:
 
 def test_a_fold_missing_a_core_constructor_is_refused() -> None:
     missing = SOURCE.replace(
-        '    let bwd <- pair("CCGCore.at_int.Bwd", "Under")\n', ""
+        '    let bwd <- pair("CCGCore.Bwd", "Under")\n', ""
     ).replace(
         "SeqCons(fwd, SeqCons(bwd, SeqCons(span, SeqNil)))",
         "SeqCons(fwd, SeqCons(span, SeqNil))",

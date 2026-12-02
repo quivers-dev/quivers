@@ -22,7 +22,7 @@ from quivers.testing.runner import check_module, run_test
 
 from tests.dsl.deductions._binding import SOURCE
 
-LAW = "quote of Core.at_int_Var_item.Item is natural along its inclusion into Grammar.Item"
+LAW = "quote of Core.Item is natural along its inclusion into Grammar.Item"
 
 
 def _laws(source: str) -> list[tuple[str, str]]:

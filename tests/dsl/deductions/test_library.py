@@ -127,7 +127,7 @@ def test_an_imported_core_reifies_and_its_law_is_generated_and_holds() -> None:
     expansion = expand_meta(flat.module, module_name="root", file_path="root.qvr")
     laws = [test for test in expansion.module.tests if test.kind == "property"]
     assert [law.name for law in laws] == [
-        "quote of grammar.cat:Categorial.at_int.Item is natural along its inclusion into "
+        "quote of grammar.cat.Categorial.Item is natural along its inclusion into "
         "G.Item"
     ]
     checked = check_module(expansion.module, "root.qvr")

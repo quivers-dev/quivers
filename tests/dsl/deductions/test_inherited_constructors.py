@@ -128,7 +128,7 @@ def _outcomes(module: Module) -> dict[str, str]:
     }
 
 
-def _law(family: str, deduction: str) -> str:
+def _law(deduction: str, family: str = "Reified") -> str:
     """The title of the naturality law of ``quote`` along an inclusion."""
     return (
         f"quote of {family}.Item is natural along its inclusion into {deduction}.Item"
@@ -143,8 +143,8 @@ def test_a_clause_names_an_inherited_constructor_through_either_part(
     assert outcomes == {
         "a slash quotes through the inherited clauses": "passed",
         "an item quotes as the category it spans": "passed",
-        _law(LEXICAL, "G"): "passed",
-        _law(LEXICAL, "K"): "passed",
+        _law("G"): "passed",
+        _law("K"): "passed",
     }
 
 
@@ -167,8 +167,8 @@ def test_a_rule_free_core_is_instantiated_at_each_extensions_sorts(
     owner: str,
 ) -> None:
     outcomes = _outcomes(parse(source(owner) + AXIOM_INPUT))
-    assert outcomes[_law(LEXICAL, "G")] == "passed"
-    assert outcomes[_law(AXIOMATIC, "H")] == "passed"
+    assert outcomes[_law("G")] == "passed"
+    assert outcomes[_law("H")] == "passed"
 
 
 @pytest.mark.parametrize("owner", OWNERS)
@@ -184,13 +184,13 @@ def test_an_override_spelled_through_the_deriving_signature_is_unnatural(
     )
     assert unnatural != source(owner)
     outcomes = _outcomes(parse(unnatural))
-    assert outcomes[_law(LEXICAL, "G")] == "failed"
-    assert outcomes[_law(LEXICAL, "K")] == "passed"
+    assert outcomes[_law("G")] == "failed"
+    assert outcomes[_law("K")] == "passed"
 
 
 @pytest.mark.parametrize(
     ("own", "constructor"),
-    [("", "G.S"), ('    let s <- atom("G.S", "S")\n', f"{LEXICAL}.S")],
+    [("", "G.S"), ('    let s <- atom("G.S", "S")\n', "Reified.S")],
 )
 def test_a_missing_clause_names_the_constructors_origin(
     own: str, constructor: str
@@ -291,6 +291,5 @@ def test_an_imported_deriving_signature_reaches_its_inherited_constructors(
         + SIGNATURES.replace("deduction signature", "export deduction signature")
     )
     flat = interpret_source(ROOT, loader=MappingLoader({"grammar.ccg": library}))
-    family = f"grammar.ccg:{LEXICAL}"
     outcomes = _outcomes(flat.module)
-    assert outcomes == {_law(family, "G"): "passed"}
+    assert outcomes == {_law("G", "grammar.ccg.Reified"): "passed"}

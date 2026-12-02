@@ -63,12 +63,8 @@ deduction Axiomatic : Word -> Word [start=S, depth=3, tolerance=0.001] deriving 
     extends CCGCore
 """
 
-INT_LAW = (
-    "quote of CCGCore.at_int.Item is natural along its inclusion into Lexical.Item"
-)
-ITEM_LAW = (
-    "quote of CCGCore.at_item.Item is natural along its inclusion into Axiomatic.Item"
-)
+INT_LAW = "quote of CCGCore.Item is natural along its inclusion into Lexical.Item"
+ITEM_LAW = "quote of CCGCore.Item is natural along its inclusion into Axiomatic.Item"
 
 
 def _laws(source: str) -> dict[str, str]:
