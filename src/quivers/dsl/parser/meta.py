@@ -67,9 +67,8 @@ def walk_meta_statement(t: _Tree, vid: str) -> Statement:
                 f"line {line}, col {col}: `meta` applies to a computation, "
                 "family, or index declaration"
             )
-        docs = _docs(t, vid)
-        if docs:
-            inner = inner.with_(docs=docs + inner.docs)
+        # The declaration's doc comment precedes ``meta`` (or ``export``);
+        # the tree reads it as the wrapped declaration's own docs.
         return MetaDecl(declaration=inner, line=line, col=col)
     if kind == "static_assert_decl":
         condition = _required_field(t, vid, "condition")
