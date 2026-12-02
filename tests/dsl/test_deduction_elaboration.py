@@ -34,6 +34,7 @@ from quivers.qiec.program_runtime import (
 )
 from quivers.qiec.terms import Bind, Case, If
 from quivers.qiec.types import render_static
+from tests._gallery import gallery_root
 from tests.dsl._semiring_sources import with_semiring
 
 _EXAMPLES = Path(__file__).resolve().parents[2] / "docs" / "examples" / "source"
@@ -495,7 +496,7 @@ def test_a_program_scores_the_weight_a_deduction_answers() -> None:
     ],
 )
 def test_every_gallery_deduction_elaborates(example: str) -> None:
-    path = _EXAMPLES / f"{example}.qvr"
+    path = gallery_root(example)
     module = lower_qvr_to_qiec(interpret_file(path).module, file_path=str(path))
     validate_module(module)
     assert loads(dumps(module)) == module
@@ -591,7 +592,7 @@ export builtin_parser
 def test_gallery_grammars_agree_with_the_agenda(
     example: str, name: str, sentence: str
 ) -> None:
-    path = _EXAMPLES / f"{example}.qvr"
+    path = gallery_root(example)
     compiler = Compiler(
         interpret_file(path).module, module_name=example, file_path=str(path)
     )

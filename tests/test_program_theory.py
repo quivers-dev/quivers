@@ -14,19 +14,20 @@ import panproto
 import pytest
 
 from quivers.dsl.compiler import Compiler
-from quivers.dsl.parser import parse, parse_file
+from quivers.dsl.modules import interpret_file
+from quivers.dsl.parser import parse
 from quivers.dsl.program_theory import QVR_PROGRAM_PROTOCOL, extract_program_schema
+from tests._gallery import gallery_root, gallery_stems
 
 
-EXAMPLES_DIR = Path(__file__).parent.parent / "docs/examples/source"
-EXAMPLE_PATHS = sorted(EXAMPLES_DIR.glob("*.qvr"))
+EXAMPLE_PATHS = [gallery_root(stem) for stem in gallery_stems()]
 
 
 def _compile_to_env(path: Path) -> Compiler:
-    """Parse the program and run :meth:`Compiler.compile_env` to populate
-    the resolved object/space/morphism dictionaries."""
-    module = parse_file(path)
-    compiler = Compiler(module)
+    """Interpret the program with its imports and run
+    :meth:`Compiler.compile_env` to populate the resolved
+    object/space/morphism dictionaries."""
+    compiler = Compiler(interpret_file(path).module)
     compiler.compile_env()
     return compiler
 
@@ -59,7 +60,7 @@ def test_program_schema_object_decls_for_hmm() -> None:
     vector the program returns, so it binds a euclidean vertex rather
     than a finset one.
     """
-    compiler = _compile_to_env(EXAMPLES_DIR / "hmm.qvr")
+    compiler = _compile_to_env(gallery_root("hmm"))
     schema = extract_program_schema(compiler)
 
     object_decl_ids = [v.id for v in schema.vertices if v.kind == "object_decl"]
@@ -81,7 +82,7 @@ def test_program_schema_object_decls_for_hmm() -> None:
 
 def test_output_decl_recorded_for_hmm() -> None:
     """The compiler's output expression surfaces as an output_decl vertex."""
-    compiler = _compile_to_env(EXAMPLES_DIR / "hmm.qvr")
+    compiler = _compile_to_env(gallery_root("hmm"))
     schema = extract_program_schema(compiler)
     output_ids = [v.id for v in schema.vertices if v.kind == "output_decl"]
     assert len(output_ids) == 1, "expected exactly one output_decl"
@@ -102,8 +103,8 @@ def test_output_decl_recorded_for_hmm() -> None:
 def test_diff_distinguishes_distinct_programs() -> None:
     """panproto.diff_schemas produces a non-trivial diff between two
     structurally distinct example programs."""
-    compiler_a = _compile_to_env(EXAMPLES_DIR / "hmm.qvr")
-    compiler_b = _compile_to_env(EXAMPLES_DIR / "pcfg.qvr")
+    compiler_a = _compile_to_env(gallery_root("hmm"))
+    compiler_b = _compile_to_env(gallery_root("pcfg"))
     schema_a = extract_program_schema(compiler_a)
     schema_b = extract_program_schema(compiler_b)
 
@@ -115,8 +116,8 @@ def test_diff_distinguishes_distinct_programs() -> None:
 
 def test_identical_compilation_produces_equal_schemas() -> None:
     """Compiling the same .qvr file twice yields identical Schemas."""
-    a = extract_program_schema(_compile_to_env(EXAMPLES_DIR / "hmm.qvr"))
-    b = extract_program_schema(_compile_to_env(EXAMPLES_DIR / "hmm.qvr"))
+    a = extract_program_schema(_compile_to_env(gallery_root("hmm")))
+    b = extract_program_schema(_compile_to_env(gallery_root("hmm")))
     diff = panproto.diff_schemas(a, b).to_dict()
     # vertex/edge counts should match; vertex IDs are deterministic in the
     # extractor (object_decl::Name, then sequential numeric suffixes for the
