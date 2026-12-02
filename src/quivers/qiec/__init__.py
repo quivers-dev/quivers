@@ -1151,6 +1151,7 @@ from quivers.qiec.axes import (
     named_extents,
     positional_dimension,
     product_components,
+    registration_order,
     tensor_axes,
 )
 
@@ -2075,6 +2076,7 @@ __all__ += [
     "named_extents",
     "positional_dimension",
     "product_components",
+    "registration_order",
     "tensor_axes",
 ]
 
