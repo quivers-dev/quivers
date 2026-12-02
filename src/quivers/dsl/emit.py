@@ -42,6 +42,7 @@ from quivers.dsl.ast_nodes.axes import (
     QiecTensorType,
 )
 from quivers.dsl.ast_nodes.holes import LetExprHole, QiecTypeHole
+from quivers.dsl.ast_nodes.program_steps import ApplyBinding
 from quivers.dsl.ast_nodes.meta import (
     DerivingDecl,
     MetaDecl,
@@ -1243,6 +1244,31 @@ def _emit_draw_head(
     )
 
 
+def _emit_apply_bindings(bindings: tuple[ApplyBinding, ...]) -> str:
+    """Emit an apply step's bracket block of bindings.
+
+    Parameters
+    ----------
+    bindings : tuple[ApplyBinding, ...]
+        The bindings.
+
+    Returns
+    -------
+    str
+        `` [label = value, ...]``, a binding to the name spelled like its
+        label written as the pun ``label``; empty without bindings.
+    """
+    if not bindings:
+        return ""
+    entries = [
+        binding.label
+        if isinstance(binding.value, LetExprVar) and binding.value.name == binding.label
+        else f"{binding.label} = {_emit_let_expr(binding.value)}"
+        for binding in bindings
+    ]
+    return f" [{', '.join(entries)}]"
+
+
 def _emit_program_step(step: ProgramStep, indent: int) -> list[str]:
     if isinstance(step, SampleStep):
         binder = _emit_var_pattern(step.vars)
@@ -1258,6 +1284,7 @@ def _emit_program_step(step: ProgramStep, indent: int) -> list[str]:
                 step.static_args,
                 operation=step.operation,
             )
+            + _emit_apply_bindings(step.bindings)
         ]
     if isinstance(step, ObserveStep):
         binder = _emit_var_pattern(step.vars)
