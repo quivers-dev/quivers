@@ -1,0 +1,8 @@
+import std.grammar.ccg as C
+
+#! The core of the fragment: noun phrases and common nouns, beside the
+#! sentence category and the slashes of every categorial grammar, with
+#! forward and backward application.
+export deduction signature English
+    extends C.Application
+    atoms NP, N
