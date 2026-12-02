@@ -78,9 +78,14 @@ from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
-from quivers.dsl.deduction_reification import slot_classes, slot_sorts
+from quivers.dsl.deduction_reification import open_atoms, slot_classes, slot_sorts
 from quivers.dsl.modules.errors import ModuleError, SourceLocation, module_error
 from quivers.dsl.modules.generativity import PROGRAM_INSTANCES, allocation
+from quivers.dsl.modules.generic_uses import (
+    DeductionRequirement,
+    infer_requirements,
+    render_slots,
+)
 from quivers.dsl.modules.graph import ModuleGraph
 from quivers.dsl.modules.identity import (
     AppliedModule,
@@ -285,11 +290,42 @@ class DeductionSymbol(dx.Model):
     name : str
         The atom it is named by.
     sorts : tuple[str, ...]
-        ``"int"`` (a chart position) or ``"item"`` per slot.
+        ``"int"`` (a chart position), ``"item"``, or an open class
+        (``slotN``) per slot.
+    open : bool
+        Whether ``S``'s rules never mention the atom, so its arity and
+        slot sorts are each extension's to fix and generic code requires
+        what its uses fix (`quivers.dsl.modules.generic_uses`); ``sorts``
+        is then empty.
     """
 
     name: str
     sorts: tuple[str, ...] = ()
+    open: bool = False
+
+
+class _Obligation(dx.Model):
+    """A deduction passed for a parameter whose generic code is not yet read.
+
+    Attributes
+    ----------
+    requirer : ParameterModule
+        The parameter.
+    deduction : NestedModule
+        The deduction passed.
+    location : SourceLocation
+        The application.
+    prefix : str
+        The match's diagnostic prefix.
+    fixed : tuple[tuple[str, str], ...]
+        The sort the deduction gives each open class of the signature.
+    """
+
+    requirer: ParameterModule
+    deduction: NestedModule
+    location: SourceLocation
+    prefix: str
+    fixed: tuple[tuple[str, str], ...] = ()
 
 
 class SharingSpec(dx.Model):
@@ -862,6 +898,10 @@ class ModuleSystem:
         self._binder_skolems: dict[ModuleIdentity, dict[str, QiecTypeExpr]] = {}
         self._template_stack: list[AppliedModule] = []
         self._link_substitution: dict[ModuleIdentity, ModuleIdentity] | None = None
+        self._requirements: (
+            dict[ParameterModule, dict[str, DeductionRequirement]] | None
+        ) = None
+        self._obligations: list[_Obligation] = []
 
     # -- regions ----------------------------------------------------------
 
@@ -2165,7 +2205,9 @@ class ModuleSystem:
         rules fix (`slot_classes`): a slot is a chart position or an item
         where they decide it, and otherwise belongs to an open class whose
         sort each extension fixes, so generic code holds such a slot
-        abstractly.
+        abstractly. An atom the rules never mention is open: its arity is
+        each extension's to fix, and generic code over the signature
+        requires of it what its own uses fix (`deduction_requirements`).
 
         Parameters
         ----------
@@ -2190,7 +2232,9 @@ class ModuleSystem:
         if declared is None:
             raise TypeError(f"{module_display(identity)} is no deduction signature")
         context, vid = declared
-        sorts = slot_classes(self._composed(identity))
+        composed = self._composed(identity)
+        sorts = slot_classes(composed)
+        free = open_atoms(composed)
         location = self.vertex_location(context.region, vid)
         value = SignatureValue(
             identity=identity,
@@ -2216,7 +2260,9 @@ class ModuleSystem:
                 ),
             ),
             deduction=tuple(
-                DeductionSymbol(name=symbol, sorts=slots)
+                DeductionSymbol(name=symbol, open=True)
+                if symbol in free
+                else DeductionSymbol(name=symbol, sorts=slots)
                 for symbol, slots in sorts.items()
             ),
         )
@@ -3558,7 +3604,12 @@ class ModuleSystem:
                 chunk.append((index, vid))
         active = self._flush(context, mode, tuple(chunk), out, emitted, active)
         if context.identity == self.root and mode == "runtime":
-            self.tests = tuple(scope_test(test, active) for test in self.tests)
+            self.tests = tuple(
+                self.specialize_test(
+                    scope_test(test, active), context, mode, out, emitted
+                )
+                for test in self.tests
+            )
 
     def _flush(
         self,
@@ -3837,6 +3888,91 @@ class ModuleSystem:
             does not match its parameter's signature, an implicit argument
             does not resolve, or specialization would not terminate.
         """
+        rewritten = self._specialized(statement, statement, context, mode, out, emitted)
+        if not isinstance(rewritten, Statement):
+            raise TypeError(f"a statement was rewritten to {type(rewritten).__name__}")
+        return rewritten
+
+    def specialize_test(
+        self,
+        test: TestDecl,
+        context: Context,
+        mode: Mode,
+        out: list[Statement],
+        emitted: set[ModuleIdentity],
+    ) -> TestDecl:
+        """Specialize every call of a computation with module parameters in a test.
+
+        A test calls a generic computation as a declaration does, passing
+        modules for its module parameters; each call becomes a call of the
+        computation's instance at those modules, emitted into ``out``.
+
+        Parameters
+        ----------
+        test : TestDecl
+            A collected test of the root.
+        context : Context
+            The root's region instance.
+        mode : Mode
+            The program being built.
+        out : list[Statement]
+            Receives the instances.
+        emitted : set[ModuleIdentity]
+            The instances already emitted.
+
+        Returns
+        -------
+        TestDecl
+            The test, every such call rewritten.
+
+        Raises
+        ------
+        ModuleError
+            As `specialize` does.
+        """
+        rewritten = self._specialized(test, test, context, mode, out, emitted)
+        if not isinstance(rewritten, TestDecl):
+            raise TypeError(f"a test was rewritten to {type(rewritten).__name__}")
+        return rewritten
+
+    def _specialized(
+        self,
+        node: dx.Model,
+        enclosing: Statement | TestDecl,
+        context: Context,
+        mode: Mode,
+        out: list[Statement],
+        emitted: set[ModuleIdentity],
+    ) -> dx.Model:
+        """Rewrite the template calls of one declaration and emit their instances.
+
+        Parameters
+        ----------
+        node : dx.Model
+            The declaration, a statement or a test.
+        enclosing : Statement | TestDecl
+            The same declaration, whose parameters and bindings type the
+            calls' arguments.
+        context : Context
+            The region instance it comes from.
+        mode : Mode
+            The program being built.
+        out : list[Statement]
+            Receives the instances.
+        emitted : set[ModuleIdentity]
+            The instances already emitted.
+
+        Returns
+        -------
+        dx.Model
+            The declaration, every template call rewritten.
+
+        Raises
+        ------
+        ModuleError
+            If a call's module arguments do not fit the computation's
+            parameters, or specialization would not terminate.
+        """
         pending: list[AppliedModule] = []
 
         def rewrite(node: dx.Model) -> dx.Model | None:
@@ -3851,7 +3987,7 @@ class ModuleSystem:
                     node.line,
                     node.col,
                     context,
-                    statement,
+                    enclosing,
                 )
                 pending.append(instance)
                 return node.with_(
@@ -3864,7 +4000,7 @@ class ModuleSystem:
                 if template is None:
                     return None
                 instance, values, _ = self.template_call(
-                    template, node.args, (), node.line, node.col, context, statement
+                    template, node.args, (), node.line, node.col, context, enclosing
                 )
                 pending.append(instance)
                 return node.with_(
@@ -3874,7 +4010,7 @@ class ModuleSystem:
                 )
             return None
 
-        rewritten = map_statement(statement, rewrite)
+        rewritten = _map_node(node, rewrite)
         for instance in pending:
             self._check_growth(instance)
             self._template_stack.append(instance)
@@ -3948,7 +4084,7 @@ class ModuleSystem:
         line: int,
         column: int,
         context: Context,
-        enclosing: Statement,
+        enclosing: Statement | TestDecl,
     ) -> tuple[AppliedModule, tuple[LetExprNode, ...], tuple[QiecStaticArgument, ...]]:
         """The instance one call of a computation with module parameters needs.
 
@@ -3964,7 +4100,7 @@ class ModuleSystem:
             The call's location in the flat program.
         context : Context
             The region instance the call is written in.
-        enclosing : Statement
+        enclosing : Statement | TestDecl
             The declaration the call is written in, whose parameters and
             bindings type the call's arguments when its static arguments
             are left to inference.
@@ -4111,7 +4247,7 @@ class ModuleSystem:
         self,
         template_context: Context,
         arguments: Mapping[str, LetExprNode],
-        enclosing: Statement,
+        enclosing: Statement | TestDecl,
         implicit: list[str],
         location: SourceLocation,
     ) -> tuple[QiecStaticArgument, ...]:
@@ -4130,7 +4266,7 @@ class ModuleSystem:
             The template.
         arguments : Mapping[str, LetExprNode]
             Its value arguments by parameter name.
-        enclosing : Statement
+        enclosing : Statement | TestDecl
             The declaration the call is written in.
         implicit : list[str]
             The implicit module parameters whose constraints need the
@@ -5149,12 +5285,27 @@ def uses_module_language(graph: ModuleGraph) -> bool:
     return False
 
 
-def _surface_environment(statement: Statement) -> dict[str, QiecTypeExpr]:
-    """The types a declaration states for its parameters and typed bindings."""
+def _surface_environment(statement: Statement | TestDecl) -> dict[str, QiecTypeExpr]:
+    """The types a declaration states for its parameters and typed bindings.
+
+    Parameters
+    ----------
+    statement : Statement | TestDecl
+        The declaration: a computation's parameters, or a property's
+        quantified variables, are typed as written.
+
+    Returns
+    -------
+    dict[str, QiecTypeExpr]
+        Each typed name's stated type.
+    """
     found: dict[str, QiecTypeExpr] = {}
     if isinstance(statement, QiecComputationDecl):
         for parameter in statement.parameters:
             found[parameter.name] = parameter.type_expr
+    if isinstance(statement, TestDecl):
+        for binder in statement.binders:
+            found[binder.name] = binder.type
     stack: list[dx.Model] = [statement]
     while stack:
         node = stack.pop()

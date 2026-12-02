@@ -362,3 +362,62 @@ def test_mutation_refuses_a_module_the_program_does_not_import(checked: Path) ->
     report = mutate_module(checked, modules=("lib.absent",))
     assert not report.mutants
     assert "module lib.absent is not in the program" in report.error
+
+
+GENERIC = """import std.grammar.ccg as C
+import std.semiring
+
+object Word : FinSet 4
+
+deduction signature English
+    extends C.Application
+    atoms NP
+
+deduction Grammar[W = std.semiring.Counting] : Word -> Word [start=S, depth=4]
+    extends English
+    atoms kim, sleeps
+    lexicon
+        "Kim" : NP = kim
+        "sleeps" : Bwd(S, NP) = sleeps
+
+deduction Other[W = std.semiring.Counting] : Word -> Word [start=S, depth=4]
+    extends C.Application
+    atoms kim
+    lexicon
+        "Kim" : S = kim
+
+define is_sentence(module D : Deduction extends English, item : D.Item) : Bool !{} =
+    case item
+        D.span(i, j, D.S) =>
+            return true
+        _ =>
+            return false
+
+"""
+
+
+def test_a_test_applies_a_generic_computation_to_a_deduction(tmp_path: Path) -> None:
+    """A computation over any deduction extending a signature is called in
+    a test at a concrete deduction, as a declaration calls it: the call is
+    specialized to the computation's instance at that deduction."""
+    path = tmp_path / "generic.qvr"
+    path.write_text(
+        GENERIC + 'test "generic code reads the items of a grammar" =\n'
+        "    expect is_sentence(Grammar, Grammar.span(0, 2, Grammar.S))\n"
+        "    expect not is_sentence(Grammar, Grammar.span(0, 1, Grammar.NP))\n"
+    )
+    (result,) = _results(run_module(path)).values()
+    assert result.status == "passed", result.message
+
+
+def test_a_test_passes_a_generic_computation_only_a_fitting_deduction(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "generic.qvr"
+    path.write_text(
+        GENERIC + 'test "a deduction outside the signature" =\n'
+        "    expect is_sentence(Other, Other.span(0, 1, Other.S))\n"
+    )
+    report = run_module(path)
+    assert report.error is not None
+    assert "English" in report.error

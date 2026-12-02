@@ -50,7 +50,11 @@ or named by the parameter (`prior=1/4`); a named argument whose name is a static
 computation instantiates it (`length(A=Int, xs=...)`). Each argument is checked against the type of
 the parameter it is passed to, which is how an integer literal becomes a `Real` and how a
 constructor of a family with parameters gets its type. A constructor applied to fields builds a
-value of its family, so `Push(true, Empty)` is a value a test can pass to a computation.
+value of its family, so `Push(true, Empty)` is a value a test can pass to a computation. A
+computation over [any deduction extending a signature](composable-deductions.md) takes its
+deduction first, as it does in a declaration: `is_sentence(Grammar, Grammar.span(0, 2, Grammar.S))`
+runs the instance of `is_sentence` at the deduction `Grammar`, and a deduction that does not extend
+the parameter's signature is refused before any test runs.
 
 ## Exact and floating tests
 
