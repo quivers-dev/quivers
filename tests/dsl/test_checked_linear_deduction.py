@@ -10,7 +10,7 @@ import pytest
 import torch
 
 from quivers.dsl import loads as load_source
-from quivers.dsl.parser import parse
+from quivers.dsl.modules import interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.dsl.qiec_tooling import target_diagnostics
@@ -153,7 +153,7 @@ def test_absent_start_category_sums_every_full_span_mass() -> None:
         """\
 object Token : FinSet 1
 
-deduction Both : Token -> Token
+deduction Both : Token -> Token [tolerance=0.15]
     atoms span, A, B, seed
     rule to_b : span(I, J, A) |- span(I, J, B) #[learnable]
     rule to_a : span(I, J, B) |- span(I, J, A) #[learnable]
@@ -191,7 +191,7 @@ def test_binary_schedule_uses_two_independent_lexical_and_unary_choices(dtype) -
         """\
 object Token : FinSet 1
 
-deduction Width : Token -> Token [start=S]
+deduction Width : Token -> Token [start=S, tolerance=0.15]
     atoms span, S, A, first, second
     rule spin : span(I, J, A) |- span(I, J, A) #[learnable]
     rule pair : span(I, K, A), span(K, J, A) |- span(I, J, S) #[learnable]
@@ -420,7 +420,7 @@ program independent : Token -> Token
 """
     )
     active_source = source + "\nexport exact\n"
-    active = parse(active_source, file_path="linear_goal.qvr")
+    active = interpret_source(active_source, label="linear_goal.qvr").module
     checked = lower_qvr_to_qiec(active, file_path="linear_goal.qvr")
     (diagnostic,) = target_diagnostics(checked, active, "stan")
     assert diagnostic.code == "qiec:capability:deduction-linear-goal:exact"
@@ -428,7 +428,9 @@ program independent : Token -> Token
     with pytest.raises(UnsupportedConstruct, match="deduction-linear-goal"):
         transpile(active, target="stan")
 
-    independent = parse(source + "\nexport independent\n", file_path="linear_goal.qvr")
+    independent = interpret_source(
+        source + "\nexport independent\n", label="linear_goal.qvr"
+    ).module
     checked = lower_qvr_to_qiec(independent, file_path="linear_goal.qvr")
     assert not target_diagnostics(checked, independent, "stan")
     assert b"normal" in transpile(independent, target="stan")
