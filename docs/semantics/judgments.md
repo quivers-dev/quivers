@@ -8,8 +8,19 @@ read over the second-order terms of [Equations and normalization §1](equations.
 so the formalism of [Weighted deduction](grammar.md) covers object languages with binding as well as
 grammars [@sewell2010ott; @pientka2010beluga].
 
-<!-- compile: false -->
 ```qvr
+syntax Lambda
+    sorts
+        Term : object
+        Type : object
+        Name : data
+    constructors
+        Base : Name -> Type
+        Arr : Type, Type -> Type
+        Const : Name -> Term
+        App : Term, Term -> Term
+        Lam : (x : Term).Term -> Term
+
 judgment Ty(ctx : Context[Type] in, t : Term in, ty : Type out)
     rule var : lookup(ctx, i, A) |- Ty(ctx, Term.var(i), A)
     rule lam : Ty((ctx, x : A), M[x], B) |- Ty(ctx, Lam(x. M[x]), Arr(A, B))
