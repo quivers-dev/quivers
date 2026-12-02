@@ -113,7 +113,7 @@ or open effect rows instantiates them, checks every instantiated predicate by en
 caller's $\Theta$, and, when an argument is a function, unifies the open effect row of the parameter's
 arrow with the argument's row, respecting its lacks constraints.
 
-Unannotated lambdas and case functions bound with `let` are typed by Hindley-Milner inference over
+Unannotated lambdas and case functions bound with `let` are typed by [Hindley-Milner](https://en.wikipedia.org/wiki/Hindley%E2%80%93Milner_type_system) inference over
 rows: each field access, extension, restriction, and injection introduces a fresh tail; tails unify
 with Rémy's rule, which refuses to bind a tail to a row holding a label in its lacks set; and each
 concatenation adds its combination predicate to the scheme. The scheme is principal: every type

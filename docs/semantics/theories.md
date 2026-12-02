@@ -120,7 +120,7 @@ denotes the same theory wherever it is written.
 | `A + B over C` | The colimit of the include closures of $A$ and $B$. The theories both reach are shared by origin, and `over` must declare them: a theory both reach that `over` does not declare is refused, and so is a declared theory fewer than two summands reach. |
 | `e renaming (a => b)` | A copy of $e$ with $a$ renamed to $b$. A theory $e$ includes keeps its origin when the renaming leaves all of its symbols alone; every other symbol and law becomes the copy's own. The renaming is checked as a theory morphism $e \to e'$ that sends every law to a law. |
 | `e hiding (a)` | The symbols of $e$ other than $a$ (hiding a sort hides every operation over it), with the laws of $e$ that do not mention a hidden symbol. |
-| `G[P := X via v]` | The pushout of $G \leftarrow S_P \to X$ along the parameter's inclusion and the fitting view $v : S_P \to X$ [@astesiano2002casl]. Without `via`, $X$ must include $S_P$, and the leg is the inclusion. |
+| `G[P := X via v]` | The [pushout](https://ncatlab.org/nlab/show/pushout) of $G \leftarrow S_P \to X$ along the parameter's inclusion and the fitting view $v : S_P \to X$ [@astesiano2002casl]. Without `via`, $X$ must include $S_P$, and the leg is the inclusion. |
 
 A generic theory `theory G[P : S]` includes $S$ as its parameter. The
 includes of $G$ that do not reach $S_P$ keep their origin in an
@@ -168,7 +168,7 @@ carrier, and has panproto check every law of $T$ at every assignment.
 Models of a theory form a category $\mathbf{Mod}(T)$, and a view
 $\sigma : S \to T$ induces the *reduct*
 $\Delta_\sigma : \mathbf{Mod}(T) \to \mathbf{Mod}(S)$, which interprets
-each symbol of $S$ by its image. This makes $\mathbf{Mod}$ a functor
+each symbol of $S$ by its image. This makes $\mathbf{Mod}$ a [functor](https://ncatlab.org/nlab/show/functor)
 $\mathbf{Pres}^{\mathrm{op}} \to \mathbf{Cat}$ satisfying the
 *satisfaction condition*
 

@@ -39,7 +39,7 @@ not quantified: they substitute $\tau$ for $T$. So `S with family T = τ` denote
 $\exists \overline{\alpha} \setminus T.\, \Sigma[\tau/T]$, and sharing *instantiates* the
 existential, as in [@leroy1994manifest].
 
-QIEC has no existential types, and it needs none: modules are second class, so every existential
+QIEC has no [existential types](https://en.wikipedia.org/wiki/Type_system#Existential_types), and it needs none: modules are second class, so every existential
 is opened at a known place and either kept abstract (to check) or instantiated (to run). Its
 families are nominal, which makes a family declared fresh an exact stand-in for a quantified type
 variable: a fresh family equals itself and nothing else. The two programs below use this.

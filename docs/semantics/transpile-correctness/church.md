@@ -5,7 +5,7 @@ random choices pass values to the rest of the computation, and in which observat
 weight of an execution [@goodman2008church]. Church's semantics is given by sampling: running a program
 produces an execution, a sequence of random choices with their addresses and values, and the joint log
 density of an execution is the sum of the log densities of its choices [@goodman2014design]. The probabilistic
-choice operator on which such languages rest was given a semantics in a probability monad by Ramsey and
+choice operator on which such languages rest was given a semantics in a [probability monad](https://ncatlab.org/nlab/show/monads+of+probability%2C+measures%2C+and+valuations) by Ramsey and
 Pfeffer [@ramsey2002stochastic]. The renderer writes programs whose execution under this reading gives the
 QVR density ([Transpilation correctness](index.md)).
 

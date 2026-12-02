@@ -96,7 +96,7 @@ one functor have distinct declarations, parameters, and abstract families.
 ## 3. Elaboration with existentials
 
 Following F-ing modules [@rossberg2014fing], a signature $S$ with abstract families
-$\overline{\alpha}$ and remaining items $\Sigma$ denotes the existential type
+$\overline{\alpha}$ and remaining items $\Sigma$ denotes the [existential type](https://en.wikipedia.org/wiki/Type_system#Existential_types)
 $\exists \overline{\alpha}.\, \Sigma[\overline{\alpha}]$, a manifest family or a sharing
 constraint `with family T = τ` substitutes $\tau$ for $T$ instead of quantifying it
 [@leroy1994manifest], and a functor denotes a function from its parameters' existentials to its

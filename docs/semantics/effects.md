@@ -2,7 +2,7 @@
 
 Effects enter QVR in two places. A chart parser may type expressions with effects, such as a
 continuation for a quantifier or a set of alternatives for an indefinite, and lift its rules to
-these types by the operations of a functor, an applicative functor, or a monad, as in
+these types by the operations of a [functor](https://ncatlab.org/nlab/show/functor), an applicative functor, or a [monad](https://ncatlab.org/nlab/show/monad), as in
 effect-driven interpretation [@bumford2026effect; @charlow2025scope]. The Quivers Indexed Effect
 Core (QIEC) checks every computation of a module against an effect row and runs it with
 [effect handlers](https://en.wikipedia.org/wiki/Effect_system) [@plotkin2009handlers] (§8). The
@@ -96,7 +96,7 @@ for all categorial types $X$ and $Y$. `pure_T` and `apply_T` are the unit and th
 of an applicative functor, the lifting of function application that effect-driven interpretation uses
 [@mcbride2008applicative; @bumford2026effect]. `bind_T` is monadic bind, whose second premise
 $T(Y) / X$ is the categorial type of a function from $X$ to $T(Y)$. It is the bind of $T$, not a
-morphism of the Kleisli category of $T$. A `MonadPlus` instance gets the lifts of `Monad` and of
+morphism of the [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) of $T$. A `MonadPlus` instance gets the lifts of `Monad` and of
 `Alternative`. A bare `Functor`, `ArrowApply`, and `ArrowLoop` add no schemata. The base
 schema contributes the generated names, while the four displayed shapes remain fixed.
 
@@ -147,7 +147,7 @@ of the two cells against $\pi_1$ and $\pi_2$. $\textsc{Lift}_T$ is the firing of
 §3, and since every monad is an applicative functor it covers monadic effects. $\textsc{Swap}_{T, U}$
 fires the schema `swap_TU : T(U(X)) -> U(T(X))` that
 [`make_swap_schema`](../api/stochastic/effect_lifts.md) builds from a registered
-[distributive law](https://ncatlab.org/nlab/show/distributive+law) $\lambda$, a natural transformation
+[distributive law](https://ncatlab.org/nlab/show/distributive+law) $\lambda$, a [natural transformation](https://ncatlab.org/nlab/show/natural+transformation)
 that exchanges the two monads compatibly with both [@beck1969distributive]. The chart sums the weights
 of all derivations built from these firings under the conditions of
 [Weighted deduction §7](grammar.md#7-strategy-independence).
@@ -168,7 +168,7 @@ preprint [@bumford2026effect].
 ## 5. When lifting preserves the base grammar
 
 Let $r$ be a rule and $T$ an effect instance of the classes $\mathfrak C_1, \dots, \mathfrak C_k$. If the
-instance satisfies the laws of these classes and the chart's semiring and convergence conditions hold
+instance satisfies the laws of these classes and the chart's [semiring](https://en.wikipedia.org/wiki/Semiring) and convergence conditions hold
 ([Weighted deduction §5](grammar.md#5-goal-depth-and-convergence)), then the weight the chart assigns to
 an entry whose category has an effect type is the sum, over its derivations, of the composites of base rules with the
 operations of $T$ that the derivation uses. The order of chart updates may vary under the strategy
@@ -530,7 +530,7 @@ multi-shot choice. There, the first shot can update a store shared with
 the second, while separate captured stores retain their initial state.
 [Finite handler interchange](../api/qiec/effects.md#finite-handler-interchange)
 
-The pure context operations use the cartesian adjunction
+The pure context operations use the cartesian [adjunction](https://ncatlab.org/nlab/show/adjunction)
 $E\times(-)\dashv(E\to-)$ on the admitted ordinary values. Currying sends
 $f:E\times A\to B$ to $a\mapsto(e\mapsto f(e,a))$, and uncurrying
 applies this function at a pair $(e,a)$. The two substitutions cancel

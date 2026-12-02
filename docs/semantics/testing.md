@@ -31,7 +31,7 @@ domain $D$. For each tensor operation $f$ the exact domain does one of two thing
 
 So the exact run is total on the computations built from closed operations alone, which are the
 finite models: enumerations of finitely many worlds weighted by rational probabilities, handlers
-that sum over choices, and charts over finite semirings. On those, $\llbracket e \rrbracket_{\mathbb Q}$
+that sum over choices, and charts over finite [semirings](https://en.wikipedia.org/wiki/Semiring). On those, $\llbracket e \rrbracket_{\mathbb Q}$
 is the exact value, and for every floating domain $F$ with unit roundoff $u$,
 $\llbracket e \rrbracket_F$ is $\llbracket e \rrbracket_{\mathbb Q}$ rounded at each of the finitely
 many operations the run performs. The tests of `tests/qiec/test_exact_numbers.py` pin the

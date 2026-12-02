@@ -71,7 +71,7 @@ scope set is the largest subset of $S$; two largest is a refusal. Then:
    the roles exchanged: `self x. M => Lam(f. Lam(x. App(f, M)))` reads `self f. f` as
    $\lambda.\,\lambda.\,1\,0$.
 
-A resolved reference becomes the de Bruijn index of its binder; a name bound nowhere is a variable
+A resolved reference becomes the [de Bruijn index](https://en.wikipedia.org/wiki/De_Bruijn_index) of its binder; a name bound nowhere is a variable
 of the quotation's declared context ($x, y \vdash t$), or a nullary constructor, or it is refused.
 
 ## 4. Splices

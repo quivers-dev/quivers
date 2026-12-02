@@ -28,7 +28,7 @@ which evaluates for any rule. Which equations it satisfies depends on the laws o
   with a zero, and $\otimes$ distributes over $\bigoplus$ on both sides.
 - The matrix product has identities when $\otimes$ has a unit $\mathbf 1$, $\bigoplus$ has a
   zero $\mathbf 0$, and $\mathbf 0$ annihilates. With associativity as well, that is, when
-  $\mathcal V$ is a semiring, finite sets and matrices form a category
+  $\mathcal V$ is a [semiring](https://en.wikipedia.org/wiki/Semiring), finite sets and matrices form a category
   ([Setting §2](setting.md#2-v-enriched-relations)).
 - A rule with neither guarantee makes composites of three or more morphisms depend on the
   parenthesization. The morphisms then form a
@@ -63,7 +63,7 @@ graph TD
 | `Semigroupoid` | `semigroupoid` | associative composition |
 | `Algebra` | `algebra` | identities, with a unit, a zero, a meet, and a negation |
 | `Semiring` | `algebra` or `semigroupoid` | the semiring laws, so composition is associative and has identities |
-| `IdempotentSemiring` | `algebra` or `semigroupoid` | a semiring whose $\bigoplus$ is idempotent, so its values form a lattice |
+| `IdempotentSemiring` | `algebra` or `semigroupoid` | a semiring whose $\bigoplus$ is idempotent, so its values form a [lattice](https://en.wikipedia.org/wiki/Lattice_(order)) |
 
 A `Semiring` is both an `Algebra` and a `Semigroupoid`, so a module that declares either level
 accepts it. A level is a claim the library does not prove at run time. Of the eleven built-in

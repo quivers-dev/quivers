@@ -25,7 +25,7 @@ another. The pages it links state each layer precisely:
 | descriptions, deriving handlers, naturality | [The meta phase and deriving](meta.md#descriptions-and-derived-operations) |
 
 The standard library's `std.syntax.lambda` is a complete instance: a simply typed lambda
-calculus with products and a monad, its computation rules as oriented equations, and a paper
+calculus with products and a [monad](https://ncatlab.org/nlab/show/monad), its computation rules as oriented equations, and a paper
 notation (`λx. f x`, `⟨a, b⟩`, `m >>= λx. n`); `std.syntax.types` adds its typing judgment.
 
 ## 1. The layers and where they run
@@ -56,7 +56,7 @@ The split between the checked core and the host follows decidability. Everything
 function of a term with a fixed shape of recursion (the structural operations, the normalizer of a
 rule set in the supported fragment, a derived instance) is generated as a checked QIEC computation,
 so programs, deductions, encoders, and every transpile target use it as ordinary code. A procedure
-that searches (equality saturation, normalization by evaluation over a typing judgment, derivation
+that searches (equality saturation, [normalization by evaluation](https://en.wikipedia.org/wiki/Normalisation_by_evaluation) over a typing judgment, derivation
 search with unification) runs on the host, through
 [`SignatureTheory`][quivers.structural.theories.theory.SignatureTheory] and
 [`JudgmentSystem`][quivers.structural.theories.judgments.JudgmentSystem], and reports its result
@@ -71,12 +71,12 @@ bound variable may be annotated by an earlier labeled argument of the same const
 `Lam : (ty : Type), (x : Term : ty).Term -> Term`, which records the variable's type in the term.
 This is the many-sorted second-order abstract syntax of Fiore, Plotkin, and Turi
 [@fiore1999abstract; @fiore2010second]: the terms of $\Sigma$ in a context $\Gamma$ form a
-presheaf over contexts, and the terms as a whole are the
+[presheaf](https://ncatlab.org/nlab/show/presheaf) over contexts, and the terms as a whole are the
 [initial algebra](https://ncatlab.org/nlab/show/initial+algebra+of+an+endofunctor) of the
 signature's endofunctor, so a definition by structural recursion that respects variables has
 exactly one solution.
 
-Terms are stored in de Bruijn form [@debruijn1972lambda]. Alpha-equivalent terms are thus
+Terms are stored in [de Bruijn](https://en.wikipedia.org/wiki/De_Bruijn_index) form [@debruijn1972lambda]. Alpha-equivalent terms are thus
 the same value, and alpha-equality, hashing, and ordering are structural. Renaming and
 substitution are defined once for every signature by recursion on the binding arities, as in
 Autosubst [@stark2019autosubst]; the compiler generates them per sort as checked computations
@@ -111,7 +111,7 @@ equations it serves, never by constructor names ([equations](equations.md)):
 * **Normalization by evaluation** decides the type-directed laws (eta, surjective pairing, the
   monad laws) over the typing judgment `[typing=J]` names [@berger1991inverse;
   @filinski2001normalization].
-* **Equality saturation** in a slotted e-graph decides the remaining laws that rename without
+* **Equality saturation** in a slotted [e-graph](https://en.wikipedia.org/wiki/E-graph) decides the remaining laws that rename without
   substituting, such as commutativity under binders [@willsey2021egg; @schneider2025slotted].
 
 The rewriting strategy is a property of the theory's use, not of its meaning. Under a confluent
@@ -137,7 +137,7 @@ three readings ([judgments](judgments.md)):
 1. as a **procedure**, when the modes check: the inputs determine the outputs by a syntax-directed
    search with higher-order pattern unification, which checks a typing and infers a type;
 2. as a **weighted deduction** over the judgment's instances, so the same rules run on the chart
-   under any semiring, the Boolean semiring giving derivability and the log semiring a
+   under any [semiring](https://en.wikipedia.org/wiki/Semiring), the Boolean semiring giving derivability and the log semiring a
    distribution over typings when rules carry `#[weight=w]`;
 3. as a **static check**: with `[lexicon=G]`, every logical form of the deduction `G` must have a
    typing in the empty context, or `qvr check` fails at the entry.
@@ -169,16 +169,16 @@ only, so a module never changes how another module's quotations read.
 
 ## 6. Generic operations
 
-A family's *description* is the code of the polynomial functor whose initial algebra the family is
+A family's *description* is the code of the [polynomial functor](https://ncatlab.org/nlab/show/polynomial+functor) whose initial algebra the family is
 [@chapman2010levitation]. The signature sorts `Σ.S` are meta-phase families, so their descriptions
 are available to deriving handlers, which compute instances (`Eq`, `Ord`, `Hash`, `Show`, `Fold`,
 `Quote[T via q]`, `Arbitrary`) as meta computations over descriptions
 ([meta](meta.md#descriptions-and-derived-operations)). For a syntax sort, a derived `Show` calls
 `Σ.S.show` and so prints through the open notations, and a derived `Hash` calls `Σ.S.hash`.
 
-`Quote[T via q]` deserves a word, since it connects object languages to grammars. A signature
-morphism $q$ assigns each constructor of a family a term of $T$, and the derived `quote` is the
-catamorphism with that algebra, so it is the unique structure-preserving map. Reifying a
+`Quote[T via q]` deserves a word, since it connects object languages to grammars. A [signature
+morphism](../reference/qvr/meta-and-deriving.md#quote) $q$ assigns each constructor of a family a term of $T$, and the derived `quote` is the
+[catamorphism](https://en.wikipedia.org/wiki/Catamorphism) with that algebra, so it is the unique structure-preserving map. Reifying a
 deduction's items as terms of an object language is thus a fold determined by its clauses, and the
 uniqueness of folds gives the naturality law along every deduction extension that keeps the
 clauses ([composable deductions §6](composable-deductions.md#6-folds-and-naturality)).
@@ -204,7 +204,7 @@ structures that many modules may realize; a `syntax` describes one language whos
 The object-language layer guarantees:
 
 1. **Alpha-invariance.** Every operation on terms (equality, hashing, ordering, normalization,
-   printing, quotation, derived instances) respects alpha-equivalence, because terms are stored
+   printing, quotation, derived instances) respects [alpha-equivalence](https://ncatlab.org/nlab/show/alpha-equivalence), because terms are stored
    without bound names.
 2. **Sound equality.** Every procedure reports two terms equal only when the equations prove them
    equal; rewriting is also complete for a confluent terminating rule set, and normalization by

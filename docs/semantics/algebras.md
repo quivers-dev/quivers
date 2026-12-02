@@ -6,7 +6,7 @@ $\otimes$ combines the weights along one path through the intermediate value, an
 combines the paths. In the library this structure is an instance of
 [`Algebra`](../api/core/algebras.md), whose methods `tensor_op`, `join`, `unit`, and `zero` give
 $\otimes$, $\bigoplus$, $\mathbf 1$, and $\mathbf 0$, and which also gives a meet and a negation.
-Changing the instance changes what the same composite computes, as in semiring parsing, where one
+Changing the instance changes what the same composite computes, as in [semiring](https://en.wikipedia.org/wiki/Semiring) parsing, where one
 dynamic program yields a total probability, a best derivation, or a count of derivations
 depending on the semiring [@goodman1999semiring]. A *change of base* applies a map
 $h : V \to W$ to every entry of a matrix [@kelly1982basic].
@@ -22,7 +22,7 @@ these laws at run time.
 | Class (`name`) | Carrier | $a \otimes b$ | $\bigoplus_i a_i$ | $\mathbf 1$ | $\mathbf 0$ | Structure |
 |---|---|---|---|---|---|---|
 | `ProductFuzzyAlgebra` (`ProductFuzzy`) | $[0, 1]$ | $ab$ | $1 - \prod_i (1 - a_i)$ | $1$ | $0$ | product t-norm with probabilistic sum, not a semiring |
-| `BooleanAlgebra` (`Boolean`) | $\{0, 1\}$ | $a \wedge b$ | $\bigvee_i a_i$ | $1$ | $0$ | Boolean semiring and quantale |
+| `BooleanAlgebra` (`Boolean`) | $\{0, 1\}$ | $a \wedge b$ | $\bigvee_i a_i$ | $1$ | $0$ | Boolean semiring and [quantale](https://ncatlab.org/nlab/show/quantale) |
 | `StandardMVAlgebra` (`Lukasiewicz`) | $[0, 1]$ | $\max(0, a + b - 1)$ | $\min(1, \sum_i a_i)$ | $1$ | $0$ | Łukasiewicz t-norm with bounded sum, not a semiring |
 | `GodelAlgebra` (`Godel`) | $[0, 1]$ | $\min(a, b)$ | $\max_i a_i$ | $1$ | $0$ | minimum t-norm with maximum, a semiring and a quantale |
 | `TropicalAlgebra` (`Tropical`) | $[0, \infty]$ | $a + b$ | $\min_i a_i$ | $0$ | $\infty$ | tropical (min-plus) semiring and quantale |
@@ -96,7 +96,7 @@ $$
 
 which keeps the shape of every matrix. If $\mathcal V$ and $\mathcal W$ are semirings and $h$ is a
 semiring homomorphism, preserving $\otimes$, $\bigoplus$, $\mathbf 1$, and $\mathbf 0$, then
-$h_*$ is a functor $\mathbf{Mat}(\mathcal V) \to \mathbf{Mat}(\mathcal W)$: converting before
+$h_*$ is a [functor](https://ncatlab.org/nlab/show/functor) $\mathbf{Mat}(\mathcal V) \to \mathbf{Mat}(\mathcal W)$: converting before
 composition gives the same matrix as converting after. For quantales, a map that is only lax
 monoidal, with $h(a) \otimes h(b) \le h(a \otimes b)$ and $\mathbf 1 \le h(\mathbf 1)$, still
 induces a [change of base](https://ncatlab.org/nlab/show/change+of+enriching+category) of enriched
@@ -130,7 +130,7 @@ The two logarithm maps send $0$ to $\log 10^{-30} \approx -69$ instead of to the
 the target.
 
 `SupportMap(source)` sends every entry other than the zero to true and the zero to false. It is a
-homomorphism onto the Boolean algebra exactly when sums and products of the source are the zero
+homomorphism onto the [Boolean algebra](https://en.wikipedia.org/wiki/Boolean_algebra_(structure)) exactly when sums and products of the source are the zero
 only when they must be: a sum only when every term is the zero (the source is *zero-sum-free*), a
 product only when a factor is (it has *no zero divisors*) [@golan1999semirings]. The map accepts a
 source by these two capabilities, and only when it establishes both claims, by an argument or a decision procedure, so a subclass
@@ -275,14 +275,14 @@ same operations.
 
 The arguments below are the `Proved` evidence of the shipped classes. For every semiring, that
 its operations stay in the carrier is part of its definition, and a sum over several axes is the
-iterated sum by the generalized associativity and commutativity of a commutative monoid
+iterated sum by the generalized associativity and commutativity of a [commutative monoid](https://en.wikipedia.org/wiki/Monoid#Commutative_monoid)
 [@golan1999semirings]. The chart semirings of `quivers.stochastic` use the argument of the core
 class they are.
 
 ### Boolean {#proof-boolean}
 
 $(\{0, 1\}, \vee, \wedge, 0, 1)$ is the two-element Boolean algebra, a bounded distributive
-lattice, hence a commutative semiring whose sum is idempotent and returns one of its operands
+[lattice](https://en.wikipedia.org/wiki/Lattice_(order)), hence a commutative semiring whose sum is idempotent and returns one of its operands
 [@golan1999semirings]. A disjunction is $0$ only when both operands are, a conjunction only when a
 factor is, and $1$, the only element other than $0$, is its own inverse, so the algebra is a
 semifield. Every loop weight is at most $1$, so $a^* = 1$ and the closure of every matrix is the reflexive, transitive closure of its relation [@lehmann1977algebraic].

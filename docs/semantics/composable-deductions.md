@@ -11,8 +11,8 @@ A deduction's rules present a
 [polynomial functor](https://ncatlab.org/nlab/show/polynomial+functor) over its judgments: a rule
 with premises $p_1, \dots, p_k$ and conclusion $c$ contributes the term
 $c \leftarrow p_1 \times \dots \times p_k$, and the rules together are the sum of their terms. The
-chart is the least weighted fixed point of that functor, the initial algebra of the presentation
-over the semiring the deduction declares. Two consequences shape everything below. Adding rules
+chart is the [least weighted fixed point](https://en.wikipedia.org/wiki/Least_fixed_point) of that functor, the [initial algebra](https://ncatlab.org/nlab/show/initial+algebra+of+an+endofunctor) of the presentation
+over the [semiring](https://en.wikipedia.org/wiki/Semiring) the deduction declares. Two consequences shape everything below. Adding rules
 adds terms, so a deduction with the rules of $S$ and the rules of $T$ is the sum
 $P_S + P_T$ of their presentations. And an algebra of a sum on a carrier is exactly a pair of
 algebras on that carrier, one for each summand, which is what makes the copaired folds of
@@ -23,7 +23,7 @@ section 6 well defined.
 Each declaration contributes atoms, binder constructors, and rules, each tagged by its *origin*,
 the declaration that introduces it: a deduction signature, a lexicon module, or the deduction
 itself. A deduction $G$ that extends signatures $S_1, \dots, S_n$ and takes lexicon modules
-$L_1, \dots, L_m$ denotes the colimit of the diagram of inclusions among its parts, where $S_i$
+$L_1, \dots, L_m$ denotes the [colimit](https://ncatlab.org/nlab/show/colimit) of the diagram of inclusions among its parts, where $S_i$
 includes every signature it extends. Because every inclusion maps a tagged element to the same
 tagged element, the colimit is the union of the parts in which two elements are identified
 exactly when they have one origin. A signature reached along two paths is therefore contributed
@@ -112,7 +112,7 @@ matches the signature when it includes $S$ and gives $S$'s constructors the slot
 
 ## 6. Folds and naturality
 
-A class derived through a signature morphism, such as `Quote[T via q]`, is the fold
+A class derived through a [signature morphism](../reference/qvr/meta-and-deriving.md#quote), such as `Quote[T via q]`, is the fold
 $\mathrm{fold}_q : \mathrm{Item} \to T$ the morphism's clauses induce, the unique algebra
 morphism out of the item term algebra [@swierstra2008data; @hubers2023generic]. For an extension,
 section 1 gives the algebra on $T$ as a copair: the core's algebra $q_S$ on the constructors of

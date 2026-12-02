@@ -7,7 +7,7 @@ computation; a *law* `name : l = r` is used in both directions. A theory decides
 procedure that suits it:
 
 1. oriented rules by checked rewriting to normal form (§2 to §4);
-2. type-directed laws (eta, surjective pairing, the monad laws) by normalization by evaluation over a
+2. type-directed laws (eta, surjective pairing, the [monad](https://ncatlab.org/nlab/show/monad) laws) by [normalization by evaluation](https://en.wikipedia.org/wiki/Normalisation_by_evaluation) over a
    typing judgment (§5);
 3. every other law, such as associativity and commutativity, by equality saturation (§6).
 
@@ -37,7 +37,7 @@ Each side of an equation is a term of the syntax with *metavariables*, in the se
 equational logic [@fiore2010second; @fiore2010algebraic]. In `App(Lam(x. M[x]), N)`, `x. M[x]` is the
 scope of `Lam`, `M` is a metavariable of arity one applied to the bound variable `x`, and `N` is a
 metavariable of arity zero. `M[N]` on the right instantiates the scope of `M` with `N`: it is
-substitution, carried out on de Bruijn terms as in
+substitution, carried out on [de Bruijn](https://en.wikipedia.org/wiki/De_Bruijn_index) terms as in
 [Tree and graph autoencoders §1.2.1](structural.md#121-generated-operations). A bare name is a
 nullary constructor when the syntax declares one, a bound variable when an enclosing scope binds it,
 and a metavariable otherwise.

@@ -83,7 +83,7 @@ data are [@foster2007combinators; @litt2020cambria]:
 * the *inventory* of $I$ is a schema with one vertex per path of $I$ (with a vertex for the places
   that name it), and a dependent's *usage* is an instance of the inventory: each path it names, with
   the places it names it;
-* $\phi$ restricted to the paths it is defined on is a theory morphism between the inventories'
+* $\phi$ restricted to the paths it is defined on is a [theory morphism](theories.md#the-category-of-presentations) between the inventories'
   theories;
 * the *residual chain* $\eta$ is the protolens chain panproto derives from the inventory of $I$ and
   the inventory of $J$ spelled in $I$'s paths (through $\phi^{-1}$): it drops exactly the removed

@@ -49,7 +49,7 @@ for $B$ copies of one distribution, and
 [`arraydist([D_i for i in 1:B])`](https://turinglang.org/Turing.jl/dev/api/Distributions/#Distributions.arraydist)
 for copies whose parameters depend on the index. Both are products of independent distributions.
 
-**`marginalize`.** The renderer enumerates the values of the latent variable, computes a stable log-sum-exp of
+**`marginalize`.** The renderer enumerates the values of the latent variable, computes a stable [log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp) of
 their weighted scores, and adds it with `Turing.@addlogprob!`. A grouped block sums the scores of the rows of
 each group first. The latent variable is summed out, and the sampler updates the others.
 

@@ -61,7 +61,7 @@ protocol name `qvr_program`.
 [`extract_deduction_schema`](../api/dsl/program_theory.md#quivers.dsl.program_theory.extract_deduction_schema)`(compiler)`
 returns a schema in the
 `qvr_deduction` protocol, with a vertex for each deduction, each of its rules, and each premise and
-conclusion pattern. A deduction records its semiring and the status of each law the semiring claims,
+conclusion pattern. A deduction records its [semiring](https://en.wikipedia.org/wiki/Semiring) and the status of each law the semiring claims,
 a rule its identity and learnable weight parameter in the deduction's
 [rule presentation](grammar.md#2-rules), and a pattern its judgment.
 

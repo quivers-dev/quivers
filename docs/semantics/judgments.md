@@ -2,7 +2,7 @@
 
 A `judgment` declaration defines a relation between terms of a `syntax`, such as a typing relation, by
 inference rules, and gives each argument a *mode*. The compiler checks the modes, and the declaration
-then runs three ways: as a checker and inferencer, as a deduction on the chart under any semiring, and
+then runs three ways: as a checker and inferencer, as a deduction on the chart under any [semiring](https://en.wikipedia.org/wiki/Semiring), and
 as a static check of a deduction's lexicon at compile time. The rules reuse the deduction rule form,
 read over the second-order terms of [Equations and normalization §1](equations.md#1-equations-over-second-order-terms),
 so the formalism of [Weighted deduction](grammar.md) covers object languages with binding as well as
@@ -34,7 +34,7 @@ judgment Ty(ctx : Context[Type] in, t : Term in, ty : Type out)
 A judgment form $J(a_1 : S_1\ m_1, \dots, a_n : S_n\ m_n)$ names a sort $S_i$ of one syntax and a mode
 $m_i \in \{\mathtt{in}, \mathtt{out}\}$ for each argument. At most one argument has the sort
 $\mathtt{Context}[T]$, a list of terms of sort $T$. The argument whose sort the syntax binds variables
-of is *scoped* by the context: its free variable with de Bruijn index $i$ has the $i$-th entry of the
+of is *scoped* by the context: its free variable with [de Bruijn index](https://en.wikipedia.org/wiki/De_Bruijn_index) $i$ has the $i$-th entry of the
 context, counted from the innermost, as its $T$. The context extension $(\Gamma, x : A)$ is the
 context of a body that binds $x$; the built-in judgment $\mathtt{lookup}(\Gamma, i, A)$, with modes
 `in`, `in`, `out`, reads an entry; and the pattern `S.var(i)` matches a variable of the scoped sort
@@ -88,18 +88,18 @@ of the first. When no derivation exists, the failure reported is the one that go
 search ranks failed attempts by the kind of constraint that failed and by depth, and reports the
 unsolvable constraint, such as `cannot unify Base('o') with Base('nat')`, with the goal it arose in.
 
-For the simply typed fragment shown above, inference agrees with algorithm W on every closed
+For the simply typed fragment shown above, inference agrees with [algorithm W](https://en.wikipedia.org/wiki/Hindley%E2%80%93Milner_type_system#Algorithm_W) on every closed
 well-typed term, which the test suite checks differentially on seeded random terms.
 
 ## 4. Judgments as deductions
 
 A judgment is a deduction in the sense of [Weighted deduction](grammar.md): its items are judgment
-instances, its rules are the declared rules, and its least fixed point in the Boolean semiring is
+instances, its rules are the declared rules, and its [least fixed point](https://en.wikipedia.org/wiki/Least_fixed_point) in the Boolean semiring is
 derivability. [`JudgmentSystem.chart`][quivers.structural.theories.judgments.JudgmentSystem.chart] builds the
 derivation hypergraph of a goal and evaluates it with the agenda engine of the deduction runtime, so a
 judgment runs on the same chart as a grammar, under any chart semiring. With rule weights declared by
 the pragma `#[weight=w]`, the log-probability semiring gives the total weight of a goal's derivations
-and thus a distribution over typings; the Boolean semiring gives derivability, and the Viterbi
+and thus a distribution over typings; the Boolean semiring gives derivability, and the [Viterbi](https://en.wikipedia.org/wiki/Viterbi_algorithm)
 semiring the best derivation. No second chart implementation is involved.
 
 ## 5. Static discharge of a lexicon

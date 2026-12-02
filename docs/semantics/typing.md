@@ -56,7 +56,7 @@ object Probability : Simplex 4
 ```
 
 `FinSet` and enumerations denote finite sets, and `Real`, `Simplex`, `Sphere`, `Ball`, and the matrix
-constructors denote spaces ([Types and spaces](types-and-spaces.md)). Products use `*`. Coproducts and
+constructors denote spaces ([Types and spaces](types-and-spaces.md)). Products use `*`. [Coproducts](https://ncatlab.org/nlab/show/coproduct) and
 categorial types are allowed in the contexts given on [Types and spaces](types-and-spaces.md) and
 [Schemas](schemas.md). There is no separate `space` declaration, and `atom`, `sort`, and `binder` do not
 declare objects: atomic syntactic categories come from `category` or a deduction, and sorts and binding
@@ -535,7 +535,7 @@ The checker records each clause's grade and rejects an authored clause that visi
 its grade allows. The [reference machine](../developer/qiec.md#reference-evaluator), the library's interpreter for QIEC, also
 counts resumptions at run time. Rigid indices, scoped
 instances, and the evidence for them may not occur in the type or row that leaves their scope. The
-separation of requests from their interpretation is that of algebraic effects and handlers
+separation of requests from their interpretation is that of [algebraic effects](effects.md) and handlers
 [@plotkin2009handlers]. QIEC adds named instances, indexed types, and resumption grades.
 
 ## 8. Program elaboration {#8-program-elaboration}

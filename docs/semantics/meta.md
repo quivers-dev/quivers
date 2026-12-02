@@ -73,7 +73,7 @@ F\,\Delta\,\Theta \;\cong\; \sum_{c} \Sigma_{\Gamma_c}\ \prod_{i} A_{c,i},
 \qquad \Theta = \theta_c(\Gamma_c),
 $$
 
-a polynomial functor whose initial algebra is $F$. Its *description* is the code of that functor as
+a [polynomial functor](https://ncatlab.org/nlab/show/polynomial+functor) whose [initial algebra](https://ncatlab.org/nlab/show/initial+algebra+of+an+endofunctor) is $F$. Its *description* is the code of that functor as
 meta-phase data [@chapman2010levitation; @devries2014true]. A deriving handler is a meta computation
 from descriptions to declarations, and each built-in class is a generic interpreter of the code
 [@magalhaes2010generic]:
@@ -83,12 +83,12 @@ from descriptions to declarations, and each built-in class is a generic interpre
 * `Ord` is the lexicographic order on (constructor position, fields), with the field types' orders;
 * `Hash` is a fold with the algebra $h \mapsto 31h + h_i \bmod (2^{31} - 1)$ seeded by the
   constructor's position, so $x = y$ implies equal hashes;
-* `Fold` is the catamorphism $(\!|\alpha|\!)$: for an algebra $\alpha = [\alpha_c]_c$ on a carrier
+* `Fold` is the [catamorphism](https://en.wikipedia.org/wiki/Catamorphism) $(\!|\alpha|\!)$: for an algebra $\alpha = [\alpha_c]_c$ on a carrier
   $R$, the unique map with $(\!|\alpha|\!)(c(\vec{x})) = \alpha_c(\vec{x}')$, where $x'_i$ is
   $(\!|\alpha|\!)(x_i)$ for a recursive field and $x_i$ otherwise [@meijer1991functional];
 * `Map` and `Traverse` are the functorial and traversable actions on the last type parameter,
   `Traverse` sequencing the effects of its function in field order;
-* `Quote[T via q]` is the catamorphism whose algebra is the interpretation of a signature morphism
+* `Quote[T via q]` is the catamorphism whose algebra is the interpretation of a [signature morphism](../reference/qvr/meta-and-deriving.md#quote)
   $q$ in $T$: each clause $q(c) = t_c$ is a term of $T$ over $c$'s field names, and
   $\mathrm{quote}(c(\vec{x})) = t_c[\vec{x}'/\vec{\mathrm{fields}}]$. Being a catamorphism, it is the
   unique such map.

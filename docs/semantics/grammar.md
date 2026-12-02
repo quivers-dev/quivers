@@ -1,7 +1,7 @@
 # Weighted deduction
 
 A `deduction` declaration denotes a weighted deduction system: a set of items, inference rules
-over them, a semiring of weights, the axioms an input gives, and the goal items
+over them, a [semiring](https://en.wikipedia.org/wiki/Semiring) of weights, the axioms an input gives, and the goal items
 [@shieber1995principles; @goodman1999semiring; @nederhof2003weighted]. Its denotation is a
 function from inputs to weights: the chart assigns each item the $\oplus$-sum, over its
 derivations, of the $\otimes$-product of the weights each derivation uses, and the value is the
@@ -16,7 +16,7 @@ A *chart* is the table of items proved so far and their weights, and an *agenda*
 items still to be processed [@eisner2005compiling]. A chart lets a derivation reuse an item
 another derivation has already proved. In a graph, edges $a \to b$ and $b \to c$ of costs $2$ and
 $3$ derive a path $a \to c$ of cost $5$, and a direct edge of cost $4$ derives it again: under
-the tropical semiring the chart keeps $4$, and under the counting semiring it counts two
+the [tropical semiring](https://en.wikipedia.org/wiki/Tropical_semiring) the chart keeps $4$, and under the counting semiring it counts two
 derivations.
 
 ## 1. Items {#1-item-algebra}
@@ -176,7 +176,7 @@ The `semiring` option chooses $K$:
 
 | `semiring` | $\oplus$ | $\otimes$ | Chart value at the goal |
 |-------------|-----------------|--------------------|-----|
-| `LogProb` (default) | log-sum-exp | $+$ | log of the total weight of all derivations |
+| `LogProb` (default) | [log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp) | $+$ | log of the total weight of all derivations |
 | `Viterbi` | $\max$ | $+$ | log weight of the best derivation |
 | `Boolean` | or | and | whether a derivation exists |
 | `Counting` | $+$ | $\times$ | number of derivations |
@@ -215,7 +215,7 @@ $$
 
 where $\mathsf{v}_k$ is a name no source identifier can spell. Two logical forms that differ only in
 the names of their bound variables thus build the same item, and equality of items in the chart is
-alpha-equivalence of the source terms. Nested binders get distinct levels, so an inner variable is
+[alpha-equivalence](https://ncatlab.org/nlab/show/alpha-equivalence) of the source terms. Nested binders get distinct levels, so an inner variable is
 never confused with an outer one. The bound names of the lexicon are added to the symbols of the
 deduction while its logical forms are compiled, so they need not be listed in `atoms`. A use of a
 bound name outside its binder is rejected, unless the same name is also a declared constant, and a
@@ -287,7 +287,7 @@ rounded arithmetic, weight agreement stops that chart only once more rounds have
 chart has items, which shows a cycle. The stop is handled by the deduction's settlement handler,
 `<D>.settle`. It certifies the value when the number of
 derivations stopped growing, so the value sums every derivation, or when the semiring's arithmetic
-is exact and the two weights agree, since a fixed point reached from below is the least one. A
+is exact and the two weights agree, since a [fixed point](https://en.wikipedia.org/wiki/Fixed_point_(mathematics)) reached from below is the least one. A
 stop by the tolerance in rounded arithmetic, such as under `LogProb`, certifies nothing: the run
 raises [`ContractNotMet`](../api/qiec/contracts.md#quivers.qiec.contracts.ContractNotMet), or, with
 [`run_deduction`](../api/qiec/program_runtime.md#quivers.qiec.program_runtime.run_deduction)`(on_failure=FailurePolicy.RETURN_UNESTABLISHED)`,
@@ -333,9 +333,9 @@ is the log [inside probability](https://en.wikipedia.org/wiki/Inside%E2%80%93out
 The agenda processes rule instances in some order. For an acyclic system, every evaluation that
 processes each item after all items it depends on, and combines every derivation once, computes the
 chart of §6, whatever the order [@goodman1999semiring]. For a cyclic system under an idempotent
-semiring such as `Boolean` or `Viterbi`, the chart is the least fixed point of the equation of §6,
+semiring such as `Boolean` or `Viterbi`, the chart is the [least fixed point](https://en.wikipedia.org/wiki/Least_fixed_point) of the equation of §6,
 which exists by the [Knaster–Tarski theorem](https://en.wikipedia.org/wiki/Knaster%E2%80%93Tarski_theorem)
-when the weights form a complete lattice and the rules are monotone. For a cyclic system under a
+when the weights form a [complete lattice](https://en.wikipedia.org/wiki/Complete_lattice) and the rules are monotone. For a cyclic system under a
 semiring that is not idempotent, the chart is the limit of §5, which depends on convergence.
 
 When the system is linear, so that each rule instance has at most one premise on a cycle through
@@ -465,7 +465,7 @@ length.
 | `compose(D_1, D_2)` | `(DeductionSystem, DeductionSystem) -> DeductionSystem` | §9.1 |
 | `subst(t, v, w)` | `(Term, Term, Term) -> Term` | $t$ with each subterm equal to $v$ replaced by $w$ |
 
-Inside a deduction, `subst` is capture-avoiding substitution with respect to the declared `binders`
+Inside a deduction, `subst` is [capture-avoiding substitution](https://en.wikipedia.org/wiki/Lambda_calculus_definition#Substitution) with respect to the declared `binders`
 (§4.1): when `v` is a variable, a binder of the same variable shadows it, a binder whose variable is
 free in `w` is renamed apart before `w` is placed under it, and the result is renamed back to level
 names, so alpha-equivalent results are identical. Another `v` is replaced at every subterm equal to

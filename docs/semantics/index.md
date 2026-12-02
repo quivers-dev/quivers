@@ -4,7 +4,7 @@ QVR is the modeling language of quivers. Its
 [denotational semantics](https://en.wikipedia.org/wiki/Denotational_semantics) assigns each
 phrase a mathematical object, its *denotation*, so that the denotation of a compound phrase is
 determined by the denotations of its parts [@moggi1991notions]. The semantics determines when two
-QVR programs denote the same Markov kernel or weighted relation, which rewrites a compiler may
+QVR programs denote the same [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) or weighted relation, which rewrites a compiler may
 apply without changing a program's meaning, and which runtime operations each phrase must
 implement.
 
@@ -16,7 +16,7 @@ such as `NP` or `S/NP`, and "category" alone means a category in the sense of
 
 Every executable QVR declaration elaborates to a term of the
 [Quivers Indexed Effect Core (QIEC)](../reference/qvr/index.md), the typed core language of
-quivers, which has indexed families, effect rows, and effect handlers.
+quivers, which has indexed families, effect rows, and [effect handlers](https://ncatlab.org/nlab/show/effect+handler).
 
 ## Pages
 
@@ -56,7 +56,7 @@ other page uses its definitions.
 2. **[Categorial types, rules, schemas, and bundles](schemas.md):** syntactic categories, rule
    declarations, rule schemata, and bundles of rules.
 3. **[Composable deductions and rule schemata](composable-deductions.md):** a deduction composed
-   from signatures and lexicon modules as the colimit of its parts by origin, schema instantiation,
+   from signatures and lexicon modules as the [colimit](https://ncatlab.org/nlab/show/colimit) of its parts by origin, schema instantiation,
    shared weights, generic code over the items of any extension, copaired folds and their
    naturality, and the classification of an extension.
 4. **[Lexicons](lexical-entries.md):** polymorphic entries, category sets, lazy instantiation,
@@ -70,7 +70,7 @@ other page uses its definitions.
 2. **[Tree and graph autoencoders](structural.md):** `syntax` declarations as second-order binding
    signatures, encoders as folds over terms, decoders as kernels into terms, and losses.
 3. **[Equations and normalization](equations.md):** the equational theory of a syntax, checked
-   rewriting with its termination and confluence checks, normalization by evaluation, and equality
+   rewriting with its termination and confluence checks, [normalization by evaluation](https://en.wikipedia.org/wiki/Normalisation_by_evaluation), and equality
    saturation.
 4. **[Judgments](judgments.md):** moded relations over a syntax's terms, as checkers, inferencers,
    charts, and static checks of a lexicon.
@@ -174,7 +174,7 @@ or rule, such as `learnable`, `bounded`, `parent`, and `weight = expr`
 | $\mathbf{Mat}(\mathcal{V})$ | Finite sets and $\mathcal V$-matrices ([Setting §2](setting.md#2-v-enriched-relations)) |
 | $\mathbf{FinStoch}$ | Finite sets and stochastic matrices |
 | $\mathbf{BorelStoch}$ | Standard Borel spaces and Markov kernels |
-| $\mathcal{D}$, $\mathcal{G}$ | The distribution monad on finite sets and the Giry monad on standard Borel spaces |
+| $\mathcal{D}$, $\mathcal{G}$ | The [distribution monad](https://ncatlab.org/nlab/show/distribution+monad) on finite sets and the [Giry monad](https://ncatlab.org/nlab/show/Giry+monad) on standard Borel spaces |
 | $\llbracket \phi \rrbracket_\rho$ | The denotation of the phrase $\phi$ in the environment $\rho$ |
 | $\Gamma \vdash \phi : \tau$ | In the typing context $\Gamma$, the phrase $\phi$ has type $\tau$ |
 

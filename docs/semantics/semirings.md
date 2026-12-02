@@ -8,7 +8,7 @@ answer. The surface is in the [semirings reference](../reference/qvr/semirings.m
 
 `std.semiring` declares three [theories](theories.md) over one sort `W`. `Semiring` has the
 constants `zero` and `one` and the operations `plus` and `times`. Its laws make `(W, plus, zero)`
-and `(W, times, one)` commutative monoids, make `times` distribute over `plus`, and make `zero`
+and `(W, times, one)` [commutative monoids](https://en.wikipedia.org/wiki/Monoid#Commutative_monoid), make `times` distribute over `plus`, and make `zero`
 annihilate. These are the laws a chart relies on [@goodman1999semiring]. The sum over a set of
 derivations is independent of the order of enumeration because `plus` is associative and
 commutative. The weight of a derivation is the product of its rule and input weights, independent

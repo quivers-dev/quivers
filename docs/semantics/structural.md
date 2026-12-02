@@ -11,7 +11,7 @@ attached to one of these computations
 For a list with constructors `Nil` and `Cons`, encoding `Cons(a, Nil)` encodes `a`, takes the vector
 of `Nil`, and applies the learned function for `Cons` to the two vectors. The recursion follows the
 shape of the term, and the learned functions decide how its parts are represented. This kind of
-recursion is a *catamorphism* (§2.2).
+recursion is a [*catamorphism*](https://en.wikipedia.org/wiki/Catamorphism) (§2.2).
 
 ## 1. Signatures
 
@@ -287,14 +287,14 @@ A decoder maps a vector to a distribution over terms. At a list position it choo
 and choosing `Cons` requires generating a head and a tail. A depth bound limits how deep a term may grow,
 and at the bound only productions without recursive arguments may be chosen.
 
-A `decoder D : Σ [depth=d]` declaration denotes, for each object sort $s$ and context $\Gamma$, a Markov
-kernel
+A `decoder D : Σ [depth=d]` declaration denotes, for each object sort $s$ and context $\Gamma$, a [Markov
+kernel](https://en.wikipedia.org/wiki/Markov_kernel)
 
 $$
 \llbracket D \rrbracket_{s, \Gamma} : \mathbb{R}^{d_s} \longrightarrow \mathcal{G}\bigl(T_\Sigma(\Gamma, s)\bigr),
 $$
 
-a morphism of the Kleisli category of the [Giry monad](setting.md#3-standard-borel-spaces-and-markov-kernels)
+a morphism of the [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) of the [Giry monad](setting.md#3-standard-borel-spaces-and-markov-kernels)
 that sends each vector to a probability distribution on the terms of sort $s$ in $\Gamma$. It generates
 a term top down, one production at a time, following the
 [polynomial functor](https://ncatlab.org/nlab/show/polynomial+functor) of the signature,

@@ -55,8 +55,8 @@ Let $\mathcal V = (V, \otimes, \bigoplus, \mathbf 1)$ be a set $V$ of weights wi
 product $\otimes$, a reduction $\bigoplus$ that combines any finite family of weights, and a unit
 $\mathbf 1$ for $\otimes$. In the library, these are the methods `tensor_op`, `join`, and `unit`
 of the class [`Algebra`](../api/core/algebras.md), which also gives a zero, a meet, and a
-negation. The method name `join` does not mean that $\bigoplus$ is a lattice join: it is the
-sum for the sum-product instances and log-sum-exp for the log semiring.
+negation. The method name `join` does not mean that $\bigoplus$ is a [lattice](https://en.wikipedia.org/wiki/Lattice_(order)) join: it is the
+sum for the sum-product instances and [log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp) for the [log semiring](https://en.wikipedia.org/wiki/Log_semiring).
 
 The laws below hold for some instances and fail for others, and the results that need them say
 so. [Semirings, t-norms, and change of base](algebras.md) lists which laws each built-in

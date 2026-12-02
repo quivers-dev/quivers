@@ -6,7 +6,7 @@ syntactic category is either atomic, such as `NP` or `S`, or built with slashes,
 [@lambek1958mathematics]. A `category` declaration adds atomic categories, a `rule` is an inference
 rule over categories with variables, a `schema` is a family of morphisms indexed by categories, and
 a `bundle` names a list of rules and schemata. On these pages "category" alone means a category in
-category theory, and the grammatical sense is always "syntactic category".
+[category theory](https://ncatlab.org/nlab/show/category), and the grammatical sense is always "syntactic category".
 
 A rule with the pattern `X / Y, Y |- X` combines a category that seeks a `Y` on its right with an
 adjacent `Y` to give an `X`. Substituting `S` for `X` and `NP` for `Y` gives one instance of it.
@@ -49,7 +49,7 @@ In every case later occurrences of $N$ mean what $N$ abbreviates, and the
 
 ## 3. Slashes and effect application {#3-residuated-type-formers}
 
-Object expressions have two forms beyond products and coproducts:
+Object expressions have two forms beyond products and [coproducts](https://ncatlab.org/nlab/show/coproduct):
 
 $$
 \tau ::= \dots \;\big|\; \tau_1 / \tau_2 \;\big|\; \tau_1 \backslash \tau_2 \;\big|\; T(\tau_1, \dots, \tau_k).
@@ -76,7 +76,7 @@ $$
 
 written here in QVR's notation, with $A$ the result and $B$ the argument
 [@lambek1969deductive]. These are the two residuations of the
-[residuated lattice](https://en.wikipedia.org/wiki/Residuated_lattice) that the Lambek calculus
+[residuated lattice](https://en.wikipedia.org/wiki/Residuated_lattice) that the [Lambek calculus](https://doi.org/10.2307/2310058)
 describes when only provability, and not proofs, is kept. In the free biclosed monoidal category
 on a set of atoms, the slashes are constructors: $A / B$ and $A \backslash B$ are formal terms. Its
 morphisms are the proofs of the Lambek calculus [@lambek1969deductive]. QVR uses only its objects,
