@@ -1548,7 +1548,6 @@ class Compiler(
                     guaranteed, label = False, "the log semiring"
                 require_convergence(
                     stmt,
-                    system.rules,
                     position_slots(stmt),
                     convergent=guaranteed,
                     semiring=label,

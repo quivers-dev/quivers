@@ -55,7 +55,7 @@ deduction Reading : Term -> Term [start=S]
 
 _RULE_NAMES = b"""object Term : FinSet 4
 
-deduction Names : Term -> Term [start=S, depth=3]
+deduction Names : Term -> Term [start=S, depth=3, tolerance=0.0]
     atoms S, NP, Fwd, span
     rule categories : span(I, K, Fwd(S, NP)), span(K, J, NP) |- span(I, J, S)
     rule lexical : span(I, K, NP), span(K, J, Fwd(S, NP)) |- span(I, J, S)
@@ -74,7 +74,7 @@ morphism refines : A -> B [scale=0.5]
 program semantics : A -> B [learnable]
     return lexical
 
-deduction template : A -> B [start=S]
+deduction template : A -> B [start=S, tolerance=0.0]
     atoms S
     rule r : S |- S
 """

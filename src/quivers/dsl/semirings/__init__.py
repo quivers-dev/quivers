@@ -13,9 +13,11 @@ instance along the unique homomorphism (`free_chart`, `specialize`).
 """
 
 from quivers.dsl.semirings.convergence import (
+    RulePattern,
     STOP_OPTION,
     cycle_reason,
     require_convergence,
+    rule_patterns,
     unifiable,
 )
 from quivers.dsl.semirings.free import (
@@ -92,6 +94,7 @@ __all__ = [
     "OMEGA_CONTINUOUS_THEORY",
     "Polynomial",
     "ProductHomomorphism",
+    "RulePattern",
     "SEMIRING_THEORY",
     "SPREAD",
     "STANDARD_MODULE",
@@ -113,6 +116,7 @@ __all__ = [
     "product",
     "refuse_option",
     "require_convergence",
+    "rule_patterns",
     "same_rules",
     "specialize",
     "unifiable",

@@ -78,7 +78,7 @@ deduction signature : Word -> Word [start=S, depth=3]
 
 _FORMS = b"""object Term : FinSet 8
 
-deduction CCG : Term -> Term [start=S, depth=6]
+deduction CCG : Term -> Term [start=S, depth=6, tolerance=0.0]
     atoms NP, S, N, Fwd, Bwd, span, Lam, the, dog
     binders Lam
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]

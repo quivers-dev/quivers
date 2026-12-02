@@ -62,10 +62,10 @@ from quivers.dsl.pure_builtins import PURE_BUILTINS
 
 _EFFECT_TOKENS = frozenset({"Pure", "Sample", "Score", "Marginal"})
 
-# Algebra / semiring identifiers carried by option-block values (e.g.
-# ``[semiring=LogProb]``). These live in option-entry value position,
-# so they don't surface as grammar literals; the registry below
-# mirrors the runtime registry.
+# Algebra and semiring identifiers carried by option-block values and by
+# ``semiring`` declarations (``algebra LogProb on LogWeight``). They are
+# identifiers, so they don't surface as grammar literals; the registry
+# below mirrors the runtime registry.
 _ALGEBRA_NAMES = frozenset(
     {
         "product_fuzzy",

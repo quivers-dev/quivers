@@ -2252,7 +2252,10 @@ class _DeductionElaboration:
                 else ()
             )
             analysis = production_groups(
-                declaration, position_slots(declaration), file_rows
+                declaration,
+                position_slots(declaration),
+                file_rows,
+                semiring=declared,
             )
             if analysis.refusals:
                 first = analysis.refusals[0]

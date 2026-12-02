@@ -35,12 +35,20 @@ from collections import Counter
 from collections.abc import Sequence
 from typing import Literal
 
-from quivers._values import HeldValue
-from quivers.dsl.ast_nodes import DeductionDecl
-from quivers.dsl.compiler._deduction_positions import PositionSlots, has_lexicon
+import didactic.api as dx
+
+from quivers._values import OPAQUE_BY_VALUE, HeldValue
+from quivers.dsl.ast_nodes import DeductionDecl, ObjectExpr, TypeName
+from quivers.dsl.compiler._deduction_positions import (
+    PositionSlots,
+    has_lexicon,
+    is_pattern_variable,
+    pattern_arguments,
+    pattern_symbol,
+)
 from quivers.dsl.compiler._options import find_option
 from quivers.dsl.semirings.instances import SemiringError
-from quivers.stochastic.agenda import InferenceRule, Wildcard
+from quivers.stochastic.agenda import Wildcard
 
 type Pattern = tuple[HeldValue, ...] | Wildcard | HeldValue
 """A chart pattern or one of its arguments."""
@@ -50,6 +58,86 @@ type Sign = Literal["+", "-", "0", "?"]
 
 STOP_OPTION = "tolerance"
 """The option that declares how a deduction's iteration stops."""
+
+
+class RulePattern(dx.Model):
+    """A rule's premises and conclusion as patterns over the deduction's items.
+
+    Parameters
+    ----------
+    name : str
+        The rule's name.
+    premises : tuple of Pattern
+        Its premises.
+    conclusion : Pattern
+        Its conclusion.
+    """
+
+    name: str
+    premises: tuple[Pattern, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    conclusion: Pattern = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+def _pattern(expr: ObjectExpr, atoms: frozenset[str], fresh: list[int]) -> Pattern:
+    """A rule pattern as a term: applications over atoms and variables.
+
+    Parameters
+    ----------
+    expr : ObjectExpr
+        The pattern as written.
+    atoms : frozenset of str
+        The deduction's atoms.
+    fresh : list of int
+        A counter for the variables that stand for forms this reading does
+        not look inside, extended in place.
+
+    Returns
+    -------
+    Pattern
+        The term. A form that is neither an application, an atom, a
+        numeral, nor a variable is read as a fresh variable, which unifies
+        with anything, so the reading never hides a cycle.
+    """
+    if is_pattern_variable(expr, atoms):
+        assert isinstance(expr, TypeName)
+        return Wildcard(name=expr.name)
+    if isinstance(expr, TypeName):
+        return int(expr.name) if expr.name.isdigit() else expr.name
+    symbol = pattern_symbol(expr)
+    if symbol is None:
+        fresh[0] += 1
+        return Wildcard(name=f"#{fresh[0]}")
+    return (
+        symbol,
+        *(_pattern(argument, atoms, fresh) for argument in pattern_arguments(expr)),
+    )
+
+
+def rule_patterns(decl: DeductionDecl) -> tuple[RulePattern, ...]:
+    """A deduction's rules as patterns, read from the declaration.
+
+    Parameters
+    ----------
+    decl : DeductionDecl
+        The deduction.
+
+    Returns
+    -------
+    tuple of RulePattern
+        One per rule, in order.
+    """
+    atoms = frozenset(decl.atoms)
+    fresh = [0]
+    return tuple(
+        RulePattern(
+            name=rule.name,
+            premises=tuple(
+                _pattern(premise, atoms, fresh) for premise in rule.premises
+            ),
+            conclusion=_pattern(rule.conclusion, atoms, fresh),
+        )
+        for rule in decl.rules
+    )
 
 
 def _renamed(pattern: Pattern, side: int) -> Pattern:
@@ -230,13 +318,13 @@ def _split(
 
 
 def _step_sign(
-    rule: InferenceRule, premise: Pattern, slots: PositionSlots, lexical: bool
+    rule: RulePattern, premise: Pattern, slots: PositionSlots, lexical: bool
 ) -> Sign:
     """How one step of a rule changes the lexicographic measure of items.
 
     Parameters
     ----------
-    rule : InferenceRule
+    rule : RulePattern
         The rule.
     premise : Pattern
         One of its premises.
@@ -316,13 +404,13 @@ def _components(edges: dict[int, list[int]], nodes: int) -> list[list[int]]:
 
 
 def cycle_reason(
-    rules: Sequence[InferenceRule], slots: PositionSlots, lexical: bool
+    rules: Sequence[RulePattern], slots: PositionSlots, lexical: bool
 ) -> str | None:
     """Why a deduction's rules may derive an item from itself, if they may.
 
     Parameters
     ----------
-    rules : Sequence of InferenceRule
+    rules : Sequence of RulePattern
         The rules, in the chart representation.
     slots : PositionSlots
         Which slots of each symbol hold positions.
@@ -357,7 +445,6 @@ def cycle_reason(
 
 def require_convergence(
     decl: DeductionDecl,
-    rules: Sequence[InferenceRule],
     slots: PositionSlots,
     *,
     convergent: bool,
@@ -369,8 +456,6 @@ def require_convergence(
     ----------
     decl : DeductionDecl
         The deduction.
-    rules : Sequence of InferenceRule
-        Its rules, in the chart representation.
     slots : PositionSlots
         Which slots of each symbol hold positions.
     convergent : bool
@@ -387,6 +472,7 @@ def require_convergence(
     """
     if convergent or find_option(decl.options, STOP_OPTION) is not None:
         return
+    rules = rule_patterns(decl)
     lexical = has_lexicon(decl) and all(rule.premises for rule in rules)
     reason = cycle_reason(rules, slots, lexical)
     if reason is None:
@@ -403,8 +489,10 @@ def require_convergence(
 
 
 __all__ = [
+    "RulePattern",
     "STOP_OPTION",
     "cycle_reason",
     "require_convergence",
+    "rule_patterns",
     "unifiable",
 ]

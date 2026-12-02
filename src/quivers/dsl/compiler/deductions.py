@@ -937,7 +937,10 @@ class _DeductionsMixin:
             else ()
         )
         analysis = production_groups(
-            decl, slots, tuple((word, category) for word, category, _ in file_rows)
+            decl,
+            slots,
+            tuple((word, category) for word, category, _ in file_rows),
+            semiring=choice.kernel if choice.kernel is not None else LOG_SEMIRING,
         )
         if normalize_mode == "lhs" and analysis.refusals:
             first = analysis.refusals[0]

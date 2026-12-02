@@ -59,6 +59,8 @@ from quivers.dsl.compiler._deduction_positions import (
     rule_position_variables,
 )
 from quivers.dsl.compiler._options import find_option, get_option_flag
+from quivers.dsl.semirings.instances import LOG_SEMIRING
+from quivers.qiec.foreign import KernelSemiring
 from quivers.stochastic.productions import Production, ProductionGroup
 
 
@@ -67,9 +69,6 @@ NORMALIZE_OPTION = "normalize"
 
 #: The values ``normalize`` accepts.
 NORMALIZE_MODES: tuple[str, ...] = ("lhs", "none")
-
-#: The semirings whose chart reads production weights.
-WEIGHTED_SEMIRINGS: tuple[str, ...] = ("LogProb", "Viterbi")
 
 type NormalizeMode = Literal["lhs", "none"]
 
@@ -286,25 +285,6 @@ def _uses_forms(decl: DeductionDecl) -> bool:
     )
 
 
-def _semiring(decl: DeductionDecl) -> str:
-    """The deduction's semiring name, ``LogProb`` by default.
-
-    Parameters
-    ----------
-    decl : DeductionDecl
-        The deduction.
-
-    Returns
-    -------
-    str
-        The name as written.
-    """
-    entry = find_option(decl.options, "semiring")
-    if entry is not None and isinstance(entry.value, OptionName):
-        return entry.value.value
-    return "LogProb"
-
-
 def _rule_refusal(
     decl: DeductionDecl, rule: SequentRule, slots: PositionSlots
 ) -> ProductionRefusal | None:
@@ -375,6 +355,8 @@ def production_groups(
     decl: DeductionDecl,
     slots: PositionSlots,
     file_rows: tuple[tuple[str, TypeName], ...] = (),
+    *,
+    semiring: KernelSemiring = LOG_SEMIRING,
 ) -> ProductionAnalysis:
     """Group a deduction's productions by left-hand side.
 
@@ -387,6 +369,9 @@ def production_groups(
     file_rows : tuple[tuple[str, TypeName], ...]
         The word and category of each row of the deduction's lexicon
         file, as its loader read them; empty without a file.
+    semiring : KernelSemiring
+        The semiring the deduction runs in; only one whose elements are
+        log weights reads production weights.
 
     Returns
     -------
@@ -395,14 +380,13 @@ def production_groups(
         are fixed at compile time, else every reason they are not.
     """
     refusals: list[ProductionRefusal] = []
-    semiring = _semiring(decl)
-    if semiring not in WEIGHTED_SEMIRINGS:
+    if not semiring.log_weights:
         refusals.append(
             ProductionRefusal(
                 message=(
-                    f"deduction {decl.name!r}: the {semiring} semiring reads no "
-                    "production weights; per-left-hand-side weights need "
-                    f"{' or '.join(WEIGHTED_SEMIRINGS)}"
+                    f"deduction {decl.name!r}: the {semiring.member.name} semiring "
+                    "reads no production weights; per-left-hand-side weights need "
+                    "a semiring whose elements are log weights"
                 ),
                 line=decl.line,
                 col=decl.col,
