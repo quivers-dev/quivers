@@ -67,12 +67,16 @@ def _compile(node, globals_=None):
 
 
 class TestBuiltinPrimitives:
-    """Every entry in ``_LET_EXPR_BUILTINS`` is invocable from a let
-    expression and returns a tensor (or value derived from one)."""
+    """Each eager builtin accepts inputs from its declared domain."""
 
     @pytest.mark.parametrize(
         "name",
-        sorted(n for n in _LET_EXPR_BUILTINS if 1 in BUILTIN_REGISTRY[n].eager_arities),
+        sorted(
+            n
+            for n in _LET_EXPR_BUILTINS
+            if 1 in BUILTIN_REGISTRY[n].eager_arities
+            and n not in {"string", "string_hash"}
+        ),
     )
     def test_unary_builtin_runs(self, name):
         x = torch.randn(4, 8).abs() + 0.5
@@ -93,6 +97,13 @@ class TestBuiltinPrimitives:
         # too. Most everything else is shape-preserving. Just ensure
         # the call doesn't crash and returns a tensor.
         assert isinstance(out, torch.Tensor)
+
+    @pytest.mark.parametrize(
+        ("name", "argument", "expected"),
+        [("string", -12, "-12"), ("string_hash", "a", 0x640C292C)],
+    )
+    def test_unary_string_builtins_run(self, name, argument, expected):
+        assert _compile(_call(name, _var("x")))({"x": argument}) == expected
 
     def test_eager_primitives_match_the_capability_registry(self):
         assert set(_LET_EXPR_BUILTINS) == {
