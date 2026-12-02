@@ -23,8 +23,8 @@ requires the first two slots of ``span`` to take one sort. A variable
 bound twice in one declaration relates nothing, since a use of it may
 read either binding.
 
-Reading costs time linear in the size of the checking program, with an
-inverse-Ackermann factor for the classes.
+Reading costs time near-linear in the size of the checking program (the
+classes are a union-find with path compression).
 """
 
 from __future__ import annotations
@@ -494,4 +494,4 @@ def infer_requirements(
     return scan.requirements()
 
 
-__all__ = ["DeductionRequirement", "infer_requirements", "render_slots"]
+__all__ = ["DeductionRequirement", "Locate", "infer_requirements", "render_slots"]

@@ -180,6 +180,35 @@ slot abstractly, so `category` and `D.span(j, i, category)` check while `j - i` 
 matches when it gives every fixed slot the sort `S` gives it and every slot of an open class one
 sort.
 
+An atom `S`'s rules never mention has no arity in `S`: the category atoms and `span` of a
+rule-free core that each extension lexicalizes are such *open atoms*. Generic code over `S` that
+names one fixes its arity and slot sorts by its uses, and those uses are what it requires of a
+deduction passed for `D`, its principal signature. Over a rule-free `English`, `D.span(i, j, D.S)`
+requires `span` to take three slots, the third an item, and `S` to take none:
+
+```qvr
+export define is_sentence(module D : Deduction extends English, item : D.Item) : Bool !{} =
+    case item
+        D.span(i, j, D.S) =>
+            return true
+        _ =>
+            return false
+```
+
+A slot is an item where a use puts a constructor of `D`'s items or a variable of type `D.Item`
+there, `Int` where it puts a numeral or a variable of type `Int`, and otherwise an open class that
+generic code passes on unchanged; one variable filling two slots puts them in one class, so
+`D.span(i, j, x) => D.span(j, i, x)` requires `span`'s first two slots to take one sort. A
+requirement of a generic computation that another passes `D` on to is one of the caller too. The
+requirements are part of the computation's interface: [`qvr doc`](execution-and-tooling.md) lists them after
+its declaring line, as `requires D.span(a, b, D.Item)` and `requires D.S`, and the interface's
+digest covers them, so changing what generic code requires changes its identity. Generic code
+applying one open atom to two numbers of arguments, or using one slot as an `Int` and as an item,
+is refused at the second use (`module-abstraction`); a deduction giving a required atom another
+arity or other slot sorts is refused at the application, with the use that fixed the requirement
+(`signature-mismatch`). An open atom generic code never names is left to the wildcard over the
+extension's constructors and matches whatever arity a deduction gives it.
+
 ## Reification along an extension
 
 A signature may derive classes for its item family `S.Item`, whose constructors are `S.NP`,
@@ -292,6 +321,6 @@ signature holds for the signature only. Composition is not conservative over app
 | --- | --- |
 | `qiec-deduction` | an unknown signature or lexicon module, an atom or rule declared by two origins, an entry category using an atom its signature lacks, a lexicon for a signature the deduction does not extend, a signature rule applying an undeclared symbol, an ill-formed schema, constraint, or instance, `shared` with `parent` |
 | `qiec-deriving` | a fold over an extension's items with no clause for a constructor |
-| `module-abstraction` | generic code assuming the core's constructors are all there are |
-| `signature-mismatch` | a deduction that does not extend the signature, a module for a deduction, other slot sorts |
+| `module-abstraction` | generic code assuming the core's constructors are all there are, or using an open atom with two arities or one slot as an `Int` and as an item |
+| `signature-mismatch` | a deduction that does not extend the signature, a module for a deduction, other slot sorts, an open atom with another arity or other slot sorts than generic code's uses require |
 | `name-unknown` | an extension's constructor named in generic code over the core |
