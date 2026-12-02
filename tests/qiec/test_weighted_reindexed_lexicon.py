@@ -2,19 +2,41 @@
 
 from math import log
 
+import didactic.api as dx
 import pytest
 import torch
 
 from quivers.core.algebras import LOG_PROB
 from quivers.dsl import loads
 from quivers.qiec._proof_interpretation import lower_closed_interpretation
+from quivers.qiec._reindexed_deduction_proofs import ReindexedDeductionProofs
+from quivers.qiec.canonical import tensor_type
 from quivers.qiec.checking import KernelError
 from quivers.qiec.contracts import InterpretationId, OccurrenceId
-from quivers.qiec.deduction_outcomes import _weights_only
-from quivers.qiec.evaluator import Evaluator, RuntimeConstructor
+from quivers.qiec.deduction_outcomes import (
+    _item,
+    _weights_only,
+    deduction_proofs_handler,
+    proof_entry_type,
+    validate_outcome_adapter,
+)
+from quivers.qiec.effects import EffectRequest
+from quivers.qiec.evaluator import (
+    ClauseContext,
+    EvaluationError,
+    Evaluator,
+    InvalidHandlerError,
+    RuntimeConstructor,
+    RuntimeRequest,
+    TailResume,
+)
 from quivers.qiec.execution import run_named
 from quivers.qiec.foreign import DeductionProofs
+from quivers.qiec.identifiers import EffectInstanceId, SiteProvenance, SourceOrigin
 from quivers.qiec.index_maps import IndexMap, IndexMapClause
+from quivers.qiec.kinds import NAT
+from quivers.qiec.module import validate_module
+from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.rules import (
     AxiomOccurrence,
     InterpretationDecl,
@@ -22,9 +44,11 @@ from quivers.qiec.rules import (
     closed_derivation_value,
 )
 from quivers.qiec.reindexed_proofs import reindex_rule_presentation
+from quivers.qiec.serialization import dumps, loads as load_wire
 from quivers.qiec.specialized_axioms import AxiomSpecialization, specialize_axioms
 from quivers.qiec.terms import Return
 from quivers.qiec.types import (
+    REAL,
     IndexConstructor,
     IndexLiteral,
     IndexVariable,
@@ -252,6 +276,7 @@ def question_fold():
         projection,
         f"meaning.{typed_span.name}",
         dyn(arr(deg, prop)),
+        mapping,
     )
 
 
@@ -271,6 +296,7 @@ def test_ccg_fold_reindexes_weighted_proofs_and_distinguishes_lexical_occurrence
         projection,
         fold_name,
         expected_type,
+        _,
     ) = question_fold
     occurrences = {}
     weights = {}
@@ -336,3 +362,149 @@ def test_ccg_fold_reindexes_weighted_proofs_and_distinguishes_lexical_occurrence
     assert readings == pytest.approx({"RaisedJo": 0.35, "RaisedBo": 0.65})
     with pytest.raises(RuleError, match="no specialization"):
         typed_axioms.project(proofs[0][0], {})
+
+
+def test_weighted_proof_query_round_trips_its_companion_and_preserves_weights(
+    question_fold,
+):
+    module, _, _, _, entries, _, _, _, fold_name, expected_type, mapping = question_fold
+    base = next(
+        handler
+        for handler in module.handlers
+        if isinstance(handler.foreign, DeductionProofs)
+    )
+    assert isinstance(base.foreign, DeductionProofs)
+    entry_names, words, _, categories, masses = zip(*entries, strict=True)
+    chart = base.foreign.chart.with_(words=words)
+    category_constructors = {"AP", "DEG", "NP", "Q", "S", "Bwd", "Fwd"}
+    mapping = mapping.with_(
+        total=False,
+        clauses=tuple(
+            clause
+            for clause in mapping.clauses
+            if clause.constructor in category_constructors
+        ),
+    )
+    assert set(mapping.source.constructors) > category_constructors
+    descriptor = ReindexedDeductionProofs(
+        chart=chart,
+        mapping=mapping,
+        entry_names=entry_names,
+        entry_categories=categories,
+        namespace="Typed",
+        node_limit=18,
+    )
+    definition = base.with_(foreign=descriptor)
+    wire = dumps(definition)
+    restored = load_wire(wire)
+    assert restored == definition and dumps(restored) == wire
+    assert isinstance(restored.foreign, ReindexedDeductionProofs)
+    descriptor = restored.foreign
+    assert descriptor.mapping == mapping
+    incomplete = mapping.with_(
+        clauses=tuple(
+            clause for clause in mapping.clauses if clause.constructor != "DEG"
+        ),
+    )
+    with pytest.raises(dx.ValidationError, match="missing index map clauses for 'DEG'"):
+        descriptor.with_(mapping=incomplete)
+
+    registry = validate_module(module)
+    (family,), _ = descriptor.proof_presentation.declarations()
+    binders, key_type = proof_entry_type(family)
+    with pytest.raises(KernelError, match="invalid result family"):
+        validate_outcome_adapter(restored, descriptor, registry)
+    old_row = registry.constructors[chart.entry]
+    proof, *tail_fields = old_row.fields
+    row = old_row.with_(
+        telescope=binders, fields=(proof.with_(type=key_type), *tail_fields)
+    )
+    interface = registry.effects[restored.effect.id]
+    (query,) = interface.operations
+    sentence, lexicon, weights_arg, limit, normalize = query.arguments
+    extent = (IndexLiteral(value=len(entries), sort=NAT),)
+    arguments = (
+        sentence,
+        lexicon.with_(type=tensor_type(chart.item_type, extent)),
+        weights_arg.with_(type=tensor_type(REAL, extent)),
+        limit,
+        normalize,
+    )
+    interface = interface.with_(operations=(query.with_(arguments=arguments),))
+    registry = registry.with_(
+        constructors={**registry.constructors, row.id: row},
+        effects={**registry.effects, restored.effect.id: interface},
+    )
+    validate_outcome_adapter(restored, descriptor, registry)
+
+    weights = torch.tensor(
+        [
+            log(mass * (2 if word == "jo" else 1))
+            for word, mass in zip(words, masses, strict=True)
+        ],
+        dtype=torch.float64,
+    )
+    numbers = NumberDomain.of(weights)
+    terms = tuple(
+        _item(category, dict(chart.item_constructors), chart, numbers)
+        for category in categories
+    )
+    tokens = ("how", "tall", "is", "jo", "?")
+    budget, normalized = numbers.number("integer", 2), numbers.number("truth", True)
+    request = RuntimeRequest(
+        core=EffectRequest(
+            instance=EffectInstanceId.derive(restored.id, "test"),
+            effect=restored.effect,
+            operation=query.id,
+            static_arguments=(),
+            arguments=(),
+            result_type=restored.output_type,
+            origin=SiteProvenance(
+                origin=SourceOrigin(
+                    module="proof_test",
+                    structural_path=("query",),
+                    role="test",
+                    source_protocol="qvr",
+                )
+            ),
+        ),
+        arguments=(tokens, terms, weights, budget, normalized),
+        resumption_path=(),
+    )
+    context = ClauseContext(Evaluator(), {}, (), (), request, ())
+    handler = deduction_proofs_handler(restored, query.id, descriptor)
+    result = handler.clauses[query.id].invoke(request, None, context)
+    assert isinstance(result, TailResume)
+    readings = {}
+    row_value = result.value
+    names = {decl.id: decl.name for decl in module.constructors}
+    while (
+        isinstance(row_value, RuntimeConstructor)
+        and row_value.constructor == chart.entry
+    ):
+        proof_value, weight, tail = row_value.fields
+        meaning = run_named(
+            module,
+            fold_name,
+            (proof_value,),
+            static_arguments=row_value.static_arguments,
+        ).value
+        assert meaning.result_type.arguments == (expected_type,)
+        # The final backward application adds punctuation. Its left child
+        # applies "how tall" to the composition of "is" with the raised name.
+        person = meaning.fields[0].fields[1].fields[1]
+        readings[names[person.constructor]] = float(weight.exp())
+        row_value = tail
+    assert row_value.constructor == chart.empty
+    assert readings == pytest.approx({"RaisedJo": 0.35, "RaisedBo": 0.65})
+
+    wrong_terms = (terms[1], *terms[1:])
+    wrong = request.with_(arguments=(tokens, wrong_terms, weights, budget, normalized))
+    with pytest.raises(InvalidHandlerError, match="wrong category"):
+        handler.clauses[query.id].invoke(wrong, None, context)
+
+    bounded = deduction_proofs_handler(
+        restored, query.id, descriptor.with_(node_limit=17)
+    )
+    with pytest.raises(EvaluationError, match="node"):
+        bounded.clauses[query.id].invoke(request, None, context)

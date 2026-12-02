@@ -145,6 +145,8 @@ def _node_kind_to_pygments_token(
             return Name.Function
         if parent_kind == "qiec_call_computation" and field_name == "callee":
             return Name.Builtin if text == "traverse" else Name.Function
+        if parent_kind == "qiec_index_map_clause" and field_name == "constructor":
+            return Name.Function
         if parent_kind == "let_call" and field_name == "func":
             return Name.Builtin if text in PURE_BUILTINS else Name.Function
         if text in _STATIC_INDEX_FUNCTION_TOKENS:
@@ -184,6 +186,7 @@ def _node_kind_to_pygments_token(
         }:
             return Name.Class
         if parent_kind in {
+            "index_map_decl",
             "qiec_index_constructor",
             "qiec_index_application",
             "qiec_constructor_decl",

@@ -1,0 +1,110 @@
+import std.grammar.ccg as C
+import std.semiring
+
+index Ty = E | Deg | Prop | Empty | Extend(Ty, Ty) | Arr(Ty, Ty) | Dyn(Ty)
+
+family Bound(g : Ty, t : Ty) : Type
+    constructor Here[c : Ty, a : Ty] : Bound(Extend(a, c), a)
+    constructor There[c : Ty, a : Ty, b : Ty] : Bound(c, a) -> Bound(Extend(b, c), a)
+
+family LexTerm(g : Ty, t : Ty) : Type
+    constructor Jo[c : Ty] : LexTerm(c, E)
+    constructor OtherJo[c : Ty] : LexTerm(c, E)
+    constructor AtLeastHeight[c : Ty] : LexTerm(c, Arr(Deg, Arr(E, Prop)))
+    constructor Var[c : Ty, a : Ty] : Bound(c, a) -> LexTerm(c, a)
+    constructor Lam[c : Ty, a : Ty, b : Ty] : LexTerm(Extend(a, c), b) -> LexTerm(c, Arr(a, b))
+    constructor App[c : Ty, a : Ty, b : Ty] : LexTerm(c, Arr(a, b)) * LexTerm(c, a) -> LexTerm(c, b)
+
+family Expr(t : Ty) : Type
+    constructor Pure[a : Ty] : LexTerm(Empty, a) -> Expr(Dyn(a))
+    constructor ApplyR[a : Ty, b : Ty] : Expr(Dyn(Arr(a, b))) * Expr(Dyn(a)) -> Expr(Dyn(b))
+    constructor ApplyL[a : Ty, b : Ty] : Expr(Dyn(a)) * Expr(Dyn(Arr(a, b))) -> Expr(Dyn(b))
+    constructor ComposeR[a : Ty, b : Ty, c : Ty] : Expr(Dyn(Arr(b, c))) * Expr(Dyn(Arr(a, b))) -> Expr(Dyn(Arr(a, c)))
+    constructor ComposeL[a : Ty, b : Ty, c : Ty] : Expr(Dyn(Arr(a, b))) * Expr(Dyn(Arr(b, c))) -> Expr(Dyn(Arr(a, c)))
+
+object Word : FinSet 5
+object Mass : Real 1
+
+deduction signature Categories
+    extends C.Categorial
+    atoms NP, AP, DEG, Q
+
+deduction Scale[W = std.semiring.LogProb] : Word -> Word [start=Q, proof_nodes=18]
+    extends Categories, C.CrossedComposition[n <= 1]
+    lexicon
+        "how" : Fwd(Fwd(Q, Fwd(S, AP)), Bwd(AP, DEG)) #[entry=how_word]
+        "tall" : Bwd(AP, DEG) #[entry=tall_word]
+        "is" : Fwd(Fwd(S, NP), AP) #[entry=is_word]
+        "jo" : Bwd(S, Fwd(S, NP)) #[entry=jo_word, learnable]
+        "jo" : Bwd(S, Fwd(S, NP)) #[entry=bo_word, learnable]
+        "?" : Bwd(Q, Q) #[entry=mark_word]
+
+index map Sem : Scale.Term -> Ty
+    NP => E
+    AP => Arr(E, Prop)
+    DEG => Deg
+    S => Prop
+    Q => Arr(Deg, Prop)
+    Bwd(result, argument) => Arr(argument, result)
+    Fwd(result, argument) => Arr(argument, result)
+
+interpret meaning [reindex=Sem] : Scale -> Expr(Dyn(x3))
+    rule forward_application = apply_right
+    rule backward_application = apply_left
+    rule forward_crossed_1_Bwd = compose_right
+    rule backward_crossed_1_Fwd = compose_left
+    axiom how_word = how_meaning
+    axiom tall_word = tall_meaning
+    axiom is_word = is_meaning
+    axiom jo_word = jo_meaning
+    axiom bo_word = bo_meaning
+    axiom mark_word = mark_meaning
+
+define apply_right[a : Ty, b : Ty](f : Expr(Dyn(Arr(a, b))), x : Expr(Dyn(a))) : Expr(Dyn(b)) !{} =
+    return ApplyR(f, x)
+
+define apply_left[a : Ty, b : Ty](x : Expr(Dyn(a)), f : Expr(Dyn(Arr(a, b)))) : Expr(Dyn(b)) !{} =
+    return ApplyL(x, f)
+
+define compose_right[a : Ty, b : Ty, c : Ty](f : Expr(Dyn(Arr(b, c))), g : Expr(Dyn(Arr(a, b)))) : Expr(Dyn(Arr(a, c))) !{} =
+    return ComposeR(f, g)
+
+define compose_left[a : Ty, b : Ty, c : Ty](g : Expr(Dyn(Arr(a, b))), f : Expr(Dyn(Arr(b, c)))) : Expr(Dyn(Arr(a, c))) !{} =
+    return ComposeL(g, f)
+
+# λadjective. λclause. λdegree. clause (adjective degree)
+define how_meaning() : Expr(Dyn(Arr(Arr(Deg, Arr(E, Prop)), Arr(Arr(Arr(E, Prop), Prop), Arr(Deg, Prop))))) !{} =
+    return Pure(Lam(Lam(Lam(App(Var(There(Here)), App(Var(There(There(Here))), Var(Here)))))))
+
+# λdegree. λperson. AtLeastHeight degree person
+define tall_meaning() : Expr(Dyn(Arr(Deg, Arr(E, Prop)))) !{} =
+    return Pure(Lam(Lam(App(App(AtLeastHeight, Var(There(Here))), Var(Here)))))
+
+define is_meaning() : Expr(Dyn(Arr(Arr(E, Prop), Arr(E, Prop)))) !{} =
+    return Pure(Lam(Var(Here)))
+
+# λproperty. property Jo
+define jo_meaning() : Expr(Dyn(Arr(Arr(E, Prop), Prop))) !{} =
+    return Pure(Lam(App(Var(Here), Jo)))
+
+define bo_meaning() : Expr(Dyn(Arr(Arr(E, Prop), Prop))) !{} =
+    return Pure(Lam(App(Var(Here), OtherJo)))
+
+define mark_meaning() : Expr(Dyn(Arr(Arr(Deg, Prop), Arr(Deg, Prop)))) !{} =
+    return Pure(Lam(Var(Here)))
+
+define question_mass(rows : meaning.Proofs) : Real !{} =
+    case rows
+        meaning.proof_end =>
+            return 0.0
+        meaning.proof_entry[i, j, cat, ty](proof, weight, tail) =>
+            let value <- meaning[i, j, cat, ty](proof)
+            let rest <- question_mass(tail)
+            return rest + exp(weight)
+
+program example : Word -> Mass
+    let proofs = parse_proofs(Scale, sentence, 2, meaning)
+    let mass <- question_mass(proofs)
+    return mass
+
+export example

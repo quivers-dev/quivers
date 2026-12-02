@@ -167,6 +167,7 @@ module.exports = grammar({
      * precede it. Add every new declaration rule here. */
     _declaration: $ => choice(
       $.index_decl,
+      $.index_map_decl,
       $.indexed_family_decl,
       $.effect_decl,
       $.effect_instance_decl,
@@ -314,11 +315,12 @@ module.exports = grammar({
     // -----------------------------------------------------------------
 
     /* Closed user index sorts. Constructor arguments name their recursive
-     * index sorts, e.g. ``index Nat = Z | S(Nat)``. */
+     * index sorts, e.g. ``index Nat = Z | S(Nat)``. The equals sign
+     * preserves ``map`` as an ordinary sort name. */
     index_decl: $ => seq(
       optional(field('docs', $.doc_comment_group)),
       'index',
-      field('name', $.identifier),
+      field('name', choice($.identifier, alias('map', $.identifier))),
       '=',
       field('constructors', $.qiec_index_constructor),
       repeat(seq('|', field('constructors', $.qiec_index_constructor))),
@@ -333,6 +335,28 @@ module.exports = grammar({
         repeat(seq(',', field('arguments', $.qiec_index_sort))),
         ')',
       )),
+    ),
+
+    index_map_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'index', 'map',
+      field('name', $.identifier),
+      ':',
+      field('source', $.qiec_user_index_sort),
+      '->',
+      field('target', $.qiec_user_index_sort),
+      $._newline,
+      $._indent,
+      repeat1(choice(field('clauses', $.qiec_index_map_clause), $._newline)),
+      $._dedent,
+    ),
+
+    qiec_index_map_clause: $ => seq(
+      field('constructor', $.identifier),
+      optional(seq('(', field('parameters', commaSep1($.identifier)), ')')),
+      '=>',
+      field('body', $._qiec_index_term),
+      $._newline,
     ),
 
     /* Family parameters and refinable indices deliberately use different
@@ -2566,14 +2590,16 @@ module.exports = grammar({
     ),
 
     /* ``"a", "an" : Det = LF`` declares one entry per word, each with
-     * the same category and logical form. */
+     * the same category and logical form. A named typed entry may omit
+     * the logical form and keep its trailing pragma. */
     lexicon_entry: $ => seq(
       field('words', commaSep1($.string)),
       ':',
       field('category', $._lexicon_category),
-      '=',
-      field('lf', $._let_arith),
-      optional(field('pragma', $.lexicon_pragma)),
+      choice(
+        seq('=', field('lf', $._let_arith), optional(field('pragma', $.lexicon_pragma))),
+        field('pragma', $.lexicon_pragma),
+      ),
       $._newline,
     ),
 

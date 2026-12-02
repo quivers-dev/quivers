@@ -1258,6 +1258,47 @@ executes once for each, with separate dynamic addresses. A finite proof can
 be interpreted even if the grammar admits infinitely many other proofs.
 Finding all proofs in a chart is a separate query with its own finiteness check.
 
+#### Reindexed proof interpretations
+
+An `index map` maps each constructor of a source index sort to a term of
+a target index sort. Its clause parameters denote the images of the
+source constructor's arguments. For instance, a map can send two source
+types to the same machine representation and send a function type to a
+machine function type over their images.
+
+A lexical span deduction can map the category index `x2` of its generated
+term sort. Its map must cover the constructors that can occur in derived
+categories. A lexical production gives its axiom a name with
+`#[entry=NAME]`. It may omit a logical form when its deduction has no
+logical-form slot. Distinct entries can share a word and a category.
+
+An interpretation selects the map with `[reindex=MAP]`. Its carrier can
+use the category image at the next index after the source proof indices,
+`x3` for a span without a logical form and `x4` for one with a form.
+Each `axiom` clause names a lexical production. A lexical operation can
+take the word as a `String` or have no value parameters. Rule operations
+take the interpreted premises in order. The compiler instantiates their
+static parameters from the expected premise and conclusion types.
+
+Call `parse_proofs(D, sentence, limit, meaning)` or
+`parse_normalized_proofs(D, sentence, limit, meaning)` to request proof
+rows for the reindexed interpretation `meaning`. Its generated family
+is `meaning.Proofs`, with constructors `meaning.proof_end` and
+`meaning.proof_entry`. Each row binds the additional index and keeps the
+original derivation's weight. Pass the proof and all its indices to
+`meaning` to evaluate it. A three-argument proof query returns the
+deduction's original proof family.
+
+The [typed IR example](../reference/qvr/source/reindexed_ir.qvr) maps two
+source types to a single target representation. The
+[weighted CCG example](../reference/qvr/source/reindexed_question.qvr)
+uses one semantic operation per combinatory rule and distinguishes two
+weighted lexical readings of the same token. Its lexical operations
+build lambda terms in an indexed family. For instance,
+`Lam(App(Var(Here), Jo))` represents $\lambda p.\,p(\mathrm{Jo})$, with
+`Here` referring to the nearest binder. Both examples show the same
+[indexed fold](../developer/reindexed-proof-interpretations.md).
+
 #### Grouping proof meanings
 
 Use `parse_proof_outcomes(D, sentence, limit, meaning)` if the outcome

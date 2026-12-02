@@ -7,6 +7,7 @@ import pytest
 
 from quivers.dsl import loads as load_source
 from quivers.qiec._proof_interpretation import lower_closed_interpretation
+from quivers.qiec._reindexed_deduction_proofs import ReindexedDeductionProofs
 from quivers.qiec.checking import KernelError
 from quivers.qiec.contracts import InterpretationId, OccurrenceId, PresentationId
 from quivers.qiec.declarations import FieldDef
@@ -17,7 +18,7 @@ from quivers.qiec.identifiers import (
     FamilyId,
 )
 from quivers.qiec.index_maps import IndexMap, IndexMapClause
-from quivers.qiec.kinds import IndexBinder, UserIndexSort
+from quivers.qiec.kinds import NAT, IndexBinder, UserIndexSort
 from quivers.qiec.module import QiecModule
 from quivers.qiec.reindexed_proofs import reindex_rule_presentation
 from quivers.qiec.rules import (
@@ -44,6 +45,101 @@ from quivers.qiec.types import (
     TypeApplication,
 )
 from quivers.stochastic.forest import build_forest
+
+
+def test_partial_lexical_category_maps_check_rule_constructors_and_variable_sources():
+    identity = PresentationId.derive("Lex")
+    family = FamilyId.derive(identity, "span")
+    term = UserIndexSort(
+        name="Term",
+        constructors=("S", "A", "form", "uncovered", "Erase"),
+        arities=(0, 0, 0, 0, 2),
+    )
+    exported = term.with_(name="Lex.Term")
+    semantic = UserIndexSort(name="Sem", constructors=("Prop",))
+    prop = IndexLiteral(value="Prop", sort=semantic)
+    mapping = IndexMap(
+        source=exported,
+        target=semantic,
+        clauses=(
+            IndexMapClause(constructor="S", parameters=(), body=prop),
+            IndexMapClause(constructor="A", parameters=(), body=prop),
+            IndexMapClause(
+                constructor="Erase",
+                parameters=("left", "right"),
+                body=IndexVariable(name="left", sort=semantic),
+            ),
+        ),
+        total=False,
+    )
+    i, j, k = (IndexVariable(name=name, sort=NAT) for name in ("i", "j", "k"))
+    c, f = (IndexVariable(name=name, sort=term) for name in ("c", "f"))
+    s, a, form, uncovered = (
+        IndexLiteral(value=name, sort=term) for name in ("S", "A", "form", "uncovered")
+    )
+    indices = tuple(IndexBinder(name=v.name, sort=v.sort) for v in (i, j, c, f))
+    rule = Rule(
+        id=ConstructorId.derive(identity, "join"),
+        name="join",
+        telescope=tuple(IndexBinder(name=v.name, sort=v.sort) for v in (i, k, j, f)),
+        premises=(
+            Premise(judgment=Judgment(family=family, arguments=(i, k, a, f))),
+            Premise(judgment=Judgment(family=family, arguments=(k, j, s, form))),
+        ),
+        conclusion=Judgment(family=family, arguments=(i, j, s, form)),
+    )
+    source = RulePresentation(
+        id=identity,
+        name="Lex",
+        index_sorts=(term,),
+        judgments=(
+            JudgmentDecl(
+                id=family,
+                name="span",
+                indices=tuple(binder.with_(refinable=True) for binder in indices),
+            ),
+        ),
+        axioms=(
+            AxiomSlot(
+                id=ConstructorId.derive(identity, "lex"),
+                name="lex",
+                telescope=indices,
+                judgment=Judgment(family=family, arguments=(i, j, c, f)),
+                values=(FieldDef(name="word", type=STRING),),
+            ),
+        ),
+        rules=(rule,),
+    )
+    args = (mapping, ("noun", "sent"), ("A", "S"), "meaning")
+    _, projection = ReindexedDeductionProofs.prepare(source, *args)
+    assert projection.presentation.rules[0].conclusion.arguments[-1] == prop
+
+    missing = rule.with_(
+        conclusion=rule.conclusion.with_(arguments=(i, j, uncovered, form))
+    )
+    with pytest.raises(ValueError, match="missing index map clauses for 'uncovered'"):
+        ReindexedDeductionProofs.prepare(source.with_(rules=(missing,)), *args)
+
+    erased = IndexConstructor(name="Erase", arguments=(s, f), sort=term)
+    leaked = rule.with_(
+        conclusion=rule.conclusion.with_(arguments=(i, j, erased, form))
+    )
+    leaking_source = source.with_(rules=(leaked,))
+    with pytest.raises(RuleError, match="category variables 'f'.*outside"):
+        ReindexedDeductionProofs.prepare(leaking_source, *args)
+
+    complete = mapping.with_(
+        total=True,
+        clauses=(
+            *mapping.clauses,
+            IndexMapClause(constructor="form", parameters=(), body=prop),
+            IndexMapClause(constructor="uncovered", parameters=(), body=prop),
+        ),
+    )
+    _, total_projection = ReindexedDeductionProofs.prepare(
+        leaking_source, complete, *args[1:]
+    )
+    assert total_projection.presentation.rules[0].conclusion.arguments[-1] == prop
 
 
 OPERATIONS = """\

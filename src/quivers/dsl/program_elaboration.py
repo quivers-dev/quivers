@@ -4972,13 +4972,23 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         key: str | None = None
         typed_key = False
         proof_budget = None
+        proof_interpretation: str | None = None
         packed_interpretation: str | None = None
         if packed_boolean:
             interpretation = rest.pop(0)
             assert isinstance(interpretation, LetExprVar)
             packed_interpretation = interpretation.name
         if proofs:
-            if target.name not in self._proof_queries:
+            if not proof_key and len(rest) > 1 and isinstance(rest[1], LetExprVar):
+                selector = rest.pop(1)
+                proof_interpretation = selector.name
+                if (target.name, proof_interpretation) not in self._reindexed_queries:
+                    self._fail(
+                        selector,
+                        f"{expr.func} requires a reindexed proof interpretation of {target.name!r}",
+                        code=OUTCOME_CODE,
+                    )
+            elif target.name not in self._proof_queries:
                 self._fail(
                     node,
                     f"{expr.func} requires a direct program let binding",
@@ -5063,6 +5073,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             outcome_key=key,
             typed_outcome_key=typed_key,
             proof_budget=proof_budget,
+            proof_interpretation=proof_interpretation,
             packed_boolean=packed_interpretation,
             normalize_outcomes=expr.func
             in (
@@ -5199,7 +5210,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if parse.bindings:
             extra = (*extra, self._production_table(parse, scope, state, node))
             members = (f"weighted_{members[0]}", *members[1:])
-        signature = self.computation_signatures[member_name(name, *members)]
+        target = parse.proof_interpretation or name
+        signature = self.computation_signatures[member_name(target, *members)]
         params = self.instances.get(PARAMS_INSTANCE)
         if params is not None and any(
             entry.instance == params.entry.instance
@@ -12280,6 +12292,8 @@ class _ParseCall(dx.Model):
         Whether the selector names a checked key computation.
     proof_budget : LetExprNode or None
         The checked integer budget of a proof query.
+    proof_interpretation : str or None
+        The reindexed interpretation selected by a proof query.
     normalize_outcomes : bool
         Whether to normalize the outcome weights by the total goal mass.
     linear_goal : LetExprNode or None
@@ -12295,6 +12309,7 @@ class _ParseCall(dx.Model):
     outcome_key: str | None = None
     typed_outcome_key: bool = False
     proof_budget: LetExprNode | None = None
+    proof_interpretation: str | None = None
     normalize_outcomes: bool = False
     linear_goal: LetExprNode | None = None
     packed_boolean: str | None = None

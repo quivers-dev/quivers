@@ -17,6 +17,7 @@ from quivers.qiec._lexical_outcome_plan import (
     lexical_outcome_plan_trace,
     proof_rows_plan_trace,
 )
+from quivers.qiec._reindexed_deduction_proofs import ReindexedDeductionProofs
 from quivers.qiec._standalone_grouping import grouping_record_trace
 from quivers.qiec._typed_key_outcome_plan import GROUPING_ALGORITHM, key_plan_trace
 from quivers.qiec.canonical import sampleable_type, tensor_type
@@ -518,8 +519,13 @@ def _lexical_forest(
     tokens: Sequence[object],
     terms: Sequence[object],
     weights: torch.Tensor,
+    *,
+    reindexed: ReindexedDeductionProofs | None = None,
 ) -> tuple[
-    DerivationForest, dict[ParameterId | OccurrenceId, torch.Tensor], tuple[Item, ...]
+    DerivationForest,
+    dict[ParameterId | OccurrenceId, torch.Tensor],
+    tuple[Item, ...],
+    dict[OccurrenceId, str],
 ]:
     """Ground shared lexical proof and outcome queries once.
 
@@ -531,11 +537,15 @@ def _lexical_forest(
         The input sentence and lexical entries' category or form values.
     weights
         Lexical log weights followed by rule log weights.
+    reindexed
+        The optional proof projection that fixes a category and name per
+        lexical row.
 
     Returns
     -------
     tuple
-        The packed forest, differentiable weights, and accepted full spans.
+        The packed forest, differentiable weights, accepted full spans,
+        and specialization names for any projected occurrences.
 
     Raises
     ------
@@ -576,9 +586,15 @@ def _lexical_forest(
             _ground(field, names, sort)
             for field, sort in zip(fields, sorts, strict=True)
         )
+        if reindexed is not None and args[0] != reindexed.entry_categories[index]:
+            raise InvalidHandlerError(
+                f"deduction proof lexical entry {reindexed.entry_names[index]!r} "
+                "has the wrong category for its companion constructor"
+            )
         lexicon.setdefault(word, []).append((index, args))
 
     axioms = []
+    occurrence_names: dict[OccurrenceId, str] = {}
     inputs: dict[ParameterId | OccurrenceId, torch.Tensor] = dict(
         zip(semantics.parameters, weights[len(semantics.words) :].unbind(), strict=True)
     )
@@ -601,6 +617,8 @@ def _lexical_forest(
                 )
             )
             inputs[occurrence] = weights[index]
+            if reindexed is not None:
+                occurrence_names[occurrence] = reindexed.entry_names[index]
     forest = build_forest(presentation, axioms)
     goals = tuple(
         item
@@ -608,7 +626,7 @@ def _lexical_forest(
         if item.arguments[:2] == (0, len(tokens))
         and (semantics.start is None or item.arguments[2] == semantics.start)
     )
-    return forest, inputs, goals
+    return forest, inputs, goals, occurrence_names
 
 
 def _chart_outcomes(
@@ -660,7 +678,7 @@ def _chart_outcomes(
     if key not in DEDUCTION_OUTCOME_KEYS or (key == "form" and len(span.indices) != 4):
         raise InvalidHandlerError(f"unavailable deduction outcome key {key!r}")
     projection = None if key == "item" else 2 if key == "category" else 3
-    forest, inputs, goals = _lexical_forest(semantics, tokens, terms, weights)
+    forest, inputs, goals, _ = _lexical_forest(semantics, tokens, terms, weights)
     values = forest_folds(
         forest,
         goals,
@@ -1323,10 +1341,17 @@ def deduction_proofs_handler(
             raise EvaluationError("deduction proof budgets must be positive")
         node_limit = (
             semantics.node_limit
-            if isinstance(semantics, _NodeBoundedDeductionProofs)
+            if isinstance(
+                semantics, (_NodeBoundedDeductionProofs, ReindexedDeductionProofs)
+            )
             else None
         )
-        forest, inputs, goals = _lexical_forest(semantics.chart, tokens, terms, weights)
+        reindexed = (
+            semantics if isinstance(semantics, ReindexedDeductionProofs) else None
+        )
+        forest, inputs, goals, occurrence_names = _lexical_forest(
+            semantics.chart, tokens, terms, weights, reindexed=reindexed
+        )
         try:
             by_goal = fold_derivations_many(
                 forest,
@@ -1377,9 +1402,13 @@ def deduction_proofs_handler(
             result_type=definition.output_type,
         )
         for index, weight in reversed(tuple(masses.items())):
-            proof = closed_derivation_value(
-                semantics.proof_presentation, listed[index][0]
-            )
+            derivation, _ = listed[index]
+            if reindexed is not None:
+                specialize, reindex = reindexed.projection
+                derivation = reindex.project(
+                    specialize.project(derivation, occurrence_names)
+                )
+            proof = closed_derivation_value(semantics.proof_presentation, derivation)
             value = context.evaluate(Return(value=proof))
             assert isinstance(value, RuntimeConstructor)
             assert isinstance(proof.result_type, TypeApplication)

@@ -68,6 +68,8 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecIndexDecl,
     QiecIndexExpr,
     QiecIndexLiteral,
+    QiecIndexMapClause,
+    QiecIndexMapDecl,
     QiecIndexName,
     QiecIndexSort,
     QiecLiteralPattern,
@@ -137,6 +139,7 @@ from quivers.dsl.parser.notation import walk_quotation_pattern
 _QIEC_STATEMENT_KINDS = frozenset(
     {
         "index_decl",
+        "index_map_decl",
         "indexed_family_decl",
         "effect_decl",
         "effect_instance_decl",
@@ -171,6 +174,18 @@ def _walk_qiec_statement(t: _Tree, vid: str):
             constructors=tuple(
                 _walk_index_constructor(t, child)
                 for child in t.fields(vid, "constructors")
+            ),
+            docs=docs,
+            line=line,
+            col=col,
+        )
+    if kind == "index_map_decl":
+        return QiecIndexMapDecl(
+            name=_field_text(t, vid, "name"),
+            source=_walk_user_index_sort(t, _required_field(t, vid, "source")),
+            target=_walk_user_index_sort(t, _required_field(t, vid, "target")),
+            clauses=tuple(
+                _walk_index_map_clause(t, child) for child in t.fields(vid, "clauses")
             ),
             docs=docs,
             line=line,
@@ -908,13 +923,15 @@ def _walk_kind(t: _Tree, vid: str):
 
 
 def _walk_index_sort(t: _Tree, vid: str) -> QiecIndexSort:
-    if t.kind(vid) == "qiec_index_sort":
+    kind = t.kind(vid)
+    if kind == "qiec_index_sort":
         children = t.positional(vid)
         if len(children) != 1:
             raise ParseError(f"malformed QIEC index sort at {vid}")
         return _walk_index_sort(t, children[0])
+    if kind == "qiec_user_index_sort":
+        return _walk_user_index_sort(t, vid)
     line, col = t.line_col(vid)
-    kind = t.kind(vid)
     if kind == "qiec_nat_sort":
         return QiecNatSort(line=line, col=col)
     if kind == "qiec_shape_sort":
@@ -928,9 +945,23 @@ def _walk_index_sort(t: _Tree, vid: str) -> QiecIndexSort:
         return QiecContextSort(
             signature=_field_text(t, vid, "signature"), line=line, col=col
         )
-    if kind == "qiec_user_index_sort":
-        return QiecUserIndexSort(name=_field_text(t, vid, "name"), line=line, col=col)
     raise ParseError(f"unexpected QIEC index sort {kind!r} at {vid}")
+
+
+def _walk_user_index_sort(t: _Tree, vid: str) -> QiecUserIndexSort:
+    line, col = t.line_col(vid)
+    return QiecUserIndexSort(name=_field_text(t, vid, "name"), line=line, col=col)
+
+
+def _walk_index_map_clause(t: _Tree, vid: str) -> QiecIndexMapClause:
+    line, col = t.line_col(vid)
+    return QiecIndexMapClause(
+        constructor=_field_text(t, vid, "constructor"),
+        parameters=tuple(t.text(child) for child in t.fields(vid, "parameters")),
+        body=_walk_index(t, _required_field(t, vid, "body")),
+        line=line,
+        col=col,
+    )
 
 
 def _walk_index(t: _Tree, vid: str) -> QiecIndexExpr:

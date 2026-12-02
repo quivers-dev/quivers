@@ -67,6 +67,13 @@ from quivers.dsl._schema_prefix import (
     _ground_schema_prefix,
     _schema_prefix_option,
 )
+from quivers.dsl._reindexed_interpretations import (
+    ReindexedSource,
+    declare_index_maps,
+    declare_reindexed_source,
+    declares_reindexing,
+    proof_selector,
+)
 from quivers.dsl._deduction_chart import declare_chart, elaborate_chart
 from quivers.dsl._deduction_outcomes import (
     LINEAR_CODE,
@@ -113,6 +120,7 @@ from quivers.dsl.ast_nodes import (
     ProgramDecl,
     QiecComputationDecl,
     QiecInterpretationDecl,
+    QiecIndexMapDecl,
     SchemaDecl,
     SequentRule,
     TypeEnumSet,
@@ -145,7 +153,13 @@ from quivers.dsl.compiler._deduction_presentation import (
     category_term,
     deduction_presentation,
 )
-from quivers.qiec.rules import ComputedRuleWeight, Judgment, RulePresentation
+from quivers.qiec.rules import (
+    ComputedRuleWeight,
+    Ground,
+    Judgment,
+    RulePresentation,
+    evaluate_index,
+)
 from quivers.stochastic.categories import (
     AtomicCategory,
     Category,
@@ -502,6 +516,10 @@ class _Entry(QiecModel):
         The shared weight families the entry also reads
         (`LexiconEntry.weights`), each one learned weight under the member
         ``family.<F>``.
+    entry_name
+        The optional local name used to assign a typed axiom operation.
+    category_ground
+        The source chart index of a fixed lexical production.
     """
 
     word: str
@@ -509,6 +527,10 @@ class _Entry(QiecModel):
     form: Pattern | None = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     learnable: bool
     families: tuple[str, ...] = ()
+    entry_name: str = ""
+    category_ground: Ground | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
 
 class _Group(QiecModel):
@@ -1481,6 +1503,8 @@ class _DeductionElaboration:
         self._linear_goal_queries: dict[str, LinearGoalQuery] = {}
         self._proof_queries: dict[str, OutcomeQuery] = {}
         self._lexical_proofs: dict[str, RulePresentation] = {}
+        self._reindexed_sources: dict[str, ReindexedSource] = {}
+        self._reindexed_queries: dict[tuple[str, str], OutcomeQuery] = {}
         self._outcome_keys: dict[tuple[str, str], OutcomeKey] = {}
         # A deduction generic over a semiring theory runs in no instance;
         # its charts are computed in the free instance and specialized.
@@ -1495,6 +1519,7 @@ class _DeductionElaboration:
         schema_parsers = self._schema_parser_declarations()
         declarations.extend(declaration for declaration, _ in schema_parsers)
         if not declarations:
+            declare_index_maps(self)
             return
         calls = outcome_call_sites(self)
         linear_calls = {
@@ -1511,7 +1536,9 @@ class _DeductionElaboration:
         proof_calls = {
             call.args[0].name: call
             for call in calls
-            if call.func in PROOF_CALLS and isinstance(call.args[0], LetExprVar)
+            if call.func in PROOF_CALLS
+            and isinstance(call.args[0], LetExprVar)
+            and proof_selector(call) is None
         }
         boolean_calls = {
             call.args[0].name: call
@@ -1523,6 +1550,12 @@ class _DeductionElaboration:
             statement.deduction: statement
             for statement in self.source.syntax.statements
             if isinstance(statement, QiecInterpretationDecl)
+        }
+        map_sort_names = {
+            sort.name
+            for statement in self.source.syntax.statements
+            if isinstance(statement, QiecIndexMapDecl)
+            for sort in (statement.source, statement.target)
         }
         self._declare_deduction_effects()
         self._program_instance(PARAMS_INSTANCE, "Param")
@@ -1604,6 +1637,8 @@ class _DeductionElaboration:
                 )
             proof = proof_calls.get(declaration.name)
             proof_declaration = interpretations.get(declaration.name, proof)
+            if proof_declaration is None and system.name("Term") in map_sort_names:
+                proof_declaration = declaration
             if proof_declaration is not None:
                 self._lexical_proofs[declaration.name] = declare_lexical_proofs(
                     self, system, proof_declaration
@@ -1618,6 +1653,58 @@ class _DeductionElaboration:
                 self._declare_chain_family(system)
             self._declare_deduction_instances(system)
             self._deductions[declaration.name] = system
+        maps = declare_index_maps(self)
+        for statement in self.source.syntax.statements:
+            if not isinstance(
+                statement, QiecInterpretationDecl
+            ) or not declares_reindexing(statement):
+                continue
+            system = self._deductions.get(statement.deduction)
+            if system is None:
+                self._fail(
+                    statement,
+                    "reindexing requires a lexical deduction",
+                    code="qiec-reindexed-proof",
+                )
+            self._reindexed_sources[statement.name] = declare_reindexed_source(
+                self,
+                system,
+                statement,
+                maps,
+            )
+        reindexed_deductions = {
+            statement.name: statement.deduction
+            for statement in self.source.syntax.statements
+            if isinstance(statement, QiecInterpretationDecl)
+        }
+        for call in calls:
+            selector = proof_selector(call)
+            if selector is None:
+                continue
+            target = call.args[0]
+            assert isinstance(target, LetExprVar)
+            source = self._reindexed_sources.get(selector.name)
+            if source is None:
+                self._fail(
+                    selector,
+                    f"{call.func} requires a reindexed proof interpretation of {target.name!r}",
+                    code="qiec-reindexed-proof",
+                )
+            if target.name != reindexed_deductions[selector.name]:
+                self._fail(
+                    selector,
+                    "proof interpretation belongs to a different deduction",
+                    code="qiec-reindexed-proof",
+                )
+            name = target.name, selector.name
+            if name not in self._reindexed_queries:
+                self._reindexed_queries[name] = declare_outcomes(
+                    self,
+                    self._deductions[target.name],
+                    call,
+                    proofs=True,
+                    reindexed=(selector.name, source),
+                )
         self._outcome_keys = declare_outcome_key_types(
             self, tuple(call for call in calls if call.func in OUTCOME_CALLS)
         )
@@ -2579,10 +2666,39 @@ class _DeductionElaboration:
                 bool,
                 tuple[str, ...],
                 tuple[str, ...],
+                str,
             ]
         ] = []
+        entry_names: set[str] = set()
         for entry in declaration.lexicon:
             learnable = get_option_flag(entry.options, "learnable")
+            entry_name = ""
+            entry_options = tuple(
+                option for option in entry.options if option.key == "entry"
+            )
+            if entry_options:
+                value = entry_options[0].value
+                if len(entry_options) != 1 or not isinstance(value, OptionName):
+                    self._fail(
+                        entry,
+                        "lexical entry requires one name in #[entry=NAME]",
+                        code="qiec-reindexed-proof",
+                    )
+                entry_name = value.value
+                if entry_name in entry_names:
+                    self._fail(
+                        entry,
+                        f"duplicate lexical entry {entry_name!r}",
+                        code="qiec-reindexed-proof",
+                    )
+                entry_names.add(entry_name)
+            if entry.lf is None and (not entry_name or system.uses_forms_cell[0]):
+                self._fail(
+                    entry,
+                    "a lexical entry without a logical form needs #[entry=NAME] "
+                    "and a deduction whose spans have no logical-form slot",
+                    code="qiec-reindexed-proof",
+                )
             if isinstance(entry.category, LexiconCategoryFixed):
                 candidates: tuple[str, ...] = ()
             elif isinstance(entry.category, LexiconCategoryWildcard):
@@ -2609,9 +2725,23 @@ class _DeductionElaboration:
                 if isinstance(entry.category, LexiconCategoryFixed)
                 else None
             )
+            if entry_name and fixed is None:
+                self._fail(
+                    entry,
+                    "named typed lexical entries require fixed categories",
+                    code="qiec-reindexed-proof",
+                )
             for word in entry.words:
                 raw.append(
-                    (word, fixed, entry.lf, learnable, candidates, entry.weights)
+                    (
+                        word,
+                        fixed,
+                        entry.lf,
+                        learnable,
+                        candidates,
+                        entry.weights,
+                        entry_name,
+                    )
                 )
         if declaration.lexicon_from_file is not None:
             learnable = get_option_flag(
@@ -2628,10 +2758,11 @@ class _DeductionElaboration:
                         learnable,
                         (),
                         (),
+                        "",
                     )
                 )
         binders = frozenset(declaration.binders)
-        for word, fixed, form_expr, learnable, candidates, families in raw:
+        for word, fixed, form_expr, learnable, candidates, families, entry_name in raw:
             form = (
                 self._form_pattern(form_expr, atoms, binders, system, declaration)
                 if system.uses_forms_cell[0] and form_expr is not None
@@ -2640,9 +2771,8 @@ class _DeductionElaboration:
             if fixed is not None:
                 presented = system.presentation_cell[0]
                 assert presented is not None
-                category = self._term_pattern(
-                    category_term(presented, fixed.category), system
-                )
+                term = category_term(presented, fixed.category)
+                category = self._term_pattern(term, system)
                 system.entries.append(
                     _Entry(
                         word=word,
@@ -2650,6 +2780,10 @@ class _DeductionElaboration:
                         form=form,
                         learnable=learnable,
                         families=families,
+                        entry_name=entry_name,
+                        category_ground=evaluate_index(term, {})
+                        if entry_name
+                        else None,
                     )
                 )
             else:
@@ -3214,6 +3348,12 @@ class _DeductionElaboration:
             if weighted
             else {}
         )
+        if weighted:
+            for deduction, interpretation in self._reindexed_queries:
+                if deduction == system.decl.name:
+                    threaded[member_name(interpretation, "proofs")] = member_name(
+                        interpretation, "weighted_proofs"
+                    )
 
         if weighted and not system.searched:
             for suffix in (
@@ -3431,18 +3571,33 @@ class _DeductionElaboration:
             declare(system.name("depth"), (), (item,), INT, pure)
         normalizers: list[tuple[ComputationSignature, ProductionGroup]] = []
         queries: tuple[tuple[str, OutcomeQuery | None, TypeExpr], ...] = (
-            ("outcomes", self._outcome_queries.get(system.decl.name), STRING),
-            ("proofs", self._proof_queries.get(system.decl.name), INT),
+            (
+                system.name("outcomes"),
+                self._outcome_queries.get(system.decl.name),
+                STRING,
+            ),
+            (system.name("proofs"), self._proof_queries.get(system.decl.name), INT),
+            *(
+                (member_name(interpretation, "proofs"), query, INT)
+                for (
+                    deduction,
+                    interpretation,
+                ), query in self._reindexed_queries.items()
+                if deduction == system.decl.name
+            ),
         )
         boolean = self._boolean_outcome_queries.get(system.decl.name)
         if boolean is not None:
             assert boolean.boolean_table is not None
-            queries = (*queries, ("boolean_outcomes", boolean, boolean.boolean_table))
+            queries = (
+                *queries,
+                (system.name("boolean_outcomes"), boolean, boolean.boolean_table),
+            )
         query_entries = tuple(
             (
                 query,
                 declare(
-                    system.name(suffix),
+                    suffix,
                     (extent,),
                     (tokens_type, control, BOOL),
                     query.handler.output_type,

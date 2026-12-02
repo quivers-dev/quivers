@@ -159,7 +159,8 @@ def _arities(decl: DeductionDecl) -> dict[str, int]:
     for entry in decl.lexicon:
         if isinstance(entry.category, LexiconCategoryFixed):
             visit(entry.category.category)
-        form(entry.lf)
+        if entry.lf is not None:
+            form(entry.lf)
     return arities
 
 

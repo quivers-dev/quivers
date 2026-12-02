@@ -1461,6 +1461,59 @@ class QiecIndexDecl(Statement):
     kind: Literal["index_decl"] = "index_decl"
 
 
+class QiecIndexMapClause(dx.Model):
+    """One constructor clause of an authored index map.
+
+    Parameters
+    ----------
+    constructor
+        The constructor of the source sort.
+    parameters
+        Names for the images of the constructor's arguments, in order.
+    body
+        The target index term.
+    line, col
+        The source position.
+    """
+
+    constructor: str
+    parameters: tuple[str, ...]
+    body: QiecIndexExpr
+    line: int = 0
+    col: int = 0
+
+
+class QiecIndexMapDecl(Statement):
+    """A constructor-by-constructor map between declared index sorts.
+
+    Parameters
+    ----------
+    name
+        The map's name.
+    source
+        The source index sort.
+    target
+        The target index sort.
+    clauses
+        The image of each source constructor.
+    docs
+        The attached doc comments.
+    line, col
+        The source position.
+    kind
+        The syntax discriminator.
+    """
+
+    name: str
+    source: QiecUserIndexSort
+    target: QiecUserIndexSort
+    clauses: tuple[QiecIndexMapClause, ...]
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["index_map_decl"] = "index_map_decl"
+
+
 class QiecPatternSynonymDecl(Statement):
     """``pattern P[k](x, y) = p``, naming a pattern.
 
@@ -1989,7 +2042,7 @@ class QiecInterpretationDecl(Statement):
     clauses
         One computation assignment per rule or axiom slot.
     options
-        The explicit structural permissions of a scoped interpretation.
+        Structural permissions or the index map used by the interpretation.
     docs
         The attached doc comments.
     line, col
@@ -2311,6 +2364,8 @@ __all__ = [
     "QiecHandlerReturnClause",
     "QiecHandlerOperationClause",
     "QiecIndexDecl",
+    "QiecIndexMapClause",
+    "QiecIndexMapDecl",
     "QiecFamilyDecl",
     "QiecEffectDecl",
     "QiecEffectInstanceDecl",

@@ -93,6 +93,19 @@ def test_nullary_constructor_images_use_the_literal_representation() -> None:
     assert meaning.image(variable, {variable: raw_truth}) == TRUTH
 
 
+def test_partial_map_checks_coverage_even_beneath_erasing_clauses() -> None:
+    meaning = IndexMap(
+        source=CAT,
+        target=TYPE,
+        clauses=tuple(clause for clause in _clauses() if clause.constructor != "S"),
+        total=False,
+    )
+    assert meaning.image(NP) == ENTITY
+    kept = IndexConstructor(name="Keep", arguments=(NP, S), sort=CAT)
+    with pytest.raises(ValueError, match="missing index map clauses for 'S'"):
+        meaning.image(kept)
+
+
 @pytest.mark.parametrize(
     ("clauses", "message"),
     [

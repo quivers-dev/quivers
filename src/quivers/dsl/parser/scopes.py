@@ -84,6 +84,7 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("schema_decl", "name"): "schema",
     ("composition_decl", "name"): "composition",
     ("index_decl", "name"): "index",
+    ("index_map_decl", "name"): "index_map",
     ("qiec_index_constructor", "name"): "constructor",
     ("indexed_family_decl", "name"): "family",
     ("qiec_constructor_decl", "name"): "constructor",
@@ -127,6 +128,7 @@ BINDER_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("qiec_value_parameter", "name"),
         ("qiec_type_binder", "name"),
         ("qiec_index_binder", "name"),
+        ("qiec_index_map_clause", "parameters"),
         ("qiec_effect_binder", "name"),
         ("qiec_local_binding", "name"),
         ("qiec_case_static_binder", "name"),
@@ -182,6 +184,8 @@ BINDER_POSITIONS: frozenset[tuple[str, str]] = frozenset(
 
 LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
     {
+        # The mapped source sort resolves this constructor.
+        ("qiec_index_map_clause", "constructor"),
         # A quotation's tokens are object-language names, read by the
         # notation front end; production names, precedence relations, and
         # `open notation` targets are resolved by it too.
@@ -534,6 +538,7 @@ TREE_SCOPES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     ),
     "qiec_instance_computation": (frozenset({"name"}), frozenset({"body"})),
     "qiec_case_motive": (frozenset({"indices"}), frozenset({"result"})),
+    "qiec_index_map_clause": (frozenset({"parameters"}), frozenset({"body"})),
     "let_lambda": (frozenset({"param"}), frozenset({"body"})),
     "let_factor": (frozenset({"binders"}), frozenset({"body", "cases"})),
     "let_tabulation": (frozenset({"binders"}), frozenset({"body"})),
@@ -1290,7 +1295,13 @@ class _Walk:
                 )
             )
             return
-        if self.closed_depth or (kind, field) in LABEL_POSITIONS:
+        if self.closed_depth or (
+            (kind, field) in LABEL_POSITIONS
+            and not (
+                (kind, field) == ("option_entry", "value")
+                and self.is_reindex_reference(vid)
+            )
+        ):
             self.occurrences.append(Occurrence(role="label", **common))
             return
         if (kind, field) in MODULE_POSITIONS:
@@ -1339,6 +1350,15 @@ class _Walk:
         self.occurrences.append(
             Occurrence(role="reference", local=head in env, position=position, **common)
         )
+
+    def is_reindex_reference(self, vid: str) -> bool:
+        """Whether an option value refers to an interpretation's index map."""
+        entry, _ = self.parents[vid]
+        block, _ = self.parents[entry]
+        if self.position_of(block) != ("interpretation_decl", "options"):
+            return False
+        key = self.tree.field(entry, "key")
+        return key is not None and self.tree.text(key) == "reindex"
 
     def is_pun(self, vid: str, kind: str, field: str) -> bool:
         """Whether a token is a pun of a step's bindings.

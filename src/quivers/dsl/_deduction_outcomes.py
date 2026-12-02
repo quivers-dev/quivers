@@ -17,6 +17,7 @@ from quivers.dsl.ast_nodes import (
     QiecInterpretationDecl,
 )
 from quivers.qiec._lexical_proof_types import export_lexical_proofs
+from quivers.qiec._reindexed_deduction_proofs import ReindexedDeductionProofs
 from quivers.qiec.canonical import LOG_WEIGHT, sampleable_type, tensor_type
 from quivers.qiec.checking import ComputationSignature, KernelError
 from quivers.qiec.contracts import ParameterId
@@ -92,6 +93,7 @@ from quivers.qiec.types import (
 from quivers.qiec.names import member_name
 
 if TYPE_CHECKING:
+    from quivers.dsl._reindexed_interpretations import ReindexedSource
     from quivers.dsl.deduction_elaboration import _Context, _System
     from quivers.dsl.qiec_lowering import _Elaborator
 
@@ -547,6 +549,7 @@ def declare_outcomes(
     *,
     proofs: bool = False,
     boolean: bool = False,
+    reindexed: tuple[str, ReindexedSource] | None = None,
 ) -> OutcomeQuery:
     """Declare the result family and one operation fixed to this presentation."""
     if system.semiring.algebra != LOG_PROB.subject or not system.entries:
@@ -634,8 +637,9 @@ def declare_outcomes(
                 for rule in presented.rules
             )
         )
-    family_name = system.name(
-        "BooleanOutcomes" if boolean else "Proofs" if proofs else "Outcomes"
+    owner = system.decl.name if reindexed is None else reindexed[0]
+    family_name = member_name(
+        owner, "BooleanOutcomes" if boolean else "Proofs" if proofs else "Outcomes"
     )
     stem = "boolean_outcome" if boolean else "proof" if proofs else "outcome"
     family_id = FamilyId.derive(module, "family", family_name)
@@ -673,6 +677,16 @@ def declare_outcomes(
             boolean_table = tensor_type(
                 BOOL, (IndexLiteral(value=semantics.table_size, sort=NAT),)
             )
+        elif reindexed is not None:
+            namespace, companion = reindexed
+            semantics = ReindexedDeductionProofs(
+                chart=chart,
+                mapping=companion.mapping,
+                entry_names=companion.entry_names,
+                entry_categories=companion.entry_categories,
+                namespace=namespace,
+                node_limit=node_limit,
+            )
         elif proofs:
             semantics = (
                 DeductionProofs(chart=chart)
@@ -684,14 +698,19 @@ def declare_outcomes(
     key_binders: tuple[IndexBinder, ...] = ()
     key_type: TypeExpr = BOOL if boolean else system.item
     if proofs:
-        (proof_family,), _ = elaborator._lexical_proofs[system.decl.name].declarations()
+        proof_presentation = (
+            elaborator._lexical_proofs[system.decl.name]
+            if reindexed is None
+            else reindexed[1].presentation
+        )
+        (proof_family,), _ = proof_presentation.declarations()
         key_binders, key_type = proof_entry_type(proof_family)
     _register_rows(
         elaborator,
         family,
         result,
         key_type,
-        system.name(stem),
+        member_name(owner, stem),
         key_binders=key_binders,
     )
 
@@ -702,8 +721,13 @@ def declare_outcomes(
     weights = tensor_type(
         REAL, (IndexLiteral(value=len(system.entries) + len(parameters), sort=NAT),)
     )
-    effect_name = system.name(
-        "BooleanOutcomeQuery" if boolean else "ProofQuery" if proofs else "OutcomeQuery"
+    effect_name = member_name(
+        owner,
+        "BooleanOutcomeQuery"
+        if boolean
+        else "ProofQuery"
+        if proofs
+        else "OutcomeQuery",
     )
     effect_id = EffectId.derive(module, "effect", effect_name)
     extent = IndexVariable(name="n", sort=NAT)
@@ -729,13 +753,14 @@ def declare_outcomes(
         system.decl,
         EffectRef(id=effect_id, name=effect_name),
         operation,
-        system.name(f"{stem}_query"),
-        system.name(
+        member_name(owner, f"{stem}_query"),
+        member_name(
+            owner,
             "query_outcomes"
             if not boolean and not proofs
             else "query_proofs"
             if proofs
-            else "query_boolean_outcomes"
+            else "query_boolean_outcomes",
         ),
         semantics,
     )

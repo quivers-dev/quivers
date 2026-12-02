@@ -34,10 +34,11 @@ class IndexMapClause(QiecModel):
 
 
 class IndexMap(QiecModel):
-    """A total structural map between two closed index sorts.
+    """A structural map between two closed index sorts.
 
     Each clause uses the images of its constructor's children. Clauses
-    can omit, reorder, or duplicate those images.
+    can omit, reorder, or duplicate those images. A caller using a partial
+    map must establish coverage of all the source terms it maps.
 
     Parameters
     ----------
@@ -46,18 +47,21 @@ class IndexMap(QiecModel):
     target
         The sort of their images.
     clauses
-        One clause per constructor of the source sort.
+        At most one clause per constructor of the source sort.
+    total
+        Require a clause for every constructor of the source sort.
 
     Raises
     ------
     didactic.api.ValidationError
-        If the clauses do not cover the source sort or a clause contains
-        invalid parameters or a malformed body.
+        If a total map is missing clauses or a clause has invalid parameters
+        or a malformed body.
     """
 
     source: UserIndexSort = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     target: UserIndexSort = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     clauses: tuple[IndexMapClause, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    total: bool = True
 
     @dx.model_validator()
     def _validate_record(self) -> None:
@@ -66,8 +70,8 @@ class IndexMap(QiecModel):
         Raises
         ------
         ValueError
-            If any constructor lacks a clause or has several, or a clause
-            has the wrong parameters or a malformed body.
+            If a total map is missing clauses, a constructor has several
+            clauses, or a clause has the wrong parameters or a malformed body.
         """
         checked: dict[str, IndexMapClause] = {}
         for clause in self.clauses:
@@ -92,12 +96,15 @@ class IndexMap(QiecModel):
         missing = tuple(
             name for name in self.source.constructors if name not in checked
         )
-        if missing:
+        if self.total and missing:
             raise ValueError(
                 "missing index map clauses for " + ", ".join(map(repr, missing))
             )
         self._normalize_field(
-            "clauses", tuple(checked[name] for name in self.source.constructors)
+            "clauses",
+            tuple(
+                checked[name] for name in self.source.constructors if name in checked
+            ),
         )
 
     @cached_property
@@ -134,7 +141,8 @@ class IndexMap(QiecModel):
         Raises
         ------
         ValueError
-            If a term has the wrong sort or a source variable has no image.
+            If a term has the wrong sort or a source variable or constructor
+            has no image.
         """
         images: dict[IndexVariable, IndexTerm] = {}
         for variable, value in (variables or {}).items():
@@ -160,7 +168,8 @@ class IndexMap(QiecModel):
             Raises
             ------
             ValueError
-                If the node has the wrong sort or is a variable without an image.
+                If the node has the wrong sort or has no variable image
+                or constructor clause.
             """
             if (
                 not isinstance(node, IndexVariable | IndexLiteral | IndexConstructor)
@@ -175,11 +184,16 @@ class IndexMap(QiecModel):
                         f"no image for source index variable {node.name!r}"
                     )
                 return images[node]
+            name = node.value if isinstance(node, IndexLiteral) else node.name
+            assert isinstance(name, str)
+            clause = self._by_constructor.get(name)
+            if clause is None:
+                raise ValueError(
+                    f"missing index map clauses for {name!r} in {self.source.name!r}"
+                )
             if isinstance(node, IndexLiteral):
-                assert isinstance(node.value, str)
-                return self._by_constructor[node.value].body
+                return clause.body
 
-            clause = self._by_constructor[node.name]
             arguments = tuple(visit(argument) for argument in node.arguments)
             substitution = StaticSubstitution(
                 indices=tuple(zip(clause.parameters, arguments, strict=True))

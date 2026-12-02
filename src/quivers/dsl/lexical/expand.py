@@ -1509,7 +1509,7 @@ def _symbols(expr: object, found: dict[str, None]) -> None:
         _symbols(child, found)
 
 
-def _meaning_symbols(node: LetExprNode, found: dict[str, None]) -> None:
+def _meaning_symbols(node: LetExprNode | None, found: dict[str, None]) -> None:
     """Collect the constructors a meaning applies.
 
     Parameters

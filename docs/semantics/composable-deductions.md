@@ -5,6 +5,13 @@ means. The surface is described in the
 [composable deductions reference](../reference/qvr/composable-deductions.md); the monolithic
 deductions it denotes are those of [weighted deduction](grammar.md).
 
+A [reindexed interpretation](../developer/reindexed-proof-interpretations.md)
+pulls back a target carrier along a checked map on category indices. Rule
+operations form an algebra on that carrier, and the fold of an input
+derivation evaluates the operations at its mapped indices. Proof search
+and weights continue to use the source presentation. Thus two source
+categories with an equal image still have their own source judgments.
+
 ## 1. Deductions as presentations
 
 A deduction's rules present a

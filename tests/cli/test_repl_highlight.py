@@ -9,7 +9,7 @@ prompt_toolkit lexer, and the LSP semantic-tokens encoder all consume.
 from __future__ import annotations
 
 import pytest
-from pygments.token import Name, Punctuation
+from pygments.token import Keyword, Name, Punctuation
 
 from quivers.cli.repl_highlight import (
     SEMANTIC_TOKEN_MODIFIERS,
@@ -178,6 +178,17 @@ define mapped() : Real[Fin 2] !{} =
     assert any(
         token in Name.Builtin and text == "traverse" for _, token, text in pygments
     )
+
+
+def test_authored_index_map_highlights_its_keyword_and_constructor() -> None:
+    source = "index map Sem : Cat -> Ty\n    Fwd(result) => result\n"
+    tokens = {
+        text: token for _, token, text in QvrLexer().get_tokens_unprocessed(source)
+    }
+    assert tokens["map"] in Keyword
+    assert tokens["Sem"] in Name.Function
+    assert tokens["Fwd"] in Name.Function
+    assert tokens["result"] in Name.Variable
 
 
 def test_unicode_offsets_match_pygments_and_lsp_coordinate_systems() -> None:

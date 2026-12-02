@@ -540,6 +540,13 @@ def discharge_lexicon(
         )
     for entry in deduction.lexicon:
         words = ", ".join(repr(w) for w in entry.words)
+        if entry.lf is None:
+            raise CompileError(
+                f"deduction {deduction.name!r}: lexical judgment {judgment!r} "
+                f"needs a logical form for {words}",
+                entry.line,
+                entry.col,
+            )
         try:
             term = logical_form(entry.lf, system.signature)
             if not isinstance(term, Term) or term.op == BOUND_VAR:

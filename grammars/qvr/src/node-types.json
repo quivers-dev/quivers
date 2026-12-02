@@ -5410,6 +5410,10 @@
             "named": true
           },
           {
+            "type": "index_map_decl",
+            "named": true
+          },
+          {
             "type": "indexed_family_decl",
             "named": true
           },
@@ -6331,6 +6335,62 @@
         "types": [
           {
             "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "index_map_decl",
+    "named": true,
+    "fields": {
+      "clauses": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_index_map_clause",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "source": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_user_index_sort",
+            "named": true
+          }
+        ]
+      },
+      "target": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_user_index_sort",
             "named": true
           }
         ]
@@ -9298,7 +9358,7 @@
       },
       "lf": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "let_binop",
@@ -10310,6 +10370,10 @@
           },
           {
             "type": "index_decl",
+            "named": true
+          },
+          {
+            "type": "index_map_decl",
             "named": true
           },
           {
@@ -15653,6 +15717,58 @@
     }
   },
   {
+    "type": "qiec_index_map_clause",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_index_application",
+            "named": true
+          },
+          {
+            "type": "qiec_index_literal",
+            "named": true
+          },
+          {
+            "type": "qiec_index_name",
+            "named": true
+          },
+          {
+            "type": "qiec_shape_index",
+            "named": true
+          }
+        ]
+      },
+      "constructor": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": ",",
+            "named": false
+          },
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "qiec_index_name",
     "named": true,
     "fields": {
@@ -20117,6 +20233,10 @@
             "named": true
           },
           {
+            "type": "index_map_decl",
+            "named": true
+          },
+          {
             "type": "indexed_family_decl",
             "named": true
           },
@@ -20503,6 +20623,10 @@
         },
         {
           "type": "index_decl",
+          "named": true
+        },
+        {
+          "type": "index_map_decl",
           "named": true
         },
         {
@@ -23708,6 +23832,10 @@
   },
   {
     "type": "loss",
+    "named": false
+  },
+  {
+    "type": "map",
     "named": false
   },
   {

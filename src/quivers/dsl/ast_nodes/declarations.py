@@ -523,7 +523,8 @@ class LexiconCategoryPolymorphic(LexiconCategory):
 class LexiconEntry(dx.Model):
     """One lexicon-block entry: ``"word", ... : CAT = LF``.
 
-    Each word maps to the same category and logical form. ``weights``
+    Each word maps to the same category and logical form. A typed entry
+    with an ``entry`` name may omit the logical form. ``weights``
     names the learned weight families the entry's weight multiplies:
     a written entry names them with ``#[shared = F]``, and lexicon
     expansion gives every instance of a polymorphic entry its entry's
@@ -544,7 +545,7 @@ class LexiconEntry(dx.Model):
 
     words: tuple[str, ...]
     category: LexiconCategory
-    lf: LetExprNode
+    lf: LetExprNode | None = None
     options: tuple[OptionEntry, ...] = ()
     line: int = 0
     col: int = 0

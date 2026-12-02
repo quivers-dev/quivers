@@ -279,6 +279,7 @@ identifier, which names the QVR surface the elaboration reads.
 
 QIEC_STATEMENT_TYPES = (
     surface.QiecIndexDecl,
+    surface.QiecIndexMapDecl,
     surface.QiecFamilyDecl,
     surface.QiecPatternSynonymDecl,
     surface.QiecEffectDecl,

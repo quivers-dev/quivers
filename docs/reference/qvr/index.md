@@ -56,6 +56,7 @@ named in its row, with examples that compile.
 | --- | --- |
 | `deduction signature`, `deduction ... extends`, `rule` schemata and `rules` instantiations, generic code over extensions | [Composable deductions and rule schemata](composable-deductions.md) |
 | `lexicon`, `categories`, polymorphic entries, `template`, `lexical rule`, `refines` | [Lexicons: polymorphic entries, lexical rules, and refinements](lexical-entries.md) |
+| `index map`, named lexical entries, and `interpret [reindex=...]` | [Reindexed proof interpretations](../../guides/deduction.md#reindexed-proof-interpretations) |
 | `semiring`, a deduction's semiring parameter `[S = I]` or `[S : T]` | [Semirings](semirings.md) |
 
 ### Modules and packages

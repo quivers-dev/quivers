@@ -60,12 +60,15 @@ between stacks of the corresponding heights.
 
 ## Lowering
 
-The proof-of-concept uses maps given by one checked clause per constructor
-of a closed index sort. The clause body is a target index term over the
-images of the constructor's arguments. The prototype can calculate images
-of symbolic rule indices as well as ground derivation indices.
+The compiler checks each map clause as a target index term over the
+images of the constructor's arguments. It calculates images of symbolic
+rule indices as well as ground derivation indices. An authored map on a
+lexical deduction's generated term sort can omit symbols outside its
+category language. The compiler checks coverage of lexical categories
+and rule patterns and requires each conclusion category variable to be
+bound in a premise category.
 
-The prototype builds a companion presentation with the original
+The compiler builds a companion presentation with the original
 judgment indices and additional indices for the selected images.
 Rules in the companion state how those image indices are shared.
 Input alternatives specialize their axiom slots at fixed source
@@ -74,14 +77,16 @@ entries with the same spelling and category can name different
 operations. This lets the existing QIEC proof fold check both rule
 and input operations against their indexed types.
 
-The first implementation targets closed proofs of unconditional
+The interpretation handles closed proofs of unconditional
 presentations without proof equations. It rejects a companion rule
 if its conclusion would need an image variable that no premise
 determines. This can happen
 when a map drops an argument of a constructor and a rule then
 exposes that argument in its conclusion.
 
-The remaining source-language work is to author maps and typed
-input alternatives, derive operation telescopes from the rule
-presentations, and attach the companion to the weighted proof
-query. Its rule operations can use existing QIEC code and types.
+In QVR, declare the map with `index map` and name the lexical alternatives
+with `#[entry=NAME]`. The optional interpretation argument of
+`parse_proofs` selects the companion for the weighted query. Its rule
+operations use existing QIEC code and types. See the
+[deduction guide](../guides/deduction.md#reindexed-proof-interpretations)
+for both runnable examples.

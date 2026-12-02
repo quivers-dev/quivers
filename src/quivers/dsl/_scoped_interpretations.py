@@ -74,7 +74,10 @@ def declare_scoped_types(elaborator: _Elaborator) -> dict[str, ScopedSource]:
         name = declaration.deduction
         structural = elaborator._structural_signatures.get(name)
         if structural is None:
-            if any(option.key != "pre_fold" for option in declaration.options):
+            if any(
+                option.key not in {"pre_fold", "reindex"}
+                for option in declaration.options
+            ):
                 elaborator._fail(
                     declaration,
                     "Cartesian interpretation options require a structural signature",

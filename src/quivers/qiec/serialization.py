@@ -267,6 +267,7 @@ from quivers.qiec.effects import (
 )
 from quivers.qiec.evidence import BranchGiven, Reflexivity
 from quivers.qiec._deduction_guards import _TermGuard
+from quivers.qiec._reindexed_deduction_proofs import ReindexedDeductionProofs
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
     DeductionBooleanOutcomes,
@@ -281,6 +282,7 @@ from quivers.qiec.foreign import (
     SemiringSum,
     Settlement,
 )
+from quivers.qiec.index_maps import IndexMap, IndexMapClause
 from quivers.qiec.identifiers import (
     AttachmentId,
     ConstructorId,
@@ -616,7 +618,10 @@ _NODE_CLASSES = (
     DeductionLinearGoal,
     DeductionOutcomes,
     DeductionProofs,
+    ReindexedDeductionProofs,
     _NodeBoundedDeductionProofs,
+    IndexMap,
+    IndexMapClause,
     DeductionBooleanOutcomes,
     _TermGuard,
     DeductionOutcomeGrouping,

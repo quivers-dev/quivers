@@ -15,6 +15,7 @@ from quivers.dsl.ast_nodes import (
     QiecInterpretationDecl,
 )
 from quivers.dsl._schema_prefix import _schema_prefix_option
+from quivers.dsl._reindexed_interpretations import lower_reindexed_interpretation
 from quivers.dsl._scoped_interpretations import (
     ScopedSource,
     lower_scoped_interpretation,
@@ -92,7 +93,12 @@ def declare_interpretations(
                 code="qiec-interpretation",
             )
         source = scoped.get(declaration.deduction)
-        if source is None:
+        reindexed = elaborator._reindexed_sources.get(declaration.name)
+        if reindexed is not None:
+            definitions = lower_reindexed_interpretation(
+                elaborator, declaration, reindexed
+            )
+        elif source is None:
             fold, binding = _interpretation(elaborator, declaration, instances)
             elaborator.closed_interpretations.append(binding)
             definitions = (fold,)
@@ -112,6 +118,8 @@ def declare_interpretations(
             generated.append(computation)
 
     for fold in generated:
+        if fold.id in elaborator.registry.computations:
+            continue
         signature = ComputationSignature(
             id=fold.id,
             name=fold.name,

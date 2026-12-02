@@ -192,7 +192,7 @@ _DEDUCTION_OPTION_KEYS: frozenset[str] = frozenset(
 _SEQUENT_RULE_OPTION_KEYS: frozenset[str] = frozenset(
     {"learnable", "parent", "bounded", "weight", "guard", SHARED_OPTION}
 )
-_LEXICON_ENTRY_OPTION_KEYS: frozenset[str] = frozenset({"learnable"})
+_LEXICON_ENTRY_OPTION_KEYS: frozenset[str] = frozenset({"entry", "learnable"})
 
 
 def _binds_over_matches(term: IndexTerm, binders: frozenset[str]) -> bool:
@@ -1921,7 +1921,8 @@ class _DeductionsMixin:
 
             bound_var_names: set[str] = set()
             for entry in decl.lexicon:
-                _collect_bound_vars(entry.lf, bound_var_names)
+                if entry.lf is not None:
+                    _collect_bound_vars(entry.lf, bound_var_names)
             for _word, _category, form in file_rows:
                 _collect_bound_vars(form, bound_var_names)
             # A file-backed lexicon historically allowed a bare LF symbol
@@ -2001,22 +2002,28 @@ class _DeductionsMixin:
                     line=entry.line,
                     col=entry.col,
                 )
-                lf_fn = _ProgramsMixin._compile_let_expr(entry.lf, globals_=globals_)
-                # Evaluate the LF eagerly under an empty environment;
-                # LF templates in lexicons must be closed expressions.
-                try:
-                    raw_lf_value = lf_fn({})
-                    lf_value = _normalise_binders(raw_lf_value, {})
-                    # Keep the original symbol for compatibility with
-                    # consumers that didn't opt in to binders; the
-                    # rewriter is a no-op when ``binders`` is empty.
-                except CompileError as e:
-                    raise CompileError(
-                        f"deduction {decl.name!r}: lexicon entry for "
-                        f"{_words_display(entry)} has unresolved variable: {e}",
-                        entry.line,
-                        entry.col,
-                    ) from e
+                form = entry.lf
+                lf_value = None
+                if form is None:
+                    if _uses_lf:
+                        raise CompileError(
+                            f"deduction {decl.name!r}: lexicon entry for "
+                            f"{_words_display(entry)} requires a logical form",
+                            entry.line,
+                            entry.col,
+                        )
+                else:
+                    lf_fn = _ProgramsMixin._compile_let_expr(form, globals_=globals_)
+                    # A lexical logical form is a closed expression.
+                    try:
+                        lf_value = _normalise_binders(lf_fn({}), {})
+                    except CompileError as error:
+                        raise CompileError(
+                            f"deduction {decl.name!r}: lexicon entry for "
+                            f"{_words_display(entry)} has unresolved variable: {error}",
+                            entry.line,
+                            entry.col,
+                        ) from error
                 # Determine the candidate atom set for this entry.
                 # Fixed categories produce a single entry; wildcard
                 # expands to every atom declared on the deduction;

@@ -472,7 +472,7 @@ def check_restriction(
                 rule.line,
                 rule.col,
             )
-    base_entries: set[tuple[str, Term, Term]] = set()
+    base_entries: set[tuple[str, Term, Term | None]] = set()
     for entry in base.lexicon:
         category = getattr(entry.category, "category", None)
         if category is None:
@@ -482,7 +482,7 @@ def check_restriction(
                 (
                     word,
                     from_object(category, is_base_atom, owner=owner),
-                    from_meaning(entry.lf, owner=owner),
+                    None if entry.lf is None else from_meaning(entry.lf, owner=owner),
                 )
             )
     for entry in entries:
@@ -492,7 +492,7 @@ def check_restriction(
                 f"{owner}: a latent category is not refined", entry.line, entry.col
             )
         image = refinement.forget(from_object(category, is_atom, owner=owner))
-        meaning = from_meaning(entry.lf, owner=owner)
+        meaning = None if entry.lf is None else from_meaning(entry.lf, owner=owner)
         for word in entry.words:
             if (word, image, meaning) not in base_entries:
                 raise LexicalError(

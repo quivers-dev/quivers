@@ -307,6 +307,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecIndexDecl,
     QiecIndexExpr,
     QiecIndexLiteral,
+    QiecIndexMapDecl,
     QiecIndexName,
     QiecIndexSort,
     QiecNatSort,
@@ -1449,6 +1450,8 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         return _emit_module_language(stmt, indent)
     if isinstance(stmt, QiecIndexDecl):
         return _emit_qiec_index_decl(stmt, indent)
+    if isinstance(stmt, QiecIndexMapDecl):
+        return _emit_qiec_index_map_decl(stmt, indent)
     if isinstance(stmt, QiecFamilyDecl):
         return _emit_qiec_family_decl(stmt, indent)
     if isinstance(stmt, QiecPatternSynonymDecl):
@@ -1986,6 +1989,23 @@ def _emit_qiec_index_decl(decl: QiecIndexDecl, indent: int) -> str:
         _emit_qiec_index_constructor(constructor) for constructor in decl.constructors
     )
     return _with_docs(decl.docs, indent, f"index {decl.name} = {constructors}")
+
+
+def _emit_qiec_index_map_decl(decl: QiecIndexMapDecl, indent: int) -> str:
+    if not decl.clauses:
+        raise EmitError(f"emit: index map {decl.name!r} has no clauses")
+    lines = _doc_lines(decl.docs, indent)
+    lines.append(
+        f"{_pad(indent)}index map {decl.name} : "
+        f"{_emit_qiec_index_sort(decl.source)} -> {_emit_qiec_index_sort(decl.target)}"
+    )
+    for clause in decl.clauses:
+        parameters = f"({', '.join(clause.parameters)})" if clause.parameters else ""
+        lines.append(
+            f"{_pad(indent + 1)}{clause.constructor}{parameters} => "
+            f"{_emit_qiec_index(clause.body)}"
+        )
+    return "\n".join(lines)
 
 
 def _emit_qiec_family_constructor(
@@ -2960,10 +2980,8 @@ def _emit_lexicon_entry(entry: LexiconEntry, indent: int) -> str:
         raise EmitError("emit: lexicon entry with no words")
     words = ", ".join(_emit_string(w) for w in entry.words)
     category = _emit_lexicon_category(entry.category)
-    return (
-        f"{_pad(indent)}{words} : {category} = "
-        f"{_emit_let_expr(entry.lf)}{_emit_pragma(entry.options)}"
-    )
+    form = f" = {_emit_let_expr(entry.lf)}" if entry.lf is not None else ""
+    return f"{_pad(indent)}{words} : {category}{form}{_emit_pragma(entry.options)}"
 
 
 def _emit_lexicon_category(category: LexiconCategory) -> str:

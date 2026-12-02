@@ -608,7 +608,7 @@ def _walk_lexicon_entry(t: _Tree, vid: str) -> LexiconEntry:
     cat_vid = t.field(vid, "category")
     lf_vid = t.field(vid, "lf")
     words_raw = [t.text(wv) for wv in t.fields(vid, "words")]
-    if not words_raw or lf_vid is None:
+    if not words_raw:
         raise ParseError(f"lexicon_entry malformed at {vid}")
     words = tuple(
         w[1:-1] if w.startswith('"') and w.endswith('"') else w for w in words_raw
@@ -620,6 +620,14 @@ def _walk_lexicon_entry(t: _Tree, vid: str) -> LexiconEntry:
     # extend any let expression, so the surface is unambiguous.
     options = _walk_lexicon_pragma(t, t.field(vid, "pragma"))
     line, col = t.line_col(vid)
+    if lf_vid is None and not any(
+        option.key == "entry" and isinstance(option.value, OptionName)
+        for option in options
+    ):
+        raise ParseError(
+            f"lexicon entry at line {line}, col {col} without a logical form "
+            "requires #[entry=NAME]"
+        )
 
     # Three category shapes:
     #
@@ -651,7 +659,7 @@ def _walk_lexicon_entry(t: _Tree, vid: str) -> LexiconEntry:
     return LexiconEntry(
         words=words,
         category=category,
-        lf=_walk_let_arith(t, lf_vid),
+        lf=_walk_let_arith(t, lf_vid) if lf_vid is not None else None,
         options=options,
         line=line,
         col=col,
