@@ -291,7 +291,7 @@ class TestProductIndexMapSurface:
 
     def test_arity_mismatch_errors(self) -> None:
         from quivers.dsl import loads
-        from quivers.dsl.compiler import CompileError
+        from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
         src = """
         composition log_prob [level=algebra]
@@ -308,8 +308,15 @@ class TestProductIndexMapSurface:
             return probs
         export demo
         """
-        with pytest.raises(CompileError, match="arity"):
+        with pytest.raises(
+            QiecDiagnosticError, match="index map 'item_idx' names 1 factor.*has 2"
+        ) as raised:
             loads(textwrap.dedent(src))
+        assert (raised.value.code, raised.value.line, raised.value.column) == (
+            "qiec-program",
+            12,
+            8,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -343,7 +350,7 @@ class TestReductionSurface:
 
     def test_unknown_reduction_errors(self) -> None:
         from quivers.dsl import loads
-        from quivers.dsl.compiler import CompileError
+        from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
         src = """
         composition log_prob [level=algebra]
@@ -359,8 +366,15 @@ class TestReductionSurface:
             return probs
         export demo
         """
-        with pytest.raises(CompileError, match="unknown reduction"):
+        with pytest.raises(
+            QiecDiagnosticError, match="reduction 'bogus' has no elaboration"
+        ) as raised:
             loads(textwrap.dedent(src))
+        assert (raised.value.code, raised.value.line, raised.value.column) == (
+            "qiec-program",
+            10,
+            4,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -389,11 +403,13 @@ class TestSurfaceCompileErrors:
         program demo : Resp -> Resp
             marginalize cls : Class <- Categorical(probs=1.0) [over=Item]
                 observe r : Resp <- HalfNormal(scale=1.0) [via=idx]
-            return cls
+            let answer = 0.0
+            return answer
         export demo
         """
-        with pytest.raises(CompileError, match="named probs"):
+        with pytest.raises(CompileError, match="named probs") as raised:
             loads(textwrap.dedent(src))
+        assert (raised.value.line, raised.value.col) == (9, 4)
 
     def test_body_without_observe_errors(self) -> None:
         """The body must end with an observe step (or a nested

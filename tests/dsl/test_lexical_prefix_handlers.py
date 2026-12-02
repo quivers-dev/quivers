@@ -11,6 +11,7 @@ import torch
 from quivers.continuous.tensor_backend import TensorBackend
 from quivers.dsl import Compiler, loads as load_source, parse
 from quivers.dsl.emit import module_to_source
+from quivers.dsl.modules import interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import (
     RANDOM_SAMPLE,
@@ -215,7 +216,7 @@ define preserve""",
 def test_authored_prefold_raw_child_matches_the_explicit_scoped_fixture():
     printed = module_to_source(parse(_prefold_source()))
     assert module_to_source(parse(printed)) == printed
-    authored = Compiler(parse(printed))
+    authored = Compiler(interpret_source(printed).module)
     module = loads(dumps(authored.qiec_module))
     assert isinstance(module, QiecModule)
     (binding,) = authored._closed_interpretations

@@ -1,8 +1,8 @@
 """Diagnostic-quality regression tests for the QVR front end.
 
-Malformed source must raise ``ParseError`` or ``CompileError`` with
-the offending token's line and column. Well-formed numeric literals
-must retain their values. Each case checks one diagnostic contract.
+Malformed source must report a diagnostic with the offending token's
+line and column. Well-formed numeric literals must retain their values.
+Each case checks one diagnostic contract.
 
 Coverage:
 
@@ -31,6 +31,7 @@ from quivers.dsl.ast_nodes import (
     ObjectDecl,
     TypeFromExpr,
 )
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
 
 # ---------------------------------------------------------------------------
@@ -79,7 +80,12 @@ _ERROR_CASES: list[tuple[str, str, tuple[str, ...]]] = [
             "    return x\n"
             "export p\n"
         ),
-        ("line 6", "observe takes a single variable", "(u, v)"),
+        (
+            "<source>:6:4",
+            "[qiec-program]",
+            "an observe step names one observation",
+            "tuple destructuring has no elaboration",
+        ),
     ),
     (
         "repeat-identifier-count",
@@ -195,7 +201,7 @@ def test_malformed_source_raises_with_precise_diagnostic(
     """Each malformed module raises loudly, and the message carries
     the expected fragments (including the offending line number for
     the location-pinned cases)."""
-    with pytest.raises((ParseError, CompileError)) as excinfo:
+    with pytest.raises((ParseError, CompileError, QiecDiagnosticError)) as excinfo:
         loads(source)
     message = str(excinfo.value)
     for fragment in fragments:

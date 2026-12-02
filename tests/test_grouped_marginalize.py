@@ -223,7 +223,7 @@ class TestGroupedMarginalizeSurface:
         assert "demo" in c._morphisms
 
     def test_grouped_missing_via_errors(self):
-        from quivers.dsl.compiler import CompileError
+        from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
         src = """
         composition log_prob [level=algebra]
@@ -240,8 +240,16 @@ class TestGroupedMarginalizeSurface:
 
         export demo
         """
-        with pytest.raises(CompileError, match="must carry its own via option"):
+        with pytest.raises(
+            QiecDiagnosticError,
+            match="plated over neither that axis nor an index map into it",
+        ) as raised:
             _compile(src)
+        assert (raised.value.code, raised.value.line, raised.value.column) == (
+            "qiec-program",
+            11,
+            8,
+        )
 
     def test_grouped_requires_class_annotation(self):
         from quivers.dsl.compiler import CompileError
@@ -265,7 +273,7 @@ class TestGroupedMarginalizeSurface:
             _compile(src)
 
     def test_grouped_undeclared_over_errors(self):
-        from quivers.dsl.compiler import CompileError
+        from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
         src = """
         composition log_prob [level=algebra]
@@ -282,8 +290,15 @@ class TestGroupedMarginalizeSurface:
 
         export demo
         """
-        with pytest.raises(CompileError, match="not a declared object"):
+        with pytest.raises(
+            QiecDiagnosticError, match="axis 'NotAnObject' names no object"
+        ) as raised:
             _compile(src)
+        assert (raised.value.code, raised.value.line, raised.value.column) == (
+            "qiec-program",
+            10,
+            4,
+        )
 
     def test_ungrouped_still_compiles(self):
         """An ungrouped marginalize (no ``over=`` option) still parses

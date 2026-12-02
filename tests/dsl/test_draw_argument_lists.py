@@ -20,6 +20,7 @@ from quivers import Program
 from quivers.continuous._ordered import OrderedLogistic
 from quivers.dsl import loads
 from quivers.dsl.compiler import CompileError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
 _HEADER = (
     "object K : FinSet 3\nobject Two : FinSet 2\nobject One : FinSet 1\n"
@@ -253,26 +254,28 @@ def test_a_list_literal_scores_the_oracle_on_both_paths(case: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("body", "message"),
+    ("body", "error", "message"),
     [
         (
             "program p : One -> One\n"
             "    let v <- sample MultivariateNormal(loc=Normal(loc=0.0, scale=1.0), "
             "scale_tril=[[1.0, 0.0], [0.5, 1.0]]) [over=Two]\n    return v",
-            r"a nested distribution \(DrawArgDist\) fills a parameter that takes "
+            QiecDiagnosticError,
+            r"a nested distribution 'Normal' fills a parameter that takes "
             r"a value",
         ),
         (
             "program p : One -> One\n"
             "    let a <- sample Normal(loc=0.0, scale=1.0)\n"
             "    let v <- sample Dirichlet(concentration=[a, 2.0, 3.0])\n    return v",
+            CompileError,
             r"a list literal argument holds numbers or lists of numbers, not a "
             r"DrawArgName",
         ),
     ],
 )
 def test_a_draw_argument_no_value_parameter_takes_is_refused_by_name(
-    body: str, message: str
+    body: str, error: type[Exception], message: str
 ) -> None:
-    with pytest.raises(CompileError, match=message):
+    with pytest.raises(error, match=message):
         _program(body)

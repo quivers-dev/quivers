@@ -26,9 +26,10 @@ import pytest
 import torch
 
 
-from quivers.dsl import CompileError, loads
+from quivers.dsl import loads
 from quivers.dsl.compiler import Compiler
 from quivers.dsl.parser import parse
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.stochastic.categories import AtomicCategory
 from quivers.stochastic.inside import InsideAlgorithm
 from quivers.stochastic.parsers import ChartParser
@@ -140,8 +141,16 @@ def test_bundle_with_unknown_member_raises_at_parser_use_site() -> None:
         export p
         """
     )
-    with pytest.raises(CompileError, match="unknown rule 'missing_rule'"):
+    with pytest.raises(
+        QiecDiagnosticError,
+        match="uses 'missing_rule', which is neither a declared schema",
+    ) as raised:
         loads(src)
+    assert (raised.value.code, raised.value.line, raised.value.column) == (
+        "qiec-program-gap",
+        10,
+        0,
+    )
 
 
 # ---------------------------------------------------------------------------

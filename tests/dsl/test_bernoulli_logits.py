@@ -19,7 +19,7 @@ import torch
 import torch.distributions as D
 
 from quivers.dsl import loads
-from quivers.dsl.compiler import CompileError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
 _LOGITS = """\
 object Resp : FinSet 1
@@ -142,8 +142,15 @@ def test_logits_read_as_probabilities_would_score_differently() -> None:
 
 
 def test_naming_probs_and_logits_together_is_refused() -> None:
-    with pytest.raises(CompileError, match="exactly one complete parameter schema"):
+    with pytest.raises(
+        QiecDiagnosticError, match="exactly one complete parameter schema"
+    ) as caught:
         loads(_LOGITS.replace("logits=eta", "probs=0.5, logits=eta"))
+    assert (caught.value.code, caught.value.line, caught.value.column) == (
+        "qiec-program",
+        6,
+        4,
+    )
 
 
 def test_a_latent_drawn_from_logits_has_the_logistic_frequency() -> None:

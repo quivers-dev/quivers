@@ -41,9 +41,9 @@ RUNTIMES = Path(transpile_package.__file__).resolve().parent
 RENDERING = ("pyro", "numpyro", "pymc", "edward2", "turing", "gen", "webppl", "church")
 
 REFUSING = {
-    "stan": "non-scalar-parameter",
-    "jags": "graph language",
-    "bugs": "graph language",
+    "stan": "Stan has no string literal in expression position",
+    "jags": "BUGS / JAGS have no native string literal in the model body",
+    "bugs": "BUGS / JAGS have no native string literal in the model body",
 }
 
 
