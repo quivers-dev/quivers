@@ -33,6 +33,10 @@ when two extensions give an open slot of ``S`` (`slot_classes`) different
 sorts, one a position and the other an item, no one algebra serves both;
 that is refused, and the classes belong in a signature for each sort.
 
+A core whose every constructor holds an item (``Fwd``, ``Bwd``, and ``span``
+with no atom) has no finite item, so its naturality law holds vacuously and
+is not generated.
+
 Everything here is surface QVR generated from the composed deduction, so
 it elaborates and checks like hand-written code.
 """
@@ -40,6 +44,8 @@ it elaborates and checks like hand-written code.
 from __future__ import annotations
 
 from collections.abc import Mapping
+
+import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
     DeductionCore,
@@ -54,6 +60,7 @@ from quivers.dsl.ast_nodes import (
     ObjectExpr,
     QiecComputationDecl,
     QiecFamilyDecl,
+    QiecTypeName,
     Statement,
     TestDecl,
     TypeName,
@@ -66,7 +73,7 @@ from quivers.dsl.compiler._deduction_positions import (
 )
 from quivers.dsl.emit import static_argument_to_source
 from quivers.dsl.parser import parse
-from quivers.qiec.names import member_name
+from quivers.qiec.names import MODULE_SEPARATOR, member_name, split_module
 
 #: The generated family name each declaring placeholder stands for.
 _FAMILY = "__deduction_family"
@@ -287,11 +294,113 @@ def _string(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def _parse_statements(source: str, line: int, col: int) -> tuple[Statement, ...]:
+type _Field = dx.Model | str | int | float | bool | None | tuple[_Field, ...]
+"""A field value of a syntax node, as `_respelled` rebuilds it."""
+
+
+class _Spelling:
+    """Placeholders for flat names that source text cannot spell.
+
+    A declaration of an imported module is named ``module.path:name`` in
+    the flat program, and ``:`` is no character of a source name, so
+    generated source writes a placeholder for such a name and the parsed
+    declaration has the placeholder replaced by it (`respelled`).
+    """
+
+    def __init__(self) -> None:
+        self.names: dict[str, str] = {}
+
+    def __call__(self, name: str) -> str:
+        """The spelling of a name in generated source.
+
+        Parameters
+        ----------
+        name : str
+            A flat-program name.
+
+        Returns
+        -------
+        str
+            The name itself when source can spell it, else a placeholder.
+        """
+        if MODULE_SEPARATOR not in name:
+            return name
+        for placeholder, spelled in self.names.items():
+            if spelled == name:
+                return placeholder
+        placeholder = f"__deduction_name{len(self.names)}"
+        self.names[placeholder] = name
+        return placeholder
+
+    def respelled(self, node: dx.Model) -> dx.Model:
+        """A parsed node with every placeholder replaced by its name.
+
+        Parameters
+        ----------
+        node : dx.Model
+            A node parsed from generated source.
+
+        Returns
+        -------
+        dx.Model
+            The node, each string field equal to a placeholder replaced.
+        """
+        if not self.names:
+            return node
+        changes: dict[str, _Field] = {}
+        for field in type(node).__field_specs__:
+            value: _Field = getattr(node, field)
+            replaced = self._value(value)
+            if replaced is not value:
+                changes[field] = replaced
+        return node.with_(**changes) if changes else node
+
+    def _value(self, value: _Field) -> _Field:
+        """One field value with its placeholders replaced."""
+        if isinstance(value, str):
+            return self.names.get(value, value)
+        if isinstance(value, dx.Model):
+            return self.respelled(value)
+        if isinstance(value, tuple):
+            items = tuple(self._value(item) for item in value)
+            if any(new is not old for new, old in zip(items, value, strict=True)):
+                return items
+        return value
+
+
+def _parse_statements(
+    source: str, line: int, col: int, spelling: _Spelling
+) -> tuple[Statement, ...]:
     """Parse generated declarations, located at the deduction that needs them."""
-    return tuple(
-        statement.with_(line=line, col=col) for statement in parse(source).statements
-    )
+    statements: list[Statement] = []
+    for statement in parse(source).statements:
+        respelled = spelling.respelled(statement.with_(line=line, col=col))
+        assert isinstance(respelled, Statement)
+        statements.append(respelled)
+    return tuple(statements)
+
+
+def _spellings(origin: str, symbol: str) -> tuple[str, ...]:
+    """The names a clause may give a constructor by.
+
+    The constructor's member of its declaring part, as the flat program
+    names it and as the declaring module spells it.
+    """
+    flat = member_name(origin, symbol)
+    local = member_name(split_module(origin)[1], symbol)
+    return (flat,) if local == flat else (flat, local)
+
+
+def _include_name(deduction: DeductionDecl, core: DeductionCore) -> str:
+    """``G.include.S``, the inclusion of a core's items into an extension's.
+
+    A core of an imported module is named by its module path and name
+    (``G.include.std.grammar.ccg.Categorial``), which no source name can
+    otherwise reach.
+    """
+    module, local = split_module(core.name)
+    path = (*(module.split(".") if module is not None else ()), *local.split("."))
+    return member_name(deduction.name, "include", *path)
 
 
 def _core_constructors(
@@ -317,13 +426,15 @@ def _family(
 ) -> QiecFamilyDecl:
     """The core's item family, its constructors typed as the extension types them."""
     family = member_name(core.name, "Item")
+    spelling = _Spelling()
+    spelled = spelling(family)
     lines = [f"family {_FAMILY} : Type"]
     for position, symbol in enumerate(_core_constructors(core, deduction)):
-        fields = ["Int" if sort == "int" else family for sort in sorts.get(symbol, ())]
-        signature = " * ".join(fields) + f" -> {family}" if fields else family
+        fields = ["Int" if sort == "int" else spelled for sort in sorts.get(symbol, ())]
+        signature = " * ".join(fields) + f" -> {spelled}" if fields else spelled
         lines.append(f"    constructor __c{position} : {signature}")
     (statement,) = _parse_statements(
-        "\n".join(lines) + "\n", deduction.line, deduction.col
+        "\n".join(lines) + "\n", deduction.line, deduction.col, spelling
     )
     assert isinstance(statement, QiecFamilyDecl)
     constructors = tuple(
@@ -341,14 +452,16 @@ def _inclusion(
     core: DeductionCore, sorts: Mapping[str, tuple[str, ...]], deduction: DeductionDecl
 ) -> QiecComputationDecl:
     """``G.include.S``: each core constructor to the extension's own."""
-    name = member_name(deduction.name, "include", core.name)
-    core_item = member_name(core.name, "Item")
-    item = member_name(deduction.name, "Item")
+    spelling = _Spelling()
+    name = _include_name(deduction, core)
+    core_item = spelling(member_name(core.name, "Item"))
+    item = spelling(member_name(deduction.name, "Item"))
+    recursion = spelling(name)
     lines = [f"define __include(x : {core_item}) : {item} !{{}} =", "    case x"]
     for symbol in _core_constructors(core, deduction):
         fields = sorts.get(symbol, ())
-        source = member_name(core.name, symbol)
-        target = member_name(deduction.name, symbol)
+        source = spelling(member_name(core.name, symbol))
+        target = spelling(member_name(deduction.name, symbol))
         if not fields:
             lines += [f"        {source} =>", f"            return {target}"]
             continue
@@ -359,11 +472,13 @@ def _inclusion(
             if sort == "int":
                 images.append(names[position])
                 continue
-            lines.append(f"            let b{position} <- {name}({names[position]})")
+            lines.append(
+                f"            let b{position} <- {recursion}({names[position]})"
+            )
             images.append(f"b{position}")
         lines.append(f"            return {target}({', '.join(images)})")
     (statement,) = _parse_statements(
-        "\n".join(lines) + "\n", deduction.line, deduction.col
+        "\n".join(lines) + "\n", deduction.line, deduction.col, spelling
     )
     assert isinstance(statement, QiecComputationDecl)
     return statement.with_(name=name)
@@ -372,34 +487,42 @@ def _inclusion(
 def _algebra(
     item: DerivingClass,
     parts: tuple[str, ...],
-    deduction: DeductionDecl,
+    owner: str,
     renaming: Mapping[str, str],
     origins: Mapping[str, str],
     index: int,
+    located: DeductionDecl,
 ) -> tuple[Statement, ...]:
-    """The meta computations copairing a fold's morphisms for an extension.
+    """The meta computations copairing a fold's morphisms for an item family.
 
     Parameters
     ----------
     item : DerivingClass
         The class, as the core derives it.
     parts : tuple[str, ...]
-        The ``via`` morphisms, the extension's own first, then the cores'.
-    deduction : DeductionDecl
-        The extension.
+        The ``via`` morphisms, the first taking precedence.
+    owner : str
+        The deduction or signature whose item family ``owner.Item`` the
+        fold is over.
     renaming : Mapping[str, str]
-        Each origin-qualified constructor name to the extension's.
+        Each spelling a clause may name a constructor by (its origin's
+        member, as the declaring module spells it or in the flat program)
+        to the family's constructor.
     origins : Mapping[str, str]
-        Each extension constructor to the declaration introducing it.
+        Each constructor of the family to the declaration introducing it.
     index : int
         The class's position, which keeps the generated names apart.
+    located : DeductionDecl
+        The deduction the declarations are generated for, for locations.
 
     Returns
     -------
     tuple[Statement, ...]
         ``meta define`` declarations; the first is the copaired morphism.
     """
-    base = member_name(deduction.name, f"algebra{index}")
+    deduction = located
+    spelling = _Spelling()
+    base = member_name(owner, f"algebra{index}")
     names = {
         "algebra": base,
         "clauses": member_name(base, "clauses"),
@@ -409,7 +532,8 @@ def _algebra(
         "missing": member_name(base, "missing"),
         "origin": member_name(base, "origin"),
     }
-    family = member_name(deduction.name, "Item")
+    family = member_name(owner, "Item")
+    spelled = {key: spelling(name) for key, name in names.items()}
     sequence = "SeqNil"
     for position in reversed(range(len(parts))):
         sequence = f"SeqCons(m{position}, {sequence})"
@@ -418,12 +542,15 @@ def _algebra(
         constructors = f"SeqCons({_string(constructor)}, {constructors})"
     lines: list[str] = [
         "meta define __algebra : Morph !{refusal} =",
-        *(f"    let m{position} <- {part}()" for position, part in enumerate(parts)),
-        f"    let clauses <- {names['clauses']}({sequence})",
-        f"    let missing <- {names['missing']}(clauses, {constructors})",
+        *(
+            f"    let m{position} <- {spelling(part)}()"
+            for position, part in enumerate(parts)
+        ),
+        f"    let clauses <- {spelled['clauses']}({sequence})",
+        f"    let missing <- {spelled['missing']}(clauses, {constructors})",
         "    case missing",
         "        SeqCons(constructor, _) =>",
-        f"            let origin <- {names['origin']}(constructor)",
+        f"            let origin <- {spelled['origin']}(constructor)",
         f"            let refused <- refuse[Morph]({_string(f'the fold {_class_key(item)} over {family} has no algebra for constructor ')} + constructor + {_string(', which ')} + origin + {_string(' introduces; give it a clause in a via morphism')})",
         "            return refused",
         "        SeqNil =>",
@@ -434,8 +561,8 @@ def _algebra(
         "        SeqNil =>",
         "            return SeqNil",
         "        SeqCons(Morph(clauses), rest) =>",
-        f"            let tail <- {names['clauses']}(rest)",
-        f"            let renamed <- {names['rename']}(clauses, tail)",
+        f"            let tail <- {spelled['clauses']}(rest)",
+        f"            let renamed <- {spelled['rename']}(clauses, tail)",
         "            return renamed",
         "",
         "meta define __rename(clauses : Seq[MorphClause], tail : Seq[MorphClause]) : Seq[MorphClause] !{} =",
@@ -443,8 +570,8 @@ def _algebra(
         "        SeqNil =>",
         "            return tail",
         "        SeqCons(MorphClause(constructor, template), rest) =>",
-        f"            let renamed <- {names['rename']}(rest, tail)",
-        f"            let own <- {names['name']}(constructor)",
+        f"            let renamed <- {spelled['rename']}(rest, tail)",
+        f"            let own <- {spelled['name']}(constructor)",
         "            return SeqCons(MorphClause(own, template), renamed)",
         "",
         "meta define __name(constructor : String) : String !{} =",
@@ -468,7 +595,7 @@ def _algebra(
         "            if name == constructor then",
         "                return true",
         "            else",
-        f"                let found <- {names['has']}(rest, constructor)",
+        f"                let found <- {spelled['has']}(rest, constructor)",
         "                return found",
         "",
         "meta define __missing(clauses : Seq[MorphClause], constructors : Seq[String]) : Seq[String] !{} =",
@@ -476,9 +603,9 @@ def _algebra(
         "        SeqNil =>",
         "            return SeqNil",
         "        SeqCons(constructor, rest) =>",
-        f"            let found <- {names['has']}(clauses, constructor)",
+        f"            let found <- {spelled['has']}(clauses, constructor)",
         "            if found then",
-        f"                let others <- {names['missing']}(clauses, rest)",
+        f"                let others <- {spelled['missing']}(clauses, rest)",
         "                return others",
         "            else",
         "                return SeqCons(constructor, SeqNil)",
@@ -497,7 +624,7 @@ def _algebra(
         f"            return {_string(deduction.name)}",
     ]
     statements = _parse_statements(
-        "\n".join(lines) + "\n", deduction.line, deduction.col
+        "\n".join(lines) + "\n", deduction.line, deduction.col, spelling
     )
     placeholders = {
         "__algebra": names["algebra"],
@@ -532,20 +659,32 @@ def _naturality(
             item.line or deduction.line,
             item.col or deduction.col,
         )
-    target = static_argument_to_source(item.static_arguments[0])
+    target = item.static_arguments[0]
+    if not isinstance(target, QiecTypeName):
+        raise ReificationError(
+            f"deduction signature {core.name} derives {_class_key(item)} through "
+            "morphisms into a type that is not a named family; the naturality law "
+            "compares the folds by the target family's eq",
+            item.line or deduction.line,
+            item.col or deduction.col,
+        )
+    target = target.name
     member = _member(item)
     core_item = member_name(core.name, "Item")
     item_family = member_name(deduction.name, "Item")
-    include = member_name(deduction.name, "include", core.name)
+    include = _include_name(deduction, core)
     title = f"{member} of {core_item} is natural along its inclusion into {item_family}"
+    spelling = _Spelling()
     source = (
-        f"property {_string(title)} forall (x : {core_item}) =\n"
-        f"    expect {member_name(target, 'eq')}("
-        f"{member_name(core_item, member)}(x), "
-        f"{member_name(item_family, member)}({include}(x)))\n"
+        f"property {_string(title)} forall (x : {spelling(core_item)}) =\n"
+        f"    expect {spelling(member_name(target, 'eq'))}("
+        f"{spelling(member_name(core_item, member))}(x), "
+        f"{spelling(member_name(item_family, member))}({spelling(include)}(x)))\n"
     )
     (test,) = parse(source).tests
-    return test.with_(line=deduction.line, col=deduction.col)
+    respelled = spelling.respelled(test.with_(line=deduction.line, col=deduction.col))
+    assert isinstance(respelled, TestDecl)
+    return respelled
 
 
 def reify_cores(module: Module) -> Module:
@@ -602,9 +741,9 @@ def reify_cores(module: Module) -> Module:
             for symbol, origin in origins.items()
         }
         renaming = {
-            member_name(origin, symbol): member_name(deduction.name, symbol)
+            spelled: member_name(deduction.name, symbol)
             for symbol, origin in origins.items()
-            if origin != deduction.name
+            for spelled in _spellings(origin, symbol)
         }
         if deduction.binders:
             # The bound-variable item belongs to every part declaring a
@@ -615,11 +754,9 @@ def reify_cores(module: Module) -> Module:
             )
             renaming.update(
                 {
-                    member_name(origin, BOUND_SYMBOL): member_name(
-                        deduction.name, BOUND_SYMBOL
-                    )
-                    for origin in binding
-                    if origin != deduction.name
+                    spelled: member_name(deduction.name, BOUND_SYMBOL)
+                    for origin in (*binding, deduction.name)
+                    for spelled in _spellings(origin, BOUND_SYMBOL)
                 }
             )
         derived = {_class_key(item): item for item in deduction.deriving}
@@ -648,9 +785,36 @@ def reify_cores(module: Module) -> Module:
             if known is None:
                 families[core.name] = (family, deduction.name)
                 generated.append(family)
+                core_constructors = {
+                    member_name(core.name, symbol): f"deduction signature {core.name}"
+                    for symbol in _core_constructors(core, deduction)
+                }
+                core_renaming = {
+                    spelled: member_name(core.name, symbol)
+                    for symbol in _core_constructors(core, deduction)
+                    for spelled in _spellings(core.name, symbol)
+                }
+                core_classes: list[DerivingClass] = []
+                for position, item in enumerate(core.deriving):
+                    if not item.morphisms:
+                        core_classes.append(item)
+                        continue
+                    algebra = _algebra(
+                        item,
+                        item.morphisms,
+                        core.name,
+                        core_renaming,
+                        core_constructors,
+                        position,
+                        deduction,
+                    )
+                    generated.extend(algebra)
+                    head = algebra[0]
+                    assert isinstance(head, MetaDecl)
+                    core_classes.append(item.with_(morphisms=(head.declaration.name,)))
                 generated.append(
                     DerivingDecl(
-                        classes=core.deriving,
+                        classes=tuple(core_classes),
                         family=member_name(core.name, "Item"),
                         line=deduction.line,
                         col=deduction.col,
@@ -677,15 +841,27 @@ def reify_cores(module: Module) -> Module:
                 continue
             parts = (*(own.morphisms if own is not None else ()), *morphisms)
             algebra = _algebra(
-                template, parts, deduction, renaming, own_constructors, position
+                template,
+                parts,
+                deduction.name,
+                renaming,
+                own_constructors,
+                position,
+                deduction,
             )
             generated.extend(algebra)
             first = algebra[0]
             assert isinstance(first, MetaDecl)
             classes.append(template.with_(morphisms=(first.declaration.name,)))
             for core in deduction.cores:
+                # A core whose every constructor holds an item has no finite
+                # item at all, so its law holds vacuously and has no case to
+                # test.
                 if any(
                     _class_key(item) == key and item.morphisms for item in core.deriving
+                ) and any(
+                    "item" not in sorts.get(symbol, ())
+                    for symbol in _core_constructors(core, deduction)
                 ):
                     laws.append(_naturality(template, core, deduction))
         classes.extend(derived.values())
