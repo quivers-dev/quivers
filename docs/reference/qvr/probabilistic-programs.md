@@ -788,7 +788,7 @@ program volatility : Val -> Val
     let sigma_h <- sample HalfNormal(scale=0.5)
     let s0 = sigma_h / sqrt(1.0 - phi * phi)
     let h0 <- sample Normal(loc=mu, scale=s0)
-    let last <- apply run_all
+    let last <- apply run_all [mu, phi, sigma_h, h0]
     return last
 
 export volatility
@@ -872,7 +872,7 @@ program hmm : Symbol -> StartProbs
     let start <- sample Dirichlet(concentration=1.0) [over=State]
     let transition : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
     let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    let path <- apply chain
+    let path <- apply chain [transition, emission, start]
     return start
 
 export hmm

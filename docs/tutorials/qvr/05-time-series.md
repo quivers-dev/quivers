@@ -65,7 +65,7 @@ program hmm : Symbol -> StartProbs
     let start <- sample Dirichlet(concentration=1.0) [over=State]
     let transition : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
     let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    let path <- apply chain
+    let path <- apply chain [transition, emission, start]
     return start
 
 export hmm

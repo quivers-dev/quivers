@@ -14,6 +14,6 @@ define run_all = scan(cell)
 
 program prog : In -> State
     let W : Hid <- sample Normal(loc=0.0, scale=0.5) [over=Hid, iid_over=Hid]
-    let h <- apply run_all
+    let h <- apply run_all [W]
     return h
 export prog

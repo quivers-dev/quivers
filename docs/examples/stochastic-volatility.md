@@ -49,7 +49,7 @@ program stochastic_volatility : Val -> Val
     let sigma_h <- sample HalfCauchy(scale=2.5)
     let stationary_scale = sigma_h / sqrt(1.0 - phi * phi)
     let h0 <- sample Normal(loc=mu, scale=stationary_scale)
-    let h_last <- apply run_all
+    let h_last <- apply run_all [mu, phi, sigma_h, h0]
     return h_last
 
 export stochastic_volatility

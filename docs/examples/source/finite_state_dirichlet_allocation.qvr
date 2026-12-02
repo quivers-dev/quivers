@@ -23,8 +23,8 @@ program fsda : Symbol -> StateProbs
     let transition_b : State <- sample Dirichlet(concentration=alpha) [over=State, iid_over=State]
     let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
     let initial <- sample Dirichlet(concentration=1.0) [over=State]
-    let path_a <- apply chain_a
-    let path_b <- apply chain_b
+    let path_a <- apply chain_a [transition_a, emission, initial]
+    let path_b <- apply chain_b [transition_b, emission, initial]
     return initial
 
 export fsda

@@ -43,7 +43,7 @@ program stacked_rnn_lm : Token -> HidVec
     let U2 : Hid <- sample Normal(loc=0.0, scale=0.5) [over=Hid, iid_over=Hid]
     let W2 : Hid <- sample Normal(loc=0.0, scale=0.5) [over=Hid, iid_over=Hid]
     let V : Token <- sample Normal(loc=0.0, scale=1.0) [over=Hid, iid_over=Token]
-    let top <- apply deep
+    let top <- apply deep [W1, U1, W2, U2, V]
     return top
 
 export stacked_rnn_lm
