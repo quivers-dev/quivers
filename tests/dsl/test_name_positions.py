@@ -15,6 +15,7 @@ from pathlib import Path
 
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.dsl.parser import scopes
+from quivers.dsl.parser.core import file_names, parse_tree
 
 NODE_TYPES = (
     Path(__file__).resolve().parents[2] / "grammars" / "qvr" / "src" / "node-types.json"
@@ -123,3 +124,19 @@ def test_a_bare_pattern_name_binds_unless_it_names_a_constructor() -> None:
     text = _flat_text("import lib\n", {"lib": lib})
     assert '"lib:Empty"' in text
     assert '"lib:value"' not in text
+
+
+def test_a_bound_variables_annotation_names_an_earlier_arguments_label() -> None:
+    source = (
+        "syntax Typed\n"
+        "    sorts\n"
+        "        Term : object\n"
+        "        Type : object [dim=4]\n"
+        "    constructors\n"
+        "        Lam : (ty : Type), (x : Term : ty).Term -> Term\n"
+    )
+    names = file_names(parse_tree(source, "m.qvr"), "m.qvr")
+    found = [
+        (o.role, o.field, o.local) for o in names.occurrences if o.segments[0] == "ty"
+    ]
+    assert found == [("binder", "name", False), ("reference", "annotation", True)]

@@ -53,7 +53,6 @@ is a qualified reference.
 # grammar positions
 # ---------------------------------------------------------------------------
 
-#: Positions declaring a module-level name, mapped to the declaration kind.
 DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("notation_decl", "name"): "notation",
     ("category_decl", "names"): "category",
@@ -104,16 +103,16 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("model_decl", "name"): "model",
     ("semiring_decl", "name"): "semiring",
 }
+"""Positions declaring a module-level name, mapped to the declaration kind."""
 
-#: Declaration kinds whose values support member access: a morphism takes
-#: postfix forms, so ``f.dagger`` is the dagger of ``f``. Every other
-#: declaration's dotted continuation names something it generates or
-#: contains (``G.Item``, ``Vec.Cons``).
 VALUE_DECLARATION_KINDS: frozenset[str] = frozenset(
     {"morphism", "define", "contraction", "program", "object", "category"}
 )
+"""Declaration kinds whose values support member access: a morphism takes
+postfix forms, so ``f.dagger`` is the dagger of ``f``. Every other
+declaration's dotted continuation names something it generates or contains
+(``G.Item``, ``Vec.Cons``)."""
 
-#: Positions binding a local name.
 BINDER_POSITIONS: frozenset[tuple[str, str]] = frozenset(
     {
         # A production's holes bind the names its template uses.
@@ -172,8 +171,8 @@ BINDER_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("deduction_template", "parameter"),
     }
 )
+"""Positions binding a local name."""
 
-#: Positions whose token names nothing in a scope.
 LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
     {
         # A quotation's tokens are object-language names, read by the
@@ -260,7 +259,6 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("constructor_decl", "codomain"),
         ("constructor_argument", "sort"),
         ("argument_variable", "sort"),
-        ("argument_variable", "annotation"),
         ("encoder_dim", "sort"),
         ("decoder_dim", "sort"),
         ("encoder_init_rule", "kind"),
@@ -294,8 +292,8 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("deduction_semiring", "name"),
     }
 )
+"""Positions whose token names nothing in a scope."""
 
-#: Positions of the module system's own statements.
 MODULE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
     {
         ("import_decl", "path"),
@@ -312,9 +310,8 @@ MODULE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("link_decl", "module"),
     }
 )
+"""Positions of the module system's own statements."""
 
-#: Reference positions whose trailing segments are read as members of a
-#: value. Every reference position not listed is ``other``.
 REFERENCE_POSITIONS: dict[tuple[str, str], Position] = {
     ("expr_ident", "<child>"): "morphism",
     ("morphism_call", "callee"): "morphism",
@@ -324,12 +321,9 @@ REFERENCE_POSITIONS: dict[tuple[str, str], Position] = {
     ("module_path", "name"): "module",
     ("module_application", "functor"): "module",
 }
+"""Reference positions whose trailing segments are read as members of a value.
+Every reference position not listed is ``other``."""
 
-#: The remaining reference positions: each token names something in scope
-#: (a local, a declaration, an imported name, or a builtin) and trailing
-#: segments of a dotted one are a qualified path. Every identifier position
-#: of the grammar is in exactly one of these tables, which
-#: ``tests/dsl/test_name_positions.py`` checks against the grammar.
 OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
     {
         ("notation_decl", "syntax"),
@@ -337,6 +331,8 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         # An antiquotation refers to a local; in a quotation pattern it
         # binds one (`is_pattern_binder`).
         ("antiquotation", "name"),
+        # A bound variable's annotation names an earlier argument's label.
+        ("argument_variable", "annotation"),
         ("hole_decl", "signature"),
         ("experiment_program", "entry"),
         ("experiment_handle", "instance"),
@@ -480,8 +476,12 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("deduction_semantics", "judgment"),
     }
 )
+"""The remaining reference positions: each token names something in scope (a
+local, a declaration, an imported name, or a builtin) and trailing segments
+of a dotted one are a qualified path. Every identifier position of the
+grammar is in exactly one of these tables, which
+``tests/dsl/test_name_positions.py`` checks against the grammar."""
 
-#: Node kinds whose whole subtree is the private language of a deduction.
 CLOSED_KINDS: frozenset[str] = frozenset(
     {
         "deduction_atoms",
@@ -496,9 +496,8 @@ CLOSED_KINDS: frozenset[str] = frozenset(
         "deduction_lexical_rule",
     }
 )
+"""Node kinds whose whole subtree is the private language of a deduction."""
 
-#: Fields of a declaration that belong to its private language: a deduction
-#: header's options, and the members of a theory or a view.
 _CLOSED_FIELDS: dict[str, frozenset[str]] = {
     "deduction_decl": frozenset({"options"}),
     # A rule's patterns are the deduction's private language; a schema's
@@ -509,9 +508,9 @@ _CLOSED_FIELDS: dict[str, frozenset[str]] = {
     "theory_decl": frozenset({"sorts", "operations", "equations"}),
     "view_decl": frozenset({"mappings", "assumptions"}),
 }
+"""Fields of a declaration that belong to its private language: a deduction
+header's options, and the members of a theory or a view."""
 
-#: Nodes whose binders (found in the first fields) are visible in the
-#: subtrees of the second fields only.
 TREE_SCOPES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "qiec_pure_binding": (frozenset({"binder"}), frozenset({"then"})),
     "qiec_bind_computation": (frozenset({"binder"}), frozenset({"then"})),
@@ -536,9 +535,9 @@ TREE_SCOPES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "qiec_binder_pattern": (frozenset({"binders"}), frozenset({"body"})),
     "marginalize_step": (frozenset({"var"}), frozenset({"scope"})),
 }
+"""Nodes whose binders (found in the first fields) are visible in the subtrees
+of the second fields only."""
 
-#: Nodes whose binders (found anywhere in the listed fields) are visible in
-#: the whole node.
 WHOLE_SCOPES: dict[str, frozenset[str]] = {
     "notation_production": frozenset({"items"}),
     "computation_decl": frozenset({"binders", "parameters"}),
@@ -554,6 +553,9 @@ WHOLE_SCOPES: dict[str, frozenset[str]] = {
     "contraction_decl": frozenset({"inputs"}),
     "composition_rule_entry": frozenset({"params"}),
     "syntax_decl": frozenset({"params"}),
+    # An unbound argument's label is visible to the annotations of the
+    # bound variables after it in the same constructor.
+    "constructor_decl": frozenset({"arguments"}),
     "constructor_argument": frozenset({"binds"}),
     "encoder_op_rule": frozenset({"args", "state", "prefix"}),
     "encoder_init_rule": frozenset({"arg"}),
@@ -571,9 +573,9 @@ WHOLE_SCOPES: dict[str, frozenset[str]] = {
     "property_decl": frozenset({"binders"}),
     "deduction_template": frozenset({"parameter"}),
 }
+"""Nodes whose binders (found anywhere in the listed fields) are visible in the
+whole node."""
 
-#: Nodes whose list field binds sequentially: a step's binders are visible
-#: in the steps after it.
 SEQUENTIAL_SCOPES: dict[str, str] = {
     "program_decl": "steps",
     "marginalize_step": "scope",
@@ -581,23 +583,25 @@ SEQUENTIAL_SCOPES: dict[str, str] = {
     "example_decl": "steps",
     "property_decl": "steps",
 }
+"""Nodes whose list field binds sequentially: a step's binders are visible in
+the steps after it."""
 
-#: Wrappers around a top-level declaration.
 WRAPPER_KINDS: frozenset[str] = frozenset(
     {"exported_decl", "meta_decl", "implicit_decl"}
 )
+"""Wrappers around a top-level declaration."""
 
-#: Nodes that open a scope of module-level names of their own: a module
-#: or signature body, and a computation with module parameters.
 REGION_KINDS: frozenset[str] = frozenset({"module_decl", "signature_decl"})
+"""Nodes that open a scope of module-level names of their own: a module or
+signature body, and a computation with module parameters."""
 
-#: The fields holding the statements of a region's body.
 REGION_BODY_FIELDS: frozenset[str] = frozenset({"body", "items"})
+"""The fields holding the statements of a region's body."""
 
-#: The parameter kinds that make a computation a region.
 MODULE_PARAMETER_KINDS: frozenset[str] = frozenset(
     {"qiec_module_parameter", "qiec_implicit_module_parameter"}
 )
+"""The parameter kinds that make a computation a region."""
 
 _COMMENT_KINDS = frozenset({"line_comment", "block_comment"})
 
@@ -1743,6 +1747,26 @@ def top_level_statements(tree: _Tree) -> list[str]:
     ]
 
 
+def _doc_line(text: str) -> str:
+    """One doc-comment line's text, keeping its indentation relative to the
+    doc comment, so an indented ``example`` body stays nested under it.
+
+    Parameters
+    ----------
+    text : str
+        The comment as written, ``#!`` included.
+
+    Returns
+    -------
+    str
+        The text after ``#!`` and the one space that conventionally follows
+        it, without trailing whitespace.
+    """
+    if not text.startswith("#!"):
+        return text
+    return text[2:].removeprefix(" ").rstrip()
+
+
 def _attach_docs(
     tree: _Tree, statements: list[str], declarations: Iterable[Declared]
 ) -> tuple[Declared, ...]:
@@ -1759,7 +1783,7 @@ def _attach_docs(
                     if tree.kind(line_vid) != "doc_comment":
                         continue
                     text = tree.text(line_vid)
-                    lines.append(text[2:].strip() if text.startswith("#!") else text)
+                    lines.append(_doc_line(text))
             current = (
                 tree.field(current, "declaration")
                 if tree.kind(current) in WRAPPER_KINDS
