@@ -472,6 +472,28 @@ def test_reindexed_ccg_index_map_has_outline_hover_and_completion() -> None:
     )
     assert all(item.label != "semantic_type" for item in clause_completions.items)
 
+    lexical_line, lexical_col = _find(source, "axiom jo_word = jo_meaning")
+    operation = lsp.Position(
+        line=lexical_line, character=lexical_col + len("axiom jo_word = jo_m")
+    )
+    quote_line, _ = _find(source, "define jo_meaning()")
+    splice_line = max(
+        index
+        for index, line in enumerate(source.splitlines()[:quote_line])
+        if line.startswith("$Named.define_named")
+    )
+    generated = features[lsp.TEXT_DOCUMENT_DEFINITION](
+        lsp.DefinitionParams(text_document=document, position=operation)
+    )
+    assert generated and generated[0].uri == uri
+    assert generated[0].range.start == lsp.Position(line=splice_line, character=0)
+    generated_hover = features[lsp.TEXT_DOCUMENT_HOVER](
+        lsp.HoverParams(text_document=document, position=operation)
+    )
+    assert generated_hover is not None
+    assert "computation jo_meaning() : Expr" in generated_hover.contents.value
+    assert "$Named.define_named" in generated_hover.contents.value
+
 
 def test_rename_edits_every_reference_of_a_call_target() -> None:
     from quivers.lsp.server import _find_references, _renameable_declaration

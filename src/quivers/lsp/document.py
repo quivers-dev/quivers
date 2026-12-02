@@ -23,6 +23,7 @@ from quivers.dsl.ast_nodes import (
     OptionName,
     ProgramDecl,
     ProgramParam,
+    SpliceDecl,
     Statement,
 )
 from quivers.dsl.ast_nodes.program_steps import (
@@ -400,6 +401,38 @@ class DocumentState:
         if binding is not None:
             return binding.declaration
         return _find_non_qiec_decl_in(self.module.statements, name)
+
+    def find_computation_splice(self, name: str) -> SpliceDecl | None:
+        """Find the local source splice that produced a checked computation.
+
+        Parameters
+        ----------
+        name
+            The computation's unqualified source name.
+
+        Returns
+        -------
+        SpliceDecl or None
+            The authored invocation at the origin recorded by the checker.
+        """
+        module = self.qiec_module
+        if module is None or not name.isidentifier():
+            return None
+        origin = next(
+            (item.origin for item in module.computations if item.name == name),
+            None,
+        )
+        if origin is None or origin.file != self.uri:
+            return None
+        return next(
+            (
+                statement
+                for statement in self.module.statements
+                if isinstance(statement, SpliceDecl)
+                and (statement.line, statement.col) == (origin.line, origin.column)
+            ),
+            None,
+        )
 
     def find_qiec_local(
         self,
