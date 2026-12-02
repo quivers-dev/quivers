@@ -23,6 +23,7 @@ from quivers.dsl.ast_nodes import (
     ProgramDecl,
 )
 from quivers.dsl.compiler import Compiler
+from quivers.dsl.modules import ModuleError
 from quivers.program import Program
 
 
@@ -129,7 +130,8 @@ class TestCompiler:
             "object Z : FinSet 2\n"
             "morphism f : X -> Y [role=parameter]\n"
             "morphism g : Y -> Z [role=parameter]\n"
-            "export f >> g\n"
+            "define composed = f >> g\n"
+            "export composed\n"
         )
         assert prog().shape == torch.Size([3, 2])
 
@@ -140,7 +142,8 @@ class TestCompiler:
             "object Y : FinSet 3\n"
             "morphism f : X -> X [role=parameter]\n"
             "morphism g : Y -> Y [role=parameter]\n"
-            "export f @ g\n"
+            "define product = f @ g\n"
+            "export product\n"
         )
         assert prog().shape == torch.Size([2, 3, 2, 3])
 
@@ -185,7 +188,8 @@ class TestCompiler:
             "object Z : FinSet 2\n"
             "morphism f : X -> Y [role=parameter]\n"
             "morphism g : Y -> Z [role=parameter]\n"
-            "export f >> g\n"
+            "define composed = f >> g\n"
+            "export composed\n"
         )
         out = prog()
         loss = out.sum()
@@ -208,9 +212,12 @@ class TestCompiler:
             loads("morphism f : X -> Y [role=parameter]\nexport f\n")
 
     def test_undefined_morphism_error(self):
-        """CompileError for undefined morphism reference."""
-        with pytest.raises(CompileError, match="undefined morphism"):
+        """The module boundary checks that each exported name exists."""
+        with pytest.raises(
+            ModuleError, match=r"`export f` names no declaration"
+        ) as caught:
             loads("object X : FinSet 3\nexport f\n")
+        assert caught.value.code == "export-unknown"
 
 
 class TestLoader:

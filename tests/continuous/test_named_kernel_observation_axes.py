@@ -14,17 +14,17 @@ def test_named_normal_kernel_owns_its_declared_response_coordinates(width):
     source = f"""object Row : FinSet 4
 object Input : Real 2
 object Output : Real {width}
-morphism decoder : Input -> Output [param_source=mlp(3)] ~ Normal
+morphism kernel : Input -> Output [param_source=mlp(3)] ~ Normal
 program p : Row -> Output
     let z : Row <- sample Normal(loc=0.0,scale=1.0) [over=Input]
-    observe y : Row <- decoder(z)
+    observe y : Row <- kernel(z)
     return y
 export p
-export decoder
+export kernel
 """
     compiled = loads(source)
     observation = compiled.morphism.steps[1].morphism
-    kernel = compiled.decoder
+    kernel = compiled.kernel
     assert observation.array_shape == ()
     assert observation.response.shape == ((4,) if width == 1 else (4, width))
     inputs = torch.arange(8, dtype=torch.float64).reshape(4, 2).div(5).requires_grad_()

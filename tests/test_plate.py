@@ -18,6 +18,8 @@ keeps its focus on the primitive runtime and DSL compiler surfaces.
 
 from __future__ import annotations
 
+from textwrap import dedent
+
 import pytest
 import torch
 
@@ -163,7 +165,7 @@ class TestDSLSurface:
         from quivers.dsl.parser import parse
         from quivers.dsl.compiler import Compiler
 
-        m = parse(source)
+        m = parse(dedent(source))
         c = Compiler(m)
         c.compile()
         return c
