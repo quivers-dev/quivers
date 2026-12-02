@@ -86,6 +86,12 @@ from quivers.dsl.modules.sites import (
     site_table,
     site_ties,
 )
+from quivers.dsl.modules.quoted_names import (
+    QUOTED_NAME_POSITIONS,
+    NameResolver,
+    module_name_resolver,
+    resolve_quoted_names,
+)
 from quivers.dsl.modules.loader import (
     ChainLoader,
     FileSystemLoader,
@@ -310,6 +316,10 @@ def interpret_source(
 
 
 __all__ = [
+    "QUOTED_NAME_POSITIONS",
+    "NameResolver",
+    "module_name_resolver",
+    "resolve_quoted_names",
     "HoleDeclaration",
     "LinkDeclaration",
     "check_well_founded",
