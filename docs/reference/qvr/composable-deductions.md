@@ -16,6 +16,7 @@ parts stand for, and a refusal is reported at check time with code `qiec-deducti
 | `extends S, T[n <= 1]` | body line of a deduction or a signature | include the signatures, restricting `T`'s schema instances |
 | `lexicon L for S` | statement | lexical entries whose categories are atoms of `S` |
 | `lexicon L, M` | body line of a deduction | take the entries of the lexicon modules |
+| `extends S shared`, `lexicon L per instance` | an entry of either line | weigh the rules or entries taken ([weight modes](#weight-modes)) |
 | `rule r[n : Nat, e : Dir] : ...` | body line | a rule schema over the parameters `n` and `e` |
 | `rules r[n <= 2, e in Dir] where c` | body line | the instances of `r` the constraints admit |
 | `Y \|e Z ... n` | rule pattern of a schema | `Y` taking `n` arguments through the slash `e` |
@@ -145,6 +146,30 @@ sum of the gradients of every instance that fires. The checked elaboration reads
 index as the parameter `<D>.family.composition[1]`; the compiled runtime keeps it in the
 deduction's `families` parameter dictionary. A shared weight is a rule's whole learned weight,
 so `shared` with `parent` or with a computed `weight` is refused.
+
+### Weight modes
+
+A signature's rules and a lexicon module's entries are unweighted; the deduction that extends
+the signature or takes the module chooses, on each entry of its `extends` and `lexicon` lines:
+
+```text
+deduction Grammar : Word -> Word [start=S]
+    extends English, Combinators[n <= 2] shared, Raising per instance
+    lexicon Nouns per instance, Verbs
+```
+
+| mode | rules and schemata | polymorphic lexicon entries |
+|---|---|---|
+| (none) | unweighted | unweighted |
+| `shared` | one learned weight per rule, read by every instance of a schema | one weight across the categories the entry is instantiated at |
+| `per instance` | each instance `#[learnable]` | one weight per instance |
+
+A shared rule reads the family `[S,r]`, keyed by its declaring signature and its name, which no
+written `#[shared = F]` can spell. Every weight belongs to the extending deduction's own
+parameters, so two deductions extending one signature with one mode learn apart. A mode on a
+signature's own `extends` line is refused, since weights belong to the deduction that extends
+it, as are a rule or entry that its library already weighs (`learnable`, `shared`, `parent`,
+`per_instance`) and a rule two `extends` entries weigh differently (`qiec-deduction`).
 
 ## Generic code over extensions
 

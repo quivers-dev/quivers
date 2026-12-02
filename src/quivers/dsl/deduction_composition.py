@@ -63,6 +63,7 @@ from quivers.dsl.ast_nodes import (
     LexiconCategoryRestricted,
     LexiconDecl,
     LexiconEntry,
+    LexiconReference,
     Module,
     ObjectCoproduct,
     ObjectEffectApply,
@@ -71,6 +72,9 @@ from quivers.dsl.ast_nodes import (
     ObjectProduct,
     ObjectSlash,
     ObjectSpine,
+    OptionEntry,
+    OptionFlag,
+    OptionName,
     QiecIndexDecl,
     RuleInstantiation,
     SchemaConstraint,
@@ -148,6 +152,7 @@ class _Composition:
         self.included: list[str] = []
         self.closures: dict[str, frozenset[str]] = {}
         self.restrictions: dict[str, list[SchemaConstraint]] = {}
+        self.weights: dict[str, list[DeductionExtension]] = {}
 
     # -- atoms and rules --------------------------------------------------
 
@@ -238,6 +243,17 @@ class _Composition:
             )
         if extension.constraints:
             self.restrictions.setdefault(name, []).extend(extension.constraints)
+        if extension.weights != "unweighted":
+            if path:
+                raise CompositionError(
+                    f"deduction signature {path[-1]}: `extends {name} "
+                    f"{extension.weights}` weighs a library's rules; a weight mode "
+                    "belongs to a deduction extending the signature, which owns "
+                    "the weights",
+                    extension.line,
+                    extension.col,
+                )
+            self.weights.setdefault(name, []).append(extension)
         if name in self.included:
             return
         for inner in signature.extends:
@@ -306,16 +322,28 @@ class _Composition:
 
     # -- lexicon modules --------------------------------------------------
 
-    def take_lexicon(self, name: str, line: int, col: int) -> None:
+    def take_lexicon(self, reference: LexiconReference) -> None:
         """Take a lexicon module's atoms and entries.
+
+        An entry of a module the deduction weighs (``lexicon L shared`` or
+        ``lexicon L per instance``) learns a weight owned by the deduction:
+        a polymorphic entry one across its instances when shared, one per
+        instance otherwise.
+
+        Parameters
+        ----------
+        reference : LexiconReference
+            The ``lexicon`` entry.
 
         Raises
         ------
         CompositionError
             If the module is unknown, typed against a signature the
-            deduction does not extend, or an entry's category uses an atom
-            its signature lacks.
+            deduction does not extend, an entry's category uses an atom
+            its signature lacks, or a weighed module's entry already
+            declares a weight.
         """
+        name, line, col = reference.name, reference.line, reference.col
         lexicon = self.lexicons.get(name)
         if lexicon is None:
             raise CompositionError(
@@ -356,7 +384,7 @@ class _Composition:
                     entry.line,
                     entry.col,
                 )
-            self.entries.append(entry)
+            self.entries.append(_weighed_entry(entry, reference))
 
     # -- schemata ---------------------------------------------------------
 
@@ -446,6 +474,7 @@ class _Composition:
                         )
                     seen[shape] = instance
                 names[instance.name] = declared.origin
+                instance = self._weighed(instance, rule, declared.origin)
                 self._check_shared(instance)
                 rules.append((instance, declared.origin))
         composed = frozenset(self.atoms) | frozenset(self.binders)
@@ -453,6 +482,72 @@ class _Composition:
             (_hygienic(rule, self.visible(origin), composed), origin)
             for rule, origin in rules
         ]
+
+    def _weighed(
+        self, instance: SequentRule, rule: SequentRule, origin: str
+    ) -> SequentRule:
+        """A rule or schema instance weighed as the deduction's ``extends`` says.
+
+        ``shared`` gives a rule one learned weight, the family
+        ``[origin,rule]`` (a key no written family spells), which every
+        binding and every instance of a schema reads; ``per instance``
+        makes each instance ``learnable``, with weights of its own. Either is owned by the composed deduction, so two
+        deductions extending one signature learn apart.
+
+        Parameters
+        ----------
+        instance : SequentRule
+            The rule, or one instance of the schema.
+        rule : SequentRule
+            The rule or schema as its signature declares it.
+        origin : str
+            The declaring signature or deduction.
+
+        Returns
+        -------
+        SequentRule
+            The instance with its weight options.
+
+        Raises
+        ------
+        CompositionError
+            If two ``extends`` entries reaching the rule weigh it
+            differently, or the signature already gives it a weight.
+        """
+        modes = {
+            extension.weights: extension
+            for signature, extensions in self.weights.items()
+            if origin in self.closures.get(signature, frozenset())
+            for extension in extensions
+        }
+        if not modes:
+            return instance
+        if len(modes) > 1:
+            shared, apart = modes["shared"], modes["per instance"]
+            raise CompositionError(
+                f"{self.description}: rule {rule.name!r} of {origin} is weighed "
+                f"shared by `extends {shared.name} shared` and per instance by "
+                f"`extends {apart.name} per instance`; give it one weight mode",
+                apart.line,
+                apart.col,
+            )
+        ((mode, extension),) = modes.items()
+        if any(entry.key in _WEIGHT_OPTIONS for entry in rule.options):
+            raise CompositionError(
+                f"{self.description}: `extends {extension.name} {mode}` weighs rule "
+                f"{rule.name!r}, which {origin} already weighs; a library's rules "
+                "are unweighted and the deduction extending it chooses",
+                extension.line,
+                extension.col,
+            )
+        options = [OptionEntry(key="learnable", value=OptionFlag())]
+        if mode == "shared":
+            options.append(
+                OptionEntry(
+                    key="shared", value=OptionName(value=f"[{origin},{rule.name}]")
+                )
+            )
+        return instance.with_(options=(*instance.options, *options))
 
     def _check_shared(self, rule: SequentRule) -> None:
         """Refuse a malformed ``shared`` pragma, or one with a parent."""
@@ -468,6 +563,48 @@ class _Composition:
                 rule.line,
                 rule.col,
             )
+
+
+_WEIGHT_OPTIONS = frozenset({"learnable", "shared", "parent", "per_instance"})
+"""The options by which a rule or an entry declares its own weight."""
+
+
+def _weighed_entry(entry: LexiconEntry, reference: LexiconReference) -> LexiconEntry:
+    """A lexicon module's entry weighed as the deduction's ``lexicon`` entry says.
+
+    Parameters
+    ----------
+    entry : LexiconEntry
+        The entry as the module declares it.
+    reference : LexiconReference
+        The deduction's ``lexicon`` entry for the module.
+
+    Returns
+    -------
+    LexiconEntry
+        The entry, ``learnable`` when weighed and also ``per_instance``
+        when each instance of a polymorphic entry learns apart.
+
+    Raises
+    ------
+    CompositionError
+        If the module already weighs the entry.
+    """
+    if reference.weights == "unweighted":
+        return entry
+    if any(option.key in _WEIGHT_OPTIONS for option in entry.options):
+        words = ", ".join(repr(word) for word in entry.words)
+        raise CompositionError(
+            f"`lexicon {reference.name} {reference.weights}` weighs the entry for "
+            f"{words}, which lexicon {reference.name} already weighs; a library's "
+            "entries are unweighted and the deduction taking them chooses",
+            reference.line,
+            reference.col,
+        )
+    options = [OptionEntry(key="learnable", value=OptionFlag())]
+    if reference.weights == "per instance":
+        options.append(OptionEntry(key="per_instance", value=OptionFlag()))
+    return entry.with_(options=(*entry.options, *options))
 
 
 def _hygienic(
@@ -771,7 +908,7 @@ def _compose(
                     *constraint_location(constraint, deduction.line, deduction.col),
                 )
     for reference in deduction.lexicons:
-        composition.take_lexicon(reference.name, reference.line, reference.col)
+        composition.take_lexicon(reference)
     own = _Declared(
         deduction.name, f"deduction {deduction.name}", deduction.line, deduction.col
     )

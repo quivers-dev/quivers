@@ -71,6 +71,10 @@ class SchemaCondition(SchemaConstraint):
     kind: Literal["schema_condition"] = "schema_condition"
 
 
+type WeightMode = Literal["unweighted", "shared", "per instance"]
+"""How an extending deduction weighs what it takes from a signature or lexicon."""
+
+
 class DeductionExtension(dx.Model):
     """One entry of an ``extends`` line: a signature and its restriction.
 
@@ -81,6 +85,11 @@ class DeductionExtension(dx.Model):
     constraints
         Constraints that keep only the instances of the signature's
         schemata whose parameters satisfy them.
+    weights
+        How the deduction weighs the rules and schemata it takes from the
+        signature: ``shared`` gives each rule one learned weight, read by
+        every instance of a schema; ``per instance`` gives each instance
+        its own; ``unweighted`` (the default) learns none.
     line
         The 1-based source line, or 0 when unknown.
     col
@@ -89,6 +98,7 @@ class DeductionExtension(dx.Model):
 
     name: str
     constraints: tuple[SchemaConstraint, ...] = ()
+    weights: WeightMode = "unweighted"
     line: int = 0
     col: int = 0
 
@@ -100,6 +110,11 @@ class LexiconReference(dx.Model):
     ----------
     name
         The lexicon module.
+    weights
+        How the deduction weighs the module's entries: ``shared`` gives a
+        polymorphic entry one learned weight across its instances, ``per
+        instance`` one per instance, and ``unweighted`` (the default)
+        learns none.
     line
         The 1-based source line, or 0 when unknown.
     col
@@ -107,6 +122,7 @@ class LexiconReference(dx.Model):
     """
 
     name: str
+    weights: WeightMode = "unweighted"
     line: int = 0
     col: int = 0
 

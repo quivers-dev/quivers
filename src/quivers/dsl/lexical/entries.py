@@ -50,7 +50,9 @@ from quivers.dsl.lexical.terms import (
     variables_of,
 )
 
-ENTRY_OPTIONS = frozenset({"learnable", "shared", "bound", "instantiate"})
+ENTRY_OPTIONS = frozenset(
+    {"learnable", "shared", "bound", "instantiate", "per_instance"}
+)
 """The options a lexicon entry or a template may carry."""
 
 INSTANTIATIONS = ("bounded", "lazy")
@@ -326,7 +328,15 @@ def instances(
             schema.col,
         )
     learnable = _flag(schema.options, "learnable")
+    apart = _flag(schema.options, "per_instance")
     shared = _name(schema.options, "shared", where, schema.line, schema.col)
+    if apart and shared:
+        raise LexicalError(
+            f"{where}: per_instance gives each instance a weight of its own, and "
+            "shared one family for all; drop one of the two",
+            schema.line,
+            schema.col,
+        )
     mode = _name(schema.options, "instantiate", where, schema.line, schema.col)
     if mode and mode not in INSTANTIATIONS:
         raise LexicalError(
@@ -374,7 +384,7 @@ def instances(
     if shared:
         weights = (shared,)
         own = False
-    elif schema.binders and learnable:
+    elif schema.binders and learnable and not apart:
         weights = (family_of_entry(schema.index),)
         own = False
     found: list[Instance] = []
