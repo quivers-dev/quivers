@@ -699,6 +699,7 @@ nav:
     - Public API and Exports: developer/public-api.md
     - Model Interface Capability Audit: developer/model-interface-roadmap.md
     - Quivers Indexed Effect Core: developer/qiec.md
+    - Reindexed proof interpretations: developer/reindexed-proof-interpretations.md
     - Changing the QVR language: developer/language-changes.md
     - Grammar Assets and Migration: developer/grammar-assets.md
     - Changelog: developer/changelog.md
