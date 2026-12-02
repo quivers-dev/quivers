@@ -111,15 +111,15 @@ syntax Scope
 interpret evaluate [structure=cartesian] : Scope -> Real
     rule Bind = choose
 
-define choose[Env : Type](body : Scope__ScopedProof_Expr[Real, Scope__ScopedFrame_Expr[Env, Real]] * Env) : Real !{} =
-    let first <- evaluate__apply_Bind_0[Env](body, 2.0)
-    let second <- evaluate__apply_Bind_0[Env](body, 5.0)
+define choose[Env : Type](body : Scope.ScopedProof_Expr[Real, Scope.ScopedFrame_Expr[Env, Real]] * Env) : Real !{} =
+    let first <- evaluate.apply_Bind_0[Env](body, 2.0)
+    let second <- evaluate.apply_Bind_0[Env](body, 5.0)
     return first + second
 
 define binding_example() : Real !{} =
-    let x = (Scope__ScopedHere_Expr[Real, Scope__ScopedEmpty]() : Scope__ScopedMember_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]])
-    let body = (Scope__ScopedHypothesis_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]](x) : Scope__ScopedProof_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]])
-    let proof = (Scope__ScopedRule_Bind[Real, Scope__ScopedEmpty](body) : Scope__ScopedProof_Expr[Real, Scope__ScopedEmpty])
+    let x = (Scope.ScopedHere_Expr[Real, Scope.ScopedEmpty]() : Scope.ScopedMember_Expr[Real, Scope.ScopedFrame_Expr[Scope.ScopedEmpty, Real]])
+    let body = (Scope.ScopedHypothesis_Expr[Real, Scope.ScopedFrame_Expr[Scope.ScopedEmpty, Real]](x) : Scope.ScopedProof_Expr[Real, Scope.ScopedFrame_Expr[Scope.ScopedEmpty, Real]])
+    let proof = (Scope.ScopedRule_Bind[Real, Scope.ScopedEmpty](body) : Scope.ScopedProof_Expr[Real, Scope.ScopedEmpty])
     evaluate(proof)
 ```
 
@@ -343,7 +343,7 @@ They run on the same [`Encoder`](../api/structural/encoder.md) and
 ## See also
 
 - [Decoders and losses](structural-compression-decoders-and-losses.md): the decoder,
-  a Markov kernel from vectors to terms, and the loss declarations.
+  a [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) from vectors to terms, and the loss declarations.
 - [Weighted Deduction Systems](deduction.md): the chart parser, to which an encoder
   can attach to expose `chart.embedding(item)` as a differentiable value.
 - [Tree autoencoders tutorial](../tutorials/qvr/12-structural-autoencoders.md):

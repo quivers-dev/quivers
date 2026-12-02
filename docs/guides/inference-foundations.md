@@ -88,7 +88,7 @@ A *trace* is the record of [one run](../reference/qvr/probabilistic-programs.md#
 of a program, and a *sample site* is a named point where the run draws or scores a
 value [@wingate2011lightweight]. For a model with a latent `mu` and an observed `y`, a
 trace records a value of `mu`, the given `y`, and the log density of each, and the log
-joint density is the sum of the sites' log densities, as in Pyro's effect handlers
+joint density is the sum of the sites' log densities, as in Pyro's [effect handlers](effects.md#algebraic-effects-handlers)
 [@pyroEffects]. A deterministic `let` is recorded with log density zero, since it makes
 no random choice. Each site is a
 [`SampleSite`](../api/inference/trace.md#quivers.inference.trace.SampleSite):

@@ -96,7 +96,7 @@ $$
 \sum_{g \in G} \log \sum_{k=1}^{K} \exp\Bigl[\log \pi(g, k) + \sum_{m} \sum_{n \in \iota_m^{-1}(g)} \ell_m(n, k)\Bigr]
 $$
 
-to the log joint density, computed with log-sum-exp for numerical stability. This is
+to the log joint density, computed with [log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp) for numerical stability. This is
 Stan's `target += log_mix(probs, ...)` accumulation, once per item [@stanFiniteMixtures].
 
 ### Special cases

@@ -10,7 +10,7 @@ simulation or replay a given value during scoring, as in Pyro's effect handlers
 
 Linguistic meanings can carry similar extra structure: several alternatives, a
 discourse update, or a scope-taking operation. Effect-driven interpretation composes
-such meanings with the functor, applicative, and monad interfaces of functional
+such meanings with the [functor](https://ncatlab.org/nlab/show/functor), applicative, and [monad](https://ncatlab.org/nlab/show/monad) interfaces of functional
 programming [@bumford2026effect]. quivers provides these interfaces as Python
 abstract classes, a function that lifts grammar rules through them, and a free-monad
 construction for effects given by a signature. QVR programs declare effects and
@@ -60,9 +60,9 @@ than a symmetric monoidal one [@jacobs2009categorical].
 | `ArrowZero` / `ArrowPlus` | `zero_arr`, `alt_arr` | failure and choice between arrows |
 
 `Function` and `Stochastic` do not implement `ArrowLoop`: diagonal contraction
-can return several fixed points, no fixed point, or weights whose rows do not sum to one.
+can return several [fixed points](https://en.wikipedia.org/wiki/Fixed_point_(mathematics)), no fixed point, or weights whose rows do not sum to one.
 `VRel` exposes this contraction for weighted relations; the trace laws require an
-appropriate algebra, such as a commutative semiring.
+appropriate algebra, such as a commutative [semiring](https://en.wikipedia.org/wiki/Semiring).
 
 ## Stdlib effect instances
 
@@ -81,10 +81,10 @@ classes through `ABC.register`. The linguistic uses follow Bumford and Charlow
 | `Reader(env)` | `Monad` | assignment functions, indexicals |
 | `Writer(monoid)` | `Monad` | appositives, nonrestrictive relative clauses |
 
-`Alternative_` is the powerset monad, presented by its Kleisli category $\mathbf{Rel}$, so its morphisms
+`Alternative_` is the powerset monad, presented by its [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) $\mathbf{Rel}$, so its morphisms
 are over `BOOLEAN`. `State`, `Reader`, `Writer`, and `Continuation` are monads on finite sets and
 functions: their operations act on morphisms whose rows have exactly one nonzero entry and raise
-`ValueError` on any other morphism. `Writer` checks at construction that its monoid is associative
+`ValueError` on any other morphism. `Writer` checks at construction that its [monoid](https://en.wikipedia.org/wiki/Monoid) is associative
 with a two-sided unit.
 
 Every `Monad` is also an `Applicative` and a `Functor`, since the classes are
@@ -169,7 +169,7 @@ explore all of them, while the operation's type stays the same.
 - `Handler(signature, target, return_clause, operation_clauses)`: an interpretation
   of `FreeMonad` computations in the monad `target`. Its `clause_theory()` has one
   operation for the return clause and one for each operation clause, and its
-  `as_theory_morphism()` is the theory morphism from the signature's theory into it,
+  `as_theory_morphism()` is the [theory morphism](../semantics/theories.md#the-category-of-presentations) from the signature's theory into it,
   sending each operation to its clause, as panproto checks it.
 
 ## QIEC effect interfaces and rows

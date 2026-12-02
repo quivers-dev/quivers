@@ -2,7 +2,7 @@
 
 QVR is the modeling language of quivers, written in `.qvr` files. A file declares
 types (finite objects and [continuous spaces](continuous-spaces.md#continuousspace-hierarchy)),
-morphisms (parameter tables, Markov kernels, observed data), and usually one or more
+morphisms (parameter tables, [Markov kernels](https://en.wikipedia.org/wiki/Markov_kernel), observed data), and usually one or more
 `program` blocks that draw, observe, and return values. `A -> B` is the type of
 something that takes an input of type `A` and produces an output of type `B`, which
 for a kernel is random. Compiling a file gives a trainable PyTorch

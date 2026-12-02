@@ -133,7 +133,7 @@ takes a `Y` on its right and gives an `X` ([Weighted Deduction Systems](deductio
 Any weighting of items by their vectors, as in the vector inside-outside parsers of
 Le and Zuidema [@le2014inside] and Drozdov et al. [@drozdov2019diora], happens inside
 the encoder's functions, and the chart still combines derivation weights with its
-semiring.
+[semiring](https://en.wikipedia.org/wiki/Semiring).
 
 ## Bayesian integration
 

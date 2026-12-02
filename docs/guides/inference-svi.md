@@ -190,7 +190,7 @@ $$q_\phi(z) = \sum_{k=1}^{K} \pi_k\, q_k(z).$$
 
 Each component may be any guide, so a mixture of `AutoNormalGuide`
 instances can place one component on each of several separated modes.
-`log_prob` evaluates the mixture density with a log-sum-exp over the
+`log_prob` evaluates the mixture density with a [log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp) over the
 components. `rsample` draws from that density: it picks a component
 index $k \sim \mathrm{Categorical}(\pi)$ and returns component $k$'s
 draw, so predictive sampling from a fitted mixture guide reproduces the

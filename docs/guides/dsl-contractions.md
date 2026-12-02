@@ -133,7 +133,7 @@ gives each one's standard name):
 - `product_fuzzy` (default): product and noisy-OR on $[0, 1]$, for fuzzy truth values;
 - `real`: sum and product on $\mathbb R$, for ordinary linear algebra;
 - `markov`: sum and product of conditional probabilities;
-- `log_prob`: addition and log-sum-exp, the log semiring, for summing out discrete
+- `log_prob`: addition and [log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp), the [log semiring](https://en.wikipedia.org/wiki/Log_semiring), for summing out discrete
   latent variables in log space;
 - `tropical`: addition and minimum, for shortest-path costs;
 - `max_plus`: addition and maximum, for the log score of the best path;

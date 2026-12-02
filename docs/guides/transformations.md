@@ -128,8 +128,8 @@ s(a\otimes b)=s(a)\land s(b),\qquad s(0)=0,\quad s(1)=1.
 $$
 
 Applying support entrywise commutes with binary matrix composition. For
-Boolean, Gödel, Counting, and Markov, whose operations form semirings, this
-defines a functor between matrix categories. ProductFuzzy and Probability
+Boolean, Gödel, Counting, and Markov, whose operations form [semirings](https://en.wikipedia.org/wiki/Semiring), this
+defines a [functor](https://ncatlab.org/nlab/show/functor) between matrix categories. ProductFuzzy and Probability
 preserve the displayed operations, but their matrix composition is not
 associative. Standard MV has nonzero factors whose product is zero, and
 signed real addition can cancel, so neither admits this support map.

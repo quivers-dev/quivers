@@ -6,7 +6,7 @@ $\mathcal V$ rather than a set [@kelly1982basic]. For a finite morphism with sco
 an [`Algebra`](core.md#algebras-enrichment-algebras), each entry is such a value, and
 the constructions of enriched category theory reduce to joins, meets, and products of
 tensor entries. `quivers.enriched` implements the finite versions of ends and coends, the
-Yoneda lemma, Kan extensions, weighted limits, profunctors, Day convolution, and optics.
+Yoneda lemma, [Kan extensions](https://ncatlab.org/nlab/show/Kan+extension), weighted limits, profunctors, Day convolution, and optics.
 
 These constructions are joins, meets, and internal homs in a
 [complete lattice](https://en.wikipedia.org/wiki/Complete_lattice), and they have their
@@ -14,7 +14,7 @@ universal properties only when the `Algebra`'s $\bigoplus$ is the lattice join, 
 $\bigwedge$ (`meet`) the infimum, and its internal hom the residuum. Every function here
 thus takes an [`IdempotentSemiring`](../api/core/algebras.md) (`BOOLEAN`, `GODEL`,
 `TROPICAL`, `MAX_PLUS`, or the duals of `BOOLEAN` and `GODEL`) and raises `TypeError` for any
-other `Algebra`. On such a semiring the *residuum* $[w, x]$ is the greatest $v$ with
+other `Algebra`. On such a [semiring](https://en.wikipedia.org/wiki/Semiring) the *residuum* $[w, x]$ is the greatest $v$ with
 $v \otimes w \le x$, the internal hom of the lattice (`IdempotentSemiring.residuum`), and
 $\top$ (`IdempotentSemiring.top`) is its greatest element. The index categories are finite
 and discrete, with only identity morphisms, so no naturality or dinaturality condition
@@ -22,7 +22,7 @@ along other morphisms arises.
 
 ## Ends and coends
 
-For a functor $F : \mathcal C^{\mathrm{op}} \times \mathcal C \to \mathcal V$, where
+For a [functor](https://ncatlab.org/nlab/show/functor) $F : \mathcal C^{\mathrm{op}} \times \mathcal C \to \mathcal V$, where
 $\mathcal C^{\mathrm{op}}$ is $\mathcal C$ with its arrows reversed, the
 [end](https://ncatlab.org/nlab/show/end) $\int_X F(X, X)$ and the coend
 $\int^X F(X, X)$ are the universal ways of reducing $F$ along its diagonal, compatibly
@@ -58,8 +58,8 @@ e = end(F, contra_dims=(0,), co_dims=(1,), algebra=GODEL)     # 0.7
 A [presheaf](https://ncatlab.org/nlab/show/presheaf) on $\mathcal C$ is a functor
 $F : \mathcal C^{\mathrm{op}} \to \mathcal V$. The representable presheaf at $A$ is
 $y_A = \mathcal C(-, A)$, which records every way of mapping into $A$. The
-[Yoneda lemma](https://ncatlab.org/nlab/show/Yoneda+lemma) states that natural
-transformations $y_A \Rightarrow F$ correspond to elements of $F(A)$. In the enriched
+[Yoneda lemma](https://ncatlab.org/nlab/show/Yoneda+lemma) states that [natural
+transformations](https://ncatlab.org/nlab/show/natural+transformation) $y_A \Rightarrow F$ correspond to elements of $F(A)$. In the enriched
 form, the object of such transformations is the end
 $\int_X [\mathcal C(X, A), F(X)] \cong F(A)$, where $[-, -]$ is the internal hom of
 $\mathcal V$ [@kelly1982basic].
@@ -145,7 +145,7 @@ functions do not model.
 [`ObjectMap`](../api/enriched/kan_extensions.md). Two are provided:
 [`Projection`](../api/enriched/kan_extensions.md), from a product onto chosen factors,
 and [`Inclusion`](../api/enriched/kan_extensions.md), of one component
-$A_k \hookrightarrow A_1 + \dots + A_n$ of a coproduct. Both functions use $R$'s
+$A_k \hookrightarrow A_1 + \dots + A_n$ of a [coproduct](https://ncatlab.org/nlab/show/coproduct). Both functions use $R$'s
 `IdempotentSemiring`, read its tensor without gradients, and return a fixed `ObservedMorphism`.
 
 ```python
@@ -180,7 +180,7 @@ the internal hom: $[w, d]$ is the largest $v$ with $v \otimes w \le d$, and for 
 values it is implication, so a weight of 0 imposes no constraint.
 
 For a family of parallel morphisms $f_j : A \to B$ indexed by a finite set $J$, each an
-object of the lattice $\mathcal V^{A \times B}$, the weighted limit and colimit are computed
+object of the lattice $\mathcal V^{A \times B}$, the weighted limit and [colimit](https://ncatlab.org/nlab/show/colimit) are computed
 entrywise,
 
 $$

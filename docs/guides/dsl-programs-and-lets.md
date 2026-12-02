@@ -43,9 +43,9 @@ program. The computed response adds no latent coordinate. The
 [observation semantics](../semantics/programs.md#22-observe) specify the
 score and its reference measure.
 
-A program without `observe` or `score` steps defines a Markov kernel from its input
+A program without `observe` or `score` steps defines a [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) from its input
 to its output, the composite of its draws in the [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category)
-of the Giry monad. `observe` and `score` multiply each execution by a nonnegative
+of the [Giry monad](https://ncatlab.org/nlab/show/Giry+monad). `observe` and `score` multiply each execution by a nonnegative
 weight, so a program with them defines an unnormalized measure on its executions,
 which inference normalizes into the posterior. [Semantics](../semantics/programs.md)
 states this precisely.

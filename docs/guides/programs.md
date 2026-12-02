@@ -12,7 +12,7 @@ A [`MonadicProgram`](../api/continuous/programs.md#quivers.continuous.programs.M
 is such a program, a sequence of draws, observations, and deterministic steps, and it
 is the class that compiling a QVR `program` produces. It is a
 [`ContinuousMorphism`](../api/continuous/morphisms.md#quivers.continuous.morphisms.ContinuousMorphism)
-from its domain to its codomain: a Markov kernel built by composing its steps in the
+from its domain to its codomain: a [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) built by composing its steps in the
 [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) of the
 [Giry monad](https://ncatlab.org/nlab/show/Giry+monad), which sends a space to the probability
 distributions on it [@giry1982categorical; @moggi1991notions], each step drawing

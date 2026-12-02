@@ -41,7 +41,7 @@ print(Unit.size)  # 1
 
 ### ProductSet and CoproductSet
 
-The operators `*` and `+` build products and coproducts, and both flatten nested
+The operators `*` and `+` build products and [coproducts](https://ncatlab.org/nlab/show/coproduct), and both flatten nested
 operands. If `X` has three colors and `Y` four shapes, `X * Y` has twelve
 pairs of a color and a shape and keeps one axis per component. `X + Y` has seven elements on
 one flat axis, and `CoproductSet` records the offset at which each component starts,
@@ -143,9 +143,9 @@ the same instances are named `product_fuzzy`, `boolean`, `lukasiewicz`, `godel`,
 ([`composition`](dsl-declarations.md#algebra)).
 
 Some of these structures are also [quantales](https://ncatlab.org/nlab/show/quantale),
-complete lattices with an associative product that preserves all joins
+[complete lattices](https://en.wikipedia.org/wiki/Complete_lattice) with an associative product that preserves all joins
 [@rosenthal1996quantaloids]. The Boolean, minimum t-norm, and tropical cases are
-quantales whose $\bigoplus$ is the lattice join. Sum, log-sum-exp, noisy-OR, and
+quantales whose $\bigoplus$ is the lattice join. Sum, [log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp), noisy-OR, and
 bounded sum are not lattice joins, so the remaining instances are not quantales in
 this sense.
 
