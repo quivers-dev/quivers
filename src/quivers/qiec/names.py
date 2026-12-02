@@ -123,6 +123,55 @@ def member_path(name: str, parent: str) -> tuple[str, ...]:
     return tuple(name[len(parent) + 1 :].split(MEMBER_SEPARATOR))
 
 
+def deduction_of(structural_path: tuple[str | int, ...]) -> str | None:
+    """The deduction whose elaboration a structural origin lies under.
+
+    Parameters
+    ----------
+    structural_path : tuple[str | int, ...]
+        A source origin's structural path.
+
+    Returns
+    -------
+    str | None
+        The deduction's name when the path is ``("deductions", name, ...)``,
+        else ``None``.
+    """
+    if (
+        len(structural_path) < 2
+        or structural_path[0] != "deductions"
+        or not isinstance(structural_path[1], str)
+    ):
+        return None
+    return structural_path[1]
+
+
+def is_generated_by(name: str, parent: str, *members: str) -> bool:
+    """Whether ``name`` is exactly the declaration ``parent`` generates.
+
+    Parameters
+    ----------
+    name : str
+        A flat-program name.
+    parent : str
+        The generating declaration's name, in its module or flat.
+    *members : str
+        The member path below the parent, outermost first.
+
+    Returns
+    -------
+    bool
+        Whether ``name``, within its module, is ``member_name(parent,
+        *members)``, and ``parent``, when it names a module, names the
+        same one.
+    """
+    module, local = split_module(name)
+    owner, parent_local = split_module(parent)
+    if owner is not None and owner != module:
+        return False
+    return local == member_name(parent_local, *members)
+
+
 def local_segment(name: str) -> str:
     """The last segment of a name, without its module or parent.
 
@@ -445,6 +494,8 @@ __all__ = [
     "TARGET_ESCAPE",
     "TARGET_MEMBER_SEPARATOR",
     "TARGET_MODULE_SEPARATOR",
+    "deduction_of",
+    "is_generated_by",
     "is_member_of",
     "local_segment",
     "member_name",

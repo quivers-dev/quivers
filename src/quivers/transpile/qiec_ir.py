@@ -41,7 +41,7 @@ from quivers.qiec.identifiers import SourceOrigin, StableId
 from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.transpile._api import UnsupportedConstruct
-from quivers.qiec.names import MEMBER_SEPARATOR
+from quivers.qiec.names import deduction_of, is_generated_by
 
 
 type IRScalar = None | bool | int | float | str
@@ -2834,8 +2834,7 @@ def lower_qiec_ir(module: QiecModule) -> IRQiecModule:
         {
             computation.id
             for computation in module.computations
-            if _is_deduction_origin(computation.origin)
-            and computation.name.endswith(f"{MEMBER_SEPARATOR}run")
+            if _is_search_entry(computation.name, computation.origin)
         }
         if not module.entries
         else set()
@@ -3072,6 +3071,26 @@ def _is_deduction_origin(origin: SourceOrigin | IRQiecSourceOrigin) -> bool:
     """
     path = origin.structural_path
     return bool(path) and path[0] == "deductions"
+
+
+def _is_search_entry(name: str, origin: SourceOrigin | IRQiecSourceOrigin) -> bool:
+    """Whether a computation is the search entry a deduction generates.
+
+    Parameters
+    ----------
+    name : str
+        The computation's name.
+    origin : SourceOrigin | IRQiecSourceOrigin
+        Its origin.
+
+    Returns
+    -------
+    bool
+        ``True`` when the origin lies under a deduction and the name is
+        exactly that deduction's generated ``run`` member.
+    """
+    deduction = deduction_of(origin.structural_path)
+    return deduction is not None and is_generated_by(name, deduction, "run")
 
 
 type QiecFeature = Literal[
@@ -3884,8 +3903,7 @@ def _host_runtime_root_ids(module: IRQiecModule) -> frozenset[str]:
     deduction_roots = {
         computation.id.text
         for computation in module.computations
-        if _is_deduction_origin(computation.origin)
-        and computation.name.endswith(f"{MEMBER_SEPARATOR}run")
+        if _is_search_entry(computation.name, computation.origin)
     }
     structural_losses = {
         computation.id.text
@@ -3910,8 +3928,7 @@ def _core_host_runtime_root_ids(module: QiecModule) -> frozenset[StableId]:
     deduction_roots = {
         computation.id
         for computation in module.computations
-        if _is_deduction_origin(computation.origin)
-        and computation.name.endswith(f"{MEMBER_SEPARATOR}run")
+        if _is_search_entry(computation.name, computation.origin)
     }
     structural_losses = {
         computation.id
@@ -4286,9 +4303,7 @@ def host_runtime_capability_diagnostics(
                 continue
             feature: QiecFeature | None = None
             detail = "has no semantics-preserving lowering for that feature"
-            if _is_deduction_origin(computation.origin) and computation.name.endswith(
-                "__run"
-            ):
+            if _is_search_entry(computation.name, computation.origin):
                 feature = "search"
                 detail = "has no search runtime to enumerate its derivations"
             elif _is_structural_origin(computation.origin):
@@ -4326,9 +4341,7 @@ def host_runtime_capability_diagnostics(
             continue
         feature: QiecFeature | None = None
         detail = "has no semantics-preserving lowering for that feature"
-        if _is_deduction_origin(computation.origin) and computation.name.endswith(
-            "__run"
-        ):
+        if _is_search_entry(computation.name, computation.origin):
             feature = "search"
             detail = "has no search runtime to enumerate its derivations"
         elif _is_structural_origin(computation.origin):

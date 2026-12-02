@@ -99,7 +99,12 @@ from quivers.qiec.terms import (
     Var,
     WeightSum,
 )
-from quivers.dsl.program_elaboration import GAP_CODE, LATENT_WEIGHT_HEADS
+from quivers.dsl.program_elaboration import (
+    GAP_CODE,
+    LATENT_WEIGHT_HEADS,
+    MARGINAL_HANDLERS,
+    marginal_helper_name,
+)
 from quivers.dsl.latent_weights import expand_latent_weights
 from quivers.dsl.ast_nodes.theories import THEORY_STATEMENT_TYPES
 from quivers.dsl.semirings import SemiringError, check_instance, declared_instances
@@ -209,6 +214,7 @@ from quivers.transpile._pure_calls import (
 from quivers.qiec.names import (
     MODULE_SEPARATOR,
     TARGET_DRAW_SEPARATOR,
+    split_module,
     target_identifier,
 )
 
@@ -324,9 +330,9 @@ class _Planner:
         self.shapes = shapes
         self.sentinel_cache: dict[tuple[str, tuple[str, ...]], Distribution] = {}
         self.marginal_names = {
-            name
-            for name in self.computations
-            if name.endswith("_marginal") and "__" in name
+            computation.name
+            for computation in module.computations
+            if _is_marginal_helper(computation)
         }
 
     # ------------------------------------------------------------------
@@ -1183,8 +1189,11 @@ class _ProgramWalk:
             raise UnsupportedConstruct(
                 f"qvr-{self.planner.target}", [f"marginalize:shape:{call.name}"]
             )
-        enumeration = handler_names.get(handled.handler, "")
-        reduction = _marginal_reduction(enumeration)
+        reduction = _MARGINAL_REDUCTIONS.get(handler_names.get(handled.handler, ""))
+        if reduction is None:
+            raise UnsupportedConstruct(
+                f"qvr-{self.planner.target}", [f"marginalize:shape:{call.name}"]
+            )
         if reduction != "logsumexp":
             raise UnsupportedConstruct(
                 "qvr-lower",
@@ -2490,24 +2499,10 @@ def _returned_names(value: Value) -> tuple[str, ...] | None:
     return None
 
 
-def _marginal_reduction(handler: str) -> str:
-    """The reduction an enumeration handler's name records.
-
-    Parameters
-    ----------
-    handler : str
-        The handler's name.
-
-    Returns
-    -------
-    str
-        ``logsumexp``, ``sum``, or ``mean``.
-    """
-    if handler.endswith("_sum"):
-        return "sum"
-    if handler.endswith("_mean"):
-        return "mean"
-    return "logsumexp"
+_MARGINAL_REDUCTIONS: dict[str, str] = {
+    handler: reduction for (_, reduction), handler in MARGINAL_HANDLERS.items()
+}
+"""Each marginalization's enumeration handler, with the reduction it applies."""
 
 
 def _dim_names(plate: Plate) -> tuple[str, ...]:
@@ -2917,6 +2912,36 @@ def _structured(distribution: DistributionValue, meta: FamilyMeta) -> bool:
         for spec in lowering.args
         if isinstance(spec, StructuredDataArg)
     )
+
+
+def _is_marginal_helper(computation: NamedComputation) -> bool:
+    """Whether a computation is the helper a ``marginalize`` step generates.
+
+    Elaboration records the helper of ``marginalize z`` in program ``p``
+    at the origin ``("programs", p, "marginals", z)`` and names it
+    ``marginal_helper_name(p, z)``.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        A computation of the checked module.
+
+    Returns
+    -------
+    bool
+        Whether its origin is a marginalization's and its name is exactly
+        the helper that marginalization generates.
+    """
+    path = computation.origin.structural_path
+    if not (
+        len(path) == 4
+        and path[0] == "programs"
+        and path[2] == "marginals"
+        and isinstance(path[1], str)
+        and isinstance(path[3], str)
+    ):
+        return False
+    return split_module(computation.name)[1] == marginal_helper_name(path[1], path[3])
 
 
 def _literal_extents(root: object) -> dict[str, int]:

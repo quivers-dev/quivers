@@ -473,6 +473,24 @@ is no Cholesky factor or covariance, so a free name filling such a
 parameter is a matrix even beside a plate's event axes."""
 
 
+def marginal_helper_name(program: str, latent: str) -> str:
+    """The name of the helper a ``marginalize`` step generates.
+
+    Parameters
+    ----------
+    program : str
+        The program holding the step.
+    latent : str
+        The marginalized latent's name.
+
+    Returns
+    -------
+    str
+        The member ``program.latent_marginal``.
+    """
+    return member_name(program, f"{latent}_marginal")
+
+
 class ObjectInfo(QiecModel):
     """What the elaborator reads off one ``object`` declaration.
 
@@ -7926,7 +7944,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         )
         parameters = tuple(local for local in captured if local is not None)
-        name = member_name(state.declaration.name, f"{step.var}_marginal")
+        name = marginal_helper_name(state.declaration.name, step.var)
         if name in self.computation_signatures:
             self._fail(
                 step,
