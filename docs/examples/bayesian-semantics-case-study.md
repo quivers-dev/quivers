@@ -219,7 +219,7 @@ the selected program can reach.
 
 The response model gives each item its own probability over two analyses:
 
-<!-- compile: false -->
+<!-- compile: false, because it repeats the response model of bayesian_semantics_case_study.qvr, included in full above, whose program binds concentration, analysis_shift, residual_scale and item_idx -->
 ```qvr
 let analysis_prob : Item <- sample Dirichlet(concentration=concentration) [over=Analysis, iid_over=Item]
 

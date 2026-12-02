@@ -118,7 +118,7 @@ The three `a_*` sites are the population split logits, `sigma_v` the spread of v
 
 ### Pattern-match factors: the shape of the tree
 
-<!-- compile: false -->
+<!-- compile: false, because it repeats three let steps of the program in the QVR source above, which compiles as a whole -->
 ```qvr
 let root_side = factor cls : Class in { 0 -> -1.0, 1 -> -1.0, 2 -> 1.0, 3 -> 1.0, }
 let inner_side = factor cls : Class in { 0 -> -1.0, 1 -> 1.0, 2 -> -1.0, 3 -> 1.0, }
@@ -129,7 +129,7 @@ The pattern-match form `factor cls : I in { 0 -> e_0, ..., n-1 -> e_{n-1} }` den
 
 ### Multi-binder factor: leaf probabilities for every verb
 
-<!-- compile: false -->
+<!-- compile: false, because it repeats a let step of the program in the QVR source above, which reads the tables and latents bound before it -->
 ```qvr
 let leaf_prob = factor v : Verb, cls : Class in sigmoid(root_side[cls] * eta_root[v]) * sigmoid(inner_side[cls] * (under_left[cls] * eta_left[v] + (1.0 - under_left[cls]) * eta_right[v]))
 ```

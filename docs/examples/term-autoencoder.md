@@ -70,7 +70,7 @@ printed name does not change which binder it denotes.
 
 ### The signature
 
-<!-- compile: false -->
+<!-- compile: false, because it repeats the syntax declaration of the QVR source above, which compiles as a whole -->
 ```qvr
 syntax STLC
     sorts
@@ -89,7 +89,7 @@ syntax STLC
 
 ### The encoder
 
-<!-- compile: false -->
+<!-- compile: false, because it repeats the encoder of the QVR source above, which compiles as a whole with its syntax -->
 ```qvr
 encoder Enc : STLC
     dim Term = 24
@@ -101,7 +101,7 @@ Every encoder body entry is keyword-led. The `op` keyword introduces a per-opera
 
 ### The decoder
 
-<!-- compile: false -->
+<!-- compile: false, because it repeats the decoder of the QVR source above, which compiles as a whole with its syntax -->
 ```qvr
 decoder Dec : STLC [depth=6]
     dim Term = 24
@@ -112,7 +112,7 @@ The decoder header names its signature after `:`, exactly like the encoder heade
 
 ### The loss
 
-<!-- compile: false -->
+<!-- compile: false, because it repeats the loss of the QVR source above, which compiles as a whole with the encoder and decoder it reads -->
 ```qvr
 loss reconstruct [weight=1.0, on=decoder(Dec)]
     -Dec.log_prob(term, Enc(term))
