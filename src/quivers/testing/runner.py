@@ -36,7 +36,7 @@ import didactic.api as dx
 
 from quivers.dsl.notation.rendering import shown_value
 from quivers.qiec.evaluator import RuntimeConstructor
-from quivers.dsl import Compiler, ParseError, parse
+from quivers.dsl import Compiler, ParseError
 from quivers.dsl.ast_nodes import Module
 from quivers.dsl.ast_nodes._shared import OptionName, OptionNumber, OptionString
 from quivers.dsl.ast_nodes.let_expressions import (
@@ -52,6 +52,16 @@ from quivers.dsl.ast_nodes.qiec import (
 )
 from quivers.dsl.ast_nodes.testing import TestDecl, TestExpect, TestLet
 from quivers.dsl.meta import expand_meta
+from quivers.dsl.modules import (
+    ChainLoader,
+    FileSystemLoader,
+    ModuleError,
+    ModuleSource,
+    SourceModule,
+    StandardLibraryLoader,
+    interpret,
+    load_graph,
+)
 from quivers.qiec.module import QiecModule
 from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.types import TypeExpr
@@ -646,8 +656,7 @@ class _Body:
         """
         subject = step.subject
         if isinstance(subject, LetExprBinOp) and subject.op in _COMPARISONS:
-            left = self.evaluator.evaluate(subject.left, scope)
-            right = self.evaluator.evaluate(subject.right, scope)
+            left, right = self.evaluator.operands(subject, scope)
             if subject.op in ("==", "!="):
                 if step.tolerance is not None:
                     tolerance = self.evaluator.evaluate(step.tolerance, scope)
@@ -1165,6 +1174,33 @@ def _plain_loader(path: Path) -> tuple[bytes, tuple[TestDecl, ...]]:
     return path.read_bytes(), ()
 
 
+def _suffix_of(path: Path) -> str:
+    """The suffix of a module file's format.
+
+    Parameters
+    ----------
+    path : Path
+        The file.
+
+    Returns
+    -------
+    str
+        The longest registered suffix the name ends in, else ``.qvr``.
+
+    Raises
+    ------
+    ValueError
+        If the file is of no format a loader reads.
+    """
+    name = path.name
+    for suffix in sorted(_LOADERS, key=len, reverse=True):
+        if name.endswith(suffix):
+            return suffix
+    if name.endswith(".qvr"):
+        return ".qvr"
+    raise ValueError(f"{path} is not a module file: no loader reads its format")
+
+
 def _loader_for(path: Path) -> SourceLoader | None:
     """The loader of a file's format.
 
@@ -1225,6 +1261,54 @@ def discover(paths: Sequence[Path]) -> tuple[Path, ...]:
     return tuple(unique)
 
 
+def load_module(path: Path) -> Module:
+    """Read a module file as it runs: its module graph as one flat program.
+
+    The file is the root of its module graph, and the modules it imports
+    are found below its own directory and in the standard library. The
+    graph is interpreted into one flat program, as `quivers.dsl.load`
+    interprets it, so a test names the module's own declarations by their
+    names and an imported one through the import that reaches it. The tests
+    are the root module's, with any tests its file format carries beyond
+    the source.
+
+    Parameters
+    ----------
+    path : Path
+        The module file.
+
+    Returns
+    -------
+    Module
+        The flat program, with the root module's tests.
+
+    Raises
+    ------
+    OSError
+        If a file cannot be read.
+    ParseError
+        If the module or one it imports does not parse.
+    ModuleError
+        If an import names no module, the imports form a cycle, or a name
+        does not resolve.
+    ValueError
+        If the file is not a module the loaders read.
+    """
+    suffix = _suffix_of(path)
+    loader = _LOADERS.get(suffix, _plain_loader)
+    source, extra = loader(path)
+    root = ModuleSource(
+        identity=SourceModule(path=(path.name.removesuffix(suffix),)),
+        label=str(path),
+        text=source.decode("utf-8"),
+    )
+    imports = ChainLoader(
+        (StandardLibraryLoader(), FileSystemLoader((path.parent.resolve(),)))
+    )
+    flat = interpret(load_graph(root, imports)).module
+    return flat.with_(tests=(*flat.tests, *extra))
+
+
 def run_module(
     path: Path,
     cache: ResultCache | None = None,
@@ -1246,17 +1330,12 @@ def run_module(
     ModuleReport
         The module's report.
     """
-    loader = _loader_for(path) or _plain_loader
     try:
-        source, extra = loader(path)
-        parsed = parse(source, file_path=str(path))
-    except (OSError, ParseError) as error:
+        parsed = load_module(path)
+    except (OSError, ParseError, ModuleError, ValueError) as error:
         return ModuleReport(path=str(path), error=str(error))
-    parsed = parsed.with_(tests=(*parsed.tests, *extra))
     try:
-        parsed = expand_meta(
-            parsed, module_name=path.stem, file_path=str(path)
-        ).module
+        parsed = expand_meta(parsed, module_name=path.stem, file_path=str(path)).module
     except Exception as error:  # noqa: BLE001 - every meta-phase failure is reported
         return ModuleReport(path=str(path), error=f"{type(error).__name__}: {error}")
     tests = tuple(test for test in parsed.tests if select is None or select(test))
@@ -1314,6 +1393,7 @@ __all__ = [
     "TestSettings",
     "check_module",
     "discover",
+    "load_module",
     "register_source_loader",
     "run_module",
     "run_paths",

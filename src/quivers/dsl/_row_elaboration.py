@@ -2654,14 +2654,17 @@ class _RowElaboration:
                     path,
                     expected,
                 )
-            if "." in authored.name:
-                member = self._member_value(authored.name, context)
-                return None if member is None else member[0]
+            # A name that is exactly a computation's names it, dotted or not:
+            # a generated member (`Term.eq`) or an imported declaration
+            # (`lib.data:sort`, whose module path has dots of its own).
             signature = self.computation_signatures.get(authored.name)
             if signature is not None and context.local_type(authored.name) is None:
                 return self._computation_as_function(
                     authored, signature, context, path, expected
                 )
+            if "." in authored.name:
+                member = self._member_value(authored.name, context)
+                return None if member is None else member[0]
             return None
         if isinstance(authored, surface.LetExprCall):
             if self._function_value(authored.func, context) is not None:

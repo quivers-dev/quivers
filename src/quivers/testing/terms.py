@@ -22,7 +22,7 @@ over the rationals, unless the test declares floating numbers.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from fractions import Fraction
 import operator
 
@@ -35,6 +35,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprBinOp,
     LetExprBool,
     LetExprCall,
+    LetExprIndex,
     LetExprList,
     LetExprLiteral,
     LetExprNode,
@@ -44,24 +45,38 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprUnit,
     LetExprVar,
 )
+from quivers.dsl._row_elaboration import function_domain, match_static
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.entries import HostValue, entry_points, invoke_entry
-from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.effects import EffectRow
+from quivers.qiec.evaluator import RuntimeClosure, RuntimeConstructor
 from quivers.core.exact import decimal_fraction
 from quivers.qiec.execution import (
     ExecutionFailure,
     parse_static_arguments,
     run_named,
 )
-from quivers.qiec.identifiers import FamilyId
+from quivers.qiec.identifiers import ComputationId, FamilyId, SourceOrigin
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.numbers import NumberDomain, machine_value, number_kind
 from quivers.qiec.substitution import instantiate_telescope, substitute_type
+from quivers.qiec.terms import (
+    Call,
+    Computation,
+    ConstructorValue,
+    Lambda,
+    Local,
+    Projection,
+    Return,
+    Value,
+    Var,
+)
 from quivers.qiec.types import (
     BOOL,
     INT,
     STRING,
     UNIT,
+    FunctionType,
     StaticArgument,
     TypeApplication,
     TypeExpr,
@@ -70,6 +85,12 @@ from quivers.testing.values import MachineValue, TestValue, _machine_held, read_
 
 type Number = Fraction | int | float
 """A number a test computes with."""
+
+type FunctionBody = Callable[
+    [tuple[Value, ...]], tuple[Computation, TypeExpr, EffectRow]
+]
+"""The body of a function a test term names, from the values of its
+parameters: the computation, its result type, and its effect row."""
 
 _TYPE_CLASSES: tuple[type, ...] = get_args(TypeExpr.__value__)
 """The kernel classes a type is an instance of."""
@@ -404,8 +425,7 @@ class TermEvaluator:
                     f"`{term.op}` applies to truth values", term.line, term.col
                 )
             return right
-        left = self.evaluate(term.left, scope)
-        right = self.evaluate(term.right, scope)
+        left, right = self.operands(term, scope)
         if term.op in ("==", "!="):
             equal = values_equal(left, right)
             return equal if term.op == "==" else not equal
@@ -426,6 +446,31 @@ class TermEvaluator:
                 raise TermError("remainder by zero", term.line, term.col)
             return first % second
         raise TermError(f"unknown operator {term.op!r}", term.line, term.col)
+
+    def operands(
+        self, term: LetExprBinOp, scope: Mapping[str, TestValue]
+    ) -> tuple[TestValue, TestValue]:
+        """Evaluate the two operands of a binary operation.
+
+        The right operand is read at the type of the left one when the left
+        is a data value, so ``reverse(xs) == Cons(2, Cons(1, Nil))`` builds
+        the expected list at the type the run returned.
+
+        Parameters
+        ----------
+        term : LetExprBinOp
+            The operation.
+        scope : Mapping[str, TestValue]
+            The bindings.
+
+        Returns
+        -------
+        tuple[TestValue, TestValue]
+            The left and right values.
+        """
+        left = self.evaluate(term.left, scope)
+        expected = left.result_type if isinstance(left, RuntimeConstructor) else None
+        return left, self.evaluate(term.right, scope, expected)
 
     # ------------------------------------------------------------------
     # calls
@@ -552,9 +597,12 @@ class TermEvaluator:
                 failure.diagnostic.message, term.line, term.col
             ) from failure
         substitution = instantiate_telescope(computation.telescope, static_arguments)
-        arguments = []
+        arguments: list[TestValue | RuntimeClosure] = []
         for local in computation.parameters:
             parameter_type = substitute_type(local.type, substitution)
+            if isinstance(parameter_type, FunctionType):
+                arguments.append(self.function(given[local.name], parameter_type))
+                continue
             value = self.evaluate(given[local.name], scope, parameter_type)
             arguments.append(self.machine_argument(value, parameter_type, term))
         try:
@@ -574,6 +622,225 @@ class TermEvaluator:
                 term.col,
             ) from failure
         return read_value(_machine_held(result.value))
+
+    def function(self, term: LetExprNode, expected: FunctionType) -> RuntimeClosure:
+        """A computation or constructor passed where a function is expected.
+
+        The name of a computation is a function value: applying it calls the
+        computation with the argument, or with the argument's components
+        when the computation takes several values. A computation with static
+        arguments is used at the instance the expected function type fixes,
+        as the elaborator reads a named computation used as a value. The
+        name of a constructor stands for the function that applies it to its
+        fields, at the family type the expected result fixes.
+
+        Parameters
+        ----------
+        term : LetExprNode
+            The argument: the name of a computation or a constructor.
+        expected : FunctionType
+            The function type of the parameter it is passed to.
+
+        Returns
+        -------
+        RuntimeClosure
+            The function, closed over nothing.
+
+        Raises
+        ------
+        TermError
+            If the term names neither a computation nor a constructor, or
+            the expected type does not determine its static arguments or is
+            not its type.
+        """
+        if isinstance(term, LetExprVar) and term.name in self.computations:
+            parameters, body = self._computation_function(term, expected)
+        elif isinstance(term, LetExprVar) and term.name in self.constructors:
+            parameters, body = self._constructor_function(term, expected)
+        else:
+            raise TermError(
+                "a function argument names a computation or a constructor of the module",
+                getattr(term, "line", 0),
+                getattr(term, "col", 0),
+            )
+        argument = Local(name="__test_argument", type=function_domain(parameters))
+        values: tuple[Value, ...] = (
+            (Var(local=argument),)
+            if len(parameters) == 1
+            else tuple(
+                Projection(
+                    value=Var(local=argument), position=position, result_type=type_
+                )
+                for position, type_ in enumerate(parameters)
+            )
+        )
+        computation, result, effects = body(values)
+        return RuntimeClosure(
+            function=Lambda(
+                code=ComputationId.derive(
+                    self.module.module, "test-function", term.name
+                ),
+                name=term.name,
+                parameter=argument,
+                body=computation,
+                result_type=FunctionType(
+                    parameter=argument.type, result=result, effects=effects
+                ),
+                origin=self._origin(term),
+            ),
+            environment={},
+        )
+
+    def _origin(self, term: LetExprVar) -> SourceOrigin:
+        """The source origin of a function a test term names.
+
+        Parameters
+        ----------
+        term : LetExprVar
+            The name.
+
+        Returns
+        -------
+        SourceOrigin
+            Its origin, at the term's position.
+        """
+        return SourceOrigin(
+            module=self.module.module,
+            structural_path=("test-function", term.name),
+            role="function",
+            source_protocol="qvr-test",
+            line=term.line,
+            column=term.col,
+        )
+
+    def _computation_function(
+        self, term: LetExprVar, expected: FunctionType
+    ) -> tuple[tuple[TypeExpr, ...], FunctionBody]:
+        """The parameters and body of a computation used as a function.
+
+        Parameters
+        ----------
+        term : LetExprVar
+            The computation's name.
+        expected : FunctionType
+            The function type it is passed at.
+
+        Returns
+        -------
+        tuple[tuple[TypeExpr, ...], FunctionBody]
+            The computation's parameter types at the expected instance, and
+            the body that calls it with the argument values.
+
+        Raises
+        ------
+        TermError
+            If the computation does not have the expected type, or the type
+            does not determine its static arguments.
+        """
+        computation = self.computations[term.name]
+        declared = tuple(local.type for local in computation.parameters)
+        binders = frozenset(binder.name for binder in computation.telescope)
+        solved: dict[str, StaticArgument] = {}
+        if not (
+            match_static(function_domain(declared), expected.parameter, binders, solved)
+            and match_static(computation.type.result, expected.result, binders, solved)
+        ):
+            raise TermError(
+                f"computation {term.name!r} is not a function of type "
+                f"{_render(expected)}",
+                term.line,
+                term.col,
+            )
+        missing = [
+            binder.name for binder in computation.telescope if binder.name not in solved
+        ]
+        if missing:
+            raise TermError(
+                f"the function type {_render(expected)} does not determine "
+                f"{', '.join(missing)} of computation {term.name!r}",
+                term.line,
+                term.col,
+            )
+        statics = tuple(solved[binder.name] for binder in computation.telescope)
+        substitution = instantiate_telescope(computation.telescope, statics)
+        parameters = tuple(substitute_type(type_, substitution) for type_ in declared)
+        result = substitute_type(computation.type.result, substitution)
+        effects = computation.type.effects
+        origin = self._origin(term)
+
+        def body(values: tuple[Value, ...]) -> tuple[Computation, TypeExpr, EffectRow]:
+            call = Call(
+                callee=computation.id,
+                name=computation.name,
+                static_arguments=statics,
+                arguments=values,
+                result_type=result,
+                effects=effects,
+                origin=origin,
+            )
+            return call, result, effects
+
+        return parameters, body
+
+    def _constructor_function(
+        self, term: LetExprVar, expected: FunctionType
+    ) -> tuple[tuple[TypeExpr, ...], FunctionBody]:
+        """The parameters and body of a constructor used as a function.
+
+        Parameters
+        ----------
+        term : LetExprVar
+            The constructor's name.
+        expected : FunctionType
+            The function type it is passed at; its result fixes the family's
+            parameters.
+
+        Returns
+        -------
+        tuple[tuple[TypeExpr, ...], FunctionBody]
+            The constructor's field types, and the body that builds the
+            value from the argument values.
+
+        Raises
+        ------
+        TermError
+            If the constructor has static binders of its own, or its fields
+            are not the expected function's parameter.
+        """
+        constructor = self.constructors[term.name]
+        if constructor.telescope:
+            raise TermError(
+                f"constructor {term.name!r} has static binders of its own, which a "
+                "test term cannot instantiate",
+                term.line,
+                term.col,
+            )
+        family = self.families[constructor.family]
+        result_type = self.family_type(family, expected.result, term.line, term.col)
+        substitution = instantiate_telescope(
+            family.type_constructor.telescope, result_type.arguments
+        )
+        parameters = tuple(
+            substitute_type(field.type, substitution) for field in constructor.fields
+        )
+        if function_domain(parameters) != expected.parameter:
+            raise TermError(
+                f"constructor {term.name!r} is not a function of type "
+                f"{_render(expected)}",
+                term.line,
+                term.col,
+            )
+
+        def body(values: tuple[Value, ...]) -> tuple[Computation, TypeExpr, EffectRow]:
+            value = ConstructorValue(
+                constructor=constructor.id,
+                static_arguments=result_type.arguments,
+                fields=values,
+                result_type=result_type,
+            )
+            return Return(value=value), result_type, EffectRow()
+
+        return parameters, body
 
     def _run_program(
         self,
@@ -885,7 +1152,8 @@ def _static_text(term: LetExprNode) -> str:
     Parameters
     ----------
     term : LetExprNode
-        A name, an integer literal, or an application of a name.
+        A name, an integer literal, an application of a name, or a family
+        applied to static arguments in brackets.
 
     Returns
     -------
@@ -903,6 +1171,9 @@ def _static_text(term: LetExprNode) -> str:
         return str(int(term.value))
     if isinstance(term, LetExprCall):
         return f"{term.func}({', '.join(_static_text(item) for item in term.args)})"
+    if isinstance(term, LetExprIndex) and isinstance(term.array, LetExprVar):
+        arguments = ", ".join(_static_text(item) for item in term.indices)
+        return f"{term.array.name}[{arguments}]"
     raise TermError(
         "a static argument is a type, an index, or an application of one",
         getattr(term, "line", 0),

@@ -33,9 +33,19 @@ type TestValue = (
 )
 """A host value a test term evaluates to."""
 
-type MachineValue = torch.Tensor | TestValue
+type MachineValue = (
+    torch.Tensor
+    | Fraction
+    | int
+    | float
+    | bool
+    | str
+    | RuntimeConstructor
+    | tuple["MachineValue", ...]
+)
 """A value as the machine holds it: a tensor for a number or tensor of
-numbers, and the host form of every other value."""
+numbers, a tuple of machine values, and the host form of every other
+value."""
 
 type Canonical = (
     Fraction | int | float | bool | str | Constructed | tuple["Canonical", ...]
@@ -73,7 +83,8 @@ def _machine_held(value: HeldValue) -> MachineValue:
     Returns
     -------
     MachineValue
-        The value itself.
+        The value itself, a tuple's components narrowed the same way and
+        left in the machine's form (a number stays a tensor).
 
     Raises
     ------
@@ -86,7 +97,7 @@ def _machine_held(value: HeldValue) -> MachineValue:
     ):
         return value
     if isinstance(value, tuple):
-        return tuple(read_value(_machine_held(item)) for item in value)
+        return tuple(_machine_held(item) for item in value)
     raise UnreadableValue(f"a test cannot read the value {value!r}")
 
 
