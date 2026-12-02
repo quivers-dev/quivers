@@ -1,4 +1,4 @@
-"""Migrate v0.72.0 source to the current grammar through every feature's rewrites.
+"""Migrate v0.72.0 source to the v0.73.0 grammar through every feature's rewrites.
 
 The modules of this package each describe one language feature as a
 `quivers.cli.migrations._features.Feature`: the span-edit collectors that
@@ -30,8 +30,8 @@ from quivers.cli.migrations._features import (
 SOURCE_REVISION = "v0.72.0"
 """The released grammar revision the hop migrates from."""
 
-TARGET_REVISION = "HEAD"
-"""The grammar revision the hop migrates to: the grammar of the source tree."""
+TARGET_REVISION = "v0.73.0"
+"""The released grammar revision the hop migrates to."""
 
 FEATURES: tuple[Feature, ...] = discover_features(__name__, __path__)
 """Every feature of the hop, in composition order."""
