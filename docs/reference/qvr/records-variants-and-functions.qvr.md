@@ -28,7 +28,7 @@ in the brackets of a computation's telescope as `[r : Row]`. A row with no varia
 
 A record value lists its fields, and `x.l` reads the field `l`:
 
-<!-- compile: qiec -->
+<!-- compile: qiec-cumulative -->
 ```qvr
 define weighted() : Real !{} =
     let j = {item = 3, response = 0.5}
@@ -36,6 +36,10 @@ define weighted() : Real !{} =
     let narrow = wider \ item
     let joined = narrow ++ {source = 1}
     return joined.weight * joined.response
+```
+
+```qvr example
+expect weighted() == 1 exactly
 ```
 
 | Form | Result |
@@ -55,7 +59,7 @@ naming the shared labels.
 
 A `record` declaration names a closed record type, with an optional static telescope:
 
-<!-- compile: qiec -->
+<!-- compile: qiec-cumulative -->
 ```qvr
 record Judgment {item : Int, response : Real}
 
@@ -72,6 +76,10 @@ define rescaled() : Real !{} =
     return r + t.value
 ```
 
+```qvr example
+expect rescaled() == 7/2 exactly
+```
+
 The declared name is an abbreviation: `Judgment` and `{item : Int, response : Real}` are the same
 type, so a record built anywhere with those fields is a `Judgment`.
 
@@ -81,7 +89,7 @@ type, so a record built anywhere with those fields is a `Judgment`.
 alternative. A [`case`](types-and-indexed-families.md#patterns) statement branches on the
 alternative, binding its payload:
 
-<!-- compile: qiec -->
+<!-- compile: qiec-cumulative -->
 ```qvr
 define score(v : <event, slider : Real, scale : Int>) : Real !{} =
     case v
@@ -98,6 +106,10 @@ define scored() : Real !{} =
     return a + b
 ```
 
+```qvr example
+expect scored() == 3/4 exactly
+```
+
 An injection has every variant type that has its alternative, so `<event>` is accepted wherever a
 wider variant is expected. A branch for every alternative of a closed variant is required, and a
 missing one is reported by name.
@@ -108,7 +120,7 @@ missing one is reported by name.
 `++` joins two such functions over disjoint alternatives into one over their union. A case
 function written once is thus extended elsewhere without editing it:
 
-<!-- compile: qiec -->
+<!-- compile: qiec-cumulative -->
 ```qvr
 define base_score() : <event, slider : Real * Real> -> Real !{} =
     return case { event => 0.0, slider(p) => p[0] + p[1] }
@@ -164,7 +176,7 @@ study's `++`, naming the alternative both sides handle.
 A computation that binds a row variable accepts every record or variant its parameter type
 admits. The row argument is inferred from the call's arguments, or written in brackets:
 
-<!-- compile: qiec -->
+<!-- compile: qiec-cumulative -->
 ```qvr
 define response_of[r : Row](j : {response : Real | r}) : Real !{} =
     return j.response
@@ -176,6 +188,10 @@ define responses() : Real !{} =
     return a + b + c
 ```
 
+```qvr example
+expect responses() == 7/4 exactly
+```
+
 A telescope may also state *predicates* over its rows, which the body may rely on and every call
 must satisfy:
 
@@ -184,7 +200,7 @@ must satisfy:
 | `r ++ s ~ t` | `r` and `s` share no label and together are exactly `t` |
 | `{a : Real} <= r` | every entry of the left row is an entry of `r`, at the same type |
 
-<!-- compile: qiec -->
+<!-- compile: qiec-cumulative -->
 ```qvr
 define merge[r : Row, s : Row, t : Row, r ++ s ~ t](x : {| r}, y : {| s}) : {| t} !{} =
     return x ++ y
@@ -196,6 +212,10 @@ define merged() : Real !{} =
     let m <- merge({u = 10.0}, {v = 20.0})
     let t <- total({a = 1.0, b = 2.0, c = 3.0})
     return m.u + m.v + t
+```
+
+```qvr example
+expect merged() == 33 exactly
 ```
 
 A body that concatenates records at open rows needs the combination predicate that makes the
@@ -220,7 +240,7 @@ to `get_field` and `if_alternative`. A computation that binds a row and uses one
 is *generic*: its body is elaborated once for each row it is called at, and only those instances,
 named `NAME__fields_1`, `NAME__fields_2`, and so on, enter the module:
 
-<!-- compile: qiec -->
+<!-- compile: qiec-cumulative -->
 ```qvr
 define eq[r : Row](x : {| r}, y : {| r}) : Bool !{} =
     return fold_fields(x, true, acc -> l -> v -> acc && v == get_field(y, l))
@@ -265,7 +285,7 @@ in the row `!{e}`; `A -> B` alone is a pure function. A function of several argu
 product, `A * B -> C`, and is applied as `f(a, b)`. The row may be open, `!{| e}`, so a computation
 that applies its argument performs whatever the argument does:
 
-<!-- compile: qiec -->
+<!-- compile: qiec-cumulative -->
 ```qvr
 define twice(f : Real -> Real !{}, x : Real) : Real !{} =
     let y <- f(x)
@@ -279,6 +299,10 @@ define four() : Real !{} =
     let g <- offset(1.0)
     let r <- twice(g, 2.0)
     return r
+```
+
+```qvr example
+expect four() == 4 exactly
 ```
 
 A function value is a lambda, `x -> body`, which captures the values in scope (`by` above); a
@@ -297,7 +321,7 @@ has, so `f` returns a pure function. A function result that performs effects wri
 A `where` block after a computation's body holds definitions visible only in that body. They may
 read the computation's parameters and may call one another recursively:
 
-<!-- compile: qiec -->
+<!-- compile: qiec-cumulative -->
 ```qvr
 define clipped_sum(xs : Real[Fin 3], bound : Real) : Real !{} =
     let total = fold(xs, 0.0, acc -> x -> acc + clip(x))
@@ -325,6 +349,12 @@ where
         else
             let e <- even(k - 1)
             return e
+```
+
+```qvr example
+expect clipped_sum([1.0, 5.0, 2.0], 3.0) == 6 exactly
+expect parity(4)
+expect not parity(3)
 ```
 
 ## Type inference

@@ -23,7 +23,7 @@ A tensor type is its element type applied to its axes:
 An axis is `Fin n`, an [index sort](types-and-indexed-families.md) whose constructors take no
 arguments, a closed [family](types-and-indexed-families.md) whose constructors bind no statics of
 their own and carry finite fields, `Bool`, `Unit`, a product `A * B`, or a closed
-[record or variant](records-variants-and-functions.md) of finite types. An axis over any other
+[record or variant](records-variants-and-functions.qvr.md) of finite types. An axis over any other
 type is refused with `qiec-axis`, naming the property that fails: `Real` and `Int` have infinitely
 many values, a recursive index sort or family has infinitely many elements, an indexed family's
 constructors depend on its indices, an open row has unknown fields.

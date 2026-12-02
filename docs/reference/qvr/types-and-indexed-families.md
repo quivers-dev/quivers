@@ -23,7 +23,7 @@ use round brackets for their refinable static indices:
 | `[n : Nat]` | static index binder | families, constructors, effects, operations, handlers, computations, programs |
 | `[Row : FinSet]`, `[f : Mor[A, B]]` | static object or morphism binder | programs |
 | `[E : Effect]` | static binder for an effect interface | declarations, including programs, that abstract over an effect |
-| `[r : Row]` | static binder for a [row](records-variants-and-functions.md#rows) of record fields or variant alternatives | computations |
+| `[r : Row]` | static binder for a [row](records-variants-and-functions.qvr.md#rows) of record fields or variant alternatives | computations |
 | `(n : Nat)` | family index, refined by case analysis | family declarations and case motives |
 | `(x : T)` | runtime value parameter | computations, programs, and handler clauses |
 
@@ -42,7 +42,7 @@ The built-in value types are `Unit`, `Bool`, `Int`, `Real`, `String`, `LogWeight
 [product type](../../guides/core.md#productset-and-coproductset) is written `A * B`. A tuple value
 is written `(a, b)`, and `pair[0]` and `pair[1]` project its components.
 Record types `{l : A, m : B}`, variant types `<l : A, m>`, and function types `A -> B !{e}` are
-described in [Records, variants, and function values](records-variants-and-functions.md).
+described in [Records, variants, and function values](records-variants-and-functions.qvr.md).
 
 In a program runtime header, `(count : Nat)` additionally restricts the integer
 carrier `Int` to nonnegative values. The checked input contract preserves this

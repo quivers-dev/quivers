@@ -17,7 +17,7 @@ the result type.
 
 All five operations run along the leading axis. In the function position of `map`, `fold`,
 `logsumexp_over`, and `traverse`, a lambda may be replaced by any
-[function value](records-variants-and-functions.md#function-types-and-values): a parameter or local
+[function value](records-variants-and-functions.qvr.md#function-types-and-values): a parameter or local
 of function type, or the name of a computation with no static arguments
 ([Function values](#function-values)). If `xs` has type `A[Fin n, Fin d]` and the lambda
 returns `B[Fin k]`, then `map` and `traverse` return `B[Fin n, Fin k]`.
