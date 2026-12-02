@@ -85,6 +85,9 @@ export define transform[A : Type, B : Type](f : A -> B !{| rho}, m : Maybe[A]) :
 export define identity[A : Type](x : A) : A !{} =
     return x
 
+export define constant_fn[A : Type, B : Type](x : A) : B -> A !{} =
+    return y -> x
+
 export define below(a : Int, b : Int) : Bool !{} =
     return a < b
 
@@ -138,6 +141,10 @@ test "computations and constructors as functions" =
     expect transform(A=Int, B=Maybe[Int], f=Just, m=Just(5)) == Just(Just(5))
     expect transform(A=Int, B=Int, f=identity, m=Nothing) == Nothing
 
+test "a call that returns a function, and product statics" =
+    expect transform(A=Int, B=Int, f=constant_fn(A=Int, B=Int, x=9), m=Just(1)) == Just(9)
+    expect identity(A=Int * Bool, x=(1, true)) == (1, true)
+
 test "numbers inside tuples inside data values" =
     expect smallest_first(More((3, 1), More((1, 2), Empty))) == More((1, 3), More((1, 2), Empty))
 """
@@ -166,6 +173,7 @@ def test_a_module_that_imports_runs_its_tests_against_the_flat_program(
         "a local definition of an imported module": "passed",
         "an imported computation as a function value": "passed",
         "computations and constructors as functions": "passed",
+        "a call that returns a function, and product statics": "passed",
         "numbers inside tuples inside data values": "passed",
     }
 
@@ -241,3 +249,16 @@ def test_the_right_side_of_a_comparison_needs_a_typed_left_side(
     )
     assert result.status == "error"
     assert "needs the type it is passed at" in result.message
+
+
+def test_a_returned_function_must_have_the_parameter_type(tmp_path: Path) -> None:
+    result = _single(
+        tmp_path,
+        'test "a function of the wrong result" =\n'
+        "    expect transform(A=Int, B=Int, f=constant_fn(A=Bool, B=Int, x=true), m=Nothing) == Nothing\n",
+    )
+    assert result.status == "error"
+    assert (
+        "'lib.seqs:constant_fn' returns a function of type Int -> Bool, where one "
+        "of type Int -> Int" in result.message
+    )

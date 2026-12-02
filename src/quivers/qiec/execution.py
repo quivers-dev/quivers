@@ -133,6 +133,7 @@ from quivers.qiec.types import (
     TypeVariable,
     RecordType,
     VariantType,
+    product_type,
 )
 
 
@@ -2309,7 +2310,8 @@ def _parse_static(
     """Parse one closed static term at a telescope binder's sort.
 
     The spellings are the source language's own: a type is ``Int``,
-    ``Vec[Int](S(Z))``, or ``Pair[Int, Bool]``; an index is ``3``,
+    ``Vec[Int](S(Z))``, ``Pair[Int, Bool]``, or a product ``Int * Bool``;
+    an index is ``3``,
     ``S(S(Z))``, or the shape ``[2, 3]``; an effect is ``State[Int]``.
 
     Parameters
@@ -2335,6 +2337,12 @@ def _parse_static(
         constructors is applied, or an index term cannot be read at the
         binder's sort.
     """
+    if isinstance(binder, TypeBinder):
+        components = _product_components(text)
+        if len(components) > 1:
+            return product_type(
+                *(_parse_static(module, binder, part) for part in components)
+            )
     head, static_parts, index_parts = _static_application(text)
     if isinstance(binder, TypeBinder):
         if index_parts and head == "":
@@ -2427,6 +2435,38 @@ def _parse_static(
             )
         return IndexLiteral(value=head, sort=binder.sort)
     raise ValueError(f"cannot parse closed index term {text!r} for {binder.sort!r}")
+
+
+def _product_components(text: str) -> tuple[str, ...]:
+    """Split a product type ``A * B * C`` into its components.
+
+    Parameters
+    ----------
+    text
+        A type's source; ``*`` splits it only outside brackets and
+        parentheses, and a parenthesized component is unwrapped.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The components, stripped; the text alone when it is no product.
+    """
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    for index, character in enumerate(text):
+        if character in "[(":
+            depth += 1
+        elif character in "])":
+            depth -= 1
+        elif character == "*" and depth == 0:
+            parts.append(text[start:index].strip())
+            start = index + 1
+    parts.append(text[start:].strip())
+    return tuple(
+        part[1:-1].strip() if part.startswith("(") and part.endswith(")") else part
+        for part in parts
+    )
 
 
 def _static_application(

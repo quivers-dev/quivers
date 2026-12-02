@@ -45,6 +45,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprUnit,
     LetExprVar,
 )
+from quivers._values import HeldValue
 from quivers.dsl._row_elaboration import function_domain, match_static
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.entries import HostValue, entry_points, invoke_entry
@@ -80,6 +81,7 @@ from quivers.qiec.types import (
     StaticArgument,
     TypeApplication,
     TypeExpr,
+    render_static,
 )
 from quivers.testing.values import MachineValue, TestValue, _machine_held, read_value
 
@@ -94,6 +96,21 @@ parameters: the computation, its result type, and its effect row."""
 
 _TYPE_CLASSES: tuple[type, ...] = get_args(TypeExpr.__value__)
 """The kernel classes a type is an instance of."""
+
+
+class HeldResult(dx.Model):
+    """A run's result as the machine holds it, with its type.
+
+    Parameters
+    ----------
+    value
+        The result.
+    type
+        Its type at the run's static arguments.
+    """
+
+    value: HeldValue = dx.field(opaque=True)
+    type: TypeExpr = dx.field(opaque=True)
 
 
 class TermError(ValueError):
@@ -548,6 +565,40 @@ class TermEvaluator:
             If an argument is missing, repeated, or unknown, or the run
             fails.
         """
+        held = self._run_held(computation, term, names, scope)
+        return read_value(_machine_held(held.value))
+
+    def _run_held(
+        self,
+        computation: NamedComputation,
+        term: LetExprCall,
+        names: Sequence[str],
+        scope: Mapping[str, TestValue],
+    ) -> HeldResult:
+        """Run one computation and keep its result as the machine holds it.
+
+        Parameters
+        ----------
+        computation : NamedComputation
+            The computation.
+        term : LetExprCall
+            The call, for its arguments and location.
+        names : Sequence[str]
+            The argument names, ``""`` for a positional argument.
+        scope : Mapping[str, TestValue]
+            The bindings.
+
+        Returns
+        -------
+        HeldResult
+            The result and its type at the call's static arguments.
+
+        Raises
+        ------
+        TermError
+            If an argument is missing, repeated, or unknown, or the run
+            fails.
+        """
         statics = {binder.name for binder in computation.telescope}
         parameters = [local.name for local in computation.parameters]
         static_text: list[str] = []
@@ -601,7 +652,9 @@ class TermEvaluator:
         for local in computation.parameters:
             parameter_type = substitute_type(local.type, substitution)
             if isinstance(parameter_type, FunctionType):
-                arguments.append(self.function(given[local.name], parameter_type))
+                arguments.append(
+                    self.function(given[local.name], parameter_type, scope)
+                )
                 continue
             value = self.evaluate(given[local.name], scope, parameter_type)
             arguments.append(self.machine_argument(value, parameter_type, term))
@@ -621,9 +674,17 @@ class TermEvaluator:
                 term.line,
                 term.col,
             ) from failure
-        return read_value(_machine_held(result.value))
+        return HeldResult(
+            value=result.value,
+            type=substitute_type(computation.type.result, substitution),
+        )
 
-    def function(self, term: LetExprNode, expected: FunctionType) -> RuntimeClosure:
+    def function(
+        self,
+        term: LetExprNode,
+        expected: FunctionType,
+        scope: Mapping[str, TestValue],
+    ) -> RuntimeClosure:
         """A computation or constructor passed where a function is expected.
 
         The name of a computation is a function value: applying it calls the
@@ -632,14 +693,19 @@ class TermEvaluator:
         arguments is used at the instance the expected function type fixes,
         as the elaborator reads a named computation used as a value. The
         name of a constructor stands for the function that applies it to its
-        fields, at the family type the expected result fixes.
+        fields, at the family type the expected result fixes. A call of a
+        computation that returns a function is run, and its result is the
+        function.
 
         Parameters
         ----------
         term : LetExprNode
-            The argument: the name of a computation or a constructor.
+            The argument: the name of a computation or a constructor, or a
+            call that returns a function.
         expected : FunctionType
             The function type of the parameter it is passed to.
+        scope : Mapping[str, TestValue]
+            The bindings, for a call's arguments.
 
         Returns
         -------
@@ -653,6 +719,12 @@ class TermEvaluator:
             the expected type does not determine its static arguments or is
             not its type.
         """
+        if (
+            isinstance(term, LetExprCall)
+            and term.func in self.computations
+            and term.func not in self.programs
+        ):
+            return self._returned_function(term, expected, scope)
         if isinstance(term, LetExprVar) and term.name in self.computations:
             parameters, body = self._computation_function(term, expected)
         elif isinstance(term, LetExprVar) and term.name in self.constructors:
@@ -690,6 +762,51 @@ class TermEvaluator:
             ),
             environment={},
         )
+
+    def _returned_function(
+        self,
+        term: LetExprCall,
+        expected: FunctionType,
+        scope: Mapping[str, TestValue],
+    ) -> RuntimeClosure:
+        """The function a call of a computation returns.
+
+        Parameters
+        ----------
+        term : LetExprCall
+            The call.
+        expected : FunctionType
+            The function type it is passed at.
+        scope : Mapping[str, TestValue]
+            The bindings.
+
+        Returns
+        -------
+        RuntimeClosure
+            The returned function.
+
+        Raises
+        ------
+        TermError
+            If the run fails or returns no function of the expected type.
+        """
+        names = term.arg_names or ("",) * len(term.args)
+        held = self._run_held(self.computations[term.func], term, names, scope)
+        if not isinstance(held.value, RuntimeClosure):
+            raise TermError(
+                f"{term.func!r} returns no function, where a function of type "
+                f"{render_static(expected)} is expected",
+                term.line,
+                term.col,
+            )
+        if not _function_fits(held.type, expected):
+            raise TermError(
+                f"{term.func!r} returns a function of type {render_static(held.type)}, "
+                f"where one of type {render_static(expected)} is expected",
+                term.line,
+                term.col,
+            )
+        return held.value
 
     def _origin(self, term: LetExprVar) -> SourceOrigin:
         """The source origin of a function a test term names.
@@ -747,7 +864,7 @@ class TermEvaluator:
         ):
             raise TermError(
                 f"computation {term.name!r} is not a function of type "
-                f"{_render(expected)}",
+                f"{render_static(expected)}",
                 term.line,
                 term.col,
             )
@@ -756,7 +873,7 @@ class TermEvaluator:
         ]
         if missing:
             raise TermError(
-                f"the function type {_render(expected)} does not determine "
+                f"the function type {render_static(expected)} does not determine "
                 f"{', '.join(missing)} of computation {term.name!r}",
                 term.line,
                 term.col,
@@ -766,6 +883,18 @@ class TermEvaluator:
         parameters = tuple(substitute_type(type_, substitution) for type_ in declared)
         result = substitute_type(computation.type.result, substitution)
         effects = computation.type.effects
+        if not _function_fits(
+            FunctionType(
+                parameter=function_domain(parameters), result=result, effects=effects
+            ),
+            expected,
+        ):
+            raise TermError(
+                f"computation {term.name!r} performs effects a function of type "
+                f"{render_static(expected)} may not",
+                term.line,
+                term.col,
+            )
         origin = self._origin(term)
 
         def body(values: tuple[Value, ...]) -> tuple[Computation, TypeExpr, EffectRow]:
@@ -826,7 +955,7 @@ class TermEvaluator:
         if function_domain(parameters) != expected.parameter:
             raise TermError(
                 f"constructor {term.name!r} is not a function of type "
-                f"{_render(expected)}",
+                f"{render_static(expected)}",
                 term.line,
                 term.col,
             )
@@ -1113,7 +1242,7 @@ class TermEvaluator:
             return expected
         if expected is not None and expected not in (BOOL, INT, STRING, UNIT):
             raise TermError(
-                f"a value of {family.name!r} is passed where {_render(expected)} is expected",
+                f"a value of {family.name!r} is passed where {render_static(expected)} is expected",
                 line,
                 col,
             )
@@ -1126,6 +1255,32 @@ class TermEvaluator:
                 col,
             )
         return TypeApplication(constructor=constructor)
+
+
+def _function_fits(actual: TypeExpr, expected: FunctionType) -> bool:
+    """Whether a function value may be passed where a function type is expected.
+
+    Parameters
+    ----------
+    actual : TypeExpr
+        The value's type.
+    expected : FunctionType
+        The parameter's type.
+
+    Returns
+    -------
+    bool
+        True when the types agree on argument and result, and every effect
+        the function performs is one the expected row allows: an open row
+        allows any.
+    """
+    if not isinstance(actual, FunctionType):
+        return False
+    if (actual.parameter, actual.result) != (expected.parameter, expected.result):
+        return False
+    if expected.effects.tail is not None:
+        return True
+    return set(actual.effects.entries) <= set(expected.effects.entries)
 
 
 def _render(type_: TypeExpr) -> str:
@@ -1152,8 +1307,8 @@ def _static_text(term: LetExprNode) -> str:
     Parameters
     ----------
     term : LetExprNode
-        A name, an integer literal, an application of a name, or a family
-        applied to static arguments in brackets.
+        A name, an integer literal, an application of a name, a family
+        applied to static arguments in brackets, or a product of types.
 
     Returns
     -------
@@ -1171,6 +1326,8 @@ def _static_text(term: LetExprNode) -> str:
         return str(int(term.value))
     if isinstance(term, LetExprCall):
         return f"{term.func}({', '.join(_static_text(item) for item in term.args)})"
+    if isinstance(term, LetExprBinOp) and term.op == "*":
+        return f"({_static_text(term.left)}) * ({_static_text(term.right)})"
     if isinstance(term, LetExprIndex) and isinstance(term.array, LetExprVar):
         arguments = ", ".join(_static_text(item) for item in term.indices)
         return f"{term.array.name}[{arguments}]"
