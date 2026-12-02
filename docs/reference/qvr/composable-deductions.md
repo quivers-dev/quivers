@@ -205,10 +205,14 @@ and the body (`arg1`); and the naturality law is checked over binding items as o
 ones. A deduction that declares binders has `bound` among its constructors whether or not an
 entry uses one, so every extension of one signature has the same constructors.
 
-`S.Item` is one family of the module. Its classes are folds whose clauses read each slot at one
-type, so two extensions that give an open slot of `S` different sorts (one lexicalized, one
-taking axioms as input) cannot share them; that is refused, and the classes belong in a signature
-for each sort.
+A fold's clauses read each slot at one type, so the item family is instantiated once for each
+sort assignment the extensions give `S`'s open slots. A signature with no open slot has the one
+family `S.Item`. Otherwise each assignment has its own family `S.at_<sorts>.Item`, the sorts of
+the open classes in order: `CCGCore.at_int.Item` for lexicalized extensions, whose `span`
+positions are `Int`, and `CCGCore.at_item.Item` for extensions taking their axioms as input. Each
+has its constructors (`CCGCore.at_int.span`) and the classes `S` derives; each extension includes
+its own instantiation and states its law along it, and extensions with one assignment share one
+family. A clause still names a core constructor `S.<atom>`, whatever the instantiation.
 
 ## Classifying an extension
 

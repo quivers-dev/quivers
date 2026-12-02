@@ -123,7 +123,11 @@ The core's fold is *natural* along the inclusion when
 
 $$\mathrm{fold}_{q_G} \circ \iota_G = \mathrm{fold}_{q_S},$$
 
-which holds when $q_G$ restricted to $S$'s constructors is $q_S$. Binding items are no
+which holds when $q_G$ restricted to $S$'s constructors is $q_S$. The core's item family is
+parameterized by the sorts of its open slot classes (section 5), and a fold reads each slot at
+one type, so $S.\mathrm{Item}$ is instantiated at each sort assignment $\sigma$ its extensions
+give, $S.\mathrm{Item}_\sigma$, with the core's algebra and $\iota_G : S.\mathrm{Item}_{\sigma(G)}
+\to G.\mathrm{Item}$ for each extension at its own assignment. Binding items are no
 exception: a bound variable is the item $\mathrm{bound}(k)$ with $k$ its canonical number in
 binding order, so the item term algebra is first-order, alpha-equivalent terms are equal items,
 $\iota_G$ keeps every number and hence every binding, and a binder's clause receives the

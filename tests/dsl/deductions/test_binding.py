@@ -22,7 +22,7 @@ from quivers.testing.runner import check_module, run_test
 
 from tests.dsl.deductions._binding import SOURCE
 
-LAW = "quote of Core.Item is natural along its inclusion into Grammar.Item"
+LAW = "quote of Core.at_int.Item is natural along its inclusion into Grammar.Item"
 
 
 def _laws(source: str) -> list[tuple[str, str]]:
@@ -38,15 +38,15 @@ def test_the_core_family_has_its_binder_and_bound_variables() -> None:
     (family,) = [
         statement
         for statement in module.statements
-        if isinstance(statement, QiecFamilyDecl) and statement.name == "Core.Item"
+        if isinstance(statement, QiecFamilyDecl) and statement.name == "Core.at_int.Item"
     ]
     constructors = {
         constructor.name: len(constructor.arguments)
         for constructor in family.constructors
     }
-    assert constructors["Core.Lam"] == 2
-    assert constructors["Core.bound"] == 1
-    assert "Core.Every" not in constructors
+    assert constructors["Core.at_int.Lam"] == 2
+    assert constructors["Core.at_int.bound"] == 1
+    assert "Core.at_int.Every" not in constructors
     names = {
         statement.name
         for statement in module.statements
